@@ -1,0 +1,238 @@
+import 'package:flutter/material.dart';
+import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/widgets/avatar.dart';
+
+/// A list tile widget that displays a summary of a Matrix room.
+///
+/// It shows the room avatar, name, last message, timestamp, and unread indicators.
+/// Supports context menu for pinning/unpinning rooms.
+class RoomTile extends StatelessWidget {
+  final RoomSummary room;
+  final VoidCallback onPinToggle;
+
+  const RoomTile({super.key, required this.room, required this.onPinToggle});
+
+  @override
+  Widget build(BuildContext context) {
+    return ContextMenuRegion(
+      onPinToggle: onPinToggle,
+      isPinned: room.isPinned,
+      child: InkWell(
+        onTap: () {},
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Avatar(roomSummary: room),
+              const SizedBox(width: 12),
+              Expanded(child: _Content(room: room)),
+              const SizedBox(width: 8),
+              _Trailing(room: room),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ContextMenuRegion extends StatelessWidget {
+  final Widget child;
+  final VoidCallback onPinToggle;
+  final bool isPinned;
+
+  const ContextMenuRegion({
+    super.key,
+    required this.child,
+    required this.onPinToggle,
+    required this.isPinned,
+  });
+
+  void _showMenu(BuildContext context, Offset globalPosition) {
+    showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        globalPosition.dx,
+        globalPosition.dy,
+        globalPosition.dx,
+        globalPosition.dy,
+      ),
+      items: [
+        PopupMenuItem<String>(
+          value: 'pin',
+          child: Row(
+            children: [
+              Icon(
+                isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+                size: 20,
+              ),
+              const SizedBox(width: 12),
+              Text(isPinned ? 'Unpin' : 'Pin'),
+            ],
+          ),
+        ),
+      ],
+    ).then((value) {
+      if (value == 'pin') {
+        onPinToggle();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapDown: (details) =>
+          _showMenu(context, details.globalPosition),
+      onLongPressStart: (details) => _showMenu(context, details.globalPosition),
+      child: child,
+    );
+  }
+}
+
+/// Displays the room name and the content of the last message.
+class _Content extends StatelessWidget {
+  final RoomSummary room;
+
+  const _Content({required this.room});
+
+  @override
+  Widget build(BuildContext context) {
+    final hasUnread = room.unreadCount > 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                room.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: hasUnread ? FontWeight.w600 : FontWeight.normal,
+                ),
+              ),
+            ),
+            if (room.isEncrypted) ...[
+              const SizedBox(width: 4),
+              Icon(
+                Icons.lock,
+                size: 14,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          room.lastMessage?.content ?? '',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Trailing extends StatelessWidget {
+  final RoomSummary room;
+
+  const _Trailing({required this.room});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (room.lastMessage != null)
+          _TimeText(timestamp: room.lastMessage!.timestamp),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (room.isPinned)
+              Icon(
+                Icons.push_pin,
+                size: 14,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+            if (room.isPinned && room.unreadCount > 0) const SizedBox(width: 4),
+            _Badge(room: room),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _TimeText extends StatelessWidget {
+  final DateTime timestamp;
+
+  const _TimeText({required this.timestamp});
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      _formatTime(timestamp),
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: Theme.of(context).colorScheme.outline,
+      ),
+    );
+  }
+
+  String _formatTime(DateTime time) {
+    final hour = time.hour.toString().padLeft(2, '0');
+    final minute = time.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
+  }
+}
+
+/// A badge widget that displays unread counts.
+///
+/// Shows '@' if there are unread mentions, otherwise shows the unread count.
+/// If the count exceeds 99, it displays '99+'.
+class _Badge extends StatelessWidget {
+  final RoomSummary room;
+
+  const _Badge({required this.room});
+
+  @override
+  Widget build(BuildContext context) {
+    if (room.unreadCount == 0) {
+      return const SizedBox(height: 20);
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasMentions = room.unreadMentionsCount > 0;
+    final displayText = hasMentions ? '@' : _formatCount(room.unreadCount);
+
+    return Container(
+      constraints: const BoxConstraints(minWidth: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: colorScheme.primary,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        displayText,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: colorScheme.onPrimary,
+        ),
+        textAlign: TextAlign.center,
+      ),
+    );
+  }
+}
+
+String _formatCount(int count) {
+  if (count > 99) return '99+';
+  return count.toString();
+}

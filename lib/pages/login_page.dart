@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:meteor/pages/room_list_page.dart';
 
 class LoginPage extends StatelessWidget {
   const LoginPage({super.key});
@@ -130,5 +131,9 @@ class _LoginFormState extends State<_LoginForm> {
     );
   }
 
-  void _handleLogin() {}
+  void _handleLogin() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (context) => const RoomListPage()),
+    );
+  }
 }
