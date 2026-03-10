@@ -8,5 +8,5 @@ Communication between Dart and Rust is supported by `rinf`. For now, protocols f
 ## Coding Rules
 1. Use `MediaQuery.xxxOf(context)` instead of `MediaQuery.of(context).xxx`.
 2. Prefer self-explanatory code over comments. Write comments only to explain "why", not "what". Use meaningful variable and function names instead of comments. Never commit commented-out code.
-3. Avoid deeply nested `build()` functions in Dart code by extracting nested widgets into separate `StatelessWidget` classes.
+3. Avoid deeply nested `build()` functions by extracting logical blocks into separate widgets. However, avoid over-fragmenting trivial wrappers (e.g., a single component with some styling) unless they have reuse value or contain significant logic.
 4. Avoid time-consuming operations in `build()` functions. Use `FutureBuilder` or `StreamBuilder` for async operations, and `compute()` or isolates for heavy computations.

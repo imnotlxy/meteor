@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:meteor/pages/login_page.dart';
 
 const Color colorSchemeSeed = Colors.blue;
 
@@ -12,7 +13,7 @@ class MainApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      home: Scaffold(body: Center(child: Text('Hello World!'))),
+      home: const LoginPage(),
 
       theme: ThemeData(colorSchemeSeed: colorSchemeSeed),
       darkTheme: ThemeData(
