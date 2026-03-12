@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:meteor/models/mock_rooms.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/widgets/room_tile.dart';
 
 /// The main page that displays a list of all joined Matrix rooms.
@@ -26,7 +27,19 @@ class _RoomListPageState extends State<RoomListPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Chats')),
+      appBar: AppBar(
+        title: const Text('Chats'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (context) => const SettingsPage()),
+              );
+            },
+          ),
+        ],
+      ),
       body: _rooms.isEmpty ? const _EmptyState() : _buildRoomList(),
     );
   }
