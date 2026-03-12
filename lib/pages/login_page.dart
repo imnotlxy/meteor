@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:meteor/pages/room_list_page.dart';
 
+/// The entry point for users to sign in to their Matrix account.
+///
+/// This page provides a form for entering the home server URL, username,
+/// and password to authenticate with a Matrix server.
 class LoginPage extends StatelessWidget {
   const LoginPage({super.key});
 
