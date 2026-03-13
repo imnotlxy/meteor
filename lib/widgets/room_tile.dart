@@ -9,8 +9,9 @@ import 'package:meteor/widgets/avatar.dart';
 class RoomTile extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback onPinToggle;
+  final VoidCallback? onTap;
 
-  const RoomTile({super.key, required this.room, required this.onPinToggle});
+  const RoomTile({super.key, required this.room, required this.onPinToggle, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -18,7 +19,7 @@ class RoomTile extends StatelessWidget {
       onPinToggle: onPinToggle,
       isPinned: room.isPinned,
       child: InkWell(
-        onTap: () {},
+        onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(

@@ -1,0 +1,551 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/mock_messages.dart';
+
+/// A single-room chat page prototype styled with a Google Messages-inspired
+/// Material 3 visual language.
+///
+/// This page uses mock data only and focuses on layout, message grouping,
+/// typing feedback, and message composition interactions.
+class ChatRoomPage extends StatefulWidget {
+  final String roomName;
+
+  const ChatRoomPage({super.key, required this.roomName});
+
+  @override
+  State<ChatRoomPage> createState() => _ChatRoomPageState();
+}
+
+class _ChatRoomPageState extends State<ChatRoomPage> {
+  final TextEditingController _textController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  late final FocusNode _inputFocusNode;
+  late List<ChatMessage> _messages;
+  bool _canSend = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _messages = MockMessages.generateMockMessages();
+    _textController.addListener(_onTextChanged);
+    _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
+  }
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    _scrollController.dispose();
+    _inputFocusNode.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    if (event.logicalKey != LogicalKeyboardKey.enter) {
+      return KeyEventResult.ignored;
+    }
+
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+
+    _sendMessage();
+    return KeyEventResult.handled;
+  }
+
+  void _onTextChanged() {
+    final hasText = _textController.text.trim().isNotEmpty;
+    if (hasText != _canSend) {
+      setState(() {
+        _canSend = hasText;
+      });
+    }
+  }
+
+  void _sendMessage() {
+    final text = _textController.text.trim();
+    if (text.isEmpty) {
+      return;
+    }
+
+    setState(() {
+      _messages.add(
+        ChatMessage(
+          id: 'sent_${DateTime.now().millisecondsSinceEpoch}',
+          senderId: MockMessages.currentUserId,
+          senderName: MockMessages.currentUserName,
+          body: text,
+          timestamp: DateTime.now(),
+          isMe: true,
+        ),
+      );
+      _textController.clear();
+      _canSend = false;
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    _inputFocusNode.requestFocus();
+  }
+
+  void _jumpToBottom() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+  }
+
+  void _scrollToBottom() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.animateTo(
+      _scrollController.position.maxScrollExtent,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      backgroundColor: colorScheme.surface,
+      appBar: AppBar(
+        scrolledUnderElevation: 0,
+        backgroundColor: colorScheme.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        leadingWidth: 48,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        titleSpacing: 0,
+        title: Text(
+          widget.roomName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          IconButton(icon: const Icon(Icons.more_vert), onPressed: () {}),
+        ],
+      ),
+      body: DecoratedBox(
+        decoration: BoxDecoration(color: colorScheme.surface),
+        child: Column(
+          children: [
+            Expanded(
+              child: _MessageList(
+                messages: _messages,
+                scrollController: _scrollController,
+              ),
+            ),
+            _ComposeBar(
+              textController: _textController,
+              focusNode: _inputFocusNode,
+              canSend: _canSend,
+              onSend: _sendMessage,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageList extends StatelessWidget {
+  final List<ChatMessage> messages;
+  final ScrollController scrollController;
+
+  const _MessageList({required this.messages, required this.scrollController});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      controller: scrollController,
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      itemCount: messages.length + 1,
+      itemBuilder: (context, index) {
+        if (index == messages.length) {
+          return _TypingIndicator(typingUsers: MockMessages.typingUsers);
+        }
+
+        final message = messages[index];
+        final previousMessage = index > 0 ? messages[index - 1] : null;
+        final nextMessage = index < messages.length - 1
+            ? messages[index + 1]
+            : null;
+
+        final isFirstInGroup =
+            previousMessage == null ||
+            previousMessage.senderId != message.senderId;
+        final isLastInGroup =
+            nextMessage == null || nextMessage.senderId != message.senderId;
+
+        return _MessageBubble(
+          message: message,
+          showSenderName: isFirstInGroup,
+          showAvatar: !message.isMe && isFirstInGroup,
+          isFirstInGroup: isFirstInGroup,
+          isLastInGroup: isLastInGroup,
+        );
+      },
+    );
+  }
+}
+
+class _TypingIndicator extends StatelessWidget {
+  final List<String> typingUsers;
+
+  const _TypingIndicator({required this.typingUsers});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _buildTypingText();
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      alignment: Alignment.centerLeft,
+      constraints: const BoxConstraints(minHeight: 36),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: text == null
+          ? const SizedBox.shrink()
+          : Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+    );
+  }
+
+  String? _buildTypingText() {
+    if (typingUsers.isEmpty) {
+      return null;
+    }
+    if (typingUsers.length == 1) {
+      return '${typingUsers[0]} is typing';
+    }
+    if (typingUsers.length == 2) {
+      return '${typingUsers[0]} and ${typingUsers[1]} are typing';
+    }
+    return '${typingUsers[0]}, ${typingUsers[1]}, and ${typingUsers.length - 2} more are typing';
+  }
+}
+
+class _MessageBubble extends StatelessWidget {
+  final ChatMessage message;
+  final bool showSenderName;
+  final bool showAvatar;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
+
+  const _MessageBubble({
+    required this.message,
+    required this.showSenderName,
+    required this.showAvatar,
+    required this.isFirstInGroup,
+    required this.isLastInGroup,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isMe = message.isMe;
+
+    final bubbleColor = isMe
+        ? colorScheme.primary
+        : colorScheme.surfaceContainerHigh;
+    final textColor = isMe ? colorScheme.onPrimary : colorScheme.onSurface;
+
+    final outerTopSpacing = isFirstInGroup ? 12.0 : 2.0;
+    const avatarSlotWidth = 32.0;
+    const avatarBubbleGap = 4.0;
+    final senderLeftInset = avatarSlotWidth + avatarBubbleGap;
+
+    return Padding(
+      padding: EdgeInsets.only(top: outerTopSpacing),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: isMe
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
+        children: [
+          if (!isMe)
+            SizedBox(
+              width: avatarSlotWidth,
+              child: showAvatar
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: _ParticipantAvatar(name: message.senderName),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          if (!isMe) const SizedBox(width: avatarBubbleGap),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: isMe
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
+                if (showSenderName && !isMe)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      left: showAvatar ? 0 : senderLeftInset,
+                      bottom: 4,
+                    ),
+                    child: Text(
+                      message.senderName,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                if (showSenderName && isMe)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12, bottom: 4),
+                    child: Text(
+                      message.senderName,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                Container(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * 0.72,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: bubbleColor,
+                    borderRadius: _bubbleRadius(),
+                  ),
+                  child: Text(
+                    message.body,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: textColor,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  BorderRadius _bubbleRadius() {
+    const radius = Radius.circular(12);
+    return const BorderRadius.all(radius);
+  }
+}
+
+class _ParticipantAvatar extends StatelessWidget {
+  final String name;
+
+  const _ParticipantAvatar({required this.name});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final initial = name.isEmpty ? '?' : name.characters.first.toUpperCase();
+
+    return CircleAvatar(
+      radius: 14,
+      backgroundColor: colorScheme.secondaryContainer,
+      child: Text(
+        initial,
+        style: TextStyle(
+          color: colorScheme.onSecondaryContainer,
+          fontWeight: FontWeight.w700,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposeBar extends StatelessWidget {
+  final TextEditingController textController;
+  final FocusNode focusNode;
+  final bool canSend;
+  final VoidCallback onSend;
+
+  const _ComposeBar({
+    required this.textController,
+    required this.focusNode,
+    required this.canSend,
+    required this.onSend,
+  });
+
+  void _showAttachmentMenu(BuildContext context) {
+    final renderBox = context.findRenderObject() as RenderBox;
+    final offset = renderBox.localToGlobal(Offset.zero);
+
+    showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        offset.dx,
+        offset.dy - 220,
+        offset.dx + renderBox.size.width,
+        offset.dy,
+      ),
+      items: const [
+        PopupMenuItem(
+          value: 'image',
+          child: _AttachmentMenuItem(
+            icon: Icons.image_outlined,
+            label: 'Image',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'video',
+          child: _AttachmentMenuItem(
+            icon: Icons.videocam_outlined,
+            label: 'Video',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'file',
+          child: _AttachmentMenuItem(
+            icon: Icons.insert_drive_file_outlined,
+            label: 'File',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'camera',
+          child: _AttachmentMenuItem(
+            icon: Icons.photo_camera_outlined,
+            label: 'Camera',
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        border: Border(
+          top: BorderSide(
+            color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Builder(
+                builder: (buttonContext) => IconButton.filledTonal(
+                  onPressed: () => _showAttachmentMenu(buttonContext),
+                  icon: const Icon(Icons.add),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: textController,
+                          focusNode: focusNode,
+                          minLines: 1,
+                          maxLines: 3,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          decoration: InputDecoration(
+                            hintText: 'Write a message',
+                            border: InputBorder.none,
+                            isCollapsed: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 14,
+                            ),
+                            hintStyle: TextStyle(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodyLarge?.copyWith(height: 1.3),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2, bottom: 2),
+                        child: IconButton(
+                          onPressed: canSend ? onSend : null,
+                          icon: const Icon(Icons.arrow_upward_rounded),
+                          style: IconButton.styleFrom(
+                            backgroundColor: canSend
+                                ? colorScheme.primary
+                                : Colors.transparent,
+                            foregroundColor: canSend
+                                ? colorScheme.onPrimary
+                                : colorScheme.onSurfaceVariant,
+                            disabledForegroundColor:
+                                colorScheme.onSurfaceVariant,
+                            minimumSize: const Size(40, 40),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AttachmentMenuItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _AttachmentMenuItem({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
+    );
+  }
+}

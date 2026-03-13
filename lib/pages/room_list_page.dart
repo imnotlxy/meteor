@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:meteor/models/mock_rooms.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/chat_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/widgets/room_tile.dart';
 
@@ -50,7 +51,17 @@ class _RoomListPageState extends State<RoomListPage> {
       itemCount: sortedRooms.length,
       itemBuilder: (context, index) {
         final room = sortedRooms[index];
-        return RoomTile(room: room, onPinToggle: () => _togglePin(room.id));
+        return RoomTile(
+          room: room,
+          onPinToggle: () => _togglePin(room.id),
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => ChatRoomPage(roomName: room.name),
+              ),
+            );
+          },
+        );
       },
     );
   }
