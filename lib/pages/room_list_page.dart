@@ -56,7 +56,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final isTwoPane = MediaQuery.sizeOf(context).width >= kTwoPaneBreakpoint;
+    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
     final shouldClearSelection =
         _wasTwoPane == true && !isTwoPane && _selectedRoomId != null;
     _wasTwoPane = isTwoPane;

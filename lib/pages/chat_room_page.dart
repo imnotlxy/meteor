@@ -365,7 +365,7 @@ class _MessageBubble extends StatelessWidget {
                   builder: (context, constraints) {
                     final availableWidth = constraints.maxWidth.isFinite
                         ? constraints.maxWidth
-                        : MediaQuery.sizeOf(context).width;
+                        : MediaQuery.widthOf(context);
                     final maxBubbleWidth = availableWidth * 0.72;
 
                     return ConstrainedBox(
