@@ -1,17 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/mock_messages.dart';
 
-/// A single-room chat page prototype styled with a Google Messages-inspired
-/// Material 3 visual language.
+/// A pure chat content widget that displays messages and a compose bar.
 ///
-/// This page uses mock data only and focuses on layout, message grouping,
-/// typing feedback, and message composition interactions.
+/// This widget does not manage its own navigation or respond to layout
+/// breakpoints. The parent is responsible for placing it in the widget tree
+/// and providing an [onBack] callback when a back button is needed.
 class ChatRoomPage extends StatefulWidget {
   final String roomName;
+  final VoidCallback? onBack;
 
-  const ChatRoomPage({super.key, required this.roomName});
+  const ChatRoomPage({super.key, required this.roomName, this.onBack});
 
   @override
   State<ChatRoomPage> createState() => _ChatRoomPageState();
@@ -114,48 +116,82 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      backgroundColor: colorScheme.surface,
-      appBar: AppBar(
-        scrolledUnderElevation: 0,
-        backgroundColor: colorScheme.surface,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        leadingWidth: 48,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        titleSpacing: 0,
-        title: Text(
-          widget.roomName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          IconButton(icon: const Icon(Icons.more_vert), onPressed: () {}),
+    final content = DecoratedBox(
+      decoration: BoxDecoration(color: colorScheme.surface),
+      child: Column(
+        children: [
+          _ChatHeader(roomName: widget.roomName, onBack: widget.onBack),
+          Expanded(
+            child: _MessageList(
+              messages: _messages,
+              scrollController: _scrollController,
+            ),
+          ),
+          _ComposeBar(
+            textController: _textController,
+            focusNode: _inputFocusNode,
+            canSend: _canSend,
+            onSend: _sendMessage,
+          ),
         ],
       ),
-      body: DecoratedBox(
-        decoration: BoxDecoration(color: colorScheme.surface),
-        child: Column(
-          children: [
-            Expanded(
-              child: _MessageList(
-                messages: _messages,
-                scrollController: _scrollController,
+    );
+
+    return Material(
+      color: colorScheme.surface,
+      surfaceTintColor: Colors.transparent,
+      child: content,
+    );
+  }
+}
+
+class _ChatHeader extends StatelessWidget {
+  final String roomName;
+  final VoidCallback? onBack;
+
+  const _ChatHeader({required this.roomName, this.onBack});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Material(
+      color: colorScheme.surface,
+      surfaceTintColor: Colors.transparent,
+      child: SafeArea(
+        bottom: false,
+        child: Container(
+          height: kToolbarHeight,
+          padding: const EdgeInsetsDirectional.only(end: 4),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.35),
               ),
             ),
-            _ComposeBar(
-              textController: _textController,
-              focusNode: _inputFocusNode,
-              canSend: _canSend,
-              onSend: _sendMessage,
-            ),
-          ],
+          ),
+          child: Row(
+            children: [
+              if (onBack != null)
+                IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: onBack,
+                )
+              else
+                const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  roomName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              IconButton(icon: const Icon(Icons.more_vert), onPressed: () {}),
+            ],
+          ),
         ),
       ),
     );
@@ -325,25 +361,32 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     ),
                   ),
-                Container(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width * 0.72,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: bubbleColor,
-                    borderRadius: _bubbleRadius(),
-                  ),
-                  child: Text(
-                    message.body,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: textColor,
-                      height: 1.3,
-                    ),
-                  ),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final availableWidth = constraints.maxWidth.isFinite
+                        ? constraints.maxWidth
+                        : MediaQuery.sizeOf(context).width;
+                    final maxBubbleWidth = availableWidth * 0.72;
+
+                    return ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: bubbleColor,
+                          borderRadius: _bubbleRadius(),
+                        ),
+                        child: Text(
+                          message.body,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: textColor, height: 1.3),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
