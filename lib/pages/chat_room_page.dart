@@ -116,31 +116,30 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    final content = DecoratedBox(
-      decoration: BoxDecoration(color: colorScheme.surface),
-      child: Column(
-        children: [
-          _ChatHeader(roomName: widget.roomName, onBack: widget.onBack),
-          Expanded(
-            child: _MessageList(
-              messages: _messages,
-              scrollController: _scrollController,
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      backgroundColor: colorScheme.surface,
+      body: Material(
+        color: colorScheme.surface,
+        surfaceTintColor: Colors.transparent,
+        child: Column(
+          children: [
+            _ChatHeader(roomName: widget.roomName, onBack: widget.onBack),
+            Expanded(
+              child: _MessageList(
+                messages: _messages,
+                scrollController: _scrollController,
+              ),
             ),
-          ),
-          _ComposeBar(
-            textController: _textController,
-            focusNode: _inputFocusNode,
-            canSend: _canSend,
-            onSend: _sendMessage,
-          ),
-        ],
+            _ComposeBar(
+              textController: _textController,
+              focusNode: _inputFocusNode,
+              canSend: _canSend,
+              onSend: _sendMessage,
+            ),
+          ],
+        ),
       ),
-    );
-
-    return Material(
-      color: colorScheme.surface,
-      surfaceTintColor: Colors.transparent,
-      child: content,
     );
   }
 }
