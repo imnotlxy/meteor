@@ -9,10 +9,10 @@ import 'package:meteor/widgets/room_tile.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///
-/// This page owns all navigation state. Instead of pushing a separate route for
-/// the chat detail, it conditionally renders either the room list or the chat
-/// page (narrow screens) or both side-by-side (wide screens). This eliminates
-/// the need for child pages to self-dismiss on layout changes.
+/// This page keeps two-pane selection state locally while using real navigation
+/// routes for narrow-screen chat pages. That lets Android predictive back pop a
+/// chat route normally, while resize transitions can still restore the selected
+/// room inside the two-pane layout.
 class RoomListPage extends StatefulWidget {
   const RoomListPage({super.key});
 
@@ -77,16 +77,10 @@ class _RoomListPageState extends State<RoomListPage> {
   }
 
   // ---------------------------------------------------------------------------
-  // Single-pane layout: show either room list or chat detail, never both.
+  // Single-pane layout: always show the room list and open chat as a route.
   // ---------------------------------------------------------------------------
 
   Widget _buildSinglePaneLayout() {
-    final selectedRoom = _selectedRoom;
-
-    if (selectedRoom != null) {
-      return _buildSinglePaneDetail(selectedRoom);
-    }
-
     return _buildSinglePaneList();
   }
 
@@ -111,23 +105,6 @@ class _RoomListPageState extends State<RoomListPage> {
           RoomSearchBar(onChanged: _onSearchChanged),
           Expanded(child: _buildRoomListBody(isTwoPane: false)),
         ],
-      ),
-    );
-  }
-
-  Widget _buildSinglePaneDetail(RoomSummary room) {
-    // PopScope intercepts back gestures / back button and clears the selection
-    // instead of popping the (only) route.
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          _clearSelection();
-        }
-      },
-      child: KeyedSubtree(
-        key: ValueKey(room.id),
-        child: ChatRoomPage(roomName: room.name, onBack: _clearSelection),
       ),
     );
   }
@@ -199,23 +176,36 @@ class _RoomListPageState extends State<RoomListPage> {
       itemCount: sortedRooms.length,
       itemBuilder: (context, index) {
         final room = sortedRooms[index];
-        final isSelected = isTwoPane && room.id == _selectedRoomId;
 
         return _SelectableRoomTile(
           key: ValueKey(room.id),
           room: room,
-          isSelected: isSelected,
+          isSelected: isTwoPane && room.id == _selectedRoomId,
           onPinToggle: () => _togglePin(room.id),
-          onTap: () => _selectRoom(room),
+          onTap: () => _openRoom(room, isTwoPane: isTwoPane),
         );
       },
     );
   }
 
-  void _selectRoom(RoomSummary room) {
+  void _openRoom(RoomSummary room, {required bool isTwoPane}) {
     setState(() {
       _selectedRoomId = room.id;
     });
+
+    if (isTwoPane) {
+      return;
+    }
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ChatRoomPage(
+          roomName: room.name,
+          onBack: () => Navigator.of(context).pop(),
+          onEnterTwoPane: () => Navigator.of(context).pop(),
+        ),
+      ),
+    );
   }
 
   void _clearSelection() {

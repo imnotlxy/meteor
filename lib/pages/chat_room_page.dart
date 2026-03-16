@@ -1,19 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/mock_messages.dart';
 
 /// A pure chat content widget that displays messages and a compose bar.
 ///
-/// This widget does not manage its own navigation or respond to layout
-/// breakpoints. The parent is responsible for placing it in the widget tree
-/// and providing an [onBack] callback when a back button is needed.
+/// This widget can be embedded in a two-pane layout or presented as a standalone
+/// route on narrow screens. When used as a standalone route, the parent can
+/// provide [onBack] and [onEnterTwoPane] callbacks to coordinate responsive
+/// navigation.
 class ChatRoomPage extends StatefulWidget {
   final String roomName;
   final VoidCallback? onBack;
+  final VoidCallback? onEnterTwoPane;
 
-  const ChatRoomPage({super.key, required this.roomName, this.onBack});
+  const ChatRoomPage({
+    super.key,
+    required this.roomName,
+    this.onBack,
+    this.onEnterTwoPane,
+  });
 
   @override
   State<ChatRoomPage> createState() => _ChatRoomPageState();
@@ -25,6 +33,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final FocusNode _inputFocusNode;
   late List<ChatMessage> _messages;
   bool _canSend = false;
+  bool _hasHandledTwoPaneTransition = false;
 
   @override
   void initState() {
@@ -115,6 +124,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
+
+    if (isTwoPane &&
+        widget.onEnterTwoPane != null &&
+        !_hasHandledTwoPaneTransition) {
+      _hasHandledTwoPaneTransition = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.onEnterTwoPane?.call();
+        }
+      });
+    }
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
