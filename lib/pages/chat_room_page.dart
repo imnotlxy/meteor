@@ -98,7 +98,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     if (!_scrollController.hasClients) {
       return;
     }
-    _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    _scrollController.jumpTo(_scrollController.position.minScrollExtent);
   }
 
   void _scrollToBottom() {
@@ -106,7 +106,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
     _scrollController.animateTo(
-      _scrollController.position.maxScrollExtent,
+      _scrollController.position.minScrollExtent,
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
     );
@@ -208,18 +208,22 @@ class _MessageList extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView.builder(
       controller: scrollController,
+      reverse: true,
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       itemCount: messages.length + 1,
       itemBuilder: (context, index) {
-        if (index == messages.length) {
+        if (index == 0) {
           return _TypingIndicator(typingUsers: MockMessages.typingUsers);
         }
 
-        final message = messages[index];
-        final previousMessage = index > 0 ? messages[index - 1] : null;
-        final nextMessage = index < messages.length - 1
-            ? messages[index + 1]
+        final messageIndex = messages.length - index;
+        final message = messages[messageIndex];
+        final previousMessage = messageIndex > 0
+            ? messages[messageIndex - 1]
+            : null;
+        final nextMessage = messageIndex < messages.length - 1
+            ? messages[messageIndex + 1]
             : null;
 
         final isFirstInGroup =
