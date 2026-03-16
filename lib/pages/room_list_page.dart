@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/mock_rooms.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/widgets/room_search_bar.dart';
 import 'package:meteor/widgets/room_tile.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
@@ -25,6 +27,8 @@ class _RoomListPageState extends State<RoomListPage> {
 
   late final ScrollController _roomListScrollController;
   List<RoomSummary> _rooms = [];
+  List<RoomSummary> _filteredRooms = [];
+  String _searchQuery = '';
   String? _selectedRoomId;
   bool? _wasTwoPane;
 
@@ -32,6 +36,7 @@ class _RoomListPageState extends State<RoomListPage> {
   void initState() {
     super.initState();
     _rooms = MockRooms.generateMockRooms();
+    _filteredRooms = _rooms;
     _roomListScrollController = ScrollController();
   }
 
@@ -102,9 +107,16 @@ class _RoomListPageState extends State<RoomListPage> {
           ),
         ],
       ),
-      body: _rooms.isEmpty
-          ? const _EmptyState()
-          : _buildRoomList(isTwoPane: false),
+      body: Column(
+        children: [
+          RoomSearchBar(onChanged: _onSearchChanged),
+          Expanded(
+            child: _filteredRooms.isEmpty
+                ? const _EmptyState()
+                : _buildRoomList(isTwoPane: false),
+          ),
+        ],
+      ),
     );
   }
 
@@ -140,8 +152,9 @@ class _RoomListPageState extends State<RoomListPage> {
             child: Column(
               children: [
                 _RoomListHeader(onOpenSettings: _openSettings),
+                RoomSearchBar(onChanged: _onSearchChanged),
                 Expanded(
-                  child: _rooms.isEmpty
+                  child: _filteredRooms.isEmpty
                       ? const _EmptyState()
                       : _buildRoomList(isTwoPane: true),
                 ),
@@ -176,7 +189,7 @@ class _RoomListPageState extends State<RoomListPage> {
   // ---------------------------------------------------------------------------
 
   Widget _buildRoomList({required bool isTwoPane}) {
-    final sortedRooms = _sortRooms(_rooms);
+    final sortedRooms = _sortRooms(_filteredRooms);
 
     return ListView.builder(
       controller: _roomListScrollController,
@@ -206,6 +219,36 @@ class _RoomListPageState extends State<RoomListPage> {
     setState(() {
       _selectedRoomId = null;
     });
+  }
+
+  Future<void> _onSearchChanged(String query) async {
+    _searchQuery = query;
+    if (_searchQuery.isEmpty) {
+      setState(() {
+        _filteredRooms = _rooms;
+      });
+    } else {
+      // Offload filtering to a background isolate using compute() to avoid blocking the UI thread.
+      final filtered = await compute(_filterRooms, (
+        rooms: _rooms,
+        query: _searchQuery,
+      ));
+
+      if (mounted && _searchQuery == query) {
+        setState(() {
+          _filteredRooms = filtered;
+        });
+      }
+    }
+  }
+
+  static List<RoomSummary> _filterRooms(
+    ({List<RoomSummary> rooms, String query}) params,
+  ) {
+    final query = params.query.toLowerCase();
+    return params.rooms
+        .where((room) => room.name.toLowerCase().contains(query))
+        .toList();
   }
 
   void _openSettings() {
@@ -238,6 +281,8 @@ class _RoomListPageState extends State<RoomListPage> {
       }
 
       _rooms[index] = _rooms[index].copyWith(isPinned: !_rooms[index].isPinned);
+      // Re-apply search filter to ensure UI stays consistent
+      _onSearchChanged(_searchQuery);
     });
   }
 }
