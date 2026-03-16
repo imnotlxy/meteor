@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/mock_rooms.dart';
@@ -110,11 +109,7 @@ class _RoomListPageState extends State<RoomListPage> {
       body: Column(
         children: [
           RoomSearchBar(onChanged: _onSearchChanged),
-          Expanded(
-            child: _filteredRooms.isEmpty
-                ? const _EmptyState()
-                : _buildRoomList(isTwoPane: false),
-          ),
+          Expanded(child: _buildRoomListBody(isTwoPane: false)),
         ],
       ),
     );
@@ -153,11 +148,7 @@ class _RoomListPageState extends State<RoomListPage> {
               children: [
                 _RoomListHeader(onOpenSettings: _openSettings),
                 RoomSearchBar(onChanged: _onSearchChanged),
-                Expanded(
-                  child: _filteredRooms.isEmpty
-                      ? const _EmptyState()
-                      : _buildRoomList(isTwoPane: true),
-                ),
+                Expanded(child: _buildRoomListBody(isTwoPane: true)),
               ],
             ),
           ),
@@ -187,6 +178,18 @@ class _RoomListPageState extends State<RoomListPage> {
   // ---------------------------------------------------------------------------
   // Shared helpers
   // ---------------------------------------------------------------------------
+
+  Widget _buildRoomListBody({required bool isTwoPane}) {
+    if (_rooms.isEmpty) {
+      return const _EmptyState();
+    }
+
+    if (_filteredRooms.isEmpty) {
+      return _NoSearchResultsState(query: _searchQuery);
+    }
+
+    return _buildRoomList(isTwoPane: isTwoPane);
+  }
 
   Widget _buildRoomList({required bool isTwoPane}) {
     final sortedRooms = _sortRooms(_filteredRooms);
@@ -221,33 +224,21 @@ class _RoomListPageState extends State<RoomListPage> {
     });
   }
 
-  Future<void> _onSearchChanged(String query) async {
-    _searchQuery = query;
-    if (_searchQuery.isEmpty) {
-      setState(() {
-        _filteredRooms = _rooms;
-      });
-    } else {
-      // Offload filtering to a background isolate using compute() to avoid blocking the UI thread.
-      final filtered = await compute(_filterRooms, (
-        rooms: _rooms,
-        query: _searchQuery,
-      ));
-
-      if (mounted && _searchQuery == query) {
-        setState(() {
-          _filteredRooms = filtered;
-        });
-      }
-    }
+  void _onSearchChanged(String query) {
+    setState(() {
+      _searchQuery = query;
+      _filteredRooms = _filterRooms(query);
+    });
   }
 
-  static List<RoomSummary> _filterRooms(
-    ({List<RoomSummary> rooms, String query}) params,
-  ) {
-    final query = params.query.toLowerCase();
-    return params.rooms
-        .where((room) => room.name.toLowerCase().contains(query))
+  List<RoomSummary> _filterRooms(String query) {
+    final normalizedQuery = query.trim().toLowerCase();
+    if (normalizedQuery.isEmpty) {
+      return _rooms;
+    }
+
+    return _rooms
+        .where((room) => room.name.toLowerCase().contains(normalizedQuery))
         .toList();
   }
 
@@ -281,8 +272,7 @@ class _RoomListPageState extends State<RoomListPage> {
       }
 
       _rooms[index] = _rooms[index].copyWith(isPinned: !_rooms[index].isPinned);
-      // Re-apply search filter to ensure UI stays consistent
-      _onSearchChanged(_searchQuery);
+      _filteredRooms = _filterRooms(_searchQuery);
     });
   }
 }
@@ -447,6 +437,45 @@ class _EmptyState extends StatelessWidget {
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: Theme.of(context).colorScheme.outline,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoSearchResultsState extends StatelessWidget {
+  final String query;
+
+  const _NoSearchResultsState({required this.query});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final trimmedQuery = query.trim();
+
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.search_off, size: 64, color: colorScheme.outline),
+          const SizedBox(height: 16),
+          Text(
+            trimmedQuery.isEmpty
+                ? 'No rooms found'
+                : 'No rooms match “$trimmedQuery”',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Try a different room name.',
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
+            textAlign: TextAlign.center,
           ),
         ],
       ),
