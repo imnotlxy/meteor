@@ -507,7 +507,7 @@ class _ComposeBar extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Builder(
                 builder: (buttonContext) => IconButton.filledTonal(
@@ -526,7 +526,7 @@ class _ComposeBar extends StatelessWidget {
                   ),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Expanded(
                         child: TextField(
@@ -554,7 +554,7 @@ class _ComposeBar extends StatelessWidget {
                         ),
                       ),
                       Padding(
-                        padding: const EdgeInsets.only(right: 2, bottom: 2),
+                        padding: const EdgeInsets.only(right: 2),
                         child: IconButton(
                           onPressed: canSend ? onSend : null,
                           icon: const Icon(Icons.arrow_upward_rounded),
