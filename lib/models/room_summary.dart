@@ -1,7 +1,10 @@
+/// Represents whether a room or DM participant presence is available.
+enum PresenceState { online, offline, unknown }
+
 /// A summary of a Matrix room's current state.
 ///
 /// Contains information needed to display the room in a list, such as
-/// name, avatar, last message, and unread counts.
+/// name, avatar, last message, unread counts, and presence state.
 class RoomSummary {
   final String id;
   final String name;
@@ -11,6 +14,7 @@ class RoomSummary {
   final RoomMessageBrief? lastMessage;
   final int unreadCount;
   final int unreadMentionsCount;
+  final PresenceState presenceState;
 
   const RoomSummary({
     required this.id,
@@ -21,6 +25,7 @@ class RoomSummary {
     this.lastMessage,
     this.unreadCount = 0,
     this.unreadMentionsCount = 0,
+    this.presenceState = PresenceState.unknown,
   });
 
   RoomSummary copyWith({
@@ -32,6 +37,7 @@ class RoomSummary {
     RoomMessageBrief? lastMessage,
     int? unreadCount,
     int? unreadMentionsCount,
+    PresenceState? presenceState,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -42,6 +48,7 @@ class RoomSummary {
       lastMessage: lastMessage ?? this.lastMessage,
       unreadCount: unreadCount ?? this.unreadCount,
       unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,
+      presenceState: presenceState ?? this.presenceState,
     );
   }
 }

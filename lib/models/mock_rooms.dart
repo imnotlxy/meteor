@@ -10,6 +10,7 @@ class MockRooms {
         name: 'General Discussion',
         isEncrypted: true,
         isPinned: true,
+        presenceState: PresenceState.online,
         lastMessage: RoomMessageBrief(
           content: 'Has anyone tried the new feature?',
           timestamp: now.subtract(const Duration(minutes: 5)),
@@ -22,6 +23,7 @@ class MockRooms {
         id: '2',
         name: 'Project Alpha Team',
         isPinned: true,
+        presenceState: PresenceState.offline,
         lastMessage: RoomMessageBrief(
           content: 'The deadline is next Friday, please review the docs',
           timestamp: now.subtract(const Duration(minutes: 15)),
@@ -33,6 +35,7 @@ class MockRooms {
         id: '3',
         name: 'Random',
         isEncrypted: true,
+        presenceState: PresenceState.unknown,
         lastMessage: RoomMessageBrief(
           content: 'Check out this funny cat video!',
           timestamp: now.subtract(const Duration(hours: 1)),
@@ -44,6 +47,7 @@ class MockRooms {
       RoomSummary(
         id: '4',
         name: 'Design Team',
+        presenceState: PresenceState.online,
         lastMessage: RoomMessageBrief(
           content: 'I updated the Figma file with new mockups',
           timestamp: now.subtract(const Duration(hours: 3)),
@@ -54,6 +58,7 @@ class MockRooms {
         id: '5',
         name: 'Engineering',
         isEncrypted: true,
+        presenceState: PresenceState.offline,
         lastMessage: RoomMessageBrief(
           content: 'Build passed on CI',
           timestamp: now.subtract(const Duration(hours: 5)),
@@ -64,6 +69,7 @@ class MockRooms {
       RoomSummary(
         id: '6',
         name: 'Marketing Updates',
+        presenceState: PresenceState.unknown,
         lastMessage: RoomMessageBrief(
           content: 'New campaign launched successfully!',
           timestamp: now.subtract(const Duration(days: 1)),
@@ -74,6 +80,7 @@ class MockRooms {
         id: '7',
         name: 'HR Announcements',
         isPinned: false,
+        presenceState: PresenceState.online,
         lastMessage: RoomMessageBrief(
           content: 'Office will be closed next Monday',
           timestamp: now.subtract(const Duration(days: 2)),
@@ -85,6 +92,7 @@ class MockRooms {
         id: '8',
         name: 'A Very Long Chat Name That Should Be Truncated With Ellipsis',
         isEncrypted: true,
+        presenceState: PresenceState.offline,
         lastMessage: RoomMessageBrief(
           content:
               'This is a very long message content that should be truncated when displayed in the chat list tile',
@@ -94,10 +102,15 @@ class MockRooms {
         unreadCount: 99,
         unreadMentionsCount: 5,
       ),
-      RoomSummary(id: '9', name: 'Empty Chat'),
+      RoomSummary(
+        id: '9',
+        name: 'Empty Chat',
+        presenceState: PresenceState.unknown,
+      ),
       RoomSummary(
         id: '10',
         name: 'Archived Project',
+        presenceState: PresenceState.offline,
         lastMessage: RoomMessageBrief(
           content: 'This project has been completed',
           timestamp: now.subtract(const Duration(days: 30)),

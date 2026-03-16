@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/login_page.dart';
+import 'package:meteor/widgets/avatar.dart';
 
 /// A full-screen settings page that displays user account information
 /// and various application settings.
@@ -72,40 +74,21 @@ class _AccountHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const String matrixId = '@user:matrix.org';
+    const String displayName = 'User Nickname';
 
     return Padding(
       padding: const EdgeInsets.all(16.0),
       child: Row(
         children: [
-          const CircleAvatar(radius: 32, child: Icon(Icons.person, size: 32)),
+          const Avatar(name: displayName, presenceState: PresenceState.online),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      'User Nickname',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(width: 12),
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: Colors.green,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'Online',
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: Colors.green),
-                    ),
-                  ],
+                Text(
+                  displayName,
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
                 Row(
                   children: [

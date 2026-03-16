@@ -11,7 +11,12 @@ class RoomTile extends StatelessWidget {
   final VoidCallback onPinToggle;
   final VoidCallback? onTap;
 
-  const RoomTile({super.key, required this.room, required this.onPinToggle, this.onTap});
+  const RoomTile({
+    super.key,
+    required this.room,
+    required this.onPinToggle,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +29,7 @@ class RoomTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             children: [
-              Avatar(roomSummary: room),
+              Avatar(name: room.name, presenceState: room.presenceState),
               const SizedBox(width: 12),
               Expanded(child: _Content(room: room)),
               const SizedBox(width: 8),
