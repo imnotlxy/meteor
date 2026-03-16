@@ -1,3 +1,4 @@
+import 'package:characters/characters.dart';
 import 'package:flutter/material.dart';
 import 'package:meteor/models/room_summary.dart';
 
@@ -8,11 +9,13 @@ import 'package:meteor/models/room_summary.dart';
 class Avatar extends StatelessWidget {
   final String name;
   final PresenceState presenceState;
+  final double radius;
 
   const Avatar({
     super.key,
     required this.name,
     this.presenceState = PresenceState.unknown,
+    this.radius = 24,
   });
 
   @override
@@ -23,17 +26,18 @@ class Avatar extends StatelessWidget {
       PresenceState.offline => Colors.grey,
       PresenceState.unknown => null,
     };
+    final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
         CircleAvatar(
-          radius: 24,
+          radius: radius,
           backgroundColor: colorScheme.primaryContainer,
           child: Text(
-            name.isNotEmpty ? name[0].toUpperCase() : '?',
+            initial,
             style: TextStyle(
-              fontSize: 20,
+              fontSize: radius * 5 / 6,
               fontWeight: FontWeight.bold,
               color: colorScheme.onPrimaryContainer,
             ),
@@ -44,12 +48,15 @@ class Avatar extends StatelessWidget {
             right: 0,
             bottom: 0,
             child: Container(
-              width: 12,
-              height: 12,
+              width: radius / 2,
+              height: radius / 2,
               decoration: BoxDecoration(
                 color: indicatorColor,
                 shape: BoxShape.circle,
-                border: Border.all(color: colorScheme.surface, width: 2),
+                border: Border.all(
+                  color: colorScheme.surface,
+                  width: radius / 12,
+                ),
               ),
             ),
           ),

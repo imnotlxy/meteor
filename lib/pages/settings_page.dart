@@ -80,7 +80,11 @@ class _AccountHeader extends StatelessWidget {
       padding: const EdgeInsets.all(16.0),
       child: Row(
         children: [
-          const Avatar(name: displayName, presenceState: PresenceState.online),
+          const Avatar(
+            name: displayName,
+            presenceState: PresenceState.online,
+            radius: 32,
+          ),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
