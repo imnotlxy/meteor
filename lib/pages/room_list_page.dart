@@ -3,6 +3,9 @@ import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/mock_rooms.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room_page.dart';
+import 'package:meteor/pages/new_chat/discover_page.dart';
+import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
+import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/widgets/room_search_bar.dart';
 import 'package:meteor/widgets/room_tile.dart';
@@ -106,6 +109,11 @@ class _RoomListPageState extends State<RoomListPage> {
           Expanded(child: _buildRoomListBody(isTwoPane: false)),
         ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openNewChatActions,
+        icon: const Icon(Icons.add),
+        label: const Text('New Chat'),
+      ),
     );
   }
 
@@ -121,11 +129,24 @@ class _RoomListPageState extends State<RoomListPage> {
         children: [
           Expanded(
             flex: _leftPaneFlex,
-            child: Column(
+            child: Stack(
               children: [
-                _RoomListHeader(onOpenSettings: _openSettings),
-                RoomSearchBar(onChanged: _onSearchChanged),
-                Expanded(child: _buildRoomListBody(isTwoPane: true)),
+                Column(
+                  children: [
+                    _RoomListHeader(onOpenSettings: _openSettings),
+                    RoomSearchBar(onChanged: _onSearchChanged),
+                    Expanded(child: _buildRoomListBody(isTwoPane: true)),
+                  ],
+                ),
+                PositionedDirectional(
+                  end: 16,
+                  bottom: 16,
+                  child: FloatingActionButton.extended(
+                    onPressed: _openNewChatActions,
+                    icon: const Icon(Icons.add),
+                    label: const Text('New Chat'),
+                  ),
+                ),
               ],
             ),
           ),
@@ -238,6 +259,54 @@ class _RoomListPageState extends State<RoomListPage> {
     ).push(MaterialPageRoute(builder: (context) => const SettingsPage()));
   }
 
+  Future<void> _openNewChatActions() async {
+    final action = await showModalBottomSheet<_NewChatAction>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.explore_outlined),
+              title: const Text('Discover'),
+              onTap: () => Navigator.of(context).pop(_NewChatAction.discover),
+            ),
+            ListTile(
+              leading: const Icon(Icons.person_add_alt_1_outlined),
+              title: const Text('New Direct Chat'),
+              onTap: () =>
+                  Navigator.of(context).pop(_NewChatAction.newDirectChat),
+            ),
+            ListTile(
+              leading: const Icon(Icons.meeting_room_outlined),
+              title: const Text('New Room'),
+              onTap: () => Navigator.of(context).pop(_NewChatAction.newRoom),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted || action == null) {
+      return;
+    }
+
+    switch (action) {
+      case _NewChatAction.discover:
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (context) => const DiscoverPage()));
+      case _NewChatAction.newDirectChat:
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (context) => const NewDirectChatPage()),
+        );
+      case _NewChatAction.newRoom:
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (context) => const NewRoomPage()));
+    }
+  }
+
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
     final pinned = rooms.where((room) => room.isPinned).toList();
     final unpinned = rooms.where((room) => !room.isPinned).toList();
@@ -270,6 +339,8 @@ class _RoomListPageState extends State<RoomListPage> {
 // =============================================================================
 // Private widgets
 // =============================================================================
+
+enum _NewChatAction { discover, newDirectChat, newRoom }
 
 class _SelectableRoomTile extends StatelessWidget {
   final RoomSummary room;
