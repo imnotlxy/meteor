@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/mock_messages.dart';
+import 'package:meteor/models/rust_mappers.dart';
+import 'package:meteor/src/bindings/bindings.dart';
 
 /// A pure chat content widget that displays messages and a compose bar.
 ///
@@ -12,12 +15,14 @@ import 'package:meteor/models/mock_messages.dart';
 /// provide [onBack] and [onEnterTwoPane] callbacks to coordinate responsive
 /// navigation.
 class ChatRoomPage extends StatefulWidget {
+  final String roomId;
   final String roomName;
   final VoidCallback? onBack;
   final VoidCallback? onEnterTwoPane;
 
   const ChatRoomPage({
     super.key,
+    required this.roomId,
     required this.roomName,
     this.onBack,
     this.onEnterTwoPane,
@@ -31,21 +36,54 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   late final FocusNode _inputFocusNode;
-  late List<ChatMessage> _messages;
+  late final StreamSubscription _messagesSubscription;
+  late final StreamSubscription _sentMessageSubscription;
+  List<ChatMessage> _messages = [];
+  List<String> _typingUsers = [];
   bool _canSend = false;
   bool _hasHandledTwoPaneTransition = false;
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _messages = MockMessages.generateMockMessages();
     _textController.addListener(_onTextChanged);
     _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
+    _messagesSubscription = ChatMessagesResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId) {
+        return;
+      }
+
+      setState(() {
+        _messages = response.toUiModels();
+        _typingUsers = response.typingUsers;
+        _isLoading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
+    });
+    _sentMessageSubscription = ChatMessageSent.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId) {
+        return;
+      }
+
+      setState(() {
+        _messages = [..._messages, response.message.toUiModel()];
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    });
+    RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
   }
 
   @override
   void dispose() {
+    _messagesSubscription.cancel();
+    _sentMessageSubscription.cancel();
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -84,22 +122,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
-    setState(() {
-      _messages.add(
-        ChatMessage(
-          id: 'sent_${DateTime.now().millisecondsSinceEpoch}',
-          senderId: MockMessages.currentUserId,
-          senderName: MockMessages.currentUserName,
-          body: text,
-          timestamp: DateTime.now(),
-          isMe: true,
-        ),
-      );
-      _textController.clear();
-      _canSend = false;
-    });
-
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    SendChatMessage(roomId: widget.roomId, body: text).sendSignalToRust();
+    _textController.clear();
+    _canSend = false;
     _inputFocusNode.requestFocus();
   }
 
@@ -147,10 +172,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           children: [
             _ChatHeader(roomName: widget.roomName, onBack: widget.onBack),
             Expanded(
-              child: _MessageList(
-                messages: _messages,
-                scrollController: _scrollController,
-              ),
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _MessageList(
+                      messages: _messages,
+                      typingUsers: _typingUsers,
+                      scrollController: _scrollController,
+                    ),
             ),
             _ComposeBar(
               textController: _textController,
@@ -220,9 +248,14 @@ class _ChatHeader extends StatelessWidget {
 
 class _MessageList extends StatelessWidget {
   final List<ChatMessage> messages;
+  final List<String> typingUsers;
   final ScrollController scrollController;
 
-  const _MessageList({required this.messages, required this.scrollController});
+  const _MessageList({
+    required this.messages,
+    required this.typingUsers,
+    required this.scrollController,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -234,7 +267,7 @@ class _MessageList extends StatelessWidget {
       itemCount: messages.length + 1,
       itemBuilder: (context, index) {
         if (index == 0) {
-          return _TypingIndicator(typingUsers: MockMessages.typingUsers);
+          return _TypingIndicator(typingUsers: typingUsers);
         }
 
         final messageIndex = messages.length - index;

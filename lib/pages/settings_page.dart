@@ -1,13 +1,48 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/login_page.dart';
+import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// A full-screen settings page that displays user account information
 /// and various application settings.
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late final StreamSubscription _accountSubscription;
+  AccountProfile? _accountInfo;
+
+  @override
+  void initState() {
+    super.initState();
+    _accountSubscription = AccountInfoResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _accountInfo = signalPack.message.toUiModel();
+      });
+    });
+    RequestAccountInfo().sendSignalToRust();
+  }
+
+  @override
+  void dispose() {
+    _accountSubscription.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -15,7 +50,7 @@ class SettingsPage extends StatelessWidget {
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         children: [
-          const _AccountHeader(),
+          _AccountHeader(accountInfo: _accountInfo),
           const Divider(),
           _buildSettingsSection(context),
           const Divider(),
@@ -62,7 +97,9 @@ class SettingsPage extends StatelessWidget {
 }
 
 class _AccountHeader extends StatelessWidget {
-  const _AccountHeader();
+  final AccountProfile? accountInfo;
+
+  const _AccountHeader({required this.accountInfo});
 
   void _copyToClipboard(BuildContext context, String text) {
     Clipboard.setData(ClipboardData(text: text));
@@ -73,14 +110,14 @@ class _AccountHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const String matrixId = '@user:matrix.org';
-    const String displayName = 'User Nickname';
+    final matrixId = accountInfo?.matrixId ?? 'Loading...';
+    final displayName = accountInfo?.displayName ?? 'Loading...';
 
     return Padding(
       padding: const EdgeInsets.all(16.0),
       child: Row(
         children: [
-          const Avatar(
+          Avatar(
             name: displayName,
             presenceState: PresenceState.online,
             radius: 32,
@@ -107,7 +144,9 @@ class _AccountHeader extends StatelessWidget {
                     ),
                     IconButton(
                       icon: const Icon(Icons.copy, size: 18),
-                      onPressed: () => _copyToClipboard(context, matrixId),
+                      onPressed: accountInfo == null
+                          ? null
+                          : () => _copyToClipboard(context, matrixId),
                       tooltip: 'Copy ID',
                     ),
                   ],

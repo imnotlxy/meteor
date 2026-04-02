@@ -1,12 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:meteor/constants/layout.dart';
-import 'package:meteor/models/mock_rooms.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/room_search_bar.dart';
 import 'package:meteor/widgets/room_tile.dart';
 
@@ -28,22 +31,42 @@ class _RoomListPageState extends State<RoomListPage> {
   static const int _rightPaneFlex = 68;
 
   late final ScrollController _roomListScrollController;
+  late final StreamSubscription _roomListSubscription;
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
   String _searchQuery = '';
   String? _selectedRoomId;
   bool? _wasTwoPane;
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
-    _rooms = MockRooms.generateMockRooms();
-    _filteredRooms = _rooms;
     _roomListScrollController = ScrollController();
+    _roomListSubscription = RoomListResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      if (!mounted) {
+        return;
+      }
+
+      final rooms = signalPack.message.toUiModels();
+      setState(() {
+        _isLoading = false;
+        _rooms = rooms;
+        _filteredRooms = _filterRooms(_searchQuery);
+        if (_selectedRoomId != null &&
+            !_rooms.any((room) => room.id == _selectedRoomId)) {
+          _selectedRoomId = null;
+        }
+      });
+    });
+    RequestRoomList().sendSignalToRust();
   }
 
   @override
   void dispose() {
+    _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     super.dispose();
   }
@@ -169,7 +192,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
     return KeyedSubtree(
       key: ValueKey(selectedRoom.id),
-      child: ChatRoomPage(roomName: selectedRoom.name),
+      child: ChatRoomPage(roomId: selectedRoom.id, roomName: selectedRoom.name),
     );
   }
 
@@ -178,6 +201,10 @@ class _RoomListPageState extends State<RoomListPage> {
   // ---------------------------------------------------------------------------
 
   Widget _buildRoomListBody({required bool isTwoPane}) {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
     if (_rooms.isEmpty) {
       return const _EmptyState();
     }
@@ -221,6 +248,7 @@ class _RoomListPageState extends State<RoomListPage> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => ChatRoomPage(
+          roomId: room.id,
           roomName: room.name,
           onBack: () => Navigator.of(context).pop(),
           onEnterTwoPane: () => Navigator.of(context).pop(),

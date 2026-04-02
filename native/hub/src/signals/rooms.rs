@@ -1,0 +1,36 @@
+use super::*;
+
+#[derive(Deserialize, DartSignal)]
+pub struct RequestRoomList;
+
+#[derive(Serialize, RustSignal)]
+pub struct RoomListResponse {
+    pub rooms: Vec<RoomSummaryData>,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub struct RoomSummaryData {
+    pub id: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub is_encrypted: bool,
+    pub is_pinned: bool,
+    pub last_message: Option<RoomMessageBriefData>,
+    pub unread_count: u32,
+    pub unread_mentions_count: u32,
+    pub presence_state: PresenceStateData,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub struct RoomMessageBriefData {
+    pub content: String,
+    pub timestamp_millis: i64,
+    pub sender_name: String,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub enum PresenceStateData {
+    Online,
+    Offline,
+    Unknown,
+}

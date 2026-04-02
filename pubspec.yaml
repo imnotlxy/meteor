@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  rinf: ^8.10.0
+  tuple: ^2.0.2
 
 dev_dependencies:
   flutter_test:
