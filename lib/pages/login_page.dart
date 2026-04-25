@@ -1,5 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:meteor/pages/room_list_page.dart';
+import 'package:meteor/src/bindings/bindings.dart';
 
 /// The entry point for users to sign in to their Matrix account.
 ///
@@ -74,8 +76,30 @@ class _LoginFormState extends State<_LoginForm> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
 
+  late final StreamSubscription _loginSubscription;
+  bool _isLoading = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _loginSubscription = LoginResponse.rustSignalStream.listen((signalPack) {
+      if (signalPack.message.success) {
+        // Navigation is handled by main.dart; no-op here to avoid setState after dispose.
+        return;
+      }
+      if (!mounted) return;
+      final response = signalPack.message;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = response.error ?? 'Login failed';
+      });
+    });
+  }
+
   @override
   void dispose() {
+    _loginSubscription.cancel();
     _serverController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
@@ -98,7 +122,18 @@ class _LoginFormState extends State<_LoginForm> {
               border: OutlineInputBorder(),
             ),
             keyboardType: TextInputType.url,
-            autofillHints: [AutofillHints.url],
+            autofillHints: const [AutofillHints.url],
+            enabled: !_isLoading,
+            validator: (value) {
+              if (value == null || value.isEmpty) {
+                return 'Please enter the homeserver URL';
+              }
+              final uri = Uri.tryParse(value.trim());
+              if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
+                return 'Please enter a valid URL, e.g. https://matrix.org';
+              }
+              return null;
+            },
           ),
           const SizedBox(height: 16),
           TextFormField(
@@ -109,7 +144,14 @@ class _LoginFormState extends State<_LoginForm> {
               prefixIcon: Icon(Icons.person),
               border: OutlineInputBorder(),
             ),
-            autofillHints: [AutofillHints.username],
+            autofillHints: const [AutofillHints.username],
+            enabled: !_isLoading,
+            validator: (value) {
+              if (value == null || value.isEmpty) {
+                return 'Please enter your username';
+              }
+              return null;
+            },
           ),
           const SizedBox(height: 16),
           TextFormField(
@@ -120,14 +162,41 @@ class _LoginFormState extends State<_LoginForm> {
               border: OutlineInputBorder(),
             ),
             obscureText: true,
-            autofillHints: [AutofillHints.password],
+            autofillHints: const [AutofillHints.password],
+            enabled: !_isLoading,
+            validator: (value) {
+              if (value == null || value.isEmpty) {
+                return 'Please enter your password';
+              }
+              return null;
+            },
           ),
           const SizedBox(height: 24),
+          if (_errorMessage != null) ...[
+            Text(
+              _errorMessage!,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                fontSize: 14,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+          ],
           FilledButton(
-            onPressed: _handleLogin,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 4),
-              child: Text('Sign In'),
+            onPressed: _isLoading ? null : _handleLogin,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: _isLoading
+                  ? SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                      ),
+                    )
+                  : const Text('Sign In'),
             ),
           ),
         ],
@@ -136,8 +205,19 @@ class _LoginFormState extends State<_LoginForm> {
   }
 
   void _handleLogin() {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (context) => const RoomListPage()),
-    );
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    LoginRequest(
+      homeserverUrl: _serverController.text.trim(),
+      username: _usernameController.text.trim(),
+      password: _passwordController.text,
+    ).sendSignalToRust();
   }
 }

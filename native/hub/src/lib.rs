@@ -1,5 +1,6 @@
-//! Entry point of the Rust-side mock data hub.
+//! Entry point of the Rust-side Matrix client hub.
 
+mod client;
 mod handlers;
 mod mock_data;
 mod signals;
@@ -11,6 +12,10 @@ write_interface!();
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    spawn(client::try_restore_session());
+
+    spawn(handlers::handle_login_requests());
+    spawn(handlers::handle_logout_requests());
     spawn(handlers::handle_room_list_requests());
     spawn(handlers::handle_chat_messages_requests());
     spawn(handlers::handle_send_chat_message_requests());

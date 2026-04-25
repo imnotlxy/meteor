@@ -1,0 +1,22 @@
+use super::*;
+
+#[derive(Deserialize, DartSignal)]
+pub struct LoginRequest {
+    pub homeserver_url: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct LoginResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct LogoutRequest;
+
+#[derive(Serialize, RustSignal)]
+pub struct LogoutResponse {
+    pub success: bool,
+}

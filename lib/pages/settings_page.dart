@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
 
@@ -19,7 +18,9 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final StreamSubscription _accountSubscription;
+  late final StreamSubscription _logoutSubscription;
   AccountProfile? _accountInfo;
+  bool _isLoggingOut = false;
 
   @override
   void initState() {
@@ -35,12 +36,26 @@ class _SettingsPageState extends State<SettingsPage> {
         _accountInfo = signalPack.message.toUiModel();
       });
     });
+    _logoutSubscription = LogoutResponse.rustSignalStream.listen((signalPack) {
+      if (signalPack.message.success) {
+        // Navigation is handled by main.dart; no-op here to avoid setState after dispose.
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _isLoggingOut = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Logout failed')),
+      );
+    });
     RequestAccountInfo().sendSignalToRust();
   }
 
   @override
   void dispose() {
     _accountSubscription.cancel();
+    _logoutSubscription.cancel();
     super.dispose();
   }
 
@@ -54,7 +69,10 @@ class _SettingsPageState extends State<SettingsPage> {
           const Divider(),
           _buildSettingsSection(context),
           const Divider(),
-          const _LogoutButton(),
+          _LogoutButton(
+            isLoading: _isLoggingOut,
+            onLogout: _performLogout,
+          ),
         ],
       ),
     );
@@ -93,6 +111,38 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _performLogout() async {
+    final bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Logout'),
+        content: const Text(
+          'Are you sure you want to logout? Your local chat history will be cleared.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(
+              'Logout',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true && mounted) {
+      setState(() {
+        _isLoggingOut = true;
+      });
+      LogoutRequest().sendSignalToRust();
+    }
   }
 }
 
@@ -183,39 +233,10 @@ class _SettingsTile extends StatelessWidget {
 }
 
 class _LogoutButton extends StatelessWidget {
-  const _LogoutButton();
+  final bool isLoading;
+  final VoidCallback onLogout;
 
-  Future<void> _showLogoutDialog(BuildContext context) async {
-    final bool? confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Logout'),
-        content: const Text(
-          'Are you sure you want to logout? Your local chat history will be cleared.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              'Logout',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm == true && context.mounted) {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => const LoginPage()),
-        (route) => false,
-      );
-    }
-  }
+  const _LogoutButton({required this.isLoading, required this.onLogout});
 
   @override
   Widget build(BuildContext context) {
@@ -225,7 +246,14 @@ class _LogoutButton extends StatelessWidget {
         'Logout',
         style: TextStyle(color: Theme.of(context).colorScheme.error),
       ),
-      onTap: () => _showLogoutDialog(context),
+      trailing: isLoading
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : null,
+      onTap: isLoading ? null : onLogout,
     );
   }
 }

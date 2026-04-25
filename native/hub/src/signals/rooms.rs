@@ -30,7 +30,5 @@ pub struct RoomMessageBriefData {
 
 #[derive(Serialize, SignalPiece)]
 pub enum PresenceStateData {
-    Online,
-    Offline,
     Unknown,
 }

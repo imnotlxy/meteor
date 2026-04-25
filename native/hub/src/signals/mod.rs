@@ -2,12 +2,14 @@ use rinf::{DartSignal, RustSignal, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 mod account;
+mod auth;
 mod discover;
 mod messages;
 mod rooms;
 mod users;
 
 pub use account::*;
+pub use auth::*;
 pub use discover::*;
 pub use messages::*;
 pub use rooms::*;
