@@ -314,13 +314,26 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
 }
 
 async fn build_last_message(room: &Room) -> Option<RoomMessageBriefData> {
-    let latest = room.new_latest_event();
+    let latest = room.latest_event();
     match latest {
         LatestEventValue::Remote(event) => extract_message(&event, room).await,
-        LatestEventValue::LocalIsSending(_) | LatestEventValue::LocalCannotBeSent(_) => {
+        LatestEventValue::RemoteInvite {
+            inviter,
+            timestamp,
+            ..
+        } => Some(RoomMessageBriefData {
+            content: "Invited you to this room".to_string(),
+            timestamp_millis: timestamp.get().into(),
+            sender_name: inviter
+                .map(|user_id| user_id.to_string())
+                .unwrap_or_else(|| "System".to_string()),
+        }),
+        LatestEventValue::LocalIsSending(_)
+        | LatestEventValue::LocalHasBeenSent { .. }
+        | LatestEventValue::LocalCannotBeSent(_) => {
             // For local events, use the timestamp from the room helper
             let timestamp_millis = room
-                .new_latest_event_timestamp()
+                .latest_event_timestamp()
                 .map(|t| t.get().into())
                 .unwrap_or(0);
             Some(RoomMessageBriefData {
@@ -493,7 +506,7 @@ pub async fn send_room_message(
 
     match room.send(content).await {
         Ok(response) => {
-            let event_id = response.event_id.to_string();
+            let event_id = response.response.event_id.to_string();
             let timestamp_millis = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
