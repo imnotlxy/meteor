@@ -20,3 +20,8 @@ pub struct LogoutRequest;
 pub struct LogoutResponse {
     pub success: bool,
 }
+
+#[derive(Serialize, RustSignal)]
+pub struct SessionRestoreResponse {
+    pub restored: bool,
+}

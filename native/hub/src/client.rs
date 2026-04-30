@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::signals::{
     LoginResponse, LogoutResponse, PresenceStateData, RoomListResponse, RoomMessageBriefData,
-    RoomSummaryData,
+    RoomSummaryData, SessionRestoreResponse,
 };
 use rinf::RustSignal;
 
@@ -65,6 +65,7 @@ fn remove_stored_session() {
 
 pub async fn try_restore_session() {
     let Some(stored) = read_stored_session() else {
+        SessionRestoreResponse { restored: false }.send_signal_to_dart();
         return;
     };
 
@@ -77,6 +78,7 @@ pub async fn try_restore_session() {
         Ok(c) => Arc::new(c),
         Err(_) => {
             remove_stored_session();
+            SessionRestoreResponse { restored: false }.send_signal_to_dart();
             return;
         }
     };
@@ -84,16 +86,16 @@ pub async fn try_restore_session() {
     let session: matrix_sdk::AuthSession = stored.session.into();
     if client.restore_session(session).await.is_err() {
         remove_stored_session();
+        SessionRestoreResponse { restored: false }.send_signal_to_dart();
         return;
     }
 
-    let _ = start_sync(client.clone()).await;
-
-    LoginResponse {
-        success: true,
-        error: None,
+    if start_sync(client.clone()).await.is_err() {
+        SessionRestoreResponse { restored: false }.send_signal_to_dart();
+        return;
     }
-    .send_signal_to_dart();
+
+    SessionRestoreResponse { restored: true }.send_signal_to_dart();
 }
 
 pub async fn login(homeserver_url: String, username: String, password: String) -> LoginResponse {

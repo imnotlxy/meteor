@@ -16,6 +16,8 @@ Future<void> main() async {
   runApp(const MainApp());
 }
 
+enum AppAuthState { checking, authenticated, unauthenticated }
+
 class MainApp extends StatefulWidget {
   const MainApp({super.key});
 
@@ -27,7 +29,9 @@ class _MainAppState extends State<MainApp> {
   late final AppLifecycleListener _listener;
   late final StreamSubscription _loginSubscription;
   late final StreamSubscription _logoutSubscription;
+  late final StreamSubscription _sessionRestoreSubscription;
   final _navigatorKey = GlobalKey<NavigatorState>();
+  AppAuthState _authState = AppAuthState.checking;
 
   @override
   void initState() {
@@ -40,20 +44,22 @@ class _MainAppState extends State<MainApp> {
     );
     _loginSubscription = LoginResponse.rustSignalStream.listen((signalPack) {
       if (signalPack.message.success) {
-        _navigatorKey.currentState?.pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const RoomListPage()),
-          (route) => false,
-        );
+        _showRootScreen(AppAuthState.authenticated);
       }
     });
     _logoutSubscription = LogoutResponse.rustSignalStream.listen((signalPack) {
       if (signalPack.message.success) {
-        _navigatorKey.currentState?.pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LoginPage()),
-          (route) => false,
-        );
+        _showRootScreen(AppAuthState.unauthenticated);
       }
     });
+    _sessionRestoreSubscription = SessionRestoreResponse.rustSignalStream.listen((signalPack) {
+      _handleSessionRestore(signalPack.message.restored);
+    });
+
+    final latestRestoreSignal = SessionRestoreResponse.latestRustSignal;
+    if (latestRestoreSignal != null) {
+      _handleSessionRestore(latestRestoreSignal.message.restored);
+    }
   }
 
   @override
@@ -61,20 +67,89 @@ class _MainAppState extends State<MainApp> {
     _listener.dispose();
     _loginSubscription.cancel();
     _logoutSubscription.cancel();
+    _sessionRestoreSubscription.cancel();
     super.dispose();
+  }
+
+  void _setAuthState(AppAuthState state) {
+    if (!mounted || _authState == state) {
+      return;
+    }
+    setState(() {
+      _authState = state;
+    });
+  }
+
+  void _showRootScreen(AppAuthState state) {
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    _setAuthState(state);
+  }
+
+  void _handleSessionRestore(bool restored) {
+    if (restored) {
+      _showRootScreen(AppAuthState.authenticated);
+      return;
+    }
+    _showRootScreen(AppAuthState.unauthenticated);
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
-      home: const LoginPage(),
+      home: _AppRoot(authState: _authState),
       theme: ThemeData(colorSchemeSeed: colorSchemeSeed),
       darkTheme: ThemeData(
         brightness: Brightness.dark,
         colorSchemeSeed: colorSchemeSeed,
       ),
       debugShowCheckedModeBanner: false,
+    );
+  }
+}
+
+class _AppRoot extends StatelessWidget {
+  const _AppRoot({required this.authState});
+
+  final AppAuthState authState;
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (authState) {
+      AppAuthState.checking => const _StartupPage(),
+      AppAuthState.authenticated => const RoomListPage(),
+      AppAuthState.unauthenticated => const LoginPage(),
+    };
+  }
+}
+
+class _StartupPage extends StatelessWidget {
+  const _StartupPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(color: colorScheme.primary),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Restoring session...',
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
