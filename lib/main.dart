@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list_page.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:rinf/rinf.dart';
 
 import 'src/bindings/bindings.dart';
@@ -12,14 +14,18 @@ const Color colorSchemeSeed = Colors.blue;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final appSupportDirectory = await getApplicationSupportDirectory();
+  final dataDir = '${appSupportDirectory.path}${Platform.pathSeparator}meteor';
   await initializeRust(assignRustSignal);
-  runApp(const MainApp());
+  runApp(MainApp(dataDir: dataDir));
 }
 
 enum AppAuthState { checking, authenticated, unauthenticated }
 
 class MainApp extends StatefulWidget {
-  const MainApp({super.key});
+  const MainApp({required this.dataDir, super.key});
+
+  final String dataDir;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -52,14 +58,16 @@ class _MainAppState extends State<MainApp> {
         _showRootScreen(AppAuthState.unauthenticated);
       }
     });
-    _sessionRestoreSubscription = SessionRestoreResponse.rustSignalStream.listen((signalPack) {
-      _handleSessionRestore(signalPack.message.restored);
-    });
+    _sessionRestoreSubscription = SessionRestoreResponse.rustSignalStream
+        .listen((signalPack) {
+          _handleSessionRestore(signalPack.message.restored);
+        });
 
     final latestRestoreSignal = SessionRestoreResponse.latestRustSignal;
     if (latestRestoreSignal != null) {
       _handleSessionRestore(latestRestoreSignal.message.restored);
     }
+    StorageConfigRequest(dataDir: widget.dataDir).sendSignalToRust();
   }
 
   @override

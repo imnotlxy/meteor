@@ -12,8 +12,7 @@ write_interface!();
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    spawn(client::try_restore_session());
-
+    spawn(handlers::handle_storage_config_requests());
     spawn(handlers::handle_login_requests());
     spawn(handlers::handle_logout_requests());
     spawn(handlers::handle_room_list_requests());
@@ -22,6 +21,14 @@ async fn main() {
     spawn(handlers::handle_discover_rooms_requests());
     spawn(handlers::handle_direct_chat_users_requests());
     spawn(handlers::handle_account_info_requests());
+    spawn(handlers::handle_verification_status_requests());
+    spawn(handlers::handle_recover_with_key_requests());
+    spawn(handlers::handle_enable_backup_requests());
+    spawn(handlers::handle_reset_backup_requests());
+    spawn(handlers::handle_start_sas_verification_requests());
+    spawn(handlers::handle_poll_sas_verification_requests());
+    spawn(handlers::handle_confirm_sas_verification_requests());
+    spawn(handlers::handle_cancel_sas_verification_requests());
 
     dart_shutdown().await;
 }

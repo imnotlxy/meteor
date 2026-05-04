@@ -28,6 +28,7 @@ pub struct RoomMessageBriefData {
     pub sender_name: String,
 }
 
+#[allow(dead_code)]
 #[derive(Serialize, SignalPiece)]
 pub enum PresenceStateData {
     Online,

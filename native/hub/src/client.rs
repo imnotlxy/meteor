@@ -1,22 +1,37 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc, sync::OnceLock};
 
+use futures_util::StreamExt;
 use matrix_sdk::{
-    Client, Room, authentication::matrix::MatrixSession, config::SyncSettings,
-    deserialized_responses::TimelineEvent, latest_events::LatestEventValue, room::MessagesOptions,
-    ruma::events::room::message::RoomMessageEventContent,
+    Client, Room,
+    authentication::matrix::MatrixSession,
+    config::SyncSettings,
+    deserialized_responses::TimelineEvent,
+    encryption::{
+        VerificationState,
+        recovery::RecoveryState,
+        verification::{SasState, SasVerification},
+    },
+    latest_events::LatestEventValue,
+    room::MessagesOptions,
+    ruma::{DeviceId, events::room::message::RoomMessageEventContent},
 };
 use once_cell::sync::Lazy;
-use tokio::sync::RwLock;
+use tokio::{spawn, sync::RwLock};
 use tokio_util::sync::CancellationToken;
 
 use crate::signals::{
-    LoginResponse, LogoutResponse, PresenceStateData, RoomListResponse, RoomMessageBriefData,
-    RoomSummaryData, SessionRestoreResponse,
+    EnableBackupResponse, LoginResponse, LogoutResponse, OwnDeviceVerificationStatusData,
+    PresenceStateData, RecoverWithKeyResponse, RecoveryStateData, ResetBackupResponse,
+    RoomListResponse, RoomMessageBriefData, RoomSummaryData, SasVerificationData,
+    SasVerificationStateData, SessionRestoreResponse, VerificationDeviceData,
+    VerificationEmojiData, VerificationStatusResponse,
 };
 use rinf::RustSignal;
 
 static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
 static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(|| RwLock::new(None));
+static ACTIVE_SAS: Lazy<RwLock<Option<ActiveSasVerification>>> = Lazy::new(|| RwLock::new(None));
+static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
@@ -27,18 +42,42 @@ struct StoredSession {
     session: MatrixSession,
 }
 
-fn app_data_dir() -> std::path::PathBuf {
+#[derive(Clone)]
+struct ActiveSasVerification {
+    device_id: String,
+    sas: SasVerification,
+}
+
+pub async fn configure_app_data_dir(path: String) {
+    if APP_DATA_DIR.set(PathBuf::from(path)).is_err() {
+        return;
+    }
+    try_restore_session().await;
+}
+
+fn app_data_dir() -> PathBuf {
+    if let Some(path) = APP_DATA_DIR.get() {
+        return path.clone();
+    }
+
     dirs::data_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .unwrap_or_else(|| PathBuf::from("."))
         .join(APP_NAME)
 }
 
-fn session_path() -> std::path::PathBuf {
+fn session_path() -> PathBuf {
     app_data_dir().join(SESSION_FILE)
 }
 
-fn data_path() -> std::path::PathBuf {
+fn data_path() -> PathBuf {
     app_data_dir().join("data")
+}
+
+fn ensure_data_path() -> Result<PathBuf, String> {
+    let path = data_path();
+    std::fs::create_dir_all(&path)
+        .map_err(|e| format!("Failed to create data directory {}: {}", path.display(), e))?;
+    Ok(path)
 }
 
 fn read_stored_session() -> Option<StoredSession> {
@@ -69,9 +108,14 @@ pub async fn try_restore_session() {
         return;
     };
 
+    let Ok(data_path) = ensure_data_path() else {
+        remove_stored_session();
+        return;
+    };
+
     let client = match Client::builder()
         .homeserver_url(&stored.homeserver_url)
-        .sqlite_store(data_path(), None)
+        .sqlite_store(data_path, None)
         .build()
         .await
     {
@@ -133,9 +177,19 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         }
     };
 
+    let data_path = match ensure_data_path() {
+        Ok(path) => path,
+        Err(e) => {
+            return LoginResponse {
+                success: false,
+                error: Some(e),
+            };
+        }
+    };
+
     let client = match Client::builder()
         .homeserver_url(&homeserver_url)
-        .sqlite_store(data_path(), None)
+        .sqlite_store(data_path, None)
         .build()
         .await
     {
@@ -231,6 +285,10 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     drop(token_guard);
 
     let _ = client.event_cache().subscribe();
+    client
+        .encryption()
+        .wait_for_e2ee_initialization_tasks()
+        .await;
 
     // Send initial room list before starting sync loop
     let rooms = build_room_list(&client).await;
@@ -265,6 +323,336 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     });
 
     Ok(())
+}
+
+async fn current_client() -> Result<Arc<Client>, String> {
+    let client_guard = CLIENT.read().await;
+    let Some(client) = client_guard.as_ref().cloned() else {
+        return Err("Not logged in".to_string());
+    };
+    Ok(client)
+}
+
+pub async fn current_verification_status() -> VerificationStatusResponse {
+    match build_verification_status().await {
+        Ok(response) => response,
+        Err(error) => VerificationStatusResponse {
+            own_device_status: OwnDeviceVerificationStatusData::Unknown,
+            recovery_state: RecoveryStateData::Unknown,
+            devices: Vec::new(),
+            active_sas: None,
+            error: Some(error),
+        },
+    }
+}
+
+async fn build_verification_status() -> Result<VerificationStatusResponse, String> {
+    let client = current_client().await?;
+    client
+        .encryption()
+        .wait_for_e2ee_initialization_tasks()
+        .await;
+
+    let own_device_status = match client.encryption().verification_state().get() {
+        VerificationState::Unknown => OwnDeviceVerificationStatusData::Unknown,
+        VerificationState::Verified => OwnDeviceVerificationStatusData::Verified,
+        VerificationState::Unverified => OwnDeviceVerificationStatusData::Unverified,
+    };
+
+    let recovery_state = match client.encryption().recovery().state() {
+        RecoveryState::Enabled => RecoveryStateData::Enabled,
+        RecoveryState::Disabled => RecoveryStateData::Disabled,
+        RecoveryState::Incomplete => RecoveryStateData::Incomplete,
+        _ => RecoveryStateData::Unknown,
+    };
+
+    let user_id = client
+        .user_id()
+        .ok_or_else(|| "Missing user id".to_string())?;
+    let current_device_id = client.device_id().map(|id| id.to_string());
+    let user_devices = client
+        .encryption()
+        .get_user_devices(user_id)
+        .await
+        .map_err(|e| format!("Failed to load devices: {}", e))?;
+    let devices = user_devices
+        .devices()
+        .map(|device| {
+            let device_id = device.device_id().to_string();
+            VerificationDeviceData {
+                is_current_device: current_device_id.as_deref() == Some(device_id.as_str()),
+                device_id,
+                display_name: device.display_name().map(str::to_owned),
+                is_verified: device.is_verified(),
+                is_cross_signed: device.is_verified_with_cross_signing(),
+            }
+        })
+        .collect();
+
+    let active_sas = current_active_sas().await;
+
+    Ok(VerificationStatusResponse {
+        own_device_status,
+        recovery_state,
+        devices,
+        active_sas,
+        error: None,
+    })
+}
+
+pub async fn recover_with_key(recovery_key: String) -> RecoverWithKeyResponse {
+    let client = match current_client().await {
+        Ok(client) => client,
+        Err(error) => {
+            return RecoverWithKeyResponse {
+                success: false,
+                error: Some(error),
+            };
+        }
+    };
+
+    match client
+        .encryption()
+        .recovery()
+        .recover(recovery_key.trim())
+        .await
+    {
+        Ok(()) => {
+            current_verification_status().await.send_signal_to_dart();
+            RecoverWithKeyResponse {
+                success: true,
+                error: None,
+            }
+        }
+        Err(e) => RecoverWithKeyResponse {
+            success: false,
+            error: Some(format!("Recovery failed: {}", e)),
+        },
+    }
+}
+
+pub async fn enable_backup() -> EnableBackupResponse {
+    let client = match current_client().await {
+        Ok(client) => client,
+        Err(error) => {
+            return EnableBackupResponse {
+                success: false,
+                recovery_key: None,
+                error: Some(error),
+            };
+        }
+    };
+
+    match client.encryption().recovery().enable().await {
+        Ok(recovery_key) => {
+            current_verification_status().await.send_signal_to_dart();
+            EnableBackupResponse {
+                success: true,
+                recovery_key: Some(recovery_key.to_string()),
+                error: None,
+            }
+        }
+        Err(e) => EnableBackupResponse {
+            success: false,
+            recovery_key: None,
+            error: Some(format!("Failed to enable backup: {}", e)),
+        },
+    }
+}
+
+pub async fn reset_backup() -> ResetBackupResponse {
+    let client = match current_client().await {
+        Ok(client) => client,
+        Err(error) => {
+            return ResetBackupResponse {
+                success: false,
+                recovery_key: None,
+                error: Some(error),
+            };
+        }
+    };
+
+    match client.encryption().recovery().reset_key().await {
+        Ok(recovery_key) => {
+            current_verification_status().await.send_signal_to_dart();
+            ResetBackupResponse {
+                success: true,
+                recovery_key: Some(recovery_key.to_string()),
+                error: None,
+            }
+        }
+        Err(e) => ResetBackupResponse {
+            success: false,
+            recovery_key: None,
+            error: Some(format!("Failed to reset backup: {}", e)),
+        },
+    }
+}
+
+pub async fn start_sas_verification(device_id: String) -> Result<(), String> {
+    let client = current_client().await?;
+    let user_id = client
+        .user_id()
+        .ok_or_else(|| "Missing user id".to_string())?;
+    let parsed_device_id = <&DeviceId>::try_from(device_id.as_str())
+        .map_err(|e| format!("Invalid device id: {}", e))?;
+    let Some(device) = client
+        .encryption()
+        .get_device(user_id, parsed_device_id)
+        .await
+        .map_err(|e| format!("Failed to load device: {}", e))?
+    else {
+        return Err("Device not found".to_string());
+    };
+
+    let request = device
+        .request_verification()
+        .await
+        .map_err(|e| format!("Failed to request verification: {}", e))?;
+    spawn(async move {
+        match wait_for_sas(request).await {
+            Ok(sas) => {
+                let mut sas_guard = ACTIVE_SAS.write().await;
+                *sas_guard = Some(ActiveSasVerification { device_id, sas });
+                drop(sas_guard);
+
+                current_verification_status().await.send_signal_to_dart();
+            }
+            Err(error) => send_verification_status_error(error).await,
+        }
+    });
+
+    Ok(())
+}
+
+async fn send_verification_status_error(error: String) {
+    let mut status = current_verification_status().await;
+    status.error = Some(error);
+    status.send_signal_to_dart();
+}
+
+async fn wait_for_sas(
+    request: matrix_sdk::encryption::verification::VerificationRequest,
+) -> Result<SasVerification, String> {
+    if request.is_ready() {
+        return request
+            .start_sas()
+            .await
+            .map_err(|e| format!("Failed to start emoji verification: {}", e))?
+            .ok_or_else(|| "Emoji verification is not available".to_string());
+    }
+
+    let mut changes = request.changes();
+    while let Some(state) = changes.next().await {
+        match state {
+            matrix_sdk::encryption::verification::VerificationRequestState::Ready { .. } => {
+                return request
+                    .start_sas()
+                    .await
+                    .map_err(|e| format!("Failed to start emoji verification: {}", e))?
+                    .ok_or_else(|| "Emoji verification is not available".to_string());
+            }
+            matrix_sdk::encryption::verification::VerificationRequestState::Transitioned {
+                verification,
+            } => {
+                return verification.sas().ok_or_else(|| {
+                    "The other device chose an unsupported verification method".to_string()
+                });
+            }
+            matrix_sdk::encryption::verification::VerificationRequestState::Cancelled(info) => {
+                return Err(format!("Verification cancelled: {}", info.reason()));
+            }
+            matrix_sdk::encryption::verification::VerificationRequestState::Done => {
+                return Err("Verification finished before emoji comparison".to_string());
+            }
+            _ => {}
+        }
+    }
+
+    Err("Verification request ended unexpectedly".to_string())
+}
+
+pub async fn poll_sas_verification() {
+    current_verification_status().await.send_signal_to_dart();
+}
+
+pub async fn confirm_sas_verification() -> Result<(), String> {
+    let active_sas = {
+        let sas_guard = ACTIVE_SAS.read().await;
+        sas_guard.as_ref().cloned()
+    };
+    let Some(active_sas) = active_sas else {
+        return Err("No active emoji verification".to_string());
+    };
+
+    active_sas
+        .sas
+        .confirm()
+        .await
+        .map_err(|e| format!("Failed to confirm verification: {}", e))?;
+
+    current_verification_status().await.send_signal_to_dart();
+    Ok(())
+}
+
+pub async fn cancel_sas_verification() {
+    let active_sas = {
+        let mut sas_guard = ACTIVE_SAS.write().await;
+        sas_guard.take()
+    };
+
+    if let Some(active_sas) = active_sas {
+        let _ = active_sas.sas.cancel().await;
+    }
+    current_verification_status().await.send_signal_to_dart();
+}
+
+async fn current_active_sas() -> Option<SasVerificationData> {
+    let active_sas = {
+        let sas_guard = ACTIVE_SAS.read().await;
+        sas_guard.as_ref().cloned()
+    }?;
+
+    let state = if active_sas.sas.is_done() {
+        let mut sas_guard = ACTIVE_SAS.write().await;
+        *sas_guard = None;
+        SasVerificationStateData::Done
+    } else if active_sas.sas.is_cancelled() {
+        let mut sas_guard = ACTIVE_SAS.write().await;
+        *sas_guard = None;
+        SasVerificationStateData::Cancelled
+    } else {
+        match active_sas.sas.state() {
+            SasState::Created { .. } | SasState::Started { .. } => {
+                SasVerificationStateData::Requested
+            }
+            SasState::Accepted { .. } => SasVerificationStateData::Accepted,
+            SasState::KeysExchanged { .. } => SasVerificationStateData::ReadyToCompare,
+            SasState::Confirmed => SasVerificationStateData::Confirmed,
+            SasState::Done { .. } => SasVerificationStateData::Done,
+            SasState::Cancelled(_) => SasVerificationStateData::Cancelled,
+        }
+    };
+
+    let emojis = active_sas
+        .sas
+        .emoji()
+        .map(|emojis| {
+            emojis
+                .iter()
+                .map(|emoji| VerificationEmojiData {
+                    symbol: emoji.symbol.to_string(),
+                    description: emoji.description.to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Some(SasVerificationData {
+        device_id: active_sas.device_id,
+        state,
+        emojis,
+    })
 }
 
 async fn build_room_list(client: &Client) -> Vec<RoomSummaryData> {
@@ -320,9 +708,7 @@ async fn build_last_message(room: &Room) -> Option<RoomMessageBriefData> {
     match latest {
         LatestEventValue::Remote(event) => extract_message(&event, room).await,
         LatestEventValue::RemoteInvite {
-            inviter,
-            timestamp,
-            ..
+            inviter, timestamp, ..
         } => Some(RoomMessageBriefData {
             content: "Invited you to this room".to_string(),
             timestamp_millis: timestamp.get().into(),

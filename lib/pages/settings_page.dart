@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
 
@@ -45,9 +46,9 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         _isLoggingOut = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Logout failed')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Logout failed')));
     });
     RequestAccountInfo().sendSignalToRust();
   }
@@ -69,10 +70,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const Divider(),
           _buildSettingsSection(context),
           const Divider(),
-          _LogoutButton(
-            isLoading: _isLoggingOut,
-            onLogout: _performLogout,
-          ),
+          _LogoutButton(isLoading: _isLoggingOut, onLogout: _performLogout),
         ],
       ),
     );
@@ -99,7 +97,9 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.lock_outline,
           title: 'Encryption',
           onTap: () {
-            // TODO: Implement Encryption settings
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const EncryptionPage()));
           },
         ),
         _SettingsTile(

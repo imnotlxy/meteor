@@ -1,6 +1,11 @@
 use super::*;
 
 #[derive(Deserialize, DartSignal)]
+pub struct StorageConfigRequest {
+    pub data_dir: String,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct LoginRequest {
     pub homeserver_url: String,
     pub username: String,
