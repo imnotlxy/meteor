@@ -37,7 +37,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final ScrollController _scrollController = ScrollController();
   late final FocusNode _inputFocusNode;
   late final StreamSubscription _messagesSubscription;
-  late final StreamSubscription _sentMessageSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
   bool _canSend = false;
@@ -64,26 +63,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       });
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
     });
-    _sentMessageSubscription = ChatMessageSent.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId) {
-        return;
-      }
-
-      setState(() {
-        _messages = [..._messages, response.message.toUiModel()];
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
-    });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
   }
 
   @override
   void dispose() {
     _messagesSubscription.cancel();
-    _sentMessageSubscription.cancel();
     _textController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -133,17 +118,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
     _scrollController.jumpTo(_scrollController.position.minScrollExtent);
-  }
-
-  void _scrollToBottom() {
-    if (!_scrollController.hasClients) {
-      return;
-    }
-    _scrollController.animateTo(
-      _scrollController.position.minScrollExtent,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-    );
   }
 
   @override

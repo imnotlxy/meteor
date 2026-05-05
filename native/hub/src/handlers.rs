@@ -1,13 +1,13 @@
 use crate::client;
 use crate::mock_data;
 use crate::signals::{
-    CancelSasVerificationRequest, ChatMessageSent, ChatMessagesResponse,
-    ConfirmSasVerificationRequest, ConfirmSasVerificationResponse, DirectChatUsersResponse,
-    DiscoverRoomsResponse, EnableBackupRequest, LoginRequest, LogoutRequest,
-    PollSasVerificationRequest, RecoverWithKeyRequest, RequestAccountInfo, RequestChatMessages,
-    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomList, RequestVerificationStatus,
-    ResetBackupRequest, RoomListResponse, SendChatMessage, StartSasVerificationRequest,
-    StartSasVerificationResponse, StorageConfigRequest,
+    CancelSasVerificationRequest, ChatMessagesResponse, ConfirmSasVerificationRequest,
+    ConfirmSasVerificationResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
+    EnableBackupRequest, LoginRequest, LogoutRequest, PollSasVerificationRequest,
+    RecoverWithKeyRequest, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
+    RequestDiscoverRooms, RequestRoomList, RequestVerificationStatus, ResetBackupRequest,
+    RoomListResponse, SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
+    StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -53,19 +53,11 @@ pub async fn handle_chat_messages_requests() {
     while let Some(signal_pack) = receiver.recv().await {
         let room_id = signal_pack.message.room_id;
         let messages = client::get_room_messages(&room_id).await;
-        let account_info = client::current_account_info().await;
-        let current_user_id = account_info
-            .as_ref()
-            .map(|info| info.matrix_id.clone())
-            .unwrap_or_default();
-        let current_user_name = account_info
-            .map(|info| info.display_name)
-            .unwrap_or_else(|| current_user_id.clone());
         ChatMessagesResponse {
             room_id: room_id.clone(),
             messages,
-            current_user_id,
-            current_user_name,
+            current_user_id: String::new(),
+            current_user_name: String::new(),
             typing_users: Vec::new(),
         }
         .send_signal_to_dart();
@@ -78,13 +70,7 @@ pub async fn handle_send_chat_message_requests() {
     while let Some(signal_pack) = receiver.recv().await {
         let room_id = signal_pack.message.room_id;
         let body = signal_pack.message.body;
-        if let Some(message) = client::send_room_message(&room_id, body).await {
-            ChatMessageSent {
-                room_id: room_id.clone(),
-                message,
-            }
-            .send_signal_to_dart();
-        }
+        client::send_room_message(&room_id, body).await;
     }
 }
 

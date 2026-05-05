@@ -1,6 +1,8 @@
-use std::{path::PathBuf, sync::Arc, sync::OnceLock};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, sync::OnceLock};
 
+use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
+use futures_util::future::{BoxFuture, FutureExt, Shared};
 use matrix_sdk::{
     Client, Room,
     authentication::matrix::MatrixSession,
@@ -12,18 +14,18 @@ use matrix_sdk::{
         verification::{SasState, SasVerification},
     },
     latest_events::LatestEventValue,
-    room::MessagesOptions,
     ruma::{DeviceId, events::room::message::RoomMessageEventContent},
 };
+use matrix_sdk_ui::timeline::{Timeline, TimelineDetails, TimelineItem};
 use once_cell::sync::Lazy;
-use tokio::{spawn, sync::RwLock};
+use tokio::{spawn, sync::RwLock, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use crate::signals::{
-    EnableBackupResponse, LoginResponse, LogoutResponse, OwnDeviceVerificationStatusData,
-    PresenceStateData, RecoverWithKeyResponse, RecoveryStateData, ResetBackupResponse,
-    RoomListResponse, RoomMessageBriefData, RoomSummaryData, SasVerificationData,
-    SasVerificationStateData, SessionRestoreResponse, VerificationDeviceData,
+    ChatMessageData, ChatMessagesResponse, EnableBackupResponse, LoginResponse, LogoutResponse,
+    OwnDeviceVerificationStatusData, PresenceStateData, RecoverWithKeyResponse, RecoveryStateData,
+    ResetBackupResponse, RoomListResponse, RoomMessageBriefData, RoomSummaryData,
+    SasVerificationData, SasVerificationStateData, SessionRestoreResponse, VerificationDeviceData,
     VerificationEmojiData, VerificationStatusResponse,
 };
 use rinf::RustSignal;
@@ -31,6 +33,8 @@ use rinf::RustSignal;
 static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
 static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(|| RwLock::new(None));
 static ACTIVE_SAS: Lazy<RwLock<Option<ActiveSasVerification>>> = Lazy::new(|| RwLock::new(None));
+static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
+    Lazy::new(|| RwLock::new(HashMap::new()));
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 const APP_NAME: &str = "meteor";
@@ -46,6 +50,23 @@ struct StoredSession {
 struct ActiveSasVerification {
     device_id: String,
     sas: SasVerification,
+}
+
+struct RoomTimelineState {
+    timeline: Arc<Timeline>,
+    messages: Arc<RwLock<Vec<ChatMessageData>>>,
+    subscription: JoinHandle<()>,
+}
+
+impl Drop for RoomTimelineState {
+    fn drop(&mut self) {
+        self.subscription.abort();
+    }
+}
+
+enum RoomTimelineEntry {
+    Ready(Arc<RoomTimelineState>),
+    Creating(Shared<BoxFuture<'static, Option<Arc<RoomTimelineState>>>>),
 }
 
 pub async fn configure_app_data_dir(path: String) {
@@ -263,6 +284,7 @@ pub async fn logout() -> LogoutResponse {
     *client_guard = None;
     drop(client_guard);
 
+    clear_room_timelines().await;
     remove_stored_session();
 
     LogoutResponse { success: logout_ok }
@@ -274,6 +296,8 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
         token.cancel();
     }
     drop(cancel_guard);
+
+    clear_room_timelines().await;
 
     let mut client_guard = CLIENT.write().await;
     *client_guard = Some(client.clone());
@@ -822,49 +846,53 @@ pub async fn current_account_info() -> Option<crate::signals::AccountInfoRespons
     })
 }
 
-pub async fn get_room_messages(room_id: &str) -> Vec<crate::signals::ChatMessageData> {
-    let client = {
-        let guard = CLIENT.read().await;
-        guard.as_ref().cloned()
-    };
-    let Some(client) = client else {
-        return Vec::new();
-    };
-
-    let room_id_parsed = match matrix_sdk::ruma::RoomId::parse(room_id) {
-        Ok(id) => id,
-        Err(_) => return Vec::new(),
-    };
-
-    let Some(room) = client.get_room(&room_id_parsed) else {
-        return Vec::new();
-    };
-
-    let mut options = MessagesOptions::backward();
-    options.limit = matrix_sdk::ruma::uint!(50);
-
-    let messages_result = match room.messages(options).await {
-        Ok(msgs) => msgs,
-        Err(_) => return Vec::new(),
-    };
-
-    let current_user_id = client.user_id().map(|u| u.to_string());
-
-    let mut result = Vec::new();
-    for event in messages_result.chunk {
-        if let Some(data) = timeline_event_to_chat_message(&event, &room, &current_user_id).await {
-            result.push(data);
-        }
+async fn clear_room_timelines() {
+    let mut timelines = ROOM_TIMELINES.write().await;
+    for timeline in timelines.drain().filter_map(|(_, entry)| match entry {
+        RoomTimelineEntry::Ready(timeline) => Some(timeline),
+        RoomTimelineEntry::Creating(_) => None,
+    }) {
+        timeline.subscription.abort();
     }
-
-    result.reverse();
-    result
 }
 
-pub async fn send_room_message(
-    room_id: &str,
-    body: String,
-) -> Option<crate::signals::ChatMessageData> {
+async fn ensure_room_timeline(room_id: &str) -> Option<Arc<RoomTimelineState>> {
+    let room_id = room_id.to_owned();
+    let creation = {
+        let mut timelines = ROOM_TIMELINES.write().await;
+        match timelines.get(&room_id) {
+            Some(RoomTimelineEntry::Ready(timeline)) => return Some(timeline.clone()),
+            Some(RoomTimelineEntry::Creating(creation)) => creation.clone(),
+            None => {
+                let creation = create_room_timeline(room_id.clone()).boxed().shared();
+                timelines.insert(
+                    room_id.clone(),
+                    RoomTimelineEntry::Creating(creation.clone()),
+                );
+                creation
+            }
+        }
+    };
+
+    let timeline = creation.await;
+
+    let mut timelines = ROOM_TIMELINES.write().await;
+    match timelines.get(&room_id) {
+        Some(RoomTimelineEntry::Ready(existing)) => Some(existing.clone()),
+        Some(RoomTimelineEntry::Creating(_)) => {
+            if let Some(timeline) = timeline {
+                timelines.insert(room_id, RoomTimelineEntry::Ready(timeline.clone()));
+                Some(timeline)
+            } else {
+                timelines.remove(&room_id);
+                None
+            }
+        }
+        None => timeline,
+    }
+}
+
+async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>> {
     let client = {
         let guard = CLIENT.read().await;
         guard.as_ref().cloned()
@@ -873,7 +901,7 @@ pub async fn send_room_message(
         return None;
     };
 
-    let room_id_parsed = match matrix_sdk::ruma::RoomId::parse(room_id) {
+    let room_id_parsed = match matrix_sdk::ruma::RoomId::parse(&room_id) {
         Ok(id) => id,
         Err(_) => return None,
     };
@@ -882,8 +910,17 @@ pub async fn send_room_message(
         return None;
     };
 
-    let content = RoomMessageEventContent::text_plain(&body);
-    let current_user_id = client.user_id()?.to_string();
+    let timeline = Arc::new(
+        matrix_sdk_ui::timeline::RoomExt::timeline(&room)
+            .await
+            .ok()?,
+    );
+    let (initial_items, mut timeline_stream) = timeline.subscribe().await;
+    let mut items = initial_items.into_iter().collect::<Vec<_>>();
+    let messages = Arc::new(RwLock::new(timeline_items_to_chat_messages(&items)));
+    let stream_messages = messages.clone();
+    let stream_room_id = room_id.clone();
+    let current_user_id = client.user_id().map(|u| u.to_string()).unwrap_or_default();
     let current_user_name = client
         .account()
         .get_display_name()
@@ -892,47 +929,125 @@ pub async fn send_room_message(
         .flatten()
         .unwrap_or_else(|| current_user_id.clone());
 
-    match room.send(content).await {
-        Ok(response) => {
-            let event_id = response.response.event_id.to_string();
-            let timestamp_millis = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as i64;
-            Some(crate::signals::ChatMessageData {
-                id: event_id,
-                sender_id: current_user_id.clone(),
-                sender_name: current_user_name,
-                body,
-                timestamp_millis,
-                is_me: true,
-            })
+    let subscription = spawn(async move {
+        while let Some(diffs) = timeline_stream.next().await {
+            apply_timeline_diffs(&mut items, diffs);
+            let latest_messages = timeline_items_to_chat_messages(&items);
+            let mut messages = stream_messages.write().await;
+            *messages = latest_messages.clone();
+            drop(messages);
+
+            ChatMessagesResponse {
+                room_id: stream_room_id.clone(),
+                messages: latest_messages,
+                current_user_id: current_user_id.clone(),
+                current_user_name: current_user_name.clone(),
+                typing_users: Vec::new(),
+            }
+            .send_signal_to_dart();
         }
-        Err(_) => None,
+    });
+
+    Some(Arc::new(RoomTimelineState {
+        timeline,
+        messages,
+        subscription,
+    }))
+}
+
+fn apply_timeline_diffs(
+    items: &mut Vec<Arc<TimelineItem>>,
+    diffs: Vec<VectorDiff<Arc<TimelineItem>>>,
+) {
+    for diff in diffs {
+        match diff {
+            VectorDiff::Append { values } => items.extend(values),
+            VectorDiff::Clear => items.clear(),
+            VectorDiff::PushFront { value } => items.insert(0, value),
+            VectorDiff::PushBack { value } => items.push(value),
+            VectorDiff::PopFront => {
+                if !items.is_empty() {
+                    items.remove(0);
+                }
+            }
+            VectorDiff::PopBack => {
+                items.pop();
+            }
+            VectorDiff::Insert { index, value } => {
+                if index <= items.len() {
+                    items.insert(index, value);
+                }
+            }
+            VectorDiff::Set { index, value } => {
+                if let Some(item) = items.get_mut(index) {
+                    *item = value;
+                }
+            }
+            VectorDiff::Remove { index } => {
+                if index < items.len() {
+                    items.remove(index);
+                }
+            }
+            VectorDiff::Truncate { length } => items.truncate(length),
+            VectorDiff::Reset { values } => {
+                *items = values.into_iter().collect();
+            }
+        }
     }
 }
 
-async fn timeline_event_to_chat_message(
-    event: &TimelineEvent,
-    room: &Room,
-    current_user_id: &Option<String>,
-) -> Option<crate::signals::ChatMessageData> {
-    let (display_content, timestamp_millis, sender_id, event_id) = parse_message_content(event)?;
-    let sender_name = get_sender_display_name(room, &sender_id)
-        .await
-        .unwrap_or(sender_id.clone());
+fn timeline_items_to_chat_messages(items: &[Arc<TimelineItem>]) -> Vec<ChatMessageData> {
+    items
+        .iter()
+        .filter_map(|item| timeline_item_to_chat_message(item))
+        .collect()
+}
 
-    let is_me = current_user_id
-        .as_ref()
-        .map(|id| id == &sender_id)
-        .unwrap_or(false);
+fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData> {
+    let event = item.as_event()?;
+    let sender_id = event.sender().to_string();
+    let sender_name = match event.sender_profile() {
+        TimelineDetails::Ready(profile) => profile
+            .display_name
+            .clone()
+            .unwrap_or_else(|| sender_id.clone()),
+        _ => sender_id.clone(),
+    };
+    let body = if let Some(message) = event.content().as_message() {
+        message.body().to_owned()
+    } else if event.content().is_unable_to_decrypt() {
+        "Unable to decrypt message".to_string()
+    } else {
+        return None;
+    };
 
-    Some(crate::signals::ChatMessageData {
-        id: event_id.unwrap_or_default(),
+    let id = event
+        .event_id()
+        .map(ToString::to_string)
+        .or_else(|| event.transaction_id().map(ToString::to_string))
+        .unwrap_or_else(|| item.unique_id().0.clone());
+
+    Some(ChatMessageData {
+        id,
         sender_id,
         sender_name,
-        body: display_content,
-        timestamp_millis,
-        is_me,
+        body,
+        timestamp_millis: event.timestamp().get().into(),
+        is_me: event.is_own(),
     })
+}
+
+pub async fn get_room_messages(room_id: &str) -> Vec<ChatMessageData> {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Vec::new();
+    };
+    room_timeline.messages.read().await.clone()
+}
+
+pub async fn send_room_message(room_id: &str, body: String) -> bool {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return false;
+    };
+    let content = RoomMessageEventContent::text_plain(&body);
+    room_timeline.timeline.send(content.into()).await.is_ok()
 }

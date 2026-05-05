@@ -14,7 +14,7 @@ pub struct ChatMessagesResponse {
     pub typing_users: Vec<String>,
 }
 
-#[derive(Serialize, SignalPiece)]
+#[derive(Clone, Serialize, SignalPiece)]
 pub struct ChatMessageData {
     pub id: String,
     pub sender_id: String,
@@ -28,10 +28,4 @@ pub struct ChatMessageData {
 pub struct SendChatMessage {
     pub room_id: String,
     pub body: String,
-}
-
-#[derive(Serialize, RustSignal)]
-pub struct ChatMessageSent {
-    pub room_id: String,
-    pub message: ChatMessageData,
 }
