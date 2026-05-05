@@ -2,9 +2,11 @@
 
 ## About the Project
 
-Meteor is a Matrix chat client. It utilizes Flutter for performant cross-platform GUI, and Matrix Rust SDK for Matrix standard compliance. Currently the project is in a very early stage. We are building a UI prototype.
+Meteor is a Matrix chat client. It utilizes Flutter for performant cross-platform GUI, and Matrix Rust SDK for Matrix standard compliance.
 
-Communication between Dart and Rust is supported by `rinf`. For now, protocols for FFI communication haven't been implemented. Work will start after the UI prototype is ready.
+Communication between Dart and Rust is supported by `rinf`. FFI signal protocols have been implemented and cover core functionality: authentication (login/logout/session restore), room list, chat messages (fetch and send), account info, and encryption verification (SAS, key backup, recovery). Some features (room discovery, direct chat user search) still rely on mock data and have not yet been wired to real Matrix APIs.
+
+The Flutter UI is functional with the following pages: login, room list (adaptive single/two-pane layout), chat room (with message bubbles and compose bar), encryption settings, account settings, room discovery, new direct chat, and new room creation.
 
 ## Coding Rules
 
