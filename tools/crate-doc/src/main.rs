@@ -90,6 +90,10 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
+fn stable_rustdoc_flags() -> &'static str {
+    "--check-cfg=cfg(docsrs)"
+}
+
 fn find_lib_name(doc_dir: &Path, crate_name: &str) -> Result<String> {
     let expected = crate_name.replace('-', "_");
     if doc_dir.join(&expected).is_dir() {
@@ -151,7 +155,7 @@ edition = "2021"
     let mut cmd = Command::new("cargo");
     cmd.args(["doc", "-p", name, "--no-deps"])
         .current_dir(temp)
-        .env("RUSTDOCFLAGS", "--cfg docsrs");
+        .env("RUSTDOCFLAGS", stable_rustdoc_flags());
 
     if let Some(f) = features {
         cmd.args(["--features", f]);
@@ -195,7 +199,7 @@ fn fetch_git(
     let mut cmd = Command::new("cargo");
     cmd.args(["doc", "-p", name, "--no-deps"])
         .current_dir(&repo_dir)
-        .env("RUSTDOCFLAGS", "--cfg docsrs");
+        .env("RUSTDOCFLAGS", stable_rustdoc_flags());
 
     if let Some(f) = features {
         cmd.args(["--features", f]);
