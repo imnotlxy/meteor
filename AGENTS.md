@@ -19,6 +19,7 @@ Communication between Dart and Rust is supported by `rinf`. For now, protocols f
 9. The Matrix sync loop must use exponential backoff on failure. Use `SyncSettings::token()` to pass the previous `next_batch` token explicitly between `sync_once` calls, avoiding repeated full initial syncs.
 10. When a `rustSignalStream` is listened from multiple widgets, ensure only one listener is responsible for navigation. Other listeners should ignore success events that trigger navigation, to avoid `setState` or `SnackBar` calls after a widget has been disposed.
 
-## Tool Calls
+## Tools
 
 1. You don't need to re-write a whole source file if only a small part of it requires being changed.
+2. To read documents of a Rust crate, use the `crate-doc` command line tool. If it doesn't exist in PATH, guide the user to install tools/crate-doc from this repo. Run `crate-doc fetch XXX --git https://example.com/xxx.git` or `crate-doc fetch XXX --version a.b.c` to get the reference id, and then use `crate-doc read <REF_ID> [PATH]` for detailed documentation.
