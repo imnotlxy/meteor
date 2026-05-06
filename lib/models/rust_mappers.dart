@@ -72,6 +72,7 @@ extension ChatMessageDataMapper on ChatMessageData {
   ChatMessage toUiModel() {
     return ChatMessage(
       id: id,
+      isSystem: isSystem,
       senderId: senderId,
       senderName: senderName,
       body: body,

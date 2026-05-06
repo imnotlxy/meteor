@@ -17,6 +17,7 @@ pub struct ChatMessagesResponse {
 #[derive(Clone, Serialize, SignalPiece)]
 pub struct ChatMessageData {
     pub id: String,
+    pub is_system: bool,
     pub sender_id: String,
     pub sender_name: String,
     pub body: String,

@@ -246,6 +246,11 @@ class _MessageList extends StatelessWidget {
 
         final messageIndex = messages.length - index;
         final message = messages[messageIndex];
+
+        if (message.isSystem) {
+          return _SystemTimelineEvent(message: message);
+        }
+
         final previousMessage = messageIndex > 0
             ? messages[messageIndex - 1]
             : null;
@@ -255,9 +260,12 @@ class _MessageList extends StatelessWidget {
 
         final isFirstInGroup =
             previousMessage == null ||
+          previousMessage.isSystem ||
             previousMessage.senderId != message.senderId;
         final isLastInGroup =
-            nextMessage == null || nextMessage.senderId != message.senderId;
+          nextMessage == null ||
+          nextMessage.isSystem ||
+          nextMessage.senderId != message.senderId;
 
         return _MessageBubble(
           message: message,
@@ -267,6 +275,33 @@ class _MessageList extends StatelessWidget {
           isLastInGroup: isLastInGroup,
         );
       },
+    );
+  }
+}
+
+class _SystemTimelineEvent extends StatelessWidget {
+  final ChatMessage message;
+
+  const _SystemTimelineEvent({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
+      child: Center(
+        child: Text(
+          message.body,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w500,
+            height: 1.35,
+            fontStyle: FontStyle.normal,
+          ),
+        ),
+      ),
     );
   }
 }

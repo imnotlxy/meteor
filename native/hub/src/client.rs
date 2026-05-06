@@ -1005,6 +1005,7 @@ fn timeline_items_to_chat_messages(items: &[Arc<TimelineItem>]) -> Vec<ChatMessa
 
 fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData> {
     let event = item.as_event()?;
+    let content = event.content();
     let sender_id = event.sender().to_string();
     let sender_name = match event.sender_profile() {
         TimelineDetails::Ready(profile) => profile
@@ -1013,10 +1014,12 @@ fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData>
             .unwrap_or_else(|| sender_id.clone()),
         _ => sender_id.clone(),
     };
-    let body = if let Some(message) = event.content().as_message() {
+    let body = if let Some(message) = content.as_message() {
         message.body().to_owned()
-    } else if event.content().is_unable_to_decrypt() {
+    } else if content.is_unable_to_decrypt() {
         "Unable to decrypt message".to_string()
+    } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name) {
+        system_message
     } else {
         return None;
     };
@@ -1029,12 +1032,69 @@ fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData>
 
     Some(ChatMessageData {
         id,
+        is_system: !content.is_message() && !content.is_unable_to_decrypt(),
         sender_id,
         sender_name,
         body,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
     })
+}
+
+fn timeline_item_to_system_message(
+    content: &matrix_sdk_ui::timeline::TimelineItemContent,
+    sender_name: &str,
+) -> Option<String> {
+    use matrix_sdk_ui::timeline::{MembershipChange, TimelineItemContent};
+
+    match content {
+        TimelineItemContent::MembershipChange(change) => {
+            let member_name = change
+                .display_name()
+                .unwrap_or_else(|| change.user_id().to_string());
+            let text = match change.change() {
+                Some(MembershipChange::Joined) => format!("{member_name} joined the room"),
+                Some(MembershipChange::Invited) => format!("{member_name} was invited"),
+                Some(MembershipChange::Left) => format!("{member_name} left the room"),
+                Some(MembershipChange::InvitationAccepted) => {
+                    format!("{member_name} accepted the invitation")
+                }
+                Some(MembershipChange::InvitationRejected) => {
+                    format!("{member_name} declined the invitation")
+                }
+                Some(MembershipChange::InvitationRevoked) => {
+                    format!("{member_name}'s invitation was revoked")
+                }
+                Some(MembershipChange::Kicked) => format!("{member_name} was kicked"),
+                Some(MembershipChange::Banned) => format!("{member_name} was banned"),
+                Some(MembershipChange::Unbanned) => format!("{member_name} was unbanned"),
+                Some(MembershipChange::KickedAndBanned) => {
+                    format!("{member_name} was kicked and banned")
+                }
+                Some(MembershipChange::Knocked) => {
+                    format!("{member_name} requested to join the room")
+                }
+                Some(MembershipChange::KnockAccepted) => {
+                    format!("{member_name}'s join request was accepted")
+                }
+                Some(MembershipChange::KnockRetracted) => {
+                    format!("{member_name} withdrew the join request")
+                }
+                Some(MembershipChange::KnockDenied) => {
+                    format!("{member_name}'s join request was denied")
+                }
+                _ => return None,
+            };
+            Some(text)
+        }
+        TimelineItemContent::ProfileChange(change) => change.displayname_change().and_then(|delta| {
+            delta.new.as_ref().map(|new_name| {
+                let previous_name = delta.old.as_deref().unwrap_or(sender_name);
+                format!("{previous_name} changed their display name to {new_name}")
+            })
+        }),
+        _ => None,
+    }
 }
 
 pub async fn get_room_messages(room_id: &str) -> Vec<ChatMessageData> {
