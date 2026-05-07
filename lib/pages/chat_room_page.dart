@@ -39,6 +39,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final StreamSubscription _messagesSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
+  String? _lastReadReceiptMessageId;
   bool _canSend = false;
   bool _hasHandledTwoPaneTransition = false;
   bool _isLoading = true;
@@ -56,11 +57,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return;
       }
 
+      final messages = response.toUiModels();
       setState(() {
-        _messages = response.toUiModels();
+        _messages = messages;
         _typingUsers = response.typingUsers;
         _isLoading = false;
       });
+      _markLatestVisibleMessageAsRead(messages);
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
     });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
@@ -111,6 +114,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _textController.clear();
     _canSend = false;
     _inputFocusNode.requestFocus();
+  }
+
+  void _markLatestVisibleMessageAsRead(List<ChatMessage> messages) {
+    if (messages.isEmpty) {
+      return;
+    }
+
+    final latestMessageId = messages.last.id;
+    if (_lastReadReceiptMessageId == latestMessageId) {
+      return;
+    }
+
+    _lastReadReceiptMessageId = latestMessageId;
+    MarkRoomAsRead(roomId: widget.roomId).sendSignalToRust();
   }
 
   void _jumpToBottom() {
@@ -260,12 +277,12 @@ class _MessageList extends StatelessWidget {
 
         final isFirstInGroup =
             previousMessage == null ||
-          previousMessage.isSystem ||
+            previousMessage.isSystem ||
             previousMessage.senderId != message.senderId;
         final isLastInGroup =
-          nextMessage == null ||
-          nextMessage.isSystem ||
-          nextMessage.senderId != message.senderId;
+            nextMessage == null ||
+            nextMessage.isSystem ||
+            nextMessage.senderId != message.senderId;
 
         return _MessageBubble(
           message: message,

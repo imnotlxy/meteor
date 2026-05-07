@@ -3,7 +3,7 @@ use crate::mock_data;
 use crate::signals::{
     CancelSasVerificationRequest, ChatMessagesResponse, ConfirmSasVerificationRequest,
     ConfirmSasVerificationResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
-    EnableBackupRequest, LoginRequest, LogoutRequest, PollSasVerificationRequest,
+    EnableBackupRequest, LoginRequest, LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest,
     RecoverWithKeyRequest, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
     RequestDiscoverRooms, RequestRoomList, RequestVerificationStatus, ResetBackupRequest,
     RoomListResponse, SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
@@ -64,6 +64,14 @@ pub async fn handle_chat_messages_requests() {
     }
 }
 
+pub async fn handle_mark_room_as_read_requests() {
+    let receiver = MarkRoomAsRead::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        client::mark_room_as_read(&signal_pack.message.room_id).await;
+    }
+}
+
 pub async fn handle_send_chat_message_requests() {
     let receiver = SendChatMessage::get_dart_signal_receiver();
 
@@ -108,12 +116,13 @@ pub async fn handle_account_info_requests() {
     let receiver = RequestAccountInfo::get_dart_signal_receiver();
 
     while let Some(_) = receiver.recv().await {
-        let response = client::current_account_info()
-            .await
-            .unwrap_or(crate::signals::AccountInfoResponse {
-                matrix_id: None,
-                display_name: None,
-            });
+        let response =
+            client::current_account_info()
+                .await
+                .unwrap_or(crate::signals::AccountInfoResponse {
+                    matrix_id: None,
+                    display_name: None,
+                });
         response.send_signal_to_dart();
     }
 }

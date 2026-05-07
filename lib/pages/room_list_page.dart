@@ -50,7 +50,7 @@ class _RoomListPageState extends State<RoomListPage> {
         return;
       }
 
-      final rooms = signalPack.message.toUiModels();
+      final rooms = _applyOpenRoomOverrides(signalPack.message.toUiModels());
       setState(() {
         _isLoading = false;
         _rooms = rooms;
@@ -239,21 +239,36 @@ class _RoomListPageState extends State<RoomListPage> {
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
     setState(() {
       _selectedRoomId = room.id;
+      _rooms = _markRoomAsReadLocally(_rooms, room.id);
+      _filteredRooms = _filterRooms(_searchQuery);
     });
 
     if (isTwoPane) {
       return;
     }
 
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => ChatRoomPage(
-          roomId: room.id,
-          roomName: room.name,
-          onBack: () => Navigator.of(context).pop(),
-          onEnterTwoPane: () => Navigator.of(context).pop(),
-        ),
-      ),
+    unawaited(
+      Navigator.of(context)
+          .push(
+            MaterialPageRoute(
+              builder: (context) => ChatRoomPage(
+                roomId: room.id,
+                roomName: room.name,
+                onBack: () => Navigator.of(context).pop(),
+                onEnterTwoPane: () => Navigator.of(context).pop(),
+              ),
+            ),
+          )
+          .then((_) {
+            if (!mounted || _selectedRoomId != room.id) {
+              return;
+            }
+
+            setState(() {
+              _selectedRoomId = null;
+              _filteredRooms = _filterRooms(_searchQuery);
+            });
+          }),
     );
   }
 
@@ -279,6 +294,28 @@ class _RoomListPageState extends State<RoomListPage> {
     return _rooms
         .where((room) => room.name.toLowerCase().contains(normalizedQuery))
         .toList();
+  }
+
+  List<RoomSummary> _applyOpenRoomOverrides(List<RoomSummary> rooms) {
+    final selectedRoomId = _selectedRoomId;
+    if (selectedRoomId == null) {
+      return rooms;
+    }
+
+    return _markRoomAsReadLocally(rooms, selectedRoomId);
+  }
+
+  List<RoomSummary> _markRoomAsReadLocally(
+    List<RoomSummary> rooms,
+    String roomId,
+  ) {
+    return rooms
+        .map(
+          (room) => room.id == roomId
+              ? room.copyWith(unreadCount: 0, unreadMentionsCount: 0)
+              : room,
+        )
+        .toList(growable: false);
   }
 
   void _openSettings() {

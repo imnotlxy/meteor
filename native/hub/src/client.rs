@@ -14,7 +14,10 @@ use matrix_sdk::{
         verification::{SasState, SasVerification},
     },
     latest_events::LatestEventValue,
-    ruma::{DeviceId, events::room::message::RoomMessageEventContent},
+    ruma::{
+        DeviceId, api::client::receipt::create_receipt::v3::ReceiptType,
+        events::room::message::RoomMessageEventContent,
+    },
 };
 use matrix_sdk_ui::timeline::{Timeline, TimelineDetails, TimelineItem};
 use once_cell::sync::Lazy;
@@ -315,8 +318,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
         .await;
 
     // Send initial room list before starting sync loop
-    let rooms = build_room_list(&client).await;
-    RoomListResponse { rooms }.send_signal_to_dart();
+    push_room_list_update_for_client(&client).await;
 
     tokio::spawn(async move {
         let mut next_batch: Option<String> = None;
@@ -333,8 +335,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
                         Ok(response) => {
                             next_batch = Some(response.next_batch);
                             backoff_secs = 1;
-                            let rooms = build_room_list(&client).await;
-                            RoomListResponse { rooms }.send_signal_to_dart();
+                            push_room_list_update_for_client(&client).await;
                         }
                         Err(_) => {
                             tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
@@ -691,6 +692,23 @@ async fn build_room_list(client: &Client) -> Vec<RoomSummaryData> {
     rooms
 }
 
+async fn push_room_list_update_for_client(client: &Client) {
+    let rooms = build_room_list(client).await;
+    RoomListResponse { rooms }.send_signal_to_dart();
+}
+
+pub async fn push_room_list_update() {
+    let client = {
+        let guard = CLIENT.read().await;
+        guard.as_ref().cloned()
+    };
+    let Some(client) = client else {
+        return;
+    };
+
+    push_room_list_update_for_client(&client).await;
+}
+
 async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     let id = room.room_id().to_string();
 
@@ -709,7 +727,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
 
     let is_pinned = room.is_favourite();
 
-    let last_message = build_last_message(room).await;
+    let last_message = build_last_message(room, &id).await;
 
     let unread_count = room.num_unread_notifications() as u32;
     let unread_mentions_count = room.num_unread_mentions() as u32;
@@ -727,7 +745,11 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     })
 }
 
-async fn build_last_message(room: &Room) -> Option<RoomMessageBriefData> {
+async fn build_last_message(room: &Room, room_id: &str) -> Option<RoomMessageBriefData> {
+    if let Some(message) = build_last_message_from_timeline_cache(room_id).await {
+        return Some(message);
+    }
+
     let latest = room.latest_event();
     match latest {
         LatestEventValue::Remote(event) => extract_message(&event, room).await,
@@ -756,6 +778,24 @@ async fn build_last_message(room: &Room) -> Option<RoomMessageBriefData> {
         }
         LatestEventValue::None => None,
     }
+}
+
+async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMessageBriefData> {
+    let timeline = {
+        let timelines = ROOM_TIMELINES.read().await;
+        match timelines.get(room_id) {
+            Some(RoomTimelineEntry::Ready(timeline)) => Some(timeline.clone()),
+            _ => None,
+        }
+    }?;
+
+    let messages = timeline.messages.read().await;
+    let latest_message = messages.last()?;
+    Some(RoomMessageBriefData {
+        content: latest_message.body.clone(),
+        timestamp_millis: latest_message.timestamp_millis,
+        sender_name: latest_message.sender_name.clone(),
+    })
 }
 
 fn parse_message_content(event: &TimelineEvent) -> Option<(String, i64, String, Option<String>)> {
@@ -822,6 +862,20 @@ pub async fn current_room_list() -> Vec<RoomSummaryData> {
         return Vec::new();
     };
     build_room_list(&client).await
+}
+
+pub async fn mark_room_as_read(room_id: &str) -> bool {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return false;
+    };
+
+    let marked_as_read = room_timeline.timeline.mark_as_read(ReceiptType::Read).await;
+    if marked_as_read.is_ok() {
+        push_room_list_update().await;
+        return true;
+    }
+
+    false
 }
 
 pub async fn current_account_info() -> Option<crate::signals::AccountInfoResponse> {
@@ -945,6 +999,8 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
                 typing_users: Vec::new(),
             }
             .send_signal_to_dart();
+
+            push_room_list_update().await;
         }
     });
 
@@ -1087,12 +1143,14 @@ fn timeline_item_to_system_message(
             };
             Some(text)
         }
-        TimelineItemContent::ProfileChange(change) => change.displayname_change().and_then(|delta| {
-            delta.new.as_ref().map(|new_name| {
-                let previous_name = delta.old.as_deref().unwrap_or(sender_name);
-                format!("{previous_name} changed their display name to {new_name}")
+        TimelineItemContent::ProfileChange(change) => {
+            change.displayname_change().and_then(|delta| {
+                delta.new.as_ref().map(|new_name| {
+                    let previous_name = delta.old.as_deref().unwrap_or(sender_name);
+                    format!("{previous_name} changed their display name to {new_name}")
+                })
             })
-        }),
+        }
         _ => None,
     }
 }

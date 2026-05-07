@@ -5,6 +5,11 @@ pub struct RequestChatMessages {
     pub room_id: String,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct MarkRoomAsRead {
+    pub room_id: String,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct ChatMessagesResponse {
     pub room_id: String,
