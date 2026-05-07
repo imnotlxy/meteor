@@ -32,8 +32,11 @@ class _RoomListPageState extends State<RoomListPage> {
 
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
+  late final StreamSubscription _acceptInviteSubscription;
+  late final StreamSubscription _rejectInviteSubscription;
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
+  final Set<String> _pendingInviteRoomIds = <String>{};
   String _searchQuery = '';
   String? _selectedRoomId;
   bool? _wasTwoPane;
@@ -61,11 +64,21 @@ class _RoomListPageState extends State<RoomListPage> {
         }
       });
     });
+    _acceptInviteSubscription = AcceptRoomInviteResponse.rustSignalStream
+        .listen(
+          (signalPack) => _handleAcceptInviteResponse(signalPack.message),
+        );
+    _rejectInviteSubscription = RejectRoomInviteResponse.rustSignalStream
+        .listen(
+          (signalPack) => _handleRejectInviteResponse(signalPack.message),
+        );
     RequestRoomList().sendSignalToRust();
   }
 
   @override
   void dispose() {
+    _acceptInviteSubscription.cancel();
+    _rejectInviteSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     super.dispose();
@@ -230,10 +243,37 @@ class _RoomListPageState extends State<RoomListPage> {
           room: room,
           isSelected: isTwoPane && room.id == _selectedRoomId,
           onPinToggle: () => _togglePin(room.id),
-          onTap: () => _openRoom(room, isTwoPane: isTwoPane),
+          onTap: room.isInvited
+              ? null
+              : () => _openRoom(room, isTwoPane: isTwoPane),
+          onAcceptInvite: room.isInvited ? () => _acceptInvite(room.id) : null,
+          onRejectInvite: room.isInvited ? () => _rejectInvite(room.id) : null,
+          isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
         );
       },
     );
+  }
+
+  void _acceptInvite(String roomId) {
+    if (_pendingInviteRoomIds.contains(roomId)) {
+      return;
+    }
+
+    setState(() {
+      _pendingInviteRoomIds.add(roomId);
+    });
+    AcceptRoomInviteRequest(roomId: roomId).sendSignalToRust();
+  }
+
+  void _rejectInvite(String roomId) {
+    if (_pendingInviteRoomIds.contains(roomId)) {
+      return;
+    }
+
+    setState(() {
+      _pendingInviteRoomIds.add(roomId);
+    });
+    RejectRoomInviteRequest(roomId: roomId).sendSignalToRust();
   }
 
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
@@ -372,9 +412,56 @@ class _RoomListPageState extends State<RoomListPage> {
     }
   }
 
+  void _handleAcceptInviteResponse(AcceptRoomInviteResponse response) {
+    _handleInviteActionResponse(
+      roomId: response.roomId,
+      success: response.success,
+      error: response.error,
+      failurePrefix: 'Failed to accept invite',
+    );
+  }
+
+  void _handleRejectInviteResponse(RejectRoomInviteResponse response) {
+    _handleInviteActionResponse(
+      roomId: response.roomId,
+      success: response.success,
+      error: response.error,
+      failurePrefix: 'Failed to reject invite',
+    );
+  }
+
+  void _handleInviteActionResponse({
+    required String roomId,
+    required bool success,
+    required String? error,
+    required String failurePrefix,
+  }) {
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _pendingInviteRoomIds.remove(roomId);
+    });
+
+    if (success) {
+      return;
+    }
+
+    final message = error == null ? failurePrefix : '$failurePrefix: $error';
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
-    final pinned = rooms.where((room) => room.isPinned).toList();
-    final unpinned = rooms.where((room) => !room.isPinned).toList();
+    final invited = rooms.where((room) => room.isInvited).toList();
+    final pinned = rooms
+        .where((room) => !room.isInvited && room.isPinned)
+        .toList();
+    final unpinned = rooms
+        .where((room) => !room.isInvited && !room.isPinned)
+        .toList();
 
     int compareByLastMessage(RoomSummary a, RoomSummary b) {
       final aTime = a.lastMessage?.timestamp ?? DateTime(1970);
@@ -382,10 +469,11 @@ class _RoomListPageState extends State<RoomListPage> {
       return bTime.compareTo(aTime);
     }
 
+    invited.sort(compareByLastMessage);
     pinned.sort(compareByLastMessage);
     unpinned.sort(compareByLastMessage);
 
-    return [...pinned, ...unpinned];
+    return [...invited, ...pinned, ...unpinned];
   }
 
   void _togglePin(String roomId) {
@@ -411,14 +499,20 @@ class _SelectableRoomTile extends StatelessWidget {
   final RoomSummary room;
   final bool isSelected;
   final VoidCallback onPinToggle;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final VoidCallback? onAcceptInvite;
+  final VoidCallback? onRejectInvite;
+  final bool isInviteActionPending;
 
   const _SelectableRoomTile({
     super.key,
     required this.room,
     required this.isSelected,
     required this.onPinToggle,
-    required this.onTap,
+    this.onTap,
+    this.onAcceptInvite,
+    this.onRejectInvite,
+    required this.isInviteActionPending,
   });
 
   @override
@@ -435,15 +529,26 @@ class _SelectableRoomTile extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
-          color: isSelected ? selectedColor : Colors.transparent,
+          color: isSelected && !room.isInvited
+              ? selectedColor
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isSelected ? borderColor : Colors.transparent,
+            color: isSelected && !room.isInvited
+                ? borderColor
+                : Colors.transparent,
           ),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(16),
-          child: RoomTile(room: room, onPinToggle: onPinToggle, onTap: onTap),
+          child: RoomTile(
+            room: room,
+            onPinToggle: onPinToggle,
+            onTap: onTap,
+            onAcceptInvite: onAcceptInvite,
+            onRejectInvite: onRejectInvite,
+            isInviteActionPending: isInviteActionPending,
+          ),
         ),
       ),
     );

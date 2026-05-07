@@ -1,13 +1,14 @@
 use crate::client;
 use crate::mock_data;
 use crate::signals::{
-    CancelSasVerificationRequest, ChatMessagesResponse, ConfirmSasVerificationRequest,
-    ConfirmSasVerificationResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
-    EnableBackupRequest, LoginRequest, LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest,
-    RecoverWithKeyRequest, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
-    RequestDiscoverRooms, RequestRoomList, RequestVerificationStatus, ResetBackupRequest,
-    RoomListResponse, SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
-    StorageConfigRequest,
+    AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
+    ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
+    DirectChatUsersResponse, DiscoverRoomsResponse, EnableBackupRequest, LoginRequest,
+    LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest,
+    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages,
+    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomList, RequestVerificationStatus,
+    ResetBackupRequest, RoomListResponse, SendChatMessage, StartSasVerificationRequest,
+    StartSasVerificationResponse, StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -47,6 +48,48 @@ pub async fn handle_room_list_requests() {
     }
 }
 
+pub async fn handle_accept_room_invite_requests() {
+    let receiver = AcceptRoomInviteRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let room_id = signal_pack.message.room_id;
+        let response = match client::accept_room_invite(&room_id).await {
+            Ok(()) => AcceptRoomInviteResponse {
+                room_id,
+                success: true,
+                error: None,
+            },
+            Err(error) => AcceptRoomInviteResponse {
+                room_id,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_reject_room_invite_requests() {
+    let receiver = RejectRoomInviteRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let room_id = signal_pack.message.room_id;
+        let response = match client::reject_room_invite(&room_id).await {
+            Ok(()) => RejectRoomInviteResponse {
+                room_id,
+                success: true,
+                error: None,
+            },
+            Err(error) => RejectRoomInviteResponse {
+                room_id,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
 pub async fn handle_chat_messages_requests() {
     let receiver = RequestChatMessages::get_dart_signal_receiver();
 
@@ -61,6 +104,8 @@ pub async fn handle_chat_messages_requests() {
             typing_users: Vec::new(),
         }
         .send_signal_to_dart();
+
+        client::mark_room_as_read(&room_id).await;
     }
 }
 

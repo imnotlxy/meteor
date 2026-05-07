@@ -9,6 +9,7 @@ class RoomSummary {
   final String id;
   final String name;
   final String? avatarUrl;
+  final bool isInvited;
   final bool isEncrypted;
   final bool isPinned;
   final RoomMessageBrief? lastMessage;
@@ -20,6 +21,7 @@ class RoomSummary {
     required this.id,
     required this.name,
     this.avatarUrl,
+    this.isInvited = false,
     this.isEncrypted = false,
     this.isPinned = false,
     this.lastMessage,
@@ -32,6 +34,7 @@ class RoomSummary {
     String? id,
     String? name,
     String? avatarUrl,
+    bool? isInvited,
     bool? isEncrypted,
     bool? isPinned,
     RoomMessageBrief? lastMessage,
@@ -43,6 +46,7 @@ class RoomSummary {
       id: id ?? this.id,
       name: name ?? this.name,
       avatarUrl: avatarUrl ?? this.avatarUrl,
+      isInvited: isInvited ?? this.isInvited,
       isEncrypted: isEncrypted ?? this.isEncrypted,
       isPinned: isPinned ?? this.isPinned,
       lastMessage: lastMessage ?? this.lastMessage,

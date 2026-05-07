@@ -4,7 +4,7 @@ use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use matrix_sdk::{
-    Client, Room,
+    Client, Room, RoomState,
     authentication::matrix::MatrixSession,
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
@@ -711,6 +711,7 @@ pub async fn push_room_list_update() {
 
 async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     let id = room.room_id().to_string();
+    let is_invited = matches!(room.state(), RoomState::Invited);
 
     let name = room
         .cached_display_name()
@@ -736,6 +737,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         id,
         name,
         avatar_url,
+        is_invited,
         is_encrypted,
         is_pinned,
         last_message,
@@ -876,6 +878,44 @@ pub async fn mark_room_as_read(room_id: &str) -> bool {
     }
 
     false
+}
+
+pub async fn accept_room_invite(room_id: &str) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    if !matches!(room.state(), RoomState::Invited) {
+        return Err("Room is not in invited state".to_string());
+    }
+
+    room.join()
+        .await
+        .map_err(|error| format!("Failed to accept invite: {error}"))?;
+    push_room_list_update_for_client(&client).await;
+    Ok(())
+}
+
+pub async fn reject_room_invite(room_id: &str) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    if !matches!(room.state(), RoomState::Invited) {
+        return Err("Room is not in invited state".to_string());
+    }
+
+    room.leave()
+        .await
+        .map_err(|error| format!("Failed to reject invite: {error}"))?;
+    push_room_list_update_for_client(&client).await;
+    Ok(())
 }
 
 pub async fn current_account_info() -> Option<crate::signals::AccountInfoResponse> {

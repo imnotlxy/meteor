@@ -10,34 +10,134 @@ class RoomTile extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback onPinToggle;
   final VoidCallback? onTap;
+  final VoidCallback? onAcceptInvite;
+  final VoidCallback? onRejectInvite;
+  final bool isInviteActionPending;
 
   const RoomTile({
     super.key,
     required this.room,
     required this.onPinToggle,
     this.onTap,
+    this.onAcceptInvite,
+    this.onRejectInvite,
+    this.isInviteActionPending = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: room.isInvited
+          ? _InviteContent(
+              room: room,
+              onAcceptInvite: onAcceptInvite,
+              onRejectInvite: onRejectInvite,
+              isInviteActionPending: isInviteActionPending,
+            )
+          : Row(
+              children: [
+                Avatar(name: room.name, presenceState: room.presenceState),
+                const SizedBox(width: 12),
+                Expanded(child: _Content(room: room)),
+                const SizedBox(width: 8),
+                _Trailing(room: room),
+              ],
+            ),
+    );
+
+    if (room.isInvited) {
+      return InkWell(onTap: onTap, child: content);
+    }
+
     return ContextMenuRegion(
       onPinToggle: onPinToggle,
       isPinned: room.isPinned,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
+      child: InkWell(onTap: onTap, child: content),
+    );
+  }
+}
+
+class _InviteContent extends StatelessWidget {
+  final RoomSummary room;
+  final VoidCallback? onAcceptInvite;
+  final VoidCallback? onRejectInvite;
+  final bool isInviteActionPending;
+
+  const _InviteContent({
+    required this.room,
+    this.onAcceptInvite,
+    this.onRejectInvite,
+    required this.isInviteActionPending,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Avatar(name: room.name, presenceState: room.presenceState),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Avatar(name: room.name, presenceState: room.presenceState),
-              const SizedBox(width: 12),
-              Expanded(child: _Content(room: room)),
-              const SizedBox(width: 8),
-              _Trailing(room: room),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      room.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (room.lastMessage != null)
+                    _TimeText(timestamp: room.lastMessage!.timestamp),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                room.lastMessage?.content ?? 'Invited you to this room',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  FilledButton.tonal(
+                    onPressed: isInviteActionPending ? null : onAcceptInvite,
+                    child: const Text('Accept'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: isInviteActionPending ? null : onRejectInvite,
+                    child: const Text('Reject'),
+                  ),
+                  if (isInviteActionPending) ...[
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
         ),
-      ),
+      ],
     );
   }
 }
@@ -152,6 +252,10 @@ class _Trailing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (room.isInvited) {
+      return const SizedBox.shrink();
+    }
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.end,

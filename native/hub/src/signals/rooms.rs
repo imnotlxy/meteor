@@ -3,9 +3,33 @@ use super::*;
 #[derive(Deserialize, DartSignal)]
 pub struct RequestRoomList;
 
+#[derive(Deserialize, DartSignal)]
+pub struct AcceptRoomInviteRequest {
+    pub room_id: String,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct RejectRoomInviteRequest {
+    pub room_id: String,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct RoomListResponse {
     pub rooms: Vec<RoomSummaryData>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct AcceptRoomInviteResponse {
+    pub room_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct RejectRoomInviteResponse {
+    pub room_id: String,
+    pub success: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Serialize, SignalPiece)]
@@ -13,6 +37,7 @@ pub struct RoomSummaryData {
     pub id: String,
     pub name: String,
     pub avatar_url: Option<String>,
+    pub is_invited: bool,
     pub is_encrypted: bool,
     pub is_pinned: bool,
     pub last_message: Option<RoomMessageBriefData>,

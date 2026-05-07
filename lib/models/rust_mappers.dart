@@ -32,6 +32,7 @@ extension RoomSummaryDataMapper on RoomSummaryData {
       id: id,
       name: name,
       avatarUrl: avatarUrl,
+      isInvited: isInvited,
       isEncrypted: isEncrypted,
       isPinned: isPinned,
       lastMessage: lastMessage?.toUiModel(),
