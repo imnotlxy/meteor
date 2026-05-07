@@ -2,7 +2,6 @@
 
 mod client;
 mod handlers;
-mod mock_data;
 mod signals;
 
 use rinf::{dart_shutdown, write_interface};

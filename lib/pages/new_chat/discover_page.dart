@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 
-/// Discover page for finding public rooms using mock data.
+/// Discover page for finding public rooms from Matrix room directories.
 class DiscoverPage extends StatefulWidget {
   const DiscoverPage({super.key});
 
@@ -23,7 +23,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   void initState() {
     super.initState();
-    _homeserverController = TextEditingController(text: 'matrix.org');
+    _homeserverController = TextEditingController();
     _queryController = TextEditingController();
     _discoverSubscription = DiscoverRoomsResponse.rustSignalStream.listen((
       signalPack,
@@ -55,8 +55,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   String _normalizedHomeserver() {
-    final homeserver = _homeserverController.text.trim();
-    return homeserver.isEmpty ? 'matrix.org' : homeserver;
+    return _homeserverController.text.trim();
   }
 
   void _scheduleDiscoverRequest() {
@@ -86,7 +85,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
               controller: _homeserverController,
               decoration: const InputDecoration(
                 labelText: 'Homeserver',
-                hintText: 'matrix.org',
+                hintText: 'Current homeserver',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -95,6 +94,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
               controller: _queryController,
               decoration: const InputDecoration(
                 labelText: 'Search keyword',
+                hintText: '#room:example.com, room name, or alias',
                 border: OutlineInputBorder(),
               ),
             ),

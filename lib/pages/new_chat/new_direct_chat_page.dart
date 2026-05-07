@@ -4,11 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 
-/// New direct chat page with a search input and mock result/recommendation lists.
-///
-/// When the search input is empty, a recommendation list is shown.
-/// When the search input is not empty, a search result list is shown.
-/// The list data is mock-only and does not filter by keyword for now.
+/// New direct chat page with Matrix user directory search.
 class NewDirectChatPage extends StatefulWidget {
   const NewDirectChatPage({super.key});
 
@@ -21,7 +17,7 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
   late final StreamSubscription _usersSubscription;
   Timer? _searchDebounce;
   List<DirectChatUserEntry> _items = const [];
-  bool _isLoading = true;
+  bool _isLoading = false;
 
   @override
   void initState() {
@@ -39,7 +35,6 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
         _isLoading = false;
       });
     });
-    _sendRequest();
   }
 
   @override
@@ -59,7 +54,15 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
   }
 
   void _sendRequest() {
-    RequestDirectChatUsers(query: _query.trim()).sendSignalToRust();
+    final query = _query.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _items = const [];
+        _isLoading = false;
+      });
+      return;
+    }
+    RequestDirectChatUsers(query: query).sendSignalToRust();
   }
 
   @override
@@ -74,6 +77,7 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
               onChanged: _onQueryChanged,
               decoration: const InputDecoration(
                 labelText: 'Search user',
+                hintText: '@user:example.com or display name',
                 border: OutlineInputBorder(),
               ),
             ),

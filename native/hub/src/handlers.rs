@@ -1,5 +1,4 @@
 use crate::client;
-use crate::mock_data;
 use crate::signals::{
     AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
     ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
@@ -136,7 +135,7 @@ pub async fn handle_discover_rooms_requests() {
         DiscoverRoomsResponse {
             homeserver: homeserver.clone(),
             query: query.clone(),
-            rooms: mock_data::discover_rooms(&homeserver, &query),
+            rooms: client::discover_public_rooms(&homeserver, &query).await,
         }
         .send_signal_to_dart();
     }
@@ -147,11 +146,11 @@ pub async fn handle_direct_chat_users_requests() {
 
     while let Some(signal_pack) = receiver.recv().await {
         let query = signal_pack.message.query;
-        let (users, is_search_result) = mock_data::direct_chat_users(&query);
+        let users = client::search_direct_chat_users(&query).await;
         DirectChatUsersResponse {
             query,
             users,
-            is_search_result,
+            is_search_result: true,
         }
         .send_signal_to_dart();
     }
