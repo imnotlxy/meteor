@@ -34,6 +34,9 @@ enum Commands {
         /// Cargo features to enable (comma-separated)
         #[arg(long)]
         features: Option<String>,
+        /// Show verbose output from git and cargo
+        #[arg(short = 'v', long)]
+        verbose: bool,
     },
     /// Read fetched documentation
     Read {
@@ -118,6 +121,7 @@ fn fetch_crates_io(
     version: &str,
     features: Option<&str>,
     temp: &Path,
+    verbose: bool,
 ) -> Result<PathBuf> {
     let cargo_toml = if let Some(f) = features {
         let f_quoted = f
@@ -161,6 +165,11 @@ edition = "2021"
         cmd.args(["--features", f]);
     }
 
+    if !verbose {
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+    }
+
     let status = cmd.status().context("Failed to run cargo doc")?;
     if !status.success() {
         bail!("cargo doc failed for {name}@{version}");
@@ -175,8 +184,10 @@ fn fetch_git(
     branch: &str,
     features: Option<&str>,
     temp: &Path,
+    verbose: bool,
 ) -> Result<PathBuf> {
-    let status = Command::new("git")
+    let mut git_cmd = Command::new("git");
+    git_cmd
         .args([
             "clone",
             "--branch",
@@ -186,10 +197,15 @@ fn fetch_git(
             git_url,
             &temp.join("repo").to_string_lossy(),
         ])
-        .current_dir(temp)
-        .status()
-        .context("Failed to run git clone")?;
+        .current_dir(temp);
 
+    if !verbose {
+        git_cmd
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+    }
+
+    let status = git_cmd.status().context("Failed to run git clone")?;
     if !status.success() {
         bail!("git clone failed for {git_url} branch {branch}");
     }
@@ -203,6 +219,11 @@ fn fetch_git(
 
     if let Some(f) = features {
         cmd.args(["--features", f]);
+    }
+
+    if !verbose {
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
     }
 
     let status = cmd.status().context("Failed to run cargo doc")?;
@@ -219,6 +240,7 @@ fn cmd_fetch(
     git: Option<&str>,
     branch: &str,
     features: Option<&str>,
+    verbose: bool,
 ) -> Result<String> {
     let ref_id = compute_ref_id(name, version, git, branch);
     let data = data_dir()?;
@@ -231,10 +253,10 @@ fn cmd_fetch(
 
     let temp = TempDir::new()?;
     let doc_src = if let Some(git_url) = git {
-        fetch_git(name, git_url, branch, features, temp.path())?
+        fetch_git(name, git_url, branch, features, temp.path(), verbose)?
     } else {
         let ver = version.context("--version is required when not using --git")?;
-        fetch_crates_io(name, ver, features, temp.path())?
+        fetch_crates_io(name, ver, features, temp.path(), verbose)?
     };
 
     fs::create_dir_all(&crate_dir)?;
@@ -1161,6 +1183,7 @@ fn main() -> Result<()> {
             git,
             branch,
             features,
+            verbose,
         } => {
             cmd_fetch(
                 &name,
@@ -1168,6 +1191,7 @@ fn main() -> Result<()> {
                 git.as_deref(),
                 &branch,
                 features.as_deref(),
+                verbose,
             )?;
         }
         Commands::Read { ref_id, path } => {
