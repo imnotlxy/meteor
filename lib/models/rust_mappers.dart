@@ -110,7 +110,15 @@ extension DirectChatUsersResponseMapper on DirectChatUsersResponse {
 }
 
 extension AccountInfoResponseMapper on AccountInfoResponse {
-  AccountProfile toUiModel() {
-    return AccountProfile(matrixId: matrixId, displayName: displayName);
+  AccountProfile? toUiModel() {
+    final matrixId = this.matrixId;
+    if (matrixId == null) {
+      return null;
+    }
+
+    return AccountProfile(
+      matrixId: matrixId,
+      displayName: displayName ?? matrixId,
+    );
   }
 }

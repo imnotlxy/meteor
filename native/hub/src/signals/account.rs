@@ -5,6 +5,6 @@ pub struct RequestAccountInfo;
 
 #[derive(Serialize, RustSignal)]
 pub struct AccountInfoResponse {
-    pub matrix_id: String,
-    pub display_name: String,
+    pub matrix_id: Option<String>,
+    pub display_name: Option<String>,
 }

@@ -841,8 +841,8 @@ pub async fn current_account_info() -> Option<crate::signals::AccountInfoRespons
         .flatten()
         .unwrap_or_else(|| user_id.clone());
     Some(crate::signals::AccountInfoResponse {
-        matrix_id: user_id,
-        display_name,
+        matrix_id: Some(user_id),
+        display_name: Some(display_name),
     })
 }
 

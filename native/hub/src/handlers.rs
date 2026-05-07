@@ -108,11 +108,12 @@ pub async fn handle_account_info_requests() {
     let receiver = RequestAccountInfo::get_dart_signal_receiver();
 
     while let Some(_) = receiver.recv().await {
-        let response = if let Some(info) = client::current_account_info().await {
-            info
-        } else {
-            mock_data::account_info()
-        };
+        let response = client::current_account_info()
+            .await
+            .unwrap_or(crate::signals::AccountInfoResponse {
+                matrix_id: None,
+                display_name: None,
+            });
         response.send_signal_to_dart();
     }
 }

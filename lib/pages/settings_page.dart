@@ -21,6 +21,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final StreamSubscription _accountSubscription;
   late final StreamSubscription _logoutSubscription;
   AccountProfile? _accountInfo;
+  bool _hasLoadedAccountInfo = false;
   bool _isLoggingOut = false;
 
   @override
@@ -34,6 +35,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }
 
       setState(() {
+        _hasLoadedAccountInfo = true;
         _accountInfo = signalPack.message.toUiModel();
       });
     });
@@ -66,7 +68,10 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         children: [
-          _AccountHeader(accountInfo: _accountInfo),
+          _AccountHeader(
+            accountInfo: _accountInfo,
+            isLoading: !_hasLoadedAccountInfo,
+          ),
           const Divider(),
           _buildSettingsSection(context),
           const Divider(),
@@ -148,8 +153,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
 class _AccountHeader extends StatelessWidget {
   final AccountProfile? accountInfo;
+  final bool isLoading;
 
-  const _AccountHeader({required this.accountInfo});
+  const _AccountHeader({required this.accountInfo, required this.isLoading});
 
   void _copyToClipboard(BuildContext context, String text) {
     Clipboard.setData(ClipboardData(text: text));
@@ -160,8 +166,16 @@ class _AccountHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final matrixId = accountInfo?.matrixId ?? 'Loading...';
-    final displayName = accountInfo?.displayName ?? 'Loading...';
+    final matrixId = switch ((isLoading, accountInfo)) {
+      (true, _) => 'Loading...',
+      (false, final AccountProfile info) => info.matrixId,
+      (false, null) => 'Unavailable',
+    };
+    final displayName = switch ((isLoading, accountInfo)) {
+      (true, _) => 'Loading...',
+      (false, final AccountProfile info) => info.displayName,
+      (false, null) => 'Account unavailable',
+    };
 
     return Padding(
       padding: const EdgeInsets.all(16.0),
