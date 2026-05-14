@@ -5,4 +5,4 @@
 
 [workspace]
 resolver = "3"
-members = ["native/*", "tools/crate-doc"]
+members = ["native/*"]

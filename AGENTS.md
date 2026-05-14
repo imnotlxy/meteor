@@ -24,4 +24,4 @@ The Flutter UI is functional with the following pages: login, room list (adaptiv
 ## Tools
 
 1. You don't need to re-write a whole source file if only a small part of it requires being changed.
-2. To read documents of a Rust crate, use the `crate-doc` command line tool. If it doesn't exist in PATH, guide the user to install tools/crate-doc from this repo. Run `crate-doc fetch XXX --git https://example.com/xxx.git` or `crate-doc fetch XXX --version a.b.c` to get the reference id, and then use `crate-doc read <REF_ID> [PATH]` (PATH is either omitted, or like `foo` or `foo::bar`) for detailed documentation. Fetching docs from the web or visiting the cache directory is STRICTLY FORBIDDEN.
+2. When looking up Rust crate documentation, always use the `crate-doc` CLI tool. See `crate-doc --help` for usage. If the tool is not available, ask the user to run `cargo install crate-doc-cli`.
