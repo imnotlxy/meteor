@@ -5,9 +5,10 @@ use crate::signals::{
     DirectChatUsersResponse, DiscoverRoomsResponse, EnableBackupRequest, LoginRequest,
     LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest,
     RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages,
-    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomList, RequestVerificationStatus,
-    ResetBackupRequest, RoomListResponse, SendChatMessage, StartSasVerificationRequest,
-    StartSasVerificationResponse, StorageConfigRequest,
+    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList,
+    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
+    SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
+    StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -44,6 +45,32 @@ pub async fn handle_room_list_requests() {
     while let Some(_) = receiver.recv().await {
         let rooms = client::current_room_list().await;
         RoomListResponse { rooms }.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_room_avatar_requests() {
+    let receiver = RequestRoomAvatar::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response =
+            match client::get_room_avatar(&request.room_id, request.width, request.height).await {
+                Ok(bytes) => RoomAvatarResponse {
+                    room_id: request.room_id,
+                    avatar_url: request.avatar_url,
+                    success: true,
+                    bytes,
+                    error: None,
+                },
+                Err(error) => RoomAvatarResponse {
+                    room_id: request.room_id,
+                    avatar_url: request.avatar_url,
+                    success: false,
+                    bytes: None,
+                    error: Some(error),
+                },
+            };
+        response.send_signal_to_dart();
     }
 }
 

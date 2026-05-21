@@ -37,7 +37,12 @@ class RoomTile extends StatelessWidget {
             )
           : Row(
               children: [
-                Avatar(name: room.name, presenceState: room.presenceState),
+                Avatar(
+                  name: room.name,
+                  avatarUrl: room.avatarUrl,
+                  roomId: room.id,
+                  presenceState: room.presenceState,
+                ),
                 const SizedBox(width: 12),
                 Expanded(child: _Content(room: room)),
                 const SizedBox(width: 8),
@@ -78,7 +83,12 @@ class _InviteContent extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Avatar(name: room.name, presenceState: room.presenceState),
+        Avatar(
+          name: room.name,
+          avatarUrl: room.avatarUrl,
+          roomId: room.id,
+          presenceState: room.presenceState,
+        ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(

@@ -4,6 +4,14 @@ use super::*;
 pub struct RequestRoomList;
 
 #[derive(Deserialize, DartSignal)]
+pub struct RequestRoomAvatar {
+    pub room_id: String,
+    pub avatar_url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct AcceptRoomInviteRequest {
     pub room_id: String,
 }
@@ -16,6 +24,15 @@ pub struct RejectRoomInviteRequest {
 #[derive(Serialize, RustSignal)]
 pub struct RoomListResponse {
     pub rooms: Vec<RoomSummaryData>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct RoomAvatarResponse {
+    pub room_id: String,
+    pub avatar_url: String,
+    pub success: bool,
+    pub bytes: Option<Vec<u8>>,
+    pub error: Option<String>,
 }
 
 #[derive(Serialize, RustSignal)]

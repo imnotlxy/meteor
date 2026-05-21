@@ -4,7 +4,7 @@ use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use matrix_sdk::{
-    Client, Room, RoomState,
+    Client, Room, RoomMemberships, RoomState,
     authentication::matrix::MatrixSession,
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
@@ -14,6 +14,7 @@ use matrix_sdk::{
         verification::{SasState, SasVerification},
     },
     latest_events::LatestEventValue,
+    media::{MediaFormat, MediaThumbnailSettings},
     room_directory_search::{RoomDescription, RoomDirectorySearch},
     ruma::{
         DeviceId, RoomOrAliasId, ServerName, UserId,
@@ -852,6 +853,38 @@ pub async fn push_room_list_update() {
     push_room_list_update_for_client(&client).await;
 }
 
+pub async fn get_room_avatar(
+    room_id: &str,
+    width: u32,
+    height: u32,
+) -> Result<Option<Vec<u8>>, String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+    let thumbnail_settings = MediaThumbnailSettings::new(width.max(1).into(), height.max(1).into());
+
+    if room.is_direct().await.unwrap_or(false) {
+        if let Some(member) = direct_chat_member(&room).await {
+            return member
+                .avatar(MediaFormat::Thumbnail(thumbnail_settings))
+                .await
+                .map_err(|error| format!("Failed to load direct chat avatar: {error}"));
+        }
+    }
+
+    room.avatar(MediaFormat::Thumbnail(thumbnail_settings))
+        .await
+        .map_err(|error| format!("Failed to load room avatar: {error}"))
+}
+
+async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember> {
+    let members = room.members_no_sync(RoomMemberships::ACTIVE).await.ok()?;
+    members.into_iter().find(|member| !member.is_account_user())
+}
+
 async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     let id = room.room_id().to_string();
     let is_invited = matches!(room.state(), RoomState::Invited);
@@ -862,7 +895,15 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         .or_else(|| room.name())
         .unwrap_or_else(|| id.clone());
 
-    let avatar_url = room.avatar_url().map(|u| u.to_string());
+    let is_direct = room.is_direct().await.unwrap_or(false);
+    let direct_member_avatar_url = if is_direct {
+        direct_chat_member(room)
+            .await
+            .and_then(|member| member.avatar_url().map(|url| url.to_string()))
+    } else {
+        None
+    };
+    let avatar_url = direct_member_avatar_url.or_else(|| room.avatar_url().map(|u| u.to_string()));
 
     let is_encrypted = matches!(
         room.encryption_state(),
