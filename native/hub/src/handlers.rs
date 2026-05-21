@@ -2,13 +2,13 @@ use crate::client;
 use crate::signals::{
     AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
     ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
-    DirectChatUsersResponse, DiscoverRoomsResponse, EnableBackupRequest, LoginRequest,
-    LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest,
-    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages,
-    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList,
-    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
-    SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
-    StorageConfigRequest,
+    DirectChatUsersResponse, DiscoverRoomsResponse, EnableBackupRequest,
+    LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest, LogoutRequest,
+    MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest, RejectRoomInviteRequest,
+    RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
+    RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList, RequestVerificationStatus,
+    ResetBackupRequest, RoomAvatarResponse, RoomListResponse, SendChatMessage,
+    StartSasVerificationRequest, StartSasVerificationResponse, StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -140,6 +140,30 @@ pub async fn handle_mark_room_as_read_requests() {
 
     while let Some(signal_pack) = receiver.recv().await {
         client::mark_room_as_read(&signal_pack.message.room_id).await;
+    }
+}
+
+pub async fn handle_load_previous_messages_requests() {
+    let receiver = LoadPreviousMessagesRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response =
+            match client::load_previous_room_messages(&request.room_id, request.limit).await {
+                Ok(reached_start) => LoadPreviousMessagesResponse {
+                    room_id: request.room_id,
+                    success: true,
+                    reached_start,
+                    error: None,
+                },
+                Err(error) => LoadPreviousMessagesResponse {
+                    room_id: request.room_id,
+                    success: false,
+                    reached_start: false,
+                    error: Some(error),
+                },
+            };
+        response.send_signal_to_dart();
     }
 }
 

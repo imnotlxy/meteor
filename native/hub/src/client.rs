@@ -1,4 +1,11 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
@@ -62,6 +69,8 @@ struct ActiveSasVerification {
 struct RoomTimelineState {
     timeline: Arc<Timeline>,
     messages: Arc<RwLock<Vec<ChatMessageData>>>,
+    reached_start: AtomicBool,
+    is_paginating_backwards: AtomicBool,
     subscription: JoinHandle<()>,
 }
 
@@ -1231,6 +1240,8 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     Some(Arc::new(RoomTimelineState {
         timeline,
         messages,
+        reached_start: AtomicBool::new(false),
+        is_paginating_backwards: AtomicBool::new(false),
         subscription,
     }))
 }
@@ -1384,6 +1395,39 @@ pub async fn get_room_messages(room_id: &str) -> Vec<ChatMessageData> {
         return Vec::new();
     };
     room_timeline.messages.read().await.clone()
+}
+
+pub async fn load_previous_room_messages(room_id: &str, limit: u32) -> Result<bool, String> {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+
+    if room_timeline.reached_start.load(Ordering::Acquire) {
+        return Ok(true);
+    }
+
+    if room_timeline
+        .is_paginating_backwards
+        .swap(true, Ordering::AcqRel)
+    {
+        return Ok(room_timeline.reached_start.load(Ordering::Acquire));
+    }
+
+    let event_limit = limit.clamp(1, 100) as u16;
+    let result = room_timeline.timeline.paginate_backwards(event_limit).await;
+    room_timeline
+        .is_paginating_backwards
+        .store(false, Ordering::Release);
+
+    match result {
+        Ok(reached_start) => {
+            if reached_start {
+                room_timeline.reached_start.store(true, Ordering::Release);
+            }
+            Ok(reached_start)
+        }
+        Err(error) => Err(format!("Failed to load previous messages: {error}")),
+    }
 }
 
 pub async fn send_room_message(room_id: &str, body: String) -> bool {

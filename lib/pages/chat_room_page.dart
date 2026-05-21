@@ -35,19 +35,26 @@ class ChatRoomPage extends StatefulWidget {
 class _ChatRoomPageState extends State<ChatRoomPage> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  static const int _previousMessagesPageSize = 30;
+  static const double _loadPreviousMessagesScrollThreshold = 240;
+
   late final FocusNode _inputFocusNode;
   late final StreamSubscription _messagesSubscription;
+  late final StreamSubscription _loadPreviousMessagesSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
   String? _lastReadReceiptMessageId;
   bool _canSend = false;
   bool _hasHandledTwoPaneTransition = false;
   bool _isLoading = true;
+  bool _isLoadingPreviousMessages = false;
+  bool _hasMorePreviousMessages = true;
 
   @override
   void initState() {
     super.initState();
     _textController.addListener(_onTextChanged);
+    _scrollController.addListener(_onScroll);
     _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
     _messagesSubscription = ChatMessagesResponse.rustSignalStream.listen((
       signalPack,
@@ -57,6 +64,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return;
       }
 
+      final shouldJumpToBottom = _isLoading || _isNearBottom;
       final messages = response.toUiModels();
       setState(() {
         _messages = messages;
@@ -64,15 +72,41 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _isLoading = false;
       });
       _markLatestVisibleMessageAsRead(messages);
-      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
+      if (shouldJumpToBottom) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
+      }
     });
+    _loadPreviousMessagesSubscription = LoadPreviousMessagesResponse
+        .rustSignalStream
+        .listen((signalPack) {
+          final response = signalPack.message;
+          if (!mounted || response.roomId != widget.roomId) {
+            return;
+          }
+
+          setState(() {
+            _isLoadingPreviousMessages = false;
+            if (response.success && response.reachedStart) {
+              _hasMorePreviousMessages = false;
+            }
+          });
+
+          if (!response.success) {
+            final error = response.error ?? 'Failed to load previous messages';
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(error)));
+          }
+        });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
   }
 
   @override
   void dispose() {
     _messagesSubscription.cancel();
+    _loadPreviousMessagesSubscription.cancel();
     _textController.dispose();
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _inputFocusNode.dispose();
     super.dispose();
@@ -102,6 +136,43 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _canSend = hasText;
       });
     }
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients || _isLoading) {
+      return;
+    }
+
+    final position = _scrollController.position;
+    final isNearTop =
+        position.pixels >=
+        position.maxScrollExtent - _loadPreviousMessagesScrollThreshold;
+    if (isNearTop) {
+      _loadPreviousMessages();
+    }
+  }
+
+  void _loadPreviousMessages() {
+    if (_isLoadingPreviousMessages || !_hasMorePreviousMessages) {
+      return;
+    }
+
+    setState(() {
+      _isLoadingPreviousMessages = true;
+    });
+    LoadPreviousMessagesRequest(
+      roomId: widget.roomId,
+      limit: _previousMessagesPageSize,
+    ).sendSignalToRust();
+  }
+
+  bool get _isNearBottom {
+    if (!_scrollController.hasClients) {
+      return true;
+    }
+
+    final position = _scrollController.position;
+    return position.pixels <= position.minScrollExtent + 80;
   }
 
   void _sendMessage() {
@@ -169,6 +240,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       messages: _messages,
                       typingUsers: _typingUsers,
                       scrollController: _scrollController,
+                      isLoadingPreviousMessages: _isLoadingPreviousMessages,
+                      hasMorePreviousMessages: _hasMorePreviousMessages,
                     ),
             ),
             _ComposeBar(
@@ -241,24 +314,37 @@ class _MessageList extends StatelessWidget {
   final List<ChatMessage> messages;
   final List<String> typingUsers;
   final ScrollController scrollController;
+  final bool isLoadingPreviousMessages;
+  final bool hasMorePreviousMessages;
 
   const _MessageList({
     required this.messages,
     required this.typingUsers,
     required this.scrollController,
+    required this.isLoadingPreviousMessages,
+    required this.hasMorePreviousMessages,
   });
 
   @override
   Widget build(BuildContext context) {
+    final showHistoryStatus =
+        isLoadingPreviousMessages || !hasMorePreviousMessages;
+
     return ListView.builder(
       controller: scrollController,
       reverse: true,
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-      itemCount: messages.length + 1,
+      itemCount: messages.length + 1 + (showHistoryStatus ? 1 : 0),
       itemBuilder: (context, index) {
         if (index == 0) {
           return _TypingIndicator(typingUsers: typingUsers);
+        }
+
+        if (showHistoryStatus && index == messages.length + 1) {
+          return _HistoryPaginationIndicator(
+            isLoading: isLoadingPreviousMessages,
+          );
         }
 
         final messageIndex = messages.length - index;
@@ -292,6 +378,38 @@ class _MessageList extends StatelessWidget {
           isLastInGroup: isLastInGroup,
         );
       },
+    );
+  }
+}
+
+class _HistoryPaginationIndicator extends StatelessWidget {
+  final bool isLoading;
+
+  const _HistoryPaginationIndicator({required this.isLoading});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Center(
+        child: isLoading
+            ? SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: colorScheme.primary,
+                ),
+              )
+            : Text(
+                'Beginning of room',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+      ),
     );
   }
 }

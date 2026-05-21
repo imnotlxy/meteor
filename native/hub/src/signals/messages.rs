@@ -10,6 +10,20 @@ pub struct MarkRoomAsRead {
     pub room_id: String,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct LoadPreviousMessagesRequest {
+    pub room_id: String,
+    pub limit: u32,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct LoadPreviousMessagesResponse {
+    pub room_id: String,
+    pub success: bool,
+    pub reached_start: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct ChatMessagesResponse {
     pub room_id: String,
