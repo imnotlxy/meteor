@@ -21,6 +21,22 @@ pub struct RejectRoomInviteRequest {
     pub room_id: String,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct CreateRoomRequest {
+    pub name: String,
+    pub topic: Option<String>,
+    pub room_alias_name: Option<String>,
+    pub invite_user_ids: Vec<String>,
+    pub is_public: bool,
+    pub is_encrypted: bool,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct InviteUserToRoomRequest {
+    pub room_id: String,
+    pub user_id: String,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct RoomListResponse {
     pub rooms: Vec<RoomSummaryData>,
@@ -45,6 +61,21 @@ pub struct AcceptRoomInviteResponse {
 #[derive(Serialize, RustSignal)]
 pub struct RejectRoomInviteResponse {
     pub room_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct CreateRoomResponse {
+    pub success: bool,
+    pub room_id: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct InviteUserToRoomResponse {
+    pub room_id: String,
+    pub user_id: String,
     pub success: bool,
     pub error: Option<String>,
 }

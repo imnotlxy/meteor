@@ -25,7 +25,14 @@ use matrix_sdk::{
     room_directory_search::{RoomDescription, RoomDirectorySearch},
     ruma::{
         DeviceId, RoomOrAliasId, ServerName, UserId,
-        api::client::{profile::DisplayName, receipt::create_receipt::v3::ReceiptType},
+        api::client::{
+            profile::DisplayName,
+            receipt::create_receipt::v3::ReceiptType,
+            room::{
+                Visibility,
+                create_room::v3::{Request as MatrixCreateRoomRequest, RoomPreset},
+            },
+        },
         events::room::message::RoomMessageEventContent,
     },
 };
@@ -1109,6 +1116,98 @@ pub async fn reject_room_invite(room_id: &str) -> Result<(), String> {
         .map_err(|error| format!("Failed to reject invite: {error}"))?;
     push_room_list_update_for_client(&client).await;
     Ok(())
+}
+
+pub async fn create_group_room(
+    name: String,
+    topic: Option<String>,
+    room_alias_name: Option<String>,
+    invite_user_ids: Vec<String>,
+    is_public: bool,
+) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Room name cannot be empty".to_string());
+    }
+
+    let client = current_client().await?;
+    let mut request = MatrixCreateRoomRequest::new();
+    request.name = Some(name.to_string());
+    request.topic = non_empty_string(topic);
+    request.room_alias_name = non_empty_string(room_alias_name).and_then(normalize_room_alias_name);
+    request.invite = invite_user_ids
+        .into_iter()
+        .map(|user_id| {
+            UserId::parse(user_id.trim())
+                .map_err(|error| format!("Invalid invitee user id: {error}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    request.is_direct = false;
+    request.preset = Some(if is_public {
+        RoomPreset::PublicChat
+    } else {
+        RoomPreset::PrivateChat
+    });
+    request.visibility = if is_public {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    };
+
+    let room = client
+        .create_room(request)
+        .await
+        .map_err(|error| format!("Failed to create room: {error}"))?;
+    push_room_list_update_for_client(&client).await;
+    Ok(room.room_id().to_string())
+}
+
+pub async fn invite_user_to_room(room_id: &str, user_id: &str) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let user_id_parsed =
+        UserId::parse(user_id.trim()).map_err(|error| format!("Invalid user id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    if !matches!(room.state(), RoomState::Joined) {
+        return Err("You must be joined to the room to invite users".to_string());
+    }
+
+    room.invite_user_by_id(&user_id_parsed)
+        .await
+        .map_err(|error| format!("Failed to invite user: {error}"))?;
+    push_room_list_update_for_client(&client).await;
+    Ok(())
+}
+
+fn non_empty_string(value: Option<String>) -> Option<String> {
+    value.and_then(|text| {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+fn normalize_room_alias_name(alias: String) -> Option<String> {
+    let localpart = alias
+        .trim()
+        .trim_start_matches('#')
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim();
+
+    if localpart.is_empty() {
+        None
+    } else {
+        Some(localpart.to_string())
+    }
 }
 
 pub async fn current_account_info() -> Option<crate::signals::AccountInfoResponse> {

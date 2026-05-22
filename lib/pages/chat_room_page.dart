@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/rust_mappers.dart';
+import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 
 /// A pure chat content widget that displays messages and a compose bar.
@@ -201,6 +202,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     MarkRoomAsRead(roomId: widget.roomId).sendSignalToRust();
   }
 
+  void _openInviteUsers() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            InviteUsersPage(roomId: widget.roomId, roomName: widget.roomName),
+      ),
+    );
+  }
+
   void _jumpToBottom() {
     if (!_scrollController.hasClients) {
       return;
@@ -232,7 +242,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         surfaceTintColor: Colors.transparent,
         child: Column(
           children: [
-            _ChatHeader(roomName: widget.roomName, onBack: widget.onBack),
+            _ChatHeader(
+              roomName: widget.roomName,
+              onBack: widget.onBack,
+              onInviteUsers: _openInviteUsers,
+            ),
             Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
@@ -260,8 +274,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 class _ChatHeader extends StatelessWidget {
   final String roomName;
   final VoidCallback? onBack;
+  final VoidCallback onInviteUsers;
 
-  const _ChatHeader({required this.roomName, this.onBack});
+  const _ChatHeader({
+    required this.roomName,
+    required this.onInviteUsers,
+    this.onBack,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -301,7 +320,24 @@ class _ChatHeader extends StatelessWidget {
                   ),
                 ),
               ),
-              IconButton(icon: const Icon(Icons.more_vert), onPressed: () {}),
+              PopupMenuButton<_ChatRoomAction>(
+                icon: const Icon(Icons.more_vert),
+                onSelected: (action) {
+                  switch (action) {
+                    case _ChatRoomAction.inviteUsers:
+                      onInviteUsers();
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: _ChatRoomAction.inviteUsers,
+                    child: ListTile(
+                      leading: Icon(Icons.person_add_alt_1_outlined),
+                      title: Text('Invite users'),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -309,6 +345,8 @@ class _ChatHeader extends StatelessWidget {
     );
   }
 }
+
+enum _ChatRoomAction { inviteUsers }
 
 class _MessageList extends StatelessWidget {
   final List<ChatMessage> messages;

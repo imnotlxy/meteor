@@ -2,7 +2,8 @@ use crate::client;
 use crate::signals::{
     AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
     ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
-    DirectChatUsersResponse, DiscoverRoomsResponse, EnableBackupRequest,
+    CreateRoomRequest, CreateRoomResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
+    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse,
     LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest, LogoutRequest,
     MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest, RejectRoomInviteRequest,
     RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
@@ -108,6 +109,58 @@ pub async fn handle_reject_room_invite_requests() {
             },
             Err(error) => RejectRoomInviteResponse {
                 room_id,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_create_room_requests() {
+    let receiver = CreateRoomRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response = match client::create_group_room(
+            request.name,
+            request.topic,
+            request.room_alias_name,
+            request.invite_user_ids,
+            request.is_public,
+        )
+        .await
+        {
+            Ok(room_id) => CreateRoomResponse {
+                success: true,
+                room_id: Some(room_id),
+                error: None,
+            },
+            Err(error) => CreateRoomResponse {
+                success: false,
+                room_id: None,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_invite_user_to_room_requests() {
+    let receiver = InviteUserToRoomRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response = match client::invite_user_to_room(&request.room_id, &request.user_id).await {
+            Ok(()) => InviteUserToRoomResponse {
+                room_id: request.room_id,
+                user_id: request.user_id,
+                success: true,
+                error: None,
+            },
+            Err(error) => InviteUserToRoomResponse {
+                room_id: request.room_id,
+                user_id: request.user_id,
                 success: false,
                 error: Some(error),
             },
