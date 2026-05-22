@@ -42,6 +42,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   static const int _previousMessagesPageSize = 30;
+  static const int _viewportFillPreviousMessagesPageLimit = 4;
   static const double _loadPreviousMessagesScrollThreshold = 240;
 
   late final FocusNode _inputFocusNode;
@@ -55,6 +56,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isLoading = true;
   bool _isLoadingPreviousMessages = false;
   bool _hasMorePreviousMessages = true;
+  int _viewportFillPreviousMessagesPageCount = 0;
 
   @override
   void initState() {
@@ -78,9 +80,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _isLoading = false;
       });
       _markLatestVisibleMessageAsRead(messages);
-      if (shouldJumpToBottom) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
-      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        if (shouldJumpToBottom) {
+          _jumpToBottom();
+        }
+        _loadPreviousMessagesIfViewportUnderfilled();
+      });
     });
     _loadPreviousMessagesSubscription = LoadPreviousMessagesResponse
         .rustSignalStream
@@ -96,6 +104,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               _hasMorePreviousMessages = false;
             }
           });
+          if (response.success) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                _loadPreviousMessagesIfViewportUnderfilled();
+              }
+            });
+          }
 
           if (!response.success) {
             final error = response.error ?? 'Failed to load previous messages';
@@ -145,11 +160,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients || _isLoading) {
+    if (!_scrollController.hasClients ||
+        _isLoading ||
+        _isLoadingPreviousMessages ||
+        !_hasMorePreviousMessages) {
       return;
     }
 
     final position = _scrollController.position;
+    if (position.maxScrollExtent <= 0) {
+      return;
+    }
+
     final isNearTop =
         position.pixels >=
         position.maxScrollExtent - _loadPreviousMessagesScrollThreshold;
@@ -170,6 +192,24 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       roomId: widget.roomId,
       limit: _previousMessagesPageSize,
     ).sendSignalToRust();
+  }
+
+  void _loadPreviousMessagesIfViewportUnderfilled() {
+    if (!_scrollController.hasClients ||
+        _isLoading ||
+        _isLoadingPreviousMessages ||
+        !_hasMorePreviousMessages ||
+        _viewportFillPreviousMessagesPageCount >=
+            _viewportFillPreviousMessagesPageLimit) {
+      return;
+    }
+
+    if (_scrollController.position.maxScrollExtent > 0) {
+      return;
+    }
+
+    _viewportFillPreviousMessagesPageCount++;
+    _loadPreviousMessages();
   }
 
   bool get _isNearBottom {
