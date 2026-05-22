@@ -12,10 +12,15 @@ class AccountProfile {
 
 /// UI-facing discover room entry derived from Rust signals.
 class DiscoverRoomEntry {
+  final String roomId;
   final String name;
   final String alias;
 
-  const DiscoverRoomEntry({required this.name, required this.alias});
+  const DiscoverRoomEntry({
+    required this.roomId,
+    required this.name,
+    required this.alias,
+  });
 }
 
 /// UI-facing direct chat user entry derived from Rust signals.
@@ -93,7 +98,13 @@ extension ChatMessagesResponseMapper on ChatMessagesResponse {
 extension DiscoverRoomsResponseMapper on DiscoverRoomsResponse {
   List<DiscoverRoomEntry> toUiModels() {
     return rooms
-        .map((room) => DiscoverRoomEntry(name: room.name, alias: room.alias))
+        .map(
+          (room) => DiscoverRoomEntry(
+            roomId: room.roomId,
+            name: room.name,
+            alias: room.alias,
+          ),
+        )
         .toList();
   }
 }

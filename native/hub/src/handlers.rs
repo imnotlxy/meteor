@@ -3,14 +3,14 @@ use crate::signals::{
     AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
     ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
     CreateRoomRequest, CreateRoomResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
-    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse, LeaveRoomRequest,
-    LeaveRoomResponse, LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest,
-    LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest,
-    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages,
-    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList,
-    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
-    SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
-    StorageConfigRequest,
+    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse,
+    JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse, LeaveRoomRequest, LeaveRoomResponse,
+    LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest, LogoutRequest,
+    MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest, RejectRoomInviteRequest,
+    RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
+    RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList, RequestVerificationStatus,
+    ResetBackupRequest, RoomAvatarResponse, RoomListResponse, SendChatMessage,
+    StartSasVerificationRequest, StartSasVerificationResponse, StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -271,6 +271,29 @@ pub async fn handle_discover_rooms_requests() {
             rooms: client::discover_public_rooms(&homeserver, &query).await,
         }
         .send_signal_to_dart();
+    }
+}
+
+pub async fn handle_join_discovered_room_requests() {
+    let receiver = JoinDiscoveredRoomRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let room_id_or_alias = signal_pack.message.room_id_or_alias;
+        let response = match client::join_discovered_room(&room_id_or_alias).await {
+            Ok(room_id) => JoinDiscoveredRoomResponse {
+                room_id_or_alias,
+                room_id: Some(room_id),
+                success: true,
+                error: None,
+            },
+            Err(error) => JoinDiscoveredRoomResponse {
+                room_id_or_alias,
+                room_id: None,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
     }
 }
 

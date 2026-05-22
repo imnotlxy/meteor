@@ -416,6 +416,23 @@ pub async fn discover_public_rooms(homeserver: &str, query: &str) -> Vec<Discove
     rooms
 }
 
+pub async fn join_discovered_room(room_id_or_alias: &str) -> Result<String, String> {
+    let client = current_client().await?;
+    let room_id_or_alias = RoomOrAliasId::parse(room_id_or_alias.trim())
+        .map_err(|error| format!("Invalid room identifier: {error}"))?;
+    let server_names = room_id_or_alias
+        .server_name()
+        .map(|server| vec![server.to_owned()])
+        .unwrap_or_default();
+    let room = client
+        .join_room_by_id_or_alias(room_id_or_alias.as_ref(), &server_names)
+        .await
+        .map_err(|error| format!("Failed to join room: {error}"))?;
+
+    push_room_list_update_for_client(&client).await;
+    Ok(room.room_id().to_string())
+}
+
 pub async fn search_direct_chat_users(query: &str) -> Vec<DirectChatUserData> {
     let trimmed_query = query.trim();
     if trimmed_query.is_empty() {
@@ -502,8 +519,13 @@ async fn preview_room_alias(client: &Client, query: &str) -> Option<DiscoverRoom
         .map(|alias| alias.to_string())
         .unwrap_or_else(|| query.to_owned());
     let name = preview.name.unwrap_or_else(|| alias.clone());
+    let room_id = preview.room_id.to_string();
 
-    Some(DiscoverRoomData { name, alias })
+    Some(DiscoverRoomData {
+        room_id,
+        name,
+        alias,
+    })
 }
 
 fn room_description_data(room: &RoomDescription) -> DiscoverRoomData {
@@ -513,8 +535,13 @@ fn room_description_data(room: &RoomDescription) -> DiscoverRoomData {
         .map(ToString::to_string)
         .unwrap_or_else(|| room.room_id.to_string());
     let name = room.name.clone().unwrap_or_else(|| alias.clone());
+    let room_id = room.room_id.to_string();
 
-    DiscoverRoomData { name, alias }
+    DiscoverRoomData {
+        room_id,
+        name,
+        alias,
+    }
 }
 
 fn push_unique_room(rooms: &mut Vec<DiscoverRoomData>, room: DiscoverRoomData) {
