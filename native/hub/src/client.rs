@@ -920,17 +920,32 @@ pub async fn get_room_avatar(
     }
 
     let thumbnail_settings = MediaThumbnailSettings::new(width.max(1).into(), height.max(1).into());
-    let request = MediaRequestParameters {
-        source: MediaSource::Plain(matrix_sdk::ruma::OwnedMxcUri::from(avatar_url.to_owned())),
+    let source = MediaSource::Plain(matrix_sdk::ruma::OwnedMxcUri::from(avatar_url.to_owned()));
+    let thumbnail_request = MediaRequestParameters {
+        source: source.clone(),
         format: MediaFormat::Thumbnail(thumbnail_settings),
     };
+    let media = client.media();
 
-    client
-        .media()
-        .get_media_content(&request, true)
-        .await
-        .map(Some)
-        .map_err(|error| format!("Failed to load avatar: {error}"))
+    match media.get_media_content(&thumbnail_request, true).await {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(thumbnail_error) => {
+            let file_request = MediaRequestParameters {
+                source,
+                format: MediaFormat::File,
+            };
+
+            media
+                .get_media_content(&file_request, true)
+                .await
+                .map(Some)
+                .map_err(|file_error| {
+                    format!(
+                        "Failed to load avatar thumbnail: {thumbnail_error}; failed to load original avatar: {file_error}"
+                    )
+                })
+        }
+    }
 }
 
 async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember> {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 
@@ -213,15 +214,33 @@ class _AvatarCircle extends StatelessWidget {
     }
 
     return ClipOval(
-      child: Image.memory(
-        bytes,
-        width: radius * 2,
-        height: radius * 2,
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stackTrace) => fallback,
-      ),
+      child: _looksLikeSvg(bytes)
+          ? SvgPicture.memory(
+              bytes,
+              width: radius * 2,
+              height: radius * 2,
+              fit: BoxFit.cover,
+              placeholderBuilder: (context) => fallback,
+              errorBuilder: (context, error, stackTrace) => fallback,
+            )
+          : Image.memory(
+              bytes,
+              width: radius * 2,
+              height: radius * 2,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (context, error, stackTrace) => fallback,
+            ),
     );
+  }
+
+  bool _looksLikeSvg(Uint8List bytes) {
+    final sampleLength = bytes.length < 512 ? bytes.length : 512;
+    final sample = String.fromCharCodes(
+      bytes.take(sampleLength),
+    ).trimLeft().replaceFirst('\uFEFF', '').toLowerCase();
+    return sample.startsWith('<svg') ||
+        sample.startsWith('<?xml') && sample.contains('<svg');
   }
 }
 
