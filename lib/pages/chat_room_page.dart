@@ -21,6 +21,8 @@ class ChatRoomPage extends StatefulWidget {
   final String roomName;
   final VoidCallback? onBack;
   final VoidCallback? onEnterTwoPane;
+  final VoidCallback? onLeaveRoom;
+  final bool isLeaveRoomPending;
 
   const ChatRoomPage({
     super.key,
@@ -28,6 +30,8 @@ class ChatRoomPage extends StatefulWidget {
     required this.roomName,
     this.onBack,
     this.onEnterTwoPane,
+    this.onLeaveRoom,
+    this.isLeaveRoomPending = false,
   });
 
   @override
@@ -247,6 +251,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               roomName: widget.roomName,
               onBack: widget.onBack,
               onInviteUsers: _openInviteUsers,
+              onLeaveRoom: widget.onLeaveRoom,
+              isLeaveRoomPending: widget.isLeaveRoomPending,
             ),
             Expanded(
               child: _isLoading
@@ -277,11 +283,15 @@ class _ChatHeader extends StatelessWidget {
   final String roomName;
   final VoidCallback? onBack;
   final VoidCallback onInviteUsers;
+  final VoidCallback? onLeaveRoom;
+  final bool isLeaveRoomPending;
 
   const _ChatHeader({
     required this.roomName,
     required this.onInviteUsers,
     this.onBack,
+    this.onLeaveRoom,
+    required this.isLeaveRoomPending,
   });
 
   @override
@@ -328,17 +338,39 @@ class _ChatHeader extends StatelessWidget {
                   switch (action) {
                     case _ChatRoomAction.inviteUsers:
                       onInviteUsers();
+                    case _ChatRoomAction.leaveRoom:
+                      onLeaveRoom?.call();
                   }
                 },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
-                    value: _ChatRoomAction.inviteUsers,
-                    child: ListTile(
-                      leading: Icon(Icons.person_add_alt_1_outlined),
-                      title: Text('Invite users'),
+                itemBuilder: (context) {
+                  final colorScheme = Theme.of(context).colorScheme;
+
+                  return [
+                    const PopupMenuItem(
+                      value: _ChatRoomAction.inviteUsers,
+                      child: ListTile(
+                        leading: Icon(Icons.person_add_alt_1_outlined),
+                        title: Text('Invite users'),
+                      ),
                     ),
-                  ),
-                ],
+                    if (onLeaveRoom != null) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: _ChatRoomAction.leaveRoom,
+                        enabled: !isLeaveRoomPending,
+                        child: ListTile(
+                          leading: Icon(Icons.logout, color: colorScheme.error),
+                          title: Text(
+                            isLeaveRoomPending
+                                ? 'Leaving room...'
+                                : 'Leave room',
+                            style: TextStyle(color: colorScheme.error),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ];
+                },
               ),
             ],
           ),
@@ -348,7 +380,7 @@ class _ChatHeader extends StatelessWidget {
   }
 }
 
-enum _ChatRoomAction { inviteUsers }
+enum _ChatRoomAction { inviteUsers, leaveRoom }
 
 class _MessageList extends StatelessWidget {
   final String roomId;

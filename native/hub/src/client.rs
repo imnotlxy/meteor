@@ -913,7 +913,11 @@ async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember>
 
 async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     let id = room.room_id().to_string();
-    let is_invited = matches!(room.state(), RoomState::Invited);
+    let room_state = room.state();
+    if !matches!(room_state, RoomState::Joined | RoomState::Invited) {
+        return None;
+    }
+    let is_invited = matches!(room_state, RoomState::Invited);
 
     let name = room
         .cached_display_name()
@@ -1128,6 +1132,26 @@ pub async fn reject_room_invite(room_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub async fn leave_joined_room(room_id: &str) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    if !matches!(room.state(), RoomState::Joined) {
+        return Err("Room is not in joined state".to_string());
+    }
+
+    room.leave()
+        .await
+        .map_err(|error| format!("Failed to leave room: {error}"))?;
+    remove_room_timeline(room_id).await;
+    push_room_list_update_for_client(&client).await;
+    Ok(())
+}
+
 pub async fn create_group_room(
     name: String,
     topic: Option<String>,
@@ -1257,6 +1281,17 @@ async fn clear_room_timelines() {
         RoomTimelineEntry::Ready(timeline) => Some(timeline),
         RoomTimelineEntry::Creating(_) => None,
     }) {
+        timeline.subscription.abort();
+    }
+}
+
+async fn remove_room_timeline(room_id: &str) {
+    let entry = {
+        let mut timelines = ROOM_TIMELINES.write().await;
+        timelines.remove(room_id)
+    };
+
+    if let Some(RoomTimelineEntry::Ready(timeline)) = entry {
         timeline.subscription.abort();
     }
 }

@@ -22,6 +22,11 @@ pub struct RejectRoomInviteRequest {
 }
 
 #[derive(Deserialize, DartSignal)]
+pub struct LeaveRoomRequest {
+    pub room_id: String,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct CreateRoomRequest {
     pub name: String,
     pub topic: Option<String>,
@@ -60,6 +65,13 @@ pub struct AcceptRoomInviteResponse {
 
 #[derive(Serialize, RustSignal)]
 pub struct RejectRoomInviteResponse {
+    pub room_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct LeaveRoomResponse {
     pub room_id: String,
     pub success: bool,
     pub error: Option<String>,

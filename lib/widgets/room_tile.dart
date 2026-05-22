@@ -12,7 +12,9 @@ class RoomTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
+  final VoidCallback? onLeaveRoom;
   final bool isInviteActionPending;
+  final bool isLeaveRoomPending;
 
   const RoomTile({
     super.key,
@@ -21,7 +23,9 @@ class RoomTile extends StatelessWidget {
     this.onTap,
     this.onAcceptInvite,
     this.onRejectInvite,
+    this.onLeaveRoom,
     this.isInviteActionPending = false,
+    this.isLeaveRoomPending = false,
   });
 
   @override
@@ -57,7 +61,9 @@ class RoomTile extends StatelessWidget {
 
     return ContextMenuRegion(
       onPinToggle: onPinToggle,
+      onLeaveRoom: onLeaveRoom,
       isPinned: room.isPinned,
+      isLeaveRoomPending: isLeaveRoomPending,
       child: InkWell(onTap: onTap, child: content),
     );
   }
@@ -155,16 +161,22 @@ class _InviteContent extends StatelessWidget {
 class ContextMenuRegion extends StatelessWidget {
   final Widget child;
   final VoidCallback onPinToggle;
+  final VoidCallback? onLeaveRoom;
   final bool isPinned;
+  final bool isLeaveRoomPending;
 
   const ContextMenuRegion({
     super.key,
     required this.child,
     required this.onPinToggle,
+    this.onLeaveRoom,
     required this.isPinned,
+    required this.isLeaveRoomPending,
   });
 
   void _showMenu(BuildContext context, Offset globalPosition) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -187,10 +199,30 @@ class ContextMenuRegion extends StatelessWidget {
             ],
           ),
         ),
+        if (onLeaveRoom != null) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem<String>(
+            value: 'leave',
+            enabled: !isLeaveRoomPending,
+            child: Row(
+              children: [
+                Icon(Icons.logout, size: 20, color: colorScheme.error),
+                const SizedBox(width: 12),
+                Text(
+                  isLeaveRoomPending ? 'Leaving room...' : 'Leave room',
+                  style: TextStyle(color: colorScheme.error),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     ).then((value) {
-      if (value == 'pin') {
-        onPinToggle();
+      switch (value) {
+        case 'pin':
+          onPinToggle();
+        case 'leave':
+          onLeaveRoom?.call();
       }
     });
   }

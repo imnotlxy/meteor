@@ -34,9 +34,12 @@ class _RoomListPageState extends State<RoomListPage> {
   late final StreamSubscription _roomListSubscription;
   late final StreamSubscription _acceptInviteSubscription;
   late final StreamSubscription _rejectInviteSubscription;
+  late final StreamSubscription _leaveRoomSubscription;
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
   final Set<String> _pendingInviteRoomIds = <String>{};
+  final Set<String> _pendingLeaveRoomIds = <String>{};
+  final Set<String> _leaveRoomRoutePopIds = <String>{};
   String _searchQuery = '';
   String? _selectedRoomId;
   bool? _wasTwoPane;
@@ -72,6 +75,9 @@ class _RoomListPageState extends State<RoomListPage> {
         .listen(
           (signalPack) => _handleRejectInviteResponse(signalPack.message),
         );
+    _leaveRoomSubscription = LeaveRoomResponse.rustSignalStream.listen(
+      (signalPack) => _handleLeaveRoomResponse(signalPack.message),
+    );
     RequestRoomList().sendSignalToRust();
   }
 
@@ -79,6 +85,7 @@ class _RoomListPageState extends State<RoomListPage> {
   void dispose() {
     _acceptInviteSubscription.cancel();
     _rejectInviteSubscription.cancel();
+    _leaveRoomSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     super.dispose();
@@ -205,7 +212,12 @@ class _RoomListPageState extends State<RoomListPage> {
 
     return KeyedSubtree(
       key: ValueKey(selectedRoom.id),
-      child: ChatRoomPage(roomId: selectedRoom.id, roomName: selectedRoom.name),
+      child: ChatRoomPage(
+        roomId: selectedRoom.id,
+        roomName: selectedRoom.name,
+        onLeaveRoom: () => _leaveRoom(selectedRoom),
+        isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
+      ),
     );
   }
 
@@ -248,7 +260,9 @@ class _RoomListPageState extends State<RoomListPage> {
               : () => _openRoom(room, isTwoPane: isTwoPane),
           onAcceptInvite: room.isInvited ? () => _acceptInvite(room.id) : null,
           onRejectInvite: room.isInvited ? () => _rejectInvite(room.id) : null,
+          onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
           isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
+          isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
         );
       },
     );
@@ -276,6 +290,45 @@ class _RoomListPageState extends State<RoomListPage> {
     RejectRoomInviteRequest(roomId: roomId).sendSignalToRust();
   }
 
+  Future<void> _leaveRoom(
+    RoomSummary room, {
+    bool popRoomRouteOnSuccess = false,
+  }) async {
+    if (_pendingLeaveRoomIds.contains(room.id)) {
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave room?'),
+        content: Text('You will stop receiving messages from ${room.name}.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || confirmed != true) {
+      return;
+    }
+
+    setState(() {
+      _pendingLeaveRoomIds.add(room.id);
+      if (popRoomRouteOnSuccess) {
+        _leaveRoomRoutePopIds.add(room.id);
+      }
+    });
+    LeaveRoomRequest(roomId: room.id).sendSignalToRust();
+  }
+
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
     setState(() {
       _selectedRoomId = room.id;
@@ -296,6 +349,9 @@ class _RoomListPageState extends State<RoomListPage> {
                 roomName: room.name,
                 onBack: () => Navigator.of(context).pop(),
                 onEnterTwoPane: () => Navigator.of(context).pop(),
+                onLeaveRoom: () =>
+                    _leaveRoom(room, popRoomRouteOnSuccess: true),
+                isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
               ),
             ),
           )
@@ -430,6 +486,43 @@ class _RoomListPageState extends State<RoomListPage> {
     );
   }
 
+  void _handleLeaveRoomResponse(LeaveRoomResponse response) {
+    if (!mounted) {
+      return;
+    }
+
+    final wasSelectedRoom = _selectedRoomId == response.roomId;
+    final shouldPopRoomRoute = _leaveRoomRoutePopIds.contains(response.roomId);
+    setState(() {
+      _pendingLeaveRoomIds.remove(response.roomId);
+      _leaveRoomRoutePopIds.remove(response.roomId);
+      if (response.success) {
+        if (wasSelectedRoom) {
+          _selectedRoomId = null;
+        }
+        _rooms = _rooms
+            .where((room) => room.id != response.roomId)
+            .toList(growable: false);
+        _filteredRooms = _filterRooms(_searchQuery);
+      }
+    });
+
+    if (response.success) {
+      if (shouldPopRoomRoute &&
+          MediaQuery.widthOf(context) < kTwoPaneBreakpoint) {
+        Navigator.of(context).maybePop();
+      }
+      return;
+    }
+
+    final message = response.error == null
+        ? 'Failed to leave room'
+        : 'Failed to leave room: ${response.error}';
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   void _handleInviteActionResponse({
     required String roomId,
     required bool success,
@@ -502,7 +595,9 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
+  final VoidCallback? onLeaveRoom;
   final bool isInviteActionPending;
+  final bool isLeaveRoomPending;
 
   const _SelectableRoomTile({
     super.key,
@@ -512,7 +607,9 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onTap,
     this.onAcceptInvite,
     this.onRejectInvite,
+    this.onLeaveRoom,
     required this.isInviteActionPending,
+    required this.isLeaveRoomPending,
   });
 
   @override
@@ -547,7 +644,9 @@ class _SelectableRoomTile extends StatelessWidget {
             onTap: onTap,
             onAcceptInvite: onAcceptInvite,
             onRejectInvite: onRejectInvite,
+            onLeaveRoom: onLeaveRoom,
             isInviteActionPending: isInviteActionPending,
+            isLeaveRoomPending: isLeaveRoomPending,
           ),
         ),
       ),

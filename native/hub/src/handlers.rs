@@ -3,13 +3,14 @@ use crate::signals::{
     AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
     ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
     CreateRoomRequest, CreateRoomResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
-    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse,
-    LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest, LogoutRequest,
-    MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest, RejectRoomInviteRequest,
-    RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
-    RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList, RequestVerificationStatus,
-    ResetBackupRequest, RoomAvatarResponse, RoomListResponse, SendChatMessage,
-    StartSasVerificationRequest, StartSasVerificationResponse, StorageConfigRequest,
+    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse, LeaveRoomRequest,
+    LeaveRoomResponse, LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest,
+    LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest,
+    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages,
+    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList,
+    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
+    SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
+    StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -114,6 +115,27 @@ pub async fn handle_reject_room_invite_requests() {
                 error: None,
             },
             Err(error) => RejectRoomInviteResponse {
+                room_id,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_leave_room_requests() {
+    let receiver = LeaveRoomRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let room_id = signal_pack.message.room_id;
+        let response = match client::leave_joined_room(&room_id).await {
+            Ok(()) => LeaveRoomResponse {
+                room_id,
+                success: true,
+                error: None,
+            },
+            Err(error) => LeaveRoomResponse {
                 room_id,
                 success: false,
                 error: Some(error),
