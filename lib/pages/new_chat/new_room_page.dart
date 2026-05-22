@@ -23,6 +23,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
   List<DirectChatUserEntry> _searchResults = const [];
   final List<DirectChatUserEntry> _invitees = [];
   bool _isPublic = false;
+  bool _isEncrypted = true;
   bool _isCreating = false;
   bool _isSearching = false;
 
@@ -141,6 +142,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
       roomAliasName: _optionalText(_aliasController),
       inviteUserIds: _invitees.map((invitee) => invitee.mxid).toList(),
       isPublic: _isPublic,
+      isEncrypted: _isEncrypted,
     ).sendSignalToRust();
   }
 
@@ -207,6 +209,19 @@ class _NewRoomPageState extends State<NewRoomPage> {
               onChanged: (value) {
                 setState(() {
                   _isPublic = value;
+                });
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Encrypt messages'),
+              subtitle: const Text(
+                'Encryption cannot usually be disabled after room creation.',
+              ),
+              value: _isEncrypted,
+              onChanged: (value) {
+                setState(() {
+                  _isEncrypted = value;
                 });
               },
             ),

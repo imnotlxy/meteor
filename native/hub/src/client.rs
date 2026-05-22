@@ -21,7 +21,7 @@ use matrix_sdk::{
         verification::{SasState, SasVerification},
     },
     latest_events::LatestEventValue,
-    media::{MediaFormat, MediaThumbnailSettings},
+    media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     room_directory_search::{RoomDescription, RoomDirectorySearch},
     ruma::{
         DeviceId, RoomOrAliasId, ServerName, UserId,
@@ -33,7 +33,13 @@ use matrix_sdk::{
                 create_room::v3::{Request as MatrixCreateRoomRequest, RoomPreset},
             },
         },
-        events::room::message::RoomMessageEventContent,
+        events::{
+            InitialStateEvent,
+            room::{
+                MediaSource, encryption::RoomEncryptionEventContent,
+                message::RoomMessageEventContent,
+            },
+        },
     },
 };
 use matrix_sdk_ui::timeline::{Timeline, TimelineDetails, TimelineItem};
@@ -871,29 +877,33 @@ pub async fn push_room_list_update() {
 
 pub async fn get_room_avatar(
     room_id: &str,
+    avatar_url: &str,
     width: u32,
     height: u32,
 ) -> Result<Option<Vec<u8>>, String> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
         .map_err(|error| format!("Invalid room id: {error}"))?;
-    let room = client
+    client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
-    let thumbnail_settings = MediaThumbnailSettings::new(width.max(1).into(), height.max(1).into());
 
-    if room.is_direct().await.unwrap_or(false) {
-        if let Some(member) = direct_chat_member(&room).await {
-            return member
-                .avatar(MediaFormat::Thumbnail(thumbnail_settings))
-                .await
-                .map_err(|error| format!("Failed to load direct chat avatar: {error}"));
-        }
+    if avatar_url.is_empty() {
+        return Ok(None);
     }
 
-    room.avatar(MediaFormat::Thumbnail(thumbnail_settings))
+    let thumbnail_settings = MediaThumbnailSettings::new(width.max(1).into(), height.max(1).into());
+    let request = MediaRequestParameters {
+        source: MediaSource::Plain(matrix_sdk::ruma::OwnedMxcUri::from(avatar_url.to_owned())),
+        format: MediaFormat::Thumbnail(thumbnail_settings),
+    };
+
+    client
+        .media()
+        .get_media_content(&request, true)
         .await
-        .map_err(|error| format!("Failed to load room avatar: {error}"))
+        .map(Some)
+        .map_err(|error| format!("Failed to load avatar: {error}"))
 }
 
 async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember> {
@@ -1124,6 +1134,7 @@ pub async fn create_group_room(
     room_alias_name: Option<String>,
     invite_user_ids: Vec<String>,
     is_public: bool,
+    is_encrypted: bool,
 ) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -1153,6 +1164,14 @@ pub async fn create_group_room(
     } else {
         Visibility::Private
     };
+    if is_encrypted {
+        request.initial_state.push(
+            InitialStateEvent::with_empty_state_key(
+                RoomEncryptionEventContent::with_recommended_defaults(),
+            )
+            .to_raw_any(),
+        );
+    }
 
     let room = client
         .create_room(request)
@@ -1397,12 +1416,15 @@ fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData>
     let event = item.as_event()?;
     let content = event.content();
     let sender_id = event.sender().to_string();
-    let sender_name = match event.sender_profile() {
-        TimelineDetails::Ready(profile) => profile
-            .display_name
-            .clone()
-            .unwrap_or_else(|| sender_id.clone()),
-        _ => sender_id.clone(),
+    let (sender_name, sender_avatar_url) = match event.sender_profile() {
+        TimelineDetails::Ready(profile) => (
+            profile
+                .display_name
+                .clone()
+                .unwrap_or_else(|| sender_id.clone()),
+            profile.avatar_url.as_ref().map(ToString::to_string),
+        ),
+        _ => (sender_id.clone(), None),
     };
     let body = if let Some(message) = content.as_message() {
         message.body().to_owned()
@@ -1425,6 +1447,7 @@ fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData>
         is_system: !content.is_message() && !content.is_unable_to_decrypt(),
         sender_id,
         sender_name,
+        sender_avatar_url,
         body,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),

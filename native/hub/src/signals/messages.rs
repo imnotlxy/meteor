@@ -39,6 +39,7 @@ pub struct ChatMessageData {
     pub is_system: bool,
     pub sender_id: String,
     pub sender_name: String,
+    pub sender_avatar_url: Option<String>,
     pub body: String,
     pub timestamp_millis: i64,
     pub is_me: bool,

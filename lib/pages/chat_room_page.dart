@@ -8,6 +8,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/widgets/avatar.dart';
 
 /// A pure chat content widget that displays messages and a compose bar.
 ///
@@ -251,6 +252,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _MessageList(
+                      roomId: widget.roomId,
                       messages: _messages,
                       typingUsers: _typingUsers,
                       scrollController: _scrollController,
@@ -349,6 +351,7 @@ class _ChatHeader extends StatelessWidget {
 enum _ChatRoomAction { inviteUsers }
 
 class _MessageList extends StatelessWidget {
+  final String roomId;
   final List<ChatMessage> messages;
   final List<String> typingUsers;
   final ScrollController scrollController;
@@ -356,6 +359,7 @@ class _MessageList extends StatelessWidget {
   final bool hasMorePreviousMessages;
 
   const _MessageList({
+    required this.roomId,
     required this.messages,
     required this.typingUsers,
     required this.scrollController,
@@ -409,6 +413,7 @@ class _MessageList extends StatelessWidget {
             nextMessage.senderId != message.senderId;
 
         return _MessageBubble(
+          roomId: roomId,
           message: message,
           showSenderName: isFirstInGroup,
           showAvatar: !message.isMe && isFirstInGroup,
@@ -521,6 +526,7 @@ class _TypingIndicator extends StatelessWidget {
 }
 
 class _MessageBubble extends StatelessWidget {
+  final String roomId;
   final ChatMessage message;
   final bool showSenderName;
   final bool showAvatar;
@@ -528,6 +534,7 @@ class _MessageBubble extends StatelessWidget {
   final bool isLastInGroup;
 
   const _MessageBubble({
+    required this.roomId,
     required this.message,
     required this.showSenderName,
     required this.showAvatar,
@@ -564,7 +571,11 @@ class _MessageBubble extends StatelessWidget {
               child: showAvatar
                   ? Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: _ParticipantAvatar(name: message.senderName),
+                      child: _ParticipantAvatar(
+                        roomId: roomId,
+                        name: message.senderName,
+                        avatarUrl: message.senderAvatarUrl,
+                      ),
                     )
                   : const SizedBox.shrink(),
             ),
@@ -642,27 +653,19 @@ class _MessageBubble extends StatelessWidget {
 }
 
 class _ParticipantAvatar extends StatelessWidget {
+  final String roomId;
   final String name;
+  final String? avatarUrl;
 
-  const _ParticipantAvatar({required this.name});
+  const _ParticipantAvatar({
+    required this.roomId,
+    required this.name,
+    required this.avatarUrl,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final initial = name.isEmpty ? '?' : name.characters.first.toUpperCase();
-
-    return CircleAvatar(
-      radius: 14,
-      backgroundColor: colorScheme.secondaryContainer,
-      child: Text(
-        initial,
-        style: TextStyle(
-          color: colorScheme.onSecondaryContainer,
-          fontWeight: FontWeight.w700,
-          fontSize: 12,
-        ),
-      ),
-    );
+    return Avatar(name: name, avatarUrl: avatarUrl, roomId: roomId, radius: 14);
   }
 }
 

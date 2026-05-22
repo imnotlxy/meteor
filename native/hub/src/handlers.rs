@@ -54,23 +54,29 @@ pub async fn handle_room_avatar_requests() {
 
     while let Some(signal_pack) = receiver.recv().await {
         let request = signal_pack.message;
-        let response =
-            match client::get_room_avatar(&request.room_id, request.width, request.height).await {
-                Ok(bytes) => RoomAvatarResponse {
-                    room_id: request.room_id,
-                    avatar_url: request.avatar_url,
-                    success: true,
-                    bytes,
-                    error: None,
-                },
-                Err(error) => RoomAvatarResponse {
-                    room_id: request.room_id,
-                    avatar_url: request.avatar_url,
-                    success: false,
-                    bytes: None,
-                    error: Some(error),
-                },
-            };
+        let response = match client::get_room_avatar(
+            &request.room_id,
+            &request.avatar_url,
+            request.width,
+            request.height,
+        )
+        .await
+        {
+            Ok(bytes) => RoomAvatarResponse {
+                room_id: request.room_id,
+                avatar_url: request.avatar_url,
+                success: true,
+                bytes,
+                error: None,
+            },
+            Err(error) => RoomAvatarResponse {
+                room_id: request.room_id,
+                avatar_url: request.avatar_url,
+                success: false,
+                bytes: None,
+                error: Some(error),
+            },
+        };
         response.send_signal_to_dart();
     }
 }
@@ -128,6 +134,7 @@ pub async fn handle_create_room_requests() {
             request.room_alias_name,
             request.invite_user_ids,
             request.is_public,
+            request.is_encrypted,
         )
         .await
         {

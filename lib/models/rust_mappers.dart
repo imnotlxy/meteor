@@ -76,6 +76,7 @@ extension ChatMessageDataMapper on ChatMessageData {
       isSystem: isSystem,
       senderId: senderId,
       senderName: senderName,
+      senderAvatarUrl: senderAvatarUrl,
       body: body,
       timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
       isMe: isMe,
