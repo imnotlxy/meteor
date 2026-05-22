@@ -1,4 +1,4 @@
-package com.example.meteor
+package cc.lxy.meteor
 
 import io.flutter.embedding.android.FlutterActivity
 
