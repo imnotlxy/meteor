@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::PathBuf,
     sync::{
         Arc, OnceLock,
@@ -16,7 +16,7 @@ use matrix_sdk::{
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
     encryption::{
-        VerificationState,
+        BackupDownloadStrategy, EncryptionSettings, VerificationState,
         recovery::RecoveryState,
         verification::{SasState, SasVerification},
     },
@@ -62,6 +62,7 @@ static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(||
 static ACTIVE_SAS: Lazy<RwLock<Option<ActiveSasVerification>>> = Lazy::new(|| RwLock::new(None));
 static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
+static IS_RETRYING_TIMELINE_DECRYPTION: AtomicBool = AtomicBool::new(false);
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 const APP_NAME: &str = "meteor";
@@ -82,6 +83,7 @@ struct ActiveSasVerification {
 struct RoomTimelineState {
     timeline: Arc<Timeline>,
     messages: Arc<RwLock<Vec<ChatMessageData>>>,
+    unable_to_decrypt_session_ids: Arc<RwLock<Vec<String>>>,
     reached_start: AtomicBool,
     is_paginating_backwards: AtomicBool,
     subscription: JoinHandle<()>,
@@ -121,6 +123,13 @@ fn session_path() -> PathBuf {
 
 fn data_path() -> PathBuf {
     app_data_dir().join("data")
+}
+
+fn encryption_settings() -> EncryptionSettings {
+    EncryptionSettings {
+        backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
+        ..Default::default()
+    }
 }
 
 fn ensure_data_path() -> Result<PathBuf, String> {
@@ -165,6 +174,7 @@ pub async fn try_restore_session() {
 
     let client = match Client::builder()
         .homeserver_url(&stored.homeserver_url)
+        .with_encryption_settings(encryption_settings())
         .sqlite_store(data_path, None)
         .build()
         .await
@@ -239,6 +249,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
 
     let client = match Client::builder()
         .homeserver_url(&homeserver_url)
+        .with_encryption_settings(encryption_settings())
         .sqlite_store(data_path, None)
         .build()
         .await
@@ -346,6 +357,8 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     // Send initial room list before starting sync loop
     push_room_list_update_for_client(&client).await;
 
+    let sync_client = client.clone();
+    let sync_cancel = cancel.clone();
     tokio::spawn(async move {
         let mut next_batch: Option<String> = None;
         let mut backoff_secs = 1u64;
@@ -355,13 +368,13 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
                 settings = settings.token(token.clone());
             }
             tokio::select! {
-                _ = cancel.cancelled() => break,
-                result = client.sync_once(settings) => {
+                _ = sync_cancel.cancelled() => break,
+                result = sync_client.sync_once(settings) => {
                     match result {
                         Ok(response) => {
                             next_batch = Some(response.next_batch);
                             backoff_secs = 1;
-                            push_room_list_update_for_client(&client).await;
+                            push_room_list_update_for_client(&sync_client).await;
                         }
                         Err(_) => {
                             tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
@@ -373,7 +386,29 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
         }
     });
 
+    spawn_recovery_state_listener(client, cancel);
+
     Ok(())
+}
+
+fn spawn_recovery_state_listener(client: Arc<Client>, cancel: CancellationToken) {
+    tokio::spawn(async move {
+        let mut recovery_state_stream = client.encryption().recovery().state_stream();
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                state = recovery_state_stream.next() => {
+                    let Some(state) = state else {
+                        break;
+                    };
+                    if matches!(state, RecoveryState::Enabled) {
+                        retry_active_timeline_decryption().await;
+                        push_room_list_update_for_client(&client).await;
+                    }
+                }
+            }
+        }
+    });
 }
 
 async fn current_client() -> Result<Arc<Client>, String> {
@@ -636,6 +671,7 @@ pub async fn recover_with_key(recovery_key: String) -> RecoverWithKeyResponse {
         .await
     {
         Ok(()) => {
+            spawn_active_timeline_decryption_retry();
             current_verification_status().await.send_signal_to_dart();
             RecoverWithKeyResponse {
                 success: true,
@@ -834,6 +870,7 @@ async fn current_active_sas() -> Option<SasVerificationData> {
     let state = if active_sas.sas.is_done() {
         let mut sas_guard = ACTIVE_SAS.write().await;
         *sas_guard = None;
+        spawn_active_timeline_decryption_retry();
         SasVerificationStateData::Done
     } else if active_sas.sas.is_cancelled() {
         let mut sas_guard = ACTIVE_SAS.write().await;
@@ -1400,7 +1437,11 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
     let messages = Arc::new(RwLock::new(timeline_items_to_chat_messages(&items)));
+    let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
+        timeline_items_to_unable_to_decrypt_session_ids(&items),
+    ));
     let stream_messages = messages.clone();
+    let stream_unable_to_decrypt_session_ids = unable_to_decrypt_session_ids.clone();
     let stream_room_id = room_id.clone();
     let current_user_id = client.user_id().map(|u| u.to_string()).unwrap_or_default();
     let current_user_name = client
@@ -1415,9 +1456,15 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
         while let Some(diffs) = timeline_stream.next().await {
             apply_timeline_diffs(&mut items, diffs);
             let latest_messages = timeline_items_to_chat_messages(&items);
+            let latest_unable_to_decrypt_session_ids =
+                timeline_items_to_unable_to_decrypt_session_ids(&items);
             let mut messages = stream_messages.write().await;
             *messages = latest_messages.clone();
             drop(messages);
+            let mut unable_to_decrypt_session_ids =
+                stream_unable_to_decrypt_session_ids.write().await;
+            *unable_to_decrypt_session_ids = latest_unable_to_decrypt_session_ids;
+            drop(unable_to_decrypt_session_ids);
 
             ChatMessagesResponse {
                 room_id: stream_room_id.clone(),
@@ -1435,6 +1482,7 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     Some(Arc::new(RoomTimelineState {
         timeline,
         messages,
+        unable_to_decrypt_session_ids,
         reached_start: AtomicBool::new(false),
         is_paginating_backwards: AtomicBool::new(false),
         subscription,
@@ -1487,6 +1535,77 @@ fn timeline_items_to_chat_messages(items: &[Arc<TimelineItem>]) -> Vec<ChatMessa
         .iter()
         .filter_map(|item| timeline_item_to_chat_message(item))
         .collect()
+}
+
+fn timeline_items_to_unable_to_decrypt_session_ids(items: &[Arc<TimelineItem>]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let event = item.as_event()?;
+            if !event.content().is_unable_to_decrypt() {
+                return None;
+            }
+            event_original_json_session_id(event)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn event_original_json_session_id(
+    event: &matrix_sdk_ui::timeline::EventTimelineItem,
+) -> Option<String> {
+    let raw_json = event.original_json()?.json().get();
+    let raw_event: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    raw_event
+        .get("content")?
+        .get("session_id")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn spawn_active_timeline_decryption_retry() {
+    spawn(async {
+        retry_active_timeline_decryption().await;
+        push_room_list_update().await;
+    });
+}
+
+async fn retry_active_timeline_decryption() {
+    if IS_RETRYING_TIMELINE_DECRYPTION.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let timelines = {
+        let timelines = ROOM_TIMELINES.read().await;
+        timelines
+            .values()
+            .filter_map(|entry| match entry {
+                RoomTimelineEntry::Ready(timeline) => Some(timeline.clone()),
+                RoomTimelineEntry::Creating(_) => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for room_timeline in timelines {
+        let session_ids = room_timeline
+            .unable_to_decrypt_session_ids
+            .read()
+            .await
+            .clone();
+        if session_ids.is_empty() {
+            continue;
+        }
+        let room = room_timeline.timeline.room();
+        let room_id = room.room_id();
+        let backups = room.client().encryption().backups();
+        for session_id in &session_ids {
+            let _ = backups.download_room_key(room_id, session_id).await;
+        }
+        room_timeline.timeline.retry_decryption(session_ids).await;
+    }
+
+    IS_RETRYING_TIMELINE_DECRYPTION.store(false, Ordering::Release);
 }
 
 fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData> {
