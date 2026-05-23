@@ -33,7 +33,29 @@ pub struct ChatMessagesResponse {
     pub typing_users: Vec<String>,
 }
 
-#[derive(Clone, Serialize, SignalPiece)]
+#[derive(Serialize, RustSignal)]
+pub struct ChatMessagesDiffResponse {
+    pub room_id: String,
+    pub kind: ChatMessagesDiffKind,
+    pub index: u32,
+    pub length: u32,
+    pub messages: Vec<ChatMessageData>,
+    pub typing_users: Vec<String>,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub enum ChatMessagesDiffKind {
+    Reset,
+    Clear,
+    Prepend,
+    Append,
+    Insert,
+    Set,
+    Remove,
+    Truncate,
+}
+
+#[derive(Clone, PartialEq, Serialize, SignalPiece)]
 pub struct ChatMessageData {
     pub id: String,
     pub is_system: bool,

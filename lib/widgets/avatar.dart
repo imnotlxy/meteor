@@ -32,13 +32,16 @@ class Avatar extends StatefulWidget {
 }
 
 class _AvatarState extends State<Avatar> {
+  static const Duration _deferredAvatarRetryDelay = Duration(milliseconds: 250);
   static final Map<String, Uint8List> _avatarCache = <String, Uint8List>{};
   static final Set<String> _pendingAvatarKeys = <String>{};
   static final Set<String> _unavailableAvatarKeys = <String>{};
 
   late final StreamSubscription _avatarSubscription;
+  Timer? _deferredAvatarRetryTimer;
   Uint8List? _avatarBytes;
   String? _activeAvatarKey;
+  int? _imageCacheSize;
 
   @override
   void initState() {
@@ -60,12 +63,14 @@ class _AvatarState extends State<Avatar> {
     if (oldWidget.roomId != widget.roomId ||
         oldWidget.avatarUrl != widget.avatarUrl ||
         oldWidget.radius != widget.radius) {
+      _deferredAvatarRetryTimer?.cancel();
       _syncAvatarRequest();
     }
   }
 
   @override
   void dispose() {
+    _deferredAvatarRetryTimer?.cancel();
     _avatarSubscription.cancel();
     super.dispose();
   }
@@ -86,6 +91,7 @@ class _AvatarState extends State<Avatar> {
           name: widget.name,
           radius: widget.radius,
           imageBytes: _avatarBytes,
+          imageCacheSize: _imageCacheSize,
         ),
         if (indicatorColor != null)
           Positioned(
@@ -123,6 +129,9 @@ class _AvatarState extends State<Avatar> {
 
     final avatarKey = _buildAvatarKey(roomId, avatarUrl);
     _activeAvatarKey = avatarKey;
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final imageCacheSize = (widget.radius * 2 * devicePixelRatio).ceil();
+    _imageCacheSize = imageCacheSize;
     final cachedBytes = _avatarCache[avatarKey];
     if (cachedBytes != null) {
       if (_avatarBytes != cachedBytes && mounted) {
@@ -144,15 +153,30 @@ class _AvatarState extends State<Avatar> {
       return;
     }
 
+    if (Scrollable.recommendDeferredLoadingForContext(context)) {
+      _scheduleDeferredAvatarRetry();
+      return;
+    }
+
     _pendingAvatarKeys.add(avatarKey);
-    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
-    final thumbnailSize = (widget.radius * 2 * devicePixelRatio).ceil();
     RequestRoomAvatar(
       roomId: roomId,
       avatarUrl: avatarUrl,
-      width: thumbnailSize,
-      height: thumbnailSize,
+      width: imageCacheSize,
+      height: imageCacheSize,
     ).sendSignalToRust();
+  }
+
+  void _scheduleDeferredAvatarRetry() {
+    if (_deferredAvatarRetryTimer?.isActive ?? false) {
+      return;
+    }
+
+    _deferredAvatarRetryTimer = Timer(_deferredAvatarRetryDelay, () {
+      if (mounted) {
+        _syncAvatarRequest();
+      }
+    });
   }
 
   void _handleAvatarResponse(dynamic signalPack) {
@@ -198,11 +222,13 @@ class _AvatarCircle extends StatelessWidget {
   final String name;
   final double radius;
   final Uint8List? imageBytes;
+  final int? imageCacheSize;
 
   const _AvatarCircle({
     required this.name,
     required this.radius,
     required this.imageBytes,
+    required this.imageCacheSize,
   });
 
   @override
@@ -223,8 +249,12 @@ class _AvatarCircle extends StatelessWidget {
               placeholderBuilder: (context) => fallback,
               errorBuilder: (context, error, stackTrace) => fallback,
             )
-          : Image.memory(
-              bytes,
+          : Image(
+              image: ResizeImage(
+                MemoryImage(bytes),
+                width: imageCacheSize,
+                height: imageCacheSize,
+              ),
               width: radius * 2,
               height: radius * 2,
               fit: BoxFit.cover,
