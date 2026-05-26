@@ -1,0 +1,244 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+/// Describes one selectable application accent color.
+class AppAccentColor {
+  const AppAccentColor({
+    required this.id,
+    required this.label,
+    required this.seedColor,
+  });
+
+  final String id;
+  final String label;
+  final Color seedColor;
+
+  static const red = AppAccentColor(
+    id: 'red',
+    label: 'Red',
+    seedColor: Color(0xFFD32F2F),
+  );
+  static const rose = AppAccentColor(
+    id: 'rose',
+    label: 'Rose',
+    seedColor: Color(0xFFC2185B),
+  );
+  static const pink = AppAccentColor(
+    id: 'pink',
+    label: 'Pink',
+    seedColor: Color(0xFFEC407A),
+  );
+  static const purple = AppAccentColor(
+    id: 'purple',
+    label: 'Purple',
+    seedColor: Color(0xFF7B1FA2),
+  );
+  static const violet = AppAccentColor(
+    id: 'violet',
+    label: 'Violet',
+    seedColor: Color(0xFF5E35B1),
+  );
+  static const indigo = AppAccentColor(
+    id: 'indigo',
+    label: 'Indigo',
+    seedColor: Color(0xFF3949AB),
+  );
+  static const blue = AppAccentColor(
+    id: 'blue',
+    label: 'Blue',
+    seedColor: Color(0xFF1976D2),
+  );
+  static const sky = AppAccentColor(
+    id: 'sky',
+    label: 'Sky',
+    seedColor: Color(0xFF0288D1),
+  );
+  static const cyan = AppAccentColor(
+    id: 'cyan',
+    label: 'Cyan',
+    seedColor: Color(0xFF0097A7),
+  );
+  static const teal = AppAccentColor(
+    id: 'teal',
+    label: 'Teal',
+    seedColor: Color(0xFF00897B),
+  );
+  static const green = AppAccentColor(
+    id: 'green',
+    label: 'Green',
+    seedColor: Color(0xFF388E3C),
+  );
+  static const lime = AppAccentColor(
+    id: 'lime',
+    label: 'Lime',
+    seedColor: Color(0xFF7CB342),
+  );
+  static const amber = AppAccentColor(
+    id: 'amber',
+    label: 'Amber',
+    seedColor: Color(0xFFFFB300),
+  );
+  static const orange = AppAccentColor(
+    id: 'orange',
+    label: 'Orange',
+    seedColor: Color(0xFFF57C00),
+  );
+  static const deepOrange = AppAccentColor(
+    id: 'deepOrange',
+    label: 'Deep orange',
+    seedColor: Color(0xFFE64A19),
+  );
+  static const slate = AppAccentColor(
+    id: 'slate',
+    label: 'Slate',
+    seedColor: Color(0xFF546E7A),
+  );
+
+  static const values = [
+    red,
+    rose,
+    pink,
+    purple,
+    violet,
+    indigo,
+    blue,
+    sky,
+    cyan,
+    teal,
+    green,
+    lime,
+    amber,
+    orange,
+    deepOrange,
+    slate,
+  ];
+
+  static AppAccentColor byId(String? id) {
+    for (final accentColor in values) {
+      if (accentColor.id == id) {
+        return accentColor;
+      }
+    }
+    return blue;
+  }
+}
+
+/// Loads, exposes, and persists user-facing application preferences.
+class AppSettingsController extends ChangeNotifier {
+  AppSettingsController({required this.dataDir});
+
+  static const _settingsFileName = 'settings.json';
+
+  final String dataDir;
+  AppAccentColor _accentColor = AppAccentColor.blue;
+  bool _usePureBackground = true;
+  bool _hasLoaded = false;
+  bool _isDisposed = false;
+
+  AppAccentColor get accentColor => _accentColor;
+  bool get usePureBackground => _usePureBackground;
+  bool get hasLoaded => _hasLoaded;
+
+  Future<void> load() async {
+    try {
+      final settingsFile = _settingsFile;
+      if (!await settingsFile.exists()) {
+        return;
+      }
+
+      final content = await settingsFile.readAsString();
+      final settingsJson = jsonDecode(content);
+      if (settingsJson is Map<String, Object?>) {
+        _accentColor = AppAccentColor.byId(
+          settingsJson['accentColor'] as String?,
+        );
+        _usePureBackground = settingsJson['usePureBackground'] as bool? ?? true;
+      }
+    } catch (_) {
+      _accentColor = AppAccentColor.blue;
+      _usePureBackground = true;
+    } finally {
+      _hasLoaded = true;
+      _notifySettingsChanged();
+    }
+  }
+
+  Future<void> setAccentColor(AppAccentColor accentColor) async {
+    if (_accentColor == accentColor) {
+      return;
+    }
+
+    final previousAccentColor = _accentColor;
+    _accentColor = accentColor;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _accentColor = previousAccentColor;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
+  Future<void> setUsePureBackground(bool usePureBackground) async {
+    if (_usePureBackground == usePureBackground) {
+      return;
+    }
+
+    final previousUsePureBackground = _usePureBackground;
+    _usePureBackground = usePureBackground;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _usePureBackground = previousUsePureBackground;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
+
+  File get _settingsFile =>
+      File('$dataDir${Platform.pathSeparator}$_settingsFileName');
+
+  Future<void> _save() async {
+    await Directory(dataDir).create(recursive: true);
+    await _settingsFile.writeAsString(
+      jsonEncode(<String, Object?>{
+        'accentColor': _accentColor.id,
+        'usePureBackground': _usePureBackground,
+      }),
+    );
+  }
+
+  void _notifySettingsChanged() {
+    if (!_isDisposed) {
+      notifyListeners();
+    }
+  }
+}
+
+/// Makes the application settings controller available below the app root.
+class AppSettingsScope extends InheritedNotifier<AppSettingsController> {
+  const AppSettingsScope({
+    required AppSettingsController controller,
+    required super.child,
+    super.key,
+  }) : super(notifier: controller);
+
+  static AppSettingsController of(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<AppSettingsScope>();
+    assert(scope != null, 'AppSettingsScope was not found in the widget tree.');
+    return scope!.notifier!;
+  }
+}

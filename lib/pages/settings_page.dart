@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/encryption_page.dart';
@@ -88,7 +89,9 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.settings_outlined,
           title: 'General',
           onTap: () {
-            // TODO: Implement General settings
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const _GeneralSettingsPage()),
+            );
           },
         ),
         _SettingsTile(
@@ -148,6 +151,149 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       LogoutRequest().sendSignalToRust();
     }
+  }
+}
+
+/// Lets users adjust preferences that affect the whole application.
+class _GeneralSettingsPage extends StatelessWidget {
+  const _GeneralSettingsPage();
+
+  Future<void> _selectAccentColor(
+    BuildContext context,
+    AppSettingsController settings,
+    AppAccentColor accentColor,
+  ) async {
+    try {
+      await settings.setAccentColor(accentColor);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save accent color')),
+      );
+    }
+  }
+
+  Future<void> _setUsePureBackground(
+    BuildContext context,
+    AppSettingsController settings,
+    bool usePureBackground,
+  ) async {
+    try {
+      await settings.setUsePureBackground(usePureBackground);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save background setting')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('General')),
+      body: ListView(
+        children: [
+          SwitchListTile(
+            title: const Text('Pure background'),
+            value: settings.usePureBackground,
+            onChanged: (value) =>
+                _setUsePureBackground(context, settings, value),
+          ),
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+            child: Text(
+              'Accent color',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final accentColor in AppAccentColor.values)
+                  _AccentColorButton(
+                    accentColor: accentColor,
+                    isSelected: settings.accentColor == accentColor,
+                    onTap: () =>
+                        _selectAccentColor(context, settings, accentColor),
+                  ),
+              ],
+            ),
+          ),
+          if (!settings.hasLoaded)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: LinearProgressIndicator(color: colorScheme.primary),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccentColorButton extends StatelessWidget {
+  const _AccentColorButton({
+    required this.accentColor,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final AppAccentColor accentColor;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final foregroundColor =
+        ThemeData.estimateBrightnessForColor(accentColor.seedColor) ==
+            Brightness.dark
+        ? Colors.white
+        : Colors.black;
+
+    return Tooltip(
+      message: accentColor.label,
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: '${accentColor.label} accent color',
+        child: InkResponse(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          radius: 28,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            width: 44,
+            height: 44,
+            decoration: ShapeDecoration(
+              color: accentColor.seedColor,
+              shape: CircleBorder(
+                side: BorderSide(
+                  color: isSelected
+                      ? colorScheme.onSurface
+                      : colorScheme.outlineVariant,
+                  width: isSelected ? 3 : 1,
+                ),
+              ),
+            ),
+            child: isSelected
+                ? Icon(Icons.check, color: foregroundColor, size: 22)
+                : null,
+          ),
+        ),
+      ),
+    );
   }
 }
 
