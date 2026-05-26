@@ -229,6 +229,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _messageExtentRevision++;
       case ChatMessagesDiffKind.prepend:
         _messages.insertAll(0, messages);
+        _messageExtentRevision++;
       case ChatMessagesDiffKind.append:
         _messages.addAll(messages);
         _messageExtentRevision++;
@@ -704,6 +705,7 @@ class _MessageListState extends State<_MessageList> {
           itemCount: itemCount,
           resetToken: Object.hash(
             widget.extentRevision,
+            showHistoryStatus,
             _extentEstimator.layoutFingerprint,
           ),
           estimateExtent: (index) =>
