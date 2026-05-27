@@ -33,138 +33,131 @@ class Avatar extends StatefulWidget {
 
 class _AvatarState extends State<Avatar> {
   static const Duration _deferredAvatarRetryDelay = Duration(milliseconds: 250);
-  static final Map<String, Uint8List> _avatarCache = <String, Uint8List>{};
-  static final Set<String> _pendingAvatarKeys = <String>{};
-  static final Set<String> _unavailableAvatarKeys = <String>{};
+  static final _AvatarRepository _avatarRepository = _AvatarRepository();
 
-  late final StreamSubscription _avatarSubscription;
   Timer? _deferredAvatarRetryTimer;
-  Uint8List? _avatarBytes;
+  _AvatarKeySubscription? _avatarKeySubscription;
+  _AvatarImageData? _avatarImage;
   String? _activeAvatarKey;
   int? _imageCacheSize;
+  String _fallbackInitial = '?';
 
   @override
   void initState() {
     super.initState();
-    _avatarSubscription = RoomAvatarResponse.rustSignalStream.listen(
-      _handleAvatarResponse,
-    );
+    _fallbackInitial = _initialForName(widget.name);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncAvatarRequest();
+    _syncAvatarRequest(scheduleBuild: false);
   }
 
   @override
   void didUpdateWidget(covariant Avatar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.name != widget.name) {
+      _fallbackInitial = _initialForName(widget.name);
+    }
     if (oldWidget.roomId != widget.roomId ||
         oldWidget.avatarUrl != widget.avatarUrl ||
         oldWidget.radius != widget.radius) {
       _deferredAvatarRetryTimer?.cancel();
-      _syncAvatarRequest();
+      _syncAvatarRequest(scheduleBuild: false);
     }
   }
 
   @override
   void dispose() {
     _deferredAvatarRetryTimer?.cancel();
-    _avatarSubscription.cancel();
+    _avatarKeySubscription?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final indicatorColor = switch (widget.presenceState) {
       PresenceState.online => Colors.green,
       PresenceState.offline => Colors.grey,
       PresenceState.unknown => null,
     };
+    final avatarCircle = _AvatarCircle(
+      fallbackInitial: _fallbackInitial,
+      radius: widget.radius,
+      image: _avatarImage,
+    );
 
+    if (indicatorColor == null) {
+      return avatarCircle;
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        _AvatarCircle(
-          name: widget.name,
-          radius: widget.radius,
-          imageBytes: _avatarBytes,
-          imageCacheSize: _imageCacheSize,
-        ),
-        if (indicatorColor != null)
-          Positioned(
-            right: 0,
-            bottom: 0,
-            child: Container(
-              width: widget.radius / 2,
-              height: widget.radius / 2,
-              decoration: BoxDecoration(
-                color: indicatorColor,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: colorScheme.surface,
-                  width: widget.radius / 12,
-                ),
+        avatarCircle,
+        Positioned(
+          right: 0,
+          bottom: 0,
+          child: Container(
+            width: widget.radius / 2,
+            height: widget.radius / 2,
+            decoration: BoxDecoration(
+              color: indicatorColor,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: colorScheme.surface,
+                width: widget.radius / 12,
               ),
             ),
           ),
+        ),
       ],
     );
   }
 
-  void _syncAvatarRequest() {
+  void _syncAvatarRequest({required bool scheduleBuild}) {
     final avatarUrl = widget.avatarUrl;
     final roomId = widget.roomId;
     if (avatarUrl == null || avatarUrl.isEmpty || roomId == null) {
-      _activeAvatarKey = null;
-      if (_avatarBytes != null && mounted) {
-        setState(() {
-          _avatarBytes = null;
-        });
-      }
+      _watchAvatarKey(null);
+      _updateAvatarImage(null, scheduleBuild: scheduleBuild);
       return;
     }
 
-    final avatarKey = _buildAvatarKey(roomId, avatarUrl);
-    _activeAvatarKey = avatarKey;
+    final avatarKey = _avatarRepository.buildKey(roomId, avatarUrl);
+    _watchAvatarKey(avatarKey);
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     final imageCacheSize = (widget.radius * 2 * devicePixelRatio).ceil();
     _imageCacheSize = imageCacheSize;
-    final cachedBytes = _avatarCache[avatarKey];
-    if (cachedBytes != null) {
-      if (_avatarBytes != cachedBytes && mounted) {
-        setState(() {
-          _avatarBytes = cachedBytes;
-        });
-      }
+    final cachedImage = _avatarRepository.cachedImageFor(
+      avatarKey,
+      imageCacheSize,
+    );
+    if (cachedImage != null) {
+      _updateAvatarImage(cachedImage, scheduleBuild: scheduleBuild);
       return;
     }
 
-    if (_avatarBytes != null && mounted) {
-      setState(() {
-        _avatarBytes = null;
-      });
-    }
-
-    if (_pendingAvatarKeys.contains(avatarKey) ||
-        _unavailableAvatarKeys.contains(avatarKey)) {
+    if (_avatarRepository.isUnavailable(avatarKey)) {
+      _updateAvatarImage(null, scheduleBuild: scheduleBuild);
       return;
     }
+
+    _updateAvatarImage(null, scheduleBuild: scheduleBuild);
 
     if (Scrollable.recommendDeferredLoadingForContext(context)) {
       _scheduleDeferredAvatarRetry();
       return;
     }
 
-    _pendingAvatarKeys.add(avatarKey);
-    RequestRoomAvatar(
+    _avatarRepository.request(
       roomId: roomId,
       avatarUrl: avatarUrl,
       width: imageCacheSize,
       height: imageCacheSize,
-    ).sendSignalToRust();
+    );
   }
 
   void _scheduleDeferredAvatarRetry() {
@@ -174,34 +167,197 @@ class _AvatarState extends State<Avatar> {
 
     _deferredAvatarRetryTimer = Timer(_deferredAvatarRetryDelay, () {
       if (mounted) {
-        _syncAvatarRequest();
+        _syncAvatarRequest(scheduleBuild: true);
       }
     });
   }
 
-  void _handleAvatarResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    final avatarKey = _buildAvatarKey(response.roomId, response.avatarUrl);
-    _pendingAvatarKeys.remove(avatarKey);
-
-    final bytes = _avatarBytesFromResponse(response.bytes);
-    if (response.success && bytes != null) {
-      _avatarCache[avatarKey] = bytes;
-    } else if (response.success) {
-      _unavailableAvatarKeys.add(avatarKey);
+  void _watchAvatarKey(String? avatarKey) {
+    if (_activeAvatarKey == avatarKey) {
+      return;
     }
 
+    _avatarKeySubscription?.cancel();
+    _avatarKeySubscription = null;
+    _activeAvatarKey = avatarKey;
+    if (avatarKey == null) {
+      return;
+    }
+
+    _avatarKeySubscription = _avatarRepository.watch(avatarKey, () {
+      _handleAvatarChanged(avatarKey);
+    });
+  }
+
+  void _handleAvatarChanged(String avatarKey) {
     if (!mounted || _activeAvatarKey != avatarKey) {
       return;
     }
 
+    final imageCacheSize = _imageCacheSize;
+    final image = imageCacheSize == null
+        ? null
+        : _avatarRepository.cachedImageFor(avatarKey, imageCacheSize);
+    _updateAvatarImage(image, scheduleBuild: true);
+  }
+
+  void _updateAvatarImage(
+    _AvatarImageData? image, {
+    required bool scheduleBuild,
+  }) {
+    if (_avatarImage == image) {
+      return;
+    }
+    if (!scheduleBuild || !mounted) {
+      _avatarImage = image;
+      return;
+    }
+
     setState(() {
-      _avatarBytes = bytes;
+      _avatarImage = image;
     });
   }
 
-  String _buildAvatarKey(String roomId, String avatarUrl) {
+  String _initialForName(String name) {
+    return name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
+  }
+}
+
+typedef _AvatarChangeListener = void Function();
+
+class _AvatarImageData {
+  final Uint8List bytes;
+  final bool looksLikeSvg;
+  final ImageProvider? imageProvider;
+
+  const _AvatarImageData({
+    required this.bytes,
+    required this.looksLikeSvg,
+    required this.imageProvider,
+  });
+}
+
+class _AvatarRepository {
+  final Map<String, Uint8List> _cache = <String, Uint8List>{};
+  final Map<String, bool> _svgCache = <String, bool>{};
+  final Map<String, Map<int, _AvatarImageData>> _imageDataCache =
+      <String, Map<int, _AvatarImageData>>{};
+  final Set<String> _pendingKeys = <String>{};
+  final Set<String> _unavailableKeys = <String>{};
+  final Map<String, Set<_AvatarChangeListener>> _listeners =
+      <String, Set<_AvatarChangeListener>>{};
+
+  _AvatarRepository() {
+    RoomAvatarResponse.rustSignalStream.listen(_handleAvatarResponse);
+  }
+
+  String buildKey(String roomId, String avatarUrl) {
     return '$roomId|$avatarUrl';
+  }
+
+  _AvatarImageData? cachedImageFor(String avatarKey, int imageCacheSize) {
+    final bytes = _cache[avatarKey];
+    if (bytes == null) {
+      return null;
+    }
+
+    final imageDataBySize = _imageDataCache[avatarKey] ??=
+        <int, _AvatarImageData>{};
+    return imageDataBySize[imageCacheSize] ??= _buildImageData(
+      avatarKey,
+      bytes,
+      imageCacheSize,
+    );
+  }
+
+  bool isUnavailable(String avatarKey) {
+    return _unavailableKeys.contains(avatarKey);
+  }
+
+  _AvatarKeySubscription watch(
+    String avatarKey,
+    _AvatarChangeListener listener,
+  ) {
+    (_listeners[avatarKey] ??= <_AvatarChangeListener>{}).add(listener);
+    return _AvatarKeySubscription(() {
+      final listeners = _listeners[avatarKey];
+      if (listeners == null) {
+        return;
+      }
+      listeners.remove(listener);
+      if (listeners.isEmpty) {
+        _listeners.remove(avatarKey);
+      }
+    });
+  }
+
+  void request({
+    required String roomId,
+    required String avatarUrl,
+    required int width,
+    required int height,
+  }) {
+    final avatarKey = buildKey(roomId, avatarUrl);
+    if (_cache.containsKey(avatarKey) ||
+        _pendingKeys.contains(avatarKey) ||
+        _unavailableKeys.contains(avatarKey)) {
+      return;
+    }
+
+    _pendingKeys.add(avatarKey);
+    RequestRoomAvatar(
+      roomId: roomId,
+      avatarUrl: avatarUrl,
+      width: width,
+      height: height,
+    ).sendSignalToRust();
+  }
+
+  void _handleAvatarResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    final avatarKey = buildKey(response.roomId, response.avatarUrl);
+    _pendingKeys.remove(avatarKey);
+
+    final bytes = _avatarBytesFromResponse(response.bytes);
+    if (response.success && bytes != null) {
+      _cache[avatarKey] = bytes;
+      _svgCache.remove(avatarKey);
+      _imageDataCache.remove(avatarKey);
+    } else if (response.success) {
+      _unavailableKeys.add(avatarKey);
+    }
+
+    _notify(avatarKey);
+  }
+
+  void _notify(String avatarKey) {
+    final listeners = _listeners[avatarKey];
+    if (listeners == null || listeners.isEmpty) {
+      return;
+    }
+
+    for (final listener in List<_AvatarChangeListener>.of(listeners)) {
+      listener();
+    }
+  }
+
+  _AvatarImageData _buildImageData(
+    String avatarKey,
+    Uint8List bytes,
+    int imageCacheSize,
+  ) {
+    final looksLikeSvg = _svgCache[avatarKey] ??= _looksLikeSvg(bytes);
+    return _AvatarImageData(
+      bytes: bytes,
+      looksLikeSvg: looksLikeSvg,
+      imageProvider: looksLikeSvg
+          ? null
+          : ResizeImage(
+              MemoryImage(bytes),
+              width: imageCacheSize,
+              height: imageCacheSize,
+            ),
+    );
   }
 
   Uint8List? _avatarBytesFromResponse(Object? bytes) {
@@ -216,84 +372,113 @@ class _AvatarState extends State<Avatar> {
     }
     return null;
   }
-}
-
-class _AvatarCircle extends StatelessWidget {
-  final String name;
-  final double radius;
-  final Uint8List? imageBytes;
-  final int? imageCacheSize;
-
-  const _AvatarCircle({
-    required this.name,
-    required this.radius,
-    required this.imageBytes,
-    required this.imageCacheSize,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = _AvatarFallback(name: name, radius: radius);
-    final bytes = imageBytes;
-    if (bytes == null) {
-      return fallback;
-    }
-
-    return ClipOval(
-      child: _looksLikeSvg(bytes)
-          ? SvgPicture.memory(
-              bytes,
-              width: radius * 2,
-              height: radius * 2,
-              fit: BoxFit.cover,
-              placeholderBuilder: (context) => fallback,
-              errorBuilder: (context, error, stackTrace) => fallback,
-            )
-          : Image(
-              image: ResizeImage(
-                MemoryImage(bytes),
-                width: imageCacheSize,
-                height: imageCacheSize,
-              ),
-              width: radius * 2,
-              height: radius * 2,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (context, error, stackTrace) => fallback,
-            ),
-    );
-  }
 
   bool _looksLikeSvg(Uint8List bytes) {
     final sampleLength = bytes.length < 512 ? bytes.length : 512;
     final sample = String.fromCharCodes(
-      bytes.take(sampleLength),
+      bytes,
+      0,
+      sampleLength,
     ).trimLeft().replaceFirst('\uFEFF', '').toLowerCase();
     return sample.startsWith('<svg') ||
         sample.startsWith('<?xml') && sample.contains('<svg');
   }
 }
 
+class _AvatarKeySubscription {
+  VoidCallback? _cancel;
+
+  _AvatarKeySubscription(this._cancel);
+
+  void cancel() {
+    final cancel = _cancel;
+    if (cancel == null) {
+      return;
+    }
+    _cancel = null;
+    cancel();
+  }
+}
+
+class _AvatarCircle extends StatelessWidget {
+  final String fallbackInitial;
+  final double radius;
+  final _AvatarImageData? image;
+
+  const _AvatarCircle({
+    required this.fallbackInitial,
+    required this.radius,
+    required this.image,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final image = this.image;
+    if (image == null) {
+      return _buildFallback();
+    }
+
+    if (image.looksLikeSvg) {
+      return ClipOval(
+        child: SvgPicture.memory(
+          image.bytes,
+          width: radius * 2,
+          height: radius * 2,
+          fit: BoxFit.cover,
+          placeholderBuilder: (context) => _buildFallback(),
+          errorBuilder: (context, error, stackTrace) => _buildFallback(),
+        ),
+      );
+    }
+
+    final imageProvider = image.imageProvider;
+    if (imageProvider == null) {
+      return _buildFallback();
+    }
+
+    return ClipOval(
+      child: Image(
+        image: imageProvider,
+        width: radius * 2,
+        height: radius * 2,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stackTrace) => _buildFallback(),
+      ),
+    );
+  }
+
+  Widget _buildFallback() {
+    return _AvatarFallback(initial: fallbackInitial, radius: radius);
+  }
+}
+
 class _AvatarFallback extends StatelessWidget {
-  final String name;
+  final String initial;
   final double radius;
 
-  const _AvatarFallback({required this.name, required this.radius});
+  const _AvatarFallback({required this.initial, required this.radius});
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
 
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: colorScheme.primaryContainer,
-      child: Text(
-        initial,
-        style: TextStyle(
-          fontSize: radius * 5 / 6,
-          fontWeight: FontWeight.bold,
-          color: colorScheme.onPrimaryContainer,
+    return SizedBox.square(
+      dimension: radius * 2,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colorScheme.primaryContainer,
+          shape: BoxShape.circle,
+        ),
+        child: Center(
+          child: Text(
+            initial,
+            style: TextStyle(
+              fontSize: radius * 5 / 6,
+              fontWeight: FontWeight.bold,
+              color: colorScheme.onPrimaryContainer,
+            ),
+          ),
         ),
       ),
     );

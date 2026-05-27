@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -653,18 +655,29 @@ class _MessageList extends StatefulWidget {
 }
 
 class _MessageListState extends State<_MessageList> {
-  static const double _viewportMaterializedCacheExtent = 96;
-  static const double _viewportCacheExtent = 640;
+  static const int _preloadedScreensCount = 4;
+  static const double _viewportMaterializedCacheScreens = 0;
+  static const Duration _textWarmupFrameBudget = Duration(milliseconds: 4);
   static const EdgeInsets _viewportPadding = EdgeInsets.fromLTRB(12, 8, 12, 12);
 
   final _HistoryGeometry _geometry = _HistoryGeometry();
   final _HistoryExtentEstimator _extentEstimator = _HistoryExtentEstimator();
+  final ListQueue<_PendingMessageTextLayout> _pendingTextLayouts = ListQueue();
   ViewportOffset? _viewportOffset;
   double _viewportHeight = 0;
   int _visibleFirstIndex = 0;
   int _visibleLastIndex = -1;
   int _materializedFirstIndex = 0;
   int _materializedLastIndex = -1;
+  int _preparedFirstIndex = 0;
+  int _preparedLastIndex = -1;
+  bool _textWarmupScheduled = false;
+  bool _viewportMaintenanceScheduled = false;
+  double _lastMaxBubbleWidth = 0;
+  _MessageTextStyles? _lastMessageTextStyles;
+  TextScaler? _lastTextScaler;
+  Locale? _lastLocale;
+  TextDirection? _lastTextDirection;
 
   @override
   void initState() {
@@ -738,83 +751,640 @@ class _MessageListState extends State<_MessageList> {
     _MessageTextStyles messageTextStyles,
   ) {
     _attachViewportOffset(offset);
-    _refreshVisibleRange(
-      viewportHeight: constraints.maxHeight.isFinite
-          ? constraints.maxHeight
-          : MediaQuery.heightOf(context),
+    final viewportHeight = constraints.maxHeight.isFinite
+        ? constraints.maxHeight
+        : MediaQuery.heightOf(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final textDirection = Directionality.of(context);
+    _lastMaxBubbleWidth = maxBubbleWidth;
+    _lastMessageTextStyles = messageTextStyles;
+    _lastTextScaler = textScaler;
+    _lastLocale = locale;
+    _lastTextDirection = textDirection;
+    final viewportHeightChanged = _viewportHeight != viewportHeight;
+    if (viewportHeightChanged) {
+      _viewportHeight = viewportHeight;
+    }
+    final visibleRangeUpdate = _refreshVisibleRange(
+      viewportHeight: viewportHeight,
       notify: false,
     );
+    if (viewportHeightChanged ||
+        visibleRangeUpdate.visibleRangeChanged ||
+        _visibleFirstIndex > _visibleLastIndex ||
+        _preparedFirstIndex > _preparedLastIndex) {
+      _scheduleViewportMaintenance();
+    }
 
     final children = <Widget>[];
-    if (_visibleFirstIndex <= _visibleLastIndex) {
-      final materializedFirstIndex =
-          _visibleFirstIndex > _materializedFirstIndex
-          ? _visibleFirstIndex
-          : _materializedFirstIndex;
-      final materializedLastIndex = _visibleLastIndex < _materializedLastIndex
-          ? _visibleLastIndex
-          : _materializedLastIndex;
+    if (_materializedFirstIndex <= _materializedLastIndex &&
+        _geometry.itemCount > 0) {
+      final pixels = _effectiveScrollPixels(viewportHeight: viewportHeight);
+      final viewportFirstIndex = _geometry.indexAtOffset(pixels);
+      final viewportLastIndex = _geometry.indexAtOffset(
+        pixels + viewportHeight,
+      );
+      final firstIndex = _materializedFirstIndex.clamp(
+        0,
+        _geometry.itemCount - 1,
+      );
+      final lastIndex = _materializedLastIndex.clamp(
+        firstIndex,
+        _geometry.itemCount - 1,
+      );
 
-      if (materializedFirstIndex > materializedLastIndex) {
+      for (var index = firstIndex; index <= lastIndex; index++) {
+        if (!_shouldBuildMaterializedIndex(
+          index,
+          viewportFirstIndex,
+          viewportLastIndex,
+        )) {
+          continue;
+        }
+
+        final messageMetrics = _messageMetricsForViewportIndex(index);
         children.add(
-          _buildEstimatedRangeItem(_visibleFirstIndex, _visibleLastIndex),
+          _HistoryViewportItem(
+            key: _viewportItemKey(
+              index,
+              showHistoryStatus,
+              messageMetrics?.message,
+            ),
+            index: index,
+            child: _buildItem(
+              index,
+              showHistoryStatus,
+              maxBubbleWidth,
+              messageTextStyles,
+              messageMetrics,
+            ),
+          ),
         );
-      } else {
-        if (_visibleFirstIndex < materializedFirstIndex) {
-          children.add(
-            _buildEstimatedRangeItem(
-              _visibleFirstIndex,
-              materializedFirstIndex - 1,
-            ),
-          );
-        }
-
-        for (
-          var index = materializedFirstIndex;
-          index <= materializedLastIndex;
-          index++
-        ) {
-          children.add(
-            _HistoryViewportItem(
-              key: ValueKey('history-item-$index'),
-              index: index,
-              child: _buildItem(
-                index,
-                showHistoryStatus,
-                maxBubbleWidth,
-                messageTextStyles,
-              ),
-            ),
-          );
-        }
-
-        if (materializedLastIndex < _visibleLastIndex) {
-          children.add(
-            _buildEstimatedRangeItem(
-              materializedLastIndex + 1,
-              _visibleLastIndex,
-            ),
-          );
-        }
       }
     }
 
     return _HistoryViewport(
       offset: offset,
       geometry: _geometry,
-      cacheExtent: _viewportCacheExtent,
+      cacheExtent: _materializedCacheExtent,
+      preparedFirstIndex: _preparedFirstIndex,
+      preparedLastIndex: _preparedLastIndex,
       children: children,
     );
   }
 
-  Widget _buildEstimatedRangeItem(int startIndex, int endIndex) {
-    return _HistoryViewportItem(
-      key: ValueKey('history-spacer-$startIndex-$endIndex'),
-      index: startIndex,
-      endIndex: endIndex,
-      reportsExtent: false,
-      child: SizedBox(height: _geometry.extentOfRange(startIndex, endIndex)),
+  double get _preparedCacheExtent => _viewportHeight * _preloadedScreensCount;
+
+  double get _materializedCacheExtent =>
+      _viewportHeight * _viewportMaterializedCacheScreens;
+
+  bool _shouldBuildMaterializedIndex(
+    int index,
+    int viewportFirstIndex,
+    int viewportLastIndex,
+  ) {
+    if (index >= viewportFirstIndex && index <= viewportLastIndex) {
+      return true;
+    }
+
+    return _preparedFirstIndex <= _preparedLastIndex &&
+        index >= _preparedFirstIndex &&
+        index <= _preparedLastIndex;
+  }
+
+  double _effectiveScrollPixels({double? viewportHeight}) {
+    final offset = _viewportOffset;
+    final pixels = offset != null && offset.hasPixels ? offset.pixels : 0.0;
+    final height = viewportHeight ?? _viewportHeight;
+    if (height <= 0 || _geometry.itemCount <= 0) {
+      return pixels.clamp(0.0, double.infinity).toDouble();
+    }
+
+    final max = (_geometry.estimatedTotalExtent - height).clamp(
+      0.0,
+      double.infinity,
     );
+    return pixels.clamp(0.0, max).toDouble();
+  }
+
+  Key _viewportItemKey(
+    int index,
+    bool showHistoryStatus,
+    ChatMessage? message,
+  ) {
+    if (message != null) {
+      return ValueKey('history-message-${message.id}');
+    }
+    if (index == 0) {
+      return const ValueKey('history-bottom-padding');
+    }
+    if (index == 1) {
+      return const ValueKey('history-typing');
+    }
+    if (showHistoryStatus && index == _historyIndex()) {
+      return const ValueKey('history-pagination');
+    }
+    if (index == _topPaddingIndex(showHistoryStatus)) {
+      return const ValueKey('history-top-padding');
+    }
+    return ValueKey('history-item-$index');
+  }
+
+  void _updatePreparedTextLayouts({
+    required double maxBubbleWidth,
+    required _MessageTextStyles textStyles,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+  }) {
+    if (_visibleFirstIndex > _visibleLastIndex) {
+      return;
+    }
+
+    final pending = <_PendingMessageTextLayout>[];
+
+    for (var index = _visibleFirstIndex; index <= _visibleLastIndex; index++) {
+      final request = _textLayoutRequestForIndex(
+        index: index,
+        maxBubbleWidth: maxBubbleWidth,
+        textStyles: textStyles,
+        textScaler: textScaler,
+        locale: locale,
+        textDirection: textDirection,
+      );
+      if (request == null) {
+        continue;
+      }
+
+      if (_isTextLayoutCached(request)) {
+        _recordTextLayoutExtent(request);
+      } else {
+        pending.add(request);
+      }
+    }
+
+    pending.sort(
+      (a, b) => _distanceFromViewport(
+        a.index,
+      ).compareTo(_distanceFromViewport(b.index)),
+    );
+    _pendingTextLayouts
+      ..clear()
+      ..addAll(pending);
+    _scheduleTextWarmup();
+  }
+
+  void _seedPreparedViewportIfNeeded({
+    required double maxBubbleWidth,
+    required _MessageTextStyles textStyles,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+  }) {
+    if (_preparedFirstIndex <= _preparedLastIndex) {
+      return;
+    }
+
+    final pixels = _effectiveScrollPixels();
+    final viewportFirstIndex = _geometry.indexAtOffset(pixels);
+    final viewportLastIndex = _geometry.indexAtOffset(pixels + _viewportHeight);
+
+    for (var index = viewportFirstIndex; index <= viewportLastIndex; index++) {
+      final request = _textLayoutRequestForIndex(
+        index: index,
+        maxBubbleWidth: maxBubbleWidth,
+        textStyles: textStyles,
+        textScaler: textScaler,
+        locale: locale,
+        textDirection: textDirection,
+      );
+      if (request != null) {
+        _recordTextLayoutExtent(request);
+      }
+    }
+  }
+
+  void _updatePreparedRange({
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required double maxBubbleWidth,
+    required _MessageTextStyles textStyles,
+  }) {
+    if (_geometry.itemCount <= 0) {
+      _preparedFirstIndex = 0;
+      _preparedLastIndex = -1;
+      return;
+    }
+
+    final pixels = _effectiveScrollPixels();
+    final viewportFirstIndex = _geometry.indexAtOffset(pixels);
+    final viewportLastIndex = _geometry.indexAtOffset(pixels + _viewportHeight);
+    final anchor =
+        _preparedFirstIndex <= _preparedLastIndex &&
+            viewportFirstIndex >= _preparedFirstIndex &&
+            viewportLastIndex <= _preparedLastIndex
+        ? viewportFirstIndex
+        : _nearestPreparedIndex(
+            viewportFirstIndex,
+            viewportLastIndex,
+            maxBubbleWidth,
+            textStyles,
+            textScaler,
+            locale,
+            textDirection,
+          );
+    if (anchor == null) {
+      _preparedFirstIndex = 0;
+      _preparedLastIndex = -1;
+      return;
+    }
+
+    var first = anchor;
+    while (first > 0 &&
+        _isIndexPrepared(
+          first - 1,
+          maxBubbleWidth,
+          textStyles,
+          textScaler,
+          locale,
+          textDirection,
+        )) {
+      first--;
+    }
+
+    var last = anchor;
+    while (last + 1 < _geometry.itemCount &&
+        _isIndexPrepared(
+          last + 1,
+          maxBubbleWidth,
+          textStyles,
+          textScaler,
+          locale,
+          textDirection,
+        )) {
+      last++;
+    }
+
+    _preparedFirstIndex = first;
+    _preparedLastIndex = last;
+  }
+
+  int? _nearestPreparedIndex(
+    int firstIndex,
+    int lastIndex,
+    double maxBubbleWidth,
+    _MessageTextStyles textStyles,
+    TextScaler textScaler,
+    Locale? locale,
+    TextDirection textDirection,
+  ) {
+    for (var index = firstIndex; index <= lastIndex; index++) {
+      if (_isIndexPrepared(
+        index,
+        maxBubbleWidth,
+        textStyles,
+        textScaler,
+        locale,
+        textDirection,
+      )) {
+        return index;
+      }
+    }
+
+    if (_preparedFirstIndex <= _preparedLastIndex) {
+      if (lastIndex < _preparedFirstIndex) {
+        return _preparedFirstIndex;
+      }
+      if (firstIndex > _preparedLastIndex) {
+        return _preparedLastIndex;
+      }
+      return firstIndex.clamp(_preparedFirstIndex, _preparedLastIndex);
+    }
+
+    return null;
+  }
+
+  bool _isIndexPrepared(
+    int index,
+    double maxBubbleWidth,
+    _MessageTextStyles textStyles,
+    TextScaler textScaler,
+    Locale? locale,
+    TextDirection textDirection,
+  ) {
+    final request = _textLayoutRequestForIndex(
+      index: index,
+      maxBubbleWidth: maxBubbleWidth,
+      textStyles: textStyles,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+    );
+    return request == null || _isTextLayoutCached(request);
+  }
+
+  _PendingMessageTextLayout? _textLayoutRequestForIndex({
+    required int index,
+    required double maxBubbleWidth,
+    required _MessageTextStyles textStyles,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+  }) {
+    final metrics = _messageMetricsForViewportIndex(index);
+    if (metrics == null) {
+      return null;
+    }
+
+    final message = metrics.message;
+    final bodyMaxWidth =
+        (maxBubbleWidth - _HistoryExtentEstimator._bubbleHorizontalPadding)
+            .clamp(0.0, double.infinity)
+            .toDouble();
+    final systemMaxWidth =
+        (_extentEstimator.contentWidth -
+                _HistoryExtentEstimator._systemHorizontalPadding)
+            .clamp(0.0, double.infinity)
+            .toDouble();
+    final bodyStyle = message.isMe
+        ? textStyles.outgoingBodyStyle
+        : textStyles.incomingBodyStyle;
+
+    return _PendingMessageTextLayout(
+      index: index,
+      message: message,
+      isFirstInGroup: metrics.isFirstInGroup,
+      showAvatar: !message.isMe && metrics.isFirstInGroup,
+      bodyStyle: bodyStyle,
+      senderStyle: textStyles.senderStyle,
+      systemStyle: textStyles.systemStyle,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+      bodyMaxWidth: bodyMaxWidth,
+      senderMaxWidth: message.isMe
+          ? maxBubbleWidth - _HistoryExtentEstimator._senderMeRightPadding
+          : maxBubbleWidth,
+      systemMaxWidth: systemMaxWidth,
+    );
+  }
+
+  bool _isTextLayoutCached(_PendingMessageTextLayout request) {
+    final cache = _MessageParagraphCache.instance;
+    final message = request.message;
+    if (message.isSystem) {
+      return cache.contains(
+        cacheId: 'system-${message.id}',
+        text: message.body,
+        style: request.systemStyle,
+        textScaler: request.textScaler,
+        locale: request.locale,
+        textDirection: request.textDirection,
+        textAlign: TextAlign.center,
+        maxWidth: request.systemMaxWidth,
+      );
+    }
+
+    final bodyReady = cache.contains(
+      cacheId: message.id,
+      text: message.body,
+      style: request.bodyStyle,
+      textScaler: request.textScaler,
+      locale: request.locale,
+      textDirection: request.textDirection,
+      textAlign: TextAlign.start,
+      maxWidth: request.bodyMaxWidth,
+    );
+    if (!bodyReady) {
+      return false;
+    }
+    if (!request.isFirstInGroup) {
+      return true;
+    }
+    return cache.contains(
+      cacheId: 'sender-${message.id}',
+      text: message.senderName,
+      style: request.senderStyle,
+      textScaler: request.textScaler,
+      locale: request.locale,
+      textDirection: request.textDirection,
+      textAlign: TextAlign.start,
+      maxWidth: request.senderMaxWidth,
+    );
+  }
+
+  void _recordTextLayoutExtent(_PendingMessageTextLayout request) {
+    final cache = _MessageParagraphCache.instance;
+    final message = request.message;
+    if (message.isSystem) {
+      final layout = cache.obtain(
+        cacheId: 'system-${message.id}',
+        text: message.body,
+        style: request.systemStyle,
+        textScaler: request.textScaler,
+        locale: request.locale,
+        textDirection: request.textDirection,
+        textAlign: TextAlign.center,
+        maxWidth: request.systemMaxWidth,
+      );
+      _geometry.recordMeasuredExtent(
+        request.index,
+        layout.height + 20,
+        notify: false,
+      );
+      return;
+    }
+
+    final bodyLayout = cache.obtain(
+      cacheId: message.id,
+      text: message.body,
+      style: request.bodyStyle,
+      textScaler: request.textScaler,
+      locale: request.locale,
+      textDirection: request.textDirection,
+      textAlign: TextAlign.start,
+      maxWidth: request.bodyMaxWidth,
+    );
+    final senderLayout = request.isFirstInGroup
+        ? cache.obtain(
+            cacheId: 'sender-${message.id}',
+            text: message.senderName,
+            style: request.senderStyle,
+            textScaler: request.textScaler,
+            locale: request.locale,
+            textDirection: request.textDirection,
+            textAlign: TextAlign.start,
+            maxWidth: request.senderMaxWidth,
+          )
+        : null;
+    _geometry.recordMeasuredExtent(
+      request.index,
+      _preparedMessageExtent(
+        bodyLayout: bodyLayout,
+        senderLayout: senderLayout,
+        showSenderName: request.isFirstInGroup,
+        showAvatar: request.showAvatar,
+      ),
+      notify: false,
+    );
+  }
+
+  double _distanceFromViewport(int index) {
+    final viewportTop = _effectiveScrollPixels();
+    final viewportBottom = viewportTop + _viewportHeight;
+    final itemTop = _geometry.offsetOf(index);
+    final itemBottom = _geometry.offsetOf(index + 1);
+    if (itemBottom < viewportTop) {
+      return viewportTop - itemBottom;
+    }
+    if (itemTop > viewportBottom) {
+      return itemTop - viewportBottom;
+    }
+    return 0;
+  }
+
+  void _scheduleTextWarmup() {
+    if (_textWarmupScheduled || _pendingTextLayouts.isEmpty) {
+      return;
+    }
+
+    _textWarmupScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _runTextWarmupBatch();
+    });
+  }
+
+  void _runTextWarmupBatch() {
+    _textWarmupScheduled = false;
+    if (!mounted) {
+      _pendingTextLayouts.clear();
+      return;
+    }
+
+    final stopwatch = Stopwatch()..start();
+    var processed = 0;
+    var recordedAnyExtent = false;
+    while (_pendingTextLayouts.isNotEmpty) {
+      final request = _pendingTextLayouts.removeFirst();
+      final current = _messageMetricsForViewportIndex(request.index);
+      if (current == null || current.message.id != request.message.id) {
+        continue;
+      }
+
+      _recordTextLayoutExtent(request);
+      recordedAnyExtent = true;
+      processed++;
+      if (processed > 0 && stopwatch.elapsed >= _textWarmupFrameBudget) {
+        break;
+      }
+    }
+
+    if (recordedAnyExtent) {
+      _geometry.requestWindowRefresh();
+      if (_refreshPreparedRangeFromLastLayout()) {
+        setState(() {});
+      }
+    }
+    _scheduleTextWarmup();
+  }
+
+  bool _refreshPreparedRangeFromLastLayout() {
+    final textStyles = _lastMessageTextStyles;
+    final textScaler = _lastTextScaler;
+    final textDirection = _lastTextDirection;
+    if (textStyles == null || textScaler == null || textDirection == null) {
+      return false;
+    }
+
+    final previousFirst = _preparedFirstIndex;
+    final previousLast = _preparedLastIndex;
+    _updatePreparedRange(
+      textScaler: textScaler,
+      locale: _lastLocale,
+      textDirection: textDirection,
+      maxBubbleWidth: _lastMaxBubbleWidth,
+      textStyles: textStyles,
+    );
+    return previousFirst != _preparedFirstIndex ||
+        previousLast != _preparedLastIndex;
+  }
+
+  void _scheduleViewportMaintenance() {
+    if (_viewportMaintenanceScheduled) {
+      return;
+    }
+
+    _viewportMaintenanceScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _viewportMaintenanceScheduled = false;
+      if (!mounted) {
+        return;
+      }
+      _runViewportMaintenance();
+    });
+  }
+
+  void _runViewportMaintenance() {
+    final textStyles = _lastMessageTextStyles;
+    final textScaler = _lastTextScaler;
+    final textDirection = _lastTextDirection;
+    if (textStyles == null || textScaler == null || textDirection == null) {
+      return;
+    }
+
+    final firstRangeUpdate = _refreshVisibleRange(notify: false);
+    _updatePreparedTextLayouts(
+      maxBubbleWidth: _lastMaxBubbleWidth,
+      textStyles: textStyles,
+      textScaler: textScaler,
+      locale: _lastLocale,
+      textDirection: textDirection,
+    );
+    final measuredRangeUpdate = _refreshVisibleRange(notify: false);
+    if (measuredRangeUpdate.visibleRangeChanged) {
+      _updatePreparedTextLayouts(
+        maxBubbleWidth: _lastMaxBubbleWidth,
+        textStyles: textStyles,
+        textScaler: textScaler,
+        locale: _lastLocale,
+        textDirection: textDirection,
+      );
+    }
+
+    _seedPreparedViewportIfNeeded(
+      maxBubbleWidth: _lastMaxBubbleWidth,
+      textStyles: textStyles,
+      textScaler: textScaler,
+      locale: _lastLocale,
+      textDirection: textDirection,
+    );
+    final preparedRangeChanged = _refreshPreparedRangeFromLastLayout();
+    if (firstRangeUpdate.materializedRangeChanged ||
+        measuredRangeUpdate.materializedRangeChanged ||
+        preparedRangeChanged) {
+      setState(() {});
+    }
+  }
+
+  double _preparedMessageExtent({
+    required _MessageParagraphLayout bodyLayout,
+    required _MessageParagraphLayout? senderLayout,
+    required bool showSenderName,
+    required bool showAvatar,
+  }) {
+    final outerTopSpacing = showSenderName ? 12.0 : 2.0;
+    final bubbleHeight =
+        bodyLayout.height + _HistoryExtentEstimator._bubbleVerticalPadding;
+    final senderHeight = showSenderName
+        ? (senderLayout?.height ?? 0) +
+              _HistoryExtentEstimator._senderBottomPadding
+        : 0.0;
+    final avatarHeight = showAvatar ? 30.0 : 0.0;
+    final contentHeight = senderHeight + bubbleHeight;
+    return outerTopSpacing +
+        (contentHeight > avatarHeight ? contentHeight : avatarHeight);
   }
 
   void _attachViewportOffset(ViewportOffset offset) {
@@ -829,39 +1399,57 @@ class _MessageListState extends State<_MessageList> {
 
   void _handleViewportOffsetChanged() {
     _refreshVisibleRange();
+    _scheduleViewportMaintenance();
   }
 
   void _handleGeometryChanged() {
     _refreshVisibleRange();
+    _scheduleViewportMaintenance();
   }
 
-  void _refreshVisibleRange({double? viewportHeight, bool notify = true}) {
+  ({
+    bool scheduledBuild,
+    bool visibleRangeChanged,
+    bool materializedRangeChanged,
+  })
+  _refreshVisibleRange({double? viewportHeight, bool notify = true}) {
     if (viewportHeight != null) {
       _viewportHeight = viewportHeight;
     }
 
     if (_geometry.itemCount <= 0 || _viewportHeight <= 0) {
-      _setVisibleRange(0, -1, 0, -1, notify: notify);
-      return;
+      return _setVisibleRange(0, -1, 0, -1, notify: notify);
     }
 
-    final offset = _viewportOffset;
-    final pixels = offset != null && offset.hasPixels ? offset.pixels : 0.0;
-    final visibleStart = (pixels - _viewportCacheExtent)
+    final pixels = _effectiveScrollPixels(viewportHeight: _viewportHeight);
+    final visibleStart = (pixels - _preparedCacheExtent)
         .clamp(0, double.infinity)
         .toDouble();
-    final visibleEnd = pixels + _viewportHeight + _viewportCacheExtent;
+    final visibleEnd = pixels + _viewportHeight + _preparedCacheExtent;
     final firstIndex = _geometry.indexAtOffset(visibleStart);
     final lastIndex = _geometry.indexAtOffset(visibleEnd);
 
-    final materializedStart = (pixels - _viewportMaterializedCacheExtent)
+    final materializedStart = (pixels - _materializedCacheExtent)
         .clamp(0, double.infinity)
         .toDouble();
-    final materializedEnd =
-        pixels + _viewportHeight + _viewportMaterializedCacheExtent;
-    final materializedFirstIndex = _geometry.indexAtOffset(materializedStart);
-    final materializedLastIndex = _geometry.indexAtOffset(materializedEnd);
-    _setVisibleRange(
+    final materializedEnd = pixels + _viewportHeight + _materializedCacheExtent;
+    final desiredMaterializedFirstIndex = _geometry.indexAtOffset(
+      materializedStart,
+    );
+    final desiredMaterializedLastIndex = _geometry.indexAtOffset(
+      materializedEnd,
+    );
+    var materializedFirstIndex = desiredMaterializedFirstIndex;
+    var materializedLastIndex = desiredMaterializedLastIndex;
+    if (_materializedCacheExtent > 0 &&
+        _materializedFirstIndex <= _materializedLastIndex &&
+        _materializedFirstIndex <= desiredMaterializedFirstIndex &&
+        _materializedLastIndex >= desiredMaterializedLastIndex) {
+      materializedFirstIndex = _materializedFirstIndex;
+      materializedLastIndex = _materializedLastIndex;
+    }
+
+    return _setVisibleRange(
       firstIndex,
       lastIndex,
       materializedFirstIndex,
@@ -870,7 +1458,12 @@ class _MessageListState extends State<_MessageList> {
     );
   }
 
-  void _setVisibleRange(
+  ({
+    bool scheduledBuild,
+    bool visibleRangeChanged,
+    bool materializedRangeChanged,
+  })
+  _setVisibleRange(
     int firstIndex,
     int lastIndex,
     int materializedFirstIndex,
@@ -881,8 +1474,18 @@ class _MessageListState extends State<_MessageList> {
         _visibleLastIndex == lastIndex &&
         _materializedFirstIndex == materializedFirstIndex &&
         _materializedLastIndex == materializedLastIndex) {
-      return;
+      return (
+        scheduledBuild: false,
+        visibleRangeChanged: false,
+        materializedRangeChanged: false,
+      );
     }
+
+    final visibleRangeChanged =
+        _visibleFirstIndex != firstIndex || _visibleLastIndex != lastIndex;
+    final materializedRangeChanged =
+        _materializedFirstIndex != materializedFirstIndex ||
+        _materializedLastIndex != materializedLastIndex;
 
     void updateVisibleRange() {
       _visibleFirstIndex = firstIndex;
@@ -891,10 +1494,20 @@ class _MessageListState extends State<_MessageList> {
       _materializedLastIndex = materializedLastIndex;
     }
 
-    if (notify && mounted) {
+    if (notify && materializedRangeChanged && mounted) {
       setState(updateVisibleRange);
+      return (
+        scheduledBuild: true,
+        visibleRangeChanged: visibleRangeChanged,
+        materializedRangeChanged: materializedRangeChanged,
+      );
     } else {
       updateVisibleRange();
+      return (
+        scheduledBuild: false,
+        visibleRangeChanged: visibleRangeChanged,
+        materializedRangeChanged: materializedRangeChanged,
+      );
     }
   }
 
@@ -950,6 +1563,7 @@ class _MessageListState extends State<_MessageList> {
     bool showHistoryStatus,
     double maxBubbleWidth,
     _MessageTextStyles messageTextStyles,
+    _MessageMetrics? precomputedMessageMetrics,
   ) {
     if (index == 0) {
       return SizedBox(height: _viewportPadding.bottom);
@@ -975,7 +1589,8 @@ class _MessageListState extends State<_MessageList> {
       return SizedBox(height: _viewportPadding.top);
     }
 
-    final messageMetrics = _messageMetricsForViewportIndex(index);
+    final messageMetrics =
+        precomputedMessageMetrics ?? _messageMetricsForViewportIndex(index);
     if (messageMetrics == null) {
       return const SizedBox.shrink();
     }
@@ -985,7 +1600,10 @@ class _MessageListState extends State<_MessageList> {
       key: ValueKey(message.id),
       padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
       child: message.isSystem
-          ? _SystemTimelineEvent(message: message)
+          ? _SystemTimelineEvent(
+              message: message,
+              textStyle: messageTextStyles.systemStyle,
+            )
           : _MessageBubble(
               roomId: widget.roomId,
               message: message,
@@ -1042,15 +1660,51 @@ class _MessageMetrics {
   });
 }
 
+class _PendingMessageTextLayout {
+  final int index;
+  final ChatMessage message;
+  final bool isFirstInGroup;
+  final bool showAvatar;
+  final TextStyle bodyStyle;
+  final TextStyle senderStyle;
+  final TextStyle systemStyle;
+  final TextScaler textScaler;
+  final Locale? locale;
+  final TextDirection textDirection;
+  final double bodyMaxWidth;
+  final double senderMaxWidth;
+  final double systemMaxWidth;
+
+  const _PendingMessageTextLayout({
+    required this.index,
+    required this.message,
+    required this.isFirstInGroup,
+    required this.showAvatar,
+    required this.bodyStyle,
+    required this.senderStyle,
+    required this.systemStyle,
+    required this.textScaler,
+    required this.locale,
+    required this.textDirection,
+    required this.bodyMaxWidth,
+    required this.senderMaxWidth,
+    required this.systemMaxWidth,
+  });
+}
+
 class _HistoryViewport extends MultiChildRenderObjectWidget {
   final ViewportOffset offset;
   final _HistoryGeometry geometry;
   final double cacheExtent;
+  final int preparedFirstIndex;
+  final int preparedLastIndex;
 
   const _HistoryViewport({
     required this.offset,
     required this.geometry,
     required this.cacheExtent,
+    required this.preparedFirstIndex,
+    required this.preparedLastIndex,
     required super.children,
   });
 
@@ -1060,6 +1714,8 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
       offset: offset,
       geometry: geometry,
       cacheExtent: cacheExtent,
+      preparedFirstIndex: preparedFirstIndex,
+      preparedLastIndex: preparedLastIndex,
     );
   }
 
@@ -1071,37 +1727,29 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
     renderObject
       ..offset = offset
       ..geometryIndex = geometry
-      ..cacheExtent = cacheExtent;
+      ..cacheExtent = cacheExtent
+      ..preparedRange = (preparedFirstIndex, preparedLastIndex);
   }
 }
 
 class _HistoryViewportItem
     extends ParentDataWidget<_HistoryViewportParentData> {
   final int index;
-  final int? endIndex;
-  final bool reportsExtent;
 
   const _HistoryViewportItem({
     super.key,
     required this.index,
-    this.endIndex,
-    this.reportsExtent = true,
     required super.child,
   });
 
   @override
   void applyParentData(RenderObject renderObject) {
     final parentData = renderObject.parentData! as _HistoryViewportParentData;
-    final effectiveEndIndex = endIndex ?? index;
-    if (parentData.index == index &&
-        parentData.endIndex == effectiveEndIndex &&
-        parentData.reportsExtent == reportsExtent) {
+    if (parentData.index == index) {
       return;
     }
 
     parentData.index = index;
-    parentData.endIndex = effectiveEndIndex;
-    parentData.reportsExtent = reportsExtent;
     final parent = renderObject.parent;
     if (parent is RenderObject) {
       parent.markNeedsLayout();
@@ -1114,8 +1762,6 @@ class _HistoryViewportItem
 
 class _HistoryViewportParentData extends ContainerBoxParentData<RenderBox> {
   int index = 0;
-  int endIndex = 0;
-  bool reportsExtent = true;
 }
 
 class _RenderHistoryViewport extends RenderBox
@@ -1125,14 +1771,25 @@ class _RenderHistoryViewport extends RenderBox
   ViewportOffset _offset;
   _HistoryGeometry _geometry;
   double _cacheExtent;
+  int _preparedFirstIndex;
+  int _preparedLastIndex;
+  double _scrollMin = 0;
+  double _scrollMax = 0;
+  double _preparedStartOffset = 0;
+  double _preparedEndOffset = 0;
+  double? _lastEffectiveScrollPixels;
 
   _RenderHistoryViewport({
     required ViewportOffset offset,
     required _HistoryGeometry geometry,
     required double cacheExtent,
+    required int preparedFirstIndex,
+    required int preparedLastIndex,
   }) : _offset = offset,
        _geometry = geometry,
-       _cacheExtent = cacheExtent;
+       _cacheExtent = cacheExtent,
+       _preparedFirstIndex = preparedFirstIndex,
+       _preparedLastIndex = preparedLastIndex;
 
   set offset(ViewportOffset value) {
     if (_offset == value) {
@@ -1142,6 +1799,7 @@ class _RenderHistoryViewport extends RenderBox
     _offset.removeListener(_handleOffsetChanged);
     _offset = value;
     _offset.addListener(_handleOffsetChanged);
+    _lastEffectiveScrollPixels = null;
     markNeedsPaint();
   }
 
@@ -1157,6 +1815,7 @@ class _RenderHistoryViewport extends RenderBox
     if (attached) {
       _geometry.addListener(_handleGeometryChanged);
     }
+    _lastEffectiveScrollPixels = null;
     markNeedsLayout();
   }
 
@@ -1166,6 +1825,18 @@ class _RenderHistoryViewport extends RenderBox
     }
 
     _cacheExtent = value;
+    _lastEffectiveScrollPixels = null;
+    markNeedsLayout();
+  }
+
+  set preparedRange((int, int) value) {
+    if (_preparedFirstIndex == value.$1 && _preparedLastIndex == value.$2) {
+      return;
+    }
+
+    _preparedFirstIndex = value.$1;
+    _preparedLastIndex = value.$2;
+    _lastEffectiveScrollPixels = null;
     markNeedsLayout();
   }
 
@@ -1184,12 +1855,27 @@ class _RenderHistoryViewport extends RenderBox
   }
 
   void _handleOffsetChanged() {
+    final effectiveScrollPixels = _effectiveScrollPixels();
+    final lastEffectiveScrollPixels = _lastEffectiveScrollPixels;
+    if (lastEffectiveScrollPixels != null &&
+        (lastEffectiveScrollPixels - effectiveScrollPixels).abs() <= 0.01) {
+      return;
+    }
+
+    _lastEffectiveScrollPixels = effectiveScrollPixels;
     markNeedsPaint();
   }
 
   void _handleGeometryChanged() {
+    _lastEffectiveScrollPixels = null;
     markNeedsLayout();
   }
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  bool get isRepaintBoundary => true;
 
   @override
   void setupParentData(RenderObject child) {
@@ -1199,17 +1885,16 @@ class _RenderHistoryViewport extends RenderBox
   }
 
   @override
-  void performLayout() {
+  void performResize() {
     size = constraints.biggest;
     if (!size.isFinite) {
       size = constraints.constrain(const Size(0, 0));
     }
+  }
 
+  @override
+  void performLayout() {
     _offset.applyViewportDimension(size.height);
-    _offset.applyContentDimensions(
-      0,
-      (_geometry.estimatedTotalExtent - size.height).clamp(0, double.infinity),
-    );
 
     final childConstraints = BoxConstraints(
       minWidth: size.width,
@@ -1222,30 +1907,43 @@ class _RenderHistoryViewport extends RenderBox
     while (child != null) {
       final parentData = child.parentData! as _HistoryViewportParentData;
       child.layout(childConstraints, parentUsesSize: true);
-      if (parentData.reportsExtent) {
-        _geometry.recordMeasuredExtent(
-          parentData.index,
-          child.size.height,
-          notify: false,
-        );
+      _geometry.recordMeasuredExtent(
+        parentData.index,
+        child.size.height,
+        notify: false,
+      );
+      final itemEndOffset = _geometry.offsetOf(parentData.index + 1);
+      final childOffset = Offset(0, size.height - itemEndOffset);
+      if (parentData.offset != childOffset) {
+        parentData.offset = childOffset;
       }
       child = parentData.nextSibling;
     }
 
-    _offset.applyContentDimensions(
-      0,
-      (_geometry.estimatedTotalExtent - size.height).clamp(0, double.infinity),
-    );
+    _updateScrollBounds();
+    _offset.applyContentDimensions(_scrollMin, _scrollMax);
+    _lastEffectiveScrollPixels = _effectiveScrollPixels();
+    _requestWindowRefreshIfNeeded();
+  }
 
-    child = firstChild;
-    while (child != null) {
-      final parentData = child.parentData! as _HistoryViewportParentData;
-      final itemEndOffset = _geometry.offsetOf(parentData.endIndex + 1);
-      parentData.offset = Offset(0, size.height - itemEndOffset);
-      child = parentData.nextSibling;
+  void _updateScrollBounds() {
+    final estimatedTotalExtent = _geometry.estimatedTotalExtent;
+    final fullMax = (estimatedTotalExtent - size.height).clamp(
+      0.0,
+      double.infinity,
+    );
+    if (_preparedFirstIndex > _preparedLastIndex ||
+        _preparedFirstIndex < 0 ||
+        _preparedLastIndex >= _geometry.itemCount) {
+      _preparedStartOffset = 0;
+      _preparedEndOffset = estimatedTotalExtent;
+    } else {
+      _preparedStartOffset = _geometry.offsetOf(_preparedFirstIndex);
+      _preparedEndOffset = _geometry.offsetOf(_preparedLastIndex + 1);
     }
 
-    _requestWindowRefreshIfNeeded();
+    _scrollMin = 0;
+    _scrollMax = fullMax.toDouble();
   }
 
   void _requestWindowRefreshIfNeeded() {
@@ -1254,15 +1952,25 @@ class _RenderHistoryViewport extends RenderBox
     if (first == null || last == null) {
       return;
     }
+    if (_preparedFirstIndex > _preparedLastIndex) {
+      return;
+    }
 
     final firstParentData = first.parentData! as _HistoryViewportParentData;
     final lastParentData = last.parentData! as _HistoryViewportParentData;
-    final desiredStart = (_offset.pixels - _cacheExtent)
+    final scrollPixels = _effectiveScrollPixels();
+    final rawDesiredStart = (scrollPixels - _cacheExtent)
         .clamp(0, double.infinity)
         .toDouble();
-    final desiredEnd = _offset.pixels + size.height + _cacheExtent;
+    final rawDesiredEnd = scrollPixels + size.height + _cacheExtent;
+    final desiredStart = rawDesiredStart < _preparedStartOffset
+        ? _preparedStartOffset
+        : rawDesiredStart;
+    final desiredEnd = rawDesiredEnd > _preparedEndOffset
+        ? _preparedEndOffset
+        : rawDesiredEnd;
     final mountedStart = _geometry.offsetOf(firstParentData.index);
-    final mountedEnd = _geometry.offsetOf(lastParentData.endIndex + 1);
+    final mountedEnd = _geometry.offsetOf(lastParentData.index + 1);
     const tolerance = 24.0;
 
     if (mountedStart > desiredStart + tolerance ||
@@ -1285,18 +1993,22 @@ class _RenderHistoryViewport extends RenderBox
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
     return defaultHitTestChildren(
       result,
-      position: Offset(position.dx, position.dy - _offset.pixels),
+      position: Offset(position.dx, position.dy - _effectiveScrollPixels()),
     );
   }
 
   void _paintVisibleChildren(PaintingContext context, Offset offset) {
-    final scrollTranslation = Offset(0, _offset.pixels);
+    final scrollTranslation = Offset(0, _effectiveScrollPixels());
     var child = firstChild;
     while (child != null) {
       final parentData = child.parentData! as _HistoryViewportParentData;
       context.paintChild(child, offset + parentData.offset + scrollTranslation);
       child = parentData.nextSibling;
     }
+  }
+
+  double _effectiveScrollPixels() {
+    return _offset.pixels.clamp(_scrollMin, _scrollMax).toDouble();
   }
 }
 
@@ -1747,25 +2459,20 @@ class _HistoryPaginationIndicator extends StatelessWidget {
 
 class _SystemTimelineEvent extends StatelessWidget {
   final ChatMessage message;
+  final TextStyle textStyle;
 
-  const _SystemTimelineEvent({required this.message});
+  const _SystemTimelineEvent({required this.message, required this.textStyle});
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
       child: Center(
-        child: Text(
-          message.body,
+        child: _CachedMessageText(
+          cacheId: 'system-${message.id}',
+          text: message.body,
+          style: textStyle,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w500,
-            height: 1.35,
-            fontStyle: FontStyle.normal,
-          ),
         ),
       ),
     );
@@ -1817,11 +2524,13 @@ class _MessageTextStyles {
   final TextStyle outgoingBodyStyle;
   final TextStyle incomingBodyStyle;
   final TextStyle senderStyle;
+  final TextStyle systemStyle;
 
   const _MessageTextStyles({
     required this.outgoingBodyStyle,
     required this.incomingBodyStyle,
     required this.senderStyle,
+    required this.systemStyle,
   });
 
   factory _MessageTextStyles.fromContext(BuildContext context) {
@@ -1842,6 +2551,12 @@ class _MessageTextStyles {
       senderStyle: senderBaseStyle.copyWith(
         color: colorScheme.onSurfaceVariant,
         fontWeight: FontWeight.w600,
+      ),
+      systemStyle: (textTheme.bodySmall ?? const TextStyle()).copyWith(
+        color: colorScheme.onSurfaceVariant,
+        fontWeight: FontWeight.w500,
+        height: 1.35,
+        fontStyle: FontStyle.normal,
       ),
     );
   }
@@ -1920,16 +2635,18 @@ class _MessageBubble extends StatelessWidget {
                       left: showAvatar ? 0 : senderLeftInset,
                       bottom: 4,
                     ),
-                    child: Text(
-                      message.senderName,
+                    child: _CachedMessageText(
+                      cacheId: 'sender-${message.id}',
+                      text: message.senderName,
                       style: textStyles.senderStyle,
                     ),
                   ),
                 if (showSenderName && isMe)
                   Padding(
                     padding: const EdgeInsets.only(right: 12, bottom: 4),
-                    child: Text(
-                      message.senderName,
+                    child: _CachedMessageText(
+                      cacheId: 'sender-${message.id}',
+                      text: message.senderName,
                       style: textStyles.senderStyle,
                     ),
                   ),
@@ -1944,7 +2661,11 @@ class _MessageBubble extends StatelessWidget {
                       color: bubbleColor,
                       borderRadius: _bubbleRadius(),
                     ),
-                    child: Text(message.body, style: bodyStyle),
+                    child: _CachedMessageText(
+                      cacheId: message.id,
+                      text: message.body,
+                      style: bodyStyle,
+                    ),
                   ),
                 ),
               ],
@@ -1959,6 +2680,502 @@ class _MessageBubble extends StatelessWidget {
     const radius = Radius.circular(12);
     return const BorderRadius.all(radius);
   }
+}
+
+class _CachedMessageText extends LeafRenderObjectWidget {
+  final String cacheId;
+  final String text;
+  final TextStyle style;
+  final TextAlign textAlign;
+
+  const _CachedMessageText({
+    required this.cacheId,
+    required this.text,
+    required this.style,
+    this.textAlign = TextAlign.start,
+  });
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderCachedMessageText(
+      cacheId: cacheId,
+      text: text,
+      style: style,
+      textAlign: textAlign,
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      textDirection: Directionality.of(context),
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderCachedMessageText renderObject,
+  ) {
+    renderObject
+      ..cacheId = cacheId
+      ..text = text
+      ..style = style
+      ..textAlign = textAlign
+      ..textScaler = MediaQuery.textScalerOf(context)
+      ..locale = Localizations.maybeLocaleOf(context)
+      ..textDirection = Directionality.of(context);
+  }
+}
+
+class _RenderCachedMessageText extends RenderBox {
+  String _cacheId;
+  String _text;
+  TextStyle _style;
+  TextAlign _textAlign;
+  TextScaler _textScaler;
+  Locale? _locale;
+  TextDirection _textDirection;
+  _MessageParagraphLayout? _layout;
+
+  _RenderCachedMessageText({
+    required String cacheId,
+    required String text,
+    required TextStyle style,
+    required TextAlign textAlign,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+  }) : _cacheId = cacheId,
+       _text = text,
+       _style = style,
+       _textAlign = textAlign,
+       _textScaler = textScaler,
+       _locale = locale,
+       _textDirection = textDirection;
+
+  set cacheId(String value) {
+    if (_cacheId == value) {
+      return;
+    }
+    _cacheId = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set text(String value) {
+    if (_text == value) {
+      return;
+    }
+    _text = value;
+    _clearLayout();
+    markNeedsLayout();
+    markNeedsSemanticsUpdate();
+  }
+
+  set style(TextStyle value) {
+    if (_style == value) {
+      return;
+    }
+    _style = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set textAlign(TextAlign value) {
+    if (_textAlign == value) {
+      return;
+    }
+    _textAlign = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set textScaler(TextScaler value) {
+    if (_textScaler == value) {
+      return;
+    }
+    _textScaler = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set locale(Locale? value) {
+    if (_locale == value) {
+      return;
+    }
+    _locale = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) {
+      return;
+    }
+    _textDirection = value;
+    _clearLayout();
+    markNeedsLayout();
+    markNeedsSemanticsUpdate();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    if (_layout == null) {
+      markNeedsLayout();
+    }
+  }
+
+  @override
+  void detach() {
+    _clearLayout();
+    super.detach();
+  }
+
+  @override
+  void performLayout() {
+    final layoutWidth = constraints.maxWidth.isFinite
+        ? constraints.maxWidth
+        : constraints.biggest.width;
+    final constrainedWidth = layoutWidth.isFinite
+        ? layoutWidth.clamp(0.0, double.infinity).toDouble()
+        : 0.0;
+    final layout = _MessageParagraphCache.instance.obtain(
+      cacheId: _cacheId,
+      text: _text,
+      style: _style,
+      textScaler: _textScaler,
+      locale: _locale,
+      textDirection: _textDirection,
+      textAlign: _textAlign,
+      maxWidth: constrainedWidth,
+    );
+    _setLayout(layout);
+    size = constraints.constrain(_layout!.size);
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    return _layoutForIntrinsic(double.infinity).paragraph.minIntrinsicWidth;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    return _layoutForIntrinsic(double.infinity).paragraph.maxIntrinsicWidth;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) {
+    return _layoutForIntrinsic(width).height;
+  }
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    return _layoutForIntrinsic(width).height;
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    final layout = _layout;
+    if (layout == null) {
+      return null;
+    }
+    return switch (baseline) {
+      TextBaseline.alphabetic => layout.paragraph.alphabeticBaseline,
+      TextBaseline.ideographic => layout.paragraph.ideographicBaseline,
+    };
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final layout = _layout;
+    if (layout == null) {
+      return;
+    }
+    context.canvas.drawParagraph(layout.paragraph, offset);
+  }
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config
+      ..label = _text
+      ..textDirection = _textDirection;
+  }
+
+  _MessageParagraphLayout _layoutForIntrinsic(double maxWidth) {
+    final width = maxWidth.isFinite
+        ? maxWidth.clamp(0.0, double.infinity).toDouble()
+        : double.infinity;
+    return _MessageParagraphCache.instance.obtain(
+      cacheId: _cacheId,
+      text: _text,
+      style: _style,
+      textScaler: _textScaler,
+      locale: _locale,
+      textDirection: _textDirection,
+      textAlign: _textAlign,
+      maxWidth: width,
+    );
+  }
+
+  void _setLayout(_MessageParagraphLayout layout) {
+    if (identical(_layout, layout)) {
+      return;
+    }
+    _clearLayout();
+    _layout = layout..retain();
+  }
+
+  void _clearLayout() {
+    final layout = _layout;
+    if (layout == null) {
+      return;
+    }
+    _layout = null;
+    layout.release();
+  }
+}
+
+class _MessageParagraphLayout {
+  final ui.Paragraph paragraph;
+  final Size size;
+  int _activeCount = 0;
+  bool _isDisposed = false;
+
+  _MessageParagraphLayout({required this.paragraph, required this.size});
+
+  double get height => size.height;
+
+  bool get isActive => _activeCount > 0;
+
+  void retain() {
+    assert(!_isDisposed);
+    _activeCount++;
+  }
+
+  void release() {
+    assert(_activeCount > 0);
+    _activeCount--;
+    _MessageParagraphCache.instance.evictOverflow();
+  }
+
+  void dispose() {
+    if (_isDisposed) {
+      return;
+    }
+    _isDisposed = true;
+    paragraph.dispose();
+  }
+}
+
+class _MessageParagraphCache {
+  static const int _maxEntries = 1024;
+  static final _MessageParagraphCache instance = _MessageParagraphCache._();
+
+  final LinkedHashMap<_MessageParagraphKey, _MessageParagraphLayout> _layouts =
+      LinkedHashMap<_MessageParagraphKey, _MessageParagraphLayout>();
+
+  _MessageParagraphCache._();
+
+  _MessageParagraphLayout obtain({
+    required String cacheId,
+    required String text,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    final key = _key(
+      cacheId: cacheId,
+      text: text,
+      style: style,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+      textAlign: textAlign,
+      maxWidth: maxWidth,
+    );
+    final cached = _layouts.remove(key);
+    if (cached != null) {
+      _layouts[key] = cached;
+      return cached;
+    }
+
+    final layout = _buildLayout(
+      text: text,
+      style: style,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+      textAlign: textAlign,
+      maxWidth: maxWidth,
+    );
+    _layouts[key] = layout;
+    evictOverflow();
+    return layout;
+  }
+
+  bool contains({
+    required String cacheId,
+    required String text,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    return _layouts.containsKey(
+      _key(
+        cacheId: cacheId,
+        text: text,
+        style: style,
+        textScaler: textScaler,
+        locale: locale,
+        textDirection: textDirection,
+        textAlign: textAlign,
+        maxWidth: maxWidth,
+      ),
+    );
+  }
+
+  _MessageParagraphKey _key({
+    required String cacheId,
+    required String text,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    return _MessageParagraphKey(
+      cacheId: cacheId,
+      text: text,
+      style: style,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+      textAlign: textAlign,
+      widthBucket: _widthBucket(maxWidth),
+    );
+  }
+
+  int _widthBucket(double width) {
+    if (!width.isFinite) {
+      return -1;
+    }
+    return (width * 10).round();
+  }
+
+  _MessageParagraphLayout _buildLayout({
+    required String text,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    final effectiveMaxWidth = maxWidth.isFinite
+        ? maxWidth.clamp(0.0, double.infinity).toDouble()
+        : double.infinity;
+    final paragraphStyle = style.getParagraphStyle(
+      textAlign: textAlign,
+      textDirection: textDirection,
+      textScaler: textScaler,
+      locale: locale,
+    );
+    final builder = ui.ParagraphBuilder(paragraphStyle)
+      ..pushStyle(style.getTextStyle(textScaler: textScaler))
+      ..addText(text);
+    final paragraph = builder.build()
+      ..layout(ui.ParagraphConstraints(width: effectiveMaxWidth));
+    final width =
+        _usesFullParagraphWidth(textAlign) && effectiveMaxWidth.isFinite
+        ? effectiveMaxWidth
+        : effectiveMaxWidth.isFinite
+        ? paragraph.maxIntrinsicWidth.clamp(0.0, effectiveMaxWidth).toDouble()
+        : paragraph.maxIntrinsicWidth;
+    return _MessageParagraphLayout(
+      paragraph: paragraph,
+      size: Size(width, paragraph.height),
+    );
+  }
+
+  bool _usesFullParagraphWidth(TextAlign textAlign) {
+    return switch (textAlign) {
+      TextAlign.left ||
+      TextAlign.right ||
+      TextAlign.center ||
+      TextAlign.justify => true,
+      TextAlign.start || TextAlign.end => false,
+    };
+  }
+
+  void evictOverflow() {
+    if (_layouts.length <= _maxEntries) {
+      return;
+    }
+    for (final key in List<_MessageParagraphKey>.of(_layouts.keys)) {
+      if (_layouts.length <= _maxEntries) {
+        return;
+      }
+      final layout = _layouts[key];
+      if (layout == null || layout.isActive) {
+        continue;
+      }
+      _layouts.remove(key);
+      layout.dispose();
+    }
+  }
+}
+
+class _MessageParagraphKey {
+  final String cacheId;
+  final String text;
+  final TextStyle style;
+  final TextScaler textScaler;
+  final Locale? locale;
+  final TextDirection textDirection;
+  final TextAlign textAlign;
+  final int widthBucket;
+
+  const _MessageParagraphKey({
+    required this.cacheId,
+    required this.text,
+    required this.style,
+    required this.textScaler,
+    required this.locale,
+    required this.textDirection,
+    required this.textAlign,
+    required this.widthBucket,
+  });
+
+  @override
+  bool operator ==(Object other) {
+    return other is _MessageParagraphKey &&
+        cacheId == other.cacheId &&
+        text == other.text &&
+        style == other.style &&
+        textScaler == other.textScaler &&
+        locale == other.locale &&
+        textDirection == other.textDirection &&
+        textAlign == other.textAlign &&
+        widthBucket == other.widthBucket;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    cacheId,
+    text,
+    style,
+    textScaler,
+    locale,
+    textDirection,
+    textAlign,
+    widthBucket,
+  );
 }
 
 class _ParticipantAvatar extends StatelessWidget {
