@@ -1231,6 +1231,28 @@ pub async fn leave_joined_room(room_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub async fn create_direct_chat(user_id: String) -> Result<String, String> {
+    let user_id =
+        UserId::parse(user_id.trim()).map_err(|error| format!("Invalid user id: {error}"))?;
+    let client = current_client().await?;
+
+    if client.user_id() == Some(user_id.as_ref()) {
+        return Err("Cannot create a direct chat with yourself".to_string());
+    }
+
+    if let Some(room) = client.get_dm_room(user_id.as_ref()) {
+        push_room_list_update_for_client(&client).await;
+        return Ok(room.room_id().to_string());
+    }
+
+    let room = client
+        .create_dm(user_id.as_ref())
+        .await
+        .map_err(|error| format!("Failed to create direct chat: {error}"))?;
+    push_room_list_update_for_client(&client).await;
+    Ok(room.room_id().to_string())
+}
+
 pub async fn create_group_room(
     name: String,
     topic: Option<String>,

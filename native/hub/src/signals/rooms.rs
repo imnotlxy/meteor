@@ -37,6 +37,11 @@ pub struct CreateRoomRequest {
 }
 
 #[derive(Deserialize, DartSignal)]
+pub struct CreateDirectChatRequest {
+    pub user_id: String,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct InviteUserToRoomRequest {
     pub room_id: String,
     pub user_id: String,
@@ -79,6 +84,14 @@ pub struct LeaveRoomResponse {
 
 #[derive(Serialize, RustSignal)]
 pub struct CreateRoomResponse {
+    pub success: bool,
+    pub room_id: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct CreateDirectChatResponse {
+    pub user_id: String,
     pub success: bool,
     pub room_id: Option<String>,
     pub error: Option<String>,

@@ -20,6 +20,7 @@ async fn main() {
     spawn(handlers::handle_reject_room_invite_requests());
     spawn(handlers::handle_leave_room_requests());
     spawn(handlers::handle_create_room_requests());
+    spawn(handlers::handle_create_direct_chat_requests());
     spawn(handlers::handle_invite_user_to_room_requests());
     spawn(handlers::handle_chat_messages_requests());
     spawn(handlers::handle_mark_room_as_read_requests());

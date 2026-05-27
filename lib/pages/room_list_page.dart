@@ -458,14 +458,42 @@ class _RoomListPageState extends State<RoomListPage> {
           context,
         ).push(MaterialPageRoute(builder: (context) => const DiscoverPage()));
       case _NewChatAction.newDirectChat:
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (context) => const NewDirectChatPage()),
+        await _openRoomCreationPage(
+          builder: (context) => const NewDirectChatPage(),
         );
       case _NewChatAction.newRoom:
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (context) => const NewRoomPage()));
+        await _openRoomCreationPage(builder: (context) => const NewRoomPage());
     }
+  }
+
+  Future<void> _openRoomCreationPage({required WidgetBuilder builder}) async {
+    final roomId = await Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: builder));
+
+    if (!mounted || roomId == null) {
+      return;
+    }
+
+    RequestRoomList().sendSignalToRust();
+    final room = _findRoom(roomId);
+    if (room == null) {
+      return;
+    }
+
+    _openRoom(
+      room,
+      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
+    );
+  }
+
+  RoomSummary? _findRoom(String roomId) {
+    for (final room in _rooms) {
+      if (room.id == roomId) {
+        return room;
+      }
+    }
+    return null;
   }
 
   void _handleAcceptInviteResponse(AcceptRoomInviteResponse response) {

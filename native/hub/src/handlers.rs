@@ -2,15 +2,16 @@ use crate::client;
 use crate::signals::{
     AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
     ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
-    CreateRoomRequest, CreateRoomResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
-    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse,
-    JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse, LeaveRoomRequest, LeaveRoomResponse,
-    LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest, LogoutRequest,
-    MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest, RejectRoomInviteRequest,
-    RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
-    RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList, RequestVerificationStatus,
-    ResetBackupRequest, RoomAvatarResponse, RoomListResponse, SendChatMessage,
-    StartSasVerificationRequest, StartSasVerificationResponse, StorageConfigRequest,
+    CreateDirectChatRequest, CreateDirectChatResponse, CreateRoomRequest, CreateRoomResponse,
+    DirectChatUsersResponse, DiscoverRoomsResponse, EnableBackupRequest, InviteUserToRoomRequest,
+    InviteUserToRoomResponse, JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse,
+    LeaveRoomRequest, LeaveRoomResponse, LoadPreviousMessagesRequest, LoadPreviousMessagesResponse,
+    LoginRequest, LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest,
+    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages,
+    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList,
+    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
+    SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
+    StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -166,6 +167,29 @@ pub async fn handle_create_room_requests() {
                 error: None,
             },
             Err(error) => CreateRoomResponse {
+                success: false,
+                room_id: None,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_create_direct_chat_requests() {
+    let receiver = CreateDirectChatRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let user_id = signal_pack.message.user_id;
+        let response = match client::create_direct_chat(user_id.clone()).await {
+            Ok(room_id) => CreateDirectChatResponse {
+                user_id,
+                success: true,
+                room_id: Some(room_id),
+                error: None,
+            },
+            Err(error) => CreateDirectChatResponse {
+                user_id,
                 success: false,
                 room_id: None,
                 error: Some(error),
