@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
+import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:meteor/constants/layout.dart';
@@ -49,6 +50,7 @@ class ChatRoomPage extends StatefulWidget {
 class _ChatRoomPageState extends State<ChatRoomPage> {
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final ImagePicker _imagePicker = ImagePicker();
   static const int _defaultPreviousMessagesPageSize = 80;
   static const int _expandedPreviousMessagesPageSize = 100;
   static const int _viewportFillPreviousMessagesPageLimit = 4;
@@ -77,6 +79,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   int _previousMessagesTargetBacklog = _initialPreviousMessagesTargetBacklog;
   bool _isFillingPreviousMessagesBacklog = false;
   bool _queuedPreviousMessagesLoad = false;
+  bool _isPickingImages = false;
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
   int _messageExtentRevision = 0;
 
@@ -461,6 +464,99 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _inputFocusNode.requestFocus();
   }
 
+  Future<void> _pickAndSendImages() async {
+    if (_isPickingImages) {
+      return;
+    }
+
+    setState(() {
+      _isPickingImages = true;
+    });
+
+    try {
+      final images = await _imagePicker.pickMultiImage();
+      for (final image in images) {
+        final bytes = await image.readAsBytes();
+        final imageSize = await _decodeImageSize(bytes);
+        SendChatImage(
+          roomId: widget.roomId,
+          fileName: _imageFileName(image),
+          mimeType: _imageMimeType(image),
+          bytes: bytes,
+          width: imageSize?.width.round() ?? 0,
+          height: imageSize?.height.round() ?? 0,
+        ).sendSignalToRust();
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to send image: $error')));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isPickingImages = false;
+        });
+      }
+    }
+  }
+
+  Future<Size?> _decodeImageSize(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        return Size(descriptor.width.toDouble(), descriptor.height.toDouble());
+      } finally {
+        descriptor.dispose();
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      buffer.dispose();
+    }
+  }
+
+  String _imageFileName(XFile image) {
+    final name = image.name.trim();
+    if (name.isNotEmpty) {
+      return name;
+    }
+
+    final pathSegments = image.path.split(RegExp(r'[/\\]'));
+    final pathName = pathSegments.isEmpty ? '' : pathSegments.last.trim();
+    if (pathName.isNotEmpty) {
+      return pathName;
+    }
+
+    return 'image.jpg';
+  }
+
+  String _imageMimeType(XFile image) {
+    final mimeType = image.mimeType;
+    if (mimeType != null && mimeType.startsWith('image/')) {
+      return mimeType;
+    }
+
+    final name = _imageFileName(image).toLowerCase();
+    if (name.endsWith('.png')) {
+      return 'image/png';
+    }
+    if (name.endsWith('.gif')) {
+      return 'image/gif';
+    }
+    if (name.endsWith('.webp')) {
+      return 'image/webp';
+    }
+    if (name.endsWith('.bmp')) {
+      return 'image/bmp';
+    }
+
+    return 'image/jpeg';
+  }
+
   void _markLatestLoadedMessageAsRead() {
     if (_messages.isEmpty) {
       return;
@@ -549,7 +645,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               textController: _textController,
               focusNode: _inputFocusNode,
               canSend: _canSend,
+              isPickingImages: _isPickingImages,
               onSend: _sendMessage,
+              onPickImages: _pickAndSendImages,
             ),
           ],
         ),
@@ -4525,20 +4623,24 @@ class _ComposeBar extends StatelessWidget {
   final TextEditingController textController;
   final FocusNode focusNode;
   final bool canSend;
+  final bool isPickingImages;
   final VoidCallback onSend;
+  final Future<void> Function() onPickImages;
 
   const _ComposeBar({
     required this.textController,
     required this.focusNode,
     required this.canSend,
+    required this.isPickingImages,
     required this.onSend,
+    required this.onPickImages,
   });
 
-  void _showAttachmentMenu(BuildContext context) {
+  Future<void> _showAttachmentMenu(BuildContext context) async {
     final renderBox = context.findRenderObject() as RenderBox;
     final offset = renderBox.localToGlobal(Offset.zero);
 
-    showMenu<String>(
+    final action = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
         offset.dx,
@@ -4577,6 +4679,9 @@ class _ComposeBar extends StatelessWidget {
         ),
       ],
     );
+    if (action == 'image') {
+      await onPickImages();
+    }
   }
 
   @override
@@ -4601,8 +4706,15 @@ class _ComposeBar extends StatelessWidget {
             children: [
               Builder(
                 builder: (buttonContext) => IconButton.filledTonal(
-                  onPressed: () => _showAttachmentMenu(buttonContext),
-                  icon: const Icon(Icons.add),
+                  onPressed: isPickingImages
+                      ? null
+                      : () => _showAttachmentMenu(buttonContext),
+                  icon: isPickingImages
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add),
                   visualDensity: VisualDensity.compact,
                 ),
               ),

@@ -351,6 +351,23 @@ pub async fn handle_send_chat_message_requests() {
     }
 }
 
+pub async fn handle_send_chat_image_requests() {
+    let receiver = SendChatImage::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        client::send_room_image(
+            &request.room_id,
+            request.file_name,
+            request.mime_type,
+            request.bytes,
+            request.width,
+            request.height,
+        )
+        .await;
+    }
+}
+
 pub async fn handle_delete_chat_message_requests() {
     let receiver = DeleteChatMessage::get_dart_signal_receiver();
 

@@ -12,6 +12,7 @@ use futures_util::StreamExt;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
+    attachment::{AttachmentInfo, BaseImageInfo},
     authentication::matrix::MatrixSession,
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
@@ -25,7 +26,7 @@ use matrix_sdk::{
     room::RoomMemberRole,
     room_directory_search::{RoomDescription, RoomDirectorySearch},
     ruma::{
-        DeviceId, RoomOrAliasId, ServerName, UserId,
+        DeviceId, RoomOrAliasId, ServerName, UInt, UserId,
         api::client::{
             profile::DisplayName,
             receipt::create_receipt::v3::ReceiptType,
@@ -46,7 +47,8 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    Message, Timeline, TimelineDetails, TimelineEventItemId, TimelineItem,
+    AttachmentConfig, AttachmentSource, Message, Timeline, TimelineDetails, TimelineEventItemId,
+    TimelineItem,
 };
 use once_cell::sync::Lazy;
 use tokio::{
@@ -2283,6 +2285,50 @@ pub async fn send_room_message(room_id: &str, body: String) -> bool {
     };
     let content = RoomMessageEventContent::text_plain(&body);
     room_timeline.timeline.send(content.into()).await.is_ok()
+}
+
+pub async fn send_room_image(
+    room_id: &str,
+    file_name: String,
+    mime_type: String,
+    bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+) -> bool {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return false;
+    };
+
+    let parsed_mime_type = mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
+    let image_info = BaseImageInfo {
+        width: positive_uint(width),
+        height: positive_uint(height),
+        size: UInt::new(bytes.len() as u64),
+        blurhash: None,
+        is_animated: None,
+    };
+    let config = AttachmentConfig {
+        info: Some(AttachmentInfo::Image(image_info)),
+        ..Default::default()
+    };
+    let source = AttachmentSource::Data {
+        bytes,
+        filename: file_name,
+    };
+
+    room_timeline
+        .timeline
+        .send_attachment(source, parsed_mime_type, config)
+        .await
+        .is_ok()
+}
+
+fn positive_uint(value: u32) -> Option<UInt> {
+    if value == 0 {
+        return None;
+    }
+
+    Some(UInt::from(value))
 }
 
 pub async fn delete_room_message(room_id: &str, event_id: &str) -> Result<(), String> {

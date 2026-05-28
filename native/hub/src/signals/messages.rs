@@ -98,6 +98,16 @@ pub struct SendChatMessage {
 }
 
 #[derive(Deserialize, DartSignal)]
+pub struct SendChatImage {
+    pub room_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct DeleteChatMessage {
     pub room_id: String,
     pub event_id: String,

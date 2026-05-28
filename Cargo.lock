@@ -1308,6 +1308,7 @@ dependencies = [
  "libsqlite3-sys",
  "matrix-sdk",
  "matrix-sdk-ui",
+ "mime",
  "once_cell",
  "rinf",
  "serde",
