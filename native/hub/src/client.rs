@@ -1237,6 +1237,24 @@ pub async fn leave_joined_room(room_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub async fn set_room_pinned(room_id: &str, is_pinned: bool) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    if !matches!(room.state(), RoomState::Joined) {
+        return Err("Room is not in joined state".to_string());
+    }
+
+    room.set_is_favourite(is_pinned, None)
+        .await
+        .map_err(|error| format!("Failed to update room favourite tag: {error}"))?;
+    Ok(())
+}
+
 pub async fn create_direct_chat(user_id: String) -> Result<String, String> {
     let user_id =
         UserId::parse(user_id.trim()).map_err(|error| format!("Invalid user id: {error}"))?;

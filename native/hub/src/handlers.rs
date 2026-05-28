@@ -11,7 +11,8 @@ use crate::signals::{
     RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
     RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList, RequestVerificationStatus,
     ResetBackupRequest, RoomAvatarResponse, RoomListResponse, SendChatMessage,
-    StartSasVerificationRequest, StartSasVerificationResponse, StorageConfigRequest,
+    SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
+    StartSasVerificationResponse, StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -138,6 +139,29 @@ pub async fn handle_leave_room_requests() {
             },
             Err(error) => LeaveRoomResponse {
                 room_id,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_set_room_pinned_requests() {
+    let receiver = SetRoomPinnedRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response = match client::set_room_pinned(&request.room_id, request.is_pinned).await {
+            Ok(()) => SetRoomPinnedResponse {
+                room_id: request.room_id,
+                is_pinned: request.is_pinned,
+                success: true,
+                error: None,
+            },
+            Err(error) => SetRoomPinnedResponse {
+                room_id: request.room_id,
+                is_pinned: request.is_pinned,
                 success: false,
                 error: Some(error),
             },

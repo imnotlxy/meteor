@@ -15,6 +15,7 @@ class RoomTile extends StatelessWidget {
   final VoidCallback? onLeaveRoom;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
+  final bool isPinActionPending;
 
   const RoomTile({
     super.key,
@@ -26,6 +27,7 @@ class RoomTile extends StatelessWidget {
     this.onLeaveRoom,
     this.isInviteActionPending = false,
     this.isLeaveRoomPending = false,
+    this.isPinActionPending = false,
   });
 
   @override
@@ -63,6 +65,7 @@ class RoomTile extends StatelessWidget {
       onPinToggle: onPinToggle,
       onLeaveRoom: onLeaveRoom,
       isPinned: room.isPinned,
+      isPinActionPending: isPinActionPending,
       isLeaveRoomPending: isLeaveRoomPending,
       child: InkWell(onTap: onTap, child: content),
     );
@@ -163,6 +166,7 @@ class ContextMenuRegion extends StatelessWidget {
   final VoidCallback onPinToggle;
   final VoidCallback? onLeaveRoom;
   final bool isPinned;
+  final bool isPinActionPending;
   final bool isLeaveRoomPending;
 
   const ContextMenuRegion({
@@ -171,8 +175,17 @@ class ContextMenuRegion extends StatelessWidget {
     required this.onPinToggle,
     this.onLeaveRoom,
     required this.isPinned,
+    required this.isPinActionPending,
     required this.isLeaveRoomPending,
   });
+
+  String get _pinMenuLabel {
+    if (isPinActionPending) {
+      return isPinned ? 'Unpinning...' : 'Pinning...';
+    }
+
+    return isPinned ? 'Unpin' : 'Pin';
+  }
 
   void _showMenu(BuildContext context, Offset globalPosition) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -188,6 +201,7 @@ class ContextMenuRegion extends StatelessWidget {
       items: [
         PopupMenuItem<String>(
           value: 'pin',
+          enabled: !isPinActionPending,
           child: Row(
             children: [
               Icon(
@@ -195,7 +209,7 @@ class ContextMenuRegion extends StatelessWidget {
                 size: 20,
               ),
               const SizedBox(width: 12),
-              Text(isPinned ? 'Unpin' : 'Pin'),
+              Text(_pinMenuLabel),
             ],
           ),
         ),

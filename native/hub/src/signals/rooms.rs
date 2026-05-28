@@ -27,6 +27,12 @@ pub struct LeaveRoomRequest {
 }
 
 #[derive(Deserialize, DartSignal)]
+pub struct SetRoomPinnedRequest {
+    pub room_id: String,
+    pub is_pinned: bool,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct CreateRoomRequest {
     pub name: String,
     pub topic: Option<String>,
@@ -78,6 +84,14 @@ pub struct RejectRoomInviteResponse {
 #[derive(Serialize, RustSignal)]
 pub struct LeaveRoomResponse {
     pub room_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct SetRoomPinnedResponse {
+    pub room_id: String,
+    pub is_pinned: bool,
     pub success: bool,
     pub error: Option<String>,
 }

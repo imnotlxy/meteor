@@ -35,11 +35,15 @@ class _RoomListPageState extends State<RoomListPage> {
   late final StreamSubscription _acceptInviteSubscription;
   late final StreamSubscription _rejectInviteSubscription;
   late final StreamSubscription _leaveRoomSubscription;
+  late final StreamSubscription _setRoomPinnedSubscription;
+  List<RoomSummary> _serverRooms = [];
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
   final Set<String> _pendingInviteRoomIds = <String>{};
   final Set<String> _pendingLeaveRoomIds = <String>{};
+  final Set<String> _pendingPinRoomIds = <String>{};
   final Set<String> _leaveRoomRoutePopIds = <String>{};
+  final Map<String, bool> _pinOverrides = <String, bool>{};
   String _searchQuery = '';
   String? _selectedRoomId;
   bool? _wasTwoPane;
@@ -56,10 +60,12 @@ class _RoomListPageState extends State<RoomListPage> {
         return;
       }
 
-      final rooms = _applyOpenRoomOverrides(signalPack.message.toUiModels());
+      final serverRooms = signalPack.message.toUiModels();
       setState(() {
         _isLoading = false;
-        _rooms = rooms;
+        _serverRooms = serverRooms;
+        _removeSyncedPinOverrides(serverRooms);
+        _rooms = _applyRoomOverrides(serverRooms);
         _filteredRooms = _filterRooms(_searchQuery);
         if (_selectedRoomId != null &&
             !_rooms.any((room) => room.id == _selectedRoomId)) {
@@ -78,6 +84,9 @@ class _RoomListPageState extends State<RoomListPage> {
     _leaveRoomSubscription = LeaveRoomResponse.rustSignalStream.listen(
       (signalPack) => _handleLeaveRoomResponse(signalPack.message),
     );
+    _setRoomPinnedSubscription = SetRoomPinnedResponse.rustSignalStream.listen(
+      (signalPack) => _handleSetRoomPinnedResponse(signalPack.message),
+    );
     RequestRoomList().sendSignalToRust();
   }
 
@@ -86,6 +95,7 @@ class _RoomListPageState extends State<RoomListPage> {
     _acceptInviteSubscription.cancel();
     _rejectInviteSubscription.cancel();
     _leaveRoomSubscription.cancel();
+    _setRoomPinnedSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     super.dispose();
@@ -263,6 +273,7 @@ class _RoomListPageState extends State<RoomListPage> {
           onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
           isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
           isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
+          isPinActionPending: _pendingPinRoomIds.contains(room.id),
         );
       },
     );
@@ -392,19 +403,47 @@ class _RoomListPageState extends State<RoomListPage> {
         .toList();
   }
 
-  List<RoomSummary> _applyOpenRoomOverrides(List<RoomSummary> rooms) {
-    final selectedRoomId = _selectedRoomId;
-    if (selectedRoomId == null) {
+  List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {
+    return _markRoomAsReadLocally(_applyPinOverrides(rooms), _selectedRoomId);
+  }
+
+  List<RoomSummary> _applyPinOverrides(List<RoomSummary> rooms) {
+    if (_pinOverrides.isEmpty) {
       return rooms;
     }
 
-    return _markRoomAsReadLocally(rooms, selectedRoomId);
+    return rooms
+        .map((room) {
+          final isPinned = _pinOverrides[room.id];
+          return isPinned == null ? room : room.copyWith(isPinned: isPinned);
+        })
+        .toList(growable: false);
+  }
+
+  void _removeSyncedPinOverrides(List<RoomSummary> serverRooms) {
+    _pinOverrides.removeWhere((roomId, isPinned) {
+      if (_pendingPinRoomIds.contains(roomId)) {
+        return false;
+      }
+
+      for (final room in serverRooms) {
+        if (room.id == roomId) {
+          return room.isPinned == isPinned;
+        }
+      }
+
+      return true;
+    });
   }
 
   List<RoomSummary> _markRoomAsReadLocally(
     List<RoomSummary> rooms,
-    String roomId,
+    String? roomId,
   ) {
+    if (roomId == null) {
+      return rooms;
+    }
+
     return rooms
         .map(
           (room) => room.id == roomId
@@ -525,9 +564,14 @@ class _RoomListPageState extends State<RoomListPage> {
       _pendingLeaveRoomIds.remove(response.roomId);
       _leaveRoomRoutePopIds.remove(response.roomId);
       if (response.success) {
+        _pinOverrides.remove(response.roomId);
+        _pendingPinRoomIds.remove(response.roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
         }
+        _serverRooms = _serverRooms
+            .where((room) => room.id != response.roomId)
+            .toList(growable: false);
         _rooms = _rooms
             .where((room) => room.id != response.roomId)
             .toList(growable: false);
@@ -575,6 +619,34 @@ class _RoomListPageState extends State<RoomListPage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _handleSetRoomPinnedResponse(SetRoomPinnedResponse response) {
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _pendingPinRoomIds.remove(response.roomId);
+      if (response.success) {
+        _removeSyncedPinOverrides(_serverRooms);
+      } else {
+        _pinOverrides.remove(response.roomId);
+      }
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+
+    if (response.success) {
+      return;
+    }
+
+    final message = response.error == null
+        ? 'Failed to update pinned room'
+        : 'Failed to update pinned room: ${response.error}';
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
     final invited = rooms.where((room) => room.isInvited).toList();
     final pinned = rooms
@@ -598,15 +670,23 @@ class _RoomListPageState extends State<RoomListPage> {
   }
 
   void _togglePin(String roomId) {
-    setState(() {
-      final index = _rooms.indexWhere((room) => room.id == roomId);
-      if (index == -1) {
-        return;
-      }
+    if (_pendingPinRoomIds.contains(roomId)) {
+      return;
+    }
 
-      _rooms[index] = _rooms[index].copyWith(isPinned: !_rooms[index].isPinned);
+    final index = _rooms.indexWhere((room) => room.id == roomId);
+    if (index == -1) {
+      return;
+    }
+
+    final isPinned = !_rooms[index].isPinned;
+    setState(() {
+      _pendingPinRoomIds.add(roomId);
+      _pinOverrides[roomId] = isPinned;
+      _rooms = _applyRoomOverrides(_serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
     });
+    SetRoomPinnedRequest(roomId: roomId, isPinned: isPinned).sendSignalToRust();
   }
 }
 
@@ -626,6 +706,7 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onLeaveRoom;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
+  final bool isPinActionPending;
 
   const _SelectableRoomTile({
     super.key,
@@ -638,6 +719,7 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onLeaveRoom,
     required this.isInviteActionPending,
     required this.isLeaveRoomPending,
+    required this.isPinActionPending,
   });
 
   @override
@@ -675,6 +757,7 @@ class _SelectableRoomTile extends StatelessWidget {
             onLeaveRoom: onLeaveRoom,
             isInviteActionPending: isInviteActionPending,
             isLeaveRoomPending: isLeaveRoomPending,
+            isPinActionPending: isPinActionPending,
           ),
         ),
       ),
