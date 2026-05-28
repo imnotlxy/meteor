@@ -267,6 +267,29 @@ pub async fn handle_invite_user_to_room_requests() {
     }
 }
 
+pub async fn handle_room_members_requests() {
+    let receiver = RequestRoomMembers::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let room_id = signal_pack.message.room_id;
+        let response = match client::get_room_members(&room_id).await {
+            Ok(members) => RoomMembersResponse {
+                room_id,
+                members,
+                success: true,
+                error: None,
+            },
+            Err(error) => RoomMembersResponse {
+                room_id,
+                members: Vec::new(),
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
 pub async fn handle_chat_messages_requests() {
     let receiver = RequestChatMessages::get_dart_signal_receiver();
 

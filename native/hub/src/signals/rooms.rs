@@ -53,6 +53,11 @@ pub struct InviteUserToRoomRequest {
     pub user_id: String,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct RequestRoomMembers {
+    pub room_id: String,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct RoomListResponse {
     pub rooms: Vec<RoomSummaryData>,
@@ -119,6 +124,14 @@ pub struct InviteUserToRoomResponse {
     pub error: Option<String>,
 }
 
+#[derive(Serialize, RustSignal)]
+pub struct RoomMembersResponse {
+    pub room_id: String,
+    pub members: Vec<RoomMemberData>,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Serialize, SignalPiece)]
 pub struct RoomSummaryData {
     pub id: String,
@@ -138,6 +151,30 @@ pub struct RoomMessageBriefData {
     pub content: String,
     pub timestamp_millis: i64,
     pub sender_name: String,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub struct RoomMemberData {
+    pub user_id: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub membership: RoomMemberMembershipData,
+    pub role: RoomMemberRoleData,
+    pub is_current_user: bool,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub enum RoomMemberMembershipData {
+    Joined,
+    Invited,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub enum RoomMemberRoleData {
+    Creator,
+    Administrator,
+    Moderator,
+    User,
 }
 
 #[allow(dead_code)]

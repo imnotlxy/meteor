@@ -1,4 +1,5 @@
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 
@@ -51,6 +52,45 @@ extension RoomSummaryDataMapper on RoomSummaryData {
 extension RoomListResponseMapper on RoomListResponse {
   List<RoomSummary> toUiModels() {
     return rooms.map((room) => room.toUiModel()).toList();
+  }
+}
+
+extension RoomMembersResponseMapper on RoomMembersResponse {
+  List<RoomMember> toUiModels() {
+    return members.map((member) => member.toUiModel()).toList();
+  }
+}
+
+extension RoomMemberDataMapper on RoomMemberData {
+  RoomMember toUiModel() {
+    return RoomMember(
+      userId: userId,
+      displayName: displayName,
+      avatarUrl: avatarUrl,
+      membership: membership.toUiModel(),
+      role: role.toUiModel(),
+      isCurrentUser: isCurrentUser,
+    );
+  }
+}
+
+extension RoomMemberMembershipDataMapper on RoomMemberMembershipData {
+  RoomMemberMembership toUiModel() {
+    return switch (this) {
+      RoomMemberMembershipData.joined => RoomMemberMembership.joined,
+      RoomMemberMembershipData.invited => RoomMemberMembership.invited,
+    };
+  }
+}
+
+extension RoomMemberRoleDataMapper on RoomMemberRoleData {
+  RoomMemberRole toUiModel() {
+    return switch (this) {
+      RoomMemberRoleData.creator => RoomMemberRole.creator,
+      RoomMemberRoleData.administrator => RoomMemberRole.administrator,
+      RoomMemberRoleData.moderator => RoomMemberRole.moderator,
+      RoomMemberRoleData.user => RoomMemberRole.user,
+    };
   }
 }
 

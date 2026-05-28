@@ -14,6 +14,7 @@ import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/invite_users_page.dart';
+import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
 
@@ -483,6 +484,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  void _openRoomMembers() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            RoomMembersPage(roomId: widget.roomId, roomName: widget.roomName),
+      ),
+    );
+  }
+
   void _jumpToBottom() {
     if (!_scrollController.hasClients) {
       return;
@@ -518,6 +528,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               roomName: widget.roomName,
               onBack: widget.onBack,
               onInviteUsers: _openInviteUsers,
+              onViewMembers: _openRoomMembers,
               onLeaveRoom: widget.onLeaveRoom,
               isLeaveRoomPending: widget.isLeaveRoomPending,
             ),
@@ -551,12 +562,14 @@ class _ChatHeader extends StatelessWidget {
   final String roomName;
   final VoidCallback? onBack;
   final VoidCallback onInviteUsers;
+  final VoidCallback onViewMembers;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
   const _ChatHeader({
     required this.roomName,
     required this.onInviteUsers,
+    required this.onViewMembers,
     this.onBack,
     this.onLeaveRoom,
     required this.isLeaveRoomPending,
@@ -604,6 +617,8 @@ class _ChatHeader extends StatelessWidget {
                 icon: const Icon(Icons.more_vert),
                 onSelected: (action) {
                   switch (action) {
+                    case _ChatRoomAction.viewMembers:
+                      onViewMembers();
                     case _ChatRoomAction.inviteUsers:
                       onInviteUsers();
                     case _ChatRoomAction.leaveRoom:
@@ -614,6 +629,13 @@ class _ChatHeader extends StatelessWidget {
                   final colorScheme = Theme.of(context).colorScheme;
 
                   return [
+                    const PopupMenuItem(
+                      value: _ChatRoomAction.viewMembers,
+                      child: ListTile(
+                        leading: Icon(Icons.group_outlined),
+                        title: Text('Members'),
+                      ),
+                    ),
                     const PopupMenuItem(
                       value: _ChatRoomAction.inviteUsers,
                       child: ListTile(
@@ -648,7 +670,7 @@ class _ChatHeader extends StatelessWidget {
   }
 }
 
-enum _ChatRoomAction { inviteUsers, leaveRoom }
+enum _ChatRoomAction { viewMembers, inviteUsers, leaveRoom }
 
 enum _MessageContextAction { copy, delete }
 

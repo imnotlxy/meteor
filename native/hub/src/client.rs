@@ -22,6 +22,7 @@ use matrix_sdk::{
     },
     latest_events::LatestEventValue,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    room::RoomMemberRole,
     room_directory_search::{RoomDescription, RoomDirectorySearch},
     ruma::{
         DeviceId, RoomOrAliasId, ServerName, UserId,
@@ -38,6 +39,7 @@ use matrix_sdk::{
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
+                member::MembershipState,
                 message::{FormattedBody, MessageType, RoomMessageEventContent},
             },
         },
@@ -59,8 +61,9 @@ use crate::signals::{
     ChatMessageData, ChatMessagesDiffKind, ChatMessagesDiffResponse, DirectChatUserData,
     DiscoverRoomData, EnableBackupResponse, LoginResponse, LogoutResponse,
     OwnDeviceVerificationStatusData, PresenceStateData, RecoverWithKeyResponse, RecoveryStateData,
-    ResetBackupResponse, RoomListResponse, RoomMessageBriefData, RoomSummaryData,
-    SasVerificationData, SasVerificationStateData, SessionRestoreResponse, VerificationDeviceData,
+    ResetBackupResponse, RoomListResponse, RoomMemberData, RoomMemberMembershipData,
+    RoomMemberRoleData, RoomMessageBriefData, RoomSummaryData, SasVerificationData,
+    SasVerificationStateData, SessionRestoreResponse, VerificationDeviceData,
     VerificationEmojiData, VerificationStatusResponse,
 };
 use rinf::RustSignal;
@@ -1436,6 +1439,92 @@ pub async fn invite_user_to_room(room_id: &str, user_id: &str) -> Result<(), Str
         .map_err(|error| format!("Failed to invite user: {error}"))?;
     push_room_list_update_for_client(&client).await;
     Ok(())
+}
+
+pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    if !matches!(room.state(), RoomState::Joined) {
+        return Err("You must be joined to the room to view members".to_string());
+    }
+
+    let current_user_id = client.user_id().map(|user_id| user_id.to_owned());
+    let mut members = room
+        .members(RoomMemberships::ACTIVE)
+        .await
+        .map_err(|error| format!("Failed to load room members: {error}"))?
+        .into_iter()
+        .filter_map(|member| {
+            let membership = match member.membership() {
+                MembershipState::Join => RoomMemberMembershipData::Joined,
+                MembershipState::Invite => RoomMemberMembershipData::Invited,
+                _ => return None,
+            };
+            let is_current_user = current_user_id
+                .as_ref()
+                .is_some_and(|user_id| user_id == member.user_id());
+
+            Some(RoomMemberData {
+                user_id: member.user_id().to_string(),
+                display_name: member.name().to_string(),
+                avatar_url: member.avatar_url().map(|url| url.to_string()),
+                membership,
+                role: room_member_role_data(member.suggested_role_for_power_level()),
+                is_current_user,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    members.sort_by(|left, right| {
+        let left_name = left.display_name.to_lowercase();
+        let right_name = right.display_name.to_lowercase();
+        (
+            !left.is_current_user,
+            room_member_role_sort_order(&left.role),
+            room_member_membership_sort_order(&left.membership),
+            left_name,
+            &left.user_id,
+        )
+            .cmp(&(
+                !right.is_current_user,
+                room_member_role_sort_order(&right.role),
+                room_member_membership_sort_order(&right.membership),
+                right_name,
+                &right.user_id,
+            ))
+    });
+
+    Ok(members)
+}
+
+fn room_member_role_data(role: RoomMemberRole) -> RoomMemberRoleData {
+    match role {
+        RoomMemberRole::Creator => RoomMemberRoleData::Creator,
+        RoomMemberRole::Administrator => RoomMemberRoleData::Administrator,
+        RoomMemberRole::Moderator => RoomMemberRoleData::Moderator,
+        RoomMemberRole::User => RoomMemberRoleData::User,
+    }
+}
+
+fn room_member_role_sort_order(role: &RoomMemberRoleData) -> u8 {
+    match role {
+        RoomMemberRoleData::Creator => 0,
+        RoomMemberRoleData::Administrator => 1,
+        RoomMemberRoleData::Moderator => 2,
+        RoomMemberRoleData::User => 3,
+    }
+}
+
+fn room_member_membership_sort_order(membership: &RoomMemberMembershipData) -> u8 {
+    match membership {
+        RoomMemberMembershipData::Joined => 0,
+        RoomMemberMembershipData::Invited => 1,
+    }
 }
 
 fn non_empty_string(value: Option<String>) -> Option<String> {
