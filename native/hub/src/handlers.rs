@@ -1,6 +1,6 @@
 use crate::client;
 use crate::signals::*;
-use rinf::{DartSignal, RustSignal, RustSignalBinary};
+use rinf::{DartSignal, DartSignalBinary, RustSignal, RustSignalBinary};
 
 pub async fn handle_storage_config_requests() {
     let receiver = StorageConfigRequest::get_dart_signal_receiver();
@@ -482,8 +482,51 @@ pub async fn handle_account_info_requests() {
                 .unwrap_or(crate::signals::AccountInfoResponse {
                     matrix_id: None,
                     display_name: None,
+                    avatar_url: None,
                 });
         response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_account_avatar_requests() {
+    let receiver = RequestAccountAvatar::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response =
+            match client::get_account_avatar(&request.avatar_url, request.width, request.height)
+                .await
+            {
+                Ok(bytes) => AccountAvatarResponse {
+                    avatar_url: request.avatar_url,
+                    success: true,
+                    bytes,
+                    error: None,
+                },
+                Err(error) => AccountAvatarResponse {
+                    avatar_url: request.avatar_url,
+                    success: false,
+                    bytes: None,
+                    error: Some(error),
+                },
+            };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_update_account_profile_requests() {
+    let receiver = UpdateAccountProfileRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        client::update_account_profile(
+            request.display_name,
+            request.update_avatar,
+            request.avatar_content_type,
+            signal_pack.binary,
+        )
+        .await
+        .send_signal_to_dart();
     }
 }
 

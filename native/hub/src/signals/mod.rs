@@ -1,4 +1,4 @@
-use rinf::{DartSignal, RustSignal, RustSignalBinary, SignalPiece};
+use rinf::{DartSignal, DartSignalBinary, RustSignal, RustSignalBinary, SignalPiece};
 use serde::{Deserialize, Serialize};
 
 mod account;

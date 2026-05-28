@@ -7,8 +7,13 @@ import 'package:meteor/src/bindings/bindings.dart';
 class AccountProfile {
   final String matrixId;
   final String displayName;
+  final String? avatarUrl;
 
-  const AccountProfile({required this.matrixId, required this.displayName});
+  const AccountProfile({
+    required this.matrixId,
+    required this.displayName,
+    this.avatarUrl,
+  });
 }
 
 /// UI-facing discover room entry derived from Rust signals.
@@ -179,6 +184,22 @@ extension AccountInfoResponseMapper on AccountInfoResponse {
     return AccountProfile(
       matrixId: matrixId,
       displayName: displayName ?? matrixId,
+      avatarUrl: avatarUrl,
+    );
+  }
+}
+
+extension UpdateAccountProfileResponseMapper on UpdateAccountProfileResponse {
+  AccountProfile? toUiModel() {
+    final matrixId = this.matrixId;
+    if (matrixId == null) {
+      return null;
+    }
+
+    return AccountProfile(
+      matrixId: matrixId,
+      displayName: displayName ?? matrixId,
+      avatarUrl: avatarUrl,
     );
   }
 }

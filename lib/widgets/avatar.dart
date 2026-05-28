@@ -120,7 +120,7 @@ class _AvatarState extends State<Avatar> {
   void _syncAvatarRequest({required bool scheduleBuild}) {
     final avatarUrl = widget.avatarUrl;
     final roomId = widget.roomId;
-    if (avatarUrl == null || avatarUrl.isEmpty || roomId == null) {
+    if (avatarUrl == null || avatarUrl.isEmpty) {
       _watchAvatarKey(null);
       _updateAvatarImage(null, scheduleBuild: scheduleBuild);
       return;
@@ -248,11 +248,12 @@ class _AvatarRepository {
       <String, Set<_AvatarChangeListener>>{};
 
   _AvatarRepository() {
-    RoomAvatarResponse.rustSignalStream.listen(_handleAvatarResponse);
+    RoomAvatarResponse.rustSignalStream.listen(_handleRoomAvatarResponse);
+    AccountAvatarResponse.rustSignalStream.listen(_handleAccountAvatarResponse);
   }
 
-  String buildKey(String roomId, String avatarUrl) {
-    return '$roomId|$avatarUrl';
+  String buildKey(String? roomId, String avatarUrl) {
+    return '${roomId ?? 'account'}|$avatarUrl';
   }
 
   _AvatarImageData? cachedImageFor(String avatarKey, int imageCacheSize) {
@@ -292,7 +293,7 @@ class _AvatarRepository {
   }
 
   void request({
-    required String roomId,
+    required String? roomId,
     required String avatarUrl,
     required int width,
     required int height,
@@ -305,6 +306,15 @@ class _AvatarRepository {
     }
 
     _pendingKeys.add(avatarKey);
+    if (roomId == null) {
+      RequestAccountAvatar(
+        avatarUrl: avatarUrl,
+        width: width,
+        height: height,
+      ).sendSignalToRust();
+      return;
+    }
+
     RequestRoomAvatar(
       roomId: roomId,
       avatarUrl: avatarUrl,
@@ -313,17 +323,37 @@ class _AvatarRepository {
     ).sendSignalToRust();
   }
 
-  void _handleAvatarResponse(dynamic signalPack) {
+  void _handleRoomAvatarResponse(dynamic signalPack) {
     final response = signalPack.message;
-    final avatarKey = buildKey(response.roomId, response.avatarUrl);
+    _handleAvatarResponse(
+      avatarKey: buildKey(response.roomId, response.avatarUrl),
+      bytes: response.bytes,
+      success: response.success,
+    );
+  }
+
+  void _handleAccountAvatarResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    _handleAvatarResponse(
+      avatarKey: buildKey(null, response.avatarUrl),
+      bytes: response.bytes,
+      success: response.success,
+    );
+  }
+
+  void _handleAvatarResponse({
+    required String avatarKey,
+    required Object? bytes,
+    required bool success,
+  }) {
     _pendingKeys.remove(avatarKey);
 
-    final bytes = _avatarBytesFromResponse(response.bytes);
-    if (response.success && bytes != null) {
-      _cache[avatarKey] = bytes;
+    final avatarBytes = _avatarBytesFromResponse(bytes);
+    if (success && avatarBytes != null) {
+      _cache[avatarKey] = avatarBytes;
       _svgCache.remove(avatarKey);
       _imageDataCache.remove(avatarKey);
-    } else if (response.success) {
+    } else if (success) {
       _unavailableKeys.add(avatarKey);
     }
 

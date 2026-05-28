@@ -6,6 +6,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/encryption_page.dart';
+import 'package:meteor/pages/profile_settings_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
 
@@ -86,6 +87,11 @@ class _SettingsPageState extends State<SettingsPage> {
     return Column(
       children: [
         _SettingsTile(
+          icon: Icons.person_outline,
+          title: 'Profile',
+          onTap: () => _openProfileSettings(context),
+        ),
+        _SettingsTile(
           icon: Icons.settings_outlined,
           title: 'General',
           onTap: () {
@@ -119,6 +125,23 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _openProfileSettings(BuildContext context) async {
+    final updatedProfile = await Navigator.of(context).push<AccountProfile>(
+      MaterialPageRoute(
+        builder: (_) => ProfileSettingsPage(initialProfile: _accountInfo),
+      ),
+    );
+
+    if (!mounted || updatedProfile == null) {
+      return;
+    }
+
+    setState(() {
+      _hasLoadedAccountInfo = true;
+      _accountInfo = updatedProfile;
+    });
   }
 
   Future<void> _performLogout() async {
@@ -329,6 +352,7 @@ class _AccountHeader extends StatelessWidget {
         children: [
           Avatar(
             name: displayName,
+            avatarUrl: accountInfo?.avatarUrl,
             presenceState: PresenceState.online,
             radius: 32,
           ),
