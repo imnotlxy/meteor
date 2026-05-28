@@ -1,0 +1,689 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'package:meteor/constants/layout.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/rust_mappers.dart';
+import 'package:meteor/pages/invite_users_page.dart';
+import 'package:meteor/pages/room_members_page.dart';
+import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/widgets/avatar.dart';
+
+part 'chat_room_header.dart';
+part 'message_list.dart';
+part 'message_bubble.dart';
+part 'image_gallery.dart';
+part 'message_image_repository.dart';
+part 'message_text.dart';
+part 'compose_bar.dart';
+
+/// A pure chat content widget that displays messages and a compose bar.
+///
+/// This widget can be embedded in a two-pane layout or presented as a standalone
+/// route on narrow screens. When used as a standalone route, the parent can
+/// provide [onBack] and [onEnterTwoPane] callbacks to coordinate responsive
+/// navigation.
+class ChatRoomPage extends StatefulWidget {
+  final String roomId;
+  final String roomName;
+  final VoidCallback? onBack;
+  final VoidCallback? onEnterTwoPane;
+  final VoidCallback? onLeaveRoom;
+  final bool isLeaveRoomPending;
+
+  const ChatRoomPage({
+    super.key,
+    required this.roomId,
+    required this.roomName,
+    this.onBack,
+    this.onEnterTwoPane,
+    this.onLeaveRoom,
+    this.isLeaveRoomPending = false,
+  });
+
+  @override
+  State<ChatRoomPage> createState() => _ChatRoomPageState();
+}
+
+class _ChatRoomPageState extends State<ChatRoomPage> {
+  final TextEditingController _textController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final ImagePicker _imagePicker = ImagePicker();
+  static const int _defaultPreviousMessagesPageSize = 80;
+  static const int _expandedPreviousMessagesPageSize = 100;
+  static const int _viewportFillPreviousMessagesPageLimit = 4;
+  static const int _initialPreviousMessagesTargetBacklog = 120;
+  static const int _maxPreviousMessagesTargetBacklog = 1024;
+  static const double _previousMessagesHighWatermarkMultiplier = 1.5;
+  static const double _historyBoundaryViewportFraction = 0.25;
+  static const Duration _previousMessagesBacklogGrowthCooldown = Duration(
+    seconds: 4,
+  );
+
+  late final FocusNode _inputFocusNode;
+  late final StreamSubscription _messagesSubscription;
+  late final StreamSubscription _messagesDiffSubscription;
+  late final StreamSubscription _loadPreviousMessagesSubscription;
+  late final StreamSubscription _deleteMessageSubscription;
+  List<ChatMessage> _messages = [];
+  List<String> _typingUsers = [];
+  String? _lastReadReceiptMessageId;
+  bool _canSend = false;
+  bool _hasHandledTwoPaneTransition = false;
+  bool _isLoading = true;
+  bool _isLoadingPreviousMessages = false;
+  bool _hasMorePreviousMessages = true;
+  int _viewportFillPreviousMessagesPageCount = 0;
+  int _previousMessagesTargetBacklog = _initialPreviousMessagesTargetBacklog;
+  bool _isFillingPreviousMessagesBacklog = false;
+  bool _queuedPreviousMessagesLoad = false;
+  bool _isPickingImages = false;
+  DateTime? _lastPreviousMessagesBacklogGrowthAt;
+  int _messageExtentRevision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _textController.addListener(_onTextChanged);
+    _scrollController.addListener(_onScroll);
+    _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+    _messagesSubscription = ChatMessagesResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId) {
+        return;
+      }
+
+      final shouldJumpToBottom = _isLoading || _isNearBottom;
+      final messages = response.toUiModels();
+      setState(() {
+        _messages = messages;
+        _messageExtentRevision++;
+        _typingUsers = response.typingUsers;
+        _isLoading = false;
+      });
+      _markLatestLoadedMessageAsRead();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        if (shouldJumpToBottom) {
+          _jumpToBottom();
+        }
+        _loadPreviousMessagesIfViewportUnderfilled();
+        _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
+      });
+    });
+    _messagesDiffSubscription = ChatMessagesDiffResponse.rustSignalStream
+        .listen((signalPack) {
+          final response = signalPack.message;
+          if (!mounted || response.roomId != widget.roomId) {
+            return;
+          }
+
+          final shouldJumpToBottom =
+              response.kind == ChatMessagesDiffKind.append && _isNearBottom;
+          setState(() {
+            _applyChatMessagesDiff(response);
+            _typingUsers = response.typingUsers;
+            _isLoading = false;
+          });
+          _markLatestLoadedMessageAsRead();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) {
+              return;
+            }
+            if (shouldJumpToBottom) {
+              _jumpToBottom();
+            }
+            _loadPreviousMessagesIfViewportUnderfilled();
+            _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
+          });
+        });
+    _loadPreviousMessagesSubscription = LoadPreviousMessagesResponse
+        .rustSignalStream
+        .listen((signalPack) {
+          final response = signalPack.message;
+          if (!mounted || response.roomId != widget.roomId) {
+            return;
+          }
+
+          final shouldContinueBacklogFill =
+              response.success &&
+              !response.reachedStart &&
+              (_queuedPreviousMessagesLoad ||
+                  _isFillingPreviousMessagesBacklog);
+          _queuedPreviousMessagesLoad = false;
+
+          setState(() {
+            _isLoadingPreviousMessages = false;
+            if (response.success && response.reachedStart) {
+              _hasMorePreviousMessages = false;
+              _isFillingPreviousMessagesBacklog = false;
+            }
+          });
+          if (response.success) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                _loadPreviousMessagesIfViewportUnderfilled();
+                if (shouldContinueBacklogFill) {
+                  _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
+                }
+              }
+            });
+          }
+
+          if (!response.success) {
+            _isFillingPreviousMessagesBacklog = false;
+            final error = response.error ?? 'Failed to load previous messages';
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(error)));
+          }
+        });
+    _deleteMessageSubscription = DeleteChatMessageResponse.rustSignalStream
+        .listen((signalPack) {
+          final response = signalPack.message;
+          if (!mounted ||
+              response.roomId != widget.roomId ||
+              response.success) {
+            return;
+          }
+
+          final error = response.error ?? 'Failed to delete message';
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(error)));
+        });
+    RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
+  }
+
+  @override
+  void dispose() {
+    _messagesSubscription.cancel();
+    _messagesDiffSubscription.cancel();
+    _loadPreviousMessagesSubscription.cancel();
+    _deleteMessageSubscription.cancel();
+    _textController.dispose();
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    _inputFocusNode.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    if (event.logicalKey != LogicalKeyboardKey.enter) {
+      return KeyEventResult.ignored;
+    }
+
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+
+    _sendMessage();
+    return KeyEventResult.handled;
+  }
+
+  void _onTextChanged() {
+    final hasText = _textController.text.trim().isNotEmpty;
+    if (hasText != _canSend) {
+      setState(() {
+        _canSend = hasText;
+      });
+    }
+  }
+
+  void _applyChatMessagesDiff(ChatMessagesDiffResponse response) {
+    final messages = response.messages
+        .map((message) => message.toUiModel())
+        .toList();
+
+    switch (response.kind) {
+      case ChatMessagesDiffKind.reset:
+        _messages = messages;
+        _messageExtentRevision++;
+      case ChatMessagesDiffKind.clear:
+        _messages = [];
+        _messageExtentRevision++;
+      case ChatMessagesDiffKind.prepend:
+        _messages.insertAll(0, messages);
+        _messageExtentRevision++;
+      case ChatMessagesDiffKind.append:
+        _messages.addAll(messages);
+        _messageExtentRevision++;
+      case ChatMessagesDiffKind.insert:
+        if (response.index <= _messages.length) {
+          _messages.insertAll(response.index, messages);
+          _messageExtentRevision++;
+        }
+      case ChatMessagesDiffKind.set:
+        if (messages.isNotEmpty && response.index < _messages.length) {
+          _messages[response.index] = messages.first;
+          _messageExtentRevision++;
+        }
+      case ChatMessagesDiffKind.remove:
+        if (_removeMessagesAt(response.index, response.length)) {
+          _messageExtentRevision++;
+        }
+      case ChatMessagesDiffKind.truncate:
+        if (response.length < _messages.length) {
+          _messages = _messages.take(response.length).toList();
+          _messageExtentRevision++;
+        }
+    }
+  }
+
+  bool _removeMessagesAt(int index, int length) {
+    if (length <= 0 || index >= _messages.length) {
+      return false;
+    }
+
+    final end = (index + length).clamp(index, _messages.length);
+    _messages.removeRange(index, end);
+    return end > index;
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients ||
+        _isLoading ||
+        !_hasMorePreviousMessages) {
+      return;
+    }
+
+    final position = _scrollController.position;
+    if (position.maxScrollExtent <= 0) {
+      return;
+    }
+
+    if (_isAtHistoryBoundary) {
+      _growPreviousMessagesTargetBacklog();
+    }
+
+    final estimatedMessagesBeforeViewport =
+        _estimatedPreviousMessagesBeforeViewport();
+    if (estimatedMessagesBeforeViewport == null ||
+        estimatedMessagesBeforeViewport < _previousMessagesTargetBacklog) {
+      _isFillingPreviousMessagesBacklog = true;
+      _loadPreviousMessages(queueIfBusy: true);
+    }
+  }
+
+  void _loadPreviousMessages({bool queueIfBusy = false}) {
+    if (_isLoadingPreviousMessages) {
+      if (queueIfBusy) {
+        _queuedPreviousMessagesLoad = true;
+      }
+      return;
+    }
+
+    if (!_hasMorePreviousMessages) {
+      return;
+    }
+
+    setState(() {
+      _isLoadingPreviousMessages = true;
+    });
+    LoadPreviousMessagesRequest(
+      roomId: widget.roomId,
+      limit: _previousMessagesPageSize,
+    ).sendSignalToRust();
+  }
+
+  int get _previousMessagesPageSize {
+    if (_previousMessagesTargetBacklog >= 512) {
+      return _expandedPreviousMessagesPageSize;
+    }
+
+    return _defaultPreviousMessagesPageSize;
+  }
+
+  void _ensurePreviousMessagesBacklog({required bool fillToHighWatermark}) {
+    if (!_scrollController.hasClients ||
+        _isLoading ||
+        !_hasMorePreviousMessages) {
+      return;
+    }
+
+    final estimatedMessagesBeforeViewport =
+        _estimatedPreviousMessagesBeforeViewport();
+    if (estimatedMessagesBeforeViewport == null) {
+      return;
+    }
+
+    final targetBacklog = fillToHighWatermark
+        ? _previousMessagesTargetBacklog *
+              _previousMessagesHighWatermarkMultiplier
+        : _previousMessagesTargetBacklog.toDouble();
+    if (estimatedMessagesBeforeViewport >= targetBacklog) {
+      if (fillToHighWatermark) {
+        _isFillingPreviousMessagesBacklog = false;
+      }
+      return;
+    }
+
+    _isFillingPreviousMessagesBacklog = true;
+    _loadPreviousMessages(queueIfBusy: true);
+  }
+
+  double? _estimatedPreviousMessagesBeforeViewport() {
+    if (!_scrollController.hasClients || _messages.isEmpty) {
+      return null;
+    }
+
+    final position = _scrollController.position;
+    final scrollableExtent =
+        position.maxScrollExtent - position.minScrollExtent;
+    if (scrollableExtent <= 0) {
+      return 0;
+    }
+
+    final averageMessageExtent = scrollableExtent / _messages.length;
+    if (averageMessageExtent <= 0) {
+      return null;
+    }
+
+    final distanceToHistoryBoundary =
+        position.maxScrollExtent - position.pixels;
+    return distanceToHistoryBoundary.clamp(0, double.infinity) /
+        averageMessageExtent;
+  }
+
+  bool get _isAtHistoryBoundary {
+    if (!_scrollController.hasClients) {
+      return false;
+    }
+
+    final position = _scrollController.position;
+    final boundaryThreshold =
+        position.viewportDimension * _historyBoundaryViewportFraction;
+    return position.maxScrollExtent - position.pixels <= boundaryThreshold;
+  }
+
+  void _growPreviousMessagesTargetBacklog() {
+    if (_previousMessagesTargetBacklog >= _maxPreviousMessagesTargetBacklog) {
+      return;
+    }
+
+    final now = DateTime.now();
+    final lastGrowthAt = _lastPreviousMessagesBacklogGrowthAt;
+    if (lastGrowthAt != null &&
+        now.difference(lastGrowthAt) < _previousMessagesBacklogGrowthCooldown) {
+      return;
+    }
+
+    _lastPreviousMessagesBacklogGrowthAt = now;
+    _previousMessagesTargetBacklog = (_previousMessagesTargetBacklog * 2).clamp(
+      _initialPreviousMessagesTargetBacklog,
+      _maxPreviousMessagesTargetBacklog,
+    );
+  }
+
+  void _loadPreviousMessagesIfViewportUnderfilled() {
+    if (!_scrollController.hasClients ||
+        _isLoading ||
+        _isLoadingPreviousMessages ||
+        !_hasMorePreviousMessages ||
+        _viewportFillPreviousMessagesPageCount >=
+            _viewportFillPreviousMessagesPageLimit) {
+      return;
+    }
+
+    if (_scrollController.position.maxScrollExtent > 0) {
+      return;
+    }
+
+    _viewportFillPreviousMessagesPageCount++;
+    _loadPreviousMessages(queueIfBusy: true);
+  }
+
+  bool get _isNearBottom {
+    if (!_scrollController.hasClients) {
+      return true;
+    }
+
+    final position = _scrollController.position;
+    return position.pixels <= position.minScrollExtent + 80;
+  }
+
+  void _sendMessage() {
+    final text = _textController.text.trim();
+    if (text.isEmpty) {
+      return;
+    }
+
+    SendChatMessage(roomId: widget.roomId, body: text).sendSignalToRust();
+    _textController.clear();
+    _canSend = false;
+    _inputFocusNode.requestFocus();
+  }
+
+  Future<void> _pickAndSendImages() async {
+    if (_isPickingImages) {
+      return;
+    }
+
+    setState(() {
+      _isPickingImages = true;
+    });
+
+    try {
+      final images = await _imagePicker.pickMultiImage();
+      for (final image in images) {
+        final bytes = await image.readAsBytes();
+        final imageSize = await _decodeImageSize(bytes);
+        SendChatImage(
+          roomId: widget.roomId,
+          fileName: _imageFileName(image),
+          mimeType: _imageMimeType(image),
+          bytes: bytes,
+          width: imageSize?.width.round() ?? 0,
+          height: imageSize?.height.round() ?? 0,
+        ).sendSignalToRust();
+      }
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to send image: $error')));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isPickingImages = false;
+        });
+      }
+    }
+  }
+
+  Future<Size?> _decodeImageSize(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        return Size(descriptor.width.toDouble(), descriptor.height.toDouble());
+      } finally {
+        descriptor.dispose();
+      }
+    } catch (_) {
+      return null;
+    } finally {
+      buffer.dispose();
+    }
+  }
+
+  String _imageFileName(XFile image) {
+    final name = image.name.trim();
+    if (name.isNotEmpty) {
+      return name;
+    }
+
+    final pathSegments = image.path.split(RegExp(r'[/\\]'));
+    final pathName = pathSegments.isEmpty ? '' : pathSegments.last.trim();
+    if (pathName.isNotEmpty) {
+      return pathName;
+    }
+
+    return 'image.jpg';
+  }
+
+  String _imageMimeType(XFile image) {
+    final mimeType = image.mimeType;
+    if (mimeType != null && mimeType.startsWith('image/')) {
+      return mimeType;
+    }
+
+    final name = _imageFileName(image).toLowerCase();
+    if (name.endsWith('.png')) {
+      return 'image/png';
+    }
+    if (name.endsWith('.gif')) {
+      return 'image/gif';
+    }
+    if (name.endsWith('.webp')) {
+      return 'image/webp';
+    }
+    if (name.endsWith('.bmp')) {
+      return 'image/bmp';
+    }
+
+    return 'image/jpeg';
+  }
+
+  void _markLatestLoadedMessageAsRead() {
+    if (_messages.isEmpty) {
+      return;
+    }
+
+    final latestMessageId = _messages.last.id;
+    if (_lastReadReceiptMessageId == latestMessageId) {
+      return;
+    }
+
+    _lastReadReceiptMessageId = latestMessageId;
+    MarkRoomAsRead(roomId: widget.roomId).sendSignalToRust();
+  }
+
+  void _openInviteUsers() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            InviteUsersPage(roomId: widget.roomId, roomName: widget.roomName),
+      ),
+    );
+  }
+
+  void _openRoomMembers() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            RoomMembersPage(roomId: widget.roomId, roomName: widget.roomName),
+      ),
+    );
+  }
+
+  void _openImageGallery(ChatMessage message) {
+    final images = _messages
+        .where((message) => message.hasImage)
+        .map(_GalleryImageItem.fromMessage)
+        .toList(growable: false);
+    if (images.isEmpty) {
+      return;
+    }
+
+    final initialIndex = images.indexWhere(
+      (image) => image.messageId == message.id,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => _ImageGalleryPage(
+          roomId: widget.roomId,
+          images: images,
+          initialIndex: initialIndex < 0 ? 0 : initialIndex,
+        ),
+      ),
+    );
+  }
+
+  void _jumpToBottom() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
+
+    if (isTwoPane &&
+        widget.onEnterTwoPane != null &&
+        !_hasHandledTwoPaneTransition) {
+      _hasHandledTwoPaneTransition = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.onEnterTwoPane?.call();
+        }
+      });
+    }
+
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      backgroundColor: colorScheme.surface,
+      body: Material(
+        color: colorScheme.surface,
+        surfaceTintColor: Colors.transparent,
+        child: Column(
+          children: [
+            _ChatHeader(
+              roomName: widget.roomName,
+              onBack: widget.onBack,
+              onInviteUsers: _openInviteUsers,
+              onViewMembers: _openRoomMembers,
+              onLeaveRoom: widget.onLeaveRoom,
+              isLeaveRoomPending: widget.isLeaveRoomPending,
+            ),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _MessageList(
+                      roomId: widget.roomId,
+                      messages: _messages,
+                      extentRevision: _messageExtentRevision,
+                      typingUsers: _typingUsers,
+                      scrollController: _scrollController,
+                      isLoadingPreviousMessages: _isLoadingPreviousMessages,
+                      hasMorePreviousMessages: _hasMorePreviousMessages,
+                      onOpenImage: _openImageGallery,
+                    ),
+            ),
+            _ComposeBar(
+              textController: _textController,
+              focusNode: _inputFocusNode,
+              canSend: _canSend,
+              isPickingImages: _isPickingImages,
+              onSend: _sendMessage,
+              onPickImages: _pickAndSendImages,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

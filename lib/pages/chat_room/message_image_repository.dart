@@ -1,0 +1,143 @@
+part of 'chat_room_page.dart';
+
+typedef _MessageImageChangeListener = void Function();
+
+class _MessageImageRepository {
+  static const Duration retryDelay = Duration(seconds: 10);
+  static const Duration pendingTimeout = Duration(seconds: 25);
+  static final _MessageImageRepository instance = _MessageImageRepository._();
+
+  final Map<String, Uint8List> _cache = <String, Uint8List>{};
+  final Map<String, int> _cacheLongSideByKey = <String, int>{};
+  final Map<String, DateTime> _pendingAtByKey = <String, DateTime>{};
+  final Map<String, int> _pendingLongSideByKey = <String, int>{};
+  final Map<String, DateTime> _failedAtByKey = <String, DateTime>{};
+  final Map<String, Set<_MessageImageChangeListener>> _listeners =
+      <String, Set<_MessageImageChangeListener>>{};
+
+  _MessageImageRepository._() {
+    MessageImageResponse.rustSignalStream.listen(_handleImageResponse);
+  }
+
+  String buildKey(String roomId, String imageSource) {
+    return '$roomId|$imageSource';
+  }
+
+  Uint8List? cachedBytesFor(String key, {int? minLongSide}) {
+    final bytes = _cache[key];
+    if (bytes == null || minLongSide == null) {
+      return bytes;
+    }
+
+    final cachedLongSide = _cacheLongSideByKey[key] ?? 0;
+    return cachedLongSide >= minLongSide ? bytes : null;
+  }
+
+  Uint8List? bestAvailableBytesFor(String key) {
+    return _cache[key];
+  }
+
+  bool isUnavailable(String key) {
+    return _failedAtByKey.containsKey(key);
+  }
+
+  _MessageImageSubscription watch(
+    String key,
+    _MessageImageChangeListener listener,
+  ) {
+    (_listeners[key] ??= <_MessageImageChangeListener>{}).add(listener);
+    return _MessageImageSubscription(() {
+      final listeners = _listeners[key];
+      if (listeners == null) {
+        return;
+      }
+      listeners.remove(listener);
+      if (listeners.isEmpty) {
+        _listeners.remove(key);
+      }
+    });
+  }
+
+  void request({
+    required String roomId,
+    required String imageSource,
+    required String? imageThumbnailSource,
+    required int width,
+    required int height,
+  }) {
+    final key = buildKey(roomId, imageSource);
+    final requestedLongSide = width > height ? width : height;
+    final cachedLongSide = _cacheLongSideByKey[key];
+    if (cachedLongSide != null && cachedLongSide >= requestedLongSide) {
+      return;
+    }
+
+    final now = DateTime.now();
+    final pendingAt = _pendingAtByKey[key];
+    if (pendingAt != null && now.difference(pendingAt) < pendingTimeout) {
+      return;
+    }
+    if (pendingAt != null) {
+      _pendingAtByKey.remove(key);
+      _pendingLongSideByKey.remove(key);
+    }
+
+    final failedAt = _failedAtByKey[key];
+    if (failedAt != null && now.difference(failedAt) < retryDelay) {
+      return;
+    }
+
+    _failedAtByKey.remove(key);
+    _pendingAtByKey[key] = now;
+    _pendingLongSideByKey[key] = requestedLongSide;
+
+    RequestMessageImage(
+      roomId: roomId,
+      imageSource: imageSource,
+      imageThumbnailSource: imageThumbnailSource,
+      width: width.clamp(1, 2048).toInt(),
+      height: height.clamp(1, 2048).toInt(),
+    ).sendSignalToRust();
+  }
+
+  void _handleImageResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    final key = buildKey(response.roomId, response.imageSource);
+    final requestedLongSide = _pendingLongSideByKey.remove(key);
+    _pendingAtByKey.remove(key);
+
+    final bytes = signalPack.binary as Uint8List;
+    if (response.success && bytes.isNotEmpty) {
+      _cache[key] = bytes;
+      if (requestedLongSide != null) {
+        _cacheLongSideByKey[key] = requestedLongSide;
+      }
+      _failedAtByKey.remove(key);
+    } else {
+      _failedAtByKey[key] = DateTime.now();
+    }
+
+    _notify(key);
+  }
+
+  void _notify(String key) {
+    final listeners = _listeners[key];
+    if (listeners == null || listeners.isEmpty) {
+      return;
+    }
+
+    for (final listener in List<_MessageImageChangeListener>.of(listeners)) {
+      listener();
+    }
+  }
+}
+
+class _MessageImageSubscription {
+  final VoidCallback _cancel;
+
+  _MessageImageSubscription(this._cancel);
+
+  void cancel() {
+    _cancel();
+  }
+}

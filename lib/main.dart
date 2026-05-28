@@ -5,7 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/pages/login_page.dart';
-import 'package:meteor/pages/room_list_page.dart';
+import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rinf/rinf.dart';
 

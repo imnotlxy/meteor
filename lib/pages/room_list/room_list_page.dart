@@ -4,14 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/pages/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
-import 'package:meteor/widgets/room_search_bar.dart';
-import 'package:meteor/widgets/room_tile.dart';
+import 'package:meteor/pages/room_list/room_search_bar.dart';
+import 'package:meteor/pages/room_list/room_tile.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///

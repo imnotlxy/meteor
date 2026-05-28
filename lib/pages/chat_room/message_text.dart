@@ -1,0 +1,1325 @@
+part of 'chat_room_page.dart';
+
+class _CachedMessageText extends LeafRenderObjectWidget {
+  final String cacheId;
+  final String text;
+  final String? formattedText;
+  final TextStyle style;
+  final TextAlign textAlign;
+
+  const _CachedMessageText({
+    required this.cacheId,
+    required this.text,
+    this.formattedText,
+    required this.style,
+    this.textAlign = TextAlign.start,
+  });
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderCachedMessageText(
+      cacheId: cacheId,
+      text: text,
+      formattedText: formattedText,
+      style: style,
+      textAlign: textAlign,
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      textDirection: Directionality.of(context),
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderCachedMessageText renderObject,
+  ) {
+    renderObject
+      ..cacheId = cacheId
+      ..text = text
+      ..formattedText = formattedText
+      ..style = style
+      ..textAlign = textAlign
+      ..textScaler = MediaQuery.textScalerOf(context)
+      ..locale = Localizations.maybeLocaleOf(context)
+      ..textDirection = Directionality.of(context);
+  }
+}
+
+class _RenderCachedMessageText extends RenderBox
+    implements MouseTrackerAnnotation {
+  String _cacheId;
+  String _text;
+  String? _formattedText;
+  TextStyle _style;
+  TextAlign _textAlign;
+  TextScaler _textScaler;
+  Locale? _locale;
+  TextDirection _textDirection;
+  _MessageParagraphLayout? _layout;
+  TapGestureRecognizer? _tapRecognizer;
+
+  _RenderCachedMessageText({
+    required String cacheId,
+    required String text,
+    required String? formattedText,
+    required TextStyle style,
+    required TextAlign textAlign,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+  }) : _cacheId = cacheId,
+       _text = text,
+       _formattedText = formattedText,
+       _style = style,
+       _textAlign = textAlign,
+       _textScaler = textScaler,
+       _locale = locale,
+       _textDirection = textDirection;
+
+  set cacheId(String value) {
+    if (_cacheId == value) {
+      return;
+    }
+    _cacheId = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set text(String value) {
+    if (_text == value) {
+      return;
+    }
+    _text = value;
+    _clearLayout();
+    markNeedsLayout();
+    markNeedsSemanticsUpdate();
+  }
+
+  set formattedText(String? value) {
+    if (_formattedText == value) {
+      return;
+    }
+    _formattedText = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set style(TextStyle value) {
+    if (_style == value) {
+      return;
+    }
+    _style = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set textAlign(TextAlign value) {
+    if (_textAlign == value) {
+      return;
+    }
+    _textAlign = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set textScaler(TextScaler value) {
+    if (_textScaler == value) {
+      return;
+    }
+    _textScaler = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set locale(Locale? value) {
+    if (_locale == value) {
+      return;
+    }
+    _locale = value;
+    _clearLayout();
+    markNeedsLayout();
+  }
+
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) {
+      return;
+    }
+    _textDirection = value;
+    _clearLayout();
+    markNeedsLayout();
+    markNeedsSemanticsUpdate();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    if (_layout == null) {
+      markNeedsLayout();
+    }
+  }
+
+  @override
+  void detach() {
+    _clearLayout();
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _tapRecognizer?.dispose();
+    _tapRecognizer = null;
+    super.dispose();
+  }
+
+  @override
+  void performLayout() {
+    final layoutWidth = constraints.maxWidth.isFinite
+        ? constraints.maxWidth
+        : constraints.biggest.width;
+    final constrainedWidth = layoutWidth.isFinite
+        ? layoutWidth.clamp(0.0, double.infinity).toDouble()
+        : 0.0;
+    final layout = _MessageParagraphCache.instance.obtain(
+      cacheId: _cacheId,
+      text: _text,
+      formattedText: _formattedText,
+      style: _style,
+      textScaler: _textScaler,
+      locale: _locale,
+      textDirection: _textDirection,
+      textAlign: _textAlign,
+      maxWidth: constrainedWidth,
+    );
+    _setLayout(layout);
+    size = constraints.constrain(_layout!.size);
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    return _layoutForIntrinsic(double.infinity).paragraph.minIntrinsicWidth;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    return _layoutForIntrinsic(double.infinity).paragraph.maxIntrinsicWidth;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) {
+    return _layoutForIntrinsic(width).height;
+  }
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    return _layoutForIntrinsic(width).height;
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    final layout = _layout;
+    if (layout == null) {
+      return null;
+    }
+    return switch (baseline) {
+      TextBaseline.alphabetic =>
+        layout.paragraph.alphabeticBaseline + layout.paragraphOffset.dy,
+      TextBaseline.ideographic =>
+        layout.paragraph.ideographicBaseline + layout.paragraphOffset.dy,
+    };
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final layout = _layout;
+    if (layout == null) {
+      return;
+    }
+    layout.paintDecorations(context.canvas, offset, _style);
+    context.canvas.drawParagraph(
+      layout.paragraph,
+      offset + layout.paragraphOffset,
+    );
+  }
+
+  @override
+  bool hitTestSelf(Offset position) {
+    final layout = _layout;
+    if (layout == null || layout.linkRanges.isEmpty) return false;
+    return layout.linkUrlAt(position) != null;
+  }
+
+  @override
+  void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
+    assert(debugHandleEvent(event, entry));
+    if (event is PointerDownEvent) {
+      final layout = _layout;
+      if (layout == null) return;
+      final url = layout.linkUrlAt(event.localPosition);
+      if (url == null) return;
+      _tapRecognizer?.dispose();
+      final recognizer = TapGestureRecognizer()
+        ..onTapUp = (_) {
+          _launchUrl(url);
+        };
+      recognizer.addPointer(event);
+      _tapRecognizer = recognizer;
+    }
+  }
+
+  void _launchUrl(String url) {
+    final launchableUrl = _messageLaunchableUrl(url);
+    if (launchableUrl == null) return;
+    launchUrl(Uri.parse(launchableUrl), mode: LaunchMode.externalApplication);
+  }
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config
+      ..label = _text
+      ..textDirection = _textDirection;
+  }
+
+  // -- MouseTrackerAnnotation --
+
+  @override
+  MouseCursor get cursor => SystemMouseCursors.click;
+
+  @override
+  PointerEnterEventListener? get onEnter => null;
+
+  @override
+  PointerExitEventListener? get onExit => null;
+
+  @override
+  bool get validForMouseTracker => true;
+
+  _MessageParagraphLayout _layoutForIntrinsic(double maxWidth) {
+    final width = maxWidth.isFinite
+        ? maxWidth.clamp(0.0, double.infinity).toDouble()
+        : double.infinity;
+    return _MessageParagraphCache.instance.obtain(
+      cacheId: _cacheId,
+      text: _text,
+      formattedText: _formattedText,
+      style: _style,
+      textScaler: _textScaler,
+      locale: _locale,
+      textDirection: _textDirection,
+      textAlign: _textAlign,
+      maxWidth: width,
+    );
+  }
+
+  void _setLayout(_MessageParagraphLayout layout) {
+    if (identical(_layout, layout)) {
+      return;
+    }
+    _clearLayout();
+    _layout = layout..retain();
+  }
+
+  void _clearLayout() {
+    final layout = _layout;
+    if (layout == null) {
+      return;
+    }
+    _layout = null;
+    layout.release();
+  }
+}
+
+class _MessageParagraphLayout {
+  static const double quoteInset = 14;
+  static const double quoteStrokeWidth = 3;
+
+  final ui.Paragraph paragraph;
+  final Size size;
+  final Offset paragraphOffset;
+  final List<_MessageTextRange> quoteRanges;
+  final List<_MessageLinkRange> linkRanges;
+  int _activeCount = 0;
+  bool _isDisposed = false;
+
+  _MessageParagraphLayout({
+    required this.paragraph,
+    required this.size,
+    this.paragraphOffset = Offset.zero,
+    this.quoteRanges = const [],
+    this.linkRanges = const [],
+  });
+
+  /// Returns the URL of the link at the given local offset, or null.
+  String? linkUrlAt(Offset localOffset) {
+    if (linkRanges.isEmpty) return null;
+    final textOffset = localOffset - paragraphOffset;
+    final position = paragraph.getPositionForOffset(textOffset);
+    final charIndex = position.offset;
+    for (final range in linkRanges) {
+      if (charIndex >= range.start && charIndex < range.end) {
+        return range.url;
+      }
+    }
+    return null;
+  }
+
+  double get height => size.height;
+
+  bool get isActive => _activeCount > 0;
+
+  void retain() {
+    assert(!_isDisposed);
+    _activeCount++;
+  }
+
+  void release() {
+    assert(_activeCount > 0);
+    _activeCount--;
+    _MessageParagraphCache.instance.evictOverflow();
+  }
+
+  void dispose() {
+    if (_isDisposed) {
+      return;
+    }
+    _isDisposed = true;
+    paragraph.dispose();
+  }
+
+  void paintDecorations(Canvas canvas, Offset offset, TextStyle style) {
+    if (quoteRanges.isEmpty) {
+      return;
+    }
+
+    final paint = Paint()
+      ..color = (style.color ?? Colors.black).withValues(alpha: 0.45)
+      ..strokeWidth = quoteStrokeWidth
+      ..strokeCap = StrokeCap.round;
+    final lineX = offset.dx + quoteStrokeWidth / 2;
+    for (final range in quoteRanges) {
+      final boxes = paragraph.getBoxesForRange(range.start, range.end);
+      if (boxes.isEmpty) {
+        continue;
+      }
+      final top =
+          boxes
+              .map((box) => box.top)
+              .reduce((current, next) => current < next ? current : next) +
+          offset.dy +
+          paragraphOffset.dy +
+          1;
+      final bottom =
+          boxes
+              .map((box) => box.bottom)
+              .reduce((current, next) => current > next ? current : next) +
+          offset.dy +
+          paragraphOffset.dy -
+          1;
+      if (bottom <= top) {
+        continue;
+      }
+      canvas.drawLine(Offset(lineX, top), Offset(lineX, bottom), paint);
+    }
+  }
+}
+
+class _MessageParagraphCache {
+  static const int _maxEntries = 1024;
+  static final _MessageParagraphCache instance = _MessageParagraphCache._();
+
+  final LinkedHashMap<_MessageParagraphKey, _MessageParagraphLayout> _layouts =
+      LinkedHashMap<_MessageParagraphKey, _MessageParagraphLayout>();
+
+  _MessageParagraphCache._();
+
+  _MessageParagraphLayout obtain({
+    required String cacheId,
+    required String text,
+    String? formattedText,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    final key = _key(
+      cacheId: cacheId,
+      text: text,
+      formattedText: formattedText,
+      style: style,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+      textAlign: textAlign,
+      maxWidth: maxWidth,
+    );
+    final cached = _layouts.remove(key);
+    if (cached != null) {
+      _layouts[key] = cached;
+      return cached;
+    }
+
+    final layout = _buildLayout(
+      text: text,
+      formattedText: formattedText,
+      style: style,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+      textAlign: textAlign,
+      maxWidth: maxWidth,
+    );
+    _layouts[key] = layout;
+    evictOverflow();
+    return layout;
+  }
+
+  bool contains({
+    required String cacheId,
+    required String text,
+    String? formattedText,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    return _layouts.containsKey(
+      _key(
+        cacheId: cacheId,
+        text: text,
+        formattedText: formattedText,
+        style: style,
+        textScaler: textScaler,
+        locale: locale,
+        textDirection: textDirection,
+        textAlign: textAlign,
+        maxWidth: maxWidth,
+      ),
+    );
+  }
+
+  _MessageParagraphKey _key({
+    required String cacheId,
+    required String text,
+    String? formattedText,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    return _MessageParagraphKey(
+      cacheId: cacheId,
+      text: text,
+      formattedText: formattedText,
+      style: style,
+      textScaler: textScaler,
+      locale: locale,
+      textDirection: textDirection,
+      textAlign: textAlign,
+      widthBucket: _widthBucket(maxWidth),
+    );
+  }
+
+  int _widthBucket(double width) {
+    if (!width.isFinite) {
+      return -1;
+    }
+    return (width * 10).round();
+  }
+
+  _MessageParagraphLayout _buildLayout({
+    required String text,
+    String? formattedText,
+    required TextStyle style,
+    required TextScaler textScaler,
+    required Locale? locale,
+    required TextDirection textDirection,
+    required TextAlign textAlign,
+    required double maxWidth,
+  }) {
+    final effectiveMaxWidth = maxWidth.isFinite
+        ? maxWidth.clamp(0.0, double.infinity).toDouble()
+        : double.infinity;
+    final paragraphStyle = style.getParagraphStyle(
+      textAlign: textAlign,
+      textDirection: textDirection,
+      textScaler: textScaler,
+      locale: locale,
+    );
+    final markup = formattedText == null
+        ? null
+        : _MessageMarkupCache.instance.obtain(formattedText);
+    final canParsePlainTextQuotes =
+        markup == null ||
+        (markup.quoteRanges.isEmpty &&
+            markup.runs.isEmpty &&
+            markup.linkRanges.isEmpty);
+    final plainTextQuoteMarkup = canParsePlainTextQuotes
+        ? _PlainTextQuoteParser(markup?.text ?? text).parse()
+        : null;
+    final hasPlainTextQuotes =
+        plainTextQuoteMarkup?.quoteRanges.isNotEmpty == true;
+    final paragraphText = hasPlainTextQuotes
+        ? plainTextQuoteMarkup!.text
+        : markup?.text ?? plainTextQuoteMarkup!.text;
+    final shouldDetectPlainTextLinks = markup == null || hasPlainTextQuotes;
+    final plainTextLinks = shouldDetectPlainTextLinks
+        ? _detectPlainTextLinks(paragraphText)
+        : const <_MessageLinkRange>[];
+    final quoteRanges =
+        (markup?.quoteRanges.isNotEmpty == true ? markup!.quoteRanges : null) ??
+        plainTextQuoteMarkup?.quoteRanges ??
+        const <_MessageTextRange>[];
+    final quoteInset = quoteRanges.isNotEmpty
+        ? _MessageParagraphLayout.quoteInset
+        : 0.0;
+    final paragraphMaxWidth = effectiveMaxWidth.isFinite
+        ? (effectiveMaxWidth - quoteInset)
+              .clamp(0.0, double.infinity)
+              .toDouble()
+        : effectiveMaxWidth;
+    final builder = ui.ParagraphBuilder(paragraphStyle);
+    if (markup != null && markup.runs.isNotEmpty) {
+      var cursor = 0;
+      for (final run in markup.runs) {
+        if (run.start > cursor) {
+          builder
+            ..pushStyle(style.getTextStyle(textScaler: textScaler))
+            ..addText(paragraphText.substring(cursor, run.start))
+            ..pop();
+        }
+        builder
+          ..pushStyle(
+            _styleForMarkupRun(style, run).getTextStyle(textScaler: textScaler),
+          )
+          ..addText(paragraphText.substring(run.start, run.end))
+          ..pop();
+        cursor = run.end;
+      }
+      if (cursor < paragraphText.length) {
+        builder
+          ..pushStyle(style.getTextStyle(textScaler: textScaler))
+          ..addText(paragraphText.substring(cursor));
+      }
+    } else if (plainTextLinks.isNotEmpty) {
+      final linkStyle = style.copyWith(decoration: TextDecoration.underline);
+      var cursor = 0;
+      for (final link in plainTextLinks) {
+        if (link.start > cursor) {
+          builder
+            ..pushStyle(style.getTextStyle(textScaler: textScaler))
+            ..addText(paragraphText.substring(cursor, link.start))
+            ..pop();
+        }
+        builder
+          ..pushStyle(linkStyle.getTextStyle(textScaler: textScaler))
+          ..addText(paragraphText.substring(link.start, link.end))
+          ..pop();
+        cursor = link.end;
+      }
+      if (cursor < paragraphText.length) {
+        builder
+          ..pushStyle(style.getTextStyle(textScaler: textScaler))
+          ..addText(paragraphText.substring(cursor));
+      }
+    } else {
+      builder
+        ..pushStyle(style.getTextStyle(textScaler: textScaler))
+        ..addText(paragraphText);
+    }
+    final paragraph = builder.build()
+      ..layout(ui.ParagraphConstraints(width: paragraphMaxWidth));
+    final paragraphWidth =
+        _usesFullParagraphWidth(textAlign) && paragraphMaxWidth.isFinite
+        ? paragraphMaxWidth
+        : paragraphMaxWidth.isFinite
+        ? paragraph.maxIntrinsicWidth.clamp(0.0, paragraphMaxWidth).toDouble()
+        : paragraph.maxIntrinsicWidth;
+    final width = paragraphWidth + quoteInset;
+    final linkRanges = shouldDetectPlainTextLinks
+        ? plainTextLinks
+        : markup.linkRanges;
+    return _MessageParagraphLayout(
+      paragraph: paragraph,
+      size: Size(width, paragraph.height),
+      paragraphOffset: Offset(quoteInset, 0),
+      quoteRanges: quoteRanges,
+      linkRanges: linkRanges,
+    );
+  }
+
+  static final RegExp _urlPattern = RegExp(
+    r'https?://[^\s<>"\)\]]+',
+    caseSensitive: false,
+  );
+
+  List<_MessageLinkRange> _detectPlainTextLinks(String text) {
+    final matches = _urlPattern.allMatches(text);
+    if (matches.isEmpty) return const [];
+    return matches
+        .map(
+          (m) => _MessageLinkRange(
+            start: m.start,
+            end: m.end,
+            url: text.substring(m.start, m.end),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  TextStyle _styleForMarkupRun(TextStyle baseStyle, _MessageMarkupRun run) {
+    final baseFontSize = baseStyle.fontSize ?? 14;
+    final headingScale = switch (run.headingLevel) {
+      1 => 1.6,
+      2 => 1.45,
+      3 => 1.3,
+      4 => 1.18,
+      5 => 1.08,
+      6 => 1.0,
+      _ => 1.0,
+    };
+    final decoration = <TextDecoration>[
+      if (run.strike) TextDecoration.lineThrough,
+      if (run.link) TextDecoration.underline,
+    ];
+
+    return baseStyle.copyWith(
+      fontFamily: run.code ? 'monospace' : baseStyle.fontFamily,
+      fontSize: baseFontSize * headingScale * (run.code ? 0.95 : 1.0),
+      fontWeight: run.bold || run.headingLevel != null
+          ? FontWeight.w700
+          : baseStyle.fontWeight,
+      fontStyle: run.italic ? FontStyle.italic : baseStyle.fontStyle,
+      decoration: decoration.isEmpty
+          ? baseStyle.decoration
+          : TextDecoration.combine(decoration),
+      height: run.headingLevel != null ? 1.2 : baseStyle.height,
+    );
+  }
+
+  bool _usesFullParagraphWidth(TextAlign textAlign) {
+    return switch (textAlign) {
+      TextAlign.left ||
+      TextAlign.right ||
+      TextAlign.center ||
+      TextAlign.justify => true,
+      TextAlign.start || TextAlign.end => false,
+    };
+  }
+
+  void evictOverflow() {
+    if (_layouts.length <= _maxEntries) {
+      return;
+    }
+    for (final key in List<_MessageParagraphKey>.of(_layouts.keys)) {
+      if (_layouts.length <= _maxEntries) {
+        return;
+      }
+      final layout = _layouts[key];
+      if (layout == null || layout.isActive) {
+        continue;
+      }
+      _layouts.remove(key);
+      layout.dispose();
+    }
+  }
+}
+
+class _MessageParagraphKey {
+  final String cacheId;
+  final String text;
+  final String? formattedText;
+  final TextStyle style;
+  final TextScaler textScaler;
+  final Locale? locale;
+  final TextDirection textDirection;
+  final TextAlign textAlign;
+  final int widthBucket;
+
+  const _MessageParagraphKey({
+    required this.cacheId,
+    required this.text,
+    required this.formattedText,
+    required this.style,
+    required this.textScaler,
+    required this.locale,
+    required this.textDirection,
+    required this.textAlign,
+    required this.widthBucket,
+  });
+
+  @override
+  bool operator ==(Object other) {
+    return other is _MessageParagraphKey &&
+        cacheId == other.cacheId &&
+        text == other.text &&
+        formattedText == other.formattedText &&
+        style == other.style &&
+        textScaler == other.textScaler &&
+        locale == other.locale &&
+        textDirection == other.textDirection &&
+        textAlign == other.textAlign &&
+        widthBucket == other.widthBucket;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    cacheId,
+    text,
+    formattedText,
+    style,
+    textScaler,
+    locale,
+    textDirection,
+    textAlign,
+    widthBucket,
+  );
+}
+
+class _MessageLinkRange {
+  final int start;
+  final int end;
+  final String url;
+
+  const _MessageLinkRange({
+    required this.start,
+    required this.end,
+    required this.url,
+  });
+}
+
+String? _messageLaunchableUrl(String? url) {
+  final trimmedUrl = url?.trim();
+  if (trimmedUrl == null || trimmedUrl.isEmpty) {
+    return null;
+  }
+
+  final uri = Uri.tryParse(trimmedUrl);
+  if (uri == null || uri.host.isEmpty) {
+    return null;
+  }
+
+  final scheme = uri.scheme.toLowerCase();
+  return switch (scheme) {
+    'http' || 'https' => trimmedUrl,
+    _ => null,
+  };
+}
+
+class _MessageMarkup {
+  final String text;
+  final List<_MessageMarkupRun> runs;
+  final List<_MessageTextRange> quoteRanges;
+  final List<_MessageLinkRange> linkRanges;
+
+  const _MessageMarkup({
+    required this.text,
+    required this.runs,
+    required this.quoteRanges,
+    required this.linkRanges,
+  });
+}
+
+class _MessageTextRange {
+  final int start;
+  final int end;
+
+  const _MessageTextRange({required this.start, required this.end});
+}
+
+class _PlainTextQuoteMarkup {
+  final String text;
+  final List<_MessageTextRange> quoteRanges;
+
+  const _PlainTextQuoteMarkup({required this.text, required this.quoteRanges});
+}
+
+class _PlainTextQuoteParser {
+  final String text;
+
+  const _PlainTextQuoteParser(this.text);
+
+  _PlainTextQuoteMarkup parse() {
+    final buffer = StringBuffer();
+    final quoteRanges = <_MessageTextRange>[];
+    var hasQuoteLine = false;
+    int? quoteStart;
+    var index = 0;
+
+    void closeQuoteRange() {
+      final start = quoteStart;
+      if (start == null) {
+        return;
+      }
+      var end = buffer.length;
+      final parsedText = buffer.toString();
+      while (end > start && parsedText.codeUnitAt(end - 1) == 0x0a) {
+        end--;
+      }
+      if (start < end) {
+        quoteRanges.add(_MessageTextRange(start: start, end: end));
+      }
+      quoteStart = null;
+    }
+
+    while (index < text.length) {
+      final lineStart = index;
+      while (index < text.length) {
+        final codeUnit = text.codeUnitAt(index);
+        if (codeUnit == 0x0a || codeUnit == 0x0d) {
+          break;
+        }
+        index++;
+      }
+
+      final line = text.substring(lineStart, index);
+      final quotePrefixLength = _quotePrefixLength(line);
+      if (quotePrefixLength == null) {
+        closeQuoteRange();
+        buffer.write(line);
+      } else {
+        hasQuoteLine = true;
+        quoteStart ??= buffer.length;
+        buffer.write(line.substring(quotePrefixLength));
+      }
+
+      if (index < text.length) {
+        final codeUnit = text.codeUnitAt(index);
+        if (codeUnit == 0x0d &&
+            index + 1 < text.length &&
+            text.codeUnitAt(index + 1) == 0x0a) {
+          index += 2;
+        } else {
+          index++;
+        }
+        buffer.write('\n');
+      }
+    }
+
+    closeQuoteRange();
+    if (!hasQuoteLine) {
+      return _PlainTextQuoteMarkup(text: text, quoteRanges: const []);
+    }
+
+    return _PlainTextQuoteMarkup(
+      text: buffer.toString(),
+      quoteRanges: quoteRanges,
+    );
+  }
+
+  int? _quotePrefixLength(String line) {
+    var index = 0;
+    var leadingSpaces = 0;
+    while (index < line.length &&
+        leadingSpaces < 3 &&
+        line.codeUnitAt(index) == 0x20) {
+      index++;
+      leadingSpaces++;
+    }
+    if (index >= line.length || line.codeUnitAt(index) != 0x3e) {
+      return null;
+    }
+    index++;
+    if (index < line.length && line.codeUnitAt(index) == 0x20) {
+      index++;
+    }
+    return index;
+  }
+}
+
+class _MessageMarkupRun {
+  final int start;
+  final int end;
+  final bool bold;
+  final bool italic;
+  final bool strike;
+  final bool code;
+  final bool link;
+  final String? linkUrl;
+  final bool quote;
+  final int? headingLevel;
+
+  const _MessageMarkupRun({
+    required this.start,
+    required this.end,
+    required this.bold,
+    required this.italic,
+    required this.strike,
+    required this.code,
+    required this.link,
+    this.linkUrl,
+    required this.quote,
+    required this.headingLevel,
+  });
+}
+
+class _MessageMarkupCache {
+  static const int _maxEntries = 1024;
+  static final _MessageMarkupCache instance = _MessageMarkupCache._();
+
+  final LinkedHashMap<String, _MessageMarkup> _markups =
+      LinkedHashMap<String, _MessageMarkup>();
+
+  _MessageMarkupCache._();
+
+  _MessageMarkup obtain(String html) {
+    final cached = _markups.remove(html);
+    if (cached != null) {
+      _markups[html] = cached;
+      return cached;
+    }
+
+    final markup = _MessageHtmlParser(html).parse();
+    _markups[html] = markup;
+    while (_markups.length > _maxEntries) {
+      _markups.remove(_markups.keys.first);
+    }
+    return markup;
+  }
+
+  String plainText(String html) {
+    return obtain(html).text;
+  }
+}
+
+class _MessageHtmlParser {
+  final String html;
+  final StringBuffer _buffer = StringBuffer();
+  final List<_MessageMarkupRun> _runs = [];
+  final List<_MessageTextRange> _quoteRanges = [];
+  final List<_MessageMarkupStyle> _styleStack = [const _MessageMarkupStyle()];
+  final List<int> _quoteStartStack = [];
+
+  _MessageHtmlParser(this.html);
+
+  _MessageMarkup parse() {
+    var index = 0;
+    while (index < html.length) {
+      final char = html.codeUnitAt(index);
+      if (char == 0x3c) {
+        final tagEnd = html.indexOf('>', index + 1);
+        if (tagEnd == -1) {
+          _appendText(html.substring(index));
+          break;
+        }
+        _handleTag(html.substring(index + 1, tagEnd));
+        index = tagEnd + 1;
+      } else {
+        final nextTag = html.indexOf('<', index);
+        final end = nextTag == -1 ? html.length : nextTag;
+        _appendText(html.substring(index, end));
+        index = end;
+      }
+    }
+    while (_quoteStartStack.isNotEmpty) {
+      _closeQuoteRange();
+    }
+
+    final text = _trimTrailingNewlines(_buffer.toString());
+    final runs = _runs
+        .where((run) => run.start < run.end && run.start < text.length)
+        .map((run) {
+          final linkUrl = run.link ? _messageLaunchableUrl(run.linkUrl) : null;
+          return _MessageMarkupRun(
+            start: run.start,
+            end: run.end.clamp(0, text.length).toInt(),
+            bold: run.bold,
+            italic: run.italic,
+            strike: run.strike,
+            code: run.code,
+            link: linkUrl != null,
+            linkUrl: linkUrl,
+            quote: run.quote,
+            headingLevel: run.headingLevel,
+          );
+        })
+        .where((run) => run.start < run.end)
+        .toList(growable: false);
+    final quoteRanges = _quoteRanges
+        .where((range) => range.start < range.end && range.start < text.length)
+        .map(
+          (range) => _MessageTextRange(
+            start: range.start,
+            end: range.end.clamp(0, text.length).toInt(),
+          ),
+        )
+        .where((range) => range.start < range.end)
+        .toList(growable: false);
+    final linkRanges = runs
+        .where((run) => run.link && run.linkUrl != null)
+        .map(
+          (run) => _MessageLinkRange(
+            start: run.start,
+            end: run.end,
+            url: run.linkUrl!,
+          ),
+        )
+        .toList(growable: false);
+    return _MessageMarkup(
+      text: text,
+      runs: runs,
+      quoteRanges: quoteRanges,
+      linkRanges: linkRanges,
+    );
+  }
+
+  void _handleTag(String rawTag) {
+    final trimmed = rawTag.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('!')) {
+      return;
+    }
+
+    final isClosing = trimmed.startsWith('/');
+    final isSelfClosing = trimmed.endsWith('/');
+    final body = isClosing
+        ? trimmed.substring(1).trimLeft()
+        : trimmed.substring(0, isSelfClosing ? trimmed.length - 1 : null);
+    final tagName = _tagName(body).toLowerCase();
+    if (tagName.isEmpty) {
+      return;
+    }
+
+    if (isClosing) {
+      _closeTag(tagName);
+      return;
+    }
+
+    _openTag(tagName, body);
+    if (isSelfClosing && tagName != 'br') {
+      _closeTag(tagName);
+    }
+  }
+
+  void _openTag(String tagName, String rawBody) {
+    switch (tagName) {
+      case 'br':
+        _appendNewline();
+      case 'p' || 'div':
+        _appendBlockBreak();
+        _pushStyle(_style);
+      case 'blockquote':
+        _appendBlockBreak();
+        _quoteStartStack.add(_buffer.length);
+        _pushStyle(_style.copyWith(quote: true));
+      case 'pre':
+        _appendBlockBreak();
+        _pushStyle(_style.copyWith(code: true, preserveWhitespace: true));
+      case 'code':
+        _pushStyle(_style.copyWith(code: true));
+      case 'b' || 'strong':
+        _pushStyle(_style.copyWith(bold: true));
+      case 'i' || 'em':
+        _pushStyle(_style.copyWith(italic: true));
+      case 'del' || 's' || 'strike':
+        _pushStyle(_style.copyWith(strike: true));
+      case 'a':
+        final href = _extractAttribute(rawBody, 'href');
+        _pushStyle(_style.copyWith(link: true, linkUrl: href));
+      case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
+        _appendBlockBreak();
+        _pushStyle(
+          _style.copyWith(
+            bold: true,
+            headingLevel: int.tryParse(tagName.substring(1)),
+          ),
+        );
+      case 'li':
+        _appendBlockBreak();
+        _appendText('- ');
+        _pushStyle(_style);
+      case 'ul' || 'ol':
+        _appendBlockBreak();
+        _pushStyle(_style);
+      default:
+        _pushStyle(_style);
+    }
+  }
+
+  void _closeTag(String tagName) {
+    switch (tagName) {
+      case 'p' || 'div' || 'blockquote' || 'pre' || 'li':
+        if (tagName == 'blockquote') {
+          _closeQuoteRange();
+        }
+        _popStyle();
+        _appendBlockBreak();
+      case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
+        _popStyle();
+        _appendBlockBreak();
+      case 'br':
+        _appendNewline();
+      default:
+        _popStyle();
+    }
+  }
+
+  _MessageMarkupStyle get _style => _styleStack.last;
+
+  void _pushStyle(_MessageMarkupStyle style) {
+    _styleStack.add(style);
+  }
+
+  void _popStyle() {
+    if (_styleStack.length > 1) {
+      _styleStack.removeLast();
+    }
+  }
+
+  void _appendText(String rawText) {
+    if (rawText.isEmpty) {
+      return;
+    }
+    final text = _style.preserveWhitespace
+        ? _decodeEntities(rawText)
+        : _decodeEntities(rawText).replaceAll(RegExp(r'\s+'), ' ');
+    if (text.isEmpty) {
+      return;
+    }
+
+    final start = _buffer.length;
+    _buffer.write(text);
+    final end = _buffer.length;
+    final style = _style;
+    if (style.hasFormatting) {
+      _runs.add(
+        _MessageMarkupRun(
+          start: start,
+          end: end,
+          bold: style.bold,
+          italic: style.italic,
+          strike: style.strike,
+          code: style.code,
+          link: style.link,
+          linkUrl: style.linkUrl,
+          quote: style.quote,
+          headingLevel: style.headingLevel,
+        ),
+      );
+    }
+  }
+
+  void _appendNewline() {
+    if (_buffer.isEmpty || _buffer.toString().endsWith('\n')) {
+      return;
+    }
+    _buffer.write('\n');
+  }
+
+  void _appendBlockBreak() {
+    if (_buffer.isEmpty) {
+      return;
+    }
+    final text = _buffer.toString();
+    if (text.endsWith('\n\n')) {
+      return;
+    }
+    if (text.endsWith('\n')) {
+      _buffer.write('\n');
+    } else {
+      _buffer.write('\n\n');
+    }
+  }
+
+  String _tagName(String body) {
+    final match = RegExp(r'^[A-Za-z][A-Za-z0-9]*').firstMatch(body);
+    return match?.group(0) ?? '';
+  }
+
+  String _decodeEntities(String text) {
+    return text
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&nbsp;', ' ');
+  }
+
+  String? _extractAttribute(String body, String attribute) {
+    final pattern = RegExp(
+      attribute + r'''\s*=\s*["']([^"']*)["']''',
+      caseSensitive: false,
+    );
+    return pattern.firstMatch(body)?.group(1);
+  }
+
+  String _trimTrailingNewlines(String text) {
+    var end = text.length;
+    while (end > 0 && text.codeUnitAt(end - 1) == 0x0a) {
+      end--;
+    }
+    return text.substring(0, end);
+  }
+
+  void _closeQuoteRange() {
+    if (_quoteStartStack.isEmpty) {
+      return;
+    }
+    final start = _quoteStartStack.removeLast();
+    var end = _buffer.length;
+    final text = _buffer.toString();
+    while (end > start && text.codeUnitAt(end - 1) == 0x0a) {
+      end--;
+    }
+    if (start < end) {
+      _quoteRanges.add(_MessageTextRange(start: start, end: end));
+    }
+  }
+}
+
+class _MessageMarkupStyle {
+  final bool bold;
+  final bool italic;
+  final bool strike;
+  final bool code;
+  final bool link;
+  final String? linkUrl;
+  final bool quote;
+  final bool preserveWhitespace;
+  final int? headingLevel;
+
+  const _MessageMarkupStyle({
+    this.bold = false,
+    this.italic = false,
+    this.strike = false,
+    this.code = false,
+    this.link = false,
+    this.linkUrl,
+    this.quote = false,
+    this.preserveWhitespace = false,
+    this.headingLevel,
+  });
+
+  bool get hasFormatting =>
+      bold || italic || strike || code || link || quote || headingLevel != null;
+
+  _MessageMarkupStyle copyWith({
+    bool? bold,
+    bool? italic,
+    bool? strike,
+    bool? code,
+    bool? link,
+    String? linkUrl,
+    bool? quote,
+    bool? preserveWhitespace,
+    int? headingLevel,
+  }) {
+    return _MessageMarkupStyle(
+      bold: bold ?? this.bold,
+      italic: italic ?? this.italic,
+      strike: strike ?? this.strike,
+      code: code ?? this.code,
+      link: link ?? this.link,
+      linkUrl: linkUrl ?? this.linkUrl,
+      quote: quote ?? this.quote,
+      preserveWhitespace: preserveWhitespace ?? this.preserveWhitespace,
+      headingLevel: headingLevel ?? this.headingLevel,
+    );
+  }
+}
