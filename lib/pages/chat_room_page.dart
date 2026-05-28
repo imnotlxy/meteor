@@ -60,6 +60,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final StreamSubscription _messagesSubscription;
   late final StreamSubscription _messagesDiffSubscription;
   late final StreamSubscription _loadPreviousMessagesSubscription;
+  late final StreamSubscription _deleteMessageSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
   String? _lastReadReceiptMessageId;
@@ -176,6 +177,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             ).showSnackBar(SnackBar(content: Text(error)));
           }
         });
+    _deleteMessageSubscription = DeleteChatMessageResponse.rustSignalStream
+        .listen((signalPack) {
+          final response = signalPack.message;
+          if (!mounted ||
+              response.roomId != widget.roomId ||
+              response.success) {
+            return;
+          }
+
+          final error = response.error ?? 'Failed to delete message';
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(error)));
+        });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
   }
 
@@ -184,6 +199,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _messagesSubscription.cancel();
     _messagesDiffSubscription.cancel();
     _loadPreviousMessagesSubscription.cancel();
+    _deleteMessageSubscription.cancel();
     _textController.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -630,6 +646,8 @@ class _ChatHeader extends StatelessWidget {
 }
 
 enum _ChatRoomAction { inviteUsers, leaveRoom }
+
+enum _MessageContextAction { copy, delete }
 
 class _MessageList extends StatefulWidget {
   final String roomId;
@@ -2650,21 +2668,27 @@ class _MessageBubble extends StatelessWidget {
                       style: textStyles.senderStyle,
                     ),
                   ),
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: bubbleColor,
-                      borderRadius: _bubbleRadius(),
-                    ),
-                    child: _CachedMessageText(
-                      cacheId: message.id,
-                      text: message.body,
-                      style: bodyStyle,
+                GestureDetector(
+                  onLongPressStart: (details) =>
+                      _showContextMenu(context, details.globalPosition),
+                  onSecondaryTapDown: (details) =>
+                      _showContextMenu(context, details.globalPosition),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: bubbleColor,
+                        borderRadius: _bubbleRadius(),
+                      ),
+                      child: _CachedMessageText(
+                        cacheId: message.id,
+                        text: message.body,
+                        style: bodyStyle,
+                      ),
                     ),
                   ),
                 ),
@@ -2674,6 +2698,53 @@ class _MessageBubble extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _showContextMenu(BuildContext context, Offset position) async {
+    final colorScheme = Theme.of(context).colorScheme;
+    final action = await showMenu<_MessageContextAction>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      items: [
+        const PopupMenuItem(
+          value: _MessageContextAction.copy,
+          child: ListTile(
+            leading: Icon(Icons.copy_outlined),
+            title: Text('Copy message'),
+          ),
+        ),
+        if (message.canDelete && message.eventId != null)
+          PopupMenuItem(
+            value: _MessageContextAction.delete,
+            child: ListTile(
+              leading: Icon(Icons.delete_outline, color: colorScheme.error),
+              title: Text(
+                'Delete message',
+                style: TextStyle(color: colorScheme.error),
+              ),
+            ),
+          ),
+      ],
+    );
+    if (!context.mounted || action == null) {
+      return;
+    }
+
+    switch (action) {
+      case _MessageContextAction.copy:
+        await Clipboard.setData(ClipboardData(text: message.body));
+      case _MessageContextAction.delete:
+        final eventId = message.eventId;
+        if (eventId == null) {
+          return;
+        }
+        DeleteChatMessage(roomId: roomId, eventId: eventId).sendSignalToRust();
+    }
   }
 
   BorderRadius _bubbleRadius() {

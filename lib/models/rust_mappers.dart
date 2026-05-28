@@ -78,6 +78,7 @@ extension ChatMessageDataMapper on ChatMessageData {
   ChatMessage toUiModel() {
     return ChatMessage(
       id: id,
+      eventId: eventId,
       isSystem: isSystem,
       senderId: senderId,
       senderName: senderName,
@@ -85,6 +86,7 @@ extension ChatMessageDataMapper on ChatMessageData {
       body: body,
       timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
       isMe: isMe,
+      canDelete: canDelete,
     );
   }
 }

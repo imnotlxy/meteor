@@ -42,7 +42,7 @@ use matrix_sdk::{
         },
     },
 };
-use matrix_sdk_ui::timeline::{Timeline, TimelineDetails, TimelineItem};
+use matrix_sdk_ui::timeline::{Timeline, TimelineDetails, TimelineEventItemId, TimelineItem};
 use once_cell::sync::Lazy;
 use tokio::{spawn, sync::RwLock, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
@@ -78,6 +78,12 @@ struct StoredSession {
 struct ActiveSasVerification {
     device_id: String,
     sas: SasVerification,
+}
+
+#[derive(Clone, Copy)]
+struct RoomRedactionPermissions {
+    can_redact_own: bool,
+    can_redact_others: bool,
 }
 
 struct RoomTimelineState {
@@ -1458,19 +1464,25 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     );
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
-    let messages = Arc::new(RwLock::new(timeline_items_to_chat_messages(&items)));
+    let permissions = room_redaction_permissions(&room).await;
+    let messages = Arc::new(RwLock::new(timeline_items_to_chat_messages(
+        &items,
+        permissions,
+    )));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
         timeline_items_to_unable_to_decrypt_session_ids(&items),
     ));
     let stream_messages = messages.clone();
     let stream_unable_to_decrypt_session_ids = unable_to_decrypt_session_ids.clone();
+    let stream_room = room.clone();
     let stream_room_id = room_id.clone();
 
     let subscription = spawn(async move {
         while let Some(diffs) = timeline_stream.next().await {
+            let permissions = room_redaction_permissions(&stream_room).await;
             let message_diffs =
-                apply_timeline_diffs(&stream_room_id, &mut items, diffs, Vec::new());
-            let latest_messages = timeline_items_to_chat_messages(&items);
+                apply_timeline_diffs(&stream_room_id, &mut items, diffs, Vec::new(), permissions);
+            let latest_messages = timeline_items_to_chat_messages(&items, permissions);
             let latest_unable_to_decrypt_session_ids =
                 timeline_items_to_unable_to_decrypt_session_ids(&items);
             {
@@ -1505,6 +1517,7 @@ fn apply_timeline_diffs(
     items: &mut Vec<Arc<TimelineItem>>,
     diffs: Vec<VectorDiff<Arc<TimelineItem>>>,
     typing_users: Vec<String>,
+    permissions: RoomRedactionPermissions,
 ) -> Vec<ChatMessagesDiffResponse> {
     let mut message_diffs = Vec::new();
 
@@ -1514,7 +1527,7 @@ fn apply_timeline_diffs(
                 let index = visible_message_count(items) as u32;
                 let messages = values
                     .iter()
-                    .filter_map(|item| timeline_item_to_chat_message(item))
+                    .filter_map(|item| timeline_item_to_chat_message(item, permissions))
                     .collect::<Vec<_>>();
                 items.extend(values);
                 if !messages.is_empty() {
@@ -1542,7 +1555,7 @@ fn apply_timeline_diffs(
                 items.clear();
             }
             VectorDiff::PushFront { value } => {
-                let message = timeline_item_to_chat_message(&value);
+                let message = timeline_item_to_chat_message(&value, permissions);
                 items.insert(0, value);
                 if let Some(message) = message {
                     message_diffs.push(chat_messages_diff(
@@ -1557,7 +1570,7 @@ fn apply_timeline_diffs(
             }
             VectorDiff::PushBack { value } => {
                 let index = visible_message_count(items) as u32;
-                let message = timeline_item_to_chat_message(&value);
+                let message = timeline_item_to_chat_message(&value, permissions);
                 items.push(value);
                 if let Some(message) = message {
                     message_diffs.push(chat_messages_diff(
@@ -1572,7 +1585,7 @@ fn apply_timeline_diffs(
             }
             VectorDiff::PopFront => {
                 if !items.is_empty() {
-                    if timeline_item_to_chat_message(&items[0]).is_some() {
+                    if timeline_item_is_visible_message(&items[0]) {
                         message_diffs.push(chat_messages_diff(
                             room_id,
                             ChatMessagesDiffKind::Remove,
@@ -1587,7 +1600,7 @@ fn apply_timeline_diffs(
             }
             VectorDiff::PopBack => {
                 if let Some(last_item) = items.last()
-                    && timeline_item_to_chat_message(last_item).is_some()
+                    && timeline_item_is_visible_message(last_item)
                 {
                     let index = visible_message_count(items).saturating_sub(1) as u32;
                     message_diffs.push(chat_messages_diff(
@@ -1604,7 +1617,7 @@ fn apply_timeline_diffs(
             VectorDiff::Insert { index, value } => {
                 if index <= items.len() {
                     let message_index = visible_message_count_before(items, index) as u32;
-                    let message = timeline_item_to_chat_message(&value);
+                    let message = timeline_item_to_chat_message(&value, permissions);
                     items.insert(index, value);
                     if let Some(message) = message {
                         message_diffs.push(chat_messages_diff(
@@ -1621,8 +1634,9 @@ fn apply_timeline_diffs(
             VectorDiff::Set { index, value } => {
                 if index < items.len() {
                     let message_index = visible_message_count_before(items, index) as u32;
-                    let previous_message = timeline_item_to_chat_message(&items[index]);
-                    let next_message = timeline_item_to_chat_message(&value);
+                    let previous_message =
+                        timeline_item_to_chat_message(&items[index], permissions);
+                    let next_message = timeline_item_to_chat_message(&value, permissions);
                     items[index] = value;
                     match (previous_message, next_message) {
                         (Some(previous), Some(next)) if previous != next => {
@@ -1662,7 +1676,7 @@ fn apply_timeline_diffs(
             VectorDiff::Remove { index } => {
                 if index < items.len() {
                     let message_index = visible_message_count_before(items, index) as u32;
-                    if timeline_item_to_chat_message(&items[index]).is_some() {
+                    if timeline_item_is_visible_message(&items[index]) {
                         message_diffs.push(chat_messages_diff(
                             room_id,
                             ChatMessagesDiffKind::Remove,
@@ -1698,7 +1712,7 @@ fn apply_timeline_diffs(
                     ChatMessagesDiffKind::Reset,
                     0,
                     0,
-                    timeline_items_to_chat_messages(items),
+                    timeline_items_to_chat_messages(items, permissions),
                     &typing_users,
                 ));
             }
@@ -1708,17 +1722,20 @@ fn apply_timeline_diffs(
     message_diffs
 }
 
-fn timeline_items_to_chat_messages(items: &[Arc<TimelineItem>]) -> Vec<ChatMessageData> {
+fn timeline_items_to_chat_messages(
+    items: &[Arc<TimelineItem>],
+    permissions: RoomRedactionPermissions,
+) -> Vec<ChatMessageData> {
     items
         .iter()
-        .filter_map(|item| timeline_item_to_chat_message(item))
+        .filter_map(|item| timeline_item_to_chat_message(item, permissions))
         .collect()
 }
 
 fn visible_message_count(items: &[Arc<TimelineItem>]) -> usize {
     items
         .iter()
-        .filter(|item| timeline_item_to_chat_message(item).is_some())
+        .filter(|item| timeline_item_is_visible_message(item))
         .count()
 }
 
@@ -1815,7 +1832,39 @@ async fn retry_active_timeline_decryption() {
     IS_RETRYING_TIMELINE_DECRYPTION.store(false, Ordering::Release);
 }
 
-fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData> {
+async fn room_redaction_permissions(room: &Room) -> RoomRedactionPermissions {
+    match room.power_levels().await {
+        Ok(power_levels) => {
+            let own_user_id = room.own_user_id();
+            RoomRedactionPermissions {
+                can_redact_own: power_levels.user_can_redact_own_event(own_user_id),
+                can_redact_others: power_levels.user_can_redact_event_of_other(own_user_id),
+            }
+        }
+        Err(_) => RoomRedactionPermissions {
+            can_redact_own: true,
+            can_redact_others: false,
+        },
+    }
+}
+
+fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
+    let Some(event) = item.as_event() else {
+        return false;
+    };
+    let content = event.content();
+    if content.as_message().is_some() || content.is_unable_to_decrypt() {
+        return true;
+    }
+
+    let sender_id = event.sender().to_string();
+    timeline_item_to_system_message(content, &sender_id).is_some()
+}
+
+fn timeline_item_to_chat_message(
+    item: &TimelineItem,
+    permissions: RoomRedactionPermissions,
+) -> Option<ChatMessageData> {
     let event = item.as_event()?;
     let content = event.content();
     let sender_id = event.sender().to_string();
@@ -1845,15 +1894,28 @@ fn timeline_item_to_chat_message(item: &TimelineItem) -> Option<ChatMessageData>
         .or_else(|| event.transaction_id().map(ToString::to_string))
         .unwrap_or_else(|| item.unique_id().0.clone());
 
+    let event_id = event.event_id().map(ToString::to_string);
+    let is_system = !content.is_message() && !content.is_unable_to_decrypt();
+    let can_delete = event_id.is_some()
+        && !is_system
+        && !content.is_redacted()
+        && if event.is_own() {
+            permissions.can_redact_own
+        } else {
+            permissions.can_redact_others
+        };
+
     Some(ChatMessageData {
         id,
-        is_system: !content.is_message() && !content.is_unable_to_decrypt(),
+        event_id,
+        is_system,
         sender_id,
         sender_name,
         sender_avatar_url,
         body,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
+        can_delete,
     })
 }
 
@@ -1961,4 +2023,25 @@ pub async fn send_room_message(room_id: &str, body: String) -> bool {
     };
     let content = RoomMessageEventContent::text_plain(&body);
     room_timeline.timeline.send(content.into()).await.is_ok()
+}
+
+pub async fn delete_room_message(room_id: &str, event_id: &str) -> Result<(), String> {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+
+    let event_id = matrix_sdk::ruma::EventId::parse(event_id)
+        .map_err(|error| format!("Invalid event id: {error}"))?;
+    let item_id = room_timeline
+        .timeline
+        .item_by_event_id(&event_id)
+        .await
+        .map(|item| item.identifier())
+        .unwrap_or_else(|| TimelineEventItemId::EventId(event_id));
+
+    room_timeline
+        .timeline
+        .redact(&item_id, None)
+        .await
+        .map_err(|error| format!("Failed to delete message: {error}"))
 }

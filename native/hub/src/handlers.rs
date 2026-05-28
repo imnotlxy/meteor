@@ -3,15 +3,15 @@ use crate::signals::{
     AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
     ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
     CreateDirectChatRequest, CreateDirectChatResponse, CreateRoomRequest, CreateRoomResponse,
-    DirectChatUsersResponse, DiscoverRoomsResponse, EnableBackupRequest, InviteUserToRoomRequest,
-    InviteUserToRoomResponse, JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse,
-    LeaveRoomRequest, LeaveRoomResponse, LoadPreviousMessagesRequest, LoadPreviousMessagesResponse,
-    LoginRequest, LogoutRequest, MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest,
-    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages,
-    RequestDirectChatUsers, RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList,
-    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
-    SendChatMessage, StartSasVerificationRequest, StartSasVerificationResponse,
-    StorageConfigRequest,
+    DeleteChatMessage, DeleteChatMessageResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
+    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse,
+    JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse, LeaveRoomRequest, LeaveRoomResponse,
+    LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest, LogoutRequest,
+    MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest, RejectRoomInviteRequest,
+    RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
+    RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList, RequestVerificationStatus,
+    ResetBackupRequest, RoomAvatarResponse, RoomListResponse, SendChatMessage,
+    StartSasVerificationRequest, StartSasVerificationResponse, StorageConfigRequest,
 };
 use rinf::{DartSignal, RustSignal};
 
@@ -280,6 +280,22 @@ pub async fn handle_send_chat_message_requests() {
         let room_id = signal_pack.message.room_id;
         let body = signal_pack.message.body;
         client::send_room_message(&room_id, body).await;
+    }
+}
+
+pub async fn handle_delete_chat_message_requests() {
+    let receiver = DeleteChatMessage::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result = client::delete_room_message(&request.room_id, &request.event_id).await;
+        DeleteChatMessageResponse {
+            room_id: request.room_id,
+            event_id: request.event_id,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
     }
 }
 

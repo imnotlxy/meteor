@@ -58,6 +58,7 @@ pub enum ChatMessagesDiffKind {
 #[derive(Clone, PartialEq, Serialize, SignalPiece)]
 pub struct ChatMessageData {
     pub id: String,
+    pub event_id: Option<String>,
     pub is_system: bool,
     pub sender_id: String,
     pub sender_name: String,
@@ -65,10 +66,25 @@ pub struct ChatMessageData {
     pub body: String,
     pub timestamp_millis: i64,
     pub is_me: bool,
+    pub can_delete: bool,
 }
 
 #[derive(Deserialize, DartSignal)]
 pub struct SendChatMessage {
     pub room_id: String,
     pub body: String,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct DeleteChatMessage {
+    pub room_id: String,
+    pub event_id: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct DeleteChatMessageResponse {
+    pub room_id: String,
+    pub event_id: String,
+    pub success: bool,
+    pub error: Option<String>,
 }
