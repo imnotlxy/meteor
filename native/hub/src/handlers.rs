@@ -341,6 +341,41 @@ pub async fn handle_load_previous_messages_requests() {
     }
 }
 
+pub async fn handle_room_media_page_requests() {
+    let receiver = RequestRoomMediaPage::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let direction = request.direction;
+        let response = match client::load_room_media_page(
+            &request.room_id,
+            request.anchor_message_id.as_deref(),
+            direction,
+            request.limit,
+        )
+        .await
+        {
+            Ok(page) => RoomMediaPageResponse {
+                room_id: request.room_id,
+                direction,
+                items: page.items,
+                reached_boundary: page.reached_boundary,
+                success: true,
+                error: None,
+            },
+            Err(error) => RoomMediaPageResponse {
+                room_id: request.room_id,
+                direction,
+                items: Vec::new(),
+                reached_boundary: false,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
 pub async fn handle_send_chat_message_requests() {
     let receiver = SendChatMessage::get_dart_signal_receiver();
 

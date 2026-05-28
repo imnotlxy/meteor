@@ -24,6 +24,40 @@ pub struct LoadPreviousMessagesResponse {
     pub error: Option<String>,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct RequestRoomMediaPage {
+    pub room_id: String,
+    pub anchor_message_id: Option<String>,
+    pub direction: RoomMediaPageDirection,
+    pub limit: u32,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct RoomMediaPageResponse {
+    pub room_id: String,
+    pub direction: RoomMediaPageDirection,
+    pub items: Vec<RoomMediaItemData>,
+    pub reached_boundary: bool,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, SignalPiece)]
+pub enum RoomMediaPageDirection {
+    Older,
+    Newer,
+}
+
+#[derive(Clone, PartialEq, Serialize, SignalPiece)]
+pub struct RoomMediaItemData {
+    pub message_id: String,
+    pub image_source: String,
+    pub image_thumbnail_source: Option<String>,
+    pub image_width: Option<u32>,
+    pub image_height: Option<u32>,
+    pub timestamp_millis: i64,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct ChatMessagesResponse {
     pub room_id: String,

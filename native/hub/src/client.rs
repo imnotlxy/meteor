@@ -59,15 +59,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::signals::{
-    ChatMessageData, ChatMessagesDiffKind, ChatMessagesDiffResponse, DirectChatUserData,
-    DiscoverRoomData, EnableBackupResponse, LoginResponse, LogoutResponse,
-    OwnDeviceVerificationStatusData, PresenceStateData, RecoverWithKeyResponse, RecoveryStateData,
-    ResetBackupResponse, RoomListResponse, RoomMemberData, RoomMemberMembershipData,
-    RoomMemberRoleData, RoomMessageBriefData, RoomSummaryData, SasVerificationData,
-    SasVerificationStateData, SessionRestoreResponse, VerificationDeviceData,
-    VerificationEmojiData, VerificationStatusResponse,
-};
+use crate::signals::*;
 use rinf::RustSignal;
 
 static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
@@ -81,6 +73,8 @@ static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
 const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
+const ROOM_MEDIA_PAGE_BACKFILL_BATCH_SIZE: u32 = 100;
+const ROOM_MEDIA_PAGE_MAX_BACKFILL_BATCHES: u8 = 12;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
@@ -105,6 +99,11 @@ struct MessageImagePreviewData {
     thumbnail_source: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+}
+
+pub struct RoomMediaPage {
+    pub items: Vec<RoomMediaItemData>,
+    pub reached_boundary: bool,
 }
 
 struct RoomTimelineState {
@@ -2244,6 +2243,111 @@ pub async fn get_room_messages(room_id: &str) -> Vec<ChatMessageData> {
         return Vec::new();
     };
     room_timeline.messages.read().await.clone()
+}
+
+pub async fn load_room_media_page(
+    room_id: &str,
+    anchor_message_id: Option<&str>,
+    direction: RoomMediaPageDirection,
+    limit: u32,
+) -> Result<RoomMediaPage, String> {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+    let limit = limit.clamp(1, 100) as usize;
+
+    match direction {
+        RoomMediaPageDirection::Older => {
+            for _ in 0..ROOM_MEDIA_PAGE_MAX_BACKFILL_BATCHES {
+                let messages = room_timeline.messages.read().await.clone();
+                let items = room_media_items_before_anchor(&messages, anchor_message_id, limit);
+                if items.len() >= limit {
+                    return Ok(RoomMediaPage {
+                        items,
+                        reached_boundary: false,
+                    });
+                }
+                if room_timeline.reached_start.load(Ordering::Acquire) {
+                    return Ok(RoomMediaPage {
+                        items,
+                        reached_boundary: true,
+                    });
+                }
+
+                let reached_start =
+                    load_previous_room_messages(room_id, ROOM_MEDIA_PAGE_BACKFILL_BATCH_SIZE)
+                        .await?;
+                tokio::task::yield_now().await;
+                if reached_start {
+                    let messages = room_timeline.messages.read().await.clone();
+                    return Ok(RoomMediaPage {
+                        items: room_media_items_before_anchor(&messages, anchor_message_id, limit),
+                        reached_boundary: true,
+                    });
+                }
+            }
+
+            let messages = room_timeline.messages.read().await.clone();
+            Ok(RoomMediaPage {
+                items: room_media_items_before_anchor(&messages, anchor_message_id, limit),
+                reached_boundary: false,
+            })
+        }
+        RoomMediaPageDirection::Newer => {
+            let messages = room_timeline.messages.read().await.clone();
+            let items = room_media_items_after_anchor(&messages, anchor_message_id, limit);
+            let reached_boundary = items.len() < limit;
+            Ok(RoomMediaPage {
+                items,
+                reached_boundary,
+            })
+        }
+    }
+}
+
+fn room_media_items_before_anchor(
+    messages: &[ChatMessageData],
+    anchor_message_id: Option<&str>,
+    limit: usize,
+) -> Vec<RoomMediaItemData> {
+    let anchor_index = anchor_message_id
+        .and_then(|anchor| messages.iter().position(|message| message.id == anchor))
+        .unwrap_or(messages.len());
+    let mut items = messages[..anchor_index]
+        .iter()
+        .rev()
+        .filter_map(chat_message_to_room_media_item)
+        .take(limit)
+        .collect::<Vec<_>>();
+    items.reverse();
+    items
+}
+
+fn room_media_items_after_anchor(
+    messages: &[ChatMessageData],
+    anchor_message_id: Option<&str>,
+    limit: usize,
+) -> Vec<RoomMediaItemData> {
+    let start_index = anchor_message_id
+        .and_then(|anchor| messages.iter().position(|message| message.id == anchor))
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    messages[start_index..]
+        .iter()
+        .filter_map(chat_message_to_room_media_item)
+        .take(limit)
+        .collect()
+}
+
+fn chat_message_to_room_media_item(message: &ChatMessageData) -> Option<RoomMediaItemData> {
+    Some(RoomMediaItemData {
+        message_id: message.id.clone(),
+        image_source: message.image_source.clone()?,
+        image_thumbnail_source: message.image_thumbnail_source.clone(),
+        image_width: message.image_width,
+        image_height: message.image_height,
+        timestamp_millis: message.timestamp_millis,
+    })
 }
 
 pub async fn load_previous_room_messages(room_id: &str, limit: u32) -> Result<bool, String> {
