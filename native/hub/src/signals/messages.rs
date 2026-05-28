@@ -64,6 +64,7 @@ pub struct ChatMessageData {
     pub sender_name: String,
     pub sender_avatar_url: Option<String>,
     pub body: String,
+    pub formatted_body: Option<String>,
     pub image_source: Option<String>,
     pub image_thumbnail_source: Option<String>,
     pub image_width: Option<u32>,

@@ -7,6 +7,7 @@ class ChatMessage {
   final String senderName;
   final String? senderAvatarUrl;
   final String body;
+  final String? formattedBody;
   final String? imageSource;
   final String? imageThumbnailSource;
   final int? imageWidth;
@@ -25,6 +26,7 @@ class ChatMessage {
     required this.senderName,
     this.senderAvatarUrl,
     required this.body,
+    this.formattedBody,
     this.imageSource,
     this.imageThumbnailSource,
     this.imageWidth,

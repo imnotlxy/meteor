@@ -38,7 +38,7 @@ use matrix_sdk::{
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
-                message::{MessageType, RoomMessageEventContent},
+                message::{FormattedBody, MessageType, RoomMessageEventContent},
             },
         },
     },
@@ -1983,12 +1983,12 @@ fn timeline_item_to_chat_message(
         ),
         _ => (sender_id.clone(), None),
     };
-    let (body, image_preview) = if let Some(message) = content.as_message() {
+    let (body, formatted_body, image_preview) = if let Some(message) = content.as_message() {
         message_body_and_image_preview(message)
     } else if content.is_unable_to_decrypt() {
-        ("Unable to decrypt message".to_string(), None)
+        ("Unable to decrypt message".to_string(), None, None)
     } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name) {
-        (system_message, None)
+        (system_message, None, None)
     } else {
         return None;
     };
@@ -2018,6 +2018,7 @@ fn timeline_item_to_chat_message(
         sender_name,
         sender_avatar_url,
         body,
+        formatted_body,
         image_source: image_preview.as_ref().map(|image| image.source.clone()),
         image_thumbnail_source: image_preview
             .as_ref()
@@ -2030,13 +2031,39 @@ fn timeline_item_to_chat_message(
     })
 }
 
-fn message_body_and_image_preview(message: &Message) -> (String, Option<MessageImagePreviewData>) {
+fn message_body_and_image_preview(
+    message: &Message,
+) -> (String, Option<String>, Option<MessageImagePreviewData>) {
     match message.msgtype() {
         MessageType::Image(image) => {
             let body = image.caption().unwrap_or("").to_owned();
-            (body, image_preview_data(image))
+            let formatted_body = image.formatted_caption().and_then(html_formatted_body);
+            (body, formatted_body, image_preview_data(image))
         }
-        _ => (message.body().to_owned(), None),
+        MessageType::Text(text) => (
+            text.body.clone(),
+            text.formatted.as_ref().and_then(html_formatted_body),
+            None,
+        ),
+        MessageType::Notice(notice) => (
+            notice.body.clone(),
+            notice.formatted.as_ref().and_then(html_formatted_body),
+            None,
+        ),
+        MessageType::Emote(emote) => (
+            emote.body.clone(),
+            emote.formatted.as_ref().and_then(html_formatted_body),
+            None,
+        ),
+        _ => (message.body().to_owned(), None, None),
+    }
+}
+
+fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {
+    if formatted.format.as_str() == "org.matrix.custom.html" {
+        Some(formatted.body.clone())
+    } else {
+        None
     }
 }
 

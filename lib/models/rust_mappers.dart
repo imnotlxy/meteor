@@ -84,6 +84,7 @@ extension ChatMessageDataMapper on ChatMessageData {
       senderName: senderName,
       senderAvatarUrl: senderAvatarUrl,
       body: body,
+      formattedBody: formattedBody,
       imageSource: imageSource,
       imageThumbnailSource: imageThumbnailSource,
       imageWidth: imageWidth,
