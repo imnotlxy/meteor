@@ -7,9 +7,15 @@ class ChatMessage {
   final String senderName;
   final String? senderAvatarUrl;
   final String body;
+  final String? imageSource;
+  final String? imageThumbnailSource;
+  final int? imageWidth;
+  final int? imageHeight;
   final DateTime timestamp;
   final bool isMe;
   final bool canDelete;
+
+  bool get hasImage => imageSource != null;
 
   const ChatMessage({
     required this.id,
@@ -19,6 +25,10 @@ class ChatMessage {
     required this.senderName,
     this.senderAvatarUrl,
     required this.body,
+    this.imageSource,
+    this.imageThumbnailSource,
+    this.imageWidth,
+    this.imageHeight,
     required this.timestamp,
     this.isMe = false,
     this.canDelete = false,

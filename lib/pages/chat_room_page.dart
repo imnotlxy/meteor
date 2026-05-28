@@ -1142,6 +1142,7 @@ class _MessageListState extends State<_MessageList> {
       locale: locale,
       textDirection: textDirection,
       bodyMaxWidth: bodyMaxWidth,
+      bubbleMaxWidth: maxBubbleWidth,
       senderMaxWidth: message.isMe
           ? maxBubbleWidth - _HistoryExtentEstimator._senderMeRightPadding
           : maxBubbleWidth,
@@ -1165,18 +1166,20 @@ class _MessageListState extends State<_MessageList> {
       );
     }
 
-    final bodyReady = cache.contains(
-      cacheId: message.id,
-      text: message.body,
-      style: request.bodyStyle,
-      textScaler: request.textScaler,
-      locale: request.locale,
-      textDirection: request.textDirection,
-      textAlign: TextAlign.start,
-      maxWidth: request.bodyMaxWidth,
-    );
-    if (!bodyReady) {
-      return false;
+    if (_shouldLayoutMessageBody(message)) {
+      final bodyReady = cache.contains(
+        cacheId: message.id,
+        text: message.body,
+        style: request.bodyStyle,
+        textScaler: request.textScaler,
+        locale: request.locale,
+        textDirection: request.textDirection,
+        textAlign: TextAlign.start,
+        maxWidth: request.bodyMaxWidth,
+      );
+      if (!bodyReady) {
+        return false;
+      }
     }
     if (!request.isFirstInGroup) {
       return true;
@@ -1215,16 +1218,18 @@ class _MessageListState extends State<_MessageList> {
       return;
     }
 
-    final bodyLayout = cache.obtain(
-      cacheId: message.id,
-      text: message.body,
-      style: request.bodyStyle,
-      textScaler: request.textScaler,
-      locale: request.locale,
-      textDirection: request.textDirection,
-      textAlign: TextAlign.start,
-      maxWidth: request.bodyMaxWidth,
-    );
+    final bodyLayout = _shouldLayoutMessageBody(message)
+        ? cache.obtain(
+            cacheId: message.id,
+            text: message.body,
+            style: request.bodyStyle,
+            textScaler: request.textScaler,
+            locale: request.locale,
+            textDirection: request.textDirection,
+            textAlign: TextAlign.start,
+            maxWidth: request.bodyMaxWidth,
+          )
+        : null;
     final senderLayout = request.isFirstInGroup
         ? cache.obtain(
             cacheId: 'sender-${message.id}',
@@ -1241,6 +1246,9 @@ class _MessageListState extends State<_MessageList> {
       request.index,
       _preparedMessageExtent(
         bodyLayout: bodyLayout,
+        message: message,
+        bodyMaxWidth: request.bodyMaxWidth,
+        bubbleMaxWidth: request.bubbleMaxWidth,
         senderLayout: senderLayout,
         showSenderName: request.isFirstInGroup,
         showAvatar: request.showAvatar,
@@ -1387,14 +1395,29 @@ class _MessageListState extends State<_MessageList> {
   }
 
   double _preparedMessageExtent({
-    required _MessageParagraphLayout bodyLayout,
+    required _MessageParagraphLayout? bodyLayout,
+    required ChatMessage message,
+    required double bodyMaxWidth,
+    required double bubbleMaxWidth,
     required _MessageParagraphLayout? senderLayout,
     required bool showSenderName,
     required bool showAvatar,
   }) {
     final outerTopSpacing = showSenderName ? 12.0 : 2.0;
+    final bodyHeight = bodyLayout?.height ?? 0;
+    final isImageOnly = message.hasImage && message.body.isEmpty;
+    final imageMaxWidth = isImageOnly ? bubbleMaxWidth : bodyMaxWidth;
+    final imageSize = _HistoryExtentEstimator.imagePreviewSize(
+      message,
+      imageMaxWidth,
+    );
+    final imageHeight = imageSize.height;
+    final mediaTextGap = imageHeight > 0 && bodyHeight > 0 ? 8.0 : 0.0;
+    final verticalPadding = isImageOnly
+        ? 0.0
+        : _HistoryExtentEstimator._bubbleVerticalPadding;
     final bubbleHeight =
-        bodyLayout.height + _HistoryExtentEstimator._bubbleVerticalPadding;
+        imageHeight + mediaTextGap + bodyHeight + verticalPadding;
     final senderHeight = showSenderName
         ? (senderLayout?.height ?? 0) +
               _HistoryExtentEstimator._senderBottomPadding
@@ -1403,6 +1426,10 @@ class _MessageListState extends State<_MessageList> {
     final contentHeight = senderHeight + bubbleHeight;
     return outerTopSpacing +
         (contentHeight > avatarHeight ? contentHeight : avatarHeight);
+  }
+
+  bool _shouldLayoutMessageBody(ChatMessage message) {
+    return message.body.isNotEmpty || !message.hasImage;
   }
 
   void _attachViewportOffset(ViewportOffset offset) {
@@ -1690,6 +1717,7 @@ class _PendingMessageTextLayout {
   final Locale? locale;
   final TextDirection textDirection;
   final double bodyMaxWidth;
+  final double bubbleMaxWidth;
   final double senderMaxWidth;
   final double systemMaxWidth;
 
@@ -1705,6 +1733,7 @@ class _PendingMessageTextLayout {
     required this.locale,
     required this.textDirection,
     required this.bodyMaxWidth,
+    required this.bubbleMaxWidth,
     required this.senderMaxWidth,
     required this.systemMaxWidth,
   });
@@ -2315,12 +2344,18 @@ class _HistoryExtentEstimator {
   }) {
     final outerTopSpacing = showSenderName ? 12.0 : 2.0;
     final bodyStyle = message.isMe ? _bodyStyle : _incomingBodyStyle;
-    final textHeight = _estimateTextHeight(
-      message.body,
-      bodyStyle,
-      maxWidth: maxBubbleWidth - _bubbleHorizontalPadding,
-    );
-    final bubbleHeight = textHeight + _bubbleVerticalPadding;
+    final bodyMaxWidth = maxBubbleWidth - _bubbleHorizontalPadding;
+    final isImageOnly = message.hasImage && message.body.isEmpty;
+    final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
+    final imageSize = imagePreviewSize(message, imageMaxWidth);
+    final imageHeight = imageSize.height;
+    final textHeight = message.body.isEmpty && message.hasImage
+        ? 0.0
+        : _estimateTextHeight(message.body, bodyStyle, maxWidth: bodyMaxWidth);
+    final mediaTextGap = imageHeight > 0 && textHeight > 0 ? 8.0 : 0.0;
+    final verticalPadding = isImageOnly ? 0.0 : _bubbleVerticalPadding;
+    final bubbleHeight =
+        imageHeight + mediaTextGap + textHeight + verticalPadding;
     final senderHeight = showSenderName
         ? _estimateTextHeight(
                 message.senderName,
@@ -2335,6 +2370,31 @@ class _HistoryExtentEstimator {
     final contentHeight = senderHeight + bubbleHeight;
     return outerTopSpacing +
         (contentHeight > avatarHeight ? contentHeight : avatarHeight);
+  }
+
+  static Size imagePreviewSize(ChatMessage message, double maxWidth) {
+    if (!message.hasImage || maxWidth <= 0) {
+      return Size.zero;
+    }
+
+    final width = message.imageWidth;
+    final height = message.imageHeight;
+    final maxHeight = maxWidth * 1.25;
+    final upperBound = maxHeight < 260.0 ? maxHeight : 260.0;
+
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return Size(maxWidth, upperBound < 180.0 ? upperBound : 180.0);
+    }
+
+    final naturalWidth = width.toDouble();
+    final naturalHeight = height.toDouble();
+    final scale = <double>[
+      1,
+      maxWidth / naturalWidth,
+      upperBound / naturalHeight,
+    ].reduce((current, next) => next < current ? next : current);
+
+    return Size(naturalWidth * scale, naturalHeight * scale);
   }
 
   double _estimateTextHeight(
@@ -2612,6 +2672,18 @@ class _MessageBubble extends StatelessWidget {
     final bodyStyle = isMe
         ? textStyles.outgoingBodyStyle
         : textStyles.incomingBodyStyle;
+    final bodyMaxWidth = (maxBubbleWidth - 28)
+        .clamp(0, double.infinity)
+        .toDouble();
+    final isImageOnly = message.hasImage && message.body.isEmpty;
+    final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
+    final imageSize = _HistoryExtentEstimator.imagePreviewSize(
+      message,
+      imageMaxWidth,
+    );
+    final bubblePadding = isImageOnly
+        ? EdgeInsets.zero
+        : const EdgeInsets.symmetric(horizontal: 14, vertical: 10);
 
     final outerTopSpacing = isFirstInGroup ? 12.0 : 2.0;
     const avatarSlotWidth = 32.0;
@@ -2676,19 +2748,27 @@ class _MessageBubble extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: maxBubbleWidth),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
+                      padding: bubblePadding,
                       decoration: BoxDecoration(
                         color: bubbleColor,
                         borderRadius: _bubbleRadius(),
                       ),
-                      child: _CachedMessageText(
-                        cacheId: message.id,
-                        text: message.body,
-                        style: bodyStyle,
-                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: message.hasImage
+                          ? _ImageMessageContent(
+                              roomId: roomId,
+                              message: message,
+                              imageSize: imageSize,
+                              imageBorderRadius: isImageOnly
+                                  ? BorderRadius.zero
+                                  : const BorderRadius.all(Radius.circular(8)),
+                              bodyStyle: bodyStyle,
+                            )
+                          : _CachedMessageText(
+                              cacheId: message.id,
+                              text: message.body,
+                              style: bodyStyle,
+                            ),
                     ),
                   ),
                 ),
@@ -2750,6 +2830,304 @@ class _MessageBubble extends StatelessWidget {
   BorderRadius _bubbleRadius() {
     const radius = Radius.circular(12);
     return const BorderRadius.all(radius);
+  }
+}
+
+class _ImageMessageContent extends StatelessWidget {
+  final String roomId;
+  final ChatMessage message;
+  final Size imageSize;
+  final BorderRadius imageBorderRadius;
+  final TextStyle bodyStyle;
+
+  const _ImageMessageContent({
+    required this.roomId,
+    required this.message,
+    required this.imageSize,
+    required this.imageBorderRadius,
+    required this.bodyStyle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _MessageImagePreview(
+          roomId: roomId,
+          imageSource: message.imageSource!,
+          imageThumbnailSource: message.imageThumbnailSource,
+          width: imageSize.width,
+          height: imageSize.height,
+          borderRadius: imageBorderRadius,
+        ),
+        if (message.body.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _CachedMessageText(
+            cacheId: message.id,
+            text: message.body,
+            style: bodyStyle,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _MessageImagePreview extends StatefulWidget {
+  final String roomId;
+  final String imageSource;
+  final String? imageThumbnailSource;
+  final double width;
+  final double height;
+  final BorderRadius borderRadius;
+
+  const _MessageImagePreview({
+    required this.roomId,
+    required this.imageSource,
+    required this.imageThumbnailSource,
+    required this.width,
+    required this.height,
+    required this.borderRadius,
+  });
+
+  @override
+  State<_MessageImagePreview> createState() => _MessageImagePreviewState();
+}
+
+class _MessageImagePreviewState extends State<_MessageImagePreview> {
+  static final _MessageImageRepository _repository = _MessageImageRepository();
+
+  _MessageImageSubscription? _subscription;
+  Timer? _retryTimer;
+  String? _activeKey;
+  Uint8List? _bytes;
+  bool _isUnavailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncImageRequest();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageImagePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.imageSource != widget.imageSource ||
+        oldWidget.imageThumbnailSource != widget.imageThumbnailSource ||
+        oldWidget.width != widget.width ||
+        oldWidget.height != widget.height) {
+      _syncImageRequest();
+    }
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _syncImageRequest() {
+    final key = _repository.buildKey(widget.roomId, widget.imageSource);
+    if (_activeKey != key) {
+      _subscription?.cancel();
+      _activeKey = key;
+      _subscription = _repository.watch(key, _handleImageChanged);
+    }
+
+    _bytes = _repository.cachedBytesFor(key);
+    _isUnavailable = _repository.isUnavailable(key);
+    if (_bytes == null) {
+      _repository.request(
+        roomId: widget.roomId,
+        imageSource: widget.imageSource,
+        imageThumbnailSource: widget.imageThumbnailSource,
+        width: widget.width.ceil(),
+        height: widget.height.ceil(),
+      );
+    }
+    if (_bytes == null) {
+      _scheduleRetry();
+    } else {
+      _retryTimer?.cancel();
+    }
+  }
+
+  void _scheduleRetry() {
+    if (_retryTimer?.isActive ?? false) {
+      return;
+    }
+
+    _retryTimer = Timer(_MessageImageRepository.retryDelay, () {
+      if (mounted) {
+        setState(_syncImageRequest);
+      }
+    });
+  }
+
+  void _handleImageChanged() {
+    if (!mounted) {
+      return;
+    }
+
+    setState(_syncImageRequest);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final bytes = _bytes;
+
+    return ClipRRect(
+      borderRadius: widget.borderRadius,
+      child: SizedBox(
+        width: widget.width,
+        height: widget.height,
+        child: ColoredBox(
+          color: colorScheme.surfaceContainerHighest,
+          child: bytes == null
+              ? Icon(
+                  _isUnavailable
+                      ? Icons.broken_image_outlined
+                      : Icons.image_outlined,
+                  color: colorScheme.onSurfaceVariant,
+                )
+              : Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
+                  errorBuilder: (context, error, stackTrace) => Icon(
+                    Icons.broken_image_outlined,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+typedef _MessageImageChangeListener = void Function();
+
+class _MessageImageRepository {
+  static const Duration retryDelay = Duration(seconds: 10);
+  static const Duration pendingTimeout = Duration(seconds: 25);
+
+  final Map<String, Uint8List> _cache = <String, Uint8List>{};
+  final Map<String, DateTime> _pendingAtByKey = <String, DateTime>{};
+  final Map<String, DateTime> _failedAtByKey = <String, DateTime>{};
+  final Map<String, Set<_MessageImageChangeListener>> _listeners =
+      <String, Set<_MessageImageChangeListener>>{};
+
+  _MessageImageRepository() {
+    MessageImageResponse.rustSignalStream.listen(_handleImageResponse);
+  }
+
+  String buildKey(String roomId, String imageSource) {
+    return '$roomId|$imageSource';
+  }
+
+  Uint8List? cachedBytesFor(String key) {
+    return _cache[key];
+  }
+
+  bool isUnavailable(String key) {
+    return _failedAtByKey.containsKey(key);
+  }
+
+  _MessageImageSubscription watch(
+    String key,
+    _MessageImageChangeListener listener,
+  ) {
+    (_listeners[key] ??= <_MessageImageChangeListener>{}).add(listener);
+    return _MessageImageSubscription(() {
+      final listeners = _listeners[key];
+      if (listeners == null) {
+        return;
+      }
+      listeners.remove(listener);
+      if (listeners.isEmpty) {
+        _listeners.remove(key);
+      }
+    });
+  }
+
+  void request({
+    required String roomId,
+    required String imageSource,
+    required String? imageThumbnailSource,
+    required int width,
+    required int height,
+  }) {
+    final key = buildKey(roomId, imageSource);
+    if (_cache.containsKey(key)) {
+      return;
+    }
+
+    final now = DateTime.now();
+    final pendingAt = _pendingAtByKey[key];
+    if (pendingAt != null && now.difference(pendingAt) < pendingTimeout) {
+      return;
+    }
+    if (pendingAt != null) {
+      _pendingAtByKey.remove(key);
+    }
+
+    final failedAt = _failedAtByKey[key];
+    if (failedAt != null && now.difference(failedAt) < retryDelay) {
+      return;
+    }
+
+    _failedAtByKey.remove(key);
+    _pendingAtByKey[key] = now;
+
+    RequestMessageImage(
+      roomId: roomId,
+      imageSource: imageSource,
+      imageThumbnailSource: imageThumbnailSource,
+      width: width.clamp(1, 1024).toInt(),
+      height: height.clamp(1, 1024).toInt(),
+    ).sendSignalToRust();
+  }
+
+  void _handleImageResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    final key = buildKey(response.roomId, response.imageSource);
+    _pendingAtByKey.remove(key);
+
+    final bytes = signalPack.binary as Uint8List;
+    if (response.success && bytes.isNotEmpty) {
+      _cache[key] = bytes;
+      _failedAtByKey.remove(key);
+    } else {
+      _failedAtByKey[key] = DateTime.now();
+    }
+
+    _notify(key);
+  }
+
+  void _notify(String key) {
+    final listeners = _listeners[key];
+    if (listeners == null || listeners.isEmpty) {
+      return;
+    }
+
+    for (final listener in List<_MessageImageChangeListener>.of(listeners)) {
+      listener();
+    }
+  }
+}
+
+class _MessageImageSubscription {
+  final VoidCallback _cancel;
+
+  _MessageImageSubscription(this._cancel);
+
+  void cancel() {
+    _cancel();
   }
 }
 

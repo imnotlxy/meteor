@@ -36,15 +36,23 @@ use matrix_sdk::{
         events::{
             InitialStateEvent,
             room::{
-                MediaSource, encryption::RoomEncryptionEventContent,
-                message::RoomMessageEventContent,
+                MediaSource,
+                encryption::RoomEncryptionEventContent,
+                message::{MessageType, RoomMessageEventContent},
             },
         },
     },
 };
-use matrix_sdk_ui::timeline::{Timeline, TimelineDetails, TimelineEventItemId, TimelineItem};
+use matrix_sdk_ui::timeline::{
+    Message, Timeline, TimelineDetails, TimelineEventItemId, TimelineItem,
+};
 use once_cell::sync::Lazy;
-use tokio::{spawn, sync::RwLock, task::JoinHandle};
+use tokio::{
+    spawn,
+    sync::RwLock,
+    task::JoinHandle,
+    time::{Duration, timeout},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::signals::{
@@ -67,6 +75,7 @@ static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
+const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
@@ -84,6 +93,13 @@ struct ActiveSasVerification {
 struct RoomRedactionPermissions {
     can_redact_own: bool,
     can_redact_others: bool,
+}
+
+struct MessageImagePreviewData {
+    source: String,
+    thumbnail_source: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
 }
 
 struct RoomTimelineState {
@@ -991,6 +1007,72 @@ pub async fn get_room_avatar(
     }
 }
 
+pub async fn get_message_image(
+    room_id: &str,
+    image_source: &str,
+    image_thumbnail_source: Option<&str>,
+    width: u32,
+    height: u32,
+) -> Result<Option<Vec<u8>>, String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    let source = serde_json::from_str::<MediaSource>(image_source)
+        .map_err(|error| format!("Invalid image source: {error}"))?;
+    let thumbnail_source = image_thumbnail_source
+        .map(serde_json::from_str::<MediaSource>)
+        .transpose()
+        .map_err(|error| format!("Invalid image thumbnail source: {error}"))?;
+    let thumbnail_settings = MediaThumbnailSettings::new(width.max(1).into(), height.max(1).into());
+    let media = client.media();
+
+    let requests = [
+        Some((
+            "generated thumbnail",
+            MediaRequestParameters {
+                source: source.clone(),
+                format: MediaFormat::Thumbnail(thumbnail_settings),
+            },
+        )),
+        thumbnail_source.map(|source| {
+            (
+                "event thumbnail",
+                MediaRequestParameters {
+                    source,
+                    format: MediaFormat::File,
+                },
+            )
+        }),
+        Some((
+            "original image",
+            MediaRequestParameters {
+                source,
+                format: MediaFormat::File,
+            },
+        )),
+    ];
+    let mut errors = Vec::new();
+
+    for (label, request) in requests.into_iter().flatten() {
+        match timeout(
+            MESSAGE_IMAGE_DOWNLOAD_TIMEOUT,
+            media.get_media_content(&request, true),
+        )
+        .await
+        {
+            Ok(Ok(bytes)) => return Ok(Some(bytes)),
+            Ok(Err(error)) => errors.push(format!("{label}: {error}")),
+            Err(_) => errors.push(format!("{label}: timed out")),
+        }
+    }
+
+    Err(format!("Failed to load image: {}", errors.join("; ")))
+}
+
 async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember> {
     let members = room.members_no_sync(RoomMemberships::ACTIVE).await.ok()?;
     members.into_iter().find(|member| !member.is_account_user())
@@ -1092,8 +1174,13 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
 
     let messages = timeline.messages.read().await;
     let latest_message = messages.last()?;
+    let content = if latest_message.body.is_empty() && latest_message.image_source.is_some() {
+        "Sent an image".to_string()
+    } else {
+        latest_message.body.clone()
+    };
     Some(RoomMessageBriefData {
-        content: latest_message.body.clone(),
+        content,
         timestamp_millis: latest_message.timestamp_millis,
         sender_name: latest_message.sender_name.clone(),
     })
@@ -1896,12 +1983,12 @@ fn timeline_item_to_chat_message(
         ),
         _ => (sender_id.clone(), None),
     };
-    let body = if let Some(message) = content.as_message() {
-        message.body().to_owned()
+    let (body, image_preview) = if let Some(message) = content.as_message() {
+        message_body_and_image_preview(message)
     } else if content.is_unable_to_decrypt() {
-        "Unable to decrypt message".to_string()
+        ("Unable to decrypt message".to_string(), None)
     } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name) {
-        system_message
+        (system_message, None)
     } else {
         return None;
     };
@@ -1931,9 +2018,48 @@ fn timeline_item_to_chat_message(
         sender_name,
         sender_avatar_url,
         body,
+        image_source: image_preview.as_ref().map(|image| image.source.clone()),
+        image_thumbnail_source: image_preview
+            .as_ref()
+            .and_then(|image| image.thumbnail_source.clone()),
+        image_width: image_preview.as_ref().and_then(|image| image.width),
+        image_height: image_preview.and_then(|image| image.height),
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
         can_delete,
+    })
+}
+
+fn message_body_and_image_preview(message: &Message) -> (String, Option<MessageImagePreviewData>) {
+    match message.msgtype() {
+        MessageType::Image(image) => {
+            let body = image.caption().unwrap_or("").to_owned();
+            (body, image_preview_data(image))
+        }
+        _ => (message.body().to_owned(), None),
+    }
+}
+
+fn image_preview_data(
+    image: &matrix_sdk::ruma::events::room::message::ImageMessageEventContent,
+) -> Option<MessageImagePreviewData> {
+    let info = image.info.as_deref();
+    let source = serde_json::to_string(&image.source).ok()?;
+    let thumbnail_source = info
+        .and_then(|info| info.thumbnail_source.as_ref())
+        .and_then(|source| serde_json::to_string(source).ok());
+    let width = info
+        .and_then(|info| info.width)
+        .and_then(|width| u32::try_from(width).ok());
+    let height = info
+        .and_then(|info| info.height)
+        .and_then(|height| u32::try_from(height).ok());
+
+    Some(MessageImagePreviewData {
+        source,
+        thumbnail_source,
+        width,
+        height,
     })
 }
 

@@ -1,20 +1,6 @@
 use crate::client;
-use crate::signals::{
-    AcceptRoomInviteRequest, AcceptRoomInviteResponse, CancelSasVerificationRequest,
-    ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
-    CreateDirectChatRequest, CreateDirectChatResponse, CreateRoomRequest, CreateRoomResponse,
-    DeleteChatMessage, DeleteChatMessageResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
-    EnableBackupRequest, InviteUserToRoomRequest, InviteUserToRoomResponse,
-    JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse, LeaveRoomRequest, LeaveRoomResponse,
-    LoadPreviousMessagesRequest, LoadPreviousMessagesResponse, LoginRequest, LogoutRequest,
-    MarkRoomAsRead, PollSasVerificationRequest, RecoverWithKeyRequest, RejectRoomInviteRequest,
-    RejectRoomInviteResponse, RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers,
-    RequestDiscoverRooms, RequestRoomAvatar, RequestRoomList, RequestVerificationStatus,
-    ResetBackupRequest, RoomAvatarResponse, RoomListResponse, SendChatMessage,
-    SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
-    StartSasVerificationResponse, StorageConfigRequest,
-};
-use rinf::{DartSignal, RustSignal};
+use crate::signals::*;
+use rinf::{DartSignal, RustSignal, RustSignalBinary};
 
 pub async fn handle_storage_config_requests() {
     let receiver = StorageConfigRequest::get_dart_signal_receiver();
@@ -81,6 +67,41 @@ pub async fn handle_room_avatar_requests() {
             },
         };
         response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_message_image_requests() {
+    let receiver = RequestMessageImage::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response = match client::get_message_image(
+            &request.room_id,
+            &request.image_source,
+            request.image_thumbnail_source.as_deref(),
+            request.width,
+            request.height,
+        )
+        .await
+        {
+            Ok(bytes) => {
+                MessageImageResponse {
+                    room_id: request.room_id,
+                    image_source: request.image_source,
+                    success: true,
+                    error: None,
+                }
+                .send_signal_to_dart(bytes.unwrap_or_default());
+                continue;
+            }
+            Err(error) => MessageImageResponse {
+                room_id: request.room_id,
+                image_source: request.image_source,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart(Vec::new());
     }
 }
 

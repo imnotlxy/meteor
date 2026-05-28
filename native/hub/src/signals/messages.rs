@@ -64,9 +64,30 @@ pub struct ChatMessageData {
     pub sender_name: String,
     pub sender_avatar_url: Option<String>,
     pub body: String,
+    pub image_source: Option<String>,
+    pub image_thumbnail_source: Option<String>,
+    pub image_width: Option<u32>,
+    pub image_height: Option<u32>,
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct RequestMessageImage {
+    pub room_id: String,
+    pub image_source: String,
+    pub image_thumbnail_source: Option<String>,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Serialize, RustSignalBinary)]
+pub struct MessageImageResponse {
+    pub room_id: String,
+    pub image_source: String,
+    pub success: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize, DartSignal)]
