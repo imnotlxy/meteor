@@ -29,6 +29,9 @@ class RoomListPage extends StatefulWidget {
 class _RoomListPageState extends State<RoomListPage> {
   static const int _leftPaneFlex = 32;
   static const int _rightPaneFlex = 68;
+  static const ScrollPhysics _roomListScrollPhysics = BouncingScrollPhysics(
+    parent: AlwaysScrollableScrollPhysics(),
+  );
 
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
@@ -265,6 +268,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
     return ListView.builder(
       controller: _roomListScrollController,
+      physics: _roomListScrollPhysics,
       itemCount: sortedRooms.length,
       itemBuilder: (context, index) {
         final room = sortedRooms[index];
