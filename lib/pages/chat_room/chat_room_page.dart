@@ -62,6 +62,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const int _defaultPreviousMessagesPageSize = 80;
   static const int _expandedPreviousMessagesPageSize = 100;
   static const int _viewportFillPreviousMessagesPageLimit = 4;
+  static const int _missingReplyBackfillPageLimit = 12;
   static const int _initialPreviousMessagesTargetBacklog = 120;
   static const int _maxPreviousMessagesTargetBacklog = 1024;
   static const double _previousMessagesHighWatermarkMultiplier = 1.5;
@@ -88,8 +89,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isFillingPreviousMessagesBacklog = false;
   bool _queuedPreviousMessagesLoad = false;
   bool _isPickingImages = false;
+  bool _isBackfillingMissingReplies = false;
+  ChatMessage? _replyingToMessage;
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
   int _messageExtentRevision = 0;
+  int _missingReplyBackfillPagesRequested = 0;
+  final Set<String> _missingReplyEventIds = <String>{};
 
   @override
   void initState() {
@@ -113,6 +118,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _typingUsers = response.typingUsers;
         _isLoading = false;
       });
+      _resolveMissingReplyBackfillTargets();
       _markLatestLoadedMessageAsRead();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
@@ -139,6 +145,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             _typingUsers = response.typingUsers;
             _isLoading = false;
           });
+          _resolveMissingReplyBackfillTargets();
           _markLatestLoadedMessageAsRead();
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) {
@@ -164,6 +171,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               !response.reachedStart &&
               (_queuedPreviousMessagesLoad ||
                   _isFillingPreviousMessagesBacklog);
+          final shouldContinueMissingReplyBackfill =
+              response.success &&
+              !response.reachedStart &&
+              _isBackfillingMissingReplies;
           _queuedPreviousMessagesLoad = false;
 
           setState(() {
@@ -171,6 +182,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             if (response.success && response.reachedStart) {
               _hasMorePreviousMessages = false;
               _isFillingPreviousMessagesBacklog = false;
+              _isBackfillingMissingReplies = false;
             }
           });
           if (response.success) {
@@ -180,12 +192,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 if (shouldContinueBacklogFill) {
                   _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
                 }
+                if (shouldContinueMissingReplyBackfill) {
+                  _continueMissingReplyBackfill();
+                }
               }
             });
           }
 
           if (!response.success) {
             _isFillingPreviousMessagesBacklog = false;
+            _isBackfillingMissingReplies = false;
             final error = response.error ?? 'Failed to load previous messages';
             ScaffoldMessenger.of(
               context,
@@ -344,6 +360,55 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     ).sendSignalToRust();
   }
 
+  void _requestMissingReplyMessages(Set<String> eventIds) {
+    final unresolvedEventIds = eventIds
+        .where((eventId) => !_hasMessageWithEventId(eventId))
+        .toSet();
+    if (unresolvedEventIds.isEmpty) {
+      return;
+    }
+
+    if (!_isBackfillingMissingReplies) {
+      _missingReplyBackfillPagesRequested = 0;
+    }
+    _missingReplyEventIds.addAll(unresolvedEventIds);
+    _isBackfillingMissingReplies = true;
+    _continueMissingReplyBackfill();
+  }
+
+  void _continueMissingReplyBackfill() {
+    _resolveMissingReplyBackfillTargets();
+    if (!_isBackfillingMissingReplies) {
+      return;
+    }
+
+    if (_isLoadingPreviousMessages) {
+      _queuedPreviousMessagesLoad = true;
+      return;
+    }
+
+    _missingReplyBackfillPagesRequested++;
+    _loadPreviousMessages(queueIfBusy: true);
+  }
+
+  void _resolveMissingReplyBackfillTargets() {
+    _missingReplyEventIds.removeWhere(_hasMessageWithEventId);
+    if (_missingReplyEventIds.isEmpty) {
+      _isBackfillingMissingReplies = false;
+      _missingReplyBackfillPagesRequested = 0;
+      return;
+    }
+
+    if (!_hasMorePreviousMessages ||
+        _missingReplyBackfillPagesRequested >= _missingReplyBackfillPageLimit) {
+      _isBackfillingMissingReplies = false;
+    }
+  }
+
+  bool _hasMessageWithEventId(String eventId) {
+    return _messages.any((message) => message.eventId == eventId);
+  }
+
   int get _previousMessagesPageSize {
     if (_previousMessagesTargetBacklog >= 512) {
       return _expandedPreviousMessagesPageSize;
@@ -466,9 +531,35 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
-    SendChatMessage(roomId: widget.roomId, body: text).sendSignalToRust();
+    final replyToEventId = _replyingToMessage?.eventId;
+    SendChatMessage(
+      roomId: widget.roomId,
+      body: text,
+      replyToEventId: replyToEventId,
+    ).sendSignalToRust();
     _textController.clear();
-    _canSend = false;
+    setState(() {
+      _canSend = false;
+      _replyingToMessage = null;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
+  void _replyToMessage(ChatMessage message) {
+    if (message.eventId == null) {
+      return;
+    }
+
+    setState(() {
+      _replyingToMessage = message;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
+  void _cancelReply() {
+    setState(() {
+      _replyingToMessage = null;
+    });
     _inputFocusNode.requestFocus();
   }
 
@@ -481,8 +572,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _isPickingImages = true;
     });
 
+    var sentAnyImage = false;
     try {
       final images = await _imagePicker.pickMultiImage();
+      final replyToEventId = _replyingToMessage?.eventId;
       for (final image in images) {
         final bytes = await image.readAsBytes();
         final imageSize = await _decodeImageSize(bytes);
@@ -493,7 +586,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           bytes: bytes,
           width: imageSize?.width.round() ?? 0,
           height: imageSize?.height.round() ?? 0,
+          replyToEventId: replyToEventId,
         ).sendSignalToRust();
+        sentAnyImage = true;
       }
     } catch (error) {
       if (!mounted) {
@@ -506,6 +601,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (mounted) {
         setState(() {
           _isPickingImages = false;
+          if (sentAnyImage) {
+            _replyingToMessage = null;
+          }
         });
       }
     }
@@ -671,6 +769,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       isLoadingPreviousMessages: _isLoadingPreviousMessages,
                       hasMorePreviousMessages: _hasMorePreviousMessages,
                       onOpenImage: _openImageGallery,
+                      onReplyToMessage: _replyToMessage,
+                      onMissingReplyReferences: _requestMissingReplyMessages,
                     ),
             ),
             _ComposeBar(
@@ -678,8 +778,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               focusNode: _inputFocusNode,
               canSend: _canSend,
               isPickingImages: _isPickingImages,
+              replyingToMessage: _replyingToMessage,
               onSend: _sendMessage,
               onPickImages: _pickAndSendImages,
+              onCancelReply: _cancelReply,
             ),
           ],
         ),

@@ -5,16 +5,20 @@ class _ComposeBar extends StatelessWidget {
   final FocusNode focusNode;
   final bool canSend;
   final bool isPickingImages;
+  final ChatMessage? replyingToMessage;
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
+  final VoidCallback onCancelReply;
 
   const _ComposeBar({
     required this.textController,
     required this.focusNode,
     required this.canSend,
     required this.isPickingImages,
+    required this.replyingToMessage,
     required this.onSend,
     required this.onPickImages,
+    required this.onCancelReply,
   });
 
   @override
@@ -34,25 +38,116 @@ class _ComposeBar extends StatelessWidget {
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              _AttachmentButton(
-                isPickingImages: isPickingImages,
-                onPickImages: onPickImages,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _ComposeInputField(
-                  textController: textController,
-                  focusNode: focusNode,
-                  canSend: canSend,
-                  onSend: onSend,
+              if (replyingToMessage != null) ...[
+                _ReplyPreview(
+                  message: replyingToMessage!,
+                  onCancel: onCancelReply,
                 ),
+                const SizedBox(height: 8),
+              ],
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _AttachmentButton(
+                    isPickingImages: isPickingImages,
+                    onPickImages: onPickImages,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ComposeInputField(
+                      textController: textController,
+                      focusNode: focusNode,
+                      canSend: canSend,
+                      onSend: onSend,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ReplyPreview extends StatelessWidget {
+  final ChatMessage message;
+  final VoidCallback onCancel;
+
+  const _ReplyPreview({required this.message, required this.onCancel});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            height: 38,
+            decoration: BoxDecoration(
+              color: colorScheme.primary,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Icon(Icons.reply_rounded, size: 18, color: colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Replying to ${message.senderName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelMedium?.copyWith(
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  message.previewText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    height: 1.25,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: onCancel,
+            icon: const Icon(Icons.close_rounded),
+            iconSize: 18,
+            tooltip: 'Cancel reply',
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              foregroundColor: colorScheme.onSurfaceVariant,
+              minimumSize: const Size(32, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ],
       ),
     );
   }

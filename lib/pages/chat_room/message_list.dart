@@ -9,6 +9,8 @@ class _MessageList extends StatefulWidget {
   final bool isLoadingPreviousMessages;
   final bool hasMorePreviousMessages;
   final ValueChanged<ChatMessage> onOpenImage;
+  final ValueChanged<ChatMessage> onReplyToMessage;
+  final ValueChanged<Set<String>> onMissingReplyReferences;
 
   const _MessageList({
     required this.roomId,
@@ -19,6 +21,8 @@ class _MessageList extends StatefulWidget {
     required this.isLoadingPreviousMessages,
     required this.hasMorePreviousMessages,
     required this.onOpenImage,
+    required this.onReplyToMessage,
+    required this.onMissingReplyReferences,
   });
 
   @override
@@ -52,6 +56,10 @@ class _MessageListState extends State<_MessageList> {
   TextScaler? _lastTextScaler;
   Locale? _lastLocale;
   TextDirection? _lastTextDirection;
+  List<ChatMessage>? _replyLookupSource;
+  int? _replyLookupRevision;
+  Map<String, ChatMessage> _replyLookupByEventId = const {};
+  Set<String> _lastReportedMissingReplyEventIds = const {};
 
   @override
   void initState() {
@@ -766,7 +774,9 @@ class _MessageListState extends State<_MessageList> {
   }) {
     final outerTopSpacing = showSenderName ? 12.0 : 2.0;
     final bodyHeight = bodyLayout?.height ?? 0;
-    final isImageOnly = message.hasImage && message.body.isEmpty;
+    final hasReplyPreview = message.replyToEventId != null;
+    final isImageOnly =
+        message.hasImage && message.body.isEmpty && !hasReplyPreview;
     final imageMaxWidth = isImageOnly ? bubbleMaxWidth : bodyMaxWidth;
     final imageSize = _HistoryExtentEstimator.imagePreviewSize(
       message,
@@ -774,11 +784,19 @@ class _MessageListState extends State<_MessageList> {
     );
     final imageHeight = imageSize.height;
     final mediaTextGap = imageHeight > 0 && bodyHeight > 0 ? 8.0 : 0.0;
+    final replyPreviewHeight = hasReplyPreview
+        ? _HistoryExtentEstimator._replyPreviewExtent +
+              _HistoryExtentEstimator._replyPreviewBottomGap
+        : 0.0;
     final verticalPadding = isImageOnly
         ? 0.0
         : _HistoryExtentEstimator._bubbleVerticalPadding;
     final bubbleHeight =
-        imageHeight + mediaTextGap + bodyHeight + verticalPadding;
+        replyPreviewHeight +
+        imageHeight +
+        mediaTextGap +
+        bodyHeight +
+        verticalPadding;
     final senderHeight = showSenderName
         ? (senderLayout?.height ?? 0) +
               _HistoryExtentEstimator._senderBottomPadding
@@ -966,6 +984,53 @@ class _MessageListState extends State<_MessageList> {
     );
   }
 
+  Map<String, ChatMessage> _messagesByEventId() {
+    if (identical(_replyLookupSource, widget.messages) &&
+        _replyLookupRevision == widget.extentRevision) {
+      return _replyLookupByEventId;
+    }
+
+    final lookup = <String, ChatMessage>{};
+    for (final message in widget.messages) {
+      final eventId = message.eventId;
+      if (eventId != null) {
+        lookup[eventId] = message;
+      }
+    }
+    _replyLookupSource = widget.messages;
+    _replyLookupRevision = widget.extentRevision;
+    _replyLookupByEventId = lookup;
+    return lookup;
+  }
+
+  ChatMessage? _repliedToMessage(ChatMessage message) {
+    final replyToEventId = message.replyToEventId;
+    if (replyToEventId == null) {
+      return null;
+    }
+    final repliedToMessage = _messagesByEventId()[replyToEventId];
+    if (repliedToMessage == null) {
+      _reportMissingReplyReference(replyToEventId);
+    }
+    return repliedToMessage;
+  }
+
+  void _reportMissingReplyReference(String eventId) {
+    if (_lastReportedMissingReplyEventIds.contains(eventId)) {
+      return;
+    }
+
+    _lastReportedMissingReplyEventIds = {
+      ..._lastReportedMissingReplyEventIds,
+      eventId,
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.onMissingReplyReferences({eventId});
+      }
+    });
+  }
+
   Widget _buildItem(
     int index,
     bool showHistoryStatus,
@@ -1004,6 +1069,7 @@ class _MessageListState extends State<_MessageList> {
     }
 
     final message = messageMetrics.message;
+    final repliedToMessage = _repliedToMessage(message);
     return Padding(
       key: ValueKey(message.id),
       padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
@@ -1021,7 +1087,9 @@ class _MessageListState extends State<_MessageList> {
               showAvatar: !message.isMe && messageMetrics.isFirstInGroup,
               isFirstInGroup: messageMetrics.isFirstInGroup,
               isLastInGroup: messageMetrics.isLastInGroup,
+              repliedToMessage: repliedToMessage,
               onOpenImage: widget.onOpenImage,
+              onReplyToMessage: widget.onReplyToMessage,
             ),
     );
   }
@@ -1601,6 +1669,8 @@ class _HistoryExtentEstimator {
   static const double _typingMinHeight = 36;
   static const double _historyVerticalPadding = 32;
   static const double _historySpinnerExtent = 20;
+  static const double _replyPreviewExtent = 44;
+  static const double _replyPreviewBottomGap = 8;
 
   late TextScaler _textScaler;
   late TextStyle _bodyStyle;
@@ -1716,7 +1786,9 @@ class _HistoryExtentEstimator {
       message.isMe ? _bodyStyle : _incomingBodyStyle,
     );
     final bodyMaxWidth = maxBubbleWidth - _bubbleHorizontalPadding;
-    final isImageOnly = message.hasImage && message.body.isEmpty;
+    final hasReplyPreview = message.replyToEventId != null;
+    final isImageOnly =
+        message.hasImage && message.body.isEmpty && !hasReplyPreview;
     final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
     final imageSize = imagePreviewSize(message, imageMaxWidth);
     final imageHeight = imageSize.height;
@@ -1728,9 +1800,16 @@ class _HistoryExtentEstimator {
             maxWidth: bodyMaxWidth,
           );
     final mediaTextGap = imageHeight > 0 && textHeight > 0 ? 8.0 : 0.0;
+    final replyPreviewHeight = hasReplyPreview
+        ? _replyPreviewExtent + _replyPreviewBottomGap
+        : 0.0;
     final verticalPadding = isImageOnly ? 0.0 : _bubbleVerticalPadding;
     final bubbleHeight =
-        imageHeight + mediaTextGap + textHeight + verticalPadding;
+        replyPreviewHeight +
+        imageHeight +
+        mediaTextGap +
+        textHeight +
+        verticalPadding;
     final senderHeight = showSenderName
         ? _estimateTextHeight(
                 message.senderName,

@@ -137,6 +137,7 @@ extension ChatMessageDataMapper on ChatMessageData {
       timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
       isMe: isMe,
       canDelete: canDelete,
+      replyToEventId: replyToEventId,
     );
   }
 }

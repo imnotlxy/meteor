@@ -41,7 +41,10 @@ use matrix_sdk::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
                 member::MembershipState,
-                message::{FormattedBody, MessageType, RoomMessageEventContent},
+                message::{
+                    FormattedBody, MessageType, RoomMessageEventContent,
+                    RoomMessageEventContentWithoutRelation,
+                },
             },
         },
     },
@@ -2270,6 +2273,7 @@ fn timeline_item_to_chat_message(
         } else {
             permissions.can_redact_others
         };
+    let reply_to_event_id = reply_to_event_id(event);
 
     Some(ChatMessageData {
         id,
@@ -2289,7 +2293,19 @@ fn timeline_item_to_chat_message(
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
         can_delete,
+        reply_to_event_id,
     })
+}
+
+fn reply_to_event_id(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<String> {
+    let raw_json_str = event.original_json()?.json().get();
+    let json: serde_json::Value = serde_json::from_str(raw_json_str).ok()?;
+    json.get("content")?
+        .get("m.relates_to")?
+        .get("m.in_reply_to")?
+        .get("event_id")?
+        .as_str()
+        .map(String::from)
 }
 
 fn message_body_and_image_preview(
@@ -2554,11 +2570,26 @@ pub async fn load_previous_room_messages(room_id: &str, limit: u32) -> Result<bo
     }
 }
 
-pub async fn send_room_message(room_id: &str, body: String) -> bool {
+pub async fn send_room_message(
+    room_id: &str,
+    body: String,
+    reply_to_event_id: Option<String>,
+) -> bool {
     let Some(room_timeline) = ensure_room_timeline(room_id).await else {
         return false;
     };
     let content = RoomMessageEventContent::text_plain(&body);
+    if let Some(reply_to_event_id) = reply_to_event_id {
+        let Ok(reply_to_event_id) = matrix_sdk::ruma::EventId::parse(reply_to_event_id) else {
+            return false;
+        };
+        let content: RoomMessageEventContentWithoutRelation = content.into();
+        return room_timeline
+            .timeline
+            .send_reply(content, reply_to_event_id)
+            .await
+            .is_ok();
+    }
     room_timeline.timeline.send(content.into()).await.is_ok()
 }
 
@@ -2569,6 +2600,7 @@ pub async fn send_room_image(
     bytes: Vec<u8>,
     width: u32,
     height: u32,
+    reply_to_event_id: Option<String>,
 ) -> bool {
     let Some(room_timeline) = ensure_room_timeline(room_id).await else {
         return false;
@@ -2582,8 +2614,16 @@ pub async fn send_room_image(
         blurhash: None,
         is_animated: None,
     };
+    let in_reply_to = match reply_to_event_id {
+        Some(reply_to_event_id) => match matrix_sdk::ruma::EventId::parse(reply_to_event_id) {
+            Ok(event_id) => Some(event_id),
+            Err(_) => return false,
+        },
+        None => None,
+    };
     let config = AttachmentConfig {
         info: Some(AttachmentInfo::Image(image_info)),
+        in_reply_to,
         ..Default::default()
     };
     let source = AttachmentSource::Data {

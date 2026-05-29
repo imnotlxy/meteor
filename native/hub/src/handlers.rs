@@ -380,9 +380,8 @@ pub async fn handle_send_chat_message_requests() {
     let receiver = SendChatMessage::get_dart_signal_receiver();
 
     while let Some(signal_pack) = receiver.recv().await {
-        let room_id = signal_pack.message.room_id;
-        let body = signal_pack.message.body;
-        client::send_room_message(&room_id, body).await;
+        let request = signal_pack.message;
+        client::send_room_message(&request.room_id, request.body, request.reply_to_event_id).await;
     }
 }
 
@@ -398,6 +397,7 @@ pub async fn handle_send_chat_image_requests() {
             request.bytes,
             request.width,
             request.height,
+            request.reply_to_event_id,
         )
         .await;
     }

@@ -1,6 +1,6 @@
 part of 'chat_room_page.dart';
 
-enum _MessageContextAction { copy, delete }
+enum _MessageContextAction { reply, copy, delete }
 
 TextStyle _messageBodyStyleForMessage(
   ChatMessage message,
@@ -178,7 +178,9 @@ class _MessageBubble extends StatelessWidget {
   final bool showAvatar;
   final bool isFirstInGroup;
   final bool isLastInGroup;
+  final ChatMessage? repliedToMessage;
   final ValueChanged<ChatMessage> onOpenImage;
+  final ValueChanged<ChatMessage> onReplyToMessage;
 
   const _MessageBubble({
     required this.roomId,
@@ -189,7 +191,9 @@ class _MessageBubble extends StatelessWidget {
     required this.showAvatar,
     required this.isFirstInGroup,
     required this.isLastInGroup,
+    required this.repliedToMessage,
     required this.onOpenImage,
+    required this.onReplyToMessage,
   });
 
   @override
@@ -207,7 +211,9 @@ class _MessageBubble extends StatelessWidget {
     final bodyMaxWidth = (maxBubbleWidth - 28)
         .clamp(0, double.infinity)
         .toDouble();
-    final isImageOnly = message.hasImage && message.body.isEmpty;
+    final hasReplyPreview = message.replyToEventId != null;
+    final isImageOnly =
+        message.hasImage && message.body.isEmpty && !hasReplyPreview;
     final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
     final imageSize = _HistoryExtentEstimator.imagePreviewSize(
       message,
@@ -216,6 +222,23 @@ class _MessageBubble extends StatelessWidget {
     final bubblePadding = isImageOnly
         ? EdgeInsets.zero
         : const EdgeInsets.symmetric(horizontal: 14, vertical: 10);
+    final messageContent = message.hasImage
+        ? _ImageMessageContent(
+            roomId: roomId,
+            message: message,
+            imageSize: imageSize,
+            imageBorderRadius: isImageOnly
+                ? BorderRadius.zero
+                : const BorderRadius.all(Radius.circular(8)),
+            bodyStyle: bodyStyle,
+            onOpenImage: onOpenImage,
+          )
+        : _CachedMessageText(
+            cacheId: message.id,
+            text: message.body,
+            formattedText: message.formattedBody,
+            style: bodyStyle,
+          );
 
     final outerTopSpacing = isFirstInGroup ? 12.0 : 2.0;
     const avatarSlotWidth = 32.0;
@@ -286,23 +309,20 @@ class _MessageBubble extends StatelessWidget {
                         borderRadius: _bubbleRadius(),
                       ),
                       clipBehavior: Clip.antiAlias,
-                      child: message.hasImage
-                          ? _ImageMessageContent(
-                              roomId: roomId,
-                              message: message,
-                              imageSize: imageSize,
-                              imageBorderRadius: isImageOnly
-                                  ? BorderRadius.zero
-                                  : const BorderRadius.all(Radius.circular(8)),
-                              bodyStyle: bodyStyle,
-                              onOpenImage: onOpenImage,
+                      child: hasReplyPreview
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _BubbleReplyPreview(
+                                  message: repliedToMessage,
+                                  isMe: isMe,
+                                ),
+                                const SizedBox(height: 8),
+                                messageContent,
+                              ],
                             )
-                          : _CachedMessageText(
-                              cacheId: message.id,
-                              text: message.body,
-                              formattedText: message.formattedBody,
-                              style: bodyStyle,
-                            ),
+                          : messageContent,
                     ),
                   ),
                 ),
@@ -326,6 +346,14 @@ class _MessageBubble extends StatelessWidget {
         position.dy,
       ),
       items: [
+        if (message.eventId != null)
+          const PopupMenuItem(
+            value: _MessageContextAction.reply,
+            child: ListTile(
+              leading: Icon(Icons.reply_rounded),
+              title: Text('Reply'),
+            ),
+          ),
         const PopupMenuItem(
           value: _MessageContextAction.copy,
           child: ListTile(
@@ -351,6 +379,8 @@ class _MessageBubble extends StatelessWidget {
     }
 
     switch (action) {
+      case _MessageContextAction.reply:
+        onReplyToMessage(message);
       case _MessageContextAction.copy:
         await Clipboard.setData(ClipboardData(text: message.body));
       case _MessageContextAction.delete:
@@ -365,6 +395,77 @@ class _MessageBubble extends StatelessWidget {
   BorderRadius _bubbleRadius() {
     const radius = Radius.circular(12);
     return const BorderRadius.all(radius);
+  }
+}
+
+class _BubbleReplyPreview extends StatelessWidget {
+  final ChatMessage? message;
+  final bool isMe;
+
+  const _BubbleReplyPreview({required this.message, required this.isMe});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final title = message?.senderName ?? 'Original message';
+    final preview = message?.previewText ?? 'Message not loaded';
+    final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
+    final background = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.14)
+        : colorScheme.primary.withValues(alpha: 0.08);
+    final previewColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.82)
+        : colorScheme.onSurfaceVariant;
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            height: 30,
+            decoration: BoxDecoration(
+              color: foreground,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: foreground,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  preview,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: previewColor,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

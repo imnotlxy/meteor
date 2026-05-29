@@ -15,8 +15,19 @@ class ChatMessage {
   final DateTime timestamp;
   final bool isMe;
   final bool canDelete;
+  final String? replyToEventId;
 
   bool get hasImage => imageSource != null;
+
+  String get previewText {
+    if (body.trim().isNotEmpty) {
+      return body.trim().replaceAll(RegExp(r'\s+'), ' ');
+    }
+    if (hasImage) {
+      return 'Image';
+    }
+    return 'Message';
+  }
 
   const ChatMessage({
     required this.id,
@@ -34,5 +45,6 @@ class ChatMessage {
     required this.timestamp,
     this.isMe = false,
     this.canDelete = false,
+    this.replyToEventId,
   });
 }

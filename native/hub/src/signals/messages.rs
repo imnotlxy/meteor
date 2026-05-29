@@ -106,6 +106,7 @@ pub struct ChatMessageData {
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
+    pub reply_to_event_id: Option<String>,
 }
 
 #[derive(Deserialize, DartSignal)]
@@ -129,6 +130,7 @@ pub struct MessageImageResponse {
 pub struct SendChatMessage {
     pub room_id: String,
     pub body: String,
+    pub reply_to_event_id: Option<String>,
 }
 
 #[derive(Deserialize, DartSignal)]
@@ -139,6 +141,7 @@ pub struct SendChatImage {
     pub bytes: Vec<u8>,
     pub width: u32,
     pub height: u32,
+    pub reply_to_event_id: Option<String>,
 }
 
 #[derive(Deserialize, DartSignal)]
