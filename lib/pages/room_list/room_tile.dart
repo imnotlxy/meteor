@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/widgets/avatar.dart';
 
@@ -188,6 +189,7 @@ class ContextMenuRegion extends StatelessWidget {
   }
 
   void _showMenu(BuildContext context, Offset globalPosition) {
+    HapticFeedback.mediumImpact();
     final colorScheme = Theme.of(context).colorScheme;
 
     showMenu<String>(

@@ -315,6 +315,7 @@ class _MessageBubble extends StatelessWidget {
   }
 
   Future<void> _showContextMenu(BuildContext context, Offset position) async {
+    unawaited(HapticFeedback.mediumImpact());
     final colorScheme = Theme.of(context).colorScheme;
     final action = await showMenu<_MessageContextAction>(
       context: context,
