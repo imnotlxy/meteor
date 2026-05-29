@@ -30,6 +30,9 @@ class _MessageListState extends State<_MessageList> {
   static const double _viewportMaterializedCacheScreens = 0;
   static const Duration _textWarmupFrameBudget = Duration(milliseconds: 4);
   static const EdgeInsets _viewportPadding = EdgeInsets.fromLTRB(12, 8, 12, 12);
+  static const ScrollPhysics _scrollPhysics = BouncingScrollPhysics(
+    parent: AlwaysScrollableScrollPhysics(),
+  );
 
   final _HistoryGeometry _geometry = _HistoryGeometry();
   final _HistoryExtentEstimator _extentEstimator = _HistoryExtentEstimator();
@@ -99,7 +102,7 @@ class _MessageListState extends State<_MessageList> {
         return Scrollable(
           controller: widget.scrollController,
           axisDirection: AxisDirection.up,
-          physics: const BouncingScrollPhysics(),
+          physics: _scrollPhysics,
           viewportBuilder: (context, offset) => _buildViewport(
             context,
             constraints,
@@ -1185,7 +1188,7 @@ class _RenderHistoryViewport extends RenderBox
   double _scrollMax = 0;
   double _preparedStartOffset = 0;
   double _preparedEndOffset = 0;
-  double? _lastEffectiveScrollPixels;
+  double? _lastPaintScrollPixels;
 
   _RenderHistoryViewport({
     required ViewportOffset offset,
@@ -1207,7 +1210,7 @@ class _RenderHistoryViewport extends RenderBox
     _offset.removeListener(_handleOffsetChanged);
     _offset = value;
     _offset.addListener(_handleOffsetChanged);
-    _lastEffectiveScrollPixels = null;
+    _lastPaintScrollPixels = null;
     markNeedsPaint();
   }
 
@@ -1223,7 +1226,7 @@ class _RenderHistoryViewport extends RenderBox
     if (attached) {
       _geometry.addListener(_handleGeometryChanged);
     }
-    _lastEffectiveScrollPixels = null;
+    _lastPaintScrollPixels = null;
     markNeedsLayout();
   }
 
@@ -1233,7 +1236,7 @@ class _RenderHistoryViewport extends RenderBox
     }
 
     _cacheExtent = value;
-    _lastEffectiveScrollPixels = null;
+    _lastPaintScrollPixels = null;
     markNeedsLayout();
   }
 
@@ -1244,7 +1247,7 @@ class _RenderHistoryViewport extends RenderBox
 
     _preparedFirstIndex = value.$1;
     _preparedLastIndex = value.$2;
-    _lastEffectiveScrollPixels = null;
+    _lastPaintScrollPixels = null;
     markNeedsLayout();
   }
 
@@ -1263,19 +1266,19 @@ class _RenderHistoryViewport extends RenderBox
   }
 
   void _handleOffsetChanged() {
-    final effectiveScrollPixels = _effectiveScrollPixels();
-    final lastEffectiveScrollPixels = _lastEffectiveScrollPixels;
-    if (lastEffectiveScrollPixels != null &&
-        (lastEffectiveScrollPixels - effectiveScrollPixels).abs() <= 0.01) {
+    final paintScrollPixels = _paintScrollPixels();
+    final lastPaintScrollPixels = _lastPaintScrollPixels;
+    if (lastPaintScrollPixels != null &&
+        (lastPaintScrollPixels - paintScrollPixels).abs() <= 0.01) {
       return;
     }
 
-    _lastEffectiveScrollPixels = effectiveScrollPixels;
+    _lastPaintScrollPixels = paintScrollPixels;
     markNeedsPaint();
   }
 
   void _handleGeometryChanged() {
-    _lastEffectiveScrollPixels = null;
+    _lastPaintScrollPixels = null;
     markNeedsLayout();
   }
 
@@ -1330,7 +1333,7 @@ class _RenderHistoryViewport extends RenderBox
 
     _updateScrollBounds();
     _offset.applyContentDimensions(_scrollMin, _scrollMax);
-    _lastEffectiveScrollPixels = _effectiveScrollPixels();
+    _lastPaintScrollPixels = _paintScrollPixels();
     _requestWindowRefreshIfNeeded();
   }
 
@@ -1401,12 +1404,12 @@ class _RenderHistoryViewport extends RenderBox
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
     return defaultHitTestChildren(
       result,
-      position: Offset(position.dx, position.dy - _effectiveScrollPixels()),
+      position: Offset(position.dx, position.dy - _paintScrollPixels()),
     );
   }
 
   void _paintVisibleChildren(PaintingContext context, Offset offset) {
-    final scrollTranslation = Offset(0, _effectiveScrollPixels());
+    final scrollTranslation = Offset(0, _paintScrollPixels());
     var child = firstChild;
     while (child != null) {
       final parentData = child.parentData! as _HistoryViewportParentData;
@@ -1417,6 +1420,10 @@ class _RenderHistoryViewport extends RenderBox
 
   double _effectiveScrollPixels() {
     return _offset.pixels.clamp(_scrollMin, _scrollMax).toDouble();
+  }
+
+  double _paintScrollPixels() {
+    return _offset.pixels;
   }
 }
 
