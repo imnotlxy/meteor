@@ -32,6 +32,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
+  late final StreamSubscription _roomSummaryUpdateSubscription;
   late final StreamSubscription _acceptInviteSubscription;
   late final StreamSubscription _rejectInviteSubscription;
   late final StreamSubscription _leaveRoomSubscription;
@@ -73,6 +74,13 @@ class _RoomListPageState extends State<RoomListPage> {
         }
       });
     });
+    _roomSummaryUpdateSubscription = RoomSummaryUpdateResponse.rustSignalStream
+        .listen((signalPack) {
+          if (!mounted) {
+            return;
+          }
+          _applyRoomSummaryUpdate(signalPack.message.room.toUiModel());
+        });
     _acceptInviteSubscription = AcceptRoomInviteResponse.rustSignalStream
         .listen(
           (signalPack) => _handleAcceptInviteResponse(signalPack.message),
@@ -96,6 +104,7 @@ class _RoomListPageState extends State<RoomListPage> {
     _rejectInviteSubscription.cancel();
     _leaveRoomSubscription.cancel();
     _setRoomPinnedSubscription.cancel();
+    _roomSummaryUpdateSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     super.dispose();
@@ -401,6 +410,26 @@ class _RoomListPageState extends State<RoomListPage> {
     return _rooms
         .where((room) => room.name.toLowerCase().contains(normalizedQuery))
         .toList();
+  }
+
+  void _applyRoomSummaryUpdate(RoomSummary updatedRoom) {
+    final nextServerRooms = List<RoomSummary>.of(_serverRooms);
+    final index = nextServerRooms.indexWhere(
+      (room) => room.id == updatedRoom.id,
+    );
+    if (index >= 0) {
+      nextServerRooms[index] = updatedRoom;
+    } else {
+      nextServerRooms.add(updatedRoom);
+    }
+
+    setState(() {
+      _isLoading = false;
+      _serverRooms = nextServerRooms;
+      _removeSyncedPinOverrides(_serverRooms);
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
   }
 
   List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {

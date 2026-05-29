@@ -64,6 +64,11 @@ pub struct RoomListResponse {
 }
 
 #[derive(Serialize, RustSignal)]
+pub struct RoomSummaryUpdateResponse {
+    pub room: RoomSummaryData,
+}
+
+#[derive(Serialize, RustSignal)]
 pub struct RoomAvatarResponse {
     pub room_id: String,
     pub avatar_url: String,
