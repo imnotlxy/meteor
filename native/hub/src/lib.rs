@@ -32,6 +32,7 @@ async fn main() {
     spawn(handlers::handle_send_chat_message_requests());
     spawn(handlers::handle_send_chat_image_requests());
     spawn(handlers::handle_delete_chat_message_requests());
+    spawn(handlers::handle_toggle_message_reaction_requests());
     spawn(handlers::handle_discover_rooms_requests());
     spawn(handlers::handle_join_discovered_room_requests());
     spawn(handlers::handle_direct_chat_users_requests());

@@ -1,3 +1,16 @@
+/// A grouped emoji reaction attached to a chat message.
+class ChatMessageReaction {
+  final String key;
+  final int count;
+  final bool isMe;
+
+  const ChatMessageReaction({
+    required this.key,
+    required this.count,
+    this.isMe = false,
+  });
+}
+
 /// Represents a single chat message in a room.
 class ChatMessage {
   final String id;
@@ -15,6 +28,7 @@ class ChatMessage {
   final DateTime timestamp;
   final bool isMe;
   final bool canDelete;
+  final List<ChatMessageReaction> reactions;
   final String? replyToEventId;
 
   bool get hasImage => imageSource != null;
@@ -45,6 +59,7 @@ class ChatMessage {
     required this.timestamp,
     this.isMe = false,
     this.canDelete = false,
+    this.reactions = const [],
     this.replyToEventId,
   });
 }

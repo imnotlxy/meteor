@@ -11,6 +11,8 @@ class _MessageList extends StatefulWidget {
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<Set<String>> onMissingReplyReferences;
+  final bool Function(String eventId, String key) isReactionTogglePending;
+  final void Function(String eventId, String key) onToggleReaction;
 
   const _MessageList({
     required this.roomId,
@@ -23,6 +25,8 @@ class _MessageList extends StatefulWidget {
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onMissingReplyReferences,
+    required this.isReactionTogglePending,
+    required this.onToggleReaction,
   });
 
   @override
@@ -1090,6 +1094,8 @@ class _MessageListState extends State<_MessageList> {
               repliedToMessage: repliedToMessage,
               onOpenImage: widget.onOpenImage,
               onReplyToMessage: widget.onReplyToMessage,
+              isReactionTogglePending: widget.isReactionTogglePending,
+              onToggleReaction: widget.onToggleReaction,
             ),
     );
   }
@@ -1821,9 +1827,36 @@ class _HistoryExtentEstimator {
               _senderBottomPadding
         : 0.0;
     final avatarHeight = showAvatar ? 30.0 : 0.0;
-    final contentHeight = senderHeight + bubbleHeight;
+    final reactionsHeight = _reactionChipsHeight(message);
+    final contentHeight = senderHeight + bubbleHeight + reactionsHeight;
     return outerTopSpacing +
         (contentHeight > avatarHeight ? contentHeight : avatarHeight);
+  }
+
+  double _reactionChipsHeight(ChatMessage message) {
+    if (message.reactions.isEmpty) {
+      return 0.0;
+    }
+
+    final estimatedChipWidth = message.reactions.fold<double>(48, (
+      width,
+      reaction,
+    ) {
+      final countWidth = reaction.count > 1
+          ? 12.0 + reaction.count.toString().length * 7
+          : 0.0;
+      final keyWidth = (reaction.key.runes.length * 14.0)
+          .clamp(18.0, 96.0)
+          .toDouble();
+      final chipWidth = 16 + keyWidth + countWidth;
+      return chipWidth > width ? chipWidth : width;
+    });
+    final chipsPerRow = (maxBubbleWidth / estimatedChipWidth).floor().clamp(
+      1,
+      20,
+    );
+    final rowCount = (message.reactions.length / chipsPerRow).ceil();
+    return 4 + rowCount * 24 + (rowCount - 1) * 4;
   }
 
   static Size imagePreviewSize(ChatMessage message, double maxWidth) {

@@ -1,6 +1,6 @@
 part of 'chat_room_page.dart';
 
-enum _MessageContextAction { reply, copy, delete }
+enum _MessageContextAction { reply, copy, delete, moreEmoji }
 
 TextStyle _messageBodyStyleForMessage(
   ChatMessage message,
@@ -181,6 +181,8 @@ class _MessageBubble extends StatelessWidget {
   final ChatMessage? repliedToMessage;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
+  final bool Function(String eventId, String key) isReactionTogglePending;
+  final void Function(String eventId, String key) onToggleReaction;
 
   const _MessageBubble({
     required this.roomId,
@@ -194,6 +196,8 @@ class _MessageBubble extends StatelessWidget {
     required this.repliedToMessage,
     required this.onOpenImage,
     required this.onReplyToMessage,
+    required this.isReactionTogglePending,
+    required this.onToggleReaction,
   });
 
   @override
@@ -326,6 +330,21 @@ class _MessageBubble extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (message.reactions.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                      child: _MessageReactionChips(
+                        reactions: message.reactions,
+                        alignment: isMe
+                            ? WrapAlignment.end
+                            : WrapAlignment.start,
+                        isReactionPending: _isReactionPending,
+                        onReact: _toggleReaction,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -336,16 +355,58 @@ class _MessageBubble extends StatelessWidget {
 
   Future<void> _showContextMenu(BuildContext context, Offset position) async {
     unawaited(HapticFeedback.mediumImpact());
+    Object? action = await _showCompactContextMenu(context, position);
+    if (!context.mounted || action == null) {
+      return;
+    }
+
+    if (action == _MessageContextAction.moreEmoji) {
+      action = await _showEmojiPickerContextMenu(context, position);
+      if (!context.mounted || action == null) {
+        return;
+      }
+    }
+
+    if (action is String) {
+      _toggleReaction(action);
+      return;
+    }
+
+    switch (action) {
+      case _MessageContextAction.reply:
+        onReplyToMessage(message);
+      case _MessageContextAction.copy:
+        await Clipboard.setData(ClipboardData(text: message.body));
+      case _MessageContextAction.delete:
+        final eventId = message.eventId;
+        if (eventId == null) {
+          return;
+        }
+        DeleteChatMessage(roomId: roomId, eventId: eventId).sendSignalToRust();
+      case _MessageContextAction.moreEmoji:
+        break;
+    }
+  }
+
+  Future<Object?> _showCompactContextMenu(
+    BuildContext context,
+    Offset position,
+  ) {
     final colorScheme = Theme.of(context).colorScheme;
-    final action = await showMenu<_MessageContextAction>(
+    return showMenu<Object>(
       context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+      position: _menuPosition(position),
+      constraints: const BoxConstraints(minWidth: 320, maxWidth: 360),
       items: [
+        _PlainPopupMenuEntry(
+          height: 56,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: _QuickReactionMenuRow(
+            canReact: message.eventId != null && !message.isSystem,
+            isReactionPending: _isReactionPending,
+          ),
+        ),
+        const PopupMenuDivider(height: 1),
         if (message.eventId != null)
           const PopupMenuItem(
             value: _MessageContextAction.reply,
@@ -374,27 +435,349 @@ class _MessageBubble extends StatelessWidget {
           ),
       ],
     );
-    if (!context.mounted || action == null) {
+  }
+
+  Future<Object?> _showEmojiPickerContextMenu(
+    BuildContext context,
+    Offset position,
+  ) {
+    return showMenu<Object>(
+      context: context,
+      position: _menuPosition(position),
+      constraints: const BoxConstraints(minWidth: 336, maxWidth: 420),
+      items: [
+        _PlainPopupMenuEntry(
+          height: 420,
+          padding: EdgeInsets.zero,
+          child: _EmojiPickerMenu(isReactionPending: _isReactionPending),
+        ),
+      ],
+    );
+  }
+
+  RelativeRect _menuPosition(Offset position) {
+    return RelativeRect.fromLTRB(
+      position.dx,
+      position.dy,
+      position.dx,
+      position.dy,
+    );
+  }
+
+  void _toggleReaction(String emoji) {
+    final eventId = message.eventId;
+    if (eventId == null || message.isSystem || _isReactionPending(emoji)) {
       return;
     }
+    onToggleReaction(eventId, emoji.trim());
+  }
 
-    switch (action) {
-      case _MessageContextAction.reply:
-        onReplyToMessage(message);
-      case _MessageContextAction.copy:
-        await Clipboard.setData(ClipboardData(text: message.body));
-      case _MessageContextAction.delete:
-        final eventId = message.eventId;
-        if (eventId == null) {
-          return;
-        }
-        DeleteChatMessage(roomId: roomId, eventId: eventId).sendSignalToRust();
+  bool _isReactionPending(String emoji) {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return false;
     }
+    return isReactionTogglePending(eventId, emoji);
   }
 
   BorderRadius _bubbleRadius() {
     const radius = Radius.circular(12);
     return const BorderRadius.all(radius);
+  }
+}
+
+class _PlainPopupMenuEntry extends PopupMenuEntry<Object> {
+  @override
+  final double height;
+  final EdgeInsetsGeometry padding;
+  final Widget child;
+
+  const _PlainPopupMenuEntry({
+    required this.height,
+    required this.child,
+    this.padding = EdgeInsets.zero,
+  });
+
+  @override
+  bool represents(Object? value) => false;
+
+  @override
+  State<_PlainPopupMenuEntry> createState() => _PlainPopupMenuEntryState();
+}
+
+class _PlainPopupMenuEntryState extends State<_PlainPopupMenuEntry> {
+  @override
+  Widget build(BuildContext context) {
+    return Padding(padding: widget.padding, child: widget.child);
+  }
+}
+
+class _QuickReactionMenuRow extends StatelessWidget {
+  final bool canReact;
+  final bool Function(String emoji) isReactionPending;
+
+  const _QuickReactionMenuRow({
+    required this.canReact,
+    required this.isReactionPending,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final emoji in _quickReactionEmojis)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            child: _EmojiMenuButton(
+              emoji: emoji,
+              enabled: canReact && !isReactionPending(emoji),
+              onSelected: (emoji) => Navigator.of(context).pop(emoji),
+            ),
+          ),
+        const SizedBox(width: 4),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: colorScheme.secondaryContainer,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: IconButton(
+            tooltip: 'More emojis',
+            icon: Icon(
+              Icons.add_reaction_outlined,
+              color: colorScheme.onSecondaryContainer,
+            ),
+            onPressed: canReact
+                ? () =>
+                      Navigator.of(context).pop(_MessageContextAction.moreEmoji)
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EmojiPickerMenu extends StatelessWidget {
+  final bool Function(String emoji) isReactionPending;
+
+  const _EmojiPickerMenu({required this.isReactionPending});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return DefaultTabController(
+      length: _emojiCategories.length,
+      child: SizedBox(
+        width: 380,
+        height: 420,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+              child: Row(
+                children: [
+                  Icon(Icons.add_reaction_outlined, color: colorScheme.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'React with emoji',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelColor: colorScheme.primary,
+              unselectedLabelColor: colorScheme.onSurfaceVariant,
+              indicatorColor: colorScheme.primary,
+              tabs: [
+                for (final category in _emojiCategories)
+                  Tab(text: category.label),
+              ],
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  for (final category in _emojiCategories)
+                    _EmojiGrid(
+                      emojis: category.emojis,
+                      isReactionPending: isReactionPending,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmojiGrid extends StatelessWidget {
+  final List<String> emojis;
+  final bool Function(String emoji) isReactionPending;
+
+  const _EmojiGrid({required this.emojis, required this.isReactionPending});
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.builder(
+      padding: const EdgeInsets.all(12),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 8,
+        mainAxisSpacing: 6,
+        crossAxisSpacing: 6,
+      ),
+      itemCount: emojis.length,
+      itemBuilder: (context, index) {
+        final emoji = emojis[index];
+        return _EmojiMenuButton(
+          emoji: emoji,
+          enabled: !isReactionPending(emoji),
+          onSelected: (emoji) => Navigator.of(context).pop(emoji),
+        );
+      },
+    );
+  }
+}
+
+class _EmojiMenuButton extends StatelessWidget {
+  final String emoji;
+  final bool enabled;
+  final ValueChanged<String> onSelected;
+
+  const _EmojiMenuButton({
+    required this.emoji,
+    required this.onSelected,
+    this.enabled = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: enabled ? () => onSelected(emoji) : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: enabled
+              ? colorScheme.surfaceContainerHighest
+              : colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        width: 40,
+        height: 40,
+        child: Text(emoji, style: const TextStyle(fontSize: 22)),
+      ),
+    );
+  }
+}
+
+class _MessageReactionChips extends StatelessWidget {
+  final List<ChatMessageReaction> reactions;
+  final WrapAlignment alignment;
+  final bool Function(String emoji) isReactionPending;
+  final ValueChanged<String> onReact;
+
+  const _MessageReactionChips({
+    required this.reactions,
+    required this.alignment,
+    required this.isReactionPending,
+    required this.onReact,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      alignment: alignment,
+      children: [
+        for (final reaction in reactions)
+          _MessageReactionChip(
+            reaction: reaction,
+            isPending: isReactionPending(reaction.key),
+            onReact: onReact,
+          ),
+      ],
+    );
+  }
+}
+
+class _MessageReactionChip extends StatelessWidget {
+  static const double _maxReactionKeyWidth = 96;
+
+  final ChatMessageReaction reaction;
+  final bool isPending;
+  final ValueChanged<String> onReact;
+
+  const _MessageReactionChip({
+    required this.reaction,
+    required this.isPending,
+    required this.onReact,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final backgroundColor = reaction.isMe
+        ? colorScheme.primaryContainer
+        : colorScheme.surfaceContainerHighest;
+    final foregroundColor = reaction.isMe
+        ? colorScheme.onPrimaryContainer
+        : colorScheme.onSurfaceVariant;
+
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 140),
+      opacity: isPending ? 0.62 : 1,
+      child: Material(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: isPending ? null : () => onReact(reaction.key),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: _maxReactionKeyWidth,
+                  ),
+                  child: Text(
+                    reaction.key,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ),
+                if (reaction.count > 1) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    reaction.count.toString(),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: foregroundColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

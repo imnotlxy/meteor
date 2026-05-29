@@ -21,6 +21,7 @@ import 'package:meteor/widgets/avatar.dart';
 
 part 'chat_room_header.dart';
 part 'message_list.dart';
+part 'emoji_reaction_data.dart';
 part 'message_bubble.dart';
 part 'image_gallery.dart';
 part 'message_image_repository.dart';
@@ -76,6 +77,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final StreamSubscription _messagesDiffSubscription;
   late final StreamSubscription _loadPreviousMessagesSubscription;
   late final StreamSubscription _deleteMessageSubscription;
+  late final StreamSubscription _toggleReactionSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
   String? _lastReadReceiptMessageId;
@@ -95,6 +97,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   int _messageExtentRevision = 0;
   int _missingReplyBackfillPagesRequested = 0;
   final Set<String> _missingReplyEventIds = <String>{};
+  final Map<String, Set<String>> _pendingReactionToggles = {};
 
   @override
   void initState() {
@@ -222,6 +225,26 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             context,
           ).showSnackBar(SnackBar(content: Text(error)));
         });
+    _toggleReactionSubscription = ToggleMessageReactionResponse.rustSignalStream
+        .listen((signalPack) {
+          final response = signalPack.message;
+          if (!mounted || response.roomId != widget.roomId) {
+            return;
+          }
+
+          if (_removePendingReactionToggle(response.eventId, response.key)) {
+            setState(() {});
+          }
+
+          if (response.success) {
+            return;
+          }
+
+          final error = response.error ?? 'Failed to update reaction';
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(error)));
+        });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
   }
 
@@ -231,6 +254,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _messagesDiffSubscription.cancel();
     _loadPreviousMessagesSubscription.cancel();
     _deleteMessageSubscription.cancel();
+    _toggleReactionSubscription.cancel();
     _textController.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -525,6 +549,41 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     return position.pixels <= position.minScrollExtent + 80;
   }
 
+  bool _isReactionTogglePending(String eventId, String key) {
+    return _pendingReactionToggles[eventId]?.contains(key.trim()) ?? false;
+  }
+
+  void _toggleMessageReaction(String eventId, String key) {
+    final reactionKey = key.trim();
+    if (reactionKey.isEmpty || _isReactionTogglePending(eventId, reactionKey)) {
+      return;
+    }
+
+    setState(() {
+      _pendingReactionToggles
+          .putIfAbsent(eventId, () => <String>{})
+          .add(reactionKey);
+    });
+    ToggleMessageReaction(
+      roomId: widget.roomId,
+      eventId: eventId,
+      key: reactionKey,
+    ).sendSignalToRust();
+  }
+
+  bool _removePendingReactionToggle(String eventId, String key) {
+    final pendingKeys = _pendingReactionToggles[eventId];
+    if (pendingKeys == null) {
+      return false;
+    }
+
+    final removed = pendingKeys.remove(key.trim());
+    if (pendingKeys.isEmpty) {
+      _pendingReactionToggles.remove(eventId);
+    }
+    return removed;
+  }
+
   void _sendMessage() {
     final text = _textController.text.trim();
     if (text.isEmpty) {
@@ -771,6 +830,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       onOpenImage: _openImageGallery,
                       onReplyToMessage: _replyToMessage,
                       onMissingReplyReferences: _requestMissingReplyMessages,
+                      isReactionTogglePending: _isReactionTogglePending,
+                      onToggleReaction: _toggleMessageReaction,
                     ),
             ),
             _ComposeBar(

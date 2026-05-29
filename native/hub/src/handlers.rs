@@ -419,6 +419,30 @@ pub async fn handle_delete_chat_message_requests() {
     }
 }
 
+pub async fn handle_toggle_message_reaction_requests() {
+    let receiver = ToggleMessageReaction::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result =
+            client::toggle_room_message_reaction(&request.room_id, &request.event_id, &request.key)
+                .await;
+        let (success, added, error) = match result {
+            Ok(added) => (true, added, None),
+            Err(error) => (false, false, Some(error)),
+        };
+        ToggleMessageReactionResponse {
+            room_id: request.room_id,
+            event_id: request.event_id,
+            key: request.key,
+            added,
+            success,
+            error,
+        }
+        .send_signal_to_dart();
+    }
+}
+
 pub async fn handle_discover_rooms_requests() {
     let receiver = RequestDiscoverRooms::get_dart_signal_receiver();
 

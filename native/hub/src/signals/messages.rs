@@ -106,7 +106,15 @@ pub struct ChatMessageData {
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
+    pub reactions: Vec<ChatMessageReactionData>,
     pub reply_to_event_id: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, SignalPiece)]
+pub struct ChatMessageReactionData {
+    pub key: String,
+    pub count: u32,
+    pub is_me: bool,
 }
 
 #[derive(Deserialize, DartSignal)]
@@ -154,6 +162,23 @@ pub struct DeleteChatMessage {
 pub struct DeleteChatMessageResponse {
     pub room_id: String,
     pub event_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct ToggleMessageReaction {
+    pub room_id: String,
+    pub event_id: String,
+    pub key: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct ToggleMessageReactionResponse {
+    pub room_id: String,
+    pub event_id: String,
+    pub key: String,
+    pub added: bool,
     pub success: bool,
     pub error: Option<String>,
 }
