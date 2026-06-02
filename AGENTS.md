@@ -4,7 +4,7 @@
 
 Meteor is a Matrix chat client. It utilizes Flutter for performant cross-platform GUI, and Matrix Rust SDK for Matrix standard compliance.
 
-Communication between Dart and Rust is supported by `rinf`. FFI signal protocols have been implemented and cover core functionality: authentication (login/logout/session restore), room list, chat messages (fetch and send), account info, and encryption verification (SAS, key backup, recovery). Some features (room discovery, direct chat user search) still rely on mock data and have not yet been wired to real Matrix APIs.
+Communication between Dart and Rust is supported by `rinf`. FFI signal protocols have been implemented and wired to Matrix SDK flows for authentication (login/logout/session restore), room list and sync updates, room discovery and joining, direct chat user search and creation, room creation/invites/members, chat messages (fetch, send, delete, reactions, media, pagination), account info/profile updates, and encryption verification (SAS, key backup, recovery).
 
 The Flutter UI is functional with the following pages: login, room list (adaptive single/two-pane layout), chat room (with message bubbles and compose bar), encryption settings, account settings, room discovery, new direct chat, and new room creation.
 
