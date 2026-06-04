@@ -128,6 +128,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   ChatMessage? _editingMessage;
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
   int _messageExtentRevision = 0;
+  int _messageDataRevision = 0;
   int _missingReplyBackfillPagesRequested = 0;
   final Set<String> _missingReplyEventIds = <String>{};
   final Map<String, Set<String>> _pendingReactionToggles = {};
@@ -151,6 +152,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       setState(() {
         _messages = messages;
         _messageExtentRevision++;
+        _messageDataRevision++;
         _typingUsers = response.typingUsers;
         _isLoading = false;
       });
@@ -344,33 +346,42 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       case ChatMessagesDiffKind.reset:
         _messages = messages;
         _messageExtentRevision++;
+        _messageDataRevision++;
       case ChatMessagesDiffKind.clear:
         _messages = [];
         _messageExtentRevision++;
+        _messageDataRevision++;
       case ChatMessagesDiffKind.prepend:
-        _messages.insertAll(0, messages);
-        _messageExtentRevision++;
+        if (messages.isNotEmpty) {
+          _messages.insertAll(0, messages);
+          _messageDataRevision++;
+        }
       case ChatMessagesDiffKind.append:
         _messages.addAll(messages);
         _messageExtentRevision++;
+        _messageDataRevision++;
       case ChatMessagesDiffKind.insert:
         if (response.index <= _messages.length) {
           _messages.insertAll(response.index, messages);
           _messageExtentRevision++;
+          _messageDataRevision++;
         }
       case ChatMessagesDiffKind.set:
         if (messages.isNotEmpty && response.index < _messages.length) {
           _messages[response.index] = messages.first;
           _messageExtentRevision++;
+          _messageDataRevision++;
         }
       case ChatMessagesDiffKind.remove:
         if (_removeMessagesAt(response.index, response.length)) {
           _messageExtentRevision++;
+          _messageDataRevision++;
         }
       case ChatMessagesDiffKind.truncate:
         if (response.length < _messages.length) {
           _messages = _messages.take(response.length).toList();
           _messageExtentRevision++;
+          _messageDataRevision++;
         }
     }
   }
@@ -1170,6 +1181,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       roomId: widget.roomId,
                       messages: _messages,
                       extentRevision: _messageExtentRevision,
+                      messageRevision: _messageDataRevision,
                       typingUsers: _typingUsers,
                       scrollController: _scrollController,
                       isLoadingPreviousMessages: _isLoadingPreviousMessages,

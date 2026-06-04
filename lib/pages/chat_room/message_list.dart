@@ -4,6 +4,7 @@ class _MessageList extends StatefulWidget {
   final String roomId;
   final List<ChatMessage> messages;
   final int extentRevision;
+  final int messageRevision;
   final List<String> typingUsers;
   final ScrollController scrollController;
   final bool isLoadingPreviousMessages;
@@ -21,6 +22,7 @@ class _MessageList extends StatefulWidget {
     required this.roomId,
     required this.messages,
     required this.extentRevision,
+    required this.messageRevision,
     required this.typingUsers,
     required this.scrollController,
     required this.isLoadingPreviousMessages,
@@ -41,7 +43,7 @@ class _MessageList extends StatefulWidget {
 
 class _MessageListState extends State<_MessageList> {
   static const int _preloadedScreensCount = 4;
-  static const double _viewportMaterializedCacheScreens = 0;
+  static const double _viewportMaterializedCacheScreens = 1;
   static const Duration _textWarmupFrameBudget = Duration(milliseconds: 4);
   static const EdgeInsets _viewportPadding = EdgeInsets.fromLTRB(12, 8, 12, 12);
   static const ScrollPhysics _scrollPhysics = BouncingScrollPhysics(
@@ -109,12 +111,11 @@ class _MessageListState extends State<_MessageList> {
           context,
           widget.chatFontScale,
         );
-        final itemCount = _itemCount(showHistoryStatus);
+        final itemCount = _itemCount();
         _geometry.configure(
           itemCount: itemCount,
           resetToken: Object.hash(
             widget.extentRevision,
-            showHistoryStatus,
             _extentEstimator.layoutFingerprint,
           ),
           estimateExtent: (index) =>
@@ -270,7 +271,7 @@ class _MessageListState extends State<_MessageList> {
     ChatMessage? message,
   ) {
     if (message != null) {
-      return ValueKey('history-message-$index-${message.id}');
+      return ValueKey('history-message-${message.id}');
     }
     if (index == 0) {
       return const ValueKey('history-bottom-padding');
@@ -278,10 +279,10 @@ class _MessageListState extends State<_MessageList> {
     if (index == 1) {
       return const ValueKey('history-typing');
     }
-    if (showHistoryStatus && index == _historyIndex()) {
+    if (index == _historyIndex()) {
       return const ValueKey('history-pagination');
     }
-    if (index == _topPaddingIndex(showHistoryStatus)) {
+    if (index == _topPaddingIndex()) {
       return const ValueKey('history-top-padding');
     }
     return ValueKey('history-item-$index');
@@ -951,16 +952,16 @@ class _MessageListState extends State<_MessageList> {
     }
   }
 
-  int _itemCount(bool showHistoryStatus) {
-    return widget.messages.length + 3 + (showHistoryStatus ? 1 : 0);
+  int _itemCount() {
+    return widget.messages.length + 4;
   }
 
   int _historyIndex() {
     return widget.messages.length + 2;
   }
 
-  int _topPaddingIndex(bool showHistoryStatus) {
-    return _historyIndex() + (showHistoryStatus ? 1 : 0);
+  int _topPaddingIndex() {
+    return _historyIndex() + 1;
   }
 
   double _estimateExtentForIndex(int index, bool showHistoryStatus) {
@@ -972,13 +973,16 @@ class _MessageListState extends State<_MessageList> {
       return _extentEstimator.typingIndicatorExtent(widget.typingUsers);
     }
 
-    if (showHistoryStatus && index == _historyIndex()) {
+    if (index == _historyIndex()) {
+      if (!showHistoryStatus) {
+        return 0;
+      }
       return _extentEstimator.historyPaginationExtent(
         isLoading: widget.isLoadingPreviousMessages,
       );
     }
 
-    if (index == _topPaddingIndex(showHistoryStatus)) {
+    if (index == _topPaddingIndex()) {
       return _viewportPadding.top;
     }
 
@@ -1000,7 +1004,7 @@ class _MessageListState extends State<_MessageList> {
 
   Map<String, ChatMessage> _messagesByEventId() {
     if (identical(_replyLookupSource, widget.messages) &&
-        _replyLookupRevision == widget.extentRevision) {
+        _replyLookupRevision == widget.messageRevision) {
       return _replyLookupByEventId;
     }
 
@@ -1012,7 +1016,7 @@ class _MessageListState extends State<_MessageList> {
       }
     }
     _replyLookupSource = widget.messages;
-    _replyLookupRevision = widget.extentRevision;
+    _replyLookupRevision = widget.messageRevision;
     _replyLookupByEventId = lookup;
     return lookup;
   }
@@ -1066,7 +1070,10 @@ class _MessageListState extends State<_MessageList> {
       );
     }
 
-    if (showHistoryStatus && index == _historyIndex()) {
+    if (index == _historyIndex()) {
+      if (!showHistoryStatus) {
+        return const SizedBox.shrink();
+      }
       return Padding(
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
         child: _HistoryPaginationIndicator(
@@ -1076,7 +1083,7 @@ class _MessageListState extends State<_MessageList> {
       );
     }
 
-    if (index == _topPaddingIndex(showHistoryStatus)) {
+    if (index == _topPaddingIndex()) {
       return SizedBox(height: _viewportPadding.top);
     }
 
@@ -1265,6 +1272,13 @@ class _HistoryViewportParentData extends ContainerBoxParentData<RenderBox> {
   int index = 0;
 }
 
+class _HistoryLayoutAnchor {
+  final RenderBox child;
+  final double offset;
+
+  const _HistoryLayoutAnchor({required this.child, required this.offset});
+}
+
 class _RenderHistoryViewport extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _HistoryViewportParentData>,
@@ -1396,6 +1410,7 @@ class _RenderHistoryViewport extends RenderBox
   @override
   void performLayout() {
     _offset.applyViewportDimension(size.height);
+    final anchor = _captureLayoutAnchor();
 
     final childConstraints = BoxConstraints(
       minWidth: size.width,
@@ -1422,9 +1437,72 @@ class _RenderHistoryViewport extends RenderBox
     }
 
     _updateScrollBounds();
+    _restoreLayoutAnchor(anchor);
     _offset.applyContentDimensions(_scrollMin, _scrollMax);
     _lastPaintScrollPixels = _paintScrollPixels();
     _requestWindowRefreshIfNeeded();
+  }
+
+  _HistoryLayoutAnchor? _captureLayoutAnchor() {
+    if (!_offset.hasPixels || _offset.pixels <= _scrollMin + 0.5) {
+      return null;
+    }
+
+    RenderBox? bestChild;
+    double? bestOffset;
+    var bestDistance = double.infinity;
+    final viewportAnchorY = size.height * 0.35;
+
+    var child = firstChild;
+    while (child != null) {
+      final parentData = child.parentData! as _HistoryViewportParentData;
+      if (!child.hasSize) {
+        child = parentData.nextSibling;
+        continue;
+      }
+
+      final childTop = parentData.offset.dy + _offset.pixels;
+      final childBottom = childTop + child.size.height;
+      final distance =
+          childTop <= viewportAnchorY && childBottom >= viewportAnchorY
+          ? 0.0
+          : math.min(
+              (childTop - viewportAnchorY).abs(),
+              (childBottom - viewportAnchorY).abs(),
+            );
+      if (distance < bestDistance) {
+        bestChild = child;
+        bestOffset = parentData.offset.dy;
+        bestDistance = distance;
+      }
+      child = parentData.nextSibling;
+    }
+
+    if (bestChild == null || bestOffset == null) {
+      return null;
+    }
+
+    return _HistoryLayoutAnchor(child: bestChild, offset: bestOffset);
+  }
+
+  void _restoreLayoutAnchor(_HistoryLayoutAnchor? anchor) {
+    if (anchor == null || anchor.child.parent != this || !_offset.hasPixels) {
+      return;
+    }
+
+    final parentData = anchor.child.parentData! as _HistoryViewportParentData;
+    final correction = anchor.offset - parentData.offset.dy;
+    if (correction.abs() <= 0.5) {
+      return;
+    }
+
+    final targetPixels = (_offset.pixels + correction)
+        .clamp(_scrollMin, _scrollMax)
+        .toDouble();
+    final clampedCorrection = targetPixels - _offset.pixels;
+    if (clampedCorrection.abs() > 0.5) {
+      _offset.correctBy(clampedCorrection);
+    }
   }
 
   void _updateScrollBounds() {
@@ -1562,6 +1640,21 @@ class _HistoryGeometry extends ChangeNotifier {
 
     _itemCount = itemCount;
     if (_measuredExtents.length < itemCount) {
+      final firstUnstableIndex = _measuredExtents.length > 2
+          ? _measuredExtents.length - 2
+          : 0;
+      // On history prepend, old message indices stay stable but the
+      // history/top-padding rows move upward. Do not reuse their measurements
+      // for newly revealed messages.
+      for (var i = firstUnstableIndex; i < _measuredExtents.length; i++) {
+        _measuredExtents[i] = null;
+      }
+      if (_prefixExtents.length > firstUnstableIndex + 1) {
+        _prefixExtents.removeRange(
+          firstUnstableIndex + 1,
+          _prefixExtents.length,
+        );
+      }
       _measuredExtents.length = itemCount;
     } else if (_measuredExtents.length > itemCount) {
       _measuredExtents.removeRange(itemCount, _measuredExtents.length);
@@ -1589,7 +1682,7 @@ class _HistoryGeometry extends ChangeNotifier {
   }
 
   void recordMeasuredExtent(int index, double extent, {bool notify = true}) {
-    if (index < 0 || index >= _itemCount || extent <= 0) {
+    if (index < 0 || index >= _itemCount || extent < 0) {
       return;
     }
 
