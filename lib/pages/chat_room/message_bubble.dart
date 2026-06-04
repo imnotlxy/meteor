@@ -174,6 +174,7 @@ class _MessageBubble extends StatelessWidget {
   final ChatMessage message;
   final double maxBubbleWidth;
   final _MessageTextStyles textStyles;
+  final double chatFontScale;
   final bool showSenderName;
   final bool showAvatar;
   final bool isFirstInGroup;
@@ -190,6 +191,7 @@ class _MessageBubble extends StatelessWidget {
     required this.message,
     required this.maxBubbleWidth,
     required this.textStyles,
+    required this.chatFontScale,
     required this.showSenderName,
     required this.showAvatar,
     required this.isFirstInGroup,
@@ -324,6 +326,7 @@ class _MessageBubble extends StatelessWidget {
                                 _BubbleReplyPreview(
                                   message: repliedToMessage,
                                   isMe: isMe,
+                                  chatFontScale: chatFontScale,
                                 ),
                                 const SizedBox(height: 8),
                                 messageContent,
@@ -340,6 +343,7 @@ class _MessageBubble extends StatelessWidget {
                       constraints: BoxConstraints(maxWidth: maxBubbleWidth),
                       child: _MessageReactionChips(
                         reactions: message.reactions,
+                        chatFontScale: chatFontScale,
                         alignment: isMe
                             ? WrapAlignment.end
                             : WrapAlignment.start,
@@ -688,12 +692,14 @@ class _EmojiMenuButton extends StatelessWidget {
 
 class _MessageReactionChips extends StatelessWidget {
   final List<ChatMessageReaction> reactions;
+  final double chatFontScale;
   final WrapAlignment alignment;
   final bool Function(String emoji) isReactionPending;
   final ValueChanged<String> onReact;
 
   const _MessageReactionChips({
     required this.reactions,
+    required this.chatFontScale,
     required this.alignment,
     required this.isReactionPending,
     required this.onReact,
@@ -709,6 +715,7 @@ class _MessageReactionChips extends StatelessWidget {
         for (final reaction in reactions)
           _MessageReactionChip(
             reaction: reaction,
+            chatFontScale: chatFontScale,
             isPending: isReactionPending(reaction.key),
             onReact: onReact,
           ),
@@ -721,11 +728,13 @@ class _MessageReactionChip extends StatelessWidget {
   static const double _maxReactionKeyWidth = 96;
 
   final ChatMessageReaction reaction;
+  final double chatFontScale;
   final bool isPending;
   final ValueChanged<String> onReact;
 
   const _MessageReactionChip({
     required this.reaction,
+    required this.chatFontScale,
     required this.isPending,
     required this.onReact,
   });
@@ -762,16 +771,22 @@ class _MessageReactionChip extends StatelessWidget {
                     reaction.key,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14),
+                    style: _scaledChatTextStyle(
+                      const TextStyle(fontSize: 14),
+                      chatFontScale,
+                    ),
                   ),
                 ),
                 if (reaction.count > 1) ...[
                   const SizedBox(width: 4),
                   Text(
                     reaction.count.toString(),
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: foregroundColor,
-                      fontWeight: FontWeight.w700,
+                    style: _scaledChatTextStyleOrNull(
+                      Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: foregroundColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      chatFontScale,
                     ),
                   ),
                 ],
@@ -787,8 +802,13 @@ class _MessageReactionChip extends StatelessWidget {
 class _BubbleReplyPreview extends StatelessWidget {
   final ChatMessage? message;
   final bool isMe;
+  final double chatFontScale;
 
-  const _BubbleReplyPreview({required this.message, required this.isMe});
+  const _BubbleReplyPreview({
+    required this.message,
+    required this.isMe,
+    required this.chatFontScale,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -831,9 +851,12 @@ class _BubbleReplyPreview extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w700,
+                  style: _scaledChatTextStyleOrNull(
+                    textTheme.labelSmall?.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    chatFontScale,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -841,9 +864,12 @@ class _BubbleReplyPreview extends StatelessWidget {
                   preview,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: previewColor,
-                    height: 1.2,
+                  style: _scaledChatTextStyleOrNull(
+                    textTheme.bodySmall?.copyWith(
+                      color: previewColor,
+                      height: 1.2,
+                    ),
+                    chatFontScale,
                   ),
                 ),
               ],

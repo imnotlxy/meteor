@@ -130,16 +130,30 @@ class AppSettingsController extends ChangeNotifier {
   AppSettingsController({required this.dataDir});
 
   static const _settingsFileName = 'settings.json';
+  static const defaultChatFontScale = 1.0;
+  static const minChatFontScale = 0.85;
+  static const maxChatFontScale = 1.35;
 
   final String dataDir;
   AppAccentColor _accentColor = AppAccentColor.blue;
   bool _usePureBackground = true;
+  double _chatFontScale = defaultChatFontScale;
   bool _hasLoaded = false;
   bool _isDisposed = false;
 
   AppAccentColor get accentColor => _accentColor;
   bool get usePureBackground => _usePureBackground;
+  double get chatFontScale => _chatFontScale;
   bool get hasLoaded => _hasLoaded;
+
+  static double normalizeChatFontScale(double chatFontScale) {
+    if (!chatFontScale.isFinite) {
+      return defaultChatFontScale;
+    }
+
+    final clamped = chatFontScale.clamp(minChatFontScale, maxChatFontScale);
+    return (clamped * 100).round() / 100;
+  }
 
   Future<void> load() async {
     try {
@@ -155,10 +169,12 @@ class AppSettingsController extends ChangeNotifier {
           settingsJson['accentColor'] as String?,
         );
         _usePureBackground = settingsJson['usePureBackground'] as bool? ?? true;
+        _chatFontScale = _chatFontScaleFromJson(settingsJson['chatFontScale']);
       }
     } catch (_) {
       _accentColor = AppAccentColor.blue;
       _usePureBackground = true;
+      _chatFontScale = defaultChatFontScale;
     } finally {
       _hasLoaded = true;
       _notifySettingsChanged();
@@ -201,6 +217,25 @@ class AppSettingsController extends ChangeNotifier {
     }
   }
 
+  Future<void> setChatFontScale(double chatFontScale) async {
+    final normalizedChatFontScale = normalizeChatFontScale(chatFontScale);
+    if ((_chatFontScale - normalizedChatFontScale).abs() < 0.005) {
+      return;
+    }
+
+    final previousChatFontScale = _chatFontScale;
+    _chatFontScale = normalizedChatFontScale;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _chatFontScale = previousChatFontScale;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
@@ -210,12 +245,20 @@ class AppSettingsController extends ChangeNotifier {
   File get _settingsFile =>
       File('$dataDir${Platform.pathSeparator}$_settingsFileName');
 
+  static double _chatFontScaleFromJson(Object? value) {
+    if (value is num) {
+      return normalizeChatFontScale(value.toDouble());
+    }
+    return defaultChatFontScale;
+  }
+
   Future<void> _save() async {
     await Directory(dataDir).create(recursive: true);
     await _settingsFile.writeAsString(
       jsonEncode(<String, Object?>{
         'accentColor': _accentColor.id,
         'usePureBackground': _usePureBackground,
+        'chatFontScale': _chatFontScale,
       }),
     );
   }

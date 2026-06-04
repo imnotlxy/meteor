@@ -175,6 +175,7 @@ class _RoomListPageState extends State<RoomListPage> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         onPressed: _openNewChatActions,
         icon: const Icon(Icons.add),
         label: const Text('New Chat'),
@@ -207,6 +208,7 @@ class _RoomListPageState extends State<RoomListPage> {
                   end: 16,
                   bottom: 16,
                   child: FloatingActionButton.extended(
+                    heroTag: null,
                     onPressed: _openNewChatActions,
                     icon: const Icon(Icons.add),
                     label: const Text('New Chat'),

@@ -2,6 +2,7 @@ part of 'chat_room_page.dart';
 
 class _ChatHeader extends StatelessWidget {
   final String roomName;
+  final double chatFontScale;
   final VoidCallback? onBack;
   final VoidCallback onInviteUsers;
   final VoidCallback onViewMembers;
@@ -10,6 +11,7 @@ class _ChatHeader extends StatelessWidget {
 
   const _ChatHeader({
     required this.roomName,
+    required this.chatFontScale,
     required this.onInviteUsers,
     required this.onViewMembers,
     this.onBack,
@@ -41,6 +43,7 @@ class _ChatHeader extends StatelessWidget {
               _buildBackButton(),
               Expanded(child: _buildRoomTitle(context)),
               _ChatHeaderMenu(
+                chatFontScale: chatFontScale,
                 onInviteUsers: onInviteUsers,
                 onViewMembers: onViewMembers,
                 onLeaveRoom: onLeaveRoom,
@@ -67,20 +70,25 @@ class _ChatHeader extends StatelessWidget {
       roomName,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: Theme.of(
-        context,
-      ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+      style: _scaledChatTextStyleOrNull(
+        Theme.of(
+          context,
+        ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        chatFontScale,
+      ),
     );
   }
 }
 
 class _ChatHeaderMenu extends StatelessWidget {
+  final double chatFontScale;
   final VoidCallback onInviteUsers;
   final VoidCallback onViewMembers;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
   const _ChatHeaderMenu({
+    required this.chatFontScale,
     required this.onInviteUsers,
     required this.onViewMembers,
     required this.onLeaveRoom,
@@ -110,11 +118,13 @@ class _ChatHeaderMenu extends StatelessWidget {
   List<PopupMenuEntry<_ChatRoomAction>> _buildMenuItems(BuildContext context) {
     return [
       _buildMenuItem(
+        context: context,
         value: _ChatRoomAction.viewMembers,
         icon: Icons.group_outlined,
         label: 'Members',
       ),
       _buildMenuItem(
+        context: context,
         value: _ChatRoomAction.inviteUsers,
         icon: Icons.person_add_alt_1_outlined,
         label: 'Invite users',
@@ -127,13 +137,23 @@ class _ChatHeaderMenu extends StatelessWidget {
   }
 
   PopupMenuItem<_ChatRoomAction> _buildMenuItem({
+    required BuildContext context,
     required _ChatRoomAction value,
     required IconData icon,
     required String label,
   }) {
     return PopupMenuItem(
       value: value,
-      child: ListTile(leading: Icon(icon), title: Text(label)),
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(
+          label,
+          style: _scaledChatTextStyleOrNull(
+            Theme.of(context).textTheme.bodyLarge,
+            chatFontScale,
+          ),
+        ),
+      ),
     );
   }
 
@@ -147,7 +167,10 @@ class _ChatHeaderMenu extends StatelessWidget {
         leading: Icon(Icons.logout, color: colorScheme.error),
         title: Text(
           isLeaveRoomPending ? 'Leaving room...' : 'Leave room',
-          style: TextStyle(color: colorScheme.error),
+          style: _scaledChatTextStyle(
+            TextStyle(color: colorScheme.error),
+            chatFontScale,
+          ),
         ),
       ),
     );

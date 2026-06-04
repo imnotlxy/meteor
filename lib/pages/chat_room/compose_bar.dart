@@ -6,6 +6,7 @@ class _ComposeBar extends StatelessWidget {
   final bool canSend;
   final bool isPickingImages;
   final ChatMessage? replyingToMessage;
+  final double chatFontScale;
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
   final VoidCallback onCancelReply;
@@ -16,6 +17,7 @@ class _ComposeBar extends StatelessWidget {
     required this.canSend,
     required this.isPickingImages,
     required this.replyingToMessage,
+    required this.chatFontScale,
     required this.onSend,
     required this.onPickImages,
     required this.onCancelReply,
@@ -44,6 +46,7 @@ class _ComposeBar extends StatelessWidget {
               if (replyingToMessage != null) ...[
                 _ReplyPreview(
                   message: replyingToMessage!,
+                  chatFontScale: chatFontScale,
                   onCancel: onCancelReply,
                 ),
                 const SizedBox(height: 8),
@@ -61,6 +64,7 @@ class _ComposeBar extends StatelessWidget {
                       textController: textController,
                       focusNode: focusNode,
                       canSend: canSend,
+                      chatFontScale: chatFontScale,
                       onSend: onSend,
                     ),
                   ),
@@ -76,9 +80,14 @@ class _ComposeBar extends StatelessWidget {
 
 class _ReplyPreview extends StatelessWidget {
   final ChatMessage message;
+  final double chatFontScale;
   final VoidCallback onCancel;
 
-  const _ReplyPreview({required this.message, required this.onCancel});
+  const _ReplyPreview({
+    required this.message,
+    required this.chatFontScale,
+    required this.onCancel,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -117,9 +126,12 @@ class _ReplyPreview extends StatelessWidget {
                   'Replying to ${message.senderName}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: textTheme.labelMedium?.copyWith(
-                    color: colorScheme.primary,
-                    fontWeight: FontWeight.w700,
+                  style: _scaledChatTextStyleOrNull(
+                    textTheme.labelMedium?.copyWith(
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    chatFontScale,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -127,9 +139,12 @@ class _ReplyPreview extends StatelessWidget {
                   message.previewText,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    height: 1.25,
+                  style: _scaledChatTextStyleOrNull(
+                    textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      height: 1.25,
+                    ),
+                    chatFontScale,
                   ),
                 ),
               ],
@@ -229,12 +244,14 @@ class _ComposeInputField extends StatelessWidget {
   final TextEditingController textController;
   final FocusNode focusNode;
   final bool canSend;
+  final double chatFontScale;
   final VoidCallback onSend;
 
   const _ComposeInputField({
     required this.textController,
     required this.focusNode,
     required this.canSend,
+    required this.chatFontScale,
     required this.onSend,
   });
 
@@ -256,6 +273,7 @@ class _ComposeInputField extends StatelessWidget {
             child: _MessageTextField(
               textController: textController,
               focusNode: focusNode,
+              chatFontScale: chatFontScale,
             ),
           ),
           _SendMessageButton(canSend: canSend, onSend: onSend),
@@ -268,10 +286,12 @@ class _ComposeInputField extends StatelessWidget {
 class _MessageTextField extends StatelessWidget {
   final TextEditingController textController;
   final FocusNode focusNode;
+  final double chatFontScale;
 
   const _MessageTextField({
     required this.textController,
     required this.focusNode,
+    required this.chatFontScale,
   });
 
   @override
@@ -293,9 +313,15 @@ class _MessageTextField extends StatelessWidget {
           horizontal: 14,
           vertical: 14,
         ),
-        hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
+        hintStyle: _scaledChatTextStyle(
+          TextStyle(color: colorScheme.onSurfaceVariant),
+          chatFontScale,
+        ),
       ),
-      style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.3),
+      style: _scaledChatTextStyleOrNull(
+        Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.3),
+        chatFontScale,
+      ),
     );
   }
 }

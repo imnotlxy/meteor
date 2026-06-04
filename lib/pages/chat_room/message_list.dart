@@ -8,6 +8,7 @@ class _MessageList extends StatefulWidget {
   final ScrollController scrollController;
   final bool isLoadingPreviousMessages;
   final bool hasMorePreviousMessages;
+  final double chatFontScale;
   final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
@@ -23,6 +24,7 @@ class _MessageList extends StatefulWidget {
     required this.scrollController,
     required this.isLoadingPreviousMessages,
     required this.hasMorePreviousMessages,
+    required this.chatFontScale,
     required this.onOpenUserProfile,
     required this.onOpenImage,
     required this.onReplyToMessage,
@@ -99,8 +101,12 @@ class _MessageListState extends State<_MessageList> {
           context: context,
           contentWidth: contentWidth,
           maxBubbleWidth: maxBubbleWidth,
+          chatFontScale: widget.chatFontScale,
         );
-        final messageTextStyles = _MessageTextStyles.fromContext(context);
+        final messageTextStyles = _MessageTextStyles.fromContext(
+          context,
+          widget.chatFontScale,
+        );
         final itemCount = _itemCount(showHistoryStatus);
         _geometry.configure(
           itemCount: itemCount,
@@ -262,7 +268,7 @@ class _MessageListState extends State<_MessageList> {
     ChatMessage? message,
   ) {
     if (message != null) {
-      return ValueKey('history-message-${message.id}');
+      return ValueKey('history-message-$index-${message.id}');
     }
     if (index == 0) {
       return const ValueKey('history-bottom-padding');
@@ -1051,7 +1057,10 @@ class _MessageListState extends State<_MessageList> {
     if (index == 1) {
       return Padding(
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-        child: _TypingIndicator(typingUsers: widget.typingUsers),
+        child: _TypingIndicator(
+          typingUsers: widget.typingUsers,
+          chatFontScale: widget.chatFontScale,
+        ),
       );
     }
 
@@ -1060,6 +1069,7 @@ class _MessageListState extends State<_MessageList> {
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
         child: _HistoryPaginationIndicator(
           isLoading: widget.isLoadingPreviousMessages,
+          chatFontScale: widget.chatFontScale,
         ),
       );
     }
@@ -1077,7 +1087,6 @@ class _MessageListState extends State<_MessageList> {
     final message = messageMetrics.message;
     final repliedToMessage = _repliedToMessage(message);
     return Padding(
-      key: ValueKey(message.id),
       padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
       child: message.isSystem
           ? _SystemTimelineEvent(
@@ -1089,6 +1098,7 @@ class _MessageListState extends State<_MessageList> {
               message: message,
               maxBubbleWidth: maxBubbleWidth,
               textStyles: messageTextStyles,
+              chatFontScale: widget.chatFontScale,
               showSenderName: messageMetrics.isFirstInGroup,
               showAvatar: !message.isMe && messageMetrics.isFirstInGroup,
               isFirstInGroup: messageMetrics.isFirstInGroup,
@@ -1696,15 +1706,25 @@ class _HistoryExtentEstimator {
     required BuildContext context,
     required double contentWidth,
     required double maxBubbleWidth,
+    required double chatFontScale,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final textScaler = MediaQuery.textScalerOf(context);
     final locale = Localizations.localeOf(context);
     final textDirection = Directionality.of(context);
-    final bodyBaseStyle = textTheme.bodyMedium ?? const TextStyle();
-    final senderBaseStyle = textTheme.labelMedium ?? const TextStyle();
-    final smallBaseStyle = textTheme.bodySmall ?? const TextStyle();
+    final bodyBaseStyle = _scaledChatTextStyle(
+      textTheme.bodyMedium ?? const TextStyle(),
+      chatFontScale,
+    );
+    final senderBaseStyle = _scaledChatTextStyle(
+      textTheme.labelMedium ?? const TextStyle(),
+      chatFontScale,
+    );
+    final smallBaseStyle = _scaledChatTextStyle(
+      textTheme.bodySmall ?? const TextStyle(),
+      chatFontScale,
+    );
 
     this.contentWidth = contentWidth;
     this.maxBubbleWidth = maxBubbleWidth;
@@ -2009,8 +2029,12 @@ class _HistoryExtentEstimator {
 
 class _HistoryPaginationIndicator extends StatelessWidget {
   final bool isLoading;
+  final double chatFontScale;
 
-  const _HistoryPaginationIndicator({required this.isLoading});
+  const _HistoryPaginationIndicator({
+    required this.isLoading,
+    required this.chatFontScale,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2029,9 +2053,12 @@ class _HistoryPaginationIndicator extends StatelessWidget {
               )
             : Text(
                 'Beginning of room',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
+                style: _scaledChatTextStyleOrNull(
+                  Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  chatFontScale,
                 ),
               ),
       ),
@@ -2063,8 +2090,12 @@ class _SystemTimelineEvent extends StatelessWidget {
 
 class _TypingIndicator extends StatelessWidget {
   final List<String> typingUsers;
+  final double chatFontScale;
 
-  const _TypingIndicator({required this.typingUsers});
+  const _TypingIndicator({
+    required this.typingUsers,
+    required this.chatFontScale,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2080,9 +2111,12 @@ class _TypingIndicator extends StatelessWidget {
           ? const SizedBox.shrink()
           : Text(
               text,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w500,
+              style: _scaledChatTextStyleOrNull(
+                Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+                chatFontScale,
               ),
             ),
     );
@@ -2115,11 +2149,20 @@ class _MessageTextStyles {
     required this.systemStyle,
   });
 
-  factory _MessageTextStyles.fromContext(BuildContext context) {
+  factory _MessageTextStyles.fromContext(
+    BuildContext context,
+    double chatFontScale,
+  ) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final bodyBaseStyle = textTheme.bodyMedium ?? const TextStyle();
-    final senderBaseStyle = textTheme.labelMedium ?? const TextStyle();
+    final bodyBaseStyle = _scaledChatTextStyle(
+      textTheme.bodyMedium ?? const TextStyle(),
+      chatFontScale,
+    );
+    final senderBaseStyle = _scaledChatTextStyle(
+      textTheme.labelMedium ?? const TextStyle(),
+      chatFontScale,
+    );
 
     return _MessageTextStyles(
       outgoingBodyStyle: bodyBaseStyle.copyWith(
@@ -2134,12 +2177,16 @@ class _MessageTextStyles {
         color: colorScheme.onSurfaceVariant,
         fontWeight: FontWeight.w600,
       ),
-      systemStyle: (textTheme.bodySmall ?? const TextStyle()).copyWith(
-        color: colorScheme.onSurfaceVariant,
-        fontWeight: FontWeight.w500,
-        height: 1.35,
-        fontStyle: FontStyle.normal,
-      ),
+      systemStyle:
+          _scaledChatTextStyle(
+            textTheme.bodySmall ?? const TextStyle(),
+            chatFontScale,
+          ).copyWith(
+            color: colorScheme.onSurfaceVariant,
+            fontWeight: FontWeight.w500,
+            height: 1.35,
+            fontStyle: FontStyle.normal,
+          ),
     );
   }
 }

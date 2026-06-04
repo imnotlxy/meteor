@@ -14,6 +14,7 @@ import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/rust_mappers.dart';
@@ -32,6 +33,21 @@ part 'image_editor.dart';
 part 'message_image_repository.dart';
 part 'message_text.dart';
 part 'compose_bar.dart';
+
+TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
+  final fontSize = style.fontSize;
+  if (fontSize == null || (fontScale - 1).abs() < 0.005) {
+    return style;
+  }
+  return style.copyWith(fontSize: fontSize * fontScale);
+}
+
+TextStyle? _scaledChatTextStyleOrNull(TextStyle? style, double fontScale) {
+  if (style == null) {
+    return null;
+  }
+  return _scaledChatTextStyle(style, fontScale);
+}
 
 enum _SingleImageSendAction { edit, send }
 
@@ -1046,7 +1062,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   @override
   Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
     final colorScheme = Theme.of(context).colorScheme;
+    final chatFontScale = settings.chatFontScale;
     _handleTwoPaneTransition();
 
     return Scaffold(
@@ -1059,6 +1077,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           children: [
             _ChatHeader(
               roomName: widget.roomName,
+              chatFontScale: chatFontScale,
               onBack: widget.onBack,
               onInviteUsers: _openInviteUsers,
               onViewMembers: _openRoomMembers,
@@ -1076,6 +1095,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       scrollController: _scrollController,
                       isLoadingPreviousMessages: _isLoadingPreviousMessages,
                       hasMorePreviousMessages: _hasMorePreviousMessages,
+                      chatFontScale: chatFontScale,
                       onOpenUserProfile: _openUserProfile,
                       onOpenImage: _openImageGallery,
                       onReplyToMessage: _replyToMessage,
@@ -1090,6 +1110,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               canSend: _canSend,
               isPickingImages: _isPickingImages,
               replyingToMessage: _replyingToMessage,
+              chatFontScale: chatFontScale,
               onSend: _sendMessage,
               onPickImages: _pickAndSendImages,
               onCancelReply: _cancelReply,

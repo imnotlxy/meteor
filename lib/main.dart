@@ -36,6 +36,8 @@ class _MainAppState extends State<MainApp> {
   late final StreamSubscription _logoutSubscription;
   late final StreamSubscription _sessionRestoreSubscription;
   late final AppSettingsController _settings;
+  late AppAccentColor _themeAccentColor;
+  late bool _themeUsePureBackground;
   final _navigatorKey = GlobalKey<NavigatorState>();
   AppAuthState _authState = AppAuthState.checking;
 
@@ -43,6 +45,9 @@ class _MainAppState extends State<MainApp> {
   void initState() {
     super.initState();
     _settings = AppSettingsController(dataDir: widget.dataDir);
+    _themeAccentColor = _settings.accentColor;
+    _themeUsePureBackground = _settings.usePureBackground;
+    _settings.addListener(_handleThemeSettingsChanged);
     unawaited(_settings.load());
     _listener = AppLifecycleListener(
       onExitRequested: () async {
@@ -78,6 +83,7 @@ class _MainAppState extends State<MainApp> {
     _loginSubscription.cancel();
     _logoutSubscription.cancel();
     _sessionRestoreSubscription.cancel();
+    _settings.removeListener(_handleThemeSettingsChanged);
     _settings.dispose();
     super.dispose();
   }
@@ -88,6 +94,23 @@ class _MainAppState extends State<MainApp> {
     }
     setState(() {
       _authState = state;
+    });
+  }
+
+  void _handleThemeSettingsChanged() {
+    final accentColor = _settings.accentColor;
+    final usePureBackground = _settings.usePureBackground;
+    if (_themeAccentColor == accentColor &&
+        _themeUsePureBackground == usePureBackground) {
+      return;
+    }
+
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _themeAccentColor = accentColor;
+      _themeUsePureBackground = usePureBackground;
     });
   }
 
@@ -106,29 +129,24 @@ class _MainAppState extends State<MainApp> {
 
   @override
   Widget build(BuildContext context) {
+    final colorSchemeSeed = _themeAccentColor.seedColor;
+
     return AppSettingsScope(
       controller: _settings,
-      child: AnimatedBuilder(
-        animation: _settings,
-        builder: (context, child) {
-          final colorSchemeSeed = _settings.accentColor.seedColor;
-
-          return MaterialApp(
-            navigatorKey: _navigatorKey,
-            home: _AppRoot(authState: _authState),
-            theme: _buildAppTheme(
-              colorSchemeSeed: colorSchemeSeed,
-              brightness: Brightness.light,
-              usePureBackground: _settings.usePureBackground,
-            ),
-            darkTheme: _buildAppTheme(
-              colorSchemeSeed: colorSchemeSeed,
-              brightness: Brightness.dark,
-              usePureBackground: _settings.usePureBackground,
-            ),
-            debugShowCheckedModeBanner: false,
-          );
-        },
+      child: MaterialApp(
+        navigatorKey: _navigatorKey,
+        home: _AppRoot(authState: _authState),
+        theme: _buildAppTheme(
+          colorSchemeSeed: colorSchemeSeed,
+          brightness: Brightness.light,
+          usePureBackground: _themeUsePureBackground,
+        ),
+        darkTheme: _buildAppTheme(
+          colorSchemeSeed: colorSchemeSeed,
+          brightness: Brightness.dark,
+          usePureBackground: _themeUsePureBackground,
+        ),
+        debugShowCheckedModeBanner: false,
       ),
     );
   }
