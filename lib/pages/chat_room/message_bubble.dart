@@ -179,6 +179,7 @@ class _MessageBubble extends StatelessWidget {
   final bool isFirstInGroup;
   final bool isLastInGroup;
   final ChatMessage? repliedToMessage;
+  final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final bool Function(String eventId, String key) isReactionTogglePending;
@@ -194,6 +195,7 @@ class _MessageBubble extends StatelessWidget {
     required this.isFirstInGroup,
     required this.isLastInGroup,
     required this.repliedToMessage,
+    required this.onOpenUserProfile,
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.isReactionTogglePending,
@@ -267,6 +269,7 @@ class _MessageBubble extends StatelessWidget {
                         roomId: roomId,
                         name: message.senderName,
                         avatarUrl: message.senderAvatarUrl,
+                        onTap: () => onOpenUserProfile(message),
                       ),
                     )
                   : const SizedBox.shrink(),
@@ -1044,15 +1047,37 @@ class _ParticipantAvatar extends StatelessWidget {
   final String roomId;
   final String name;
   final String? avatarUrl;
+  final VoidCallback onTap;
 
   const _ParticipantAvatar({
     required this.roomId,
     required this.name,
     required this.avatarUrl,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Avatar(name: name, avatarUrl: avatarUrl, roomId: roomId, radius: 14);
+    return Semantics(
+      button: true,
+      label: 'Open $name profile',
+      child: Material(
+        color: Colors.transparent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Avatar(
+              name: name,
+              avatarUrl: avatarUrl,
+              roomId: roomId,
+              radius: 14,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

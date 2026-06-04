@@ -8,6 +8,7 @@ class _MessageList extends StatefulWidget {
   final ScrollController scrollController;
   final bool isLoadingPreviousMessages;
   final bool hasMorePreviousMessages;
+  final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<Set<String>> onMissingReplyReferences;
@@ -22,6 +23,7 @@ class _MessageList extends StatefulWidget {
     required this.scrollController,
     required this.isLoadingPreviousMessages,
     required this.hasMorePreviousMessages,
+    required this.onOpenUserProfile,
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onMissingReplyReferences,
@@ -1092,6 +1094,7 @@ class _MessageListState extends State<_MessageList> {
               isFirstInGroup: messageMetrics.isFirstInGroup,
               isLastInGroup: messageMetrics.isLastInGroup,
               repliedToMessage: repliedToMessage,
+              onOpenUserProfile: widget.onOpenUserProfile,
               onOpenImage: widget.onOpenImage,
               onReplyToMessage: widget.onReplyToMessage,
               isReactionTogglePending: widget.isReactionTogglePending,

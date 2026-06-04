@@ -19,6 +19,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
+import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
 
@@ -973,6 +974,19 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  void _openUserProfile(ChatMessage message) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => UserProfilePage(
+          userId: message.senderId,
+          displayName: message.senderName,
+          avatarUrl: message.senderAvatarUrl,
+          sourceRoomId: widget.roomId,
+        ),
+      ),
+    );
+  }
+
   void _openImageGallery(ChatMessage message) {
     final images = _messages
         .where((message) => message.hasImage)
@@ -1062,6 +1076,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       scrollController: _scrollController,
                       isLoadingPreviousMessages: _isLoadingPreviousMessages,
                       hasMorePreviousMessages: _hasMorePreviousMessages,
+                      onOpenUserProfile: _openUserProfile,
                       onOpenImage: _openImageGallery,
                       onReplyToMessage: _replyToMessage,
                       onMissingReplyReferences: _requestMissingReplyMessages,
