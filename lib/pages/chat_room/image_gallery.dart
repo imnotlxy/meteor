@@ -46,11 +46,13 @@ class _ImageGalleryPage extends StatefulWidget {
   final String roomId;
   final List<_GalleryImageItem> images;
   final int initialIndex;
+  final Future<void> Function(Uint8List bytes) onSaveEditedImage;
 
   const _ImageGalleryPage({
     required this.roomId,
     required this.images,
     required this.initialIndex,
+    required this.onSaveEditedImage,
   });
 
   @override
@@ -59,6 +61,8 @@ class _ImageGalleryPage extends StatefulWidget {
 
 class _ImageGalleryPageState extends State<_ImageGalleryPage> {
   static const int _mediaPageSize = 40;
+  static final _MessageImageRepository _imageRepository =
+      _MessageImageRepository.instance;
 
   late final PageController _pageController;
   late final FocusNode _focusNode;
@@ -302,6 +306,53 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     });
   }
 
+  Future<void> _openCurrentImageEditor() async {
+    if (_images.isEmpty ||
+        _currentIndex < 0 ||
+        _currentIndex >= _images.length) {
+      return;
+    }
+
+    final image = _images[_currentIndex];
+    final key = _imageRepository.buildKey(widget.roomId, image.imageSource);
+    var bytes = _imageRepository.bestAvailableBytesFor(key);
+    if (bytes == null) {
+      final viewportSize = MediaQuery.sizeOf(context);
+      final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+      _imageRepository.request(
+        roomId: widget.roomId,
+        imageSource: image.imageSource,
+        imageThumbnailSource: image.imageThumbnailSource,
+        width: (viewportSize.width * devicePixelRatio).ceil(),
+        height: (viewportSize.height * devicePixelRatio).ceil(),
+      );
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Image is still loading')));
+      return;
+    }
+
+    final editorBytes = bytes;
+    final result = await Navigator.of(context).push<_ImageEditorResult>(
+      MaterialPageRoute(
+        builder: (context) => _ImageEditorPage(
+          bytes: editorBytes,
+          entryPoint: _ImageEditorEntryPoint.gallery,
+        ),
+      ),
+    );
+    if (!mounted ||
+        result == null ||
+        result.action != _ImageEditorAction.save) {
+      return;
+    }
+
+    await widget.onSaveEditedImage(result.bytes);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -350,6 +401,7 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
                   currentIndex: _currentIndex,
                   imageCount: _images.length,
                   onBack: () => Navigator.of(context).maybePop(),
+                  onEdit: _openCurrentImageEditor,
                 ),
               ),
               if (_isLoadingOlder || _isLoadingNewer)
@@ -396,11 +448,13 @@ class _GalleryToolbar extends StatelessWidget {
   final int currentIndex;
   final int imageCount;
   final VoidCallback onBack;
+  final VoidCallback onEdit;
 
   const _GalleryToolbar({
     required this.currentIndex,
     required this.imageCount,
     required this.onBack,
+    required this.onEdit,
   });
 
   @override
@@ -441,7 +495,7 @@ class _GalleryToolbar extends StatelessWidget {
               tooltip: 'Edit',
               style: buttonStyle,
               icon: const Icon(Icons.edit_outlined),
-              onPressed: () {},
+              onPressed: onEdit,
             ),
             const SizedBox(width: 4),
             IconButton(

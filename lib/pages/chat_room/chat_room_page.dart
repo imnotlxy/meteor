@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -7,7 +8,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
+import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -24,9 +27,12 @@ part 'message_list.dart';
 part 'emoji_reaction_data.dart';
 part 'message_bubble.dart';
 part 'image_gallery.dart';
+part 'image_editor.dart';
 part 'message_image_repository.dart';
 part 'message_text.dart';
 part 'compose_bar.dart';
+
+enum _SingleImageSendAction { edit, send }
 
 /// A pure chat content widget that displays messages and a compose bar.
 ///
@@ -57,9 +63,13 @@ class ChatRoomPage extends StatefulWidget {
 }
 
 class _ChatRoomPageState extends State<ChatRoomPage> {
-  final TextEditingController _textController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  final ImagePicker _imagePicker = ImagePicker();
+  static const file_selector.XTypeGroup _pngImageTypeGroup =
+      file_selector.XTypeGroup(
+        label: 'PNG image',
+        extensions: <String>['png'],
+        mimeTypes: <String>['image/png'],
+        uniformTypeIdentifiers: <String>['public.png'],
+      );
   static const int _defaultPreviousMessagesPageSize = 80;
   static const int _expandedPreviousMessagesPageSize = 100;
   static const int _viewportFillPreviousMessagesPageLimit = 4;
@@ -71,6 +81,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const Duration _previousMessagesBacklogGrowthCooldown = Duration(
     seconds: 4,
   );
+
+  final TextEditingController _textController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final ImagePicker _imagePicker = ImagePicker();
 
   late final FocusNode _inputFocusNode;
   late final StreamSubscription _messagesSubscription;
@@ -634,20 +648,26 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     var sentAnyImage = false;
     try {
       final images = await _imagePicker.pickMultiImage();
+      if (!mounted || images.isEmpty) {
+        return;
+      }
+
       final replyToEventId = _replyingToMessage?.eventId;
-      for (final image in images) {
-        final bytes = await image.readAsBytes();
-        final imageSize = await _decodeImageSize(bytes);
-        SendChatImage(
-          roomId: widget.roomId,
-          fileName: _imageFileName(image),
-          mimeType: _imageMimeType(image),
-          bytes: bytes,
-          width: imageSize?.width.round() ?? 0,
-          height: imageSize?.height.round() ?? 0,
+      if (images.length == 1) {
+        sentAnyImage = await _confirmAndSendSingleImage(
+          images.single,
           replyToEventId: replyToEventId,
-        ).sendSignalToRust();
-        sentAnyImage = true;
+        );
+      } else {
+        for (final image in images) {
+          final bytes = await image.readAsBytes();
+          await _sendPickedImage(
+            image,
+            bytes: bytes,
+            replyToEventId: replyToEventId,
+          );
+          sentAnyImage = true;
+        }
       }
     } catch (error) {
       if (!mounted) {
@@ -666,6 +686,98 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         });
       }
     }
+  }
+
+  Future<bool> _confirmAndSendSingleImage(
+    XFile image, {
+    required String? replyToEventId,
+  }) async {
+    final bytes = await image.readAsBytes();
+    if (!mounted) {
+      return false;
+    }
+
+    final action = await showDialog<_SingleImageSendAction>(
+      context: context,
+      builder: (context) => AlertDialog(
+        clipBehavior: Clip.antiAlias,
+        contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 360),
+          child: Image.memory(bytes, fit: BoxFit.contain),
+        ),
+        actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('Edit'),
+            onPressed: () =>
+                Navigator.of(context).pop(_SingleImageSendAction.edit),
+          ),
+          FilledButton.icon(
+            icon: const Icon(Icons.send_outlined),
+            label: const Text('Send'),
+            onPressed: () =>
+                Navigator.of(context).pop(_SingleImageSendAction.send),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || action == null) {
+      return false;
+    }
+
+    switch (action) {
+      case _SingleImageSendAction.send:
+        await _sendPickedImage(
+          image,
+          bytes: bytes,
+          replyToEventId: replyToEventId,
+        );
+        return true;
+      case _SingleImageSendAction.edit:
+        final result = await Navigator.of(context).push<_ImageEditorResult>(
+          MaterialPageRoute(
+            builder: (context) => _ImageEditorPage(
+              bytes: bytes,
+              entryPoint: _ImageEditorEntryPoint.send,
+            ),
+          ),
+        );
+        if (!mounted ||
+            result == null ||
+            result.action != _ImageEditorAction.send) {
+          return false;
+        }
+
+        SendChatImage(
+          roomId: widget.roomId,
+          fileName: _editedImageFileName(image),
+          mimeType: 'image/png',
+          bytes: result.bytes,
+          width: result.width,
+          height: result.height,
+          replyToEventId: replyToEventId,
+        ).sendSignalToRust();
+        return true;
+    }
+  }
+
+  Future<void> _sendPickedImage(
+    XFile image, {
+    required Uint8List bytes,
+    required String? replyToEventId,
+  }) async {
+    final imageSize = await _decodeImageSize(bytes);
+    SendChatImage(
+      roomId: widget.roomId,
+      fileName: _imageFileName(image),
+      mimeType: _imageMimeType(image),
+      bytes: bytes,
+      width: imageSize?.width.round() ?? 0,
+      height: imageSize?.height.round() ?? 0,
+      replyToEventId: replyToEventId,
+    ).sendSignalToRust();
   }
 
   Future<Size?> _decodeImageSize(Uint8List bytes) async {
@@ -722,6 +834,113 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     return 'image/jpeg';
   }
 
+  String _editedImageFileName(XFile image) {
+    final fileName = _imageFileName(image);
+    final dotIndex = fileName.lastIndexOf('.');
+    final baseName = dotIndex <= 0 ? fileName : fileName.substring(0, dotIndex);
+    return '${baseName}_edited.png';
+  }
+
+  Future<void> _saveEditedImageToGallery(Uint8List bytes) async {
+    if (_shouldSaveEditedImageToFile) {
+      await _saveEditedImageToFile(bytes);
+      return;
+    }
+
+    try {
+      await _ImageEditorPageState.savePngToGallery(bytes);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Saved to gallery')));
+    } on PlatformException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      final message = error.message ?? 'This platform cannot save to gallery';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not save image: $error')));
+    }
+  }
+
+  bool get _shouldSaveEditedImageToFile {
+    if (kIsWeb) {
+      return false;
+    }
+
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.linux ||
+      TargetPlatform.macOS ||
+      TargetPlatform.windows => true,
+      TargetPlatform.android ||
+      TargetPlatform.fuchsia ||
+      TargetPlatform.iOS => false,
+    };
+  }
+
+  Future<void> _saveEditedImageToFile(Uint8List bytes) async {
+    try {
+      final location = await file_selector.getSaveLocation(
+        acceptedTypeGroups: const <file_selector.XTypeGroup>[
+          _pngImageTypeGroup,
+        ],
+        suggestedName: _defaultEditedImageSaveName(),
+        confirmButtonText: 'Save',
+        canCreateDirectories: true,
+      );
+      if (location == null) {
+        return;
+      }
+
+      final path = _ensurePngFileExtension(location.path);
+      final image = file_selector.XFile.fromData(
+        bytes,
+        mimeType: 'image/png',
+        name: _fileNameFromPath(path),
+      );
+      await image.saveTo(path);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Saved to $path')));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not save image: $error')));
+    }
+  }
+
+  String _defaultEditedImageSaveName() {
+    return 'meteor_edited_${DateTime.now().millisecondsSinceEpoch}.png';
+  }
+
+  String _ensurePngFileExtension(String path) {
+    return path.toLowerCase().endsWith('.png') ? path : '$path.png';
+  }
+
+  String _fileNameFromPath(String path) {
+    final normalizedPath = path.replaceAll(r'\', '/');
+    final slashIndex = normalizedPath.lastIndexOf('/');
+    return slashIndex < 0
+        ? normalizedPath
+        : normalizedPath.substring(slashIndex + 1);
+  }
+
   void _markLatestLoadedMessageAsRead() {
     if (_messages.isEmpty) {
       return;
@@ -766,14 +985,23 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     final initialIndex = images.indexWhere(
       (image) => image.messageId == message.id,
     );
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => _ImageGalleryPage(
-          roomId: widget.roomId,
-          images: images,
-          initialIndex: initialIndex < 0 ? 0 : initialIndex,
-        ),
-      ),
+    unawaited(
+      Navigator.of(context)
+          .push(
+            MaterialPageRoute(
+              builder: (context) => _ImageGalleryPage(
+                roomId: widget.roomId,
+                images: images,
+                initialIndex: initialIndex < 0 ? 0 : initialIndex,
+                onSaveEditedImage: _saveEditedImageToGallery,
+              ),
+            ),
+          )
+          .then((_) {
+            if (mounted) {
+              _handleTwoPaneTransition();
+            }
+          }),
     );
   }
 
@@ -784,21 +1012,28 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _scrollController.jumpTo(_scrollController.position.minScrollExtent);
   }
 
+  void _handleTwoPaneTransition() {
+    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
+    final route = ModalRoute.of(context);
+    if (!isTwoPane ||
+        widget.onEnterTwoPane == null ||
+        _hasHandledTwoPaneTransition ||
+        route?.isCurrent != true) {
+      return;
+    }
+
+    _hasHandledTwoPaneTransition = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        widget.onEnterTwoPane?.call();
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
-
-    if (isTwoPane &&
-        widget.onEnterTwoPane != null &&
-        !_hasHandledTwoPaneTransition) {
-      _hasHandledTwoPaneTransition = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          widget.onEnterTwoPane?.call();
-        }
-      });
-    }
+    _handleTwoPaneTransition();
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
