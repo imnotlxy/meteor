@@ -1320,16 +1320,12 @@ class _RenderHistoryViewport extends RenderBox
   double? _lastPaintScrollPixels;
 
   _RenderHistoryViewport({
-    required ViewportOffset offset,
-    required _HistoryGeometry geometry,
-    required double cacheExtent,
-    required int preparedFirstIndex,
-    required int preparedLastIndex,
-  }) : _offset = offset,
-       _geometry = geometry,
-       _cacheExtent = cacheExtent,
-       _preparedFirstIndex = preparedFirstIndex,
-       _preparedLastIndex = preparedLastIndex;
+    required this._offset,
+    required this._geometry,
+    required this._cacheExtent,
+    required this._preparedFirstIndex,
+    required this._preparedLastIndex,
+  });
 
   set offset(ViewportOffset value) {
     if (_offset == value) {

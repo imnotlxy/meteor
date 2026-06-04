@@ -60,22 +60,15 @@ class _RenderCachedMessageText extends RenderBox
   TapGestureRecognizer? _tapRecognizer;
 
   _RenderCachedMessageText({
-    required String cacheId,
-    required String text,
-    required String? formattedText,
-    required TextStyle style,
-    required TextAlign textAlign,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-  }) : _cacheId = cacheId,
-       _text = text,
-       _formattedText = formattedText,
-       _style = style,
-       _textAlign = textAlign,
-       _textScaler = textScaler,
-       _locale = locale,
-       _textDirection = textDirection;
+    required this._cacheId,
+    required this._text,
+    required this._formattedText,
+    required this._style,
+    required this._textAlign,
+    required this._textScaler,
+    required this._locale,
+    required this._textDirection,
+  });
 
   set cacheId(String value) {
     if (_cacheId == value) {
