@@ -105,6 +105,36 @@ pub async fn handle_message_image_requests() {
     }
 }
 
+pub async fn handle_message_audio_requests() {
+    let receiver = RequestMessageAudio::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        tokio::spawn(async move {
+            let response =
+                match client::get_message_audio(&request.room_id, &request.audio_source).await {
+                    Ok(bytes) => {
+                        MessageAudioResponse {
+                            room_id: request.room_id,
+                            audio_source: request.audio_source,
+                            success: true,
+                            error: None,
+                        }
+                        .send_signal_to_dart(bytes.unwrap_or_default());
+                        return;
+                    }
+                    Err(error) => MessageAudioResponse {
+                        room_id: request.room_id,
+                        audio_source: request.audio_source,
+                        success: false,
+                        error: Some(error),
+                    },
+                };
+            response.send_signal_to_dart(Vec::new());
+        });
+    }
+}
+
 pub async fn handle_accept_room_invite_requests() {
     let receiver = AcceptRoomInviteRequest::get_dart_signal_receiver();
 

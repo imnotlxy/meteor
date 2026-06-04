@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:image_picker/image_picker.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:meteor/app_settings.dart';
@@ -31,6 +32,7 @@ part 'message_bubble.dart';
 part 'image_gallery.dart';
 part 'image_editor.dart';
 part 'message_image_repository.dart';
+part 'message_audio_repository.dart';
 part 'message_text.dart';
 part 'compose_bar.dart';
 
@@ -297,7 +299,17 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   @override
+  void didUpdateWidget(covariant ChatRoomPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId) {
+      _MessageAudioPlaybackController.instance.stopForRoom(oldWidget.roomId);
+      RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
+    }
+  }
+
+  @override
   void dispose() {
+    _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
     _messagesSubscription.cancel();
     _messagesDiffSubscription.cancel();
     _loadPreviousMessagesSubscription.cancel();

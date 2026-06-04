@@ -103,6 +103,12 @@ pub struct ChatMessageData {
     pub image_thumbnail_source: Option<String>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
+    pub audio_source: Option<String>,
+    pub audio_mime_type: Option<String>,
+    pub audio_duration_millis: Option<u32>,
+    pub audio_size: Option<u64>,
+    pub audio_waveform: Vec<u32>,
+    pub is_voice_message: bool,
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
@@ -132,6 +138,20 @@ pub struct RequestMessageImage {
 pub struct MessageImageResponse {
     pub room_id: String,
     pub image_source: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct RequestMessageAudio {
+    pub room_id: String,
+    pub audio_source: String,
+}
+
+#[derive(Serialize, RustSignalBinary)]
+pub struct MessageAudioResponse {
+    pub room_id: String,
+    pub audio_source: String,
     pub success: bool,
     pub error: Option<String>,
 }

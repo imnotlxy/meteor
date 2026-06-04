@@ -77,6 +77,7 @@ static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
 const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
+const MESSAGE_AUDIO_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const ROOM_MEDIA_PAGE_BACKFILL_BATCH_SIZE: u32 = 100;
 const ROOM_MEDIA_PAGE_MAX_BACKFILL_BATCHES: u8 = 12;
 const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -105,6 +106,15 @@ struct MessageImagePreviewData {
     thumbnail_source: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+}
+
+struct MessageAudioPreviewData {
+    source: String,
+    mime_type: Option<String>,
+    duration_millis: Option<u32>,
+    size: Option<u64>,
+    waveform: Vec<u32>,
+    is_voice_message: bool,
 }
 
 pub struct RoomMediaPage {
@@ -1155,6 +1165,36 @@ pub async fn get_message_image(
     }
 
     Err(format!("Failed to load image: {}", errors.join("; ")))
+}
+
+pub async fn get_message_audio(
+    room_id: &str,
+    audio_source: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    let source = serde_json::from_str::<MediaSource>(audio_source)
+        .map_err(|error| format!("Invalid audio source: {error}"))?;
+    let request = MediaRequestParameters {
+        source,
+        format: MediaFormat::File,
+    };
+
+    match timeout(
+        MESSAGE_AUDIO_DOWNLOAD_TIMEOUT,
+        client.media().get_media_content(&request, true),
+    )
+    .await
+    {
+        Ok(Ok(bytes)) => Ok(Some(bytes)),
+        Ok(Err(error)) => Err(format!("Failed to load audio: {error}")),
+        Err(_) => Err("Failed to load audio: timed out".to_string()),
+    }
 }
 
 async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember> {
@@ -2261,14 +2301,20 @@ fn timeline_item_to_chat_message(
         ),
         _ => (sender_id.clone(), None),
     };
-    let (body, formatted_body, image_preview, is_edited) = if let Some(message) =
+    let (body, formatted_body, image_preview, audio_preview, is_edited) = if let Some(message) =
         content.as_message()
     {
-        message_body_and_image_preview(message)
+        message_body_and_media_previews(message)
     } else if content.is_unable_to_decrypt() {
-        ("Unable to decrypt message".to_string(), None, None, false)
+        (
+            "Unable to decrypt message".to_string(),
+            None,
+            None,
+            None,
+            false,
+        )
     } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name) {
-        (system_message, None, None, false)
+        (system_message, None, None, None, false)
     } else {
         return None;
     };
@@ -2332,6 +2378,21 @@ fn timeline_item_to_chat_message(
             .and_then(|image| image.thumbnail_source.clone()),
         image_width: image_preview.as_ref().and_then(|image| image.width),
         image_height: image_preview.and_then(|image| image.height),
+        audio_source: audio_preview.as_ref().map(|audio| audio.source.clone()),
+        audio_mime_type: audio_preview
+            .as_ref()
+            .and_then(|audio| audio.mime_type.clone()),
+        audio_duration_millis: audio_preview
+            .as_ref()
+            .and_then(|audio| audio.duration_millis),
+        audio_size: audio_preview.as_ref().and_then(|audio| audio.size),
+        audio_waveform: audio_preview
+            .as_ref()
+            .map(|audio| audio.waveform.clone())
+            .unwrap_or_default(),
+        is_voice_message: audio_preview
+            .as_ref()
+            .is_some_and(|audio| audio.is_voice_message),
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
         can_delete,
@@ -2353,12 +2414,13 @@ fn reply_to_event_id(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Opti
         .map(String::from)
 }
 
-fn message_body_and_image_preview(
+fn message_body_and_media_previews(
     message: &Message,
 ) -> (
     String,
     Option<String>,
     Option<MessageImagePreviewData>,
+    Option<MessageAudioPreviewData>,
     bool,
 ) {
     match message.msgtype() {
@@ -2369,6 +2431,18 @@ fn message_body_and_image_preview(
                 body,
                 formatted_body,
                 image_preview_data(image),
+                None,
+                message.is_edited(),
+            )
+        }
+        MessageType::Audio(audio) => {
+            let body = audio.caption().unwrap_or("").to_owned();
+            let formatted_body = audio.formatted_caption().and_then(html_formatted_body);
+            (
+                body,
+                formatted_body,
+                None,
+                audio_preview_data(audio),
                 message.is_edited(),
             )
         }
@@ -2376,11 +2450,13 @@ fn message_body_and_image_preview(
             text.body.clone(),
             text.formatted.as_ref().and_then(html_formatted_body),
             None,
+            None,
             message.is_edited(),
         ),
         MessageType::Notice(notice) => (
             notice.body.clone(),
             notice.formatted.as_ref().and_then(html_formatted_body),
+            None,
             None,
             message.is_edited(),
         ),
@@ -2388,9 +2464,16 @@ fn message_body_and_image_preview(
             emote.body.clone(),
             emote.formatted.as_ref().and_then(html_formatted_body),
             None,
+            None,
             message.is_edited(),
         ),
-        _ => (message.body().to_owned(), None, None, message.is_edited()),
+        _ => (
+            message.body().to_owned(),
+            None,
+            None,
+            None,
+            message.is_edited(),
+        ),
     }
 }
 
@@ -2423,6 +2506,46 @@ fn image_preview_data(
         width,
         height,
     })
+}
+
+fn audio_preview_data(
+    audio: &matrix_sdk::ruma::events::room::message::AudioMessageEventContent,
+) -> Option<MessageAudioPreviewData> {
+    let info = audio.info.as_deref();
+    let source = serde_json::to_string(&audio.source).ok()?;
+    let info_duration_millis = info
+        .and_then(|info| info.duration)
+        .and_then(duration_millis_u32);
+    let duration_millis = audio
+        .audio
+        .as_ref()
+        .and_then(|details| duration_millis_u32(details.duration))
+        .or(info_duration_millis);
+    let size = info.and_then(|info| info.size).map(u64::from);
+    let waveform = audio
+        .audio
+        .as_ref()
+        .map(|details| {
+            details
+                .waveform
+                .iter()
+                .map(|amplitude| u32::try_from(amplitude.get()).unwrap_or(0))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Some(MessageAudioPreviewData {
+        source,
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+        duration_millis,
+        size,
+        waveform,
+        is_voice_message: audio.voice.is_some(),
+    })
+}
+
+fn duration_millis_u32(duration: Duration) -> Option<u32> {
+    u32::try_from(duration.as_millis()).ok()
 }
 
 fn timeline_item_to_system_message(

@@ -25,6 +25,12 @@ class ChatMessage {
   final String? imageThumbnailSource;
   final int? imageWidth;
   final int? imageHeight;
+  final String? audioSource;
+  final String? audioMimeType;
+  final int? audioDurationMillis;
+  final int? audioSize;
+  final List<int> audioWaveform;
+  final bool isVoiceMessage;
   final DateTime timestamp;
   final bool isMe;
   final bool canDelete;
@@ -35,12 +41,21 @@ class ChatMessage {
 
   bool get hasImage => imageSource != null;
 
+  bool get hasAudio => audioSource != null;
+
+  Duration? get audioDuration => audioDurationMillis == null
+      ? null
+      : Duration(milliseconds: audioDurationMillis!);
+
   String get previewText {
     if (body.trim().isNotEmpty) {
       return body.trim().replaceAll(RegExp(r'\s+'), ' ');
     }
     if (hasImage) {
       return 'Image';
+    }
+    if (hasAudio) {
+      return isVoiceMessage ? 'Voice message' : 'Audio';
     }
     return 'Message';
   }
@@ -58,6 +73,12 @@ class ChatMessage {
     this.imageThumbnailSource,
     this.imageWidth,
     this.imageHeight,
+    this.audioSource,
+    this.audioMimeType,
+    this.audioDurationMillis,
+    this.audioSize,
+    this.audioWaveform = const [],
+    this.isVoiceMessage = false,
     required this.timestamp,
     this.isMe = false,
     this.canDelete = false,

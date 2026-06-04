@@ -17,6 +17,7 @@ TextStyle _messageBodyStyleForMessage(
 bool _shouldUseLargeEmojiMessageStyle(ChatMessage message) {
   return !message.isSystem &&
       !message.hasImage &&
+      !message.hasAudio &&
       _isShortSingleLineEmojiText(message.body);
 }
 
@@ -242,6 +243,12 @@ class _MessageBubble extends StatelessWidget {
                 : const BorderRadius.all(Radius.circular(8)),
             bodyStyle: bodyStyle,
             onOpenImage: onOpenImage,
+          )
+        : message.hasAudio
+        ? _AudioMessageContent(
+            roomId: roomId,
+            message: message,
+            bodyStyle: bodyStyle,
           )
         : _CachedMessageText(
             cacheId: message.id,
@@ -979,6 +986,585 @@ class _ImageMessageContent extends StatelessWidget {
       ],
     );
   }
+}
+
+class _AudioMessageContent extends StatelessWidget {
+  final String roomId;
+  final ChatMessage message;
+  final TextStyle bodyStyle;
+
+  const _AudioMessageContent({
+    required this.roomId,
+    required this.message,
+    required this.bodyStyle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _MessageAudioPlayer(roomId: roomId, message: message),
+        if (message.body.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _CachedMessageText(
+            cacheId: message.id,
+            text: message.body,
+            formattedText: message.formattedBody,
+            style: bodyStyle,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _MessageAudioPlayer extends StatefulWidget {
+  final String roomId;
+  final ChatMessage message;
+
+  const _MessageAudioPlayer({required this.roomId, required this.message});
+
+  @override
+  State<_MessageAudioPlayer> createState() => _MessageAudioPlayerState();
+}
+
+class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
+  static final _MessageAudioRepository _repository =
+      _MessageAudioRepository.instance;
+  static final _MessageAudioPlaybackController _playback =
+      _MessageAudioPlaybackController.instance;
+
+  _MessageAudioSubscription? _subscription;
+  String? _activeKey;
+  Uint8List? _bytes;
+  bool _isPending = false;
+  bool _isUnavailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncAudioRequest();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageAudioPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.message.audioSource != widget.message.audioSource) {
+      _syncAudioRequest();
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _syncAudioRequest() {
+    final audioSource = widget.message.audioSource;
+    if (audioSource == null) {
+      return;
+    }
+
+    final key = _repository.buildKey(widget.roomId, audioSource);
+    if (_activeKey != key) {
+      _subscription?.cancel();
+      _activeKey = key;
+      _subscription = _repository.watch(key, _handleAudioChanged);
+    }
+
+    _bytes = _repository.cachedBytesFor(key);
+    _isPending = _repository.isPending(key);
+    _isUnavailable = _repository.isUnavailable(key);
+    if (_isUnavailable) {
+      _playback.markLoadFailed(key);
+    }
+    if (_bytes != null && _playback.shouldAutoplay(key)) {
+      unawaited(_playCachedBytes(key));
+    }
+  }
+
+  void _handleAudioChanged() {
+    if (!mounted) {
+      return;
+    }
+
+    setState(_syncAudioRequest);
+  }
+
+  Future<void> _togglePlayback() async {
+    final audioSource = widget.message.audioSource;
+    if (audioSource == null) {
+      return;
+    }
+
+    final key = _repository.buildKey(widget.roomId, audioSource);
+    final bytes = _repository.cachedBytesFor(key) ?? _bytes;
+    if (bytes != null) {
+      await _playback.playBytes(
+        key: key,
+        bytes: bytes,
+        mimeType: widget.message.audioMimeType,
+        fallbackDuration: widget.message.audioDuration,
+      );
+      return;
+    }
+
+    _playback.requestPlaybackWhenReady(key);
+    _repository.request(roomId: widget.roomId, audioSource: audioSource);
+    setState(_syncAudioRequest);
+  }
+
+  Future<void> _playCachedBytes(String key) {
+    final bytes = _repository.cachedBytesFor(key) ?? _bytes;
+    if (bytes == null) {
+      return Future.value();
+    }
+    return _playback.playBytes(
+      key: key,
+      bytes: bytes,
+      mimeType: widget.message.audioMimeType,
+      fallbackDuration: widget.message.audioDuration,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<_AudioPlaybackSnapshot>(
+      valueListenable: _playback.snapshot,
+      builder: (context, snapshot, _) {
+        final key = _activeKey;
+        final isActive = key != null && snapshot.activeKey == key;
+        final position = isActive ? snapshot.position : Duration.zero;
+        final duration = isActive
+            ? snapshot.duration ?? widget.message.audioDuration
+            : widget.message.audioDuration;
+        final bufferedPosition = isActive
+            ? snapshot.bufferedPosition
+            : (_bytes == null ? Duration.zero : duration ?? Duration.zero);
+        final isLoading =
+            (isActive && snapshot.isLoading) || (_bytes == null && _isPending);
+        final hasError = _isUnavailable || (isActive && snapshot.error != null);
+
+        return _AudioPlayerSurface(
+          message: widget.message,
+          isActive: isActive,
+          isPlaying: isActive && snapshot.playing,
+          isLoading: isLoading,
+          hasError: hasError,
+          position: position,
+          bufferedPosition: bufferedPosition,
+          duration: duration,
+          onTogglePlayback: _togglePlayback,
+          onSeek: key == null
+              ? null
+              : (position) => _playback.seek(key, position),
+        );
+      },
+    );
+  }
+}
+
+class _AudioPlayerSurface extends StatelessWidget {
+  final ChatMessage message;
+  final bool isActive;
+  final bool isPlaying;
+  final bool isLoading;
+  final bool hasError;
+  final Duration position;
+  final Duration bufferedPosition;
+  final Duration? duration;
+  final VoidCallback onTogglePlayback;
+  final ValueChanged<Duration>? onSeek;
+
+  const _AudioPlayerSurface({
+    required this.message,
+    required this.isActive,
+    required this.isPlaying,
+    required this.isLoading,
+    required this.hasError,
+    required this.position,
+    required this.bufferedPosition,
+    required this.duration,
+    required this.onTogglePlayback,
+    required this.onSeek,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isMe = message.isMe;
+    final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
+    final subtleForeground = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.76)
+        : colorScheme.onSurfaceVariant;
+    final trackColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.22)
+        : colorScheme.primary.withValues(alpha: 0.18);
+    final bufferedColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.36)
+        : colorScheme.primary.withValues(alpha: 0.32);
+    final buttonColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.16)
+        : colorScheme.primaryContainer;
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: buttonColor,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: hasError ? null : onTogglePlayback,
+              child: SizedBox(
+                width: 42,
+                height: 42,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 160),
+                  child: isLoading
+                      ? Padding(
+                          key: const ValueKey('loading'),
+                          padding: const EdgeInsets.all(11),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: foreground,
+                          ),
+                        )
+                      : Icon(
+                          key: ValueKey(hasError ? 'error' : isPlaying),
+                          hasError
+                              ? Icons.error_outline_rounded
+                              : isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: foreground,
+                          size: 26,
+                        ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _AudioProgressSlider(
+                  position: position,
+                  bufferedPosition: bufferedPosition,
+                  duration: duration,
+                  waveformSamples: message.audioWaveform,
+                  activeColor: foreground,
+                  bufferedColor: bufferedColor,
+                  inactiveColor: trackColor,
+                  onSeek: hasError ? null : onSeek,
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Icon(
+                      message.isVoiceMessage
+                          ? Icons.mic_none_rounded
+                          : Icons.graphic_eq_rounded,
+                      size: 14,
+                      color: subtleForeground,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      hasError
+                          ? 'Unable to load'
+                          : isLoading
+                          ? 'Loading audio…'
+                          : _formatAudioTime(position, duration),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: subtleForeground,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AudioProgressSlider extends StatefulWidget {
+  final Duration position;
+  final Duration bufferedPosition;
+  final Duration? duration;
+  final List<int> waveformSamples;
+  final Color activeColor;
+  final Color bufferedColor;
+  final Color inactiveColor;
+  final ValueChanged<Duration>? onSeek;
+
+  const _AudioProgressSlider({
+    required this.position,
+    required this.bufferedPosition,
+    required this.duration,
+    required this.waveformSamples,
+    required this.activeColor,
+    required this.bufferedColor,
+    required this.inactiveColor,
+    required this.onSeek,
+  });
+
+  @override
+  State<_AudioProgressSlider> createState() => _AudioProgressSliderState();
+}
+
+class _AudioProgressSliderState extends State<_AudioProgressSlider> {
+  double? _dragValue;
+
+  void _updateDragValue(Offset localPosition, double width) {
+    if (widget.onSeek == null || width <= 0) {
+      return;
+    }
+
+    final duration = widget.duration;
+    final maxMillis = duration?.inMilliseconds ?? 1;
+    final safeMaxMillis = maxMillis <= 0 ? 1.0 : maxMillis.toDouble();
+    final fraction = (localPosition.dx / width).clamp(0.0, 1.0).toDouble();
+    setState(() => _dragValue = fraction * safeMaxMillis);
+  }
+
+  void _commitDragValue() {
+    final value = _dragValue;
+    if (widget.onSeek == null || value == null) {
+      return;
+    }
+
+    setState(() => _dragValue = null);
+    widget.onSeek!(Duration(milliseconds: value.round()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = widget.duration;
+    final maxMillis = duration?.inMilliseconds ?? 1;
+    final safeMaxMillis = maxMillis <= 0 ? 1.0 : maxMillis.toDouble();
+    final positionMillis =
+        (_dragValue ?? widget.position.inMilliseconds.toDouble())
+            .clamp(0.0, safeMaxMillis)
+            .toDouble();
+    final progressFraction = positionMillis / safeMaxMillis;
+    final bufferedFraction =
+        widget.bufferedPosition.inMilliseconds.clamp(0, safeMaxMillis.toInt()) /
+        safeMaxMillis;
+    final canSeek = widget.onSeek != null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 0.0;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: canSeek
+              ? (details) {
+                  _updateDragValue(details.localPosition, width);
+                  _commitDragValue();
+                }
+              : null,
+          onHorizontalDragStart: canSeek
+              ? (details) => _updateDragValue(details.localPosition, width)
+              : null,
+          onHorizontalDragUpdate: canSeek
+              ? (details) => _updateDragValue(details.localPosition, width)
+              : null,
+          onHorizontalDragEnd: canSeek ? (_) => _commitDragValue() : null,
+          onHorizontalDragCancel: canSeek
+              ? () => setState(() => _dragValue = null)
+              : null,
+          child: SizedBox(
+            height: 28,
+            child: CustomPaint(
+              painter: _AudioWaveProgressPainter(
+                progressFraction: progressFraction,
+                bufferedFraction: bufferedFraction,
+                waveformSamples: widget.waveformSamples,
+                activeColor: widget.activeColor,
+                bufferedColor: widget.bufferedColor,
+                inactiveColor: widget.inactiveColor,
+                enabled: canSeek,
+              ),
+              size: Size.infinite,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AudioWaveProgressPainter extends CustomPainter {
+  final double progressFraction;
+  final double bufferedFraction;
+  final List<int> waveformSamples;
+  final Color activeColor;
+  final Color bufferedColor;
+  final Color inactiveColor;
+  final bool enabled;
+
+  const _AudioWaveProgressPainter({
+    required this.progressFraction,
+    required this.bufferedFraction,
+    required this.waveformSamples,
+    required this.activeColor,
+    required this.bufferedColor,
+    required this.inactiveColor,
+    required this.enabled,
+  });
+
+  static const double _minPillarHeight = 5;
+  static const double _maxPillarHeight = 17;
+  static const double _pillarWidth = 3.2;
+  static const double _pillarGap = 3.6;
+  static const double _thumbRadius = 5;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) {
+      return;
+    }
+
+    final progress = progressFraction.clamp(0.0, 1.0).toDouble();
+    final buffered = bufferedFraction.clamp(0.0, 1.0).toDouble();
+    final progressX = size.width * progress;
+    final bufferedX = size.width * buffered;
+    final centerY = size.height / 2;
+    final inactivePaint = Paint()..color = inactiveColor;
+    final bufferedPaint = Paint()..color = bufferedColor;
+    final activePaint = Paint()..color = activeColor;
+
+    _drawWavePillars(canvas, size, inactivePaint, 0, size.width);
+    if (bufferedX > 0) {
+      _drawWavePillars(canvas, size, bufferedPaint, 0, bufferedX);
+    }
+    if (progressX > 0) {
+      _drawWavePillars(canvas, size, activePaint, 0, progressX);
+    }
+
+    final thumbPaint = Paint()
+      ..color = enabled ? activeColor : activeColor.withValues(alpha: 0.72)
+      ..style = PaintingStyle.fill;
+    final thumbStrokePaint = Paint()
+      ..color = activeColor.withValues(alpha: 0.22)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+
+    canvas.drawCircle(
+      Offset(progressX, centerY),
+      _thumbRadius + 2,
+      thumbStrokePaint,
+    );
+    canvas.drawCircle(Offset(progressX, centerY), _thumbRadius, thumbPaint);
+  }
+
+  void _drawWavePillars(
+    Canvas canvas,
+    Size size,
+    Paint paint,
+    double startX,
+    double endX,
+  ) {
+    final clippedEndX = endX.clamp(0.0, size.width).toDouble();
+    if (clippedEndX <= startX) {
+      return;
+    }
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(startX, 0, clippedEndX, size.height));
+
+    final centerY = size.height / 2;
+    final step = _pillarWidth + _pillarGap;
+    final count = math.max(1, (size.width / step).ceil());
+    for (var index = 0; index <= count; index++) {
+      final x = count == 0 ? 0.0 : size.width * index / count;
+      final normalized = size.width <= 0 ? 0.0 : x / size.width;
+      final heightFactor = _heightFactorFor(normalized);
+      final pillarHeight =
+          _minPillarHeight +
+          (_maxPillarHeight - _minPillarHeight) * heightFactor;
+      final rect = Rect.fromCenter(
+        center: Offset(x, centerY),
+        width: _pillarWidth,
+        height: pillarHeight,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(999)),
+        paint,
+      );
+    }
+
+    canvas.restore();
+  }
+
+  double _heightFactorFor(double normalized) {
+    if (waveformSamples.isEmpty) {
+      final wave = math.sin(normalized * math.pi * 5.2);
+      final overtone = math.sin(normalized * math.pi * 13.0 + 0.8);
+      final forwardLift = 0.16 + normalized * 0.2;
+      return (0.58 + wave * 0.22 + overtone * 0.13 + forwardLift)
+          .clamp(0.0, 1.0)
+          .toDouble();
+    }
+
+    if (waveformSamples.length == 1) {
+      return _normalizeAmplitude(waveformSamples.first);
+    }
+
+    final samplePosition = normalized * (waveformSamples.length - 1);
+    final lowerIndex = samplePosition.floor();
+    final upperIndex = math.min(lowerIndex + 1, waveformSamples.length - 1);
+    final mix = samplePosition - lowerIndex;
+    final lower = _normalizeAmplitude(waveformSamples[lowerIndex]);
+    final upper = _normalizeAmplitude(waveformSamples[upperIndex]);
+    return lower + (upper - lower) * mix;
+  }
+
+  double _normalizeAmplitude(int amplitude) {
+    final normalized = (amplitude.clamp(0, 1024) / 1024).toDouble();
+    return math.max(0.08, math.pow(normalized, 0.72).toDouble());
+  }
+
+  @override
+  bool shouldRepaint(covariant _AudioWaveProgressPainter oldDelegate) {
+    return oldDelegate.progressFraction != progressFraction ||
+        oldDelegate.bufferedFraction != bufferedFraction ||
+        oldDelegate.waveformSamples != waveformSamples ||
+        oldDelegate.activeColor != activeColor ||
+        oldDelegate.bufferedColor != bufferedColor ||
+        oldDelegate.inactiveColor != inactiveColor ||
+        oldDelegate.enabled != enabled;
+  }
+}
+
+String _formatAudioTime(Duration position, Duration? duration) {
+  final total = duration;
+  if (total == null || total == Duration.zero) {
+    return _formatDuration(position);
+  }
+  return '${_formatDuration(position)} / ${_formatDuration(total)}';
+}
+
+String _formatDuration(Duration duration) {
+  final totalSeconds = duration.inSeconds < 0 ? 0 : duration.inSeconds;
+  final minutes = totalSeconds ~/ 60;
+  final seconds = totalSeconds % 60;
+  return '$minutes:${seconds.toString().padLeft(2, '0')}';
 }
 
 class _MessageImagePreview extends StatefulWidget {

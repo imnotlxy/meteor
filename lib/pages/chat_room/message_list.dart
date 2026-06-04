@@ -770,6 +770,7 @@ class _MessageListState extends State<_MessageList> {
       locale: _lastLocale,
       textDirection: textDirection,
     );
+    _preloadPreparedAudioMessages();
     final preparedRangeChanged = _refreshPreparedRangeFromLastLayout();
     if (firstRangeUpdate.materializedRangeChanged ||
         measuredRangeUpdate.materializedRangeChanged ||
@@ -798,7 +799,11 @@ class _MessageListState extends State<_MessageList> {
       imageMaxWidth,
     );
     final imageHeight = imageSize.height;
-    final mediaTextGap = imageHeight > 0 && bodyHeight > 0 ? 8.0 : 0.0;
+    final audioHeight = message.hasAudio
+        ? _HistoryExtentEstimator._audioContentExtent
+        : 0.0;
+    final mediaHeight = imageHeight + audioHeight;
+    final mediaTextGap = mediaHeight > 0 && bodyHeight > 0 ? 8.0 : 0.0;
     final replyPreviewHeight = hasReplyPreview
         ? _HistoryExtentEstimator._replyPreviewExtent +
               _HistoryExtentEstimator._replyPreviewBottomGap
@@ -808,7 +813,7 @@ class _MessageListState extends State<_MessageList> {
         : _HistoryExtentEstimator._bubbleVerticalPadding;
     final bubbleHeight =
         replyPreviewHeight +
-        imageHeight +
+        mediaHeight +
         mediaTextGap +
         bodyHeight +
         verticalPadding;
@@ -825,7 +830,7 @@ class _MessageListState extends State<_MessageList> {
   bool _shouldLayoutMessageBody(ChatMessage message) {
     return message.body.isNotEmpty ||
         message.formattedBody != null ||
-        !message.hasImage;
+        (!message.hasImage && !message.hasAudio);
   }
 
   void _attachViewportOffset(ViewportOffset offset) {
@@ -1151,6 +1156,26 @@ class _MessageListState extends State<_MessageList> {
       isFirstInGroup: isFirstInGroup,
       isLastInGroup: isLastInGroup,
     );
+  }
+
+  void _preloadPreparedAudioMessages() {
+    if (_preparedFirstIndex > _preparedLastIndex) {
+      return;
+    }
+
+    final repository = _MessageAudioRepository.instance;
+    final firstIndex = _preparedFirstIndex.clamp(0, _geometry.itemCount - 1);
+    final lastIndex = _preparedLastIndex.clamp(
+      firstIndex,
+      _geometry.itemCount - 1,
+    );
+    for (var index = firstIndex; index <= lastIndex; index++) {
+      final message = _messageMetricsForViewportIndex(index)?.message;
+      if (message == null || !message.hasAudio) {
+        continue;
+      }
+      repository.preload(roomId: widget.roomId, message: message);
+    }
   }
 }
 
@@ -1778,6 +1803,7 @@ class _HistoryExtentEstimator {
   static const double _systemHorizontalPadding = 56;
   static const double _bubbleHorizontalPadding = 28;
   static const double _bubbleVerticalPadding = 20;
+  static const double _audioContentExtent = 48;
   static const double _senderBottomPadding = 4;
   static const double _senderMeRightPadding = 12;
   static const double _typingTopMargin = 10;
@@ -1917,21 +1943,24 @@ class _HistoryExtentEstimator {
     final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
     final imageSize = imagePreviewSize(message, imageMaxWidth);
     final imageHeight = imageSize.height;
-    final textHeight = message.body.isEmpty && message.hasImage
+    final audioHeight = message.hasAudio ? _audioContentExtent : 0.0;
+    final mediaHeight = imageHeight + audioHeight;
+    final textHeight =
+        message.body.isEmpty && (message.hasImage || message.hasAudio)
         ? 0.0
         : _estimateTextHeight(
             _messageTextForEstimate(message),
             bodyStyle,
             maxWidth: bodyMaxWidth,
           );
-    final mediaTextGap = imageHeight > 0 && textHeight > 0 ? 8.0 : 0.0;
+    final mediaTextGap = mediaHeight > 0 && textHeight > 0 ? 8.0 : 0.0;
     final replyPreviewHeight = hasReplyPreview
         ? _replyPreviewExtent + _replyPreviewBottomGap
         : 0.0;
     final verticalPadding = isImageOnly ? 0.0 : _bubbleVerticalPadding;
     final bubbleHeight =
         replyPreviewHeight +
-        imageHeight +
+        mediaHeight +
         mediaTextGap +
         textHeight +
         verticalPadding;
