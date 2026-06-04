@@ -48,9 +48,13 @@ class _RoomListPageState extends State<RoomListPage> {
   final Set<String> _pendingPinRoomIds = <String>{};
   final Set<String> _leaveRoomRoutePopIds = <String>{};
   final Map<String, bool> _pinOverrides = <String, bool>{};
+  final Map<String, GlobalKey> _responsiveChatRoomKeys = <String, GlobalKey>{};
   String _searchQuery = '';
   String? _selectedRoomId;
+  String? _activeRoomRouteId;
+  String? _roomRoutePopKeepsSelectionId;
   bool? _wasTwoPane;
+  bool _showSelectedRoomInlineInSinglePane = false;
   bool _isLoading = true;
 
   @override
@@ -129,27 +133,53 @@ class _RoomListPageState extends State<RoomListPage> {
   @override
   Widget build(BuildContext context) {
     final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
-    final shouldClearSelection =
-        _wasTwoPane == true && !isTwoPane && _selectedRoomId != null;
+    final wasTwoPane = _wasTwoPane;
     _wasTwoPane = isTwoPane;
 
-    if (shouldClearSelection) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _clearSelection();
-        }
-      });
+    if (isTwoPane) {
+      _showSelectedRoomInlineInSinglePane = false;
+    } else if (_selectedRoomId == null) {
+      _showSelectedRoomInlineInSinglePane = false;
+    } else if (wasTwoPane == true) {
+      _showSelectedRoomInlineInSinglePane = true;
     }
 
     return isTwoPane ? _buildTwoPaneLayout() : _buildSinglePaneLayout();
   }
 
   // ---------------------------------------------------------------------------
-  // Single-pane layout: always show the room list and open chat as a route.
+  // Single-pane layout: show the room list, or keep the active chat visible when
+  // resizing from two-pane to single-pane.
   // ---------------------------------------------------------------------------
 
   Widget _buildSinglePaneLayout() {
+    final selectedRoom = _showSelectedRoomInlineInSinglePane
+        ? _selectedRoom
+        : null;
+    if (selectedRoom != null && _activeRoomRouteId == null) {
+      return _buildSinglePaneInlineRoom(selectedRoom);
+    }
+
     return _buildSinglePaneList();
+  }
+
+  Widget _buildSinglePaneInlineRoom(RoomSummary selectedRoom) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          _closeSinglePaneInlineRoom();
+        }
+      },
+      child: ChatRoomPage(
+        key: _responsiveChatRoomKeyFor(selectedRoom.id),
+        roomId: selectedRoom.id,
+        roomName: selectedRoom.name,
+        onBack: _closeSinglePaneInlineRoom,
+        onLeaveRoom: () => _leaveRoom(selectedRoom),
+        isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
+      ),
+    );
   }
 
   Widget _buildSinglePaneList() {
@@ -234,14 +264,12 @@ class _RoomListPageState extends State<RoomListPage> {
       return const _ChatPlaceholder();
     }
 
-    return KeyedSubtree(
-      key: ValueKey(selectedRoom.id),
-      child: ChatRoomPage(
-        roomId: selectedRoom.id,
-        roomName: selectedRoom.name,
-        onLeaveRoom: () => _leaveRoom(selectedRoom),
-        isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
-      ),
+    return ChatRoomPage(
+      key: _responsiveChatRoomKeyFor(selectedRoom.id),
+      roomId: selectedRoom.id,
+      roomName: selectedRoom.name,
+      onLeaveRoom: () => _leaveRoom(selectedRoom),
+      isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
     );
   }
 
@@ -355,6 +383,10 @@ class _RoomListPageState extends State<RoomListPage> {
     LeaveRoomRequest(roomId: room.id).sendSignalToRust();
   }
 
+  GlobalKey _responsiveChatRoomKeyFor(String roomId) {
+    return _responsiveChatRoomKeys.putIfAbsent(roomId, () => GlobalKey());
+  }
+
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
     setState(() {
       _selectedRoomId = room.id;
@@ -366,37 +398,65 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
+    _pushRoomRoute(room);
+  }
+
+  void _closeSinglePaneInlineRoom() {
+    setState(() {
+      _selectedRoomId = null;
+      _showSelectedRoomInlineInSinglePane = false;
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+  }
+
+  void _pushRoomRoute(RoomSummary room) {
+    if (_activeRoomRouteId != null) {
+      return;
+    }
+
+    _activeRoomRouteId = room.id;
     unawaited(
       Navigator.of(context)
           .push(
             MaterialPageRoute(
-              builder: (context) => ChatRoomPage(
+              builder: (routeContext) => ChatRoomPage(
                 roomId: room.id,
                 roomName: room.name,
-                onBack: () => Navigator.of(context).pop(),
-                onEnterTwoPane: () => Navigator.of(context).pop(),
+                onBack: () => Navigator.of(routeContext).pop(),
+                onEnterTwoPane: () =>
+                    _moveRoomRouteToTwoPane(room.id, routeContext),
                 onLeaveRoom: () =>
                     _leaveRoom(room, popRoomRouteOnSuccess: true),
                 isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
               ),
             ),
           )
-          .then((_) {
-            if (!mounted || _selectedRoomId != room.id) {
-              return;
-            }
-
-            setState(() {
-              _selectedRoomId = null;
-              _filteredRooms = _filterRooms(_searchQuery);
-            });
-          }),
+          .then((_) => _handleRoomRouteClosed(room.id)),
     );
   }
 
-  void _clearSelection() {
+  void _moveRoomRouteToTwoPane(String roomId, BuildContext routeContext) {
+    _roomRoutePopKeepsSelectionId = roomId;
+    Navigator.of(routeContext).pop();
+  }
+
+  void _handleRoomRouteClosed(String roomId) {
+    if (_activeRoomRouteId == roomId) {
+      _activeRoomRouteId = null;
+    }
+
+    final shouldKeepSelection = _roomRoutePopKeepsSelectionId == roomId;
+    if (shouldKeepSelection) {
+      _roomRoutePopKeepsSelectionId = null;
+    }
+
+    if (!mounted || shouldKeepSelection || _selectedRoomId != roomId) {
+      return;
+    }
+
     setState(() {
       _selectedRoomId = null;
+      _filteredRooms = _filterRooms(_searchQuery);
     });
   }
 
