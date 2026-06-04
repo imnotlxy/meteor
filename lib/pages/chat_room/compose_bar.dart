@@ -6,10 +6,12 @@ class _ComposeBar extends StatelessWidget {
   final bool canSend;
   final bool isPickingImages;
   final ChatMessage? replyingToMessage;
+  final ChatMessage? editingMessage;
   final double chatFontScale;
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
   final VoidCallback onCancelReply;
+  final VoidCallback onCancelEdit;
 
   const _ComposeBar({
     required this.textController,
@@ -17,10 +19,12 @@ class _ComposeBar extends StatelessWidget {
     required this.canSend,
     required this.isPickingImages,
     required this.replyingToMessage,
+    required this.editingMessage,
     required this.chatFontScale,
     required this.onSend,
     required this.onPickImages,
     required this.onCancelReply,
+    required this.onCancelEdit,
   });
 
   @override
@@ -43,9 +47,18 @@ class _ComposeBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (replyingToMessage != null) ...[
-                _ReplyPreview(
+              if (editingMessage != null) ...[
+                _ComposeModePreview(
+                  message: editingMessage!,
+                  mode: _ComposeMode.edit,
+                  chatFontScale: chatFontScale,
+                  onCancel: onCancelEdit,
+                ),
+                const SizedBox(height: 8),
+              ] else if (replyingToMessage != null) ...[
+                _ComposeModePreview(
                   message: replyingToMessage!,
+                  mode: _ComposeMode.reply,
                   chatFontScale: chatFontScale,
                   onCancel: onCancelReply,
                 ),
@@ -56,6 +69,7 @@ class _ComposeBar extends StatelessWidget {
                 children: [
                   _AttachmentButton(
                     isPickingImages: isPickingImages,
+                    isEditing: editingMessage != null,
                     onPickImages: onPickImages,
                   ),
                   const SizedBox(width: 8),
@@ -64,6 +78,7 @@ class _ComposeBar extends StatelessWidget {
                       textController: textController,
                       focusNode: focusNode,
                       canSend: canSend,
+                      isEditing: editingMessage != null,
                       chatFontScale: chatFontScale,
                       onSend: onSend,
                     ),
@@ -78,13 +93,17 @@ class _ComposeBar extends StatelessWidget {
   }
 }
 
-class _ReplyPreview extends StatelessWidget {
+enum _ComposeMode { reply, edit }
+
+class _ComposeModePreview extends StatelessWidget {
   final ChatMessage message;
+  final _ComposeMode mode;
   final double chatFontScale;
   final VoidCallback onCancel;
 
-  const _ReplyPreview({
+  const _ComposeModePreview({
     required this.message,
+    required this.mode,
     required this.chatFontScale,
     required this.onCancel,
   });
@@ -93,6 +112,13 @@ class _ReplyPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final isEditing = mode == _ComposeMode.edit;
+    final accentColor = isEditing ? colorScheme.tertiary : colorScheme.primary;
+    final icon = isEditing ? Icons.edit_rounded : Icons.reply_rounded;
+    final title = isEditing
+        ? 'Editing message'
+        : 'Replying to ${message.senderName}';
+    final tooltip = isEditing ? 'Cancel edit' : 'Cancel reply';
 
     return Container(
       width: double.infinity,
@@ -110,12 +136,12 @@ class _ReplyPreview extends StatelessWidget {
             width: 3,
             height: 38,
             decoration: BoxDecoration(
-              color: colorScheme.primary,
+              color: accentColor,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
           const SizedBox(width: 10),
-          Icon(Icons.reply_rounded, size: 18, color: colorScheme.primary),
+          Icon(icon, size: 18, color: accentColor),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -123,12 +149,12 @@ class _ReplyPreview extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Replying to ${message.senderName}',
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: _scaledChatTextStyleOrNull(
                     textTheme.labelMedium?.copyWith(
-                      color: colorScheme.primary,
+                      color: accentColor,
                       fontWeight: FontWeight.w700,
                     ),
                     chatFontScale,
@@ -154,7 +180,7 @@ class _ReplyPreview extends StatelessWidget {
             onPressed: onCancel,
             icon: const Icon(Icons.close_rounded),
             iconSize: 18,
-            tooltip: 'Cancel reply',
+            tooltip: tooltip,
             visualDensity: VisualDensity.compact,
             style: IconButton.styleFrom(
               foregroundColor: colorScheme.onSurfaceVariant,
@@ -170,17 +196,21 @@ class _ReplyPreview extends StatelessWidget {
 
 class _AttachmentButton extends StatelessWidget {
   final bool isPickingImages;
+  final bool isEditing;
   final Future<void> Function() onPickImages;
 
   const _AttachmentButton({
     required this.isPickingImages,
+    required this.isEditing,
     required this.onPickImages,
   });
 
   @override
   Widget build(BuildContext context) {
     return IconButton.filledTonal(
-      onPressed: isPickingImages ? null : () => _showAttachmentMenu(context),
+      onPressed: isPickingImages || isEditing
+          ? null
+          : () => _showAttachmentMenu(context),
       icon: isPickingImages
           ? const SizedBox.square(
               dimension: 20,
@@ -244,6 +274,7 @@ class _ComposeInputField extends StatelessWidget {
   final TextEditingController textController;
   final FocusNode focusNode;
   final bool canSend;
+  final bool isEditing;
   final double chatFontScale;
   final VoidCallback onSend;
 
@@ -251,6 +282,7 @@ class _ComposeInputField extends StatelessWidget {
     required this.textController,
     required this.focusNode,
     required this.canSend,
+    required this.isEditing,
     required this.chatFontScale,
     required this.onSend,
   });
@@ -273,10 +305,15 @@ class _ComposeInputField extends StatelessWidget {
             child: _MessageTextField(
               textController: textController,
               focusNode: focusNode,
+              isEditing: isEditing,
               chatFontScale: chatFontScale,
             ),
           ),
-          _SendMessageButton(canSend: canSend, onSend: onSend),
+          _SendMessageButton(
+            canSend: canSend,
+            isEditing: isEditing,
+            onSend: onSend,
+          ),
         ],
       ),
     );
@@ -286,11 +323,13 @@ class _ComposeInputField extends StatelessWidget {
 class _MessageTextField extends StatelessWidget {
   final TextEditingController textController;
   final FocusNode focusNode;
+  final bool isEditing;
   final double chatFontScale;
 
   const _MessageTextField({
     required this.textController,
     required this.focusNode,
+    required this.isEditing,
     required this.chatFontScale,
   });
 
@@ -306,7 +345,7 @@ class _MessageTextField extends StatelessWidget {
       keyboardType: TextInputType.multiline,
       textInputAction: TextInputAction.newline,
       decoration: InputDecoration(
-        hintText: 'Write a message',
+        hintText: isEditing ? 'Edit message' : 'Write a message',
         border: InputBorder.none,
         isCollapsed: true,
         contentPadding: const EdgeInsets.symmetric(
@@ -328,9 +367,14 @@ class _MessageTextField extends StatelessWidget {
 
 class _SendMessageButton extends StatelessWidget {
   final bool canSend;
+  final bool isEditing;
   final VoidCallback onSend;
 
-  const _SendMessageButton({required this.canSend, required this.onSend});
+  const _SendMessageButton({
+    required this.canSend,
+    required this.isEditing,
+    required this.onSend,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -340,7 +384,10 @@ class _SendMessageButton extends StatelessWidget {
       padding: const EdgeInsets.only(right: 2),
       child: IconButton(
         onPressed: canSend ? onSend : null,
-        icon: const Icon(Icons.arrow_upward_rounded),
+        icon: Icon(
+          isEditing ? Icons.check_rounded : Icons.arrow_upward_rounded,
+        ),
+        tooltip: isEditing ? 'Save edit' : 'Send message',
         style: IconButton.styleFrom(
           backgroundColor: canSend ? colorScheme.primary : Colors.transparent,
           foregroundColor: canSend

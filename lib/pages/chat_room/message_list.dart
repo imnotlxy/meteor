@@ -12,6 +12,7 @@ class _MessageList extends StatefulWidget {
   final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
+  final ValueChanged<ChatMessage> onEditMessage;
   final ValueChanged<Set<String>> onMissingReplyReferences;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key) onToggleReaction;
@@ -28,6 +29,7 @@ class _MessageList extends StatefulWidget {
     required this.onOpenUserProfile,
     required this.onOpenImage,
     required this.onReplyToMessage,
+    required this.onEditMessage,
     required this.onMissingReplyReferences,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
@@ -1107,6 +1109,7 @@ class _MessageListState extends State<_MessageList> {
               onOpenUserProfile: widget.onOpenUserProfile,
               onOpenImage: widget.onOpenImage,
               onReplyToMessage: widget.onReplyToMessage,
+              onEditMessage: widget.onEditMessage,
               isReactionTogglePending: widget.isReactionTogglePending,
               onToggleReaction: widget.onToggleReaction,
             ),

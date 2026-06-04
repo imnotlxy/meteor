@@ -137,6 +137,8 @@ extension ChatMessageDataMapper on ChatMessageData {
       timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
       isMe: isMe,
       canDelete: canDelete,
+      canEdit: canEdit,
+      isEdited: isEdited,
       reactions: reactions
           .map(
             (reaction) => ChatMessageReaction(

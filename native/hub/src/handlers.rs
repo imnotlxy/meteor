@@ -403,6 +403,23 @@ pub async fn handle_send_chat_image_requests() {
     }
 }
 
+pub async fn handle_edit_chat_message_requests() {
+    let receiver = EditChatMessage::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result =
+            client::edit_room_message(&request.room_id, &request.event_id, request.body).await;
+        EditChatMessageResponse {
+            room_id: request.room_id,
+            event_id: request.event_id,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
+    }
+}
+
 pub async fn handle_delete_chat_message_requests() {
     let receiver = DeleteChatMessage::get_dart_signal_receiver();
 

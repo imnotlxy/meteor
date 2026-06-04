@@ -23,7 +23,7 @@ use matrix_sdk::{
     },
     latest_events::LatestEventValue,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
-    room::RoomMemberRole,
+    room::{RoomMemberRole, edit::EditedContent},
     room_directory_search::{RoomDescription, RoomDirectorySearch},
     ruma::{
         DeviceId, RoomOrAliasId, ServerName, UInt, UserId,
@@ -36,7 +36,7 @@ use matrix_sdk::{
             },
         },
         events::{
-            InitialStateEvent,
+            InitialStateEvent, MessageLikeEventType,
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
@@ -50,8 +50,8 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, Message, Timeline, TimelineDetails, TimelineEventItemId,
-    TimelineItem,
+    AttachmentConfig, AttachmentSource, EventTimelineItem, Message, Timeline, TimelineDetails,
+    TimelineEventItemId, TimelineItem,
 };
 use once_cell::sync::Lazy;
 use tokio::{
@@ -94,9 +94,10 @@ struct ActiveSasVerification {
 }
 
 #[derive(Clone, Copy)]
-struct RoomRedactionPermissions {
+struct RoomMessagePermissions {
     can_redact_own: bool,
     can_redact_others: bool,
+    can_send_room_message: bool,
 }
 
 struct MessageImagePreviewData {
@@ -1807,7 +1808,7 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     );
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
-    let permissions = room_redaction_permissions(&room).await;
+    let permissions = room_message_permissions(&room).await;
     let own_user_id = room.own_user_id().to_owned();
     let messages = Arc::new(RwLock::new(timeline_items_to_chat_messages(
         &items,
@@ -1825,7 +1826,7 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
 
     let subscription = spawn(async move {
         while let Some(diffs) = timeline_stream.next().await {
-            let permissions = room_redaction_permissions(&stream_room).await;
+            let permissions = room_message_permissions(&stream_room).await;
             let message_diffs = {
                 let mut messages = stream_messages.write().await;
                 apply_timeline_diffs(
@@ -1877,7 +1878,7 @@ fn apply_timeline_diffs(
     messages: &mut Vec<ChatMessageData>,
     diffs: Vec<VectorDiff<Arc<TimelineItem>>>,
     typing_users: Vec<String>,
-    permissions: RoomRedactionPermissions,
+    permissions: RoomMessagePermissions,
     own_user_id: &UserId,
 ) -> Vec<ChatMessagesDiffResponse> {
     let mut message_diffs = Vec::new();
@@ -2101,7 +2102,7 @@ fn apply_timeline_diffs(
 
 fn timeline_items_to_chat_messages(
     items: &[Arc<TimelineItem>],
-    permissions: RoomRedactionPermissions,
+    permissions: RoomMessagePermissions,
     own_user_id: &UserId,
 ) -> Vec<ChatMessageData> {
     items
@@ -2210,18 +2211,21 @@ async fn retry_active_timeline_decryption() {
     IS_RETRYING_TIMELINE_DECRYPTION.store(false, Ordering::Release);
 }
 
-async fn room_redaction_permissions(room: &Room) -> RoomRedactionPermissions {
+async fn room_message_permissions(room: &Room) -> RoomMessagePermissions {
     match room.power_levels().await {
         Ok(power_levels) => {
             let own_user_id = room.own_user_id();
-            RoomRedactionPermissions {
+            RoomMessagePermissions {
                 can_redact_own: power_levels.user_can_redact_own_event(own_user_id),
                 can_redact_others: power_levels.user_can_redact_event_of_other(own_user_id),
+                can_send_room_message: power_levels
+                    .user_can_send_message(own_user_id, MessageLikeEventType::RoomMessage),
             }
         }
-        Err(_) => RoomRedactionPermissions {
+        Err(_) => RoomMessagePermissions {
             can_redact_own: true,
             can_redact_others: false,
+            can_send_room_message: true,
         },
     }
 }
@@ -2241,7 +2245,7 @@ fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
 
 fn timeline_item_to_chat_message(
     item: &TimelineItem,
-    permissions: RoomRedactionPermissions,
+    permissions: RoomMessagePermissions,
     own_user_id: &UserId,
 ) -> Option<ChatMessageData> {
     let event = item.as_event()?;
@@ -2257,12 +2261,14 @@ fn timeline_item_to_chat_message(
         ),
         _ => (sender_id.clone(), None),
     };
-    let (body, formatted_body, image_preview) = if let Some(message) = content.as_message() {
+    let (body, formatted_body, image_preview, is_edited) = if let Some(message) =
+        content.as_message()
+    {
         message_body_and_image_preview(message)
     } else if content.is_unable_to_decrypt() {
-        ("Unable to decrypt message".to_string(), None, None)
+        ("Unable to decrypt message".to_string(), None, None, false)
     } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name) {
-        (system_message, None, None)
+        (system_message, None, None, false)
     } else {
         return None;
     };
@@ -2297,6 +2303,18 @@ fn timeline_item_to_chat_message(
         } else {
             permissions.can_redact_others
         };
+    let is_supported_edit_type = content.as_message().is_some_and(|message| {
+        matches!(
+            message.msgtype(),
+            MessageType::Text(_) | MessageType::Emote(_) | MessageType::Image(_)
+        )
+    });
+    let can_edit = event_id.is_some()
+        && !is_system
+        && !content.is_redacted()
+        && permissions.can_send_room_message
+        && is_supported_edit_type
+        && event.is_editable();
     let reply_to_event_id = reply_to_event_id(event);
 
     Some(ChatMessageData {
@@ -2317,6 +2335,8 @@ fn timeline_item_to_chat_message(
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
         can_delete,
+        can_edit,
+        is_edited,
         reactions,
         reply_to_event_id,
     })
@@ -2335,29 +2355,42 @@ fn reply_to_event_id(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Opti
 
 fn message_body_and_image_preview(
     message: &Message,
-) -> (String, Option<String>, Option<MessageImagePreviewData>) {
+) -> (
+    String,
+    Option<String>,
+    Option<MessageImagePreviewData>,
+    bool,
+) {
     match message.msgtype() {
         MessageType::Image(image) => {
             let body = image.caption().unwrap_or("").to_owned();
             let formatted_body = image.formatted_caption().and_then(html_formatted_body);
-            (body, formatted_body, image_preview_data(image))
+            (
+                body,
+                formatted_body,
+                image_preview_data(image),
+                message.is_edited(),
+            )
         }
         MessageType::Text(text) => (
             text.body.clone(),
             text.formatted.as_ref().and_then(html_formatted_body),
             None,
+            message.is_edited(),
         ),
         MessageType::Notice(notice) => (
             notice.body.clone(),
             notice.formatted.as_ref().and_then(html_formatted_body),
             None,
+            message.is_edited(),
         ),
         MessageType::Emote(emote) => (
             emote.body.clone(),
             emote.formatted.as_ref().and_then(html_formatted_body),
             None,
+            message.is_edited(),
         ),
-        _ => (message.body().to_owned(), None, None),
+        _ => (message.body().to_owned(), None, None, message.is_edited()),
     }
 }
 
@@ -2661,6 +2694,50 @@ pub async fn send_room_image(
         .send_attachment(source, parsed_mime_type, config)
         .await
         .is_ok()
+}
+
+pub async fn edit_room_message(room_id: &str, event_id: &str, body: String) -> Result<(), String> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err("Edited message cannot be empty".to_string());
+    }
+
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+
+    let event_id = matrix_sdk::ruma::EventId::parse(event_id)
+        .map_err(|error| format!("Invalid event id: {error}"))?;
+    let item = room_timeline
+        .timeline
+        .item_by_event_id(&event_id)
+        .await
+        .ok_or_else(|| "Message is not available in the timeline".to_string())?;
+    let item_id = item.identifier();
+    let edited_content = edit_content_for_timeline_item(&item, body);
+
+    room_timeline
+        .timeline
+        .edit(&item_id, edited_content)
+        .await
+        .map_err(|error| format!("Failed to edit message: {error}"))
+}
+
+fn edit_content_for_timeline_item(item: &EventTimelineItem, body: &str) -> EditedContent {
+    let is_image_message = item
+        .content()
+        .as_message()
+        .is_some_and(|message| matches!(message.msgtype(), MessageType::Image(_)));
+
+    if is_image_message {
+        return EditedContent::MediaCaption {
+            caption: Some(body.to_string()),
+            formatted_caption: None,
+            mentions: None,
+        };
+    }
+
+    EditedContent::RoomMessage(RoomMessageEventContentWithoutRelation::text_plain(body))
 }
 
 fn positive_uint(value: u32) -> Option<UInt> {

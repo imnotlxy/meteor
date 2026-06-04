@@ -1,6 +1,6 @@
 part of 'chat_room_page.dart';
 
-enum _MessageContextAction { reply, copy, delete, moreEmoji }
+enum _MessageContextAction { reply, edit, copy, delete, moreEmoji }
 
 TextStyle _messageBodyStyleForMessage(
   ChatMessage message,
@@ -183,6 +183,7 @@ class _MessageBubble extends StatelessWidget {
   final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
+  final ValueChanged<ChatMessage> onEditMessage;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key) onToggleReaction;
 
@@ -200,6 +201,7 @@ class _MessageBubble extends StatelessWidget {
     required this.onOpenUserProfile,
     required this.onOpenImage,
     required this.onReplyToMessage,
+    required this.onEditMessage,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
   });
@@ -248,6 +250,21 @@ class _MessageBubble extends StatelessWidget {
             style: bodyStyle,
           );
 
+    final bubbleContent = hasReplyPreview
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _BubbleReplyPreview(
+                message: repliedToMessage,
+                isMe: isMe,
+                chatFontScale: chatFontScale,
+              ),
+              const SizedBox(height: 8),
+              messageContent,
+            ],
+          )
+        : messageContent;
     final outerTopSpacing = isFirstInGroup ? 12.0 : 2.0;
     const avatarSlotWidth = 32.0;
     const avatarBubbleGap = 4.0;
@@ -318,21 +335,17 @@ class _MessageBubble extends StatelessWidget {
                         borderRadius: _bubbleRadius(),
                       ),
                       clipBehavior: Clip.antiAlias,
-                      child: hasReplyPreview
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _BubbleReplyPreview(
-                                  message: repliedToMessage,
-                                  isMe: isMe,
-                                  chatFontScale: chatFontScale,
-                                ),
-                                const SizedBox(height: 8),
-                                messageContent,
-                              ],
-                            )
-                          : messageContent,
+                      child: Stack(
+                        children: [
+                          bubbleContent,
+                          if (message.isEdited)
+                            Positioned(
+                              right: isImageOnly ? 4 : -3,
+                              bottom: isImageOnly ? 4 : -2,
+                              child: _EditedMessageIndicator(isMe: isMe),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -382,6 +395,8 @@ class _MessageBubble extends StatelessWidget {
     switch (action) {
       case _MessageContextAction.reply:
         onReplyToMessage(message);
+      case _MessageContextAction.edit:
+        onEditMessage(message);
       case _MessageContextAction.copy:
         await Clipboard.setData(ClipboardData(text: message.body));
       case _MessageContextAction.delete:
@@ -420,6 +435,14 @@ class _MessageBubble extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.reply_rounded),
               title: Text('Reply'),
+            ),
+          ),
+        if (message.canEdit && message.eventId != null)
+          const PopupMenuItem(
+            value: _MessageContextAction.edit,
+            child: ListTile(
+              leading: Icon(Icons.edit_rounded),
+              title: Text('Edit'),
             ),
           ),
         const PopupMenuItem(
@@ -793,6 +816,37 @@ class _MessageReactionChip extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EditedMessageIndicator extends StatelessWidget {
+  final bool isMe;
+
+  const _EditedMessageIndicator({required this.isMe});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final foreground = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.86)
+        : colorScheme.onSurfaceVariant;
+    final background = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.14)
+        : colorScheme.surfaceContainerHighest.withValues(alpha: 0.84);
+
+    return Tooltip(
+      message: 'Edited',
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: Icon(Icons.edit_rounded, size: 9, color: foreground),
         ),
       ),
     );

@@ -108,6 +108,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final StreamSubscription _messagesDiffSubscription;
   late final StreamSubscription _loadPreviousMessagesSubscription;
   late final StreamSubscription _deleteMessageSubscription;
+  late final StreamSubscription _editMessageSubscription;
   late final StreamSubscription _toggleReactionSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
@@ -124,6 +125,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isPickingImages = false;
   bool _isBackfillingMissingReplies = false;
   ChatMessage? _replyingToMessage;
+  ChatMessage? _editingMessage;
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
   int _messageExtentRevision = 0;
   int _missingReplyBackfillPagesRequested = 0;
@@ -256,6 +258,19 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             context,
           ).showSnackBar(SnackBar(content: Text(error)));
         });
+    _editMessageSubscription = EditChatMessageResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId || response.success) {
+        return;
+      }
+
+      final error = response.error ?? 'Failed to edit message';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    });
     _toggleReactionSubscription = ToggleMessageReactionResponse.rustSignalStream
         .listen((signalPack) {
           final response = signalPack.message;
@@ -285,6 +300,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _messagesDiffSubscription.cancel();
     _loadPreviousMessagesSubscription.cancel();
     _deleteMessageSubscription.cancel();
+    _editMessageSubscription.cancel();
     _toggleReactionSubscription.cancel();
     _textController.dispose();
     _scrollController.removeListener(_onScroll);
@@ -306,7 +322,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return KeyEventResult.ignored;
     }
 
-    _sendMessage();
+    _submitComposeAction();
     return KeyEventResult.handled;
   }
 
@@ -615,6 +631,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     return removed;
   }
 
+  void _submitComposeAction() {
+    if (_editingMessage != null) {
+      _submitMessageEdit();
+      return;
+    }
+
+    _sendMessage();
+  }
+
   void _sendMessage() {
     final text = _textController.text.trim();
     if (text.isEmpty) {
@@ -635,13 +660,58 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _inputFocusNode.requestFocus();
   }
 
+  void _submitMessageEdit() {
+    final message = _editingMessage;
+    final eventId = message?.eventId;
+    final text = _textController.text.trim();
+    if (message == null || eventId == null || text.isEmpty) {
+      return;
+    }
+
+    if (text != message.body.trim()) {
+      EditChatMessage(
+        roomId: widget.roomId,
+        eventId: eventId,
+        body: text,
+      ).sendSignalToRust();
+    }
+    _textController.clear();
+    setState(() {
+      _canSend = false;
+      _editingMessage = null;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
   void _replyToMessage(ChatMessage message) {
     if (message.eventId == null) {
       return;
     }
 
+    if (_editingMessage != null) {
+      _textController.clear();
+    }
     setState(() {
+      _canSend = _textController.text.trim().isNotEmpty;
       _replyingToMessage = message;
+      _editingMessage = null;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
+  void _editMessage(ChatMessage message) {
+    if (message.eventId == null || !message.canEdit) {
+      return;
+    }
+
+    _textController.text = message.body;
+    _textController.selection = TextSelection.collapsed(
+      offset: _textController.text.length,
+    );
+    setState(() {
+      _canSend = _textController.text.trim().isNotEmpty;
+      _replyingToMessage = null;
+      _editingMessage = message;
     });
     _inputFocusNode.requestFocus();
   }
@@ -653,8 +723,17 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _inputFocusNode.requestFocus();
   }
 
+  void _cancelEdit() {
+    _textController.clear();
+    setState(() {
+      _canSend = false;
+      _editingMessage = null;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
   Future<void> _pickAndSendImages() async {
-    if (_isPickingImages) {
+    if (_isPickingImages || _editingMessage != null) {
       return;
     }
 
@@ -1099,6 +1178,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       onOpenUserProfile: _openUserProfile,
                       onOpenImage: _openImageGallery,
                       onReplyToMessage: _replyToMessage,
+                      onEditMessage: _editMessage,
                       onMissingReplyReferences: _requestMissingReplyMessages,
                       isReactionTogglePending: _isReactionTogglePending,
                       onToggleReaction: _toggleMessageReaction,
@@ -1110,10 +1190,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               canSend: _canSend,
               isPickingImages: _isPickingImages,
               replyingToMessage: _replyingToMessage,
+              editingMessage: _editingMessage,
               chatFontScale: chatFontScale,
-              onSend: _sendMessage,
+              onSend: _submitComposeAction,
               onPickImages: _pickAndSendImages,
               onCancelReply: _cancelReply,
+              onCancelEdit: _cancelEdit,
             ),
           ],
         ),

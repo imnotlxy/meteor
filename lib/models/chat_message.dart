@@ -28,6 +28,8 @@ class ChatMessage {
   final DateTime timestamp;
   final bool isMe;
   final bool canDelete;
+  final bool canEdit;
+  final bool isEdited;
   final List<ChatMessageReaction> reactions;
   final String? replyToEventId;
 
@@ -59,6 +61,8 @@ class ChatMessage {
     required this.timestamp,
     this.isMe = false,
     this.canDelete = false,
+    this.canEdit = false,
+    this.isEdited = false,
     this.reactions = const [],
     this.replyToEventId,
   });

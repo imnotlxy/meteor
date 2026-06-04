@@ -106,6 +106,8 @@ pub struct ChatMessageData {
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
+    pub can_edit: bool,
+    pub is_edited: bool,
     pub reactions: Vec<ChatMessageReactionData>,
     pub reply_to_event_id: Option<String>,
 }
@@ -150,6 +152,21 @@ pub struct SendChatImage {
     pub width: u32,
     pub height: u32,
     pub reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct EditChatMessage {
+    pub room_id: String,
+    pub event_id: String,
+    pub body: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct EditChatMessageResponse {
+    pub room_id: String,
+    pub event_id: String,
+    pub success: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize, DartSignal)]
