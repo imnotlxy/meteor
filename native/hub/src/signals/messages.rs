@@ -16,6 +16,28 @@ pub struct LoadPreviousMessagesRequest {
     pub limit: u32,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct RequestMessageSearch {
+    pub room_id: String,
+    pub query: String,
+    pub request_id: u32,
+    pub anchor_message_id: Option<String>,
+    pub limit: u32,
+    pub search_backwards_limit: u32,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct MessageSearchResponse {
+    pub room_id: String,
+    pub query: String,
+    pub request_id: u32,
+    pub anchor_message_id: Option<String>,
+    pub messages: Vec<ChatMessageData>,
+    pub reached_start: bool,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct LoadPreviousMessagesResponse {
     pub room_id: String,

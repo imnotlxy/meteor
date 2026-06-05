@@ -4,6 +4,7 @@ class _ChatHeader extends StatelessWidget {
   final String roomName;
   final double chatFontScale;
   final VoidCallback? onBack;
+  final VoidCallback onSearch;
   final VoidCallback onInviteUsers;
   final VoidCallback onViewMembers;
   final VoidCallback? onLeaveRoom;
@@ -12,6 +13,7 @@ class _ChatHeader extends StatelessWidget {
   const _ChatHeader({
     required this.roomName,
     required this.chatFontScale,
+    required this.onSearch,
     required this.onInviteUsers,
     required this.onViewMembers,
     this.onBack,
@@ -42,6 +44,11 @@ class _ChatHeader extends StatelessWidget {
             children: [
               _buildBackButton(),
               Expanded(child: _buildRoomTitle(context)),
+              IconButton(
+                icon: const Icon(Icons.search),
+                tooltip: 'Search messages',
+                onPressed: onSearch,
+              ),
               _ChatHeaderMenu(
                 chatFontScale: chatFontScale,
                 onInviteUsers: onInviteUsers,

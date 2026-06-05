@@ -19,6 +19,7 @@ class _MessageList extends StatefulWidget {
   final void Function(String eventId, String key) onToggleReaction;
 
   const _MessageList({
+    super.key,
     required this.roomId,
     required this.messages,
     required this.extentRevision,
@@ -72,6 +73,42 @@ class _MessageListState extends State<_MessageList> {
   int? _replyLookupRevision;
   Map<String, ChatMessage> _replyLookupByEventId = const {};
   Set<String> _lastReportedMissingReplyEventIds = const {};
+
+  bool scrollToMessage(String messageId) {
+    final messageIndex = widget.messages.indexWhere(
+      (message) => message.id == messageId,
+    );
+    if (messageIndex < 0 ||
+        !widget.scrollController.hasClients ||
+        _geometry.itemCount <= 0) {
+      return false;
+    }
+
+    final viewportIndex = widget.messages.length - messageIndex + 1;
+    final viewportHeight = _viewportHeight > 0
+        ? _viewportHeight
+        : widget.scrollController.position.viewportDimension;
+    final itemStart = _geometry.offsetOf(viewportIndex);
+    final itemEnd = _geometry.offsetOf(viewportIndex + 1);
+    final itemExtent = itemEnd - itemStart;
+    final maxScroll = (_geometry.estimatedTotalExtent - viewportHeight)
+        .clamp(0.0, double.infinity)
+        .toDouble();
+    final target = (itemStart - (viewportHeight - itemExtent) / 2)
+        .clamp(0.0, maxScroll)
+        .toDouble();
+
+    _geometry.requestWindowRefresh();
+    _scheduleViewportMaintenance();
+    unawaited(
+      widget.scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+    return true;
+  }
 
   @override
   void initState() {

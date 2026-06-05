@@ -371,6 +371,45 @@ pub async fn handle_load_previous_messages_requests() {
     }
 }
 
+pub async fn handle_message_search_requests() {
+    let receiver = RequestMessageSearch::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let response = match client::search_room_messages(
+            &request.room_id,
+            &request.query,
+            request.anchor_message_id.as_deref(),
+            request.limit,
+            request.search_backwards_limit,
+        )
+        .await
+        {
+            Ok((messages, reached_start)) => MessageSearchResponse {
+                room_id: request.room_id,
+                query: request.query,
+                request_id: request.request_id,
+                anchor_message_id: request.anchor_message_id,
+                messages,
+                reached_start,
+                success: true,
+                error: None,
+            },
+            Err(error) => MessageSearchResponse {
+                room_id: request.room_id,
+                query: request.query,
+                request_id: request.request_id,
+                anchor_message_id: request.anchor_message_id,
+                messages: Vec::new(),
+                reached_start: false,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
 pub async fn handle_room_media_page_requests() {
     let receiver = RequestRoomMediaPage::get_dart_signal_receiver();
 

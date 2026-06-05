@@ -19,6 +19,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/rust_mappers.dart';
+import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
@@ -103,6 +104,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey<_MessageListState> _messageListKey =
+      GlobalKey<_MessageListState>();
   final ImagePicker _imagePicker = ImagePicker();
 
   late final FocusNode _inputFocusNode;
@@ -115,6 +118,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
   String? _lastReadReceiptMessageId;
+  String? _pendingSearchJumpMessageId;
   bool _canSend = false;
   bool _hasHandledTwoPaneTransition = false;
   bool _isLoading = true;
@@ -167,6 +171,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         if (shouldJumpToBottom) {
           _jumpToBottom();
         }
+        _scrollToPendingMessageSearchResult();
         _loadPreviousMessagesIfViewportUnderfilled();
         _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
       });
@@ -194,6 +199,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             if (shouldJumpToBottom) {
               _jumpToBottom();
             }
+            _scrollToPendingMessageSearchResult();
             _loadPreviousMessagesIfViewportUnderfilled();
             _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
           });
@@ -303,6 +309,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.roomId != widget.roomId) {
       _MessageAudioPlaybackController.instance.stopForRoom(oldWidget.roomId);
+      _pendingSearchJumpMessageId = null;
       RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
     }
   }
@@ -347,6 +354,46 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _canSend = hasText;
       });
     }
+  }
+
+  Future<void> _openMessageSearch() async {
+    final messageId = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (context) => RoomMessageSearchPage(roomId: widget.roomId),
+      ),
+    );
+    if (!mounted || messageId == null) {
+      return;
+    }
+
+    _pendingSearchJumpMessageId = messageId;
+    if (!_hasMessageWithId(messageId)) {
+      RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
+    }
+    _scrollToPendingMessageSearchResult();
+  }
+
+  void _scrollToPendingMessageSearchResult() {
+    final messageId = _pendingSearchJumpMessageId;
+    if (messageId == null || !_hasMessageWithId(messageId)) {
+      return;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingSearchJumpMessageId != messageId) {
+        return;
+      }
+
+      final didScroll =
+          _messageListKey.currentState?.scrollToMessage(messageId) ?? false;
+      if (didScroll) {
+        _pendingSearchJumpMessageId = null;
+      }
+    });
+  }
+
+  bool _hasMessageWithId(String messageId) {
+    return _messages.any((message) => message.id == messageId);
   }
 
   void _applyChatMessagesDiff(ChatMessagesDiffResponse response) {
@@ -1181,6 +1228,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               roomName: widget.roomName,
               chatFontScale: chatFontScale,
               onBack: widget.onBack,
+              onSearch: () => unawaited(_openMessageSearch()),
               onInviteUsers: _openInviteUsers,
               onViewMembers: _openRoomMembers,
               onLeaveRoom: widget.onLeaveRoom,
@@ -1190,6 +1238,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _MessageList(
+                      key: _messageListKey,
                       roomId: widget.roomId,
                       messages: _messages,
                       extentRevision: _messageExtentRevision,
