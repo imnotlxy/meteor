@@ -114,14 +114,53 @@ class _MessageListState extends State<_MessageList> {
   void initState() {
     super.initState();
     _geometry.addListener(_handleGeometryChanged);
+    _MessageAudioTranscriptionRepository.instance.addGlobalListener(
+      _handleTranscriptionLayoutChanged,
+    );
   }
 
   @override
   void dispose() {
     _viewportOffset?.removeListener(_handleViewportOffsetChanged);
     _geometry.removeListener(_handleGeometryChanged);
+    _MessageAudioTranscriptionRepository.instance.removeGlobalListener(
+      _handleTranscriptionLayoutChanged,
+    );
     _geometry.dispose();
     super.dispose();
+  }
+
+  void _handleTranscriptionLayoutChanged(String transcriptionKey) {
+    if (!mounted) {
+      return;
+    }
+
+    for (final message in widget.messages) {
+      final audioSource = message.audioSource;
+      if (audioSource == null) {
+        continue;
+      }
+
+      final key = _MessageAudioRepository.instance.buildKey(
+        widget.roomId,
+        audioSource,
+      );
+      if (key != transcriptionKey) {
+        continue;
+      }
+
+      final messageIndex = widget.messages.indexOf(message);
+      if (messageIndex < 0) {
+        return;
+      }
+
+      final viewportIndex = widget.messages.length - messageIndex + 1;
+      _geometry.invalidateMeasuredExtent(viewportIndex);
+      _geometry.requestWindowRefresh();
+      _scheduleViewportMaintenance();
+      setState(() {});
+      return;
+    }
   }
 
   @override
@@ -839,7 +878,14 @@ class _MessageListState extends State<_MessageList> {
     final audioHeight = message.hasAudio
         ? _HistoryExtentEstimator._audioContentExtent
         : 0.0;
-    final mediaHeight = imageHeight + audioHeight;
+    final transcriptionHeight = message.hasAudio
+        ? _extentEstimator.audioTranscriptionExtent(
+            roomId: widget.roomId,
+            message: message,
+            bodyMaxWidth: bodyMaxWidth,
+          )
+        : 0.0;
+    final mediaHeight = imageHeight + audioHeight + transcriptionHeight;
     final mediaTextGap = mediaHeight > 0 && bodyHeight > 0 ? 8.0 : 0.0;
     final replyPreviewHeight = hasReplyPreview
         ? _HistoryExtentEstimator._replyPreviewExtent +
@@ -1038,6 +1084,7 @@ class _MessageListState extends State<_MessageList> {
     }
 
     return _extentEstimator.messageBubbleExtent(
+      roomId: widget.roomId,
       message: messageMetrics.message,
       showSenderName: messageMetrics.isFirstInGroup,
       showAvatar: !messageMetrics.message.isMe && messageMetrics.isFirstInGroup,
@@ -1739,6 +1786,18 @@ class _HistoryGeometry extends ChangeNotifier {
     return _prefixExtents[clampedIndex];
   }
 
+  void invalidateMeasuredExtent(int index) {
+    if (index < 0 || index >= _itemCount || _measuredExtents[index] == null) {
+      return;
+    }
+
+    _measuredExtents[index] = null;
+    if (index + 1 < _prefixExtents.length) {
+      _prefixExtents.removeRange(index + 1, _prefixExtents.length);
+    }
+    _scheduleNotification();
+  }
+
   void recordMeasuredExtent(int index, double extent, {bool notify = true}) {
     if (index < 0 || index >= _itemCount || extent < 0) {
       return;
@@ -1837,6 +1896,13 @@ class _HistoryExtentEstimator {
   static const double _bubbleHorizontalPadding = 28;
   static const double _bubbleVerticalPadding = 20;
   static const double _audioContentExtent = 48;
+  static const double _audioTranscriptionTopPadding = 10;
+  static const double _audioTranscriptionDividerExtent = 1;
+  static const double _audioTranscriptionLabelGap = 9;
+  static const double _audioTranscriptionLabelExtent = 16;
+  static const double _audioTranscriptionBodyGap = 6;
+  static const double _audioTranscriptionMinWidth = 224;
+  static const double _audioTranscriptionMaxWidth = 320;
   static const double _senderBottomPadding = 4;
   static const double _senderMeRightPadding = 12;
   static const double _typingTopMargin = 10;
@@ -1950,6 +2016,42 @@ class _HistoryExtentEstimator {
         );
   }
 
+  double audioTranscriptionExtent({
+    required String roomId,
+    required ChatMessage message,
+    required double bodyMaxWidth,
+  }) {
+    final audioSource = message.audioSource;
+    if (!message.hasAudio || audioSource == null) {
+      return 0;
+    }
+
+    final key = _MessageAudioRepository.instance.buildKey(roomId, audioSource);
+    final snapshot = _MessageAudioTranscriptionRepository.instance.snapshotFor(
+      key,
+    );
+    if (snapshot.status == _AudioTranscriptionStatus.idle) {
+      return 0;
+    }
+
+    const chromeExtent =
+        _audioTranscriptionTopPadding +
+        _audioTranscriptionDividerExtent +
+        _audioTranscriptionLabelGap +
+        _audioTranscriptionLabelExtent +
+        _audioTranscriptionBodyGap;
+    final transcriptMaxWidth = bodyMaxWidth
+        .clamp(_audioTranscriptionMinWidth, _audioTranscriptionMaxWidth)
+        .toDouble();
+    final text = snapshot.text ?? snapshot.message ?? '';
+    final textHeight = _estimateTextHeight(
+      text,
+      _bodyStyle.copyWith(height: 1.35),
+      maxWidth: transcriptMaxWidth,
+    );
+    return chromeExtent + textHeight;
+  }
+
   double systemMessageExtent(ChatMessage message) {
     final textHeight = _estimateTextHeight(
       _messageTextForEstimate(message),
@@ -1960,6 +2062,7 @@ class _HistoryExtentEstimator {
   }
 
   double messageBubbleExtent({
+    required String roomId,
     required ChatMessage message,
     required bool showSenderName,
     required bool showAvatar,
@@ -1977,7 +2080,12 @@ class _HistoryExtentEstimator {
     final imageSize = imagePreviewSize(message, imageMaxWidth);
     final imageHeight = imageSize.height;
     final audioHeight = message.hasAudio ? _audioContentExtent : 0.0;
-    final mediaHeight = imageHeight + audioHeight;
+    final transcriptionHeight = audioTranscriptionExtent(
+      roomId: roomId,
+      message: message,
+      bodyMaxWidth: bodyMaxWidth,
+    );
+    final mediaHeight = imageHeight + audioHeight + transcriptionHeight;
     final textHeight =
         message.body.isEmpty && (message.hasImage || message.hasAudio)
         ? 0.0

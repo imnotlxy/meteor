@@ -2,6 +2,10 @@ part of 'chat_room_page.dart';
 
 typedef _MessageAudioTranscriptionChangeListener = void Function();
 
+typedef _MessageAudioTranscriptionGlobalChangeListener = void Function(
+  String transcriptionKey,
+);
+
 enum _AudioTranscriptionStatus { idle, loading, success, error }
 
 class _AudioTranscriptionSnapshot {
@@ -41,6 +45,8 @@ class _MessageAudioTranscriptionRepository {
       <String, _AudioTranscriptionSnapshot>{};
   final Map<String, Set<_MessageAudioTranscriptionChangeListener>> _listeners =
       <String, Set<_MessageAudioTranscriptionChangeListener>>{};
+  final Set<_MessageAudioTranscriptionGlobalChangeListener> _globalListeners =
+      <_MessageAudioTranscriptionGlobalChangeListener>{};
   final Set<String> _activeRequests = <String>{};
 
   _MessageAudioTranscriptionRepository._();
@@ -55,6 +61,18 @@ class _MessageAudioTranscriptionRepository {
 
   _AudioTranscriptionSnapshot snapshotFor(String key) {
     return _snapshots[key] ?? _AudioTranscriptionSnapshot.idle;
+  }
+
+  void addGlobalListener(
+    _MessageAudioTranscriptionGlobalChangeListener listener,
+  ) {
+    _globalListeners.add(listener);
+  }
+
+  void removeGlobalListener(
+    _MessageAudioTranscriptionGlobalChangeListener listener,
+  ) {
+    _globalListeners.remove(listener);
   }
 
   _MessageAudioSubscription watch(
@@ -212,14 +230,23 @@ class _MessageAudioTranscriptionRepository {
 
   void _notify(String key) {
     final listeners = _listeners[key];
-    if (listeners == null || listeners.isEmpty) {
+    if (listeners != null && listeners.isNotEmpty) {
+      for (final listener in List<_MessageAudioTranscriptionChangeListener>.of(
+        listeners,
+      )) {
+        listener();
+      }
+    }
+
+    if (_globalListeners.isEmpty) {
       return;
     }
 
-    for (final listener in List<_MessageAudioTranscriptionChangeListener>.of(
-      listeners,
-    )) {
-      listener();
+    for (final listener
+        in List<_MessageAudioTranscriptionGlobalChangeListener>.of(
+          _globalListeners,
+        )) {
+      listener(key);
     }
   }
 }
