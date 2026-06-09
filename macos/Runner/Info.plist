@@ -28,5 +28,7 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Meteor uses Apple Speech to transcribe audio messages when you request it.</string>
 </dict>
 </plist>

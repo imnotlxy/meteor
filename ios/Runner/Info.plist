@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Meteor saves edited images to your photo library.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Meteor uses Apple Speech to transcribe audio messages when you request it.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

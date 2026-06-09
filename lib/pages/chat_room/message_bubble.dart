@@ -1,6 +1,13 @@
 part of 'chat_room_page.dart';
 
-enum _MessageContextAction { reply, edit, copy, delete, moreEmoji }
+enum _MessageContextAction {
+  reply,
+  edit,
+  copy,
+  delete,
+  transcribeAudio,
+  moreEmoji,
+}
 
 TextStyle _messageBodyStyleForMessage(
   ChatMessage message,
@@ -412,6 +419,11 @@ class _MessageBubble extends StatelessWidget {
           return;
         }
         DeleteChatMessage(roomId: roomId, eventId: eventId).sendSignalToRust();
+      case _MessageContextAction.transcribeAudio:
+        await _MessageAudioTranscriptionRepository.instance.transcribe(
+          roomId: roomId,
+          message: message,
+        );
       case _MessageContextAction.moreEmoji:
         break;
     }
@@ -459,6 +471,15 @@ class _MessageBubble extends StatelessWidget {
             title: Text('Copy message'),
           ),
         ),
+        if (message.hasAudio &&
+            _MessageAudioTranscriptionRepository.isSupported)
+          const PopupMenuItem(
+            value: _MessageContextAction.transcribeAudio,
+            child: ListTile(
+              leading: Icon(Icons.record_voice_over_outlined),
+              title: Text('Transcribe audio'),
+            ),
+          ),
         if (message.canDelete && message.eventId != null)
           PopupMenuItem(
             value: _MessageContextAction.delete,
@@ -1006,6 +1027,7 @@ class _AudioMessageContent extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _MessageAudioPlayer(roomId: roomId, message: message),
+        _AudioTranscriptionContent(roomId: roomId, message: message),
         if (message.body.isNotEmpty) ...[
           const SizedBox(height: 8),
           _CachedMessageText(
@@ -1016,6 +1038,154 @@ class _AudioMessageContent extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _AudioTranscriptionContent extends StatefulWidget {
+  final String roomId;
+  final ChatMessage message;
+
+  const _AudioTranscriptionContent({
+    required this.roomId,
+    required this.message,
+  });
+
+  @override
+  State<_AudioTranscriptionContent> createState() =>
+      _AudioTranscriptionContentState();
+}
+
+class _AudioTranscriptionContentState
+    extends State<_AudioTranscriptionContent> {
+  static final _MessageAudioTranscriptionRepository _repository =
+      _MessageAudioTranscriptionRepository.instance;
+
+  _MessageAudioSubscription? _subscription;
+  String? _activeKey;
+  _AudioTranscriptionSnapshot _snapshot = _AudioTranscriptionSnapshot.idle;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSubscription();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AudioTranscriptionContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.message.audioSource != widget.message.audioSource) {
+      _syncSubscription();
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _syncSubscription() {
+    final audioSource = widget.message.audioSource;
+    if (audioSource == null) {
+      return;
+    }
+
+    final key = _MessageAudioRepository.instance.buildKey(
+      widget.roomId,
+      audioSource,
+    );
+    if (_activeKey != key) {
+      _subscription?.cancel();
+      _activeKey = key;
+      _subscription = _repository.watch(key, _handleTranscriptionChanged);
+    }
+    _snapshot = _repository.snapshotFor(key);
+  }
+
+  void _handleTranscriptionChanged() {
+    if (!mounted) {
+      return;
+    }
+
+    setState(_syncSubscription);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_snapshot.status == _AudioTranscriptionStatus.idle) {
+      return const SizedBox.shrink();
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    final isMe = widget.message.isMe;
+    final foreground = isMe ? colorScheme.onPrimary : colorScheme.onSurface;
+    final subtleForeground = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.76)
+        : colorScheme.onSurfaceVariant;
+    final dividerColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.18)
+        : colorScheme.outlineVariant.withValues(alpha: 0.72);
+    final isLoading = _snapshot.status == _AudioTranscriptionStatus.loading;
+    final isError = _snapshot.status == _AudioTranscriptionStatus.error;
+    final body = _snapshot.text ?? _snapshot.message ?? '';
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Divider(height: 1, thickness: 1, color: dividerColor),
+              const SizedBox(height: 9),
+              Row(
+                children: [
+                  if (isLoading)
+                    SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: subtleForeground,
+                      ),
+                    )
+                  else
+                    Icon(
+                      isError
+                          ? Icons.info_outline_rounded
+                          : Icons.auto_awesome_rounded,
+                      size: 16,
+                      color: subtleForeground,
+                    ),
+                  const SizedBox(width: 6),
+                  Text(
+                    isError ? 'Transcription unavailable' : 'Transcript',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: subtleForeground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                body,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: foreground,
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

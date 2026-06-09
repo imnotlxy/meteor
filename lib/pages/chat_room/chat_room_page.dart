@@ -34,6 +34,7 @@ part 'image_gallery.dart';
 part 'image_editor.dart';
 part 'message_image_repository.dart';
 part 'message_audio_repository.dart';
+part 'message_audio_transcription.dart';
 part 'message_text.dart';
 part 'compose_bar.dart';
 
