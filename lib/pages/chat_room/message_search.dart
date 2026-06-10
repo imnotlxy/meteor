@@ -252,7 +252,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       ),
       body: Column(
         children: [
-          _SearchField(
+          _SearchBar(
             controller: _searchController,
             hasQuery: _query.isNotEmpty,
             chatFontScale: chatFontScale,
@@ -286,7 +286,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   }
 }
 
-class _SearchField extends StatelessWidget {
+class _SearchBar extends StatelessWidget {
   final TextEditingController controller;
   final bool hasQuery;
   final double chatFontScale;
@@ -294,7 +294,7 @@ class _SearchField extends StatelessWidget {
   final VoidCallback onSubmitted;
   final VoidCallback onClear;
 
-  const _SearchField({
+  const _SearchBar({
     required this.controller,
     required this.hasQuery,
     required this.chatFontScale,
@@ -305,46 +305,19 @@ class _SearchField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Material(
-      color: colorScheme.surface,
-      surfaceTintColor: Colors.transparent,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: colorScheme.outlineVariant.withValues(alpha: 0.35),
-            ),
-          ),
+    return SearchBar(
+      controller: controller,
+      hintText: 'Search messages',
+      onChanged: onChanged,
+      onSubmitted: (_) => onSubmitted,
+      leading: const Icon(Icons.search),
+      trailing: [
+        IconButton(
+          icon: Icon(Icons.close),
+          tooltip: 'Clear search',
+          onPressed: onClear,
         ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: TextField(
-            controller: controller,
-            textInputAction: TextInputAction.search,
-            onChanged: onChanged,
-            onSubmitted: (_) => onSubmitted(),
-            style: _scaledTextStyleOrNull(
-              Theme.of(context).textTheme.bodyLarge,
-              chatFontScale,
-            ),
-            decoration: InputDecoration(
-              hintText: 'Search messages',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: hasQuery
-                  ? IconButton(
-                      icon: const Icon(Icons.close),
-                      tooltip: 'Clear search',
-                      onPressed: onClear,
-                    )
-                  : null,
-              border: const OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-        ),
-      ),
+      ],
     );
   }
 }

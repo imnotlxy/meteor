@@ -112,14 +112,11 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            TextField(
+            SearchBar(
               enabled: !_isCreating,
               onChanged: _onQueryChanged,
-              decoration: const InputDecoration(
-                labelText: 'Search user',
-                hintText: '@user:example.com or display name',
-                border: OutlineInputBorder(),
-              ),
+              leading: const Icon(Icons.search),
+              hintText: '@user:example.com or display name',
             ),
             const SizedBox(height: 16),
             Expanded(child: _buildResults()),

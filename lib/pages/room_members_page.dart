@@ -381,32 +381,21 @@ class _MemberSearchField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return TextField(
+    return SearchBar(
       controller: controller,
       onChanged: onChanged,
-      decoration: InputDecoration(
-        hintText: 'Search by name or Matrix ID',
-        prefixIcon: const Icon(Icons.search),
-        filled: true,
-        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide.none,
+      hintText: 'Search member',
+      leading: const Icon(Icons.search),
+      trailing: [
+        IconButton(
+          icon: const Icon(Icons.close),
+          tooltip: 'Clear search',
+          onPressed: () {
+            controller.clear();
+            onChanged('');
+          },
         ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: colorScheme.primary, width: 1.6),
-        ),
-        contentPadding: const EdgeInsets.symmetric(vertical: 14),
-      ),
+      ],
     );
   }
 }

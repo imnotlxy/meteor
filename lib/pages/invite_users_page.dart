@@ -125,14 +125,21 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            TextField(
+            SearchBar(
               controller: _searchController,
               onChanged: _onSearchChanged,
-              decoration: const InputDecoration(
-                labelText: 'Search user',
-                hintText: '@user:example.com or display name',
-                border: OutlineInputBorder(),
-              ),
+              hintText: '@user:example.com or display name',
+              leading: const Icon(Icons.search),
+              trailing: [
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Clear search',
+                  onPressed: () {
+                    _searchController.clear();
+                    _onSearchChanged('');
+                  },
+                ),
+              ],
             ),
             const SizedBox(height: 16),
             Expanded(child: _buildResults()),

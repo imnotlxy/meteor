@@ -18,15 +18,23 @@ class _DiscoverPageState extends State<DiscoverPage> {
   late final StreamSubscription _discoverSubscription;
   late final StreamSubscription _joinSubscription;
   Timer? _debounce;
+  late final FocusNode _homeserverFocusNode;
   List<DiscoverRoomEntry> _results = const [];
   final Set<String> _pendingJoinIdentifiers = <String>{};
   bool _isLoading = true;
+  bool _homeserverExpanded = false;
 
   @override
   void initState() {
     super.initState();
     _homeserverController = TextEditingController();
     _queryController = TextEditingController();
+    _homeserverFocusNode = FocusNode()
+      ..addListener(() {
+        if (!_homeserverFocusNode.hasFocus) {
+          setState(() => _homeserverExpanded = false);
+        }
+      });
     _discoverSubscription = DiscoverRoomsResponse.rustSignalStream.listen((
       signalPack,
     ) {
@@ -57,6 +65,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     _debounce?.cancel();
     _discoverSubscription.cancel();
     _joinSubscription.cancel();
+    _homeserverFocusNode.dispose();
     _homeserverController.dispose();
     _queryController.dispose();
     super.dispose();
@@ -131,24 +140,67 @@ class _DiscoverPageState extends State<DiscoverPage> {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            TextField(
-              controller: _homeserverController,
-              decoration: const InputDecoration(
-                labelText: 'Homeserver',
-                hintText: 'Current homeserver',
-                border: OutlineInputBorder(),
-              ),
+            SearchBar(
+              controller: _queryController,
+              hintText: 'Search rooms',
+              leading: const Icon(Icons.search),
+              trailing: [
+                IconButton(
+                  icon: Icon(Icons.close),
+                  onPressed: () {
+                    _queryController.clear();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 150),
+              child: _homeserverExpanded
+                  ? TextField(
+                      key: const ValueKey('homeserver-field'),
+                      controller: _homeserverController,
+                      focusNode: _homeserverFocusNode,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.dns_outlined),
+                        hintText: 'e.g. matrix.org',
+                        filled: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(28),
+                          borderSide: BorderSide.none,
+                        ),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            _homeserverController.clear();
+                            _homeserverFocusNode.unfocus();
+                          },
+                        ),
+                      ),
+                      onEditingComplete: () => _homeserverFocusNode.unfocus(),
+                    )
+                  : Align(
+                      key: const ValueKey('homeserver-chip'),
+                      alignment: Alignment.centerLeft,
+                      child: FilterChip(
+                        avatar: const Icon(Icons.dns_outlined),
+                        label: Text(
+                          _homeserverController.text.isEmpty
+                              ? 'Current server'
+                              : _homeserverController.text,
+                        ),
+                        selected: _homeserverController.text.isNotEmpty,
+                        showCheckmark: false,
+                        onSelected: (_) =>
+                            setState(() => _homeserverExpanded = true),
+                        onDeleted: _homeserverController.text.isNotEmpty
+                            ? _homeserverController.clear
+                            : null,
+                      ),
+                    ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _queryController,
-              decoration: const InputDecoration(
-                labelText: 'Search keyword',
-                hintText: '#room:example.com, room name, or alias',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 16),
             Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
