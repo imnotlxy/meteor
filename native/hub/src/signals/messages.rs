@@ -131,6 +131,7 @@ pub struct ChatMessageData {
     pub audio_size: Option<u64>,
     pub audio_waveform: Vec<u32>,
     pub is_voice_message: bool,
+    pub poll: Option<ChatPollData>,
     pub timestamp_millis: i64,
     pub is_me: bool,
     pub can_delete: bool,
@@ -138,6 +139,24 @@ pub struct ChatMessageData {
     pub is_edited: bool,
     pub reactions: Vec<ChatMessageReactionData>,
     pub reply_to_event_id: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize, SignalPiece)]
+pub struct ChatPollData {
+    pub question: String,
+    pub answers: Vec<ChatPollAnswerData>,
+    pub total_votes: u32,
+    pub max_selections: u32,
+    pub results_visible: bool,
+    pub is_closed: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize, SignalPiece)]
+pub struct ChatPollAnswerData {
+    pub id: String,
+    pub text: String,
+    pub vote_count: u32,
+    pub is_selected: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, SignalPiece)]
@@ -238,6 +257,51 @@ pub struct ToggleMessageReactionResponse {
     pub event_id: String,
     pub key: String,
     pub added: bool,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct SendPollRequest {
+    pub room_id: String,
+    pub question: String,
+    pub answers: Vec<String>,
+    pub hide_results_until_closed: bool,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct SendPollResponse {
+    pub room_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct SendPollVoteRequest {
+    pub room_id: String,
+    pub poll_event_id: String,
+    pub answer_id: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct SendPollVoteResponse {
+    pub room_id: String,
+    pub poll_event_id: String,
+    pub answer_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct EndPollRequest {
+    pub room_id: String,
+    pub poll_event_id: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct EndPollResponse {
+    pub room_id: String,
+    pub poll_event_id: String,
     pub success: bool,
     pub error: Option<String>,
 }

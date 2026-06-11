@@ -2,9 +2,8 @@ part of 'chat_room_page.dart';
 
 typedef _MessageAudioTranscriptionChangeListener = void Function();
 
-typedef _MessageAudioTranscriptionGlobalChangeListener = void Function(
-  String transcriptionKey,
-);
+typedef _MessageAudioTranscriptionGlobalChangeListener =
+    void Function(String transcriptionKey);
 
 enum _AudioTranscriptionStatus { idle, loading, success, error }
 

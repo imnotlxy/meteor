@@ -18,6 +18,8 @@ class _MessageList extends StatefulWidget {
   final ValueChanged<Set<String>> onMissingReplyReferences;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key) onToggleReaction;
+  final void Function(String pollEventId, String answerId) onVotePoll;
+  final ValueChanged<String> onEndPoll;
 
   const _MessageList({
     super.key,
@@ -38,6 +40,8 @@ class _MessageList extends StatefulWidget {
     required this.onMissingReplyReferences,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
+    required this.onVotePoll,
+    required this.onEndPoll,
   });
 
   @override
@@ -1254,6 +1258,8 @@ class _MessageListState extends State<_MessageList> {
               onOpenReplyTarget: widget.onOpenReplyTarget,
               isReactionTogglePending: widget.isReactionTogglePending,
               onToggleReaction: widget.onToggleReaction,
+              onVotePoll: widget.onVotePoll,
+              onEndPoll: widget.onEndPoll,
             ),
     );
   }

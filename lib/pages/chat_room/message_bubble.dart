@@ -195,6 +195,8 @@ class _MessageBubble extends StatelessWidget {
   final ValueChanged<String> onOpenReplyTarget;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key) onToggleReaction;
+  final void Function(String pollEventId, String answerId) onVotePoll;
+  final ValueChanged<String> onEndPoll;
 
   const _MessageBubble({
     required this.roomId,
@@ -214,6 +216,8 @@ class _MessageBubble extends StatelessWidget {
     required this.onOpenReplyTarget,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
+    required this.onVotePoll,
+    required this.onEndPoll,
   });
 
   @override
@@ -258,6 +262,23 @@ class _MessageBubble extends StatelessWidget {
             roomId: roomId,
             message: message,
             bodyStyle: bodyStyle,
+          )
+        : message.hasPoll
+        ? _PollMessageContent(
+            message: message,
+            chatFontScale: chatFontScale,
+            onVote: (answerId) {
+              final eventId = message.eventId;
+              if (eventId != null) {
+                onVotePoll(eventId, answerId);
+              }
+            },
+            onEndPoll: () {
+              final eventId = message.eventId;
+              if (eventId != null) {
+                onEndPoll(eventId);
+              }
+            },
           )
         : _CachedMessageText(
             cacheId: message.id,
@@ -549,6 +570,253 @@ class _MessageBubble extends StatelessWidget {
   BorderRadius _bubbleRadius() {
     const radius = Radius.circular(12);
     return const BorderRadius.all(radius);
+  }
+}
+
+class _PollMessageContent extends StatelessWidget {
+  final ChatMessage message;
+  final double chatFontScale;
+  final ValueChanged<String> onVote;
+  final VoidCallback onEndPoll;
+
+  const _PollMessageContent({
+    required this.message,
+    required this.chatFontScale,
+    required this.onVote,
+    required this.onEndPoll,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final poll = message.poll;
+    if (poll == null) {
+      return const SizedBox.shrink();
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final totalVotes = poll.resultsVisible ? poll.totalVotes : 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.poll_outlined,
+              size: 18,
+              color: message.isMe
+                  ? colorScheme.onPrimary
+                  : colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                poll.question,
+                style: _scaledChatTextStyle(
+                  textTheme.titleSmall?.copyWith(
+                        color: message.isMe
+                            ? colorScheme.onPrimary
+                            : colorScheme.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ) ??
+                      TextStyle(
+                        color: message.isMe
+                            ? colorScheme.onPrimary
+                            : colorScheme.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ),
+                  chatFontScale,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        for (final answer in poll.answers)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: _PollAnswerButton(
+              answer: answer,
+              totalVotes: totalVotes,
+              isOutgoing: message.isMe,
+              chatFontScale: chatFontScale,
+              resultsVisible: poll.resultsVisible,
+              isClosed: poll.isClosed,
+              onTap: () => onVote(answer.id),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _pollStatusText(poll),
+                style: _scaledChatTextStyle(
+                  textTheme.bodySmall?.copyWith(
+                        color: message.isMe
+                            ? colorScheme.onPrimary.withValues(alpha: 0.78)
+                            : colorScheme.onSurfaceVariant,
+                      ) ??
+                      TextStyle(
+                        color: message.isMe
+                            ? colorScheme.onPrimary.withValues(alpha: 0.78)
+                            : colorScheme.onSurfaceVariant,
+                      ),
+                  chatFontScale,
+                ),
+              ),
+            ),
+            if (message.isMe && !poll.isClosed) ...[
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: onEndPoll,
+                style: TextButton.styleFrom(
+                  foregroundColor: message.isMe
+                      ? colorScheme.onPrimary
+                      : colorScheme.primary,
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text('End poll'),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _pollStatusText(ChatPoll poll) {
+    if (poll.isClosed) {
+      final voteText = poll.totalVotes == 1
+          ? '1 vote'
+          : '${poll.totalVotes} votes';
+      return 'Poll ended · $voteText';
+    }
+    if (!poll.resultsVisible) {
+      return 'Results hidden until poll ends';
+    }
+    return poll.totalVotes == 1 ? '1 vote' : '${poll.totalVotes} votes';
+  }
+}
+
+class _PollAnswerButton extends StatelessWidget {
+  final ChatPollAnswer answer;
+  final int totalVotes;
+  final bool isOutgoing;
+  final bool resultsVisible;
+  final bool isClosed;
+  final double chatFontScale;
+  final VoidCallback onTap;
+
+  const _PollAnswerButton({
+    required this.answer,
+    required this.totalVotes,
+    required this.isOutgoing,
+    required this.resultsVisible,
+    required this.isClosed,
+    required this.chatFontScale,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final progress = !resultsVisible || totalVotes <= 0
+        ? 0.0
+        : answer.voteCount / totalVotes;
+    final foregroundColor = isOutgoing
+        ? colorScheme.onPrimary
+        : colorScheme.onSurface;
+    final borderColor = answer.isSelected
+        ? (isOutgoing ? colorScheme.onPrimary : colorScheme.primary)
+        : (isOutgoing
+              ? colorScheme.onPrimary.withValues(alpha: 0.38)
+              : colorScheme.outlineVariant);
+    final fillColor = isOutgoing
+        ? colorScheme.onPrimary.withValues(alpha: 0.18)
+        : colorScheme.primaryContainer.withValues(alpha: 0.55);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: isClosed ? null : onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 42),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: borderColor),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: FractionallySizedBox(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: progress.clamp(0.0, 1.0),
+                  child: ColoredBox(color: fillColor),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      answer.isSelected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 18,
+                      color: answer.isSelected
+                          ? (isOutgoing
+                                ? colorScheme.onPrimary
+                                : colorScheme.primary)
+                          : foregroundColor.withValues(alpha: 0.72),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        answer.text,
+                        style: _scaledChatTextStyle(
+                          textTheme.bodyMedium?.copyWith(
+                                color: foregroundColor,
+                              ) ??
+                              TextStyle(color: foregroundColor),
+                          chatFontScale,
+                        ),
+                      ),
+                    ),
+                    if (resultsVisible) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '${answer.voteCount}',
+                        style: _scaledChatTextStyle(
+                          textTheme.labelMedium?.copyWith(
+                                color: foregroundColor.withValues(alpha: 0.82),
+                                fontWeight: FontWeight.w700,
+                              ) ??
+                              TextStyle(
+                                color: foregroundColor.withValues(alpha: 0.82),
+                                fontWeight: FontWeight.w700,
+                              ),
+                          chatFontScale,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

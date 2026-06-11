@@ -10,6 +10,7 @@ class _ComposeBar extends StatelessWidget {
   final double chatFontScale;
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
+  final Future<void> Function() onCreatePoll;
   final VoidCallback onCancelReply;
   final VoidCallback onCancelEdit;
 
@@ -23,6 +24,7 @@ class _ComposeBar extends StatelessWidget {
     required this.chatFontScale,
     required this.onSend,
     required this.onPickImages,
+    required this.onCreatePoll,
     required this.onCancelReply,
     required this.onCancelEdit,
   });
@@ -71,6 +73,7 @@ class _ComposeBar extends StatelessWidget {
                     isPickingImages: isPickingImages,
                     isEditing: editingMessage != null,
                     onPickImages: onPickImages,
+                    onCreatePoll: onCreatePoll,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -198,11 +201,13 @@ class _AttachmentButton extends StatelessWidget {
   final bool isPickingImages;
   final bool isEditing;
   final Future<void> Function() onPickImages;
+  final Future<void> Function() onCreatePoll;
 
   const _AttachmentButton({
     required this.isPickingImages,
     required this.isEditing,
     required this.onPickImages,
+    required this.onCreatePoll,
   });
 
   @override
@@ -262,10 +267,22 @@ class _AttachmentButton extends StatelessWidget {
             label: 'Camera',
           ),
         ),
+        PopupMenuItem(
+          value: _AttachmentAction.poll,
+          child: _AttachmentMenuItem(icon: Icons.poll_outlined, label: 'Poll'),
+        ),
       ],
     );
-    if (action == _AttachmentAction.image) {
-      await onPickImages();
+    switch (action) {
+      case _AttachmentAction.image:
+        await onPickImages();
+      case _AttachmentAction.poll:
+        await onCreatePoll();
+      case _AttachmentAction.video:
+      case _AttachmentAction.file:
+      case _AttachmentAction.camera:
+      case null:
+        break;
     }
   }
 }
@@ -415,4 +432,4 @@ class _AttachmentMenuItem extends StatelessWidget {
   }
 }
 
-enum _AttachmentAction { image, video, file, camera }
+enum _AttachmentAction { image, video, file, camera, poll }

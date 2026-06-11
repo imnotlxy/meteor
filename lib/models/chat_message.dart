@@ -11,6 +11,40 @@ class ChatMessageReaction {
   });
 }
 
+/// A single answer option in a poll message.
+class ChatPollAnswer {
+  final String id;
+  final String text;
+  final int voteCount;
+  final bool isSelected;
+
+  const ChatPollAnswer({
+    required this.id,
+    required this.text,
+    required this.voteCount,
+    this.isSelected = false,
+  });
+}
+
+/// Represents a Matrix poll embedded in a chat message.
+class ChatPoll {
+  final String question;
+  final List<ChatPollAnswer> answers;
+  final int totalVotes;
+  final int maxSelections;
+  final bool resultsVisible;
+  final bool isClosed;
+
+  const ChatPoll({
+    required this.question,
+    required this.answers,
+    required this.totalVotes,
+    this.maxSelections = 1,
+    this.resultsVisible = true,
+    this.isClosed = false,
+  });
+}
+
 /// Represents a single chat message in a room.
 class ChatMessage {
   final String id;
@@ -31,6 +65,7 @@ class ChatMessage {
   final int? audioSize;
   final List<int> audioWaveform;
   final bool isVoiceMessage;
+  final ChatPoll? poll;
   final DateTime timestamp;
   final bool isMe;
   final bool canDelete;
@@ -42,6 +77,8 @@ class ChatMessage {
   bool get hasImage => imageSource != null;
 
   bool get hasAudio => audioSource != null;
+
+  bool get hasPoll => poll != null;
 
   Duration? get audioDuration => audioDurationMillis == null
       ? null
@@ -56,6 +93,9 @@ class ChatMessage {
     }
     if (hasAudio) {
       return isVoiceMessage ? 'Voice message' : 'Audio';
+    }
+    if (hasPoll) {
+      return 'Poll: ${poll!.question}';
     }
     return 'Message';
   }
@@ -79,6 +119,7 @@ class ChatMessage {
     this.audioSize,
     this.audioWaveform = const [],
     this.isVoiceMessage = false,
+    this.poll,
     required this.timestamp,
     this.isMe = false,
     this.canDelete = false,

@@ -36,7 +36,16 @@ use matrix_sdk::{
             },
         },
         events::{
-            InitialStateEvent, MessageLikeEventType,
+            AnyMessageLikeEventContent, InitialStateEvent, MessageLikeEventType,
+            poll::{
+                start::PollKind,
+                unstable_end::UnstablePollEndEventContent,
+                unstable_response::UnstablePollResponseEventContent,
+                unstable_start::{
+                    NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers,
+                    UnstablePollStartContentBlock,
+                },
+            },
             room::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
@@ -118,6 +127,25 @@ struct MessageAudioPreviewData {
     size: Option<u64>,
     waveform: Vec<u32>,
     is_voice_message: bool,
+}
+
+#[derive(Clone)]
+struct PollAnswerPreviewData {
+    id: String,
+    text: String,
+}
+
+#[derive(Clone)]
+struct PollPreviewData {
+    question: String,
+    answers: Vec<PollAnswerPreviewData>,
+    max_selections: u32,
+}
+
+#[derive(Default)]
+struct PollResultData {
+    counts_by_answer_id: HashMap<String, u32>,
+    selections_by_sender: HashMap<String, Vec<String>>,
 }
 
 pub struct RoomMediaPage {
@@ -1939,6 +1967,7 @@ fn apply_timeline_diffs(
     own_user_id: &UserId,
 ) -> Vec<ChatMessagesDiffResponse> {
     let mut message_diffs = Vec::new();
+    let mut should_rebuild_for_poll_update = false;
 
     for diff in diffs {
         match diff {
@@ -1947,7 +1976,13 @@ fn apply_timeline_diffs(
                 let appended = values
                     .iter()
                     .filter_map(|item| {
-                        timeline_item_to_chat_message(item, permissions, own_user_id)
+                        should_rebuild_for_poll_update |= timeline_item_is_poll_related(item);
+                        timeline_item_to_chat_message(
+                            item,
+                            permissions,
+                            own_user_id,
+                            &HashMap::new(),
+                        )
                     })
                     .collect::<Vec<_>>();
                 items.extend(values);
@@ -1978,7 +2013,13 @@ fn apply_timeline_diffs(
                 messages.clear();
             }
             VectorDiff::PushFront { value } => {
-                let message = timeline_item_to_chat_message(&value, permissions, own_user_id);
+                should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
+                let message = timeline_item_to_chat_message(
+                    &value,
+                    permissions,
+                    own_user_id,
+                    &HashMap::new(),
+                );
                 items.insert(0, value);
                 if let Some(message) = message {
                     messages.insert(0, message.clone());
@@ -1994,7 +2035,13 @@ fn apply_timeline_diffs(
             }
             VectorDiff::PushBack { value } => {
                 let index = messages.len() as u32;
-                let message = timeline_item_to_chat_message(&value, permissions, own_user_id);
+                should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
+                let message = timeline_item_to_chat_message(
+                    &value,
+                    permissions,
+                    own_user_id,
+                    &HashMap::new(),
+                );
                 items.push(value);
                 if let Some(message) = message {
                     messages.push(message.clone());
@@ -2044,7 +2091,13 @@ fn apply_timeline_diffs(
             VectorDiff::Insert { index, value } => {
                 if index <= items.len() {
                     let message_index = visible_message_count_before(items, index);
-                    let message = timeline_item_to_chat_message(&value, permissions, own_user_id);
+                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
+                    let message = timeline_item_to_chat_message(
+                        &value,
+                        permissions,
+                        own_user_id,
+                        &HashMap::new(),
+                    );
                     items.insert(index, value);
                     if let Some(message) = message {
                         messages.insert(message_index, message.clone());
@@ -2062,10 +2115,20 @@ fn apply_timeline_diffs(
             VectorDiff::Set { index, value } => {
                 if index < items.len() {
                     let message_index = visible_message_count_before(items, index);
-                    let previous_message =
-                        timeline_item_to_chat_message(&items[index], permissions, own_user_id);
-                    let next_message =
-                        timeline_item_to_chat_message(&value, permissions, own_user_id);
+                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&items[index]);
+                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
+                    let previous_message = timeline_item_to_chat_message(
+                        &items[index],
+                        permissions,
+                        own_user_id,
+                        &HashMap::new(),
+                    );
+                    let next_message = timeline_item_to_chat_message(
+                        &value,
+                        permissions,
+                        own_user_id,
+                        &HashMap::new(),
+                    );
                     items[index] = value;
                     match (previous_message, next_message) {
                         (Some(previous), Some(next)) if previous != next => {
@@ -2108,6 +2171,7 @@ fn apply_timeline_diffs(
             VectorDiff::Remove { index } => {
                 if index < items.len() {
                     let message_index = visible_message_count_before(items, index);
+                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&items[index]);
                     if timeline_item_is_visible_message(&items[index]) {
                         messages.remove(message_index);
                         message_diffs.push(chat_messages_diff(
@@ -2154,6 +2218,21 @@ fn apply_timeline_diffs(
         }
     }
 
+    if should_rebuild_for_poll_update {
+        let rebuilt_messages = timeline_items_to_chat_messages(items, permissions, own_user_id);
+        if rebuilt_messages != *messages {
+            *messages = rebuilt_messages.clone();
+            return vec![chat_messages_diff(
+                room_id,
+                ChatMessagesDiffKind::Reset,
+                0,
+                0,
+                rebuilt_messages,
+                &typing_users,
+            )];
+        }
+    }
+
     message_diffs
 }
 
@@ -2162,9 +2241,12 @@ fn timeline_items_to_chat_messages(
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
 ) -> Vec<ChatMessageData> {
+    let poll_results = poll_results_from_timeline_items(items);
     items
         .iter()
-        .filter_map(|item| timeline_item_to_chat_message(item, permissions, own_user_id))
+        .filter_map(|item| {
+            timeline_item_to_chat_message(item, permissions, own_user_id, &poll_results)
+        })
         .collect()
 }
 
@@ -2292,7 +2374,11 @@ fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
         return false;
     };
     let content = event.content();
-    if content.as_message().is_some() || content.is_unable_to_decrypt() {
+    if content.as_message().is_some()
+        || content.is_poll()
+        || content.is_unable_to_decrypt()
+        || poll_preview_from_event(event).is_some()
+    {
         return true;
     }
 
@@ -2300,10 +2386,21 @@ fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
     timeline_item_to_system_message(content, &sender_id).is_some()
 }
 
+fn timeline_item_is_poll_related(item: &TimelineItem) -> bool {
+    let Some(event) = item.as_event() else {
+        return false;
+    };
+    event.content().is_poll()
+        || poll_preview_from_event(event).is_some()
+        || poll_response_from_event(event).is_some()
+        || poll_end_from_event(event)
+}
+
 fn timeline_item_to_chat_message(
     item: &TimelineItem,
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
+    poll_results: &HashMap<String, PollResultData>,
 ) -> Option<ChatMessageData> {
     let event = item.as_event()?;
     let content = event.content();
@@ -2318,10 +2415,22 @@ fn timeline_item_to_chat_message(
         ),
         _ => (sender_id.clone(), None),
     };
+    let poll_state = content.as_poll();
+    let poll_preview = poll_preview_from_event(event);
     let (body, formatted_body, image_preview, audio_preview, is_edited) = if let Some(message) =
         content.as_message()
     {
         message_body_and_media_previews(message)
+    } else if let Some(poll_state) = poll_state {
+        (
+            poll_state.results().question,
+            None,
+            None,
+            None,
+            poll_state.is_edit(),
+        )
+    } else if let Some(poll_preview) = poll_preview.as_ref() {
+        (poll_preview.question.clone(), None, None, None, false)
     } else if content.is_unable_to_decrypt() {
         (
             "Unable to decrypt message".to_string(),
@@ -2357,7 +2466,7 @@ fn timeline_item_to_chat_message(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let is_system = !content.is_message() && !content.is_unable_to_decrypt();
+    let is_system = !content.is_message() && !content.is_poll() && !content.is_unable_to_decrypt();
     let can_delete = event_id.is_some()
         && !is_system
         && !content.is_redacted()
@@ -2379,6 +2488,15 @@ fn timeline_item_to_chat_message(
         && is_supported_edit_type
         && event.is_editable();
     let reply_to_event_id = reply_to_event_id(event);
+    let poll = poll_state
+        .map(|poll_state| chat_poll_data_from_state(poll_state, own_user_id))
+        .or_else(|| {
+            poll_preview.and_then(|poll_preview| {
+                event_id.as_deref().map(|event_id| {
+                    chat_poll_data(event_id, poll_preview, poll_results, own_user_id)
+                })
+            })
+        });
 
     Some(ChatMessageData {
         id,
@@ -2410,6 +2528,7 @@ fn timeline_item_to_chat_message(
         is_voice_message: audio_preview
             .as_ref()
             .is_some_and(|audio| audio.is_voice_message),
+        poll,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
         can_delete,
@@ -2417,6 +2536,249 @@ fn timeline_item_to_chat_message(
         is_edited,
         reactions,
         reply_to_event_id,
+    })
+}
+
+fn chat_poll_data_from_state(
+    poll_state: &matrix_sdk_ui::timeline::PollState,
+    own_user_id: &UserId,
+) -> ChatPollData {
+    let result = poll_state.results();
+    let own_user_id = own_user_id.as_str();
+    let answers = result
+        .answers
+        .into_iter()
+        .map(|answer| {
+            let voters = result.votes.get(&answer.id).cloned().unwrap_or_default();
+            ChatPollAnswerData {
+                id: answer.id,
+                text: answer.text,
+                vote_count: voters.len() as u32,
+                is_selected: voters.iter().any(|user_id| user_id == own_user_id),
+            }
+        })
+        .collect::<Vec<_>>();
+    let total_votes = result
+        .votes
+        .values()
+        .flat_map(|voters| voters.iter())
+        .collect::<BTreeSet<_>>()
+        .len() as u32;
+
+    let is_closed = result.end_time.is_some();
+    let results_visible = is_closed || matches!(result.kind, PollKind::Disclosed);
+
+    ChatPollData {
+        question: result.question,
+        answers,
+        total_votes,
+        max_selections: u32::try_from(result.max_selections).unwrap_or(1),
+        results_visible,
+        is_closed,
+    }
+}
+
+fn poll_results_from_timeline_items(
+    items: &[Arc<TimelineItem>],
+) -> HashMap<String, PollResultData> {
+    let mut selections_by_poll_and_sender: HashMap<String, HashMap<String, Vec<String>>> =
+        HashMap::new();
+
+    for item in items {
+        let Some(event) = item.as_event() else {
+            continue;
+        };
+        let Some((poll_event_id, selections)) = poll_response_from_event(event) else {
+            continue;
+        };
+        if selections.is_empty() {
+            continue;
+        }
+        selections_by_poll_and_sender
+            .entry(poll_event_id)
+            .or_default()
+            .insert(event.sender().to_string(), selections);
+    }
+
+    selections_by_poll_and_sender
+        .into_iter()
+        .map(|(poll_event_id, selections_by_sender)| {
+            let mut counts_by_answer_id = HashMap::new();
+            for selections in selections_by_sender.values() {
+                for answer_id in selections {
+                    *counts_by_answer_id.entry(answer_id.clone()).or_insert(0) += 1;
+                }
+            }
+            (
+                poll_event_id,
+                PollResultData {
+                    counts_by_answer_id,
+                    selections_by_sender,
+                },
+            )
+        })
+        .collect()
+}
+
+fn chat_poll_data(
+    event_id: &str,
+    poll: PollPreviewData,
+    poll_results: &HashMap<String, PollResultData>,
+    own_user_id: &UserId,
+) -> ChatPollData {
+    let empty_results = PollResultData::default();
+    let results = poll_results.get(event_id).unwrap_or(&empty_results);
+    let own_selections = results
+        .selections_by_sender
+        .get(own_user_id.as_str())
+        .cloned()
+        .unwrap_or_default();
+    let answers = poll
+        .answers
+        .into_iter()
+        .map(|answer| ChatPollAnswerData {
+            vote_count: *results.counts_by_answer_id.get(&answer.id).unwrap_or(&0),
+            is_selected: own_selections
+                .iter()
+                .any(|selection| selection == &answer.id),
+            id: answer.id,
+            text: answer.text,
+        })
+        .collect::<Vec<_>>();
+    let total_votes = results.selections_by_sender.len() as u32;
+
+    ChatPollData {
+        question: poll.question,
+        answers,
+        total_votes,
+        max_selections: poll.max_selections,
+        results_visible: true,
+        is_closed: false,
+    }
+}
+
+fn poll_preview_from_event(
+    event: &matrix_sdk_ui::timeline::EventTimelineItem,
+) -> Option<PollPreviewData> {
+    let raw_json = event.original_json()?.json().get();
+    let json: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    let event_type = json.get("type")?.as_str()?;
+    if event_type != "m.poll.start" && event_type != "org.matrix.msc3381.poll.start" {
+        return None;
+    }
+
+    let content = json.get("content")?;
+    let poll = content
+        .get("m.poll")
+        .or_else(|| content.get("poll"))
+        .or_else(|| content.get("org.matrix.msc3381.poll.start"))?;
+    let question = poll
+        .get("question")
+        .and_then(text_block_plain_text)
+        .or_else(|| content.get("m.text").and_then(text_block_plain_text))
+        .or_else(|| {
+            content
+                .get("body")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "Poll".to_string());
+    let answers = poll
+        .get("answers")?
+        .as_array()?
+        .iter()
+        .filter_map(|answer| {
+            let id = answer.get("id")?.as_str()?.to_string();
+            let text = answer.get("text").and_then(text_block_plain_text)?;
+            Some(PollAnswerPreviewData { id, text })
+        })
+        .collect::<Vec<_>>();
+    if answers.is_empty() {
+        return None;
+    }
+    let max_selections = poll
+        .get("max_selections")
+        .and_then(|value| value.as_u64())
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(1)
+        .max(1);
+
+    Some(PollPreviewData {
+        question,
+        answers,
+        max_selections,
+    })
+}
+
+fn poll_end_from_event(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> bool {
+    let Some(raw_json) = event.original_json().map(|json| json.json().get()) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+        return false;
+    };
+    matches!(
+        json.get("type").and_then(|value| value.as_str()),
+        Some("m.poll.end" | "org.matrix.msc3381.poll.end")
+    )
+}
+
+fn poll_response_from_event(
+    event: &matrix_sdk_ui::timeline::EventTimelineItem,
+) -> Option<(String, Vec<String>)> {
+    let raw_json = event.original_json()?.json().get();
+    let json: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    let event_type = json.get("type")?.as_str()?;
+    if event_type != "m.poll.response" && event_type != "org.matrix.msc3381.poll.response" {
+        return None;
+    }
+
+    let content = json.get("content")?;
+    let poll_event_id = content
+        .get("m.relates_to")?
+        .get("event_id")?
+        .as_str()?
+        .to_string();
+    let selections_value = content
+        .get("m.selections")
+        .or_else(|| content.get("selections"))
+        .or_else(|| {
+            content
+                .get("org.matrix.msc3381.poll.response")
+                .and_then(|response| response.get("answers"))
+        })
+        .or_else(|| {
+            content
+                .get("org.matrix.msc3381.poll.response")
+                .and_then(|response| response.get("selections"))
+        })?;
+    let selections = selections_value
+        .as_array()?
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+
+    Some((poll_event_id, selections))
+}
+
+fn text_block_plain_text(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        return Some(text.to_string());
+    }
+
+    let representations = value.as_array()?;
+    representations.iter().find_map(|representation| {
+        let mimetype = representation
+            .get("mimetype")
+            .and_then(|value| value.as_str())
+            .unwrap_or("text/plain");
+        if mimetype != "text/plain" {
+            return None;
+        }
+        representation
+            .get("body")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
     })
 }
 
@@ -3076,6 +3438,102 @@ pub async fn delete_room_message(room_id: &str, event_id: &str) -> Result<(), St
         .redact(&item_id, None)
         .await
         .map_err(|error| format!("Failed to delete message: {error}"))
+}
+
+pub async fn send_room_poll(
+    room_id: &str,
+    question: String,
+    answers: Vec<String>,
+    hide_results_until_closed: bool,
+) -> Result<(), String> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err("Poll question cannot be empty".to_string());
+    }
+
+    let answers = answers
+        .into_iter()
+        .map(|answer| answer.trim().to_string())
+        .filter(|answer| !answer.is_empty())
+        .take(20)
+        .enumerate()
+        .map(|(index, answer)| UnstablePollAnswer::new(format!("meteor-answer-{index}"), answer))
+        .collect::<Vec<_>>();
+    if answers.len() < 2 {
+        return Err("A poll needs at least two answers".to_string());
+    }
+
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+    let fallback = poll_fallback_text(question, &answers);
+    let answers = UnstablePollAnswers::try_from(answers)
+        .map_err(|_| "A poll can contain between 1 and 20 answers".to_string())?;
+    let mut poll = UnstablePollStartContentBlock::new(question, answers);
+    poll.kind = if hide_results_until_closed {
+        PollKind::Undisclosed
+    } else {
+        PollKind::Disclosed
+    };
+    let content = NewUnstablePollStartEventContent::plain_text(fallback, poll);
+
+    room_timeline
+        .timeline
+        .send(AnyMessageLikeEventContent::UnstablePollStart(
+            content.into(),
+        ))
+        .await
+        .map_err(|error| format!("Failed to send poll: {error}"))?;
+    Ok(())
+}
+
+fn poll_fallback_text(question: &str, answers: &[UnstablePollAnswer]) -> String {
+    let mut text = format!("Poll: {question}");
+    for (index, answer) in answers.iter().enumerate() {
+        text.push_str(&format!("\n{}. {}", index + 1, answer.text));
+    }
+    text
+}
+
+pub async fn end_room_poll(room_id: &str, poll_event_id: &str) -> Result<(), String> {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+    let poll_event_id = matrix_sdk::ruma::EventId::parse(poll_event_id)
+        .map_err(|error| format!("Invalid poll event id: {error}"))?;
+    let content = UnstablePollEndEventContent::new("Poll ended", poll_event_id);
+
+    room_timeline
+        .timeline
+        .send(AnyMessageLikeEventContent::UnstablePollEnd(content))
+        .await
+        .map_err(|error| format!("Failed to end poll: {error}"))?;
+    Ok(())
+}
+
+pub async fn send_room_poll_vote(
+    room_id: &str,
+    poll_event_id: &str,
+    answer_id: String,
+) -> Result<(), String> {
+    let answer_id = answer_id.trim();
+    if answer_id.is_empty() {
+        return Err("Poll answer cannot be empty".to_string());
+    }
+
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+    let poll_event_id = matrix_sdk::ruma::EventId::parse(poll_event_id)
+        .map_err(|error| format!("Invalid poll event id: {error}"))?;
+    let content = UnstablePollResponseEventContent::new(vec![answer_id.to_string()], poll_event_id);
+
+    room_timeline
+        .timeline
+        .send(AnyMessageLikeEventContent::UnstablePollResponse(content))
+        .await
+        .map_err(|error| format!("Failed to send poll vote: {error}"))?;
+    Ok(())
 }
 
 pub async fn toggle_room_message_reaction(

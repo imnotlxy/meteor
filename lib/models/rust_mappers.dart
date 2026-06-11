@@ -147,6 +147,7 @@ extension ChatMessageDataMapper on ChatMessageData {
       audioSize: audioSize?.toInt(),
       audioWaveform: audioWaveform,
       isVoiceMessage: isVoiceMessage,
+      poll: poll?.toUiModel(),
       timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
       isMe: isMe,
       canDelete: canDelete,
@@ -162,6 +163,28 @@ extension ChatMessageDataMapper on ChatMessageData {
           )
           .toList(),
       replyToEventId: replyToEventId,
+    );
+  }
+}
+
+extension ChatPollDataMapper on ChatPollData {
+  ChatPoll toUiModel() {
+    return ChatPoll(
+      question: question,
+      answers: answers
+          .map(
+            (answer) => ChatPollAnswer(
+              id: answer.id,
+              text: answer.text,
+              voteCount: answer.voteCount,
+              isSelected: answer.isSelected,
+            ),
+          )
+          .toList(),
+      totalVotes: totalVotes,
+      maxSelections: maxSelections,
+      resultsVisible: resultsVisible,
+      isClosed: isClosed,
     );
   }
 }

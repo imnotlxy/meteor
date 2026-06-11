@@ -118,6 +118,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final StreamSubscription _deleteMessageSubscription;
   late final StreamSubscription _editMessageSubscription;
   late final StreamSubscription _toggleReactionSubscription;
+  late final StreamSubscription _sendPollSubscription;
+  late final StreamSubscription _endPollSubscription;
+  late final StreamSubscription _sendPollVoteSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
   String? _lastReadReceiptMessageId;
@@ -319,6 +322,45 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             context,
           ).showSnackBar(SnackBar(content: Text(error)));
         });
+    _sendPollSubscription = SendPollResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId || response.success) {
+        return;
+      }
+
+      final error = response.error ?? 'Failed to create poll';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    });
+    _endPollSubscription = EndPollResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId || response.success) {
+        return;
+      }
+
+      final error = response.error ?? 'Failed to end poll';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    });
+    _sendPollVoteSubscription = SendPollVoteResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId || response.success) {
+        return;
+      }
+
+      final error = response.error ?? 'Failed to vote';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error)));
+    });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
   }
 
@@ -343,6 +385,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _deleteMessageSubscription.cancel();
     _editMessageSubscription.cancel();
     _toggleReactionSubscription.cancel();
+    _sendPollSubscription.cancel();
+    _endPollSubscription.cancel();
+    _sendPollVoteSubscription.cancel();
     _textController.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -900,6 +945,189 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _pendingReactionToggles.remove(eventId);
     }
     return removed;
+  }
+
+  void _votePoll(String pollEventId, String answerId) {
+    SendPollVoteRequest(
+      roomId: widget.roomId,
+      pollEventId: pollEventId,
+      answerId: answerId,
+    ).sendSignalToRust();
+  }
+
+  Future<void> _confirmEndPoll(String pollEventId) async {
+    final shouldEnd = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('End poll?'),
+        content: const Text(
+          'This closes the poll and prevents more votes. For hidden-result polls, results become visible after ending.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('End poll'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || shouldEnd != true) {
+      return;
+    }
+
+    EndPollRequest(
+      roomId: widget.roomId,
+      pollEventId: pollEventId,
+    ).sendSignalToRust();
+  }
+
+  Future<void> _showCreatePollDialog() async {
+    final questionController = TextEditingController();
+    final answerControllers = [
+      TextEditingController(),
+      TextEditingController(),
+    ];
+
+    var hideResultsUntilClosed = false;
+    final poll =
+        await showDialog<
+          ({String question, List<String> answers, bool hideResultsUntilClosed})
+        >(
+          context: context,
+          builder: (context) => StatefulBuilder(
+            builder: (context, setDialogState) {
+              final colorScheme = Theme.of(context).colorScheme;
+              return AlertDialog(
+                title: const Text('Create poll'),
+                content: SizedBox(
+                  width: 420,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextField(
+                          controller: questionController,
+                          autofocus: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Question',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        for (
+                          var index = 0;
+                          index < answerControllers.length;
+                          index++
+                        )
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: answerControllers[index],
+                                    decoration: InputDecoration(
+                                      labelText: 'Option ${index + 1}',
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                if (answerControllers.length > 2)
+                                  IconButton(
+                                    tooltip: 'Remove option',
+                                    color: colorScheme.error,
+                                    icon: const Icon(
+                                      Icons.remove_circle_outline,
+                                    ),
+                                    onPressed: () {
+                                      final controller = answerControllers
+                                          .removeAt(index);
+                                      controller.dispose();
+                                      setDialogState(() {});
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: answerControllers.length >= 20
+                                ? null
+                                : () {
+                                    answerControllers.add(
+                                      TextEditingController(),
+                                    );
+                                    setDialogState(() {});
+                                  },
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add option'),
+                          ),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Show results after poll ends'),
+                          subtitle: const Text(
+                            'Votes are hidden while the poll is open',
+                          ),
+                          value: hideResultsUntilClosed,
+                          onChanged: (value) {
+                            setDialogState(() {
+                              hideResultsUntilClosed = value;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      final question = questionController.text.trim();
+                      final answers = answerControllers
+                          .map((controller) => controller.text.trim())
+                          .where((answer) => answer.isNotEmpty)
+                          .toList();
+                      if (question.isEmpty || answers.length < 2) {
+                        return;
+                      }
+                      Navigator.of(context).pop((
+                        question: question,
+                        answers: answers,
+                        hideResultsUntilClosed: hideResultsUntilClosed,
+                      ));
+                    },
+                    child: const Text('Create'),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+
+    questionController.dispose();
+    for (final controller in answerControllers) {
+      controller.dispose();
+    }
+
+    if (!mounted || poll == null) {
+      return;
+    }
+    SendPollRequest(
+      roomId: widget.roomId,
+      question: poll.question,
+      answers: poll.answers,
+      hideResultsUntilClosed: poll.hideResultsUntilClosed,
+    ).sendSignalToRust();
   }
 
   void _submitComposeAction() {
@@ -1479,6 +1707,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                               _requestMissingReplyMessages,
                           isReactionTogglePending: _isReactionTogglePending,
                           onToggleReaction: _toggleMessageReaction,
+                          onVotePoll: _votePoll,
+                          onEndPoll: _confirmEndPoll,
                         ),
                         PositionedDirectional(
                           end: 16,
@@ -1515,6 +1745,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               chatFontScale: chatFontScale,
               onSend: _submitComposeAction,
               onPickImages: _pickAndSendImages,
+              onCreatePoll: _showCreatePollDialog,
               onCancelReply: _cancelReply,
               onCancelEdit: _cancelEdit,
             ),

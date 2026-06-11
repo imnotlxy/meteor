@@ -529,6 +529,65 @@ pub async fn handle_toggle_message_reaction_requests() {
     }
 }
 
+pub async fn handle_send_poll_requests() {
+    let receiver = SendPollRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result = client::send_room_poll(
+            &request.room_id,
+            request.question,
+            request.answers,
+            request.hide_results_until_closed,
+        )
+        .await;
+        SendPollResponse {
+            room_id: request.room_id,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
+    }
+}
+
+pub async fn handle_end_poll_requests() {
+    let receiver = EndPollRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result = client::end_room_poll(&request.room_id, &request.poll_event_id).await;
+        EndPollResponse {
+            room_id: request.room_id,
+            poll_event_id: request.poll_event_id,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
+    }
+}
+
+pub async fn handle_send_poll_vote_requests() {
+    let receiver = SendPollVoteRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result = client::send_room_poll_vote(
+            &request.room_id,
+            &request.poll_event_id,
+            request.answer_id.clone(),
+        )
+        .await;
+        SendPollVoteResponse {
+            room_id: request.room_id,
+            poll_event_id: request.poll_event_id,
+            answer_id: request.answer_id,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
+    }
+}
+
 pub async fn handle_discover_rooms_requests() {
     let receiver = RequestDiscoverRooms::get_dart_signal_receiver();
 
