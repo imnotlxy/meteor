@@ -192,6 +192,7 @@ class _MessageBubble extends StatelessWidget {
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<ChatMessage> onEditMessage;
+  final ValueChanged<String> onOpenReplyTarget;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key) onToggleReaction;
 
@@ -210,6 +211,7 @@ class _MessageBubble extends StatelessWidget {
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onEditMessage,
+    required this.onOpenReplyTarget,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
   });
@@ -273,6 +275,12 @@ class _MessageBubble extends StatelessWidget {
                 message: repliedToMessage,
                 isMe: isMe,
                 chatFontScale: chatFontScale,
+                onTap: () {
+                  final replyToEventId = message.replyToEventId;
+                  if (replyToEventId != null) {
+                    onOpenReplyTarget(replyToEventId);
+                  }
+                },
               ),
               const SizedBox(height: 8),
               messageContent,
@@ -885,11 +893,13 @@ class _BubbleReplyPreview extends StatelessWidget {
   final ChatMessage? message;
   final bool isMe;
   final double chatFontScale;
+  final VoidCallback onTap;
 
   const _BubbleReplyPreview({
     required this.message,
     required this.isMe,
     required this.chatFontScale,
+    required this.onTap,
   });
 
   @override
@@ -906,58 +916,69 @@ class _BubbleReplyPreview extends StatelessWidget {
         ? colorScheme.onPrimary.withValues(alpha: 0.82)
         : colorScheme.onSurfaceVariant;
 
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Row(
-        children: [
-          Container(
-            width: 3,
-            height: 30,
+    return Semantics(
+      button: true,
+      label: 'Jump to replied message',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            width: double.infinity,
             decoration: BoxDecoration(
-              color: foreground,
-              borderRadius: BorderRadius.circular(2),
+              color: background,
+              borderRadius: BorderRadius.circular(10),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            child: Row(
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _scaledChatTextStyleOrNull(
-                    textTheme.labelSmall?.copyWith(
-                      color: foreground,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    chatFontScale,
+                Container(
+                  width: 3,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: foreground,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  preview,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _scaledChatTextStyleOrNull(
-                    textTheme.bodySmall?.copyWith(
-                      color: previewColor,
-                      height: 1.2,
-                    ),
-                    chatFontScale,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _scaledChatTextStyleOrNull(
+                          textTheme.labelSmall?.copyWith(
+                            color: foreground,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          chatFontScale,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        preview,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _scaledChatTextStyleOrNull(
+                          textTheme.bodySmall?.copyWith(
+                            color: previewColor,
+                            height: 1.2,
+                          ),
+                          chatFontScale,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

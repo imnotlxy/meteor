@@ -95,6 +95,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const int _expandedPreviousMessagesPageSize = 100;
   static const int _viewportFillPreviousMessagesPageLimit = 4;
   static const int _missingReplyBackfillPageLimit = 12;
+  static const int _replyJumpBackfillPageLimit = 12;
   static const int _initialPreviousMessagesTargetBacklog = 120;
   static const int _maxPreviousMessagesTargetBacklog = 1024;
   static const double _previousMessagesHighWatermarkMultiplier = 1.5;
@@ -120,6 +121,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   List<String> _typingUsers = [];
   String? _lastReadReceiptMessageId;
   String? _pendingSearchJumpMessageId;
+  String? _pendingReplyJumpEventId;
+  bool _isTracingPendingReplyPath = false;
   bool _canSend = false;
   bool _hasHandledTwoPaneTransition = false;
   bool _isLoading = true;
@@ -137,6 +140,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   int _messageExtentRevision = 0;
   int _messageDataRevision = 0;
   int _missingReplyBackfillPagesRequested = 0;
+  int _pendingReplyJumpBackfillPagesLoaded = 0;
   final Set<String> _missingReplyEventIds = <String>{};
   final Map<String, Set<String>> _pendingReactionToggles = {};
 
@@ -173,6 +177,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           _jumpToBottom();
         }
         _scrollToPendingMessageSearchResult();
+        _scrollToPendingReplyTarget();
         _loadPreviousMessagesIfViewportUnderfilled();
         _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
       });
@@ -201,6 +206,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               _jumpToBottom();
             }
             _scrollToPendingMessageSearchResult();
+            _scrollToPendingReplyTarget();
             _loadPreviousMessagesIfViewportUnderfilled();
             _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
           });
@@ -236,11 +242,19 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) {
                 _loadPreviousMessagesIfViewportUnderfilled();
+                final stoppedPendingReplyJump =
+                    _recordPendingReplyJumpBackfillResult(
+                      reachedStart: response.reachedStart,
+                    );
                 if (shouldContinueBacklogFill) {
                   _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
                 }
-                if (shouldContinueMissingReplyBackfill) {
+                if (!stoppedPendingReplyJump &&
+                    shouldContinueMissingReplyBackfill) {
                   _continueMissingReplyBackfill();
+                }
+                if (!stoppedPendingReplyJump) {
+                  _scrollToPendingReplyTarget();
                 }
               }
             });
@@ -249,6 +263,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           if (!response.success) {
             _isFillingPreviousMessagesBacklog = false;
             _isBackfillingMissingReplies = false;
+            _clearPendingReplyJump();
             final error = response.error ?? 'Failed to load previous messages';
             ScaffoldMessenger.of(
               context,
@@ -311,6 +326,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     if (oldWidget.roomId != widget.roomId) {
       _MessageAudioPlaybackController.instance.stopForRoom(oldWidget.roomId);
       _pendingSearchJumpMessageId = null;
+      _clearPendingReplyJump();
       RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
     }
   }
@@ -391,6 +407,160 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _pendingSearchJumpMessageId = null;
       }
     });
+  }
+
+  void _jumpToReplyTarget(String eventId) {
+    _pendingReplyJumpEventId = eventId;
+    _pendingReplyJumpBackfillPagesLoaded = 0;
+    _scrollToPendingReplyTarget();
+    if (!_hasMessageWithEventId(eventId)) {
+      _requestPendingReplyJumpBackfill(eventId, resetBackfillBudget: true);
+    }
+  }
+
+  void _scrollToPendingReplyTarget() {
+    final eventId = _pendingReplyJumpEventId;
+    if (eventId == null) {
+      return;
+    }
+
+    if (!_hasMessageWithEventId(eventId)) {
+      _tracePendingReplyPath();
+      return;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingReplyJumpEventId != eventId) {
+        return;
+      }
+
+      final didScroll =
+          _messageListKey.currentState?.scrollToMessageWithEventId(
+            eventId,
+            tracePath: true,
+          ) ??
+          false;
+      if (didScroll) {
+        _pendingReplyJumpEventId = null;
+      }
+    });
+  }
+
+  void _tracePendingReplyPath() {
+    final eventId = _pendingReplyJumpEventId;
+    if (eventId == null ||
+        _isTracingPendingReplyPath ||
+        !_scrollController.hasClients) {
+      return;
+    }
+
+    final position = _scrollController.position;
+    final target = position.maxScrollExtent;
+    final distance = target - position.pixels;
+    if (distance <= 1) {
+      _requestPendingReplyJumpBackfill(eventId);
+      return;
+    }
+
+    _isTracingPendingReplyPath = true;
+    unawaited(
+      _scrollController
+          .animateTo(
+            target,
+            duration: _replyPathTraceScrollDuration(
+              distance,
+              position.viewportDimension,
+            ),
+            curve: Curves.easeInOutCubic,
+          )
+          .whenComplete(() {
+            _isTracingPendingReplyPath = false;
+            if (!mounted || _pendingReplyJumpEventId != eventId) {
+              return;
+            }
+
+            if (_hasMessageWithEventId(eventId)) {
+              _scrollToPendingReplyTarget();
+              return;
+            }
+
+            _requestPendingReplyJumpBackfill(eventId);
+          }),
+    );
+  }
+
+  void _requestPendingReplyJumpBackfill(
+    String eventId, {
+    bool resetBackfillBudget = false,
+  }) {
+    if (_pendingReplyJumpEventId != eventId ||
+        _hasMessageWithEventId(eventId)) {
+      return;
+    }
+
+    if (!_hasMorePreviousMessages ||
+        _pendingReplyJumpBackfillPagesLoaded >= _replyJumpBackfillPageLimit) {
+      _stopPendingReplyJump(showUnavailableMessage: true);
+      return;
+    }
+
+    _requestMissingReplyMessages({
+      eventId,
+    }, resetBackfillBudget: resetBackfillBudget);
+  }
+
+  void _clearPendingReplyJump() {
+    _pendingReplyJumpEventId = null;
+    _pendingReplyJumpBackfillPagesLoaded = 0;
+    _isTracingPendingReplyPath = false;
+  }
+
+  void _stopPendingReplyJump({required bool showUnavailableMessage}) {
+    final eventId = _pendingReplyJumpEventId;
+    _clearPendingReplyJump();
+    if (eventId != null) {
+      _missingReplyEventIds.remove(eventId);
+      if (_missingReplyEventIds.isEmpty) {
+        _isBackfillingMissingReplies = false;
+        _missingReplyBackfillPagesRequested = 0;
+      }
+    }
+    if (!showUnavailableMessage || !mounted) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Original message is unavailable')),
+    );
+  }
+
+  bool _recordPendingReplyJumpBackfillResult({required bool reachedStart}) {
+    final eventId = _pendingReplyJumpEventId;
+    if (eventId == null || _hasMessageWithEventId(eventId)) {
+      return false;
+    }
+
+    _pendingReplyJumpBackfillPagesLoaded++;
+    if (!reachedStart &&
+        _pendingReplyJumpBackfillPagesLoaded < _replyJumpBackfillPageLimit) {
+      return false;
+    }
+
+    _stopPendingReplyJump(showUnavailableMessage: true);
+    return true;
+  }
+
+  Duration _replyPathTraceScrollDuration(
+    double distance,
+    double viewportHeight,
+  ) {
+    if (distance <= 1 || viewportHeight <= 0) {
+      return const Duration(milliseconds: 220);
+    }
+
+    final screenCount = distance / viewportHeight;
+    final milliseconds = (280 + screenCount * 190).clamp(360, 1800).round();
+    return Duration(milliseconds: milliseconds);
   }
 
   bool _hasMessageWithId(String messageId) {
@@ -502,7 +672,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     ).sendSignalToRust();
   }
 
-  void _requestMissingReplyMessages(Set<String> eventIds) {
+  void _requestMissingReplyMessages(
+    Set<String> eventIds, {
+    bool resetBackfillBudget = false,
+  }) {
     final unresolvedEventIds = eventIds
         .where((eventId) => !_hasMessageWithEventId(eventId))
         .toSet();
@@ -510,7 +683,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
-    if (!_isBackfillingMissingReplies) {
+    if (resetBackfillBudget || !_isBackfillingMissingReplies) {
       _missingReplyBackfillPagesRequested = 0;
     }
     _missingReplyEventIds.addAll(unresolvedEventIds);
@@ -1253,6 +1426,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       onOpenImage: _openImageGallery,
                       onReplyToMessage: _replyToMessage,
                       onEditMessage: _editMessage,
+                      onOpenReplyTarget: _jumpToReplyTarget,
                       onMissingReplyReferences: _requestMissingReplyMessages,
                       isReactionTogglePending: _isReactionTogglePending,
                       onToggleReaction: _toggleMessageReaction,

@@ -14,6 +14,7 @@ class _MessageList extends StatefulWidget {
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<ChatMessage> onEditMessage;
+  final ValueChanged<String> onOpenReplyTarget;
   final ValueChanged<Set<String>> onMissingReplyReferences;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key) onToggleReaction;
@@ -33,6 +34,7 @@ class _MessageList extends StatefulWidget {
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onEditMessage,
+    required this.onOpenReplyTarget,
     required this.onMissingReplyReferences,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
@@ -74,7 +76,15 @@ class _MessageListState extends State<_MessageList> {
   Map<String, ChatMessage> _replyLookupByEventId = const {};
   Set<String> _lastReportedMissingReplyEventIds = const {};
 
-  bool scrollToMessage(String messageId) {
+  bool scrollToMessageWithEventId(String eventId, {bool tracePath = false}) {
+    final message = _messagesByEventId()[eventId];
+    if (message == null) {
+      return false;
+    }
+    return scrollToMessage(message.id, tracePath: tracePath);
+  }
+
+  bool scrollToMessage(String messageId, {bool tracePath = false}) {
     final messageIndex = widget.messages.indexWhere(
       (message) => message.id == messageId,
     );
@@ -94,20 +104,55 @@ class _MessageListState extends State<_MessageList> {
     final maxScroll = (_geometry.estimatedTotalExtent - viewportHeight)
         .clamp(0.0, double.infinity)
         .toDouble();
+    final currentPixels = widget.scrollController.position.pixels;
+    if (_isMessageFullyVisible(
+      itemStart: itemStart,
+      itemEnd: itemEnd,
+      viewportStart: currentPixels,
+      viewportHeight: viewportHeight,
+    )) {
+      return true;
+    }
+
     final target = (itemStart - (viewportHeight - itemExtent) / 2)
         .clamp(0.0, maxScroll)
         .toDouble();
 
     _geometry.requestWindowRefresh();
     _scheduleViewportMaintenance();
+    final distance = (target - currentPixels).abs();
     unawaited(
       widget.scrollController.animateTo(
         target,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+        duration: tracePath
+            ? _traceScrollDuration(distance, viewportHeight)
+            : const Duration(milliseconds: 220),
+        curve: tracePath ? Curves.easeInOutCubic : Curves.easeOutCubic,
       ),
     );
     return true;
+  }
+
+  bool _isMessageFullyVisible({
+    required double itemStart,
+    required double itemEnd,
+    required double viewportStart,
+    required double viewportHeight,
+  }) {
+    const visibilityTolerance = 1.0;
+    final viewportEnd = viewportStart + viewportHeight;
+    return itemStart >= viewportStart - visibilityTolerance &&
+        itemEnd <= viewportEnd + visibilityTolerance;
+  }
+
+  Duration _traceScrollDuration(double distance, double viewportHeight) {
+    if (distance <= 1 || viewportHeight <= 0) {
+      return const Duration(milliseconds: 220);
+    }
+
+    final screenCount = distance / viewportHeight;
+    final milliseconds = (280 + screenCount * 190).clamp(360, 1800).round();
+    return Duration(milliseconds: milliseconds);
   }
 
   @override
@@ -1206,6 +1251,7 @@ class _MessageListState extends State<_MessageList> {
               onOpenImage: widget.onOpenImage,
               onReplyToMessage: widget.onReplyToMessage,
               onEditMessage: widget.onEditMessage,
+              onOpenReplyTarget: widget.onOpenReplyTarget,
               isReactionTogglePending: widget.isReactionTogglePending,
               onToggleReaction: widget.onToggleReaction,
             ),
