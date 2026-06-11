@@ -16,4 +16,5 @@ pub struct DirectChatUsersResponse {
 pub struct DirectChatUserData {
     pub display_name: String,
     pub mxid: String,
+    pub avatar_url: Option<String>,
 }

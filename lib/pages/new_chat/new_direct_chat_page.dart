@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/widgets/avatar.dart';
 
 /// New direct chat page backed by Matrix user directory search and DM creation.
 class NewDirectChatPage extends StatefulWidget {
@@ -168,7 +169,11 @@ class _DirectChatUserTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       enabled: onTap != null || isPending,
-      leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+      leading: Avatar(
+        name: user.displayName,
+        avatarUrl: user.avatarUrl,
+        radius: 20,
+      ),
       title: Text(user.displayName),
       subtitle: Text(user.mxid),
       trailing: isPending

@@ -33,8 +33,13 @@ class DiscoverRoomEntry {
 class DirectChatUserEntry {
   final String displayName;
   final String mxid;
+  final String? avatarUrl;
 
-  const DirectChatUserEntry({required this.displayName, required this.mxid});
+  const DirectChatUserEntry({
+    required this.displayName,
+    required this.mxid,
+    this.avatarUrl,
+  });
 }
 
 extension RoomSummaryDataMapper on RoomSummaryData {
@@ -186,6 +191,7 @@ extension DirectChatUsersResponseMapper on DirectChatUsersResponse {
           (user) => DirectChatUserEntry(
             displayName: user.displayName,
             mxid: user.mxid,
+            avatarUrl: user.avatarUrl,
           ),
         )
         .toList();

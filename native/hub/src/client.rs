@@ -28,7 +28,7 @@ use matrix_sdk::{
     ruma::{
         DeviceId, RoomOrAliasId, ServerName, UInt, UserId,
         api::client::{
-            profile::DisplayName,
+            profile::{AvatarUrl, DisplayName},
             receipt::create_receipt::v3::ReceiptType,
             room::{
                 Visibility,
@@ -537,6 +537,7 @@ pub async fn search_direct_chat_users(query: &str) -> Vec<DirectChatUserData> {
             DirectChatUserData {
                 display_name: user.display_name.unwrap_or_else(|| mxid.clone()),
                 mxid,
+                avatar_url: user.avatar_url.map(|url| url.to_string()),
             }
         })
         .collect();
@@ -556,9 +557,18 @@ pub async fn search_direct_chat_users(query: &str) -> Vec<DirectChatUserData> {
         return Vec::new();
     };
     let mxid = user_id.to_string();
+    let avatar_url = client
+        .account()
+        .fetch_profile_field_of_static::<AvatarUrl>(user_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|url| url.to_string());
+
     vec![DirectChatUserData {
         display_name: display_name.unwrap_or_else(|| mxid.clone()),
         mxid,
+        avatar_url,
     }]
 }
 
