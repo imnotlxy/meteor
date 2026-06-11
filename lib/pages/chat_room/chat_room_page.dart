@@ -100,6 +100,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const int _maxPreviousMessagesTargetBacklog = 1024;
   static const double _previousMessagesHighWatermarkMultiplier = 1.5;
   static const double _historyBoundaryViewportFraction = 0.25;
+  static const double _jumpToBottomButtonViewportThreshold = 1;
   static const Duration _previousMessagesBacklogGrowthCooldown = Duration(
     seconds: 4,
   );
@@ -134,6 +135,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _queuedPreviousMessagesLoad = false;
   bool _isPickingImages = false;
   bool _isBackfillingMissingReplies = false;
+  bool _showJumpToBottomButton = false;
   ChatMessage? _replyingToMessage;
   ChatMessage? _editingMessage;
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
@@ -326,6 +328,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     if (oldWidget.roomId != widget.roomId) {
       _MessageAudioPlaybackController.instance.stopForRoom(oldWidget.roomId);
       _pendingSearchJumpMessageId = null;
+      _showJumpToBottomButton = false;
       _clearPendingReplyJump();
       RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
     }
@@ -627,6 +630,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _onScroll() {
+    _updateJumpToBottomButtonVisibility();
+
     if (!_scrollController.hasClients ||
         _isLoading ||
         !_hasMorePreviousMessages) {
@@ -838,6 +843,28 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
     final position = _scrollController.position;
     return position.pixels <= position.minScrollExtent + 80;
+  }
+
+  void _updateJumpToBottomButtonVisibility() {
+    final shouldShow = _shouldShowJumpToBottomButton;
+    if (shouldShow == _showJumpToBottomButton) {
+      return;
+    }
+
+    setState(() {
+      _showJumpToBottomButton = shouldShow;
+    });
+  }
+
+  bool get _shouldShowJumpToBottomButton {
+    if (!_scrollController.hasClients || _isLoading) {
+      return false;
+    }
+
+    final position = _scrollController.position;
+    final threshold =
+        position.viewportDimension * _jumpToBottomButtonViewportThreshold;
+    return position.pixels - position.minScrollExtent > threshold;
   }
 
   bool _isReactionTogglePending(String eventId, String key) {
@@ -1363,6 +1390,25 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
     _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+    if (_showJumpToBottomButton) {
+      setState(() {
+        _showJumpToBottomButton = false;
+      });
+    }
+  }
+
+  void _animateToBottom() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+
+    unawaited(
+      _scrollController.animateTo(
+        _scrollController.position.minScrollExtent,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   void _handleTwoPaneTransition() {
@@ -1411,25 +1457,52 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
-                  : _MessageList(
-                      key: _messageListKey,
-                      roomId: widget.roomId,
-                      messages: _messages,
-                      extentRevision: _messageExtentRevision,
-                      messageRevision: _messageDataRevision,
-                      typingUsers: _typingUsers,
-                      scrollController: _scrollController,
-                      isLoadingPreviousMessages: _isLoadingPreviousMessages,
-                      hasMorePreviousMessages: _hasMorePreviousMessages,
-                      chatFontScale: chatFontScale,
-                      onOpenUserProfile: _openUserProfile,
-                      onOpenImage: _openImageGallery,
-                      onReplyToMessage: _replyToMessage,
-                      onEditMessage: _editMessage,
-                      onOpenReplyTarget: _jumpToReplyTarget,
-                      onMissingReplyReferences: _requestMissingReplyMessages,
-                      isReactionTogglePending: _isReactionTogglePending,
-                      onToggleReaction: _toggleMessageReaction,
+                  : Stack(
+                      children: [
+                        _MessageList(
+                          key: _messageListKey,
+                          roomId: widget.roomId,
+                          messages: _messages,
+                          extentRevision: _messageExtentRevision,
+                          messageRevision: _messageDataRevision,
+                          typingUsers: _typingUsers,
+                          scrollController: _scrollController,
+                          isLoadingPreviousMessages: _isLoadingPreviousMessages,
+                          hasMorePreviousMessages: _hasMorePreviousMessages,
+                          chatFontScale: chatFontScale,
+                          onOpenUserProfile: _openUserProfile,
+                          onOpenImage: _openImageGallery,
+                          onReplyToMessage: _replyToMessage,
+                          onEditMessage: _editMessage,
+                          onOpenReplyTarget: _jumpToReplyTarget,
+                          onMissingReplyReferences:
+                              _requestMissingReplyMessages,
+                          isReactionTogglePending: _isReactionTogglePending,
+                          onToggleReaction: _toggleMessageReaction,
+                        ),
+                        PositionedDirectional(
+                          end: 16,
+                          bottom: 16,
+                          child: AnimatedScale(
+                            scale: _showJumpToBottomButton ? 1 : 0.85,
+                            duration: const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
+                            child: AnimatedOpacity(
+                              opacity: _showJumpToBottomButton ? 1 : 0,
+                              duration: const Duration(milliseconds: 160),
+                              curve: Curves.easeOutCubic,
+                              child: IgnorePointer(
+                                ignoring: !_showJumpToBottomButton,
+                                child: FloatingActionButton.small(
+                                  heroTag: 'jump-to-bottom-${widget.roomId}',
+                                  onPressed: _animateToBottom,
+                                  child: const Icon(Icons.arrow_downward),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
             ),
             _ComposeBar(
