@@ -158,7 +158,8 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
   }
 
   void _handleAccountInfoResponse(dynamic signalPack) {
-    final profile = signalPack.message.toUiModel();
+    final response = signalPack.message as AccountInfoResponse;
+    final profile = response.toUiModel();
     if (!mounted || profile == null) {
       return;
     }
