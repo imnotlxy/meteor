@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -13,6 +14,8 @@ import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:image_picker/image_picker.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:meteor/app_settings.dart';
@@ -54,6 +57,36 @@ TextStyle? _scaledChatTextStyleOrNull(TextStyle? style, double fontScale) {
 }
 
 enum _SingleImageSendAction { edit, send }
+
+class _PendingVoiceRecording {
+  final String path;
+  final String fileName;
+  final String mimeType;
+  final Duration duration;
+
+  const _PendingVoiceRecording({
+    required this.path,
+    required this.fileName,
+    required this.mimeType,
+    required this.duration,
+  });
+}
+
+class _VoiceRecordingFormat {
+  final AudioEncoder encoder;
+  final String extension;
+  final String mimeType;
+  final int bitRate;
+  final int sampleRate;
+
+  const _VoiceRecordingFormat({
+    required this.encoder,
+    required this.extension,
+    required this.mimeType,
+    required this.bitRate,
+    required this.sampleRate,
+  });
+}
 
 /// A pure chat content widget that displays messages and a compose bar.
 ///
@@ -110,6 +143,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final GlobalKey<_MessageListState> _messageListKey =
       GlobalKey<_MessageListState>();
   final ImagePicker _imagePicker = ImagePicker();
+  final AudioRecorder _audioRecorder = AudioRecorder();
 
   late final FocusNode _inputFocusNode;
   late final StreamSubscription _messagesSubscription;
@@ -137,8 +171,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isFillingPreviousMessagesBacklog = false;
   bool _queuedPreviousMessagesLoad = false;
   bool _isPickingImages = false;
+  bool _isRecordingVoice = false;
   bool _isBackfillingMissingReplies = false;
   bool _showJumpToBottomButton = false;
+  Stopwatch? _voiceRecordingStopwatch;
+  String? _voiceRecordingPath;
+  _PendingVoiceRecording? _pendingVoiceRecording;
   ChatMessage? _replyingToMessage;
   ChatMessage? _editingMessage;
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
@@ -388,6 +426,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _sendPollSubscription.cancel();
     _endPollSubscription.cancel();
     _sendPollVoteSubscription.cancel();
+    _audioRecorder.dispose();
+    final pendingVoiceRecording = _pendingVoiceRecording;
+    if (pendingVoiceRecording != null) {
+      unawaited(_deleteFileIfExists(pendingVoiceRecording.path));
+    }
+    final voiceRecordingPath = _voiceRecordingPath;
+    if (voiceRecordingPath != null) {
+      unawaited(_deleteFileIfExists(voiceRecordingPath));
+    }
     _textController.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -413,12 +460,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _onTextChanged() {
-    final hasText = _textController.text.trim().isNotEmpty;
-    if (hasText != _canSend) {
+    final canSend =
+        _textController.text.trim().isNotEmpty ||
+        _pendingVoiceRecording != null;
+    if (canSend != _canSend) {
       setState(() {
-        _canSend = hasText;
+        _canSend = canSend;
       });
     }
+  }
+
+  Future<void> _deleteFileIfExists(String path) async {
+    try {
+      await File(path).delete();
+    } catch (_) {}
   }
 
   Future<void> _openMessageSearch() async {
@@ -1136,7 +1191,213 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
+    if (_pendingVoiceRecording != null) {
+      unawaited(_sendPendingVoiceRecording());
+      return;
+    }
+
     _sendMessage();
+  }
+
+  Future<void> _startVoiceRecording() async {
+    if (_isRecordingVoice ||
+        _editingMessage != null ||
+        _textController.text.trim().isNotEmpty ||
+        _pendingVoiceRecording != null) {
+      return;
+    }
+
+    final hasPermission = await _audioRecorder.hasPermission();
+    if (!mounted) {
+      return;
+    }
+    if (!hasPermission) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Microphone permission is required to record audio.'),
+        ),
+      );
+      return;
+    }
+
+    try {
+      final format = await _preferredVoiceRecordingFormat();
+      final tempDir = await getTemporaryDirectory();
+      await tempDir.create(recursive: true);
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = 'voice-$timestamp.${format.extension}';
+      final path = '${tempDir.path}/$fileName';
+      await _audioRecorder.start(
+        RecordConfig(
+          encoder: format.encoder,
+          bitRate: format.bitRate,
+          sampleRate: format.sampleRate,
+          numChannels: 1,
+          noiseSuppress: true,
+          echoCancel: true,
+        ),
+        path: path,
+      );
+      if (!mounted) {
+        await _audioRecorder.stop();
+        unawaited(_deleteFileIfExists(path));
+        return;
+      }
+
+      setState(() {
+        _isRecordingVoice = true;
+        _voiceRecordingPath = path;
+        _voiceRecordingStopwatch = Stopwatch()..start();
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to start recording: $error')),
+      );
+    }
+  }
+
+  Future<_VoiceRecordingFormat> _preferredVoiceRecordingFormat() async {
+    if (!Platform.isIOS && !Platform.isMacOS) {
+      final supportsOpus = await _audioRecorder.isEncoderSupported(
+        AudioEncoder.opus,
+      );
+      if (supportsOpus) {
+        return const _VoiceRecordingFormat(
+          encoder: AudioEncoder.opus,
+          extension: 'ogg',
+          mimeType: 'audio/ogg',
+          bitRate: 32000,
+          sampleRate: 48000,
+        );
+      }
+    }
+
+    return const _VoiceRecordingFormat(
+      encoder: AudioEncoder.aacLc,
+      extension: 'm4a',
+      mimeType: 'audio/mp4',
+      bitRate: 64000,
+      sampleRate: 44100,
+    );
+  }
+
+  String _voiceRecordingMimeType(String path) {
+    final lowerPath = path.toLowerCase();
+    if (lowerPath.endsWith('.ogg') || lowerPath.endsWith('.opus')) {
+      return 'audio/ogg';
+    }
+    return 'audio/mp4';
+  }
+
+  Future<void> _finishVoiceRecording({bool discard = false}) async {
+    if (!_isRecordingVoice) {
+      return;
+    }
+
+    final stopwatch = _voiceRecordingStopwatch?..stop();
+    final recordedPath = await _audioRecorder.stop();
+    final fallbackPath = _voiceRecordingPath;
+    final path = recordedPath ?? fallbackPath;
+    if (!mounted) {
+      if (path != null) {
+        unawaited(_deleteFileIfExists(path));
+      }
+      return;
+    }
+
+    setState(() {
+      _isRecordingVoice = false;
+      _voiceRecordingPath = null;
+      _voiceRecordingStopwatch = null;
+    });
+
+    if (path == null || discard) {
+      if (path != null) {
+        unawaited(_deleteFileIfExists(path));
+      }
+      return;
+    }
+
+    final file = File(path);
+    final exists = await file.exists();
+    final size = exists ? await file.length() : 0;
+    final duration = stopwatch?.elapsed ?? Duration.zero;
+    if (!mounted) {
+      unawaited(_deleteFileIfExists(path));
+      return;
+    }
+    if (!exists || size == 0 || duration < const Duration(milliseconds: 300)) {
+      unawaited(_deleteFileIfExists(path));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Recording was too short.')));
+      return;
+    }
+
+    final pending = _PendingVoiceRecording(
+      path: path,
+      fileName: path.split(Platform.pathSeparator).last,
+      mimeType: _voiceRecordingMimeType(path),
+      duration: duration,
+    );
+    setState(() {
+      _pendingVoiceRecording = pending;
+      _canSend = true;
+    });
+  }
+
+  void _clearPendingVoiceRecording() {
+    final pending = _pendingVoiceRecording;
+    if (pending == null) {
+      return;
+    }
+
+    unawaited(_deleteFileIfExists(pending.path));
+    setState(() {
+      _pendingVoiceRecording = null;
+      _canSend = _textController.text.trim().isNotEmpty;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
+  Future<void> _sendPendingVoiceRecording() async {
+    final pending = _pendingVoiceRecording;
+    if (pending == null) {
+      return;
+    }
+
+    try {
+      final bytes = await File(pending.path).readAsBytes();
+      if (!mounted) {
+        return;
+      }
+
+      SendChatAudio(
+        roomId: widget.roomId,
+        fileName: pending.fileName,
+        mimeType: pending.mimeType,
+        bytes: bytes,
+        durationMillis: pending.duration.inMilliseconds,
+        replyToEventId: _replyingToMessage?.eventId,
+      ).sendSignalToRust();
+      unawaited(_deleteFileIfExists(pending.path));
+      setState(() {
+        _pendingVoiceRecording = null;
+        _canSend = false;
+        _replyingToMessage = null;
+      });
+      _inputFocusNode.requestFocus();
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to send recording: $error')),
+      );
+    }
   }
 
   void _sendMessage() {
@@ -1203,12 +1464,17 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
+    final pendingVoiceRecording = _pendingVoiceRecording;
+    if (pendingVoiceRecording != null) {
+      unawaited(_deleteFileIfExists(pendingVoiceRecording.path));
+    }
     _textController.text = message.body;
     _textController.selection = TextSelection.collapsed(
       offset: _textController.text.length,
     );
     setState(() {
       _canSend = _textController.text.trim().isNotEmpty;
+      _pendingVoiceRecording = null;
       _replyingToMessage = null;
       _editingMessage = message;
     });
@@ -1740,11 +2006,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               focusNode: _inputFocusNode,
               canSend: _canSend,
               isPickingImages: _isPickingImages,
+              isRecordingVoice: _isRecordingVoice,
+              pendingVoiceRecording: _pendingVoiceRecording,
               replyingToMessage: _replyingToMessage,
               editingMessage: _editingMessage,
               chatFontScale: chatFontScale,
               onSend: _submitComposeAction,
               onPickImages: _pickAndSendImages,
+              onStartVoiceRecording: _startVoiceRecording,
+              onFinishVoiceRecording: _finishVoiceRecording,
+              onClearPendingVoiceRecording: _clearPendingVoiceRecording,
               onCreatePoll: _showCreatePollDialog,
               onCancelReply: _cancelReply,
               onCancelEdit: _cancelEdit,

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
@@ -13,6 +14,7 @@ import 'src/bindings/bindings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  JustAudioMediaKit.ensureInitialized();
   final appSupportDirectory = await getApplicationSupportDirectory();
   final dataDir = '${appSupportDirectory.path}${Platform.pathSeparator}meteor';
   await initializeRust(assignRustSignal);

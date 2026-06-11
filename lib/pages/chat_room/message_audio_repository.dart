@@ -211,6 +211,7 @@ class _MessageAudioPlaybackController {
       _processingState = playerState.processingState;
       if (playerState.processingState == ProcessingState.completed) {
         _playing = false;
+        _position = Duration.zero;
         unawaited(_player.pause());
         unawaited(_player.seek(Duration.zero));
       }
@@ -257,11 +258,7 @@ class _MessageAudioPlaybackController {
     if (_activeKey == key &&
         _pendingRequestedKey == null &&
         _processingState != ProcessingState.idle) {
-      if (_playing) {
-        await _player.pause();
-      } else {
-        await _player.play();
-      }
+      await _toggleCurrentPlayback();
       return;
     }
 
@@ -292,7 +289,7 @@ class _MessageAudioPlaybackController {
 
       _duration = _player.duration ?? fallbackDuration;
       await _player.play();
-    } catch (error) {
+    } catch (_) {
       if (requestRevision != _requestRevision || _activeKey != key) {
         return;
       }
@@ -301,6 +298,65 @@ class _MessageAudioPlaybackController {
       _error = 'Failed to play audio';
       _publish();
     }
+  }
+
+  Future<void> playFile({
+    required String key,
+    required String path,
+    required Duration? fallbackDuration,
+  }) async {
+    if (_activeKey == key && _processingState != ProcessingState.idle) {
+      await _toggleCurrentPlayback();
+      return;
+    }
+
+    final requestRevision = ++_requestRevision;
+    _pendingRequestedKey = null;
+    _activeKey = key;
+    _playing = false;
+    _processingState = ProcessingState.loading;
+    _position = Duration.zero;
+    _bufferedPosition = Duration.zero;
+    _duration = fallbackDuration;
+    _error = null;
+    _publish();
+
+    try {
+      await _player.stop();
+      if (requestRevision != _requestRevision || _activeKey != key) {
+        return;
+      }
+
+      await _player.setFilePath(path, preload: true);
+      if (requestRevision != _requestRevision || _activeKey != key) {
+        return;
+      }
+
+      _duration = _player.duration ?? fallbackDuration;
+      await _player.play();
+    } catch (_) {
+      if (requestRevision != _requestRevision || _activeKey != key) {
+        return;
+      }
+      _playing = false;
+      _processingState = ProcessingState.idle;
+      _error = 'Failed to play audio';
+      _publish();
+    }
+  }
+
+  Future<void> _toggleCurrentPlayback() async {
+    if (_playing) {
+      await _player.pause();
+      return;
+    }
+
+    if (_processingState == ProcessingState.completed) {
+      _position = Duration.zero;
+      _publish();
+      await _player.seek(Duration.zero);
+    }
+    await _player.play();
   }
 
   void seek(String key, Duration position) {

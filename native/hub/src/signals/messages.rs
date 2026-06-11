@@ -216,6 +216,16 @@ pub struct SendChatImage {
 }
 
 #[derive(Deserialize, DartSignal)]
+pub struct SendChatAudio {
+    pub room_id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+    pub duration_millis: u32,
+    pub reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct EditChatMessage {
     pub room_id: String,
     pub event_id: String,

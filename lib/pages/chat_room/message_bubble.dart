@@ -1767,6 +1767,7 @@ class _AudioProgressSlider extends StatefulWidget {
   final Color bufferedColor;
   final Color inactiveColor;
   final ValueChanged<Duration>? onSeek;
+  final double height;
 
   const _AudioProgressSlider({
     required this.position,
@@ -1777,6 +1778,7 @@ class _AudioProgressSlider extends StatefulWidget {
     required this.bufferedColor,
     required this.inactiveColor,
     required this.onSeek,
+    this.height = 28,
   });
 
   @override
@@ -1848,7 +1850,7 @@ class _AudioProgressSliderState extends State<_AudioProgressSlider> {
               ? () => setState(() => _dragValue = null)
               : null,
           child: SizedBox(
-            height: 28,
+            height: widget.height,
             child: CustomPaint(
               painter: _AudioWaveProgressPainter(
                 progressFraction: progressFraction,

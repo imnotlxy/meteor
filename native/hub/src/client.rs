@@ -12,7 +12,7 @@ use futures_util::StreamExt;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
-    attachment::{AttachmentInfo, BaseImageInfo},
+    attachment::{AttachmentInfo, BaseAudioInfo, BaseImageInfo},
     authentication::matrix::MatrixSession,
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
@@ -3343,12 +3343,8 @@ pub async fn send_room_image(
         blurhash: None,
         is_animated: None,
     };
-    let in_reply_to = match reply_to_event_id {
-        Some(reply_to_event_id) => match matrix_sdk::ruma::EventId::parse(reply_to_event_id) {
-            Ok(event_id) => Some(event_id),
-            Err(_) => return false,
-        },
-        None => None,
+    let Some(in_reply_to) = parse_optional_reply_to_event_id(reply_to_event_id) else {
+        return false;
     };
     let config = AttachmentConfig {
         info: Some(AttachmentInfo::Image(image_info)),
@@ -3365,6 +3361,56 @@ pub async fn send_room_image(
         .send_attachment(source, parsed_mime_type, config)
         .await
         .is_ok()
+}
+
+pub async fn send_room_audio(
+    room_id: &str,
+    file_name: String,
+    mime_type: String,
+    bytes: Vec<u8>,
+    duration_millis: u32,
+    reply_to_event_id: Option<String>,
+) -> bool {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return false;
+    };
+
+    let parsed_mime_type = mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+    let audio_info = BaseAudioInfo {
+        duration: Some(Duration::from_millis(duration_millis as u64)),
+        size: UInt::new(bytes.len() as u64),
+        waveform: None,
+    };
+    let Some(in_reply_to) = parse_optional_reply_to_event_id(reply_to_event_id) else {
+        return false;
+    };
+    let config = AttachmentConfig {
+        info: Some(AttachmentInfo::Voice(audio_info)),
+        in_reply_to,
+        ..Default::default()
+    };
+    let source = AttachmentSource::Data {
+        bytes,
+        filename: file_name,
+    };
+
+    room_timeline
+        .timeline
+        .send_attachment(source, parsed_mime_type, config)
+        .await
+        .is_ok()
+}
+
+fn parse_optional_reply_to_event_id(
+    reply_to_event_id: Option<String>,
+) -> Option<Option<matrix_sdk::ruma::OwnedEventId>> {
+    match reply_to_event_id {
+        Some(reply_to_event_id) => match matrix_sdk::ruma::EventId::parse(reply_to_event_id) {
+            Ok(event_id) => Some(Some(event_id)),
+            Err(_) => None,
+        },
+        None => Some(None),
+    }
 }
 
 pub async fn edit_room_message(room_id: &str, event_id: &str, body: String) -> Result<(), String> {
