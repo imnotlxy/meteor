@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/widgets/avatar.dart';
 
 /// Discover page for finding public rooms from Matrix room directories.
 class DiscoverPage extends StatefulWidget {
@@ -215,8 +216,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           identifier,
                         );
                         return ListTile(
-                          leading: const CircleAvatar(
-                            child: Icon(Icons.meeting_room_outlined),
+                          leading: Avatar(
+                            name: item.name,
+                            avatarUrl: item.avatarUrl,
                           ),
                           title: Text(item.name),
                           subtitle: Text(item.alias),

@@ -611,12 +611,14 @@ async fn preview_room_alias(client: &Client, query: &str) -> Option<DiscoverRoom
         .map(|alias| alias.to_string())
         .unwrap_or_else(|| query.to_owned());
     let name = preview.name.unwrap_or_else(|| alias.clone());
+    let avatar_url = preview.avatar_url.map(|url| url.to_string());
     let room_id = preview.room_id.to_string();
 
     Some(DiscoverRoomData {
         room_id,
         name,
         alias,
+        avatar_url,
     })
 }
 
@@ -627,12 +629,14 @@ fn room_description_data(room: &RoomDescription) -> DiscoverRoomData {
         .map(ToString::to_string)
         .unwrap_or_else(|| room.room_id.to_string());
     let name = room.name.clone().unwrap_or_else(|| alias.clone());
+    let avatar_url = room.avatar_url.as_ref().map(ToString::to_string);
     let room_id = room.room_id.to_string();
 
     DiscoverRoomData {
         room_id,
         name,
         alias,
+        avatar_url,
     }
 }
 

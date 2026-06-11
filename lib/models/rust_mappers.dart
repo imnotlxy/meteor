@@ -21,11 +21,13 @@ class DiscoverRoomEntry {
   final String roomId;
   final String name;
   final String alias;
+  final String? avatarUrl;
 
   const DiscoverRoomEntry({
     required this.roomId,
     required this.name,
     required this.alias,
+    this.avatarUrl,
   });
 }
 
@@ -178,6 +180,7 @@ extension DiscoverRoomsResponseMapper on DiscoverRoomsResponse {
             roomId: room.roomId,
             name: room.name,
             alias: room.alias,
+            avatarUrl: room.avatarUrl,
           ),
         )
         .toList();
