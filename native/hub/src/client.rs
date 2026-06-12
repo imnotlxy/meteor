@@ -1304,7 +1304,7 @@ async fn build_last_message(room: &Room, room_id: &str) -> Option<RoomMessageBri
 
     let latest = room.latest_event();
     match latest {
-        LatestEventValue::Remote(event) => extract_message(&event, room).await,
+        LatestEventValue::Remote(event) => extract_latest_event(&event, room).await,
         LatestEventValue::RemoteInvite {
             inviter, timestamp, ..
         } => Some(RoomMessageBriefData {
@@ -1343,50 +1343,104 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
 
     let messages = timeline.messages.read().await;
     let latest_message = messages.last()?;
-    let content = if latest_message.body.is_empty() && latest_message.image_source.is_some() {
-        "Sent an image".to_string()
-    } else {
-        latest_message.body.clone()
-    };
     Some(RoomMessageBriefData {
-        content,
+        content: room_preview_from_chat_message(latest_message),
         timestamp_millis: latest_message.timestamp_millis,
         sender_name: latest_message.sender_name.clone(),
     })
 }
 
-fn parse_message_content(event: &TimelineEvent) -> Option<(String, i64, String, Option<String>)> {
-    let raw_json_str = event.raw().json().get();
-    let json: serde_json::Value = serde_json::from_str(raw_json_str).ok()?;
-    let content_value = json.get("content")?;
+fn room_preview_from_chat_message(message: &ChatMessageData) -> String {
+    let body = message.body.trim();
+    if !body.is_empty() {
+        return collapse_whitespace(room_preview_body(body, message.is_edited));
+    }
+    if message.image_source.is_some() {
+        return "Image".to_string();
+    }
+    if message.audio_source.is_some() {
+        return audio_preview_label(message.is_voice_message);
+    }
+    if let Some(poll) = message.poll.as_ref() {
+        return poll.question.clone();
+    }
+
+    "New message".to_string()
+}
+
+fn room_preview_body(body: &str, is_edited: bool) -> &str {
+    if is_edited {
+        return body.strip_prefix("* ").unwrap_or(body);
+    }
+
+    body
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn audio_preview_label(is_voice_message: bool) -> String {
+    if is_voice_message {
+        "Voice message".to_string()
+    } else {
+        "Audio".to_string()
+    }
+}
+
+fn raw_json_value(event: &TimelineEvent) -> Option<serde_json::Value> {
+    serde_json::from_str(event.raw().json().get()).ok()
+}
+
+fn parse_message_content(json: &serde_json::Value) -> Option<String> {
+    let content_value = latest_message_content(json)?;
     let body = content_value
         .get("body")
         .and_then(|v| v.as_str())
         .unwrap_or("")
-        .to_string();
-    let msgtype = content_value
-        .get("msgtype")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+        .trim();
+    let msgtype = content_value.get("msgtype").and_then(|v| v.as_str())?;
     let display_content = match msgtype {
-        "m.text" => body,
-        "m.image" => "Sent an image".to_string(),
-        "m.video" => "Sent a video".to_string(),
-        "m.audio" => "Sent an audio clip".to_string(),
-        "m.file" => "Sent a file".to_string(),
+        "m.text" | "m.notice" | "m.emote" if !body.is_empty() => collapse_whitespace(body),
+        "m.image" => "Image".to_string(),
+        "m.video" => "Video".to_string(),
+        "m.audio" => audio_preview_label(latest_event_is_voice_message(content_value)),
+        "m.file" => "File".to_string(),
         _ => "New message".to_string(),
     };
-    let timestamp_millis = event.timestamp().map(|t| t.get().into()).unwrap_or(0);
-    let sender_id = json
-        .get("sender")
+    Some(display_content)
+}
+
+fn latest_message_content(json: &serde_json::Value) -> Option<&serde_json::Value> {
+    let content = json.get("content")?;
+    let is_replacement = content
+        .get("m.relates_to")
+        .and_then(|relates_to| relates_to.get("rel_type"))
+        .and_then(|value| value.as_str())
+        == Some("m.replace");
+
+    if is_replacement {
+        return content.get("m.new_content").or(Some(content));
+    }
+
+    Some(content)
+}
+
+fn latest_event_is_voice_message(content: &serde_json::Value) -> bool {
+    content.get("org.matrix.msc3245.voice").is_some()
+        || content.get("m.voice").is_some()
+        || content.get("voice").is_some()
+}
+
+fn latest_event_timestamp_millis(event: &TimelineEvent) -> i64 {
+    event.timestamp().map(|t| t.get().into()).unwrap_or(0)
+}
+
+fn latest_event_sender_id(json: &serde_json::Value) -> String {
+    json.get("sender")
         .and_then(|v| v.as_str())
         .unwrap_or("Unknown")
-        .to_string();
-    let event_id = json
-        .get("event_id")
-        .and_then(|v| v.as_str())
-        .map(String::from);
-    Some((display_content, timestamp_millis, sender_id, event_id))
+        .to_string()
 }
 
 async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
@@ -1398,16 +1452,66 @@ async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
         .and_then(|m| m.display_name().map(|d| d.to_owned()))
 }
 
-async fn extract_message(event: &TimelineEvent, room: &Room) -> Option<RoomMessageBriefData> {
-    let (display_content, timestamp_millis, sender_id, _event_id) = parse_message_content(event)?;
+async fn extract_latest_event(event: &TimelineEvent, room: &Room) -> Option<RoomMessageBriefData> {
+    let json = raw_json_value(event)?;
+    let sender_id = latest_event_sender_id(&json);
     let sender_name = get_sender_display_name(room, &sender_id)
         .await
         .unwrap_or(sender_id);
+    let content = parse_message_content(&json)
+        .or_else(|| parse_latest_system_event_content(&json, &sender_name))?;
+
     Some(RoomMessageBriefData {
-        content: display_content,
-        timestamp_millis,
+        content,
+        timestamp_millis: latest_event_timestamp_millis(event),
         sender_name,
     })
+}
+
+fn parse_latest_system_event_content(
+    json: &serde_json::Value,
+    sender_name: &str,
+) -> Option<String> {
+    let event_type = json.get("type")?.as_str()?;
+    match event_type {
+        "m.room.member" => parse_latest_membership_event_content(json, sender_name),
+        "m.room.name" => Some(format!("{sender_name} changed the room name")),
+        "m.room.topic" => Some(format!("{sender_name} changed the room topic")),
+        "m.room.avatar" => Some(format!("{sender_name} changed the room avatar")),
+        "m.room.encryption" => Some("Messages in this room are now encrypted".to_string()),
+        _ => None,
+    }
+}
+
+fn parse_latest_membership_event_content(
+    json: &serde_json::Value,
+    sender_name: &str,
+) -> Option<String> {
+    let content = json.get("content")?;
+    let membership = content.get("membership")?.as_str()?;
+    let previous_content = json
+        .get("unsigned")
+        .and_then(|unsigned| unsigned.get("prev_content"));
+    let previous_membership = previous_content
+        .and_then(|content| content.get("membership"))
+        .and_then(|value| value.as_str());
+    let member_name = content
+        .get("displayname")
+        .and_then(|value| value.as_str())
+        .or_else(|| json.get("state_key").and_then(|value| value.as_str()))
+        .unwrap_or(sender_name);
+
+    match (previous_membership, membership) {
+        (Some("join"), "leave") => Some(format!("{member_name} left the room")),
+        (Some("invite"), "join") => Some(format!("{member_name} accepted the invitation")),
+        (Some("invite"), "leave") => Some(format!("{member_name} declined the invitation")),
+        (_, "join") => Some(format!("{member_name} joined the room")),
+        (_, "invite") => Some(format!("{member_name} was invited")),
+        (_, "ban") => Some(format!("{member_name} was banned")),
+        (_, "knock") => Some(format!("{member_name} requested to join the room")),
+        (_, "leave") => Some(format!("{member_name} left the room")),
+        _ => None,
+    }
 }
 
 pub async fn current_room_list() -> Vec<RoomSummaryData> {
