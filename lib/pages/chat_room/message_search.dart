@@ -244,12 +244,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      appBar: AppBar(
-        title: const Text('Search messages'),
-        backgroundColor: colorScheme.surface,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-      ),
+      appBar: AppBar(title: const Text('Search messages')),
       body: Column(
         children: [
           _SearchBar(
@@ -339,7 +334,6 @@ class _SearchOptionsBar extends StatelessWidget {
 
     return Material(
       color: colorScheme.surface,
-      surfaceTintColor: Colors.transparent,
       child: SizedBox(
         height: 44,
         child: Padding(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/pop_dialog_menu.dart';
 
 /// A list tile widget that displays a summary of a Matrix room.
 ///
@@ -188,11 +189,11 @@ class ContextMenuRegion extends StatelessWidget {
     return isPinned ? 'Unpin' : 'Pin';
   }
 
-  void _showMenu(BuildContext context, Offset globalPosition) {
+  void _showContextMenu(BuildContext context, Offset globalPosition) {
     HapticFeedback.mediumImpact();
     final colorScheme = Theme.of(context).colorScheme;
 
-    showMenu<String>(
+    showPopDialogMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
         globalPosition.dx,
@@ -233,6 +234,8 @@ class ContextMenuRegion extends StatelessWidget {
           ),
         ],
       ],
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
     ).then((value) {
       switch (value) {
         case 'pin':
@@ -248,8 +251,9 @@ class ContextMenuRegion extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onSecondaryTapDown: (details) =>
-          _showMenu(context, details.globalPosition),
-      onLongPressStart: (details) => _showMenu(context, details.globalPosition),
+          _showContextMenu(context, details.globalPosition),
+      onLongPressStart: (details) =>
+          _showContextMenu(context, details.globalPosition),
       child: child,
     );
   }

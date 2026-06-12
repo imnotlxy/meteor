@@ -124,9 +124,6 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
         title: const Text('Members'),
-        backgroundColor: colorScheme.surface,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
         actions: [
           IconButton(
             tooltip: 'Invite users',

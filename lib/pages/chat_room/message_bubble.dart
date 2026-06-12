@@ -463,7 +463,7 @@ class _MessageBubble extends StatelessWidget {
     Offset position,
   ) {
     final colorScheme = Theme.of(context).colorScheme;
-    return showMenu<Object>(
+    return showPopDialogMenu<Object>(
       context: context,
       position: _menuPosition(position),
       constraints: const BoxConstraints(minWidth: 320, maxWidth: 360),
@@ -521,6 +521,8 @@ class _MessageBubble extends StatelessWidget {
             ),
           ),
       ],
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
     );
   }
 
@@ -528,7 +530,7 @@ class _MessageBubble extends StatelessWidget {
     BuildContext context,
     Offset position,
   ) {
-    return showMenu<Object>(
+    return showPopDialogMenu<Object>(
       context: context,
       position: _menuPosition(position),
       constraints: const BoxConstraints(minWidth: 336, maxWidth: 420),

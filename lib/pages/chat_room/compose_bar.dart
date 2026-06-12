@@ -250,7 +250,7 @@ class _AttachmentButton extends StatelessWidget {
     final renderBox = context.findRenderObject() as RenderBox;
     final offset = renderBox.localToGlobal(Offset.zero);
 
-    final action = await showMenu<_AttachmentAction>(
+    final action = await showPopDialogMenu<_AttachmentAction>(
       context: context,
       position: RelativeRect.fromLTRB(
         offset.dx,
@@ -292,6 +292,8 @@ class _AttachmentButton extends StatelessWidget {
           child: _AttachmentMenuItem(icon: Icons.poll_outlined, label: 'Poll'),
         ),
       ],
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
     );
     switch (action) {
       case _AttachmentAction.image:

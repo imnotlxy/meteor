@@ -240,52 +240,50 @@ class _GeneralSettingsPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('General')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
-          Card(
-            margin: EdgeInsets.zero,
-            color: colorScheme.surfaceContainerLow,
-            child: SwitchListTile(
-              secondary: const Icon(Icons.layers_outlined),
-              title: const Text('Pure background'),
-              subtitle: const Text('Use clean neutral surfaces behind chats'),
-              value: settings.usePureBackground,
-              onChanged: (value) =>
-                  _setUsePureBackground(context, settings, value),
-            ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            secondary: const Icon(Icons.layers_outlined),
+            title: const Text('Pure background'),
+            subtitle: const Text('Use clean neutral surfaces behind chats'),
+            value: settings.usePureBackground,
+            onChanged: (value) =>
+                _setUsePureBackground(context, settings, value),
           ),
-          const SizedBox(height: 16),
+          const Divider(),
           _ChatFontScaleCard(
             value: settings.chatFontScale,
             onChanged: (value) => _setChatFontScale(context, settings, value),
           ),
-          const SizedBox(height: 20),
-          Text('Accent color', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 12),
-          Card(
-            margin: EdgeInsets.zero,
-            color: colorScheme.surfaceContainerLow,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  for (final accentColor in AppAccentColor.values)
-                    _AccentColorButton(
-                      accentColor: accentColor,
-                      isSelected: settings.accentColor == accentColor,
-                      onTap: () =>
-                          _selectAccentColor(context, settings, accentColor),
-                    ),
-                ],
-              ),
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'Accent color',
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(color: colorScheme.primary),
             ),
           ),
-          if (!settings.hasLoaded) ...[
-            const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final accentColor in AppAccentColor.values)
+                  _AccentColorButton(
+                    accentColor: accentColor,
+                    isSelected: settings.accentColor == accentColor,
+                    onTap: () =>
+                        _selectAccentColor(context, settings, accentColor),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          if (!settings.hasLoaded)
             LinearProgressIndicator(color: colorScheme.primary),
-          ],
         ],
       ),
     );
@@ -320,192 +318,211 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final percent = (_draftScale * 100).round();
-    return Card(
-      margin: EdgeInsets.zero,
-      color: colorScheme.surfaceContainerLow,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(
+                  Icons.format_size_rounded,
+                  color: colorScheme.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Chat font size',
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Multiplies the system text size in chat rooms',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 58,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: _isSaving
+                      ? SizedBox.square(
+                          dimension: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colorScheme.primary,
+                          ),
+                        )
+                      : Text(
+                          '$percent%',
+                          style: textTheme.titleMedium?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: colorScheme.surface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Icon(
-                    Icons.format_size_rounded,
-                    color: colorScheme.onPrimaryContainer,
+                CircleAvatar(
+                  radius: 14,
+                  backgroundColor: colorScheme.secondaryContainer,
+                  child: Text(
+                    'M',
+                    style: _scaledPreviewTextStyle(
+                      textTheme.labelMedium?.copyWith(
+                        color: colorScheme.onSecondaryContainer,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Chat font size',
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
+                        'Message preview',
+                        style: _scaledPreviewTextStyle(
+                          textTheme.labelMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 4),
                       Text(
-                        'Multiplies the system text size in chat rooms',
-                        style: textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
+                        'The quick brown fox jumps over the lazy dog.',
+                        style: _scaledPreviewTextStyle(
+                          textTheme.bodyMedium?.copyWith(
+                            height: 1.3,
+                            color: colorScheme.onSurface,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
-                SizedBox(
-                  width: 58,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: _isSaving
-                        ? SizedBox.square(
-                            dimension: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: colorScheme.primary,
-                            ),
-                          )
-                        : Text(
-                            '$percent%',
-                            style: textTheme.titleMedium?.copyWith(
-                              color: colorScheme.primary,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                  ),
-                ),
               ],
             ),
-            const SizedBox(height: 16),
-            Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: colorScheme.surface,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+          const SizedBox(height: 14),
+          Slider(
+            min: AppSettingsController.minChatFontScale,
+            max: AppSettingsController.maxChatFontScale,
+            divisions:
+                ((AppSettingsController.maxChatFontScale -
+                            AppSettingsController.minChatFontScale) /
+                        0.05)
+                    .round(),
+            label: '$percent%',
+            value: _draftScale.clamp(
+              AppSettingsController.minChatFontScale,
+              AppSettingsController.maxChatFontScale,
+            ),
+            onChanged: _handleScaleChanged,
+            onChangeStart: (_) {
+              _isDragging = true;
+            },
+            onChangeEnd: (value) {
+              _isDragging = false;
+              unawaited(_persistScale(value));
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Small',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-              ),
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  CircleAvatar(
-                    radius: 14,
-                    backgroundColor: colorScheme.secondaryContainer,
-                    child: Text(
-                      'M',
-                      style: _scaledPreviewTextStyle(
-                        textTheme.labelMedium?.copyWith(
-                          color: colorScheme.onSecondaryContainer,
-                          fontWeight: FontWeight.w800,
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  child: FractionallySizedBox(
+                    widthFactor:
+                        0.3, // 1.0 is 30% of the way between 0.85 and 1.35
+                    alignment: Alignment.centerLeft,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FractionalTranslation(
+                        translation: const Offset(0.5, 0),
+                        child: Text(
+                          'Default',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Message preview',
-                          style: _scaledPreviewTextStyle(
-                            textTheme.labelMedium?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'The quick brown fox jumps over the lazy dog.',
-                          style: _scaledPreviewTextStyle(
-                            textTheme.bodyMedium?.copyWith(
-                              height: 1.3,
-                              color: colorScheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ],
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    'Large',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Slider(
-              min: AppSettingsController.minChatFontScale,
-              max: AppSettingsController.maxChatFontScale,
-              divisions:
-                  ((AppSettingsController.maxChatFontScale -
-                              AppSettingsController.minChatFontScale) /
-                          0.05)
-                      .round(),
-              label: '$percent%',
-              value: _draftScale.clamp(
-                AppSettingsController.minChatFontScale,
-                AppSettingsController.maxChatFontScale,
-              ),
-              onChanged: _handleScaleChanged,
-              onChangeStart: (_) {
-                _isDragging = true;
-              },
-              onChangeEnd: (value) {
-                _isDragging = false;
-                unawaited(_persistScale(value));
-              },
-            ),
-            Row(
-              children: [
-                Text(
-                  'Small',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  'Default',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  'Large',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed:
-                    (_draftScale - AppSettingsController.defaultChatFontScale)
-                            .abs() <
-                        0.005
-                    ? null
-                    : _resetScale,
-                icon: const Icon(Icons.restart_alt_rounded),
-                label: const Text('Reset'),
-              ),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed:
+                  (_draftScale - AppSettingsController.defaultChatFontScale)
+                          .abs() <
+                      0.005
+                  ? null
+                  : _resetScale,
+              icon: const Icon(Icons.restart_alt_rounded),
+              label: const Text('Reset'),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

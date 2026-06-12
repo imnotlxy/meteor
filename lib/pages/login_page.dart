@@ -119,7 +119,6 @@ class _LoginFormState extends State<_LoginForm> {
               labelText: 'Server Endpoint',
               hintText: 'matrix-client.matrix.org',
               prefixIcon: Icon(Icons.dns),
-              border: OutlineInputBorder(),
             ),
             keyboardType: TextInputType.url,
             autofillHints: const [AutofillHints.url],
@@ -142,7 +141,6 @@ class _LoginFormState extends State<_LoginForm> {
               labelText: 'Username',
               hintText: 'alice',
               prefixIcon: Icon(Icons.person),
-              border: OutlineInputBorder(),
             ),
             autofillHints: const [AutofillHints.username],
             enabled: !_isLoading,
@@ -159,7 +157,6 @@ class _LoginFormState extends State<_LoginForm> {
             decoration: const InputDecoration(
               labelText: 'Password',
               prefixIcon: Icon(Icons.lock),
-              border: OutlineInputBorder(),
             ),
             obscureText: true,
             autofillHints: const [AutofillHints.password],

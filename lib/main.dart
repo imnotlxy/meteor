@@ -173,6 +173,13 @@ ThemeData _buildAppTheme({
     colorScheme: colorScheme,
     scaffoldBackgroundColor: colorScheme.surface,
     canvasColor: colorScheme.surface,
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    searchBarTheme: const SearchBarThemeData(
+      elevation: WidgetStatePropertyAll(0),
+    ),
+    inputDecorationTheme: const InputDecorationTheme(
+      border: OutlineInputBorder(),
+    ),
   );
 }
 

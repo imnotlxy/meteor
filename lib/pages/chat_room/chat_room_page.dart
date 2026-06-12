@@ -28,6 +28,7 @@ import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/pop_dialog_menu.dart';
 
 part 'chat_room_header.dart';
 part 'message_list.dart';
@@ -1023,7 +1024,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          TextButton(
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('End poll'),
           ),
@@ -1069,7 +1070,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           autofocus: true,
                           decoration: const InputDecoration(
                             labelText: 'Question',
-                            border: OutlineInputBorder(),
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -1087,7 +1087,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                                     controller: answerControllers[index],
                                     decoration: InputDecoration(
                                       labelText: 'Option ${index + 1}',
-                                      border: const OutlineInputBorder(),
                                     ),
                                   ),
                                 ),
@@ -1935,7 +1934,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       backgroundColor: colorScheme.surface,
       body: Material(
         color: colorScheme.surface,
-        surfaceTintColor: Colors.transparent,
         child: Column(
           children: [
             _ChatHeader(

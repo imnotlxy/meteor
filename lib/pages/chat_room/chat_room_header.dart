@@ -27,7 +27,6 @@ class _ChatHeader extends StatelessWidget {
 
     return Material(
       color: colorScheme.surface,
-      surfaceTintColor: Colors.transparent,
       child: SafeArea(
         bottom: false,
         child: Container(

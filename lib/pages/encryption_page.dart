@@ -176,38 +176,39 @@ class _EncryptionPageState extends State<EncryptionPage> {
       body: status == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.all(16),
               children: [
-                _StatusCard(status: status),
-                const SizedBox(height: 16),
-                _BackupCard(
+                const SizedBox(height: 8),
+                _StatusSection(status: status),
+                const Divider(),
+                _BackupSection(
                   recoveryState: status.recoveryState,
                   isEnabling: _isEnablingBackup,
                   isResetting: _isResettingBackup,
                   onEnable: _showEnableBackupDialog,
                   onReset: _showResetBackupDialog,
                 ),
-                const SizedBox(height: 16),
                 if (needsVerification) ...[
-                  _RecoveryKeyCard(
+                  const Divider(),
+                  _RecoveryKeySection(
                     controller: _recoveryKeyController,
                     isLoading: _isRecovering,
                     onSubmit: _recoverWithKey,
                   ),
-                  const SizedBox(height: 16),
                 ],
-                if (status.activeSas != null) ...[
-                  _SasCard(
+                const Divider(),
+                if (status.activeSas != null)
+                  _SasSection(
                     sas: status.activeSas!,
                     isConfirming: _isConfirming,
                     onOpen: _showSasVerificationDialog,
-                  ),
-                ] else
-                  _DeviceListCard(
+                  )
+                else
+                  _DeviceListSection(
                     devices: status.devices,
                     isStarting: _isStartingSas,
                     onStart: _showSasVerificationDialogForDevice,
                   ),
+                const SizedBox(height: 24),
               ],
             ),
     );
@@ -609,14 +610,14 @@ class _BackupDialogContent extends StatelessWidget {
   }
 }
 
-class _BackupCard extends StatelessWidget {
+class _BackupSection extends StatelessWidget {
   final RecoveryStateData recoveryState;
   final bool isEnabling;
   final bool isResetting;
   final VoidCallback onEnable;
   final VoidCallback onReset;
 
-  const _BackupCard({
+  const _BackupSection({
     required this.recoveryState,
     required this.isEnabling,
     required this.isResetting,
@@ -630,65 +631,63 @@ class _BackupCard extends StatelessWidget {
     final isBusy = isEnabling || isResetting;
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Backup', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(
-              backupEnabled
-                  ? 'Backup is enabled for this account.'
-                  : 'Create a recovery key for new devices.',
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Backup', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(
+            backupEnabled
+                ? 'Backup is enabled for this account.'
+                : 'Create a recovery key for new devices.',
+          ),
+          const SizedBox(height: 12),
+          if (backupEnabled) ...[
+            Row(
+              children: [
+                Icon(Icons.check_circle, color: colorScheme.primary),
+                const SizedBox(width: 8),
+                const Text('Backup enabled'),
+              ],
             ),
             const SizedBox(height: 12),
-            if (backupEnabled) ...[
-              Row(
-                children: [
-                  Icon(Icons.check_circle, color: colorScheme.primary),
-                  const SizedBox(width: 8),
-                  const Text('Backup enabled'),
-                ],
+            FilledButton(
+              onPressed: isBusy ? null : onReset,
+              style: FilledButton.styleFrom(
+                foregroundColor: colorScheme.onError,
+                backgroundColor: colorScheme.error,
               ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: isBusy ? null : onReset,
-                style: FilledButton.styleFrom(
-                  foregroundColor: colorScheme.onError,
-                  backgroundColor: colorScheme.error,
-                ),
-                child: isResetting
-                    ? const SizedBox(
-                        height: 18,
-                        width: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('Reset backup'),
-              ),
-            ] else
-              FilledButton(
-                onPressed: isBusy ? null : onEnable,
-                child: isEnabling
-                    ? const SizedBox(
-                        height: 18,
-                        width: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('Enable backup'),
-              ),
-          ],
-        ),
+              child: isResetting
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Reset backup'),
+            ),
+          ] else
+            FilledButton(
+              onPressed: isBusy ? null : onEnable,
+              child: isEnabling
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Enable backup'),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _StatusCard extends StatelessWidget {
+class _StatusSection extends StatelessWidget {
   final VerificationStatusResponse status;
 
-  const _StatusCard({required this.status});
+  const _StatusSection({required this.status});
 
   @override
   Widget build(BuildContext context) {
@@ -696,31 +695,29 @@ class _StatusCard extends StatelessWidget {
     final verified =
         status.ownDeviceStatus == OwnDeviceVerificationStatusData.verified;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  verified ? Icons.verified_user : Icons.gpp_maybe_outlined,
-                  color: verified ? colorScheme.primary : colorScheme.error,
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  verified
-                      ? 'This device is verified'
-                      : 'This device is unverified',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text('Recovery: ${_recoveryStateLabel(status.recoveryState)}'),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                verified ? Icons.verified_user : Icons.gpp_maybe_outlined,
+                color: verified ? colorScheme.primary : colorScheme.error,
+              ),
+              const SizedBox(width: 12),
+              Text(
+                verified
+                    ? 'This device is verified'
+                    : 'This device is unverified',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text('Recovery: ${_recoveryStateLabel(status.recoveryState)}'),
+        ],
       ),
     );
   }
@@ -735,12 +732,12 @@ class _StatusCard extends StatelessWidget {
   }
 }
 
-class _RecoveryKeyCard extends StatelessWidget {
+class _RecoveryKeySection extends StatelessWidget {
   final TextEditingController controller;
   final bool isLoading;
   final VoidCallback onSubmit;
 
-  const _RecoveryKeyCard({
+  const _RecoveryKeySection({
     required this.controller,
     required this.isLoading,
     required this.onSubmit,
@@ -748,53 +745,48 @@ class _RecoveryKeyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Verify with recovery key',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            const Text('Enter your recovery key to verify this device.'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              enabled: !isLoading,
-              decoration: const InputDecoration(
-                labelText: 'Recovery key',
-                border: OutlineInputBorder(),
-              ),
-              obscureText: true,
-              maxLines: 1,
-            ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: isLoading ? null : onSubmit,
-              child: isLoading
-                  ? const SizedBox(
-                      height: 18,
-                      width: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Verify'),
-            ),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Verify with recovery key',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          const Text('Enter your recovery key to verify this device.'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: controller,
+            enabled: !isLoading,
+            decoration: const InputDecoration(labelText: 'Recovery key'),
+            obscureText: true,
+            maxLines: 1,
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: isLoading ? null : onSubmit,
+            child: isLoading
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Verify'),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _DeviceListCard extends StatelessWidget {
+class _DeviceListSection extends StatelessWidget {
   final List<VerificationDeviceData> devices;
   final bool isStarting;
   final ValueChanged<String> onStart;
 
-  const _DeviceListCard({
+  const _DeviceListSection({
     required this.devices,
     required this.isStarting,
     required this.onStart,
@@ -806,57 +798,53 @@ class _DeviceListCard extends StatelessWidget {
         .where((device) => !device.isCurrentDevice && !device.isVerified)
         .toList();
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Verify with emojis',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            const Text('Choose another device and compare the emojis.'),
-            const SizedBox(height: 8),
-            if (otherDevices.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('No unverified other devices found.'),
-              )
-            else
-              for (final device in otherDevices)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.devices_other_outlined),
-                  title: Text(device.displayName ?? device.deviceId),
-                  subtitle: Text(device.deviceId),
-                  trailing: FilledButton.tonal(
-                    onPressed: isStarting
-                        ? null
-                        : () => onStart(device.deviceId),
-                    child: isStarting
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Start'),
-                  ),
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Verify with emojis',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          const Text('Choose another device and compare the emojis.'),
+          const SizedBox(height: 8),
+          if (otherDevices.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('No unverified other devices found.'),
+            )
+          else
+            for (final device in otherDevices)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.devices_other_outlined),
+                title: Text(device.displayName ?? device.deviceId),
+                subtitle: Text(device.deviceId),
+                trailing: FilledButton.tonal(
+                  onPressed: isStarting ? null : () => onStart(device.deviceId),
+                  child: isStarting
+                      ? const SizedBox(
+                          height: 18,
+                          width: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Start'),
                 ),
-          ],
-        ),
+              ),
+        ],
       ),
     );
   }
 }
 
-class _SasCard extends StatelessWidget {
+class _SasSection extends StatelessWidget {
   final SasVerificationData sas;
   final bool isConfirming;
   final VoidCallback onOpen;
 
-  const _SasCard({
+  const _SasSection({
     required this.sas,
     required this.isConfirming,
     required this.onOpen,
@@ -864,31 +852,29 @@ class _SasCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Emoji verification',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text('Device: ${sas.deviceId}'),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: isConfirming ? null : onOpen,
-              child: isConfirming
-                  ? const SizedBox(
-                      height: 18,
-                      width: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Compare emojis'),
-            ),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Emoji verification',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text('Device: ${sas.deviceId}'),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: isConfirming ? null : onOpen,
+            child: isConfirming
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Compare emojis'),
+          ),
+        ],
       ),
     );
   }

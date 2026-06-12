@@ -362,7 +362,7 @@ class _RoomListPageState extends State<RoomListPage> {
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          TextButton(
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('Leave'),
           ),
@@ -557,27 +557,50 @@ class _RoomListPageState extends State<RoomListPage> {
   Future<void> _openNewChatActions() async {
     final action = await showModalBottomSheet<_NewChatAction>(
       context: context,
+      showDragHandle: true,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.explore_outlined),
-              title: const Text('Discover'),
-              onTap: () => Navigator.of(context).pop(_NewChatAction.discover),
-            ),
-            ListTile(
-              leading: const Icon(Icons.person_add_alt_1_outlined),
-              title: const Text('New Direct Chat'),
-              onTap: () =>
-                  Navigator.of(context).pop(_NewChatAction.newDirectChat),
-            ),
-            ListTile(
-              leading: const Icon(Icons.meeting_room_outlined),
-              title: const Text('New Room'),
-              onTap: () => Navigator.of(context).pop(_NewChatAction.newRoom),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 8,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'New Chat',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+              ),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: const Icon(Icons.explore_outlined),
+                title: const Text('Discover'),
+                subtitle: const Text('Find and join public rooms'),
+                onTap: () => Navigator.of(context).pop(_NewChatAction.discover),
+              ),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: const Icon(Icons.person_add_outlined),
+                title: const Text('Direct Chat'),
+                subtitle: const Text('Start a private conversation'),
+                onTap: () =>
+                    Navigator.of(context).pop(_NewChatAction.newDirectChat),
+              ),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: const Icon(Icons.group_add_outlined),
+                title: const Text('New Room'),
+                subtitle: const Text('Create a new group space'),
+                onTap: () => Navigator.of(context).pop(_NewChatAction.newRoom),
+              ),
+            ],
+          ),
         ),
       ),
     );

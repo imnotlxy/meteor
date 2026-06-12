@@ -238,7 +238,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
               onPressed: () => Navigator.of(context).pop(false),
               child: const Text('Stay'),
             ),
-            FilledButton(
+            TextButton(
               onPressed: () => Navigator.of(context).pop(true),
               child: const Text('Exit'),
             ),

@@ -174,10 +174,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
             TextField(
               controller: _nameController,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'Room Name',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: 'Room Name'),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -186,7 +183,6 @@ class _NewRoomPageState extends State<NewRoomPage> {
               decoration: const InputDecoration(
                 labelText: 'Room Address',
                 hintText: 'local-part or #local-part:server',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -197,7 +193,6 @@ class _NewRoomPageState extends State<NewRoomPage> {
               decoration: const InputDecoration(
                 labelText: 'Room Description',
                 alignLabelWithHint: true,
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -300,7 +295,6 @@ class _InviteeSection extends StatelessWidget {
           decoration: const InputDecoration(
             labelText: 'Search user to invite',
             hintText: '@user:example.com or display name',
-            border: OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: 8),
@@ -338,7 +332,7 @@ class _InviteeSearchResults extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    return Card(
+    return Card.filled(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: ListView.separated(
