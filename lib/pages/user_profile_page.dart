@@ -28,7 +28,12 @@ class UserProfilePage extends StatefulWidget {
 
 class _UserProfilePageState extends State<UserProfilePage> {
   late final StreamSubscription _createDirectChatSubscription;
+  late final StreamSubscription _startVerificationSubscription;
+  late final StreamSubscription _verificationStatusSubscription;
+  late final StreamSubscription _verificationFlowSubscription;
+  UserVerificationStatusResponse? _verificationStatus;
   bool _isOpeningDirectChat = false;
+  bool _isStartingVerification = false;
 
   String get _profileName {
     final name = widget.displayName.trim();
@@ -40,11 +45,23 @@ class _UserProfilePageState extends State<UserProfilePage> {
     super.initState();
     _createDirectChatSubscription = CreateDirectChatResponse.rustSignalStream
         .listen(_handleCreateDirectChatResponse);
+    _startVerificationSubscription = StartUserVerificationResponse
+        .rustSignalStream
+        .listen(_handleStartVerificationResponse);
+    _verificationStatusSubscription = UserVerificationStatusResponse
+        .rustSignalStream
+        .listen(_handleVerificationStatusResponse);
+    _verificationFlowSubscription = VerificationStatusResponse.rustSignalStream
+        .listen(_handleVerificationFlowStatusResponse);
+    _refreshVerificationStatus();
   }
 
   @override
   void dispose() {
     _createDirectChatSubscription.cancel();
+    _startVerificationSubscription.cancel();
+    _verificationStatusSubscription.cancel();
+    _verificationFlowSubscription.cancel();
     super.dispose();
   }
 
@@ -81,6 +98,50 @@ class _UserProfilePageState extends State<UserProfilePage> {
     );
   }
 
+  void _handleStartVerificationResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    if (!mounted ||
+        !_isStartingVerification ||
+        response.userId != widget.userId) {
+      return;
+    }
+
+    setState(() {
+      _isStartingVerification = false;
+    });
+
+    if (!response.success) {
+      _showSnackBar(response.error ?? 'Failed to start verification');
+      _refreshVerificationStatus();
+      return;
+    }
+
+    _showSnackBar('Verification request sent');
+    _refreshVerificationStatus();
+  }
+
+  void _handleVerificationStatusResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    if (!mounted || response.userId != widget.userId) {
+      return;
+    }
+
+    setState(() {
+      _verificationStatus = response;
+    });
+  }
+
+  void _handleVerificationFlowStatusResponse(dynamic signalPack) {
+    final activeSas = signalPack.message.activeSas;
+    if (!mounted || activeSas?.userId != widget.userId) {
+      return;
+    }
+    if (activeSas?.state == SasVerificationStateData.done ||
+        activeSas?.state == SasVerificationStateData.cancelled) {
+      _refreshVerificationStatus();
+    }
+  }
+
   void _openDirectChat() {
     if (_isOpeningDirectChat) {
       return;
@@ -90,6 +151,21 @@ class _UserProfilePageState extends State<UserProfilePage> {
       _isOpeningDirectChat = true;
     });
     CreateDirectChatRequest(userId: widget.userId).sendSignalToRust();
+  }
+
+  void _startVerification() {
+    if (_isStartingVerification) {
+      return;
+    }
+
+    setState(() {
+      _isStartingVerification = true;
+    });
+    StartUserVerificationRequest(userId: widget.userId).sendSignalToRust();
+  }
+
+  void _refreshVerificationStatus() {
+    RequestUserVerificationStatus(userId: widget.userId).sendSignalToRust();
   }
 
   Future<void> _copyMatrixId() async {
@@ -140,15 +216,18 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     avatarUrl: widget.avatarUrl,
                     sourceRoomId: widget.sourceRoomId,
                     onCopyMatrixId: _copyMatrixId,
+                    verified:
+                        _verificationStatus?.status ==
+                        UserVerificationStatusData.verified,
                   ),
                   const SizedBox(height: 18),
                   _ProfileActionRow(
+                    verificationStatus: _verificationStatus?.status,
                     isOpeningDirectChat: _isOpeningDirectChat,
+                    isStartingVerification: _isStartingVerification,
                     onMessage: _openDirectChat,
-                    onCall: () => _showUnavailableAction('Call'),
+                    onVerify: _startVerification,
                   ),
-                  const SizedBox(height: 18),
-                  _MatrixIdInfoCard(matrixId: widget.userId),
                 ],
               ),
             ),
@@ -165,6 +244,7 @@ class _ProfileHero extends StatelessWidget {
   final String? avatarUrl;
   final String? sourceRoomId;
   final VoidCallback onCopyMatrixId;
+  final bool verified;
 
   const _ProfileHero({
     required this.name,
@@ -172,6 +252,7 @@ class _ProfileHero extends StatelessWidget {
     required this.avatarUrl,
     required this.sourceRoomId,
     required this.onCopyMatrixId,
+    required this.verified,
   });
 
   @override
@@ -209,16 +290,22 @@ class _ProfileHero extends StatelessWidget {
               sourceRoomId: sourceRoomId,
             ),
             const SizedBox(height: 22),
-            Text(
-              name,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.headlineSmall?.copyWith(
-                color: colorScheme.onPrimaryContainer,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  name,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.headlineSmall?.copyWith(
+                    color: colorScheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                _VerifiedUserMark(verified: verified),
+              ],
             ),
             const SizedBox(height: 12),
             _CopyableMatrixIdPill(
@@ -318,19 +405,45 @@ class _CopyableMatrixIdPill extends StatelessWidget {
   }
 }
 
+class _VerifiedUserMark extends StatelessWidget {
+  final bool verified;
+
+  const _VerifiedUserMark({required this.verified});
+
+  @override
+  Widget build(BuildContext context) {
+    return verified
+        ? Padding(
+            padding: const EdgeInsets.all(8),
+            child: Icon(
+              verified ? Icons.verified_rounded : Icons.gpp_maybe_rounded,
+              color: Colors.green,
+            ),
+          )
+        : const SizedBox.shrink();
+  }
+}
+
 class _ProfileActionRow extends StatelessWidget {
+  final UserVerificationStatusData? verificationStatus;
   final bool isOpeningDirectChat;
+  final bool isStartingVerification;
   final VoidCallback onMessage;
-  final VoidCallback onCall;
+  final VoidCallback onVerify;
 
   const _ProfileActionRow({
+    required this.verificationStatus,
     required this.isOpeningDirectChat,
+    required this.isStartingVerification,
     required this.onMessage,
-    required this.onCall,
+    required this.onVerify,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isVerified =
+        verificationStatus == UserVerificationStatusData.verified;
+
     return Row(
       children: [
         Expanded(
@@ -353,79 +466,28 @@ class _ProfileActionRow extends StatelessWidget {
           child: SizedBox(
             height: 54,
             child: OutlinedButton.icon(
-              onPressed: onCall,
-              icon: const Icon(Icons.call_rounded),
-              label: const Text('Call'),
+              onPressed: isStartingVerification || isVerified ? null : onVerify,
+              icon: isStartingVerification
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      isVerified
+                          ? Icons.verified_rounded
+                          : Icons.verified_user_rounded,
+                    ),
+              label: Text(
+                isStartingVerification
+                    ? 'Starting…'
+                    : isVerified
+                    ? 'Verified'
+                    : 'Verify',
+              ),
             ),
           ),
         ),
       ],
-    );
-  }
-}
-
-class _MatrixIdInfoCard extends StatelessWidget {
-  final String matrixId;
-
-  const _MatrixIdInfoCard({required this.matrixId});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.52),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: colorScheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Icon(
-                  Icons.alternate_email_rounded,
-                  color: colorScheme.onSecondaryContainer,
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Matrix ID',
-                    style: textTheme.labelLarge?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    matrixId,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurface,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

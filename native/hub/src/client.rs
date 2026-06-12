@@ -19,7 +19,7 @@ use matrix_sdk::{
     encryption::{
         BackupDownloadStrategy, EncryptionSettings, VerificationState,
         recovery::RecoveryState,
-        verification::{SasState, SasVerification},
+        verification::{SasState, SasVerification, VerificationRequest},
     },
     latest_events::LatestEventValue,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
@@ -37,6 +37,11 @@ use matrix_sdk::{
         },
         events::{
             AnyMessageLikeEventContent, InitialStateEvent, MessageLikeEventType,
+            key::verification::{
+                VerificationMethod, accept::SyncKeyVerificationAcceptEvent,
+                key::SyncKeyVerificationKeyEvent, ready::SyncKeyVerificationReadyEvent,
+                request::ToDeviceKeyVerificationRequestEvent, start::SyncKeyVerificationStartEvent,
+            },
             poll::{
                 start::PollKind,
                 unstable_end::UnstablePollEndEventContent,
@@ -52,7 +57,7 @@ use matrix_sdk::{
                 member::MembershipState,
                 message::{
                     FormattedBody, MessageType, RoomMessageEventContent,
-                    RoomMessageEventContentWithoutRelation,
+                    RoomMessageEventContentWithoutRelation, SyncRoomMessageEvent,
                 },
             },
         },
@@ -76,6 +81,8 @@ use rinf::RustSignal;
 
 static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
 static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(|| RwLock::new(None));
+static PENDING_SAS_REQUEST: Lazy<RwLock<Option<PendingSasVerificationRequest>>> =
+    Lazy::new(|| RwLock::new(None));
 static ACTIVE_SAS: Lazy<RwLock<Option<ActiveSasVerification>>> = Lazy::new(|| RwLock::new(None));
 static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
@@ -101,7 +108,16 @@ struct StoredSession {
 }
 
 #[derive(Clone)]
+struct PendingSasVerificationRequest {
+    user_id: String,
+    device_id: String,
+    we_started: bool,
+    request: VerificationRequest,
+}
+
+#[derive(Clone)]
 struct ActiveSasVerification {
+    user_id: String,
     device_id: String,
     sas: SasVerification,
 }
@@ -411,6 +427,12 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     drop(cancel_guard);
 
     clear_room_timelines().await;
+    let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+    *pending_guard = None;
+    drop(pending_guard);
+    let mut sas_guard = ACTIVE_SAS.write().await;
+    *sas_guard = None;
+    drop(sas_guard);
 
     let mut client_guard = CLIENT.write().await;
     *client_guard = Some(client.clone());
@@ -427,6 +449,13 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
         .wait_for_e2ee_initialization_tasks()
         .await;
 
+    register_verification_request_handler(&client);
+    register_room_verification_request_handler(&client);
+    register_room_verification_ready_handler(&client);
+    register_room_verification_start_handler(&client);
+    register_room_verification_accept_handler(&client);
+    register_room_verification_key_handler(&client);
+
     // Send initial room list before starting sync loop
     push_room_list_update_for_client(&client).await;
 
@@ -438,7 +467,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
         let mut next_batch: Option<String> = None;
         let mut backoff_secs = 1u64;
         loop {
-            let mut settings = SyncSettings::default();
+            let mut settings = SyncSettings::default().timeout(Duration::from_secs(2));
             if let Some(token) = &next_batch {
                 settings = settings.token(token.clone());
             }
@@ -464,6 +493,284 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     spawn_recovery_state_listener(client, cancel);
 
     Ok(())
+}
+
+fn register_verification_request_handler(client: &Client) {
+    client.add_event_handler(
+        |event: ToDeviceKeyVerificationRequestEvent, client: Client| async move {
+            spawn(async move {
+                if let Err(error) = store_incoming_sas_verification_request(client, event).await {
+                    send_verification_status_error(error).await;
+                }
+            });
+        },
+    );
+}
+
+fn register_room_verification_request_handler(client: &Client) {
+    client.add_event_handler(
+        |event: SyncRoomMessageEvent, _room: Room, client: Client| async move {
+            spawn(async move {
+                if let Err(error) =
+                    store_incoming_room_sas_verification_request(client, event).await
+                {
+                    send_verification_status_error(error).await;
+                }
+            });
+        },
+    );
+}
+
+fn register_room_verification_ready_handler(client: &Client) {
+    client.add_event_handler(
+        |event: SyncKeyVerificationReadyEvent, client: Client| async move {
+            spawn(async move {
+                if let Err(error) = start_ready_sas_verification(client, event).await {
+                    send_verification_status_error(error).await;
+                }
+            });
+        },
+    );
+}
+
+fn register_room_verification_start_handler(client: &Client) {
+    client.add_event_handler(
+        |event: SyncKeyVerificationStartEvent, client: Client| async move {
+            spawn(async move {
+                if let Err(error) = accept_started_room_sas_verification(client, event).await {
+                    send_verification_status_error(error).await;
+                }
+            });
+        },
+    );
+}
+
+fn register_room_verification_accept_handler(client: &Client) {
+    client.add_event_handler(
+        |event: SyncKeyVerificationAcceptEvent, client: Client| async move {
+            spawn(async move {
+                if let Some(event) = event.as_original() {
+                    let user_id = event.sender.to_owned();
+                    let flow_id = event.content.relates_to.event_id.as_str().to_owned();
+                    let _ = activate_room_sas_from_event(client, user_id, flow_id, "accept").await;
+                }
+            });
+        },
+    );
+}
+
+fn register_room_verification_key_handler(client: &Client) {
+    client.add_event_handler(
+        |event: SyncKeyVerificationKeyEvent, client: Client| async move {
+            spawn(async move {
+                if let Some(event) = event.as_original() {
+                    let user_id = event.sender.to_owned();
+                    let flow_id = event.content.relates_to.event_id.as_str().to_owned();
+                    let _ = activate_room_sas_from_event(client, user_id, flow_id, "key").await;
+                }
+            });
+        },
+    );
+}
+
+async fn activate_room_sas_from_event(
+    client: Client,
+    user_id: matrix_sdk::ruma::OwnedUserId,
+    flow_id: String,
+    event_type: &'static str,
+) -> Result<(), String> {
+    let Some(own_user_id) = client.user_id() else {
+        return Ok(());
+    };
+    if user_id.as_str() == own_user_id.as_str() {
+        return Ok(());
+    }
+
+    let sas = wait_for_sas_verification(&client, &user_id, &flow_id)
+        .await
+        .ok_or_else(|| {
+            format!(
+                "Room SAS verification for {event_type} event was not found: user={user_id} flow_id={flow_id}"
+            )
+        })?;
+
+    accept_sas_if_needed(&sas).await?;
+
+    let device_id = sas.other_device().device_id().to_string();
+    set_active_sas_verification(user_id.to_string(), device_id, sas).await;
+    Ok(())
+}
+
+async fn store_incoming_sas_verification_request(
+    client: Client,
+    event: ToDeviceKeyVerificationRequestEvent,
+) -> Result<(), String> {
+    let request = client
+        .encryption()
+        .get_verification_request(&event.sender, &event.content.transaction_id)
+        .await
+        .ok_or_else(|| "Incoming verification request was not found".to_string())?;
+
+    if !request.is_self_verification() {
+        return Ok(());
+    }
+
+    store_pending_sas_verification_request(
+        event.sender.to_string(),
+        event.content.from_device.to_string(),
+        false,
+        request,
+    )
+    .await;
+    Ok(())
+}
+
+async fn store_incoming_room_sas_verification_request(
+    client: Client,
+    event: SyncRoomMessageEvent,
+) -> Result<(), String> {
+    let Some(event) = event.as_original() else {
+        return Ok(());
+    };
+    let MessageType::VerificationRequest(content) = &event.content.msgtype else {
+        return Ok(());
+    };
+
+    let Some(own_user_id) = client.user_id() else {
+        return Ok(());
+    };
+    if content.to.as_str() != own_user_id.as_str() || event.sender.as_str() == own_user_id.as_str()
+    {
+        return Ok(());
+    }
+
+    let request = wait_for_verification_request(&client, &event.sender, event.event_id.as_str())
+        .await
+        .ok_or_else(|| "Incoming in-chat verification request was not found".to_string())?;
+
+    store_pending_sas_verification_request(
+        event.sender.to_string(),
+        content.from_device.to_string(),
+        false,
+        request,
+    )
+    .await;
+    Ok(())
+}
+
+async fn start_ready_sas_verification(
+    client: Client,
+    event: SyncKeyVerificationReadyEvent,
+) -> Result<(), String> {
+    let Some(event) = event.as_original() else {
+        return Ok(());
+    };
+    let Some(own_user_id) = client.user_id() else {
+        return Ok(());
+    };
+    if event.sender.as_str() == own_user_id.as_str() {
+        return Ok(());
+    }
+
+    let flow_id = event.content.relates_to.event_id.as_str();
+
+    let Some(request) = wait_for_verification_request(&client, &event.sender, flow_id).await else {
+        return Ok(());
+    };
+
+    if !request.we_started() || !request.is_ready() || has_active_sas().await {
+        return Ok(());
+    }
+
+    let sas = start_sas_verification_flow(&request).await?;
+    let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+    *pending_guard = None;
+    drop(pending_guard);
+
+    let device_id = sas.other_device().device_id().to_string();
+    set_active_sas_verification(event.sender.to_string(), device_id, sas).await;
+    Ok(())
+}
+
+async fn accept_started_room_sas_verification(
+    client: Client,
+    event: SyncKeyVerificationStartEvent,
+) -> Result<(), String> {
+    let Some(event) = event.as_original() else {
+        return Ok(());
+    };
+    let Some(own_user_id) = client.user_id() else {
+        return Ok(());
+    };
+    if event.sender.as_str() == own_user_id.as_str() || has_active_sas().await {
+        return Ok(());
+    }
+
+    let flow_id = event.content.relates_to.event_id.as_str();
+
+    let Some(sas) = wait_for_sas_verification(&client, &event.sender, flow_id).await else {
+        return Ok(());
+    };
+    accept_sas_if_needed(&sas).await?;
+
+    let device_id = sas.other_device().device_id().to_string();
+    set_active_sas_verification(event.sender.to_string(), device_id, sas).await;
+    Ok(())
+}
+
+async fn wait_for_sas_verification(
+    client: &Client,
+    user_id: &UserId,
+    flow_id: &str,
+) -> Option<SasVerification> {
+    for _ in 0..10 {
+        if let Some(sas) = client
+            .encryption()
+            .get_verification(user_id, flow_id)
+            .await
+            .and_then(|verification| verification.sas())
+        {
+            return Some(sas);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    None
+}
+
+async fn wait_for_verification_request(
+    client: &Client,
+    user_id: &UserId,
+    flow_id: &str,
+) -> Option<VerificationRequest> {
+    for _ in 0..10 {
+        if let Some(request) = client
+            .encryption()
+            .get_verification_request(user_id, flow_id)
+            .await
+        {
+            return Some(request);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    None
+}
+
+async fn store_pending_sas_verification_request(
+    user_id: String,
+    device_id: String,
+    we_started: bool,
+    request: VerificationRequest,
+) {
+    let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+    *pending_guard = Some(PendingSasVerificationRequest {
+        user_id,
+        device_id,
+        we_started,
+        request,
+    });
+    drop(pending_guard);
+
+    current_verification_status().await.send_signal_to_dart();
 }
 
 fn spawn_recovery_state_listener(client: Arc<Client>, cancel: CancellationToken) {
@@ -682,9 +989,51 @@ pub async fn current_verification_status() -> VerificationStatusResponse {
             own_device_status: OwnDeviceVerificationStatusData::Unknown,
             recovery_state: RecoveryStateData::Unknown,
             devices: Vec::new(),
+            pending_sas_request: None,
             active_sas: None,
             error: Some(error),
         },
+    }
+}
+
+pub async fn user_verification_status(user_id: String) -> UserVerificationStatusResponse {
+    match build_user_verification_status(&user_id).await {
+        Ok(status) => UserVerificationStatusResponse {
+            user_id,
+            status,
+            error: None,
+        },
+        Err(error) => UserVerificationStatusResponse {
+            user_id,
+            status: UserVerificationStatusData::Unknown,
+            error: Some(error),
+        },
+    }
+}
+
+async fn build_user_verification_status(
+    user_id: &str,
+) -> Result<UserVerificationStatusData, String> {
+    let client = current_client().await?;
+    client
+        .encryption()
+        .wait_for_e2ee_initialization_tasks()
+        .await;
+
+    let parsed_user_id = UserId::parse(user_id).map_err(|e| format!("Invalid user id: {e}"))?;
+    let Some(identity) = client
+        .encryption()
+        .request_user_identity(&parsed_user_id)
+        .await
+        .map_err(|e| format!("Failed to load user identity: {e}"))?
+    else {
+        return Ok(UserVerificationStatusData::NoIdentity);
+    };
+
+    if identity.is_verified() {
+        Ok(UserVerificationStatusData::Verified)
+    } else {
+        Ok(UserVerificationStatusData::Unverified)
     }
 }
 
@@ -731,12 +1080,14 @@ async fn build_verification_status() -> Result<VerificationStatusResponse, Strin
         })
         .collect();
 
+    let pending_sas_request = current_pending_sas_request().await;
     let active_sas = current_active_sas().await;
 
     Ok(VerificationStatusResponse {
         own_device_status,
         recovery_state,
         devices,
+        pending_sas_request,
         active_sas,
         error: None,
     })
@@ -833,6 +1184,9 @@ pub async fn reset_backup() -> ResetBackupResponse {
 }
 
 pub async fn start_sas_verification(device_id: String) -> Result<(), String> {
+    let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+    *pending_guard = None;
+    drop(pending_guard);
     let client = current_client().await?;
     let user_id = client
         .user_id()
@@ -852,14 +1206,87 @@ pub async fn start_sas_verification(device_id: String) -> Result<(), String> {
         .request_verification()
         .await
         .map_err(|e| format!("Failed to request verification: {}", e))?;
+    let user_id = user_id.to_string();
     spawn(async move {
         match wait_for_sas(request).await {
             Ok(sas) => {
-                let mut sas_guard = ACTIVE_SAS.write().await;
-                *sas_guard = Some(ActiveSasVerification { device_id, sas });
-                drop(sas_guard);
+                set_active_sas_verification(user_id, device_id, sas).await;
+            }
+            Err(error) => send_verification_status_error(error).await,
+        }
+    });
 
-                current_verification_status().await.send_signal_to_dart();
+    Ok(())
+}
+
+pub async fn start_user_verification(user_id: String) -> Result<(), String> {
+    let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+    *pending_guard = None;
+    drop(pending_guard);
+
+    let client = current_client().await?;
+    let parsed_user_id =
+        UserId::parse(user_id.as_str()).map_err(|e| format!("Invalid user id: {e}"))?;
+    let Some(identity) = client
+        .encryption()
+        .request_user_identity(&parsed_user_id)
+        .await
+        .map_err(|e| format!("Failed to load user identity: {e}"))?
+    else {
+        return Err("This user does not have an encryption identity".to_string());
+    };
+
+    let request = identity
+        .request_verification_with_methods(vec![VerificationMethod::SasV1])
+        .await
+        .map_err(|e| format!("Failed to request verification: {e}"))?;
+
+    store_pending_sas_verification_request(user_id.clone(), String::new(), true, request.clone())
+        .await;
+
+    spawn(async move {
+        match wait_for_sas(request).await {
+            Ok(sas) => {
+                let device_id = sas.other_device().device_id().to_string();
+                set_active_sas_verification(user_id, device_id, sas).await;
+            }
+            Err(error) => {
+                if !has_active_sas().await {
+                    send_verification_status_error(error).await;
+                }
+            }
+        }
+    });
+
+    Ok(())
+}
+
+pub async fn accept_pending_sas_verification() -> Result<(), String> {
+    let pending_request = {
+        let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+        pending_guard.take()
+    };
+    let Some(pending_request) = pending_request else {
+        return Err("No incoming emoji verification request".to_string());
+    };
+
+    pending_request
+        .request
+        .accept_with_methods(vec![VerificationMethod::SasV1])
+        .await
+        .map_err(|e| format!("Failed to accept verification request: {e}"))?;
+
+    current_verification_status().await.send_signal_to_dart();
+
+    spawn(async move {
+        match wait_for_sas(pending_request.request).await {
+            Ok(sas) => {
+                set_active_sas_verification(
+                    pending_request.user_id,
+                    pending_request.device_id,
+                    sas,
+                )
+                .await;
             }
             Err(error) => send_verification_status_error(error).await,
         }
@@ -877,42 +1304,118 @@ async fn send_verification_status_error(error: String) {
 async fn wait_for_sas(
     request: matrix_sdk::encryption::verification::VerificationRequest,
 ) -> Result<SasVerification, String> {
-    if request.is_ready() {
-        return request
-            .start_sas()
-            .await
-            .map_err(|e| format!("Failed to start emoji verification: {}", e))?
-            .ok_or_else(|| "Emoji verification is not available".to_string());
+    if let Some(sas) = sas_from_request_state(&request, request.state()).await? {
+        return Ok(sas);
     }
 
     let mut changes = request.changes();
     while let Some(state) = changes.next().await {
-        match state {
-            matrix_sdk::encryption::verification::VerificationRequestState::Ready { .. } => {
-                return request
-                    .start_sas()
-                    .await
-                    .map_err(|e| format!("Failed to start emoji verification: {}", e))?
-                    .ok_or_else(|| "Emoji verification is not available".to_string());
-            }
-            matrix_sdk::encryption::verification::VerificationRequestState::Transitioned {
-                verification,
-            } => {
-                return verification.sas().ok_or_else(|| {
-                    "The other device chose an unsupported verification method".to_string()
-                });
-            }
-            matrix_sdk::encryption::verification::VerificationRequestState::Cancelled(info) => {
-                return Err(format!("Verification cancelled: {}", info.reason()));
-            }
-            matrix_sdk::encryption::verification::VerificationRequestState::Done => {
-                return Err("Verification finished before emoji comparison".to_string());
-            }
-            _ => {}
+        if let Some(sas) = sas_from_request_state(&request, state).await? {
+            return Ok(sas);
         }
     }
 
     Err("Verification request ended unexpectedly".to_string())
+}
+
+async fn sas_from_request_state(
+    request: &VerificationRequest,
+    state: matrix_sdk::encryption::verification::VerificationRequestState,
+) -> Result<Option<SasVerification>, String> {
+    match state {
+        matrix_sdk::encryption::verification::VerificationRequestState::Ready { .. }
+            if request.we_started() =>
+        {
+            start_sas_verification_flow(request).await.map(Some)
+        }
+        matrix_sdk::encryption::verification::VerificationRequestState::Transitioned {
+            verification,
+        } => {
+            let sas = verification.sas().ok_or_else(|| {
+                "The other device chose an unsupported verification method".to_string()
+            })?;
+            accept_sas_if_needed(&sas).await?;
+            Ok(Some(sas))
+        }
+        matrix_sdk::encryption::verification::VerificationRequestState::Cancelled(info) => {
+            Err(format!("Verification cancelled: {}", info.reason()))
+        }
+        matrix_sdk::encryption::verification::VerificationRequestState::Done => {
+            Err("Verification finished before emoji comparison".to_string())
+        }
+        _ => Ok(None),
+    }
+}
+
+async fn start_sas_verification_flow(
+    request: &VerificationRequest,
+) -> Result<SasVerification, String> {
+    request
+        .start_sas()
+        .await
+        .map_err(|e| format!("Failed to start emoji verification: {}", e))?
+        .ok_or_else(|| "Emoji verification is not available".to_string())
+}
+
+async fn accept_sas_if_needed(sas: &SasVerification) -> Result<(), String> {
+    if matches!(sas.state(), SasState::Started { .. })
+        || matches!(sas.state(), SasState::Created { .. }) && !sas.we_started()
+    {
+        sas.accept()
+            .await
+            .map_err(|e| format!("Failed to accept emoji verification: {e}"))?;
+    }
+
+    Ok(())
+}
+
+async fn set_active_sas_verification(user_id: String, device_id: String, sas: SasVerification) {
+    let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+    *pending_guard = None;
+    drop(pending_guard);
+
+    let mut sas_guard = ACTIVE_SAS.write().await;
+    if let Some(active_sas) = sas_guard.as_ref() {
+        if active_sas.user_id == user_id
+            && active_sas.device_id == device_id
+            && sas_state_rank(&sas.state()) < sas_state_rank(&active_sas.sas.state())
+        {
+            return;
+        }
+    }
+    *sas_guard = Some(ActiveSasVerification {
+        user_id,
+        device_id,
+        sas: sas.clone(),
+    });
+    drop(sas_guard);
+
+    spawn_sas_state_listener(sas);
+    current_verification_status().await.send_signal_to_dart();
+}
+
+fn sas_state_rank(state: &SasState) -> u8 {
+    match state {
+        SasState::Created { .. } => 0,
+        SasState::Started { .. } => 1,
+        SasState::Accepted { .. } => 2,
+        SasState::KeysExchanged { .. } => 3,
+        SasState::Confirmed => 4,
+        SasState::Done { .. } => 5,
+        SasState::Cancelled(_) => 6,
+    }
+}
+
+fn spawn_sas_state_listener(sas: SasVerification) {
+    spawn(async move {
+        let mut changes = sas.changes();
+        while let Some(state) = changes.next().await {
+            current_verification_status().await.send_signal_to_dart();
+            if matches!(state, SasState::Done { .. } | SasState::Cancelled(_)) {
+                break;
+            }
+        }
+    });
 }
 
 pub async fn poll_sas_verification() {
@@ -938,7 +1441,20 @@ pub async fn confirm_sas_verification() -> Result<(), String> {
     Ok(())
 }
 
+async fn has_active_sas() -> bool {
+    let sas_guard = ACTIVE_SAS.read().await;
+    sas_guard.is_some()
+}
+
 pub async fn cancel_sas_verification() {
+    let pending_request = {
+        let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+        pending_guard.take()
+    };
+    if let Some(pending_request) = pending_request {
+        let _ = pending_request.request.cancel().await;
+    }
+
     let active_sas = {
         let mut sas_guard = ACTIVE_SAS.write().await;
         sas_guard.take()
@@ -950,11 +1466,32 @@ pub async fn cancel_sas_verification() {
     current_verification_status().await.send_signal_to_dart();
 }
 
+async fn current_pending_sas_request() -> Option<PendingSasVerificationRequestData> {
+    let pending_request = {
+        let pending_guard = PENDING_SAS_REQUEST.read().await;
+        pending_guard.as_ref().cloned()
+    }?;
+
+    if pending_request.request.is_done() || pending_request.request.is_cancelled() {
+        let mut pending_guard = PENDING_SAS_REQUEST.write().await;
+        *pending_guard = None;
+        return None;
+    }
+
+    Some(PendingSasVerificationRequestData {
+        user_id: pending_request.user_id,
+        device_id: pending_request.device_id,
+        we_started: pending_request.we_started,
+    })
+}
+
 async fn current_active_sas() -> Option<SasVerificationData> {
     let active_sas = {
         let sas_guard = ACTIVE_SAS.read().await;
         sas_guard.as_ref().cloned()
     }?;
+
+    let _ = accept_sas_if_needed(&active_sas.sas).await;
 
     let state = if active_sas.sas.is_done() {
         let mut sas_guard = ACTIVE_SAS.write().await;
@@ -978,6 +1515,8 @@ async fn current_active_sas() -> Option<SasVerificationData> {
         }
     };
 
+    let we_started = active_sas.sas.we_started();
+    let is_self_verification = active_sas.sas.is_self_verification();
     let emojis = active_sas
         .sas
         .emoji()
@@ -985,17 +1524,20 @@ async fn current_active_sas() -> Option<SasVerificationData> {
             emojis
                 .iter()
                 .map(|emoji| VerificationEmojiData {
-                    symbol: emoji.symbol.to_string(),
-                    description: emoji.description.to_string(),
+                    symbol: emoji.symbol.to_owned(),
+                    description: emoji.description.to_owned(),
                 })
                 .collect()
         })
         .unwrap_or_default();
 
     Some(SasVerificationData {
+        user_id: active_sas.user_id,
         device_id: active_sas.device_id,
         state,
         emojis,
+        we_started,
+        is_self_verification,
     })
 }
 
@@ -2478,7 +3020,9 @@ fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
         return false;
     };
     let content = event.content();
-    if content.as_message().is_some()
+    if content
+        .as_message()
+        .is_some_and(timeline_message_is_visible)
         || content.is_poll()
         || content.is_unable_to_decrypt()
         || poll_preview_from_event(event).is_some()
@@ -2488,6 +3032,10 @@ fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
 
     let sender_id = event.sender().to_string();
     timeline_item_to_system_message(content, &sender_id).is_some()
+}
+
+fn timeline_message_is_visible(message: &Message) -> bool {
+    !matches!(message.msgtype(), MessageType::VerificationRequest(_))
 }
 
 fn timeline_item_is_poll_related(item: &TimelineItem) -> bool {
@@ -2524,6 +3072,9 @@ fn timeline_item_to_chat_message(
     let (body, formatted_body, image_preview, audio_preview, is_edited) = if let Some(message) =
         content.as_message()
     {
+        if !timeline_message_is_visible(message) {
+            return None;
+        }
         message_body_and_media_previews(message)
     } else if let Some(poll_state) = poll_state {
         (

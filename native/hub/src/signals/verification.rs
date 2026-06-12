@@ -8,6 +8,7 @@ pub struct VerificationStatusResponse {
     pub own_device_status: OwnDeviceVerificationStatusData,
     pub recovery_state: RecoveryStateData,
     pub devices: Vec<VerificationDeviceData>,
+    pub pending_sas_request: Option<PendingSasVerificationRequestData>,
     pub active_sas: Option<SasVerificationData>,
     pub error: Option<String>,
 }
@@ -36,11 +37,41 @@ pub struct VerificationDeviceData {
     pub is_cross_signed: bool,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct RequestUserVerificationStatus {
+    pub user_id: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct UserVerificationStatusResponse {
+    pub user_id: String,
+    pub status: UserVerificationStatusData,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub enum UserVerificationStatusData {
+    Unknown,
+    Verified,
+    Unverified,
+    NoIdentity,
+}
+
+#[derive(Serialize, SignalPiece)]
+pub struct PendingSasVerificationRequestData {
+    pub user_id: String,
+    pub device_id: String,
+    pub we_started: bool,
+}
+
 #[derive(Serialize, SignalPiece)]
 pub struct SasVerificationData {
+    pub user_id: String,
     pub device_id: String,
     pub state: SasVerificationStateData,
     pub emojis: Vec<VerificationEmojiData>,
+    pub we_started: bool,
+    pub is_self_verification: bool,
 }
 
 #[derive(Serialize, SignalPiece)]
@@ -97,6 +128,27 @@ pub struct StartSasVerificationRequest {
 
 #[derive(Serialize, RustSignal)]
 pub struct StartSasVerificationResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct StartUserVerificationRequest {
+    pub user_id: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct StartUserVerificationResponse {
+    pub user_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct AcceptSasVerificationRequest;
+
+#[derive(Serialize, RustSignal)]
+pub struct AcceptSasVerificationResponse {
     pub success: bool,
     pub error: Option<String>,
 }

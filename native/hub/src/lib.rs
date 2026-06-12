@@ -47,10 +47,13 @@ async fn main() {
     spawn(handlers::handle_account_avatar_requests());
     spawn(handlers::handle_update_account_profile_requests());
     spawn(handlers::handle_verification_status_requests());
+    spawn(handlers::handle_user_verification_status_requests());
     spawn(handlers::handle_recover_with_key_requests());
     spawn(handlers::handle_enable_backup_requests());
     spawn(handlers::handle_reset_backup_requests());
     spawn(handlers::handle_start_sas_verification_requests());
+    spawn(handlers::handle_start_user_verification_requests());
+    spawn(handlers::handle_accept_sas_verification_requests());
     spawn(handlers::handle_poll_sas_verification_requests());
     spawn(handlers::handle_confirm_sas_verification_requests());
     spawn(handlers::handle_cancel_sas_verification_requests());

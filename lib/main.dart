@@ -7,6 +7,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rinf/rinf.dart';
 
@@ -37,10 +38,20 @@ class _MainAppState extends State<MainApp> {
   late final StreamSubscription _loginSubscription;
   late final StreamSubscription _logoutSubscription;
   late final StreamSubscription _sessionRestoreSubscription;
+  late final StreamSubscription _verificationStatusSubscription;
+  late final StreamSubscription _acceptSasSubscription;
+  late final StreamSubscription _confirmSasSubscription;
   late final AppSettingsController _settings;
   late AppAccentColor _themeAccentColor;
   late bool _themeUsePureBackground;
   final _navigatorKey = GlobalKey<NavigatorState>();
+  final _pendingSasRequestNotifier =
+      ValueNotifier<PendingSasVerificationRequestData?>(null);
+  final _incomingSasNotifier = ValueNotifier<SasVerificationData?>(null);
+  Completer<AcceptSasVerificationResponse>? _incomingSasAcceptCompleter;
+  Completer<ConfirmSasVerificationResponse>? _incomingSasConfirmCompleter;
+  bool _isIncomingSasRequestDialogOpen = false;
+  bool _isIncomingSasDialogOpen = false;
   AppAuthState _authState = AppAuthState.checking;
 
   @override
@@ -71,6 +82,25 @@ class _MainAppState extends State<MainApp> {
         .listen((signalPack) {
           _handleSessionRestore(signalPack.message.restored);
         });
+    _verificationStatusSubscription = VerificationStatusResponse
+        .rustSignalStream
+        .listen((signalPack) {
+          _handleVerificationStatus(signalPack.message);
+        });
+    _acceptSasSubscription = AcceptSasVerificationResponse.rustSignalStream
+        .listen((signalPack) {
+          final completer = _incomingSasAcceptCompleter;
+          if (completer != null && !completer.isCompleted) {
+            completer.complete(signalPack.message);
+          }
+        });
+    _confirmSasSubscription = ConfirmSasVerificationResponse.rustSignalStream
+        .listen((signalPack) {
+          final completer = _incomingSasConfirmCompleter;
+          if (completer != null && !completer.isCompleted) {
+            completer.complete(signalPack.message);
+          }
+        });
 
     final latestRestoreSignal = SessionRestoreResponse.latestRustSignal;
     if (latestRestoreSignal != null) {
@@ -85,6 +115,11 @@ class _MainAppState extends State<MainApp> {
     _loginSubscription.cancel();
     _logoutSubscription.cancel();
     _sessionRestoreSubscription.cancel();
+    _verificationStatusSubscription.cancel();
+    _acceptSasSubscription.cancel();
+    _confirmSasSubscription.cancel();
+    _pendingSasRequestNotifier.dispose();
+    _incomingSasNotifier.dispose();
     _settings.removeListener(_handleThemeSettingsChanged);
     _settings.dispose();
     super.dispose();
@@ -119,6 +154,324 @@ class _MainAppState extends State<MainApp> {
   void _showRootScreen(AppAuthState state) {
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     _setAuthState(state);
+    if (state == AppAuthState.authenticated) {
+      RequestVerificationStatus().sendSignalToRust();
+    } else {
+      _pendingSasRequestNotifier.value = null;
+      _incomingSasNotifier.value = null;
+    }
+  }
+
+  void _handleVerificationStatus(VerificationStatusResponse status) {
+    if (!mounted || _authState != AppAuthState.authenticated) {
+      return;
+    }
+
+    _pendingSasRequestNotifier.value = status.pendingSasRequest;
+    final activeSas = status.activeSas;
+    final visibleSas =
+        activeSas != null &&
+            (!activeSas.isSelfVerification || !activeSas.weStarted)
+        ? activeSas
+        : null;
+    _incomingSasNotifier.value = visibleSas;
+
+    if (status.pendingSasRequest != null && !_isIncomingSasRequestDialogOpen) {
+      unawaited(_showIncomingSasRequestDialog());
+      return;
+    }
+
+    if (visibleSas != null &&
+        !_isIncomingSasDialogOpen &&
+        !_isIncomingSasRequestDialogOpen) {
+      unawaited(_showIncomingSasVerificationDialog());
+    }
+  }
+
+  BuildContext? get _rootOverlayContext =>
+      _navigatorKey.currentState?.overlay?.context;
+
+  void _closeRootDialog(BuildContext context) {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    if (navigator.canPop()) {
+      navigator.pop();
+    }
+  }
+
+  Future<void> _showIncomingSasRequestDialog() async {
+    final dialogContext = _rootOverlayContext;
+    if (dialogContext == null || _isIncomingSasRequestDialogOpen) {
+      return;
+    }
+
+    _isIncomingSasRequestDialogOpen = true;
+
+    try {
+      await showDialog<void>(
+        context: dialogContext,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (context) {
+          var isAccepting = false;
+          String? error;
+
+          return StatefulBuilder(
+            builder: (context, setDialogState) => ValueListenableBuilder(
+              valueListenable: _pendingSasRequestNotifier,
+              builder: (context, pendingRequest, child) {
+                if (pendingRequest == null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (context.mounted) {
+                      _closeRootDialog(context);
+                    }
+                  });
+                }
+
+                final isOutgoing = pendingRequest?.weStarted == true;
+
+                return AlertDialog(
+                  title: Text(
+                    isOutgoing
+                        ? 'Waiting for verification'
+                        : 'Verify this device?',
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        pendingRequest == null
+                            ? 'The verification request is no longer active.'
+                            : isOutgoing
+                            ? 'Waiting for ${pendingRequest.userId} to accept the emoji verification request.'
+                            : pendingRequest.userId == pendingRequest.deviceId
+                            ? 'Device ${pendingRequest.deviceId} wants to verify with emojis.'
+                            : '${pendingRequest.userId} wants to verify with emojis from device ${pendingRequest.deviceId}.',
+                      ),
+                      if (error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: isAccepting
+                          ? null
+                          : () {
+                              CancelSasVerificationRequest().sendSignalToRust();
+                              _closeRootDialog(context);
+                            },
+                      child: Text(isOutgoing ? 'Cancel' : 'Decline'),
+                    ),
+                    if (!isOutgoing)
+                      FilledButton(
+                        onPressed: pendingRequest != null && !isAccepting
+                            ? () async {
+                                setDialogState(() {
+                                  isAccepting = true;
+                                  error = null;
+                                });
+                                final result = await _acceptIncomingSas();
+                                if (!context.mounted) return;
+                                if (result.success) {
+                                  _closeRootDialog(context);
+                                  return;
+                                }
+                                setDialogState(() {
+                                  isAccepting = false;
+                                  error =
+                                      result.error ??
+                                      'Failed to accept verification request';
+                                });
+                              }
+                            : null,
+                        child: isAccepting
+                            ? const SizedBox(
+                                height: 18,
+                                width: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Accept'),
+                      ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
+      );
+    } finally {
+      _isIncomingSasRequestDialogOpen = false;
+      RequestVerificationStatus().sendSignalToRust();
+    }
+  }
+
+  Future<void> _showIncomingSasVerificationDialog() async {
+    final dialogContext = _rootOverlayContext;
+    if (dialogContext == null || _isIncomingSasDialogOpen) {
+      return;
+    }
+
+    _isIncomingSasDialogOpen = true;
+    PollSasVerificationRequest().sendSignalToRust();
+    final pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      PollSasVerificationRequest().sendSignalToRust();
+    });
+
+    try {
+      await showDialog<void>(
+        context: dialogContext,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (context) {
+          var isConfirming = false;
+          var isWaitingForOtherDevice = false;
+          var didFinishVerification = false;
+          var didSeeActiveSas = false;
+          String? error;
+
+          return StatefulBuilder(
+            builder: (context, setDialogState) => ValueListenableBuilder(
+              valueListenable: _incomingSasNotifier,
+              builder: (context, sas, child) {
+                if (sas != null) {
+                  didSeeActiveSas = true;
+                }
+                if (sas == null && didSeeActiveSas && !didFinishVerification) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!context.mounted) return;
+                    _closeRootDialog(context);
+                  });
+                }
+                if (sas?.state == SasVerificationStateData.done &&
+                    !didFinishVerification) {
+                  didFinishVerification = true;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!context.mounted) return;
+                    _closeRootDialog(context);
+                    _showRootSnackBar('Emoji verification confirmed');
+                  });
+                }
+                if (sas?.state == SasVerificationStateData.cancelled &&
+                    !didFinishVerification) {
+                  didFinishVerification = true;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!context.mounted) return;
+                    _closeRootDialog(context);
+                    _showRootSnackBar('Emoji verification cancelled');
+                  });
+                }
+
+                final canConfirm =
+                    sas?.state == SasVerificationStateData.readyToCompare &&
+                    sas?.emojis.isNotEmpty == true &&
+                    !isWaitingForOtherDevice;
+
+                return AlertDialog(
+                  title: const Text('Compare emojis'),
+                  content: SasVerificationDialogContent(
+                    sas: sas,
+                    error: error,
+                    isStarting: false,
+                    isWaitingForOtherDevice: isWaitingForOtherDevice,
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () {
+                        CancelSasVerificationRequest().sendSignalToRust();
+                        _closeRootDialog(context);
+                      },
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: canConfirm && !isConfirming
+                          ? () async {
+                              setDialogState(() {
+                                isConfirming = true;
+                                error = null;
+                              });
+
+                              final result = await _confirmIncomingSas();
+
+                              if (!context.mounted) return;
+                              if (result.success) {
+                                PollSasVerificationRequest().sendSignalToRust();
+                                setDialogState(() {
+                                  isConfirming = false;
+                                  isWaitingForOtherDevice = true;
+                                });
+                                return;
+                              }
+                              setDialogState(() {
+                                isConfirming = false;
+                                error =
+                                    result.error ??
+                                    'Failed to confirm verification';
+                              });
+                            }
+                          : null,
+                      child: isConfirming
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(
+                              isWaitingForOtherDevice
+                                  ? 'Waiting'
+                                  : 'They Match',
+                            ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
+      );
+    } finally {
+      pollTimer.cancel();
+      _isIncomingSasDialogOpen = false;
+      RequestVerificationStatus().sendSignalToRust();
+    }
+  }
+
+  Future<AcceptSasVerificationResponse> _acceptIncomingSas() {
+    final completer = Completer<AcceptSasVerificationResponse>();
+    _incomingSasAcceptCompleter = completer;
+    AcceptSasVerificationRequest().sendSignalToRust();
+    return completer.future.whenComplete(() {
+      if (_incomingSasAcceptCompleter == completer) {
+        _incomingSasAcceptCompleter = null;
+      }
+    });
+  }
+
+  Future<ConfirmSasVerificationResponse> _confirmIncomingSas() {
+    final completer = Completer<ConfirmSasVerificationResponse>();
+    _incomingSasConfirmCompleter = completer;
+    ConfirmSasVerificationRequest().sendSignalToRust();
+    return completer.future.whenComplete(() {
+      if (_incomingSasConfirmCompleter == completer) {
+        _incomingSasConfirmCompleter = null;
+      }
+    });
+  }
+
+  void _showRootSnackBar(String message) {
+    final context = _navigatorKey.currentContext;
+    if (context == null) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _handleSessionRestore(bool restored) {

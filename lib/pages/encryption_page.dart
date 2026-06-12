@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 
 /// Lets the user verify this Matrix device through recovery or emoji SAS.
 class EncryptionPage extends StatefulWidget {
@@ -447,7 +448,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
 
                   return AlertDialog(
                     title: const Text('Compare emojis'),
-                    content: _SasDialogContent(
+                    content: SasVerificationDialogContent(
                       sas: sas,
                       error: error,
                       isStarting: isStarting,
@@ -873,104 +874,6 @@ class _SasSection extends StatelessWidget {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Text('Compare emojis'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SasDialogContent extends StatelessWidget {
-  final SasVerificationData? sas;
-  final String? error;
-  final bool isStarting;
-  final bool isWaitingForOtherDevice;
-
-  const _SasDialogContent({
-    required this.sas,
-    required this.error,
-    required this.isStarting,
-    required this.isWaitingForOtherDevice,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final currentSas = sas;
-    final colorScheme = Theme.of(context).colorScheme;
-
-    if (currentSas == null) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (isStarting) ...[
-            const SizedBox(
-              height: 20,
-              width: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const SizedBox(width: 12),
-          ],
-          const Flexible(
-            child: Text(
-              'Accept the verification request on your other device.',
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('Device: ${currentSas.deviceId}'),
-        if (isWaitingForOtherDevice) ...[
-          const SizedBox(height: 12),
-          const Text('Waiting for the other device to confirm.'),
-        ],
-        if (error != null) ...[
-          const SizedBox(height: 12),
-          Text(error!, style: TextStyle(color: colorScheme.error)),
-        ],
-        const SizedBox(height: 12),
-        if (currentSas.emojis.isEmpty)
-          const Text('Accept the verification request on your other device.')
-        else
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final emoji in currentSas.emojis)
-                _EmojiChip(
-                  symbol: emoji.symbol,
-                  description: emoji.description,
-                ),
-            ],
-          ),
-      ],
-    );
-  }
-}
-
-class _EmojiChip extends StatelessWidget {
-  final String symbol;
-  final String description;
-
-  const _EmojiChip({required this.symbol, required this.description});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 76,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(symbol, style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 4),
-          Text(
-            description,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
       ),

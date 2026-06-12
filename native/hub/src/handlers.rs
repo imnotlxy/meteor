@@ -726,6 +726,16 @@ pub async fn handle_verification_status_requests() {
     }
 }
 
+pub async fn handle_user_verification_status_requests() {
+    let receiver = RequestUserVerificationStatus::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        client::user_verification_status(signal_pack.message.user_id)
+            .await
+            .send_signal_to_dart();
+    }
+}
+
 pub async fn handle_recover_with_key_requests() {
     let receiver = RecoverWithKeyRequest::get_dart_signal_receiver();
 
@@ -761,6 +771,45 @@ pub async fn handle_start_sas_verification_requests() {
                 error: None,
             },
             Err(error) => StartSasVerificationResponse {
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_start_user_verification_requests() {
+    let receiver = StartUserVerificationRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let user_id = signal_pack.message.user_id;
+        let response = match client::start_user_verification(user_id.clone()).await {
+            Ok(()) => StartUserVerificationResponse {
+                user_id,
+                success: true,
+                error: None,
+            },
+            Err(error) => StartUserVerificationResponse {
+                user_id,
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_accept_sas_verification_requests() {
+    let receiver = AcceptSasVerificationRequest::get_dart_signal_receiver();
+
+    while let Some(_) = receiver.recv().await {
+        let response = match client::accept_pending_sas_verification().await {
+            Ok(()) => AcceptSasVerificationResponse {
+                success: true,
+                error: None,
+            },
+            Err(error) => AcceptSasVerificationResponse {
                 success: false,
                 error: Some(error),
             },
