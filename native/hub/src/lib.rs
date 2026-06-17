@@ -12,7 +12,11 @@ write_interface!();
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     spawn(handlers::handle_storage_config_requests());
+    spawn(handlers::handle_probe_login_types_requests());
     spawn(handlers::handle_login_requests());
+    spawn(handlers::handle_oauth_login_requests());
+    spawn(handlers::handle_oauth_abort_login_requests());
+    spawn(handlers::handle_oauth_redirect_requests());
     spawn(handlers::handle_logout_requests());
     spawn(handlers::handle_room_list_requests());
     spawn(handlers::handle_room_avatar_requests());

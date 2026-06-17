@@ -9,12 +9,23 @@ use super::{
         clear_verification_state, register_verification_handlers, spawn_recovery_state_listener,
     },
 };
-use crate::signals::{LoginResponse, LogoutResponse, SessionRestoreResponse};
+use crate::signals::{
+    LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
+    SessionRestoreResponse, SsoIdentityProvider,
+};
 use matrix_sdk::{
-    Client,
-    authentication::matrix::MatrixSession,
+    Client, SessionChange,
+    authentication::{
+        AuthSession,
+        matrix::MatrixSession,
+        oauth::{
+            ClientId, ClientRegistrationData, CsrfToken, OAuthSession, UserSession,
+            registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
+        },
+    },
     config::SyncSettings,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
+    ruma::{api::client::session::get_login_types::v3::LoginType, serde::Raw},
 };
 use once_cell::sync::Lazy;
 use rinf::RustSignal;
@@ -22,20 +33,63 @@ use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
-use tokio::{sync::RwLock, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    spawn,
+    sync::RwLock,
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
 static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(|| RwLock::new(None));
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
+static PENDING_OAUTH_STATE: Lazy<RwLock<Option<CsrfToken>>> = Lazy::new(|| RwLock::new(None));
+static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
+    Lazy::new(|| RwLock::new(None));
 
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
 
 #[derive(serde::Serialize, serde::Deserialize)]
+enum StoredAuthSession {
+    Matrix(MatrixSession),
+    OAuth {
+        client_id: String,
+        user_session: UserSession,
+    },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
     homeserver_url: String,
-    session: MatrixSession,
+    session: StoredAuthSession,
+}
+
+fn auth_session_to_stored(session: AuthSession) -> StoredAuthSession {
+    match session {
+        AuthSession::Matrix(matrix_session) => StoredAuthSession::Matrix(matrix_session),
+        AuthSession::OAuth(oauth_session) => StoredAuthSession::OAuth {
+            client_id: oauth_session.client_id.as_str().to_owned(),
+            user_session: oauth_session.user,
+        },
+        _ => todo!("unsupported AuthSession variant"),
+    }
+}
+
+fn stored_to_auth_session(session: StoredAuthSession) -> AuthSession {
+    match session {
+        StoredAuthSession::Matrix(matrix_session) => AuthSession::Matrix(matrix_session),
+        StoredAuthSession::OAuth {
+            client_id,
+            user_session,
+        } => AuthSession::OAuth(Box::new(OAuthSession {
+            client_id: ClientId::new(client_id),
+            user: user_session,
+        })),
+    }
 }
 
 pub async fn configure_app_data_dir(path: String) {
@@ -113,6 +167,7 @@ pub async fn try_restore_session() {
     let client = match Client::builder()
         .homeserver_url(&stored.homeserver_url)
         .with_encryption_settings(encryption_settings())
+        .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()
         .await
@@ -125,7 +180,7 @@ pub async fn try_restore_session() {
         }
     };
 
-    let session: matrix_sdk::AuthSession = stored.session.into();
+    let session = stored_to_auth_session(stored.session);
     if client.restore_session(session).await.is_err() {
         remove_stored_session();
         SessionRestoreResponse { restored: false }.send_signal_to_dart();
@@ -140,7 +195,98 @@ pub async fn try_restore_session() {
     SessionRestoreResponse { restored: true }.send_signal_to_dart();
 }
 
+async fn clear_existing_session() {
+    let cancel_guard = SYNC_CANCEL_TOKEN.read().await;
+    if let Some(token) = cancel_guard.as_ref() {
+        token.cancel();
+    }
+    drop(cancel_guard);
+
+    {
+        let mut client_guard = CLIENT.write().await;
+        *client_guard = None;
+    }
+
+    clear_room_timelines().await;
+    remove_stored_session();
+}
+
+pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
+    let client = match Client::builder()
+        .server_name_or_homeserver_url(&server_name_or_url)
+        .build()
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return ProbeLoginTypesResponse {
+                success: false,
+                homeserver_url: String::new(),
+                supports_password: false,
+                supports_sso: false,
+                sso_oauth_aware_preferred: false,
+                sso_identity_providers: vec![],
+                error: Some(format!("Failed to discover server: {}", e)),
+            };
+        }
+    };
+
+    let homeserver_url = client.homeserver().to_string();
+
+    let login_types = match client.matrix_auth().get_login_types().await {
+        Ok(response) => response,
+        Err(e) => {
+            return ProbeLoginTypesResponse {
+                success: false,
+                homeserver_url,
+                supports_password: false,
+                supports_sso: false,
+                sso_oauth_aware_preferred: false,
+                sso_identity_providers: vec![],
+                error: Some(format!("Failed to get login types: {}", e)),
+            };
+        }
+    };
+
+    let mut supports_password = false;
+    let mut supports_sso = false;
+    let mut sso_oauth_aware_preferred = false;
+    let mut sso_identity_providers = Vec::new();
+
+    for login_type in &login_types.flows {
+        match login_type {
+            LoginType::Password(_) => {
+                supports_password = true;
+            }
+            LoginType::Sso(sso) => {
+                supports_sso = true;
+                if sso.oauth_aware_preferred {
+                    sso_oauth_aware_preferred = true;
+                }
+                for idp in &sso.identity_providers {
+                    sso_identity_providers.push(SsoIdentityProvider {
+                        id: idp.id.clone(),
+                        name: idp.name.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    ProbeLoginTypesResponse {
+        success: true,
+        homeserver_url,
+        supports_password,
+        supports_sso,
+        sso_oauth_aware_preferred,
+        sso_identity_providers,
+        error: None,
+    }
+}
+
 pub async fn login(homeserver_url: String, username: String, password: String) -> LoginResponse {
+    clear_existing_session().await;
     let url = match url::Url::parse(&homeserver_url) {
         Ok(u) => u,
         Err(e) => {
@@ -188,6 +334,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
     let client = match Client::builder()
         .homeserver_url(&homeserver_url)
         .with_encryption_settings(encryption_settings())
+        .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()
         .await
@@ -214,7 +361,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
     }
 
     let session = match client.session() {
-        Some(matrix_sdk::AuthSession::Matrix(session)) => session,
+        Some(session) => auth_session_to_stored(session),
         _ => {
             return LoginResponse {
                 success: false,
@@ -225,7 +372,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
 
     let stored = StoredSession {
         homeserver_url,
-        session: session.clone(),
+        session,
     };
     write_stored_session(&stored);
 
@@ -266,6 +413,375 @@ pub async fn logout() -> LogoutResponse {
     remove_stored_session();
 
     LogoutResponse { success: logout_ok }
+}
+
+pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
+    clear_pending_oauth_state().await;
+    clear_existing_session().await;
+
+    let data_path = match ensure_data_path() {
+        Ok(path) => path,
+        Err(e) => {
+            return OAuthLoginUrlResponse {
+                success: false,
+                auth_url: None,
+                redirect_uri: None,
+                error: Some(e),
+            };
+        }
+    };
+
+    let client = match Client::builder()
+        .server_name_or_homeserver_url(&server_name_or_url)
+        .with_encryption_settings(encryption_settings())
+        .handle_refresh_tokens()
+        .sqlite_store(data_path, None)
+        .build()
+        .await
+    {
+        Ok(c) => Arc::new(c),
+        Err(e) => {
+            return OAuthLoginUrlResponse {
+                success: false,
+                auth_url: None,
+                redirect_uri: None,
+                error: Some(format!("Failed to build client: {}", e)),
+            };
+        }
+    };
+
+    let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
+
+    let (redirect_uri, listener) = if is_mobile {
+        // On mobile the in-app webview intercepts the redirect navigation,
+        // so we only need a concrete port for the registered redirect URI.
+        // The TCP listener is dropped immediately; the webview never
+        // actually connects to it.
+        let port = match TcpListener::bind("127.0.0.1:0").await {
+            Ok(l) => match l.local_addr() {
+                Ok(addr) => addr.port(),
+                Err(e) => {
+                    return OAuthLoginUrlResponse {
+                        success: false,
+                        auth_url: None,
+                        redirect_uri: None,
+                        error: Some(format!("Failed to get redirect port: {}", e)),
+                    };
+                }
+            },
+            Err(e) => {
+                return OAuthLoginUrlResponse {
+                    success: false,
+                    auth_url: None,
+                    redirect_uri: None,
+                    error: Some(format!("Failed to bind for redirect port: {}", e)),
+                };
+            }
+        };
+        let uri = match url::Url::parse(&format!("http://127.0.0.1:{}/callback", port)) {
+            Ok(u) => u,
+            Err(e) => {
+                return OAuthLoginUrlResponse {
+                    success: false,
+                    auth_url: None,
+                    redirect_uri: None,
+                    error: Some(format!("Failed to parse redirect URI: {}", e)),
+                };
+            }
+        };
+        (uri, None)
+    } else {
+        let listener = match TcpListener::bind("127.0.0.1:0").await {
+            Ok(l) => l,
+            Err(e) => {
+                return OAuthLoginUrlResponse {
+                    success: false,
+                    auth_url: None,
+                    redirect_uri: None,
+                    error: Some(format!("Failed to start redirect server: {}", e)),
+                };
+            }
+        };
+
+        let port = match listener.local_addr() {
+            Ok(addr) => addr.port(),
+            Err(e) => {
+                return OAuthLoginUrlResponse {
+                    success: false,
+                    auth_url: None,
+                    redirect_uri: None,
+                    error: Some(format!("Failed to get redirect port: {}", e)),
+                };
+            }
+        };
+
+        let uri = match url::Url::parse(&format!("http://127.0.0.1:{}/callback", port)) {
+            Ok(u) => u,
+            Err(e) => {
+                return OAuthLoginUrlResponse {
+                    success: false,
+                    auth_url: None,
+                    redirect_uri: None,
+                    error: Some(format!("Failed to parse redirect URI: {}", e)),
+                };
+            }
+        };
+        (uri, Some(listener))
+    };
+
+    let client_uri = match url::Url::parse("https://github.com/meteor") {
+        Ok(u) => u,
+        Err(_) => match url::Url::parse("https://example.org") {
+            Ok(u) => u,
+            Err(e) => {
+                return OAuthLoginUrlResponse {
+                    success: false,
+                    auth_url: None,
+                    redirect_uri: None,
+                    error: Some(format!("Failed to parse client URI: {}", e)),
+                };
+            }
+        },
+    };
+
+    let metadata = ClientMetadata {
+        application_type: ApplicationType::Native,
+        grant_types: vec![OAuthGrantType::AuthorizationCode {
+            redirect_uris: vec![redirect_uri.clone()],
+        }],
+        client_uri: Localized::new(client_uri, []),
+        client_name: Some(Localized::new("Meteor".to_string(), [])),
+        logo_uri: None,
+        policy_uri: None,
+        tos_uri: None,
+    };
+
+    let raw_metadata = match Raw::new(&metadata) {
+        Ok(r) => r,
+        Err(e) => {
+            return OAuthLoginUrlResponse {
+                success: false,
+                auth_url: None,
+                redirect_uri: None,
+                error: Some(format!("Failed to serialize client metadata: {}", e)),
+            };
+        }
+    };
+
+    let registration_data = ClientRegistrationData::from(raw_metadata);
+
+    let auth_data = match client
+        .oauth()
+        .login(redirect_uri.clone(), None, Some(registration_data), None)
+        .build()
+        .await
+    {
+        Ok(data) => data,
+        Err(e) => {
+            return OAuthLoginUrlResponse {
+                success: false,
+                auth_url: None,
+                redirect_uri: None,
+                error: Some(format!("Failed to start OAuth login: {}", e)),
+            };
+        }
+    };
+
+    let auth_url = auth_data.url.to_string();
+    let state = auth_data.state;
+
+    {
+        let mut pending = PENDING_OAUTH_CLIENT.write().await;
+        *pending = Some(client.clone());
+    }
+    {
+        let mut state_guard = PENDING_OAUTH_STATE.write().await;
+        *state_guard = Some(state.clone());
+    }
+
+    let cancel = CancellationToken::new();
+    {
+        let mut cancel_guard = OAUTH_CANCEL_TOKEN.write().await;
+        *cancel_guard = Some(cancel.clone());
+    }
+
+    if let Some(listener) = listener {
+        let redirect_base = redirect_uri.to_string();
+        let redirect_base = redirect_base.trim_end_matches('/').to_owned();
+        spawn(async move {
+            let accept_result = tokio::select! {
+                _ = cancel.cancelled() => return,
+                result = listener.accept() => result,
+            };
+
+            let Ok((mut stream, _)) = accept_result else {
+                return;
+            };
+
+            let mut buf = vec![0u8; 8192];
+            let n = match stream.read(&mut buf).await {
+                Ok(n) if n > 0 => n,
+                _ => {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                        .await;
+                    complete_oauth_login_failed("Invalid redirect from browser").await;
+                    return;
+                }
+            };
+
+            let request = String::from_utf8_lossy(&buf[..n]);
+            let path = request
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1));
+
+            let Some(path) = path else {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    .await;
+                complete_oauth_login_failed("Invalid redirect from browser").await;
+                return;
+            };
+
+            let full_url = format!("{}{}", redirect_base, path);
+
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><body style=\"text-align:center;font-family:sans-serif;padding:2em\"><h1>Login completed</h1><p>You can close this tab and return to Meteor.</p></body></html>";
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+
+            let parsed_url = match url::Url::parse(&full_url) {
+                Ok(u) => u,
+                Err(e) => {
+                    complete_oauth_login_failed(format!("Failed to parse redirect URL: {}", e))
+                        .await;
+                    return;
+                }
+            };
+
+            complete_oauth_login(client, parsed_url).await;
+        });
+    }
+
+    let redirect_uri_str = if is_mobile {
+        Some(redirect_uri.to_string())
+    } else {
+        None
+    };
+
+    OAuthLoginUrlResponse {
+        success: true,
+        auth_url: Some(auth_url),
+        redirect_uri: redirect_uri_str,
+        error: None,
+    }
+}
+
+async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
+    if let Err(e) = client.oauth().finish_login(url.into()).await {
+        complete_oauth_login_failed(format!("OAuth login failed: {}", e)).await;
+        return;
+    }
+
+    let session = match client.session() {
+        Some(session) => session,
+        _ => {
+            complete_oauth_login_failed("No session found after OAuth login".to_string()).await;
+            return;
+        }
+    };
+
+    let homeserver_url = client.homeserver().to_string();
+    let stored = StoredSession {
+        homeserver_url,
+        session: auth_session_to_stored(session),
+    };
+    write_stored_session(&stored);
+
+    clear_pending_oauth_state().await;
+
+    if let Err(e) = start_sync(client).await {
+        LoginResponse {
+            success: false,
+            error: Some(format!("Failed to start sync: {}", e)),
+        }
+        .send_signal_to_dart();
+        return;
+    }
+
+    LoginResponse {
+        success: true,
+        error: None,
+    }
+    .send_signal_to_dart();
+}
+
+async fn complete_oauth_login_failed(error: impl Into<String>) {
+    clear_pending_oauth_state().await;
+    LoginResponse {
+        success: false,
+        error: Some(error.into()),
+    }
+    .send_signal_to_dart();
+}
+
+pub async fn oauth_complete_from_redirect(redirect_url: String) {
+    let client = {
+        let pending = PENDING_OAUTH_CLIENT.read().await;
+        pending.as_ref().cloned()
+    };
+
+    let Some(client) = client else {
+        complete_oauth_login_failed("No pending OAuth login to complete").await;
+        return;
+    };
+
+    let parsed_url = match url::Url::parse(&redirect_url) {
+        Ok(u) => u,
+        Err(e) => {
+            complete_oauth_login_failed(format!("Failed to parse redirect URL: {}", e)).await;
+            return;
+        }
+    };
+
+    complete_oauth_login(client, parsed_url).await;
+}
+
+pub async fn oauth_abort_login() {
+    let state = {
+        let mut state_guard = PENDING_OAUTH_STATE.write().await;
+        state_guard.take()
+    };
+    if let Some(state) = state {
+        let client = {
+            let pending = PENDING_OAUTH_CLIENT.read().await;
+            pending.as_ref().cloned()
+        };
+        if let Some(client) = client {
+            let _ = client.oauth().abort_login(&state).await;
+        }
+    }
+
+    if let Some(token) = OAUTH_CANCEL_TOKEN.read().await.as_ref() {
+        token.cancel();
+    }
+
+    clear_pending_oauth_state().await;
+}
+
+async fn clear_pending_oauth_state() {
+    {
+        let mut pending = PENDING_OAUTH_CLIENT.write().await;
+        *pending = None;
+    }
+    {
+        let mut state_guard = PENDING_OAUTH_STATE.write().await;
+        *state_guard = None;
+    }
+    {
+        let mut cancel_guard = OAUTH_CANCEL_TOKEN.write().await;
+        *cancel_guard = None;
+    }
 }
 
 async fn start_sync(client: Arc<Client>) -> Result<(), String> {
@@ -329,9 +845,32 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
         }
     });
 
-    spawn_recovery_state_listener(client, cancel);
+    spawn_recovery_state_listener(client.clone(), cancel.clone());
+    spawn_session_change_listener(client, cancel);
 
     Ok(())
+}
+
+fn spawn_session_change_listener(client: Arc<Client>, cancel: CancellationToken) {
+    tokio::spawn(async move {
+        let mut receiver = client.subscribe_to_session_changes();
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                Ok(change) = receiver.recv() => {
+                    if matches!(change, SessionChange::TokensRefreshed)
+                        && let Some(session) = client.session()
+                    {
+                        let stored = StoredSession {
+                            homeserver_url: client.homeserver().to_string(),
+                            session: auth_session_to_stored(session),
+                        };
+                        write_stored_session(&stored);
+                    }
+                }
+            }
+        }
+    });
 }
 
 pub(super) async fn current_client() -> Result<Arc<Client>, String> {

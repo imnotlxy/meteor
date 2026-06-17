@@ -10,15 +10,17 @@ use crate::signals::{
     InviteUserToRoomResponse, JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse,
     LeaveRoomRequest, LeaveRoomResponse, LoadPreviousMessagesRequest, LoadPreviousMessagesResponse,
     LoginRequest, LogoutRequest, MarkRoomAsRead, MessageAudioResponse, MessageFileResponse,
-    MessageImageResponse, MessageSearchResponse, PollSasVerificationRequest, RecoverWithKeyRequest,
-    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountAvatar, RequestAccountInfo,
-    RequestChatMessages, RequestDirectChatUsers, RequestDiscoverRooms, RequestMessageAudio,
-    RequestMessageFile, RequestMessageImage, RequestMessageSearch, RequestRoomAvatar,
-    RequestRoomList, RequestRoomMediaPage, RequestRoomMembers, RequestUserVerificationStatus,
-    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
-    RoomMediaPageResponse, RoomMembersResponse, SendChatAudio, SendChatFile, SendChatFileResponse,
-    SendChatImage, SendChatMessage, SendPollRequest, SendPollResponse, SendPollVoteRequest,
-    SendPollVoteResponse, SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
+    MessageImageResponse, MessageSearchResponse, OAuthAbortLoginRequest, OAuthLoginRequest,
+    OAuthRedirectRequest, PollSasVerificationRequest, ProbeLoginTypesRequest,
+    RecoverWithKeyRequest, RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountAvatar,
+    RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers, RequestDiscoverRooms,
+    RequestMessageAudio, RequestMessageFile, RequestMessageImage, RequestMessageSearch,
+    RequestRoomAvatar, RequestRoomList, RequestRoomMediaPage, RequestRoomMembers,
+    RequestUserVerificationStatus, RequestVerificationStatus, ResetBackupRequest,
+    RoomAvatarResponse, RoomListResponse, RoomMediaPageResponse, RoomMembersResponse,
+    SendChatAudio, SendChatFile, SendChatFileResponse, SendChatImage, SendChatMessage,
+    SendPollRequest, SendPollResponse, SendPollVoteRequest, SendPollVoteResponse,
+    SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
     StartSasVerificationResponse, StartUserVerificationRequest, StartUserVerificationResponse,
     StorageConfigRequest, ToggleMessageReaction, ToggleMessageReactionResponse,
     UpdateAccountProfileRequest,
@@ -30,6 +32,15 @@ pub async fn handle_storage_config_requests() {
 
     while let Some(signal_pack) = receiver.recv().await {
         client::configure_app_data_dir(signal_pack.message.data_dir).await;
+    }
+}
+
+pub async fn handle_probe_login_types_requests() {
+    let receiver = ProbeLoginTypesRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let response = client::probe_login_types(signal_pack.message.server_name_or_url).await;
+        response.send_signal_to_dart();
     }
 }
 
@@ -49,6 +60,31 @@ pub async fn handle_logout_requests() {
     while receiver.recv().await.is_some() {
         let response = client::logout().await;
         response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_oauth_login_requests() {
+    let receiver = OAuthLoginRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let response = client::oauth_login(signal_pack.message.server_name_or_url).await;
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_oauth_abort_login_requests() {
+    let receiver = OAuthAbortLoginRequest::get_dart_signal_receiver();
+
+    while receiver.recv().await.is_some() {
+        client::oauth_abort_login().await;
+    }
+}
+
+pub async fn handle_oauth_redirect_requests() {
+    let receiver = OAuthRedirectRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        client::oauth_complete_from_redirect(signal_pack.message.redirect_url).await;
     }
 }
 

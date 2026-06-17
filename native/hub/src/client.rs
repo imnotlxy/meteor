@@ -25,7 +25,10 @@ pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_members,
     invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite, set_room_pinned,
 };
-pub use session::{configure_app_data_dir, login, logout};
+pub use session::{
+    configure_app_data_dir, login, logout, oauth_abort_login, oauth_complete_from_redirect,
+    oauth_login, probe_login_types,
+};
 pub use timeline::load_previous_room_messages;
 pub use timeline_queries::{get_room_messages, load_room_media_page, search_room_messages};
 pub use verification::{
