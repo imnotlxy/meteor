@@ -21,6 +21,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/invite_users_page.dart';
@@ -156,6 +157,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final StreamSubscription _sendPollSubscription;
   late final StreamSubscription _endPollSubscription;
   late final StreamSubscription _sendPollVoteSubscription;
+  late final StreamSubscription _roomMembersSubscription;
   List<ChatMessage> _messages = [];
   List<String> _typingUsers = [];
   String? _lastReadReceiptMessageId;
@@ -187,6 +189,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   int _pendingReplyJumpBackfillPagesLoaded = 0;
   final Set<String> _missingReplyEventIds = <String>{};
   final Map<String, Set<String>> _pendingReactionToggles = {};
+  final List<_MentionEntry> _mentionEntries = [];
+  List<RoomMember> _roomMembers = [];
+  bool _roomMembersRequested = false;
+  bool _roomMembersLoaded = false;
+  String? _mentionQuery;
 
   @override
   void initState() {
@@ -400,6 +407,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         context,
       ).showSnackBar(SnackBar(content: Text(error)));
     });
+    _roomMembersSubscription = RoomMembersResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final response = signalPack.message;
+      if (!mounted || response.roomId != widget.roomId || !response.success) {
+        return;
+      }
+      setState(() {
+        _roomMembers = response.toUiModels();
+        _roomMembersLoaded = true;
+      });
+    });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
   }
 
@@ -427,6 +446,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _sendPollSubscription.cancel();
     _endPollSubscription.cancel();
     _sendPollVoteSubscription.cancel();
+    _roomMembersSubscription.cancel();
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
@@ -469,6 +489,129 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _canSend = canSend;
       });
     }
+    _updateMentionQuery();
+  }
+
+  void _updateMentionQuery() {
+    final text = _textController.text;
+    final selection = _textController.selection;
+    if (!selection.isValid || !selection.isCollapsed) {
+      _setMentionQuery(null);
+      return;
+    }
+    final cursor = selection.baseOffset;
+    if (cursor < 0 || cursor > text.length) {
+      _setMentionQuery(null);
+      return;
+    }
+    final beforeCursor = text.substring(0, cursor);
+    final atIndex = beforeCursor.lastIndexOf('@');
+    if (atIndex < 0) {
+      _setMentionQuery(null);
+      return;
+    }
+    if (atIndex > 0) {
+      final prevChar = text[atIndex - 1];
+      if (prevChar != ' ' && prevChar != '\n' && prevChar != '\t') {
+        _setMentionQuery(null);
+        return;
+      }
+    }
+    final query = text.substring(atIndex + 1, cursor);
+    if (query.contains(RegExp(r'\s'))) {
+      _setMentionQuery(null);
+      return;
+    }
+    if (!_roomMembersRequested) {
+      _roomMembersRequested = true;
+      RequestRoomMembers(roomId: widget.roomId).sendSignalToRust();
+    }
+    _setMentionQuery(query);
+  }
+
+  void _setMentionQuery(String? query) {
+    if (query == _mentionQuery) {
+      return;
+    }
+    setState(() {
+      _mentionQuery = query;
+    });
+  }
+
+  List<RoomMember> get _filteredMentionSuggestions {
+    final query = _mentionQuery;
+    if (query == null || !_roomMembersLoaded) {
+      return const [];
+    }
+    final lowerQuery = query.toLowerCase();
+    return _roomMembers
+        .where((member) {
+          if (member.isCurrentUser) return false;
+          return member.displayName.toLowerCase().contains(lowerQuery) ||
+              member.userId.toLowerCase().contains(lowerQuery);
+        })
+        .take(5)
+        .toList();
+  }
+
+  void _selectMention(RoomMember member) {
+    final text = _textController.text;
+    final selection = _textController.selection;
+    if (!selection.isValid || !selection.isCollapsed) {
+      return;
+    }
+    final cursor = selection.baseOffset;
+    final beforeCursor = text.substring(0, cursor);
+    final atIndex = beforeCursor.lastIndexOf('@');
+    if (atIndex < 0) {
+      return;
+    }
+    final displayName = member.displayName.isNotEmpty
+        ? member.displayName
+        : member.userId;
+    final replacement = '@$displayName ';
+    final newText =
+        text.substring(0, atIndex) + replacement + text.substring(cursor);
+    _textController.text = newText;
+    _textController.selection = TextSelection.collapsed(
+      offset: atIndex + replacement.length,
+    );
+    _addMentionEntry(member.userId, displayName);
+    _setMentionQuery(null);
+  }
+
+  void _onMentionMessage(ChatMessage message) {
+    final displayName = message.senderName.isNotEmpty
+        ? message.senderName
+        : message.senderId;
+    final text = _textController.text;
+    final selection = _textController.selection;
+    final cursor = selection.isValid && selection.isCollapsed
+        ? selection.baseOffset
+        : text.length;
+    final prefix = (cursor > 0 &&
+            text[cursor - 1] != ' ' &&
+            text[cursor - 1] != '\n')
+        ? ' '
+        : '';
+    final insertion = '$prefix@$displayName ';
+    final newText =
+        text.substring(0, cursor) + insertion + text.substring(cursor);
+    _textController.text = newText;
+    final newCursor = cursor + insertion.length;
+    _textController.selection = TextSelection.collapsed(offset: newCursor);
+    _addMentionEntry(message.senderId, displayName);
+    _setMentionQuery(null);
+    _inputFocusNode.requestFocus();
+  }
+
+  void _addMentionEntry(String userId, String displayName) {
+    for (final entry in _mentionEntries) {
+      if (entry.userId == userId) {
+        return;
+      }
+    }
+    _mentionEntries.add(_MentionEntry(userId: userId, displayName: displayName));
   }
 
   Future<void> _deleteFileIfExists(String path) async {
@@ -1400,21 +1543,26 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _sendMessage() {
-    final text = _textController.text.trim();
-    if (text.isEmpty) {
+    final rawText = _textController.text.trim();
+    if (rawText.isEmpty) {
       return;
     }
 
+    final processed = _processMentions(rawText, _mentionEntries);
     final replyToEventId = _replyingToMessage?.eventId;
     SendChatMessage(
       roomId: widget.roomId,
-      body: text,
+      body: processed.body,
+      formattedBody: processed.formattedBody,
+      mentions: processed.mentionUserIds,
       replyToEventId: replyToEventId,
     ).sendSignalToRust();
     _textController.clear();
     setState(() {
       _canSend = false;
       _replyingToMessage = null;
+      _mentionEntries.clear();
+      _mentionQuery = null;
     });
     _inputFocusNode.requestFocus();
   }
@@ -1422,22 +1570,27 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   void _submitMessageEdit() {
     final message = _editingMessage;
     final eventId = message?.eventId;
-    final text = _textController.text.trim();
-    if (message == null || eventId == null || text.isEmpty) {
+    final rawText = _textController.text.trim();
+    if (message == null || eventId == null || rawText.isEmpty) {
       return;
     }
 
-    if (text != message.body.trim()) {
+    if (rawText != message.body.trim()) {
+      final processed = _processMentions(rawText, _mentionEntries);
       EditChatMessage(
         roomId: widget.roomId,
         eventId: eventId,
-        body: text,
+        body: processed.body,
+        formattedBody: processed.formattedBody,
+        mentions: processed.mentionUserIds,
       ).sendSignalToRust();
     }
     _textController.clear();
     setState(() {
       _canSend = false;
       _editingMessage = null;
+      _mentionEntries.clear();
+      _mentionQuery = null;
     });
     _inputFocusNode.requestFocus();
   }
@@ -1492,8 +1645,91 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     setState(() {
       _canSend = false;
       _editingMessage = null;
+      _mentionEntries.clear();
+      _mentionQuery = null;
     });
     _inputFocusNode.requestFocus();
+  }
+
+  _ProcessedMentions _processMentions(
+    String text,
+    List<_MentionEntry> mentions,
+  ) {
+    if (mentions.isEmpty) {
+      return _ProcessedMentions(
+        body: text,
+        formattedBody: null,
+        mentionUserIds: const [],
+      );
+    }
+
+    final uniqueMentions = <String, _MentionEntry>{};
+    for (final entry in mentions) {
+      uniqueMentions.putIfAbsent(entry.displayName, () => entry);
+    }
+
+    final occurrences = <_MentionOccurrence>[];
+    for (final entry in uniqueMentions.values) {
+      final marker = '@${entry.displayName}';
+      var start = 0;
+      while (true) {
+        final index = text.indexOf(marker, start);
+        if (index < 0) break;
+        final beforeOk = index == 0 ||
+            text[index - 1] == ' ' ||
+            text[index - 1] == '\n' ||
+            text[index - 1] == '\t';
+        if (beforeOk) {
+          occurrences.add(
+            _MentionOccurrence(
+              start: index,
+              end: index + marker.length,
+              entry: entry,
+            ),
+          );
+        }
+        start = index + marker.length;
+      }
+    }
+
+    if (occurrences.isEmpty) {
+      return _ProcessedMentions(
+        body: text,
+        formattedBody: null,
+        mentionUserIds: const [],
+      );
+    }
+
+    occurrences.sort((a, b) => a.start.compareTo(b.start));
+
+    final plainBuffer = StringBuffer();
+    final htmlBuffer = StringBuffer();
+    final userIds = <String>{};
+    var cursor = 0;
+
+    for (final occ in occurrences) {
+      if (occ.start < cursor) continue;
+      final before = text.substring(cursor, occ.start);
+      plainBuffer.write(before);
+      htmlBuffer.write(_escapeHtml(before));
+      plainBuffer.write(occ.entry.displayName);
+      htmlBuffer.write(
+        '<a href="https://matrix.to/#/${occ.entry.userId}">'
+        '${_escapeHtml(occ.entry.displayName)}</a>',
+      );
+      userIds.add(occ.entry.userId);
+      cursor = occ.end;
+    }
+
+    final remaining = text.substring(cursor);
+    plainBuffer.write(remaining);
+    htmlBuffer.write(_escapeHtml(remaining));
+
+    return _ProcessedMentions(
+      body: plainBuffer.toString(),
+      formattedBody: htmlBuffer.toString(),
+      mentionUserIds: userIds.toList(),
+    );
   }
 
   Future<void> _pickAndSendImages() async {
@@ -1846,6 +2082,22 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  void _openUserProfileByUserId(String userId) {
+    final member = _roomMembers
+        .where((m) => m.userId == userId)
+        .firstOrNull;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => UserProfilePage(
+          userId: userId,
+          displayName: member?.displayName ?? userId,
+          avatarUrl: member?.avatarUrl,
+          sourceRoomId: widget.roomId,
+        ),
+      ),
+    );
+  }
+
   void _openImageGallery(ChatMessage message) {
     final images = _messages
         .where((message) => message.hasImage)
@@ -1963,6 +2215,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           hasMorePreviousMessages: _hasMorePreviousMessages,
                           chatFontScale: chatFontScale,
                           onOpenUserProfile: _openUserProfile,
+                          onOpenUserProfileByUserId: _openUserProfileByUserId,
+                          onMention: _onMentionMessage,
                           onOpenImage: _openImageGallery,
                           onReplyToMessage: _replyToMessage,
                           onEditMessage: _editMessage,
@@ -2017,10 +2271,52 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               onCreatePoll: _showCreatePollDialog,
               onCancelReply: _cancelReply,
               onCancelEdit: _cancelEdit,
+              mentionSuggestions: _filteredMentionSuggestions,
+              onSelectMention: _selectMention,
             ),
           ],
         ),
       ),
     );
   }
+}
+
+class _MentionEntry {
+  final String userId;
+  final String displayName;
+
+  const _MentionEntry({required this.userId, required this.displayName});
+}
+
+class _MentionOccurrence {
+  final int start;
+  final int end;
+  final _MentionEntry entry;
+
+  const _MentionOccurrence({
+    required this.start,
+    required this.end,
+    required this.entry,
+  });
+}
+
+class _ProcessedMentions {
+  final String body;
+  final String? formattedBody;
+  final List<String> mentionUserIds;
+
+  const _ProcessedMentions({
+    required this.body,
+    required this.formattedBody,
+    required this.mentionUserIds,
+  });
+}
+
+String _escapeHtml(String text) {
+  return text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
 }

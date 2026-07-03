@@ -10,6 +10,8 @@ class _ComposeBar extends StatelessWidget {
   final ChatMessage? replyingToMessage;
   final ChatMessage? editingMessage;
   final double chatFontScale;
+  final List<RoomMember> mentionSuggestions;
+  final ValueChanged<RoomMember> onSelectMention;
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
   final Future<void> Function() onStartVoiceRecording;
@@ -29,6 +31,8 @@ class _ComposeBar extends StatelessWidget {
     required this.replyingToMessage,
     required this.editingMessage,
     required this.chatFontScale,
+    required this.mentionSuggestions,
+    required this.onSelectMention,
     required this.onSend,
     required this.onPickImages,
     required this.onStartVoiceRecording,
@@ -59,6 +63,13 @@ class _ComposeBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (mentionSuggestions.isNotEmpty) ...[
+                _MentionSuggestionsList(
+                  suggestions: mentionSuggestions,
+                  onSelected: onSelectMention,
+                ),
+                const SizedBox(height: 8),
+              ],
               if (editingMessage != null) ...[
                 _ComposeModePreview(
                   message: editingMessage!,
@@ -963,3 +974,82 @@ class _AttachmentMenuItem extends StatelessWidget {
 }
 
 enum _AttachmentAction { image, video, file, camera, poll }
+
+class _MentionSuggestionsList extends StatelessWidget {
+  final List<RoomMember> suggestions;
+  final ValueChanged<RoomMember> onSelected;
+
+  const _MentionSuggestionsList({
+    required this.suggestions,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 240),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: ListView.builder(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        itemCount: suggestions.length,
+        itemBuilder: (context, index) {
+          final member = suggestions[index];
+          final displayName = member.displayName.isNotEmpty
+              ? member.displayName
+              : member.userId;
+          return InkWell(
+            onTap: () => onSelected(member),
+            borderRadius: index == 0
+                ? const BorderRadius.vertical(top: Radius.circular(12))
+                : index == suggestions.length - 1
+                ? const BorderRadius.vertical(bottom: Radius.circular(12))
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Avatar(
+                    name: displayName,
+                    avatarUrl: member.avatarUrl,
+                    radius: 16,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        Text(
+                          member.userId,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}

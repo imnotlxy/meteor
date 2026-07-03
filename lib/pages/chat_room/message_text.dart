@@ -6,6 +6,8 @@ class _CachedMessageText extends LeafRenderObjectWidget {
   final String? formattedText;
   final TextStyle style;
   final TextAlign textAlign;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
 
   const _CachedMessageText({
     required this.cacheId,
@@ -13,6 +15,8 @@ class _CachedMessageText extends LeafRenderObjectWidget {
     this.formattedText,
     required this.style,
     this.textAlign = TextAlign.start,
+    this.onMentionTap,
+    this.mentionColor,
   });
 
   @override
@@ -26,6 +30,8 @@ class _CachedMessageText extends LeafRenderObjectWidget {
       textScaler: MediaQuery.textScalerOf(context),
       locale: Localizations.maybeLocaleOf(context),
       textDirection: Directionality.of(context),
+      onMentionTap: onMentionTap,
+      mentionColor: mentionColor,
     );
   }
 
@@ -42,7 +48,9 @@ class _CachedMessageText extends LeafRenderObjectWidget {
       ..textAlign = textAlign
       ..textScaler = MediaQuery.textScalerOf(context)
       ..locale = Localizations.maybeLocaleOf(context)
-      ..textDirection = Directionality.of(context);
+      ..textDirection = Directionality.of(context)
+      ..onMentionTap = onMentionTap
+      ..mentionColor = mentionColor;
   }
 }
 
@@ -56,6 +64,8 @@ class _RenderCachedMessageText extends RenderBox
   TextScaler _textScaler;
   Locale? _locale;
   TextDirection _textDirection;
+  ValueChanged<String>? _onMentionTap;
+  Color? _mentionColor;
   _MessageParagraphLayout? _layout;
   TapGestureRecognizer? _tapRecognizer;
 
@@ -68,6 +78,8 @@ class _RenderCachedMessageText extends RenderBox
     required this._textScaler,
     required this._locale,
     required this._textDirection,
+    this._onMentionTap,
+    this._mentionColor,
   });
 
   set cacheId(String value) {
@@ -142,6 +154,18 @@ class _RenderCachedMessageText extends RenderBox
     _clearLayout();
     markNeedsLayout();
     markNeedsSemanticsUpdate();
+  }
+
+  set onMentionTap(ValueChanged<String>? value) {
+    _onMentionTap = value;
+  }
+
+  set mentionColor(Color? value) {
+    if (_mentionColor == value) {
+      return;
+    }
+    _mentionColor = value;
+    markNeedsPaint();
   }
 
   @override
@@ -228,7 +252,7 @@ class _RenderCachedMessageText extends RenderBox
     if (layout == null) {
       return;
     }
-    layout.paintDecorations(context.canvas, offset, _style);
+    layout.paintDecorations(context.canvas, offset, _style, _mentionColor);
     context.canvas.drawParagraph(
       layout.paragraph,
       offset + layout.paragraphOffset,
@@ -238,8 +262,15 @@ class _RenderCachedMessageText extends RenderBox
   @override
   bool hitTestSelf(Offset position) {
     final layout = _layout;
-    if (layout == null || layout.linkRanges.isEmpty) return false;
-    return layout.linkUrlAt(position) != null;
+    if (layout == null) return false;
+    if (layout.linkRanges.isNotEmpty && layout.linkUrlAt(position) != null) {
+      return true;
+    }
+    if (layout.mentionRanges.isNotEmpty &&
+        layout.mentionUserIdAt(position) != null) {
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -249,11 +280,16 @@ class _RenderCachedMessageText extends RenderBox
       final layout = _layout;
       if (layout == null) return;
       final url = layout.linkUrlAt(event.localPosition);
-      if (url == null) return;
+      final mentionUserId = layout.mentionUserIdAt(event.localPosition);
+      if (url == null && mentionUserId == null) return;
       _tapRecognizer?.dispose();
       final recognizer = TapGestureRecognizer()
         ..onTapUp = (_) {
-          _launchUrl(url);
+          if (url != null) {
+            _launchUrl(url);
+          } else if (mentionUserId != null) {
+            _onMentionTap?.call(mentionUserId);
+          }
         };
       recognizer.addPointer(event);
       _tapRecognizer = recognizer;
@@ -332,6 +368,7 @@ class _MessageParagraphLayout {
   final Offset paragraphOffset;
   final List<_MessageTextRange> quoteRanges;
   final List<_MessageLinkRange> linkRanges;
+  final List<_MessageMentionRange> mentionRanges;
   int _activeCount = 0;
   bool _isDisposed = false;
 
@@ -341,9 +378,9 @@ class _MessageParagraphLayout {
     this.paragraphOffset = Offset.zero,
     this.quoteRanges = const [],
     this.linkRanges = const [],
+    this.mentionRanges = const [],
   });
 
-  /// Returns the URL of the link at the given local offset, or null.
   String? linkUrlAt(Offset localOffset) {
     if (linkRanges.isEmpty) return null;
     final textOffset = localOffset - paragraphOffset;
@@ -352,6 +389,19 @@ class _MessageParagraphLayout {
     for (final range in linkRanges) {
       if (charIndex >= range.start && charIndex < range.end) {
         return range.url;
+      }
+    }
+    return null;
+  }
+
+  String? mentionUserIdAt(Offset localOffset) {
+    if (mentionRanges.isEmpty) return null;
+    final textOffset = localOffset - paragraphOffset;
+    final position = paragraph.getPositionForOffset(textOffset);
+    final charIndex = position.offset;
+    for (final range in mentionRanges) {
+      if (charIndex >= range.start && charIndex < range.end) {
+        return range.userId;
       }
     }
     return null;
@@ -380,7 +430,31 @@ class _MessageParagraphLayout {
     paragraph.dispose();
   }
 
-  void paintDecorations(Canvas canvas, Offset offset, TextStyle style) {
+  void paintDecorations(Canvas canvas, Offset offset, TextStyle style, [Color? mentionColor]) {
+    if (mentionRanges.isNotEmpty) {
+      const mentionVerticalPadding = 3.0;
+      const mentionHorizontalPadding = 5.0;
+      final pillColor = mentionColor ??
+          (style.color ?? const Color(0xFF000000)).withValues(alpha: 0.18);
+      for (final range in mentionRanges) {
+        final boxes = paragraph.getBoxesForRange(range.start, range.end);
+        for (final box in boxes) {
+          final left = box.left + offset.dx + paragraphOffset.dx - mentionHorizontalPadding;
+          final top = box.top + offset.dy + paragraphOffset.dy - mentionVerticalPadding;
+          final right = box.right + offset.dx + paragraphOffset.dx + mentionHorizontalPadding;
+          final bottom = box.bottom + offset.dy + paragraphOffset.dy + mentionVerticalPadding;
+          final rect = RRect.fromLTRBR(
+            left,
+            top,
+            right,
+            bottom,
+            Radius.circular((bottom - top) / 2),
+          );
+          canvas.drawRRect(rect, Paint()..color = pillColor);
+        }
+      }
+    }
+
     if (quoteRanges.isEmpty) {
       return;
     }
@@ -638,12 +712,15 @@ class _MessageParagraphCache {
     final linkRanges = shouldDetectPlainTextLinks
         ? plainTextLinks
         : markup.linkRanges;
+    final mentionRanges =
+        markup?.mentionRanges ?? const <_MessageMentionRange>[];
     return _MessageParagraphLayout(
       paragraph: paragraph,
       size: Size(width, paragraph.height),
       paragraphOffset: Offset(quoteInset, 0),
       quoteRanges: quoteRanges,
       linkRanges: linkRanges,
+      mentionRanges: mentionRanges,
     );
   }
 
@@ -685,7 +762,7 @@ class _MessageParagraphCache {
     return baseStyle.copyWith(
       fontFamily: run.code ? 'monospace' : baseStyle.fontFamily,
       fontSize: baseFontSize * headingScale * (run.code ? 0.95 : 1.0),
-      fontWeight: run.bold || run.headingLevel != null
+      fontWeight: run.bold || run.headingLevel != null || run.mention
           ? FontWeight.w700
           : baseStyle.fontWeight,
       fontStyle: run.italic ? FontStyle.italic : baseStyle.fontStyle,
@@ -787,6 +864,18 @@ class _MessageLinkRange {
   });
 }
 
+class _MessageMentionRange {
+  final int start;
+  final int end;
+  final String userId;
+
+  const _MessageMentionRange({
+    required this.start,
+    required this.end,
+    required this.userId,
+  });
+}
+
 String? _messageLaunchableUrl(String? url) {
   final trimmedUrl = url?.trim();
   if (trimmedUrl == null || trimmedUrl.isEmpty) {
@@ -805,17 +894,31 @@ String? _messageLaunchableUrl(String? url) {
   };
 }
 
+String? _matrixToUserId(String? url) {
+  if (url == null) return null;
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host != 'matrix.to') return null;
+  var fragment = Uri.decodeComponent(uri.fragment);
+  if (fragment.startsWith('/')) {
+    fragment = fragment.substring(1);
+  }
+  if (!fragment.startsWith('@')) return null;
+  return fragment;
+}
+
 class _MessageMarkup {
   final String text;
   final List<_MessageMarkupRun> runs;
   final List<_MessageTextRange> quoteRanges;
   final List<_MessageLinkRange> linkRanges;
+  final List<_MessageMentionRange> mentionRanges;
 
   const _MessageMarkup({
     required this.text,
     required this.runs,
     required this.quoteRanges,
     required this.linkRanges,
+    required this.mentionRanges,
   });
 }
 
@@ -935,6 +1038,8 @@ class _MessageMarkupRun {
   final bool code;
   final bool link;
   final String? linkUrl;
+  final bool mention;
+  final String? mentionUserId;
   final bool quote;
   final int? headingLevel;
 
@@ -947,6 +1052,8 @@ class _MessageMarkupRun {
     required this.code,
     required this.link,
     this.linkUrl,
+    required this.mention,
+    this.mentionUserId,
     required this.quote,
     required this.headingLevel,
   });
@@ -1028,6 +1135,8 @@ class _MessageHtmlParser {
             code: run.code,
             link: linkUrl != null,
             linkUrl: linkUrl,
+            mention: run.mention,
+            mentionUserId: run.mentionUserId,
             quote: run.quote,
             headingLevel: run.headingLevel,
           );
@@ -1054,11 +1163,22 @@ class _MessageHtmlParser {
           ),
         )
         .toList(growable: false);
+    final mentionRanges = runs
+        .where((run) => run.mention && run.mentionUserId != null)
+        .map(
+          (run) => _MessageMentionRange(
+            start: run.start,
+            end: run.end,
+            userId: run.mentionUserId!,
+          ),
+        )
+        .toList(growable: false);
     return _MessageMarkup(
       text: text,
       runs: runs,
       quoteRanges: quoteRanges,
       linkRanges: linkRanges,
+      mentionRanges: mentionRanges,
     );
   }
 
@@ -1113,7 +1233,14 @@ class _MessageHtmlParser {
         _pushStyle(_style.copyWith(strike: true));
       case 'a':
         final href = _extractAttribute(rawBody, 'href');
-        _pushStyle(_style.copyWith(link: true, linkUrl: href));
+        final mentionUserId = _matrixToUserId(href);
+        if (mentionUserId != null) {
+          _pushStyle(
+            _style.copyWith(mention: true, mentionUserId: mentionUserId),
+          );
+        } else {
+          _pushStyle(_style.copyWith(link: true, linkUrl: href));
+        }
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
         _appendBlockBreak();
         _pushStyle(
@@ -1190,6 +1317,8 @@ class _MessageHtmlParser {
           code: style.code,
           link: style.link,
           linkUrl: style.linkUrl,
+          mention: style.mention,
+          mentionUserId: style.mentionUserId,
           quote: style.quote,
           headingLevel: style.headingLevel,
         ),
@@ -1273,6 +1402,8 @@ class _MessageMarkupStyle {
   final bool code;
   final bool link;
   final String? linkUrl;
+  final bool mention;
+  final String? mentionUserId;
   final bool quote;
   final bool preserveWhitespace;
   final int? headingLevel;
@@ -1284,13 +1415,15 @@ class _MessageMarkupStyle {
     this.code = false,
     this.link = false,
     this.linkUrl,
+    this.mention = false,
+    this.mentionUserId,
     this.quote = false,
     this.preserveWhitespace = false,
     this.headingLevel,
   });
 
   bool get hasFormatting =>
-      bold || italic || strike || code || link || quote || headingLevel != null;
+      bold || italic || strike || code || link || mention || quote || headingLevel != null;
 
   _MessageMarkupStyle copyWith({
     bool? bold,
@@ -1299,6 +1432,8 @@ class _MessageMarkupStyle {
     bool? code,
     bool? link,
     String? linkUrl,
+    bool? mention,
+    String? mentionUserId,
     bool? quote,
     bool? preserveWhitespace,
     int? headingLevel,
@@ -1310,6 +1445,8 @@ class _MessageMarkupStyle {
       code: code ?? this.code,
       link: link ?? this.link,
       linkUrl: linkUrl ?? this.linkUrl,
+      mention: mention ?? this.mention,
+      mentionUserId: mentionUserId ?? this.mentionUserId,
       quote: quote ?? this.quote,
       preserveWhitespace: preserveWhitespace ?? this.preserveWhitespace,
       headingLevel: headingLevel ?? this.headingLevel,

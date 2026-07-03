@@ -189,6 +189,8 @@ class _MessageBubble extends StatelessWidget {
   final bool isLastInGroup;
   final ChatMessage? repliedToMessage;
   final ValueChanged<ChatMessage> onOpenUserProfile;
+  final ValueChanged<String> onOpenUserProfileByUserId;
+  final ValueChanged<ChatMessage> onMention;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<ChatMessage> onEditMessage;
@@ -210,6 +212,8 @@ class _MessageBubble extends StatelessWidget {
     required this.isLastInGroup,
     required this.repliedToMessage,
     required this.onOpenUserProfile,
+    required this.onOpenUserProfileByUserId,
+    required this.onMention,
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onEditMessage,
@@ -228,6 +232,9 @@ class _MessageBubble extends StatelessWidget {
     final bubbleColor = isMe
         ? colorScheme.primary
         : colorScheme.surfaceContainerHigh;
+    final mentionColor = isMe
+        ? Color.lerp(colorScheme.primary, colorScheme.shadow, 0.28)!
+        : Color.lerp(colorScheme.primary, colorScheme.surface, 0.72)!;
     final bodyStyle = _messageBodyStyleForMessage(
       message,
       isMe ? textStyles.outgoingBodyStyle : textStyles.incomingBodyStyle,
@@ -256,12 +263,16 @@ class _MessageBubble extends StatelessWidget {
                 : const BorderRadius.all(Radius.circular(8)),
             bodyStyle: bodyStyle,
             onOpenImage: onOpenImage,
+            onMentionTap: onOpenUserProfileByUserId,
+            mentionColor: mentionColor,
           )
         : message.hasAudio
         ? _AudioMessageContent(
             roomId: roomId,
             message: message,
             bodyStyle: bodyStyle,
+            onMentionTap: onOpenUserProfileByUserId,
+            mentionColor: mentionColor,
           )
         : message.hasPoll
         ? _PollMessageContent(
@@ -285,6 +296,8 @@ class _MessageBubble extends StatelessWidget {
             text: message.body,
             formattedText: message.formattedBody,
             style: bodyStyle,
+            onMentionTap: onOpenUserProfileByUserId,
+            mentionColor: mentionColor,
           );
 
     final bubbleContent = hasReplyPreview
@@ -332,6 +345,7 @@ class _MessageBubble extends StatelessWidget {
                         name: message.senderName,
                         avatarUrl: message.senderAvatarUrl,
                         onTap: () => onOpenUserProfile(message),
+                        onMention: () => onMention(message),
                       ),
                     )
                   : const SizedBox.shrink(),
@@ -1261,6 +1275,8 @@ class _ImageMessageContent extends StatelessWidget {
   final BorderRadius imageBorderRadius;
   final TextStyle bodyStyle;
   final ValueChanged<ChatMessage> onOpenImage;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
 
   const _ImageMessageContent({
     required this.roomId,
@@ -1269,6 +1285,8 @@ class _ImageMessageContent extends StatelessWidget {
     required this.imageBorderRadius,
     required this.bodyStyle,
     required this.onOpenImage,
+    this.onMentionTap,
+    this.mentionColor,
   });
 
   @override
@@ -1293,6 +1311,8 @@ class _ImageMessageContent extends StatelessWidget {
             text: message.body,
             formattedText: message.formattedBody,
             style: bodyStyle,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
           ),
         ],
       ],
@@ -1304,11 +1324,15 @@ class _AudioMessageContent extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
   final TextStyle bodyStyle;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
 
   const _AudioMessageContent({
     required this.roomId,
     required this.message,
     required this.bodyStyle,
+    this.onMentionTap,
+    this.mentionColor,
   });
 
   @override
@@ -1326,6 +1350,8 @@ class _AudioMessageContent extends StatelessWidget {
             text: message.body,
             formattedText: message.formattedBody,
             style: bodyStyle,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
           ),
         ],
       ],
@@ -2177,12 +2203,14 @@ class _ParticipantAvatar extends StatelessWidget {
   final String name;
   final String? avatarUrl;
   final VoidCallback onTap;
+  final VoidCallback onMention;
 
   const _ParticipantAvatar({
     required this.roomId,
     required this.name,
     required this.avatarUrl,
     required this.onTap,
+    required this.onMention,
   });
 
   @override
@@ -2196,6 +2224,9 @@ class _ParticipantAvatar extends StatelessWidget {
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
+          onLongPress: onMention,
+          onSecondaryTapDown: (details) =>
+              _showAvatarContextMenu(context, details.globalPosition),
           child: Padding(
             padding: const EdgeInsets.all(2),
             child: Avatar(
@@ -2209,4 +2240,41 @@ class _ParticipantAvatar extends StatelessWidget {
       ),
     );
   }
+
+  Future<void> _showAvatarContextMenu(BuildContext context, Offset position) async {
+    final action = await showPopDialogMenu<_AvatarAction>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      items: [
+        PopupMenuItem(
+          value: _AvatarAction.profile,
+          child: ListTile(
+            leading: const Icon(Icons.person_outline_rounded),
+            title: const Text('Profile'),
+          ),
+        ),
+        PopupMenuItem(
+          value: _AvatarAction.mention,
+          child: ListTile(
+            leading: const Icon(Icons.alternate_email_rounded),
+            title: const Text('Mention'),
+          ),
+        ),
+      ],
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
+    );
+    if (action == _AvatarAction.profile) {
+      onTap();
+    } else if (action == _AvatarAction.mention) {
+      onMention();
+    }
+  }
 }
+
+enum _AvatarAction { profile, mention }

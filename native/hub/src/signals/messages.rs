@@ -201,6 +201,8 @@ pub struct MessageAudioResponse {
 pub struct SendChatMessage {
     pub room_id: String,
     pub body: String,
+    pub formatted_body: Option<String>,
+    pub mentions: Vec<String>,
     pub reply_to_event_id: Option<String>,
 }
 
@@ -230,6 +232,8 @@ pub struct EditChatMessage {
     pub room_id: String,
     pub event_id: String,
     pub body: String,
+    pub formatted_body: Option<String>,
+    pub mentions: Vec<String>,
 }
 
 #[derive(Serialize, RustSignal)]

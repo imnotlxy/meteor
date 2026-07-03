@@ -11,6 +11,8 @@ class _MessageList extends StatefulWidget {
   final bool hasMorePreviousMessages;
   final double chatFontScale;
   final ValueChanged<ChatMessage> onOpenUserProfile;
+  final ValueChanged<String> onOpenUserProfileByUserId;
+  final ValueChanged<ChatMessage> onMention;
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<ChatMessage> onEditMessage;
@@ -33,6 +35,8 @@ class _MessageList extends StatefulWidget {
     required this.hasMorePreviousMessages,
     required this.chatFontScale,
     required this.onOpenUserProfile,
+    required this.onOpenUserProfileByUserId,
+    required this.onMention,
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onEditMessage,
@@ -1252,6 +1256,8 @@ class _MessageListState extends State<_MessageList> {
               isLastInGroup: messageMetrics.isLastInGroup,
               repliedToMessage: repliedToMessage,
               onOpenUserProfile: widget.onOpenUserProfile,
+              onOpenUserProfileByUserId: widget.onOpenUserProfileByUserId,
+              onMention: widget.onMention,
               onOpenImage: widget.onOpenImage,
               onReplyToMessage: widget.onReplyToMessage,
               onEditMessage: widget.onEditMessage,

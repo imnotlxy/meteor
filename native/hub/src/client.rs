@@ -3957,12 +3957,14 @@ pub async fn load_previous_room_messages(room_id: &str, limit: u32) -> Result<bo
 pub async fn send_room_message(
     room_id: &str,
     body: String,
+    formatted_body: Option<String>,
+    mentions: Vec<String>,
     reply_to_event_id: Option<String>,
 ) -> bool {
     let Some(room_timeline) = ensure_room_timeline(room_id).await else {
         return false;
     };
-    let content = RoomMessageEventContent::text_plain(&body);
+    let content = build_message_content(&body, formatted_body, &mentions);
     if let Some(reply_to_event_id) = reply_to_event_id {
         let Ok(reply_to_event_id) = matrix_sdk::ruma::EventId::parse(reply_to_event_id) else {
             return false;
@@ -3975,6 +3977,23 @@ pub async fn send_room_message(
             .is_ok();
     }
     room_timeline.timeline.send(content.into()).await.is_ok()
+}
+
+fn build_message_content(body: &str, formatted_body: Option<String>, mentions: &[String]) -> RoomMessageEventContent {
+    let mut content = match formatted_body {
+        Some(html) => RoomMessageEventContent::text_html(body, html),
+        None => RoomMessageEventContent::text_plain(body),
+    };
+    if !mentions.is_empty() {
+        let user_ids = mentions
+            .iter()
+            .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
+            .collect::<Vec<_>>();
+        if !user_ids.is_empty() {
+            content = content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
+        }
+    }
+    content
 }
 
 pub async fn send_room_image(
@@ -4068,7 +4087,13 @@ fn parse_optional_reply_to_event_id(
     }
 }
 
-pub async fn edit_room_message(room_id: &str, event_id: &str, body: String) -> Result<(), String> {
+pub async fn edit_room_message(
+    room_id: &str,
+    event_id: &str,
+    body: String,
+    formatted_body: Option<String>,
+    mentions: Vec<String>,
+) -> Result<(), String> {
     let body = body.trim();
     if body.is_empty() {
         return Err("Edited message cannot be empty".to_string());
@@ -4086,7 +4111,8 @@ pub async fn edit_room_message(room_id: &str, event_id: &str, body: String) -> R
         .await
         .ok_or_else(|| "Message is not available in the timeline".to_string())?;
     let item_id = item.identifier();
-    let edited_content = edit_content_for_timeline_item(&item, body);
+    let edited_content =
+        edit_content_for_timeline_item(&item, body, formatted_body, &mentions);
 
     room_timeline
         .timeline
@@ -4095,7 +4121,12 @@ pub async fn edit_room_message(room_id: &str, event_id: &str, body: String) -> R
         .map_err(|error| format!("Failed to edit message: {error}"))
 }
 
-fn edit_content_for_timeline_item(item: &EventTimelineItem, body: &str) -> EditedContent {
+fn edit_content_for_timeline_item(
+    item: &EventTimelineItem,
+    body: &str,
+    formatted_body: Option<String>,
+    mentions: &[String],
+) -> EditedContent {
     let is_image_message = item
         .content()
         .as_message()
@@ -4109,7 +4140,20 @@ fn edit_content_for_timeline_item(item: &EventTimelineItem, body: &str) -> Edite
         };
     }
 
-    EditedContent::RoomMessage(RoomMessageEventContentWithoutRelation::text_plain(body))
+    let mut content = match formatted_body {
+        Some(html) => RoomMessageEventContentWithoutRelation::text_html(body, html),
+        None => RoomMessageEventContentWithoutRelation::text_plain(body),
+    };
+    if !mentions.is_empty() {
+        let user_ids = mentions
+            .iter()
+            .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
+            .collect::<Vec<_>>();
+        if !user_ids.is_empty() {
+            content = content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
+        }
+    }
+    EditedContent::RoomMessage(content)
 }
 
 fn positive_uint(value: u32) -> Option<UInt> {

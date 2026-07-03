@@ -450,7 +450,14 @@ pub async fn handle_send_chat_message_requests() {
 
     while let Some(signal_pack) = receiver.recv().await {
         let request = signal_pack.message;
-        client::send_room_message(&request.room_id, request.body, request.reply_to_event_id).await;
+        client::send_room_message(
+            &request.room_id,
+            request.body,
+            request.formatted_body,
+            request.mentions,
+            request.reply_to_event_id,
+        )
+        .await;
     }
 }
 
@@ -494,8 +501,14 @@ pub async fn handle_edit_chat_message_requests() {
 
     while let Some(signal_pack) = receiver.recv().await {
         let request = signal_pack.message;
-        let result =
-            client::edit_room_message(&request.room_id, &request.event_id, request.body).await;
+        let result = client::edit_room_message(
+            &request.room_id,
+            &request.event_id,
+            request.body,
+            request.formatted_body,
+            request.mentions,
+        )
+        .await;
         EditChatMessageResponse {
             room_id: request.room_id,
             event_id: request.event_id,
