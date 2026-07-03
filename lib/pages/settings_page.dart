@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/encryption_page.dart';
@@ -29,6 +30,9 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    final cachedProfile = AccountInfoStore.instance.profile;
+    _accountInfo = cachedProfile;
+    _hasLoadedAccountInfo = cachedProfile != null;
     _accountSubscription = AccountInfoResponse.rustSignalStream.listen((
       signalPack,
     ) {
