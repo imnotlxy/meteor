@@ -1301,6 +1301,13 @@ class _MessageHtmlParser {
     if (text.isEmpty) {
       return;
     }
+    // Drop inter-block whitespace (e.g. newlines between </p> and <p> in the
+    // HTML source) so it does not break the \n\n dedup in _appendBlockBreak.
+    if (!_style.preserveWhitespace &&
+        text == ' ' &&
+        (_buffer.isEmpty || _buffer.toString().endsWith('\n'))) {
+      return;
+    }
 
     final start = _buffer.length;
     _buffer.write(text);
