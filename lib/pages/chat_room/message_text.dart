@@ -362,11 +362,14 @@ class _RenderCachedMessageText extends RenderBox
 class _MessageParagraphLayout {
   static const double quoteInset = 14;
   static const double quoteStrokeWidth = 3;
+  static const double codeBlockInset = 6;
+  static const double codeBlockVerticalInset = 4;
 
   final ui.Paragraph paragraph;
   final Size size;
   final Offset paragraphOffset;
   final List<_MessageTextRange> quoteRanges;
+  final List<_MessageTextRange> codeBlockRanges;
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
   int _activeCount = 0;
@@ -377,6 +380,7 @@ class _MessageParagraphLayout {
     required this.size,
     this.paragraphOffset = Offset.zero,
     this.quoteRanges = const [],
+    this.codeBlockRanges = const [],
     this.linkRanges = const [],
     this.mentionRanges = const [],
   });
@@ -431,6 +435,54 @@ class _MessageParagraphLayout {
   }
 
   void paintDecorations(Canvas canvas, Offset offset, TextStyle style, [Color? mentionColor]) {
+    if (codeBlockRanges.isNotEmpty) {
+      const verticalPadding = codeBlockVerticalInset;
+      const horizontalPadding = codeBlockInset;
+      final bgColor =
+          (style.color ?? const Color(0xFF000000)).withValues(alpha: 0.15);
+      for (final range in codeBlockRanges) {
+        final boxes = paragraph.getBoxesForRange(range.start, range.end);
+        if (boxes.isEmpty) {
+          continue;
+        }
+        final left = boxes
+                .map((box) => box.left)
+                .reduce((current, next) => current < next ? current : next) +
+            offset.dx +
+            paragraphOffset.dx -
+            horizontalPadding;
+        final top = boxes
+                .map((box) => box.top)
+                .reduce((current, next) => current < next ? current : next) +
+            offset.dy +
+            paragraphOffset.dy -
+            verticalPadding;
+        final right = boxes
+                .map((box) => box.right)
+                .reduce((current, next) => current > next ? current : next) +
+            offset.dx +
+            paragraphOffset.dx +
+            horizontalPadding;
+        final bottom = boxes
+                .map((box) => box.bottom)
+                .reduce((current, next) => current > next ? current : next) +
+            offset.dy +
+            paragraphOffset.dy +
+            verticalPadding;
+        if (right <= left || bottom <= top) {
+          continue;
+        }
+        final rect = RRect.fromLTRBR(
+          left,
+          top,
+          right,
+          bottom,
+          const Radius.circular(6),
+        );
+        canvas.drawRRect(rect, Paint()..color = bgColor);
+      }
+    }
+
     if (mentionRanges.isNotEmpty) {
       const mentionVerticalPadding = 3.0;
       const mentionHorizontalPadding = 5.0;
@@ -643,11 +695,21 @@ class _MessageParagraphCache {
         (markup?.quoteRanges.isNotEmpty == true ? markup!.quoteRanges : null) ??
         plainTextQuoteMarkup?.quoteRanges ??
         const <_MessageTextRange>[];
+    final codeBlockRanges =
+        markup?.codeBlockRanges ?? const <_MessageTextRange>[];
+    final hasCodeBlocks = codeBlockRanges.isNotEmpty;
     final quoteInset = quoteRanges.isNotEmpty
         ? _MessageParagraphLayout.quoteInset
         : 0.0;
+    final codeInset = hasCodeBlocks
+        ? _MessageParagraphLayout.codeBlockInset
+        : 0.0;
+    final codeVerticalInset = hasCodeBlocks
+        ? _MessageParagraphLayout.codeBlockVerticalInset
+        : 0.0;
+    final leftInset = quoteInset + codeInset;
     final paragraphMaxWidth = effectiveMaxWidth.isFinite
-        ? (effectiveMaxWidth - quoteInset)
+        ? (effectiveMaxWidth - leftInset - codeInset)
               .clamp(0.0, double.infinity)
               .toDouble()
         : effectiveMaxWidth;
@@ -708,7 +770,8 @@ class _MessageParagraphCache {
         : paragraphMaxWidth.isFinite
         ? paragraph.maxIntrinsicWidth.clamp(0.0, paragraphMaxWidth).toDouble()
         : paragraph.maxIntrinsicWidth;
-    final width = paragraphWidth + quoteInset;
+    final width = paragraphWidth + leftInset + codeInset;
+    final height = paragraph.height + 2 * codeVerticalInset;
     final linkRanges = shouldDetectPlainTextLinks
         ? plainTextLinks
         : markup.linkRanges;
@@ -716,9 +779,10 @@ class _MessageParagraphCache {
         markup?.mentionRanges ?? const <_MessageMentionRange>[];
     return _MessageParagraphLayout(
       paragraph: paragraph,
-      size: Size(width, paragraph.height),
-      paragraphOffset: Offset(quoteInset, 0),
+      size: Size(width, height),
+      paragraphOffset: Offset(leftInset, codeVerticalInset),
       quoteRanges: quoteRanges,
+      codeBlockRanges: codeBlockRanges,
       linkRanges: linkRanges,
       mentionRanges: mentionRanges,
     );
@@ -910,6 +974,7 @@ class _MessageMarkup {
   final String text;
   final List<_MessageMarkupRun> runs;
   final List<_MessageTextRange> quoteRanges;
+  final List<_MessageTextRange> codeBlockRanges;
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
 
@@ -917,6 +982,7 @@ class _MessageMarkup {
     required this.text,
     required this.runs,
     required this.quoteRanges,
+    required this.codeBlockRanges,
     required this.linkRanges,
     required this.mentionRanges,
   });
@@ -1093,8 +1159,10 @@ class _MessageHtmlParser {
   final StringBuffer _buffer = StringBuffer();
   final List<_MessageMarkupRun> _runs = [];
   final List<_MessageTextRange> _quoteRanges = [];
+  final List<_MessageTextRange> _codeBlockRanges = [];
   final List<_MessageMarkupStyle> _styleStack = [const _MessageMarkupStyle()];
   final List<int> _quoteStartStack = [];
+  final List<int> _codeBlockStartStack = [];
 
   _MessageHtmlParser(this.html);
 
@@ -1119,6 +1187,9 @@ class _MessageHtmlParser {
     }
     while (_quoteStartStack.isNotEmpty) {
       _closeQuoteRange();
+    }
+    while (_codeBlockStartStack.isNotEmpty) {
+      _closeCodeBlockRange();
     }
 
     final text = _trimTrailingNewlines(_buffer.toString());
@@ -1153,6 +1224,16 @@ class _MessageHtmlParser {
         )
         .where((range) => range.start < range.end)
         .toList(growable: false);
+    final codeBlockRanges = _codeBlockRanges
+        .where((range) => range.start < range.end && range.start < text.length)
+        .map(
+          (range) => _MessageTextRange(
+            start: range.start,
+            end: range.end.clamp(0, text.length).toInt(),
+          ),
+        )
+        .where((range) => range.start < range.end)
+        .toList(growable: false);
     final linkRanges = runs
         .where((run) => run.link && run.linkUrl != null)
         .map(
@@ -1177,6 +1258,7 @@ class _MessageHtmlParser {
       text: text,
       runs: runs,
       quoteRanges: quoteRanges,
+      codeBlockRanges: codeBlockRanges,
       linkRanges: linkRanges,
       mentionRanges: mentionRanges,
     );
@@ -1222,6 +1304,7 @@ class _MessageHtmlParser {
         _pushStyle(_style.copyWith(quote: true));
       case 'pre':
         _appendBlockBreak();
+        _codeBlockStartStack.add(_buffer.length);
         _pushStyle(_style.copyWith(code: true, preserveWhitespace: true));
       case 'code':
         _pushStyle(_style.copyWith(code: true));
@@ -1266,6 +1349,8 @@ class _MessageHtmlParser {
       case 'p' || 'div' || 'blockquote' || 'pre' || 'li':
         if (tagName == 'blockquote') {
           _closeQuoteRange();
+        } else if (tagName == 'pre') {
+          _closeCodeBlockRange();
         }
         _popStyle();
         _appendBlockBreak();
@@ -1398,6 +1483,21 @@ class _MessageHtmlParser {
     }
     if (start < end) {
       _quoteRanges.add(_MessageTextRange(start: start, end: end));
+    }
+  }
+
+  void _closeCodeBlockRange() {
+    if (_codeBlockStartStack.isEmpty) {
+      return;
+    }
+    final start = _codeBlockStartStack.removeLast();
+    var end = _buffer.length;
+    final text = _buffer.toString();
+    while (end > start && text.codeUnitAt(end - 1) == 0x0a) {
+      end--;
+    }
+    if (start < end) {
+      _codeBlockRanges.add(_MessageTextRange(start: start, end: end));
     }
   }
 }
