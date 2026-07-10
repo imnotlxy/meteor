@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 //! Entry point of the Rust-side Matrix client hub.
 
 mod client;
