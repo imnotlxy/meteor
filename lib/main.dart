@@ -524,6 +524,7 @@ ThemeData _buildAppTheme({
 
   return ThemeData(
     colorScheme: colorScheme,
+    fontFamilyFallback: const ['Noto Color Emoji'],
     scaffoldBackgroundColor: colorScheme.surface,
     canvasColor: colorScheme.surface,
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
