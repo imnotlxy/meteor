@@ -4474,6 +4474,51 @@ pub async fn send_room_poll_vote(
     Ok(())
 }
 
+pub async fn forward_room_message(
+    source_room_id: &str,
+    source_event_id: &str,
+    target_room_id: &str,
+) -> Result<(), String> {
+    let source_event_id = matrix_sdk::ruma::EventId::parse(source_event_id)
+        .map_err(|error| format!("Invalid source event id: {error}"))?;
+    let Some(source_timeline) = ensure_room_timeline(source_room_id).await else {
+        return Err("Source room timeline is not available".to_string());
+    };
+    let source_item = source_timeline
+        .timeline
+        .item_by_event_id(&source_event_id)
+        .await
+        .ok_or_else(|| "The message is no longer available".to_string())?;
+
+    let Some(target_timeline) = ensure_room_timeline(target_room_id).await else {
+        return Err("Destination room timeline is not available".to_string());
+    };
+
+    if let Some(message) = source_item.content().as_message() {
+        let content = RoomMessageEventContent::new(message.msgtype().clone());
+        target_timeline
+            .timeline
+            .send(content.into())
+            .await
+            .map_err(|error| format!("Failed to forward message: {error}"))?;
+        return Ok(());
+    }
+
+    if let Some(poll) = source_item.content().as_poll() {
+        let content: NewUnstablePollStartEventContent = poll.clone().into();
+        target_timeline
+            .timeline
+            .send(AnyMessageLikeEventContent::UnstablePollStart(
+                content.into(),
+            ))
+            .await
+            .map_err(|error| format!("Failed to forward poll: {error}"))?;
+        return Ok(());
+    }
+
+    Err("This message type cannot be forwarded".to_string())
+}
+
 pub async fn toggle_room_message_reaction(
     room_id: &str,
     event_id: &str,

@@ -5,6 +5,7 @@ enum _MessageContextAction {
   edit,
   selectText,
   copy,
+  forward,
   delete,
   transcribeAudio,
   moreEmoji,
@@ -469,6 +470,18 @@ class _MessageBubble extends StatelessWidget {
         await _showTextSelectionSheet(context);
       case _MessageContextAction.copy:
         await Clipboard.setData(ClipboardData(text: message.body));
+      case _MessageContextAction.forward:
+        final destinationName = await Navigator.of(context).push<String>(
+          MaterialPageRoute(
+            builder: (context) =>
+                ForwardMessagePage(sourceRoomId: roomId, message: message),
+          ),
+        );
+        if (context.mounted && destinationName != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Message forwarded to $destinationName')),
+          );
+        }
       case _MessageContextAction.delete:
         final eventId = message.eventId;
         if (eventId == null) {
@@ -536,6 +549,14 @@ class _MessageBubble extends StatelessWidget {
             ),
           ),
         ],
+        if (message.eventId != null && !message.isSystem)
+          const PopupMenuItem(
+            value: _MessageContextAction.forward,
+            child: ListTile(
+              leading: Icon(Icons.forward_outlined),
+              title: Text('Forward'),
+            ),
+          ),
         if (message.hasAudio &&
             _MessageAudioTranscriptionRepository.isSupported)
           const PopupMenuItem(

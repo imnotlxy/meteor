@@ -24,6 +24,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
+import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';

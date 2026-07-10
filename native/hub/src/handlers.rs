@@ -588,6 +588,28 @@ pub async fn handle_delete_chat_message_requests() {
     }
 }
 
+pub async fn handle_forward_chat_message_requests() {
+    let receiver = ForwardChatMessage::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result = client::forward_room_message(
+            &request.source_room_id,
+            &request.source_event_id,
+            &request.target_room_id,
+        )
+        .await;
+        ForwardChatMessageResponse {
+            source_room_id: request.source_room_id,
+            source_event_id: request.source_event_id,
+            target_room_id: request.target_room_id,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
+    }
+}
+
 pub async fn handle_toggle_message_reaction_requests() {
     let receiver = ToggleMessageReaction::get_dart_signal_receiver();
 
