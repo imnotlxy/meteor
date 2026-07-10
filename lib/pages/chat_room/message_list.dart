@@ -918,7 +918,13 @@ class _MessageListState extends State<_MessageList> {
     required bool showAvatar,
   }) {
     final outerTopSpacing = showSenderName ? 12.0 : 2.0;
-    final bodyHeight = bodyLayout?.height ?? 0;
+    final formattedBody = message.formattedBody;
+    final tableEstimate = formattedBody == null
+        ? 0.0
+        : _MessageDocumentCache.instance
+              .obtain(formattedBody)
+              .additionalEstimatedHeight;
+    final bodyHeight = (bodyLayout?.height ?? 0) + tableEstimate;
     final hasReplyPreview = message.replyToEventId != null;
     final isImageOnly =
         message.hasImage && message.body.isEmpty && !hasReplyPreview;

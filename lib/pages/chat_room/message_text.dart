@@ -1,6 +1,7 @@
 part of 'chat_room_page.dart';
 
-class _CachedMessageText extends LeafRenderObjectWidget {
+/// Renders Matrix formatted text, including horizontally scrollable tables.
+class _CachedMessageText extends StatelessWidget {
   final String cacheId;
   final String text;
   final String? formattedText;
@@ -10,6 +11,54 @@ class _CachedMessageText extends LeafRenderObjectWidget {
   final Color? mentionColor;
 
   const _CachedMessageText({
+    required this.cacheId,
+    required this.text,
+    this.formattedText,
+    required this.style,
+    this.textAlign = TextAlign.start,
+    this.onMentionTap,
+    this.mentionColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final html = formattedText;
+    final document = html == null
+        ? null
+        : _MessageDocumentCache.instance.obtain(html);
+    if (document == null || !document.hasTables) {
+      return _CachedMessageParagraph(
+        cacheId: cacheId,
+        text: text,
+        formattedText: formattedText,
+        style: style,
+        textAlign: textAlign,
+        onMentionTap: onMentionTap,
+        mentionColor: mentionColor,
+      );
+    }
+
+    return _MessageDocumentView(
+      cacheId: cacheId,
+      document: document,
+      style: style,
+      textAlign: textAlign,
+      onMentionTap: onMentionTap,
+      mentionColor: mentionColor,
+    );
+  }
+}
+
+class _CachedMessageParagraph extends LeafRenderObjectWidget {
+  final String cacheId;
+  final String text;
+  final String? formattedText;
+  final TextStyle style;
+  final TextAlign textAlign;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
+
+  const _CachedMessageParagraph({
     required this.cacheId,
     required this.text,
     this.formattedText,
@@ -434,36 +483,46 @@ class _MessageParagraphLayout {
     paragraph.dispose();
   }
 
-  void paintDecorations(Canvas canvas, Offset offset, TextStyle style, [Color? mentionColor]) {
+  void paintDecorations(
+    Canvas canvas,
+    Offset offset,
+    TextStyle style, [
+    Color? mentionColor,
+  ]) {
     if (codeBlockRanges.isNotEmpty) {
       const verticalPadding = codeBlockVerticalInset;
       const horizontalPadding = codeBlockInset;
-      final bgColor =
-          (style.color ?? const Color(0xFF000000)).withValues(alpha: 0.15);
+      final bgColor = (style.color ?? const Color(0xFF000000)).withValues(
+        alpha: 0.15,
+      );
       for (final range in codeBlockRanges) {
         final boxes = paragraph.getBoxesForRange(range.start, range.end);
         if (boxes.isEmpty) {
           continue;
         }
-        final left = boxes
+        final left =
+            boxes
                 .map((box) => box.left)
                 .reduce((current, next) => current < next ? current : next) +
             offset.dx +
             paragraphOffset.dx -
             horizontalPadding;
-        final top = boxes
+        final top =
+            boxes
                 .map((box) => box.top)
                 .reduce((current, next) => current < next ? current : next) +
             offset.dy +
             paragraphOffset.dy -
             verticalPadding;
-        final right = boxes
+        final right =
+            boxes
                 .map((box) => box.right)
                 .reduce((current, next) => current > next ? current : next) +
             offset.dx +
             paragraphOffset.dx +
             horizontalPadding;
-        final bottom = boxes
+        final bottom =
+            boxes
                 .map((box) => box.bottom)
                 .reduce((current, next) => current > next ? current : next) +
             offset.dy +
@@ -486,15 +545,29 @@ class _MessageParagraphLayout {
     if (mentionRanges.isNotEmpty) {
       const mentionVerticalPadding = 3.0;
       const mentionHorizontalPadding = 5.0;
-      final pillColor = mentionColor ??
+      final pillColor =
+          mentionColor ??
           (style.color ?? const Color(0xFF000000)).withValues(alpha: 0.18);
       for (final range in mentionRanges) {
         final boxes = paragraph.getBoxesForRange(range.start, range.end);
         for (final box in boxes) {
-          final left = box.left + offset.dx + paragraphOffset.dx - mentionHorizontalPadding;
-          final top = box.top + offset.dy + paragraphOffset.dy - mentionVerticalPadding;
-          final right = box.right + offset.dx + paragraphOffset.dx + mentionHorizontalPadding;
-          final bottom = box.bottom + offset.dy + paragraphOffset.dy + mentionVerticalPadding;
+          final left =
+              box.left +
+              offset.dx +
+              paragraphOffset.dx -
+              mentionHorizontalPadding;
+          final top =
+              box.top + offset.dy + paragraphOffset.dy - mentionVerticalPadding;
+          final right =
+              box.right +
+              offset.dx +
+              paragraphOffset.dx +
+              mentionHorizontalPadding;
+          final bottom =
+              box.bottom +
+              offset.dy +
+              paragraphOffset.dy +
+              mentionVerticalPadding;
           final rect = RRect.fromLTRBR(
             left,
             top,
@@ -968,6 +1041,404 @@ String? _matrixToUserId(String? url) {
   }
   if (!fragment.startsWith('@')) return null;
   return fragment;
+}
+
+class _MessageDocumentView extends StatelessWidget {
+  final String cacheId;
+  final _MessageDocument document;
+  final TextStyle style;
+  final TextAlign textAlign;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
+
+  const _MessageDocumentView({
+    required this.cacheId,
+    required this.document,
+    required this.style,
+    required this.textAlign,
+    this.onMentionTap,
+    this.mentionColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final children = <Widget>[];
+    for (var index = 0; index < document.blocks.length; index++) {
+      if (children.isNotEmpty) {
+        children.add(const SizedBox(height: 8));
+      }
+      final block = document.blocks[index];
+      if (block.table case final table?) {
+        children.add(
+          _MessageTable(
+            cacheId: '$cacheId-table-$index',
+            table: table,
+            style: style,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
+          ),
+        );
+      } else {
+        final markup = block.markup!;
+        children.add(
+          _CachedMessageParagraph(
+            cacheId: '$cacheId-block-$index',
+            text: markup.text,
+            formattedText: block.html,
+            style: style,
+            textAlign: textAlign,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
+          ),
+        );
+      }
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    );
+  }
+}
+
+class _MessageTable extends StatelessWidget {
+  static const double _minimumColumnWidth = 96;
+  static const double _maximumColumnWidth = 240;
+  static const double _horizontalCellPadding = 10;
+
+  final String cacheId;
+  final _MessageTableData table;
+  final TextStyle style;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
+
+  const _MessageTable({
+    required this.cacheId,
+    required this.table,
+    required this.style,
+    this.onMentionTap,
+    this.mentionColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final scaledFontSize = textScaler.scale(style.fontSize ?? 14);
+    final preferredWidths = List<double>.generate(table.columnCount, (column) {
+      var longestCell = 0;
+      for (final row in table.rows) {
+        if (column < row.cells.length) {
+          longestCell = math.max(
+            longestCell,
+            row.cells[column].markup.text.runes.length,
+          );
+        }
+      }
+      return (longestCell * scaledFontSize * 0.58 + _horizontalCellPadding * 2)
+          .clamp(_minimumColumnWidth, _maximumColumnWidth)
+          .toDouble();
+    });
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : preferredWidths.fold<double>(0, (sum, width) => sum + width);
+        final preferredTableWidth = preferredWidths.fold<double>(
+          0,
+          (sum, width) => sum + width,
+        );
+        final tableWidth = math.max(availableWidth, preferredTableWidth);
+        final extraWidth = tableWidth > preferredTableWidth
+            ? (tableWidth - preferredTableWidth) / table.columnCount
+            : 0.0;
+        final columnWidths = <int, TableColumnWidth>{
+          for (var index = 0; index < table.columnCount; index++)
+            index: FixedColumnWidth(preferredWidths[index] + extraWidth),
+        };
+        final borderColor = (style.color ?? colorScheme.onSurface).withValues(
+          alpha: 0.28,
+        );
+
+        return Semantics(
+          container: true,
+          label:
+              'Table with ${table.rows.length} rows and '
+              '${table.columnCount} columns',
+          child: Scrollbar(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: tableWidth,
+                child: Table(
+                  border: TableBorder.all(color: borderColor, width: 0.8),
+                  columnWidths: columnWidths,
+                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                  children: [
+                    for (
+                      var rowIndex = 0;
+                      rowIndex < table.rows.length;
+                      rowIndex++
+                    )
+                      _buildRow(table.rows[rowIndex], rowIndex, colorScheme),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  TableRow _buildRow(
+    _MessageTableRow row,
+    int rowIndex,
+    ColorScheme colorScheme,
+  ) {
+    final fallbackColor = style.color ?? colorScheme.onSurface;
+    final rowHasHeaders = row.cells.any((cell) => cell.isHeader);
+    final backgroundColor = rowHasHeaders
+        ? fallbackColor.withValues(alpha: 0.14)
+        : rowIndex.isOdd
+        ? fallbackColor.withValues(alpha: 0.045)
+        : fallbackColor.withValues(alpha: 0);
+
+    return TableRow(
+      decoration: BoxDecoration(color: backgroundColor),
+      children: [
+        for (var column = 0; column < table.columnCount; column++)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: _horizontalCellPadding,
+              vertical: 8,
+            ),
+            child: column < row.cells.length
+                ? _buildCell(row.cells[column], rowIndex, column)
+                : const SizedBox.shrink(),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildCell(_MessageTableCell cell, int row, int column) {
+    return _CachedMessageParagraph(
+      cacheId: '$cacheId-$row-$column',
+      text: cell.markup.text,
+      formattedText: cell.html,
+      style: cell.isHeader
+          ? style.copyWith(fontWeight: FontWeight.w700)
+          : style,
+      onMentionTap: onMentionTap,
+      mentionColor: mentionColor,
+    );
+  }
+}
+
+class _MessageDocument {
+  final List<_MessageDocumentBlock> blocks;
+
+  const _MessageDocument(this.blocks);
+
+  bool get hasTables => blocks.any((block) => block.table != null);
+
+  double get additionalEstimatedHeight {
+    var height = 0.0;
+    for (final block in blocks) {
+      final table = block.table;
+      if (table == null) {
+        continue;
+      }
+      var tableHeight = 0.0;
+      for (final row in table.rows) {
+        var estimatedLines = 1;
+        for (final cell in row.cells) {
+          estimatedLines = math.max(
+            estimatedLines,
+            (cell.markup.text.runes.length / 18).ceil(),
+          );
+        }
+        tableHeight += 16 + estimatedLines * 20;
+      }
+      height += math.max(0, tableHeight - 20);
+    }
+    if (hasTables) {
+      height += math.max(0, blocks.length - 1) * 8;
+    }
+    return height;
+  }
+}
+
+class _MessageDocumentBlock {
+  final String? html;
+  final _MessageMarkup? markup;
+  final _MessageTableData? table;
+
+  const _MessageDocumentBlock.text({required this.html, required this.markup})
+    : table = null;
+
+  const _MessageDocumentBlock.table(this.table) : html = null, markup = null;
+}
+
+class _MessageTableData {
+  final List<_MessageTableRow> rows;
+  final int columnCount;
+
+  const _MessageTableData({required this.rows, required this.columnCount});
+}
+
+class _MessageTableRow {
+  final List<_MessageTableCell> cells;
+
+  const _MessageTableRow(this.cells);
+}
+
+class _MessageTableCell {
+  final String html;
+  final _MessageMarkup markup;
+  final bool isHeader;
+
+  const _MessageTableCell({
+    required this.html,
+    required this.markup,
+    required this.isHeader,
+  });
+}
+
+class _MessageDocumentCache {
+  static const int _maxEntries = 512;
+  static final _MessageDocumentCache instance = _MessageDocumentCache._();
+
+  final LinkedHashMap<String, _MessageDocument> _documents =
+      LinkedHashMap<String, _MessageDocument>();
+
+  _MessageDocumentCache._();
+
+  _MessageDocument obtain(String html) {
+    final cached = _documents.remove(html);
+    if (cached != null) {
+      _documents[html] = cached;
+      return cached;
+    }
+
+    final document = _MessageDocumentParser(html).parse();
+    _documents[html] = document;
+    while (_documents.length > _maxEntries) {
+      _documents.remove(_documents.keys.first);
+    }
+    return document;
+  }
+}
+
+class _MessageDocumentParser {
+  static final RegExp _tableStart = RegExp(
+    r'<table(?:\s[^>]*)?>',
+    caseSensitive: false,
+  );
+  static final RegExp _tableEnd = RegExp(r'</table\s*>', caseSensitive: false);
+  static final RegExp _rowPattern = RegExp(
+    r'<tr(?:\s[^>]*)?>(.*?)</tr\s*>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final RegExp _cellPattern = RegExp(
+    r'<(th|td)(?:\s[^>]*)?>(.*?)</(?:th|td)\s*>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final RegExp _tableHeadPattern = RegExp(
+    r'<thead(?:\s[^>]*)?>(.*?)</thead\s*>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  final String html;
+
+  const _MessageDocumentParser(this.html);
+
+  _MessageDocument parse() {
+    final blocks = <_MessageDocumentBlock>[];
+    var cursor = 0;
+    while (true) {
+      final start = _tableStart.allMatches(html, cursor).firstOrNull;
+      if (start == null) {
+        _appendTextBlock(blocks, html.substring(cursor));
+        break;
+      }
+      final end = _tableEnd.allMatches(html, start.end).firstOrNull;
+      if (end == null) {
+        _appendTextBlock(blocks, html.substring(cursor));
+        break;
+      }
+
+      _appendTextBlock(blocks, html.substring(cursor, start.start));
+      final tableHtml = html.substring(start.end, end.start);
+      final table = _parseTable(tableHtml);
+      if (table == null) {
+        _appendTextBlock(blocks, html.substring(start.start, end.end));
+      } else {
+        blocks.add(_MessageDocumentBlock.table(table));
+      }
+      cursor = end.end;
+    }
+
+    if (blocks.isEmpty) {
+      final markup = _MessageMarkupCache.instance.obtain(html);
+      blocks.add(_MessageDocumentBlock.text(html: html, markup: markup));
+    }
+    return _MessageDocument(List.unmodifiable(blocks));
+  }
+
+  void _appendTextBlock(List<_MessageDocumentBlock> blocks, String fragment) {
+    if (fragment.isEmpty) {
+      return;
+    }
+    final markup = _MessageMarkupCache.instance.obtain(fragment);
+    if (markup.text.trim().isEmpty) {
+      return;
+    }
+    blocks.add(_MessageDocumentBlock.text(html: fragment, markup: markup));
+  }
+
+  _MessageTableData? _parseTable(String tableHtml) {
+    final rows = <_MessageTableRow>[];
+    final tableHeadRanges = _tableHeadPattern
+        .allMatches(tableHtml)
+        .map((match) => _MessageTextRange(start: match.start, end: match.end))
+        .toList(growable: false);
+    var columnCount = 0;
+    for (final rowMatch in _rowPattern.allMatches(tableHtml)) {
+      final cells = <_MessageTableCell>[];
+      final rowHtml = rowMatch.group(1)!;
+      final isHeaderRow = tableHeadRanges.any(
+        (range) => rowMatch.start >= range.start && rowMatch.end <= range.end,
+      );
+      for (final cellMatch in _cellPattern.allMatches(rowHtml)) {
+        final cellHtml = cellMatch.group(2)!;
+        final markup = _MessageMarkupCache.instance.obtain(cellHtml);
+        cells.add(
+          _MessageTableCell(
+            html: cellHtml,
+            markup: markup,
+            isHeader: isHeaderRow || cellMatch.group(1)!.toLowerCase() == 'th',
+          ),
+        );
+      }
+      if (cells.isNotEmpty) {
+        columnCount = math.max(columnCount, cells.length);
+        rows.add(_MessageTableRow(List.unmodifiable(cells)));
+      }
+    }
+    if (rows.isEmpty || columnCount == 0) {
+      return null;
+    }
+    return _MessageTableData(
+      rows: List.unmodifiable(rows),
+      columnCount: columnCount,
+    );
+  }
 }
 
 class _MessageMarkup {
@@ -1530,7 +2001,14 @@ class _MessageMarkupStyle {
   });
 
   bool get hasFormatting =>
-      bold || italic || strike || code || link || mention || quote || headingLevel != null;
+      bold ||
+      italic ||
+      strike ||
+      code ||
+      link ||
+      mention ||
+      quote ||
+      headingLevel != null;
 
   _MessageMarkupStyle copyWith({
     bool? bold,
