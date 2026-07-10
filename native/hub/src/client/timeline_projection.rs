@@ -1,0 +1,748 @@
+//! Projection of Matrix timeline events into Dart-facing message models.
+
+use crate::signals::{ChatMessageData, ChatMessageReactionData, ChatPollAnswerData, ChatPollData};
+use matrix_sdk::{
+    Room,
+    ruma::{
+        UserId,
+        events::{
+            MessageLikeEventType,
+            poll::start::PollKind,
+            room::message::{FormattedBody, MessageType},
+        },
+    },
+};
+use matrix_sdk_ui::timeline::{Message, TimelineDetails, TimelineItem};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+    time::Duration,
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct RoomMessagePermissions {
+    can_redact_own: bool,
+    can_redact_others: bool,
+    can_send_room_message: bool,
+}
+
+struct MessageImagePreviewData {
+    source: String,
+    thumbnail_source: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+struct MessageAudioPreviewData {
+    source: String,
+    mime_type: Option<String>,
+    duration_millis: Option<u32>,
+    size: Option<u64>,
+    waveform: Vec<u32>,
+    is_voice_message: bool,
+}
+
+struct MessageFilePreviewData {
+    source: String,
+    name: String,
+    mime_type: Option<String>,
+    size: Option<u64>,
+}
+
+#[derive(Clone)]
+struct PollAnswerPreviewData {
+    id: String,
+    text: String,
+}
+
+#[derive(Clone)]
+struct PollPreviewData {
+    question: String,
+    answers: Vec<PollAnswerPreviewData>,
+    max_selections: u32,
+}
+
+#[derive(Default)]
+pub(super) struct PollResultData {
+    counts_by_answer_id: HashMap<String, u32>,
+    selections_by_sender: HashMap<String, Vec<String>>,
+}
+
+pub(super) async fn room_message_permissions(room: &Room) -> RoomMessagePermissions {
+    match room.power_levels().await {
+        Ok(power_levels) => {
+            let own_user_id = room.own_user_id();
+            RoomMessagePermissions {
+                can_redact_own: power_levels.user_can_redact_own_event(own_user_id),
+                can_redact_others: power_levels.user_can_redact_event_of_other(own_user_id),
+                can_send_room_message: power_levels
+                    .user_can_send_message(own_user_id, MessageLikeEventType::RoomMessage),
+            }
+        }
+        Err(_) => RoomMessagePermissions {
+            can_redact_own: true,
+            can_redact_others: false,
+            can_send_room_message: true,
+        },
+    }
+}
+
+pub(super) fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
+    let Some(event) = item.as_event() else {
+        return false;
+    };
+    let content = event.content();
+    if content
+        .as_message()
+        .is_some_and(timeline_message_is_visible)
+        || content.is_poll()
+        || content.is_unable_to_decrypt()
+        || poll_preview_from_event(event).is_some()
+    {
+        return true;
+    }
+
+    let sender_id = event.sender().to_string();
+    timeline_item_to_system_message(content, &sender_id).is_some()
+}
+
+fn timeline_message_is_visible(message: &Message) -> bool {
+    !matches!(message.msgtype(), MessageType::VerificationRequest(_))
+}
+
+pub(super) fn timeline_item_is_poll_related(item: &TimelineItem) -> bool {
+    let Some(event) = item.as_event() else {
+        return false;
+    };
+    event.content().is_poll()
+        || poll_preview_from_event(event).is_some()
+        || poll_response_from_event(event).is_some()
+        || poll_end_from_event(event)
+}
+
+pub(super) fn timeline_item_to_chat_message(
+    item: &TimelineItem,
+    permissions: RoomMessagePermissions,
+    own_user_id: &UserId,
+    poll_results: &HashMap<String, PollResultData>,
+) -> Option<ChatMessageData> {
+    let event = item.as_event()?;
+    let content = event.content();
+    let sender_id = event.sender().to_string();
+    let (sender_name, sender_avatar_url) = match event.sender_profile() {
+        TimelineDetails::Ready(profile) => (
+            profile
+                .display_name
+                .clone()
+                .unwrap_or_else(|| sender_id.clone()),
+            profile.avatar_url.as_ref().map(ToString::to_string),
+        ),
+        _ => (sender_id.clone(), None),
+    };
+    let poll_state = content.as_poll();
+    let poll_preview = poll_preview_from_event(event);
+    let (body, formatted_body, image_preview, audio_preview, file_preview, is_edited) =
+        if let Some(message) = content.as_message() {
+            if !timeline_message_is_visible(message) {
+                return None;
+            }
+            message_body_and_media_previews(message)
+        } else if let Some(poll_state) = poll_state {
+            (
+                poll_state.results().question,
+                None,
+                None,
+                None,
+                None,
+                poll_state.is_edit(),
+            )
+        } else if let Some(poll_preview) = poll_preview.as_ref() {
+            (poll_preview.question.clone(), None, None, None, None, false)
+        } else if content.is_unable_to_decrypt() {
+            (
+                "Unable to decrypt message".to_string(),
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+        } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name)
+        {
+            (system_message, None, None, None, None, false)
+        } else {
+            return None;
+        };
+
+    let id = event
+        .event_id()
+        .map(ToString::to_string)
+        .or_else(|| event.transaction_id().map(ToString::to_string))
+        .unwrap_or_else(|| item.unique_id().0.clone());
+
+    let event_id = event.event_id().map(ToString::to_string);
+    let reactions = content
+        .reactions()
+        .map(|reactions| {
+            reactions
+                .iter()
+                .filter(|(_, by_sender)| !by_sender.is_empty())
+                .map(|(key, by_sender)| ChatMessageReactionData {
+                    key: key.clone(),
+                    count: by_sender.len() as u32,
+                    is_me: by_sender.contains_key(own_user_id),
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let is_system = !content.is_message() && !content.is_poll() && !content.is_unable_to_decrypt();
+    let can_delete = event_id.is_some()
+        && !is_system
+        && !content.is_redacted()
+        && if event.is_own() {
+            permissions.can_redact_own
+        } else {
+            permissions.can_redact_others
+        };
+    let is_supported_edit_type = content.as_message().is_some_and(|message| {
+        matches!(
+            message.msgtype(),
+            MessageType::Text(_) | MessageType::Emote(_) | MessageType::Image(_)
+        )
+    });
+    let can_edit = event_id.is_some()
+        && !is_system
+        && !content.is_redacted()
+        && permissions.can_send_room_message
+        && is_supported_edit_type
+        && event.is_editable();
+    let reply_to_event_id = reply_to_event_id(event);
+    let poll = poll_state
+        .map(|poll_state| chat_poll_data_from_state(poll_state, own_user_id))
+        .or_else(|| {
+            poll_preview.and_then(|poll_preview| {
+                event_id.as_deref().map(|event_id| {
+                    chat_poll_data(event_id, poll_preview, poll_results, own_user_id)
+                })
+            })
+        });
+
+    Some(ChatMessageData {
+        id,
+        event_id,
+        is_system,
+        sender_id,
+        sender_name,
+        sender_avatar_url,
+        body,
+        formatted_body,
+        image_source: image_preview.as_ref().map(|image| image.source.clone()),
+        image_thumbnail_source: image_preview
+            .as_ref()
+            .and_then(|image| image.thumbnail_source.clone()),
+        image_width: image_preview.as_ref().and_then(|image| image.width),
+        image_height: image_preview.and_then(|image| image.height),
+        audio_source: audio_preview.as_ref().map(|audio| audio.source.clone()),
+        audio_mime_type: audio_preview
+            .as_ref()
+            .and_then(|audio| audio.mime_type.clone()),
+        audio_duration_millis: audio_preview
+            .as_ref()
+            .and_then(|audio| audio.duration_millis),
+        audio_size: audio_preview.as_ref().and_then(|audio| audio.size),
+        audio_waveform: audio_preview
+            .as_ref()
+            .map(|audio| audio.waveform.clone())
+            .unwrap_or_default(),
+        is_voice_message: audio_preview
+            .as_ref()
+            .is_some_and(|audio| audio.is_voice_message),
+        file_source: file_preview.as_ref().map(|file| file.source.clone()),
+        file_name: file_preview.as_ref().map(|file| file.name.clone()),
+        file_mime_type: file_preview
+            .as_ref()
+            .and_then(|file| file.mime_type.clone()),
+        file_size: file_preview.as_ref().and_then(|file| file.size),
+        poll,
+        timestamp_millis: event.timestamp().get().into(),
+        is_me: event.is_own(),
+        can_delete,
+        can_edit,
+        is_edited,
+        reactions,
+        reply_to_event_id,
+    })
+}
+
+fn chat_poll_data_from_state(
+    poll_state: &matrix_sdk_ui::timeline::PollState,
+    own_user_id: &UserId,
+) -> ChatPollData {
+    let result = poll_state.results();
+    let own_user_id = own_user_id.as_str();
+    let answers = result
+        .answers
+        .into_iter()
+        .map(|answer| {
+            let voters = result.votes.get(&answer.id).cloned().unwrap_or_default();
+            ChatPollAnswerData {
+                id: answer.id,
+                text: answer.text,
+                vote_count: voters.len() as u32,
+                is_selected: voters.iter().any(|user_id| user_id == own_user_id),
+            }
+        })
+        .collect::<Vec<_>>();
+    let total_votes = result
+        .votes
+        .values()
+        .flat_map(|voters| voters.iter())
+        .collect::<BTreeSet<_>>()
+        .len() as u32;
+
+    let is_closed = result.end_time.is_some();
+    let results_visible = is_closed || matches!(result.kind, PollKind::Disclosed);
+
+    ChatPollData {
+        question: result.question,
+        answers,
+        total_votes,
+        max_selections: u32::try_from(result.max_selections).unwrap_or(1),
+        results_visible,
+        is_closed,
+    }
+}
+
+pub(super) fn poll_results_from_timeline_items(
+    items: &[Arc<TimelineItem>],
+) -> HashMap<String, PollResultData> {
+    let mut selections_by_poll_and_sender: HashMap<String, HashMap<String, Vec<String>>> =
+        HashMap::new();
+
+    for item in items {
+        let Some(event) = item.as_event() else {
+            continue;
+        };
+        let Some((poll_event_id, selections)) = poll_response_from_event(event) else {
+            continue;
+        };
+        if selections.is_empty() {
+            continue;
+        }
+        selections_by_poll_and_sender
+            .entry(poll_event_id)
+            .or_default()
+            .insert(event.sender().to_string(), selections);
+    }
+
+    selections_by_poll_and_sender
+        .into_iter()
+        .map(|(poll_event_id, selections_by_sender)| {
+            let mut counts_by_answer_id = HashMap::new();
+            for selections in selections_by_sender.values() {
+                for answer_id in selections {
+                    *counts_by_answer_id.entry(answer_id.clone()).or_insert(0) += 1;
+                }
+            }
+            (
+                poll_event_id,
+                PollResultData {
+                    counts_by_answer_id,
+                    selections_by_sender,
+                },
+            )
+        })
+        .collect()
+}
+
+fn chat_poll_data(
+    event_id: &str,
+    poll: PollPreviewData,
+    poll_results: &HashMap<String, PollResultData>,
+    own_user_id: &UserId,
+) -> ChatPollData {
+    let empty_results = PollResultData::default();
+    let results = poll_results.get(event_id).unwrap_or(&empty_results);
+    let own_selections = results
+        .selections_by_sender
+        .get(own_user_id.as_str())
+        .cloned()
+        .unwrap_or_default();
+    let answers = poll
+        .answers
+        .into_iter()
+        .map(|answer| ChatPollAnswerData {
+            vote_count: *results.counts_by_answer_id.get(&answer.id).unwrap_or(&0),
+            is_selected: own_selections
+                .iter()
+                .any(|selection| selection == &answer.id),
+            id: answer.id,
+            text: answer.text,
+        })
+        .collect::<Vec<_>>();
+    let total_votes = results.selections_by_sender.len() as u32;
+
+    ChatPollData {
+        question: poll.question,
+        answers,
+        total_votes,
+        max_selections: poll.max_selections,
+        results_visible: true,
+        is_closed: false,
+    }
+}
+
+fn poll_preview_from_event(
+    event: &matrix_sdk_ui::timeline::EventTimelineItem,
+) -> Option<PollPreviewData> {
+    let raw_json = event.original_json()?.json().get();
+    let json: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    let event_type = json.get("type")?.as_str()?;
+    if event_type != "m.poll.start" && event_type != "org.matrix.msc3381.poll.start" {
+        return None;
+    }
+
+    let content = json.get("content")?;
+    let poll = content
+        .get("m.poll")
+        .or_else(|| content.get("poll"))
+        .or_else(|| content.get("org.matrix.msc3381.poll.start"))?;
+    let question = poll
+        .get("question")
+        .and_then(text_block_plain_text)
+        .or_else(|| content.get("m.text").and_then(text_block_plain_text))
+        .or_else(|| {
+            content
+                .get("body")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "Poll".to_string());
+    let answers = poll
+        .get("answers")?
+        .as_array()?
+        .iter()
+        .filter_map(|answer| {
+            let id = answer.get("id")?.as_str()?.to_string();
+            let text = answer.get("text").and_then(text_block_plain_text)?;
+            Some(PollAnswerPreviewData { id, text })
+        })
+        .collect::<Vec<_>>();
+    if answers.is_empty() {
+        return None;
+    }
+    let max_selections = poll
+        .get("max_selections")
+        .and_then(|value| value.as_u64())
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(1)
+        .max(1);
+
+    Some(PollPreviewData {
+        question,
+        answers,
+        max_selections,
+    })
+}
+
+fn poll_end_from_event(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> bool {
+    let Some(raw_json) = event.original_json().map(|json| json.json().get()) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+        return false;
+    };
+    matches!(
+        json.get("type").and_then(|value| value.as_str()),
+        Some("m.poll.end" | "org.matrix.msc3381.poll.end")
+    )
+}
+
+fn poll_response_from_event(
+    event: &matrix_sdk_ui::timeline::EventTimelineItem,
+) -> Option<(String, Vec<String>)> {
+    let raw_json = event.original_json()?.json().get();
+    let json: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    let event_type = json.get("type")?.as_str()?;
+    if event_type != "m.poll.response" && event_type != "org.matrix.msc3381.poll.response" {
+        return None;
+    }
+
+    let content = json.get("content")?;
+    let poll_event_id = content
+        .get("m.relates_to")?
+        .get("event_id")?
+        .as_str()?
+        .to_string();
+    let selections_value = content
+        .get("m.selections")
+        .or_else(|| content.get("selections"))
+        .or_else(|| {
+            content
+                .get("org.matrix.msc3381.poll.response")
+                .and_then(|response| response.get("answers"))
+        })
+        .or_else(|| {
+            content
+                .get("org.matrix.msc3381.poll.response")
+                .and_then(|response| response.get("selections"))
+        })?;
+    let selections = selections_value
+        .as_array()?
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+
+    Some((poll_event_id, selections))
+}
+
+fn text_block_plain_text(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        return Some(text.to_string());
+    }
+
+    let representations = value.as_array()?;
+    representations.iter().find_map(|representation| {
+        let mimetype = representation
+            .get("mimetype")
+            .and_then(|value| value.as_str())
+            .unwrap_or("text/plain");
+        if mimetype != "text/plain" {
+            return None;
+        }
+        representation
+            .get("body")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+    })
+}
+
+fn reply_to_event_id(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<String> {
+    let raw_json_str = event.original_json()?.json().get();
+    let json: serde_json::Value = serde_json::from_str(raw_json_str).ok()?;
+    json.get("content")?
+        .get("m.relates_to")?
+        .get("m.in_reply_to")?
+        .get("event_id")?
+        .as_str()
+        .map(String::from)
+}
+
+fn message_body_and_media_previews(
+    message: &Message,
+) -> (
+    String,
+    Option<String>,
+    Option<MessageImagePreviewData>,
+    Option<MessageAudioPreviewData>,
+    Option<MessageFilePreviewData>,
+    bool,
+) {
+    match message.msgtype() {
+        MessageType::Image(image) => {
+            let body = image.caption().unwrap_or("").to_owned();
+            let formatted_body = image.formatted_caption().and_then(html_formatted_body);
+            (
+                body,
+                formatted_body,
+                image_preview_data(image),
+                None,
+                None,
+                message.is_edited(),
+            )
+        }
+        MessageType::Audio(audio) => {
+            let body = audio.caption().unwrap_or("").to_owned();
+            let formatted_body = audio.formatted_caption().and_then(html_formatted_body);
+            (
+                body,
+                formatted_body,
+                None,
+                audio_preview_data(audio),
+                None,
+                message.is_edited(),
+            )
+        }
+        MessageType::File(file) => (
+            file.caption().unwrap_or("").to_owned(),
+            file.formatted_caption().and_then(html_formatted_body),
+            None,
+            None,
+            file_preview_data(file),
+            message.is_edited(),
+        ),
+        MessageType::Text(text) => (
+            text.body.clone(),
+            text.formatted.as_ref().and_then(html_formatted_body),
+            None,
+            None,
+            None,
+            message.is_edited(),
+        ),
+        MessageType::Notice(notice) => (
+            notice.body.clone(),
+            notice.formatted.as_ref().and_then(html_formatted_body),
+            None,
+            None,
+            None,
+            message.is_edited(),
+        ),
+        MessageType::Emote(emote) => (
+            emote.body.clone(),
+            emote.formatted.as_ref().and_then(html_formatted_body),
+            None,
+            None,
+            None,
+            message.is_edited(),
+        ),
+        _ => (
+            message.body().to_owned(),
+            None,
+            None,
+            None,
+            None,
+            message.is_edited(),
+        ),
+    }
+}
+
+fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {
+    if formatted.format.as_str() == "org.matrix.custom.html" {
+        Some(formatted.body.clone())
+    } else {
+        None
+    }
+}
+
+fn image_preview_data(
+    image: &matrix_sdk::ruma::events::room::message::ImageMessageEventContent,
+) -> Option<MessageImagePreviewData> {
+    let info = image.info.as_deref();
+    let source = serde_json::to_string(&image.source).ok()?;
+    let thumbnail_source = info
+        .and_then(|info| info.thumbnail_source.as_ref())
+        .and_then(|source| serde_json::to_string(source).ok());
+    let width = info
+        .and_then(|info| info.width)
+        .and_then(|width| u32::try_from(width).ok());
+    let height = info
+        .and_then(|info| info.height)
+        .and_then(|height| u32::try_from(height).ok());
+
+    Some(MessageImagePreviewData {
+        source,
+        thumbnail_source,
+        width,
+        height,
+    })
+}
+
+fn audio_preview_data(
+    audio: &matrix_sdk::ruma::events::room::message::AudioMessageEventContent,
+) -> Option<MessageAudioPreviewData> {
+    let info = audio.info.as_deref();
+    let source = serde_json::to_string(&audio.source).ok()?;
+    let info_duration_millis = info
+        .and_then(|info| info.duration)
+        .and_then(duration_millis_u32);
+    let duration_millis = audio
+        .audio
+        .as_ref()
+        .and_then(|details| duration_millis_u32(details.duration))
+        .or(info_duration_millis);
+    let size = info.and_then(|info| info.size).map(u64::from);
+    let waveform = audio
+        .audio
+        .as_ref()
+        .map(|details| {
+            details
+                .waveform
+                .iter()
+                .map(|amplitude| u32::try_from(amplitude.get()).unwrap_or(0))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Some(MessageAudioPreviewData {
+        source,
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+        duration_millis,
+        size,
+        waveform,
+        is_voice_message: audio.voice.is_some(),
+    })
+}
+
+fn file_preview_data(
+    file: &matrix_sdk::ruma::events::room::message::FileMessageEventContent,
+) -> Option<MessageFilePreviewData> {
+    let info = file.info.as_deref();
+    Some(MessageFilePreviewData {
+        source: serde_json::to_string(&file.source).ok()?,
+        name: file.filename().to_owned(),
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+        size: info.and_then(|info| info.size).map(u64::from),
+    })
+}
+
+fn duration_millis_u32(duration: Duration) -> Option<u32> {
+    u32::try_from(duration.as_millis()).ok()
+}
+
+fn timeline_item_to_system_message(
+    content: &matrix_sdk_ui::timeline::TimelineItemContent,
+    sender_name: &str,
+) -> Option<String> {
+    use matrix_sdk_ui::timeline::{MembershipChange, TimelineItemContent};
+
+    match content {
+        TimelineItemContent::MembershipChange(change) => {
+            let member_name = change
+                .display_name()
+                .unwrap_or_else(|| change.user_id().to_string());
+            let text = match change.change() {
+                Some(MembershipChange::Joined) => format!("{member_name} joined the room"),
+                Some(MembershipChange::Invited) => format!("{member_name} was invited"),
+                Some(MembershipChange::Left) => format!("{member_name} left the room"),
+                Some(MembershipChange::InvitationAccepted) => {
+                    format!("{member_name} accepted the invitation")
+                }
+                Some(MembershipChange::InvitationRejected) => {
+                    format!("{member_name} declined the invitation")
+                }
+                Some(MembershipChange::InvitationRevoked) => {
+                    format!("{member_name}'s invitation was revoked")
+                }
+                Some(MembershipChange::Kicked) => format!("{member_name} was kicked"),
+                Some(MembershipChange::Banned) => format!("{member_name} was banned"),
+                Some(MembershipChange::Unbanned) => format!("{member_name} was unbanned"),
+                Some(MembershipChange::KickedAndBanned) => {
+                    format!("{member_name} was kicked and banned")
+                }
+                Some(MembershipChange::Knocked) => {
+                    format!("{member_name} requested to join the room")
+                }
+                Some(MembershipChange::KnockAccepted) => {
+                    format!("{member_name}'s join request was accepted")
+                }
+                Some(MembershipChange::KnockRetracted) => {
+                    format!("{member_name} withdrew the join request")
+                }
+                Some(MembershipChange::KnockDenied) => {
+                    format!("{member_name}'s join request was denied")
+                }
+                _ => return None,
+            };
+            Some(text)
+        }
+        TimelineItemContent::ProfileChange(change) => {
+            change.displayname_change().and_then(|delta| {
+                delta.new.as_ref().map(|new_name| {
+                    let previous_name = delta.old.as_deref().unwrap_or(sender_name);
+                    format!("{previous_name} changed their display name to {new_name}")
+                })
+            })
+        }
+        _ => None,
+    }
+}
