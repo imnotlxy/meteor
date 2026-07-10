@@ -180,6 +180,125 @@ bool _isEmojiBaseRune(int rune) {
       (rune >= 0x1f000 && rune <= 0x1faff);
 }
 
+/// Lets a message be dragged left and commits a reply past the threshold.
+class _SwipeToReply extends StatefulWidget {
+  final bool enabled;
+  final VoidCallback onReply;
+  final Widget child;
+
+  const _SwipeToReply({
+    super.key,
+    required this.enabled,
+    required this.onReply,
+    required this.child,
+  });
+
+  @override
+  State<_SwipeToReply> createState() => _SwipeToReplyState();
+}
+
+class _SwipeToReplyState extends State<_SwipeToReply> {
+  static const double _replyThreshold = 64;
+  static const double _maximumDragDistance = 88;
+  static const Duration _settleDuration = Duration(milliseconds: 180);
+
+  double _dragDistance = 0;
+  bool _isDragging = false;
+  bool _didTriggerFeedback = false;
+
+  void _handleDragStart(DragStartDetails details) {
+    setState(() {
+      _isDragging = true;
+      _didTriggerFeedback = false;
+    });
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    final nextDistance = (_dragDistance - details.delta.dx)
+        .clamp(0.0, _maximumDragDistance)
+        .toDouble();
+    if (nextDistance == _dragDistance) {
+      return;
+    }
+
+    if (!_didTriggerFeedback && nextDistance >= _replyThreshold) {
+      _didTriggerFeedback = true;
+      unawaited(HapticFeedback.mediumImpact());
+    }
+    setState(() => _dragDistance = nextDistance);
+  }
+
+  void _handleDragEnd(DragEndDetails details) {
+    final shouldReply = _dragDistance >= _replyThreshold;
+    _settle();
+    if (shouldReply) {
+      widget.onReply();
+    }
+  }
+
+  void _settle() {
+    setState(() {
+      _isDragging = false;
+      _dragDistance = 0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) {
+      return widget.child;
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    final progress = (_dragDistance / _replyThreshold)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final indicatorSize = 34.0 + progress * 4;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: _handleDragStart,
+      onHorizontalDragUpdate: _handleDragUpdate,
+      onHorizontalDragEnd: _handleDragEnd,
+      onHorizontalDragCancel: _settle,
+      child: Stack(
+        alignment: Alignment.centerRight,
+        children: [
+          Positioned(
+            right: 10,
+            child: Opacity(
+              opacity: progress,
+              child: Container(
+                width: indicatorSize,
+                height: indicatorSize,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: progress >= 1
+                      ? colorScheme.primary
+                      : colorScheme.surfaceContainerHighest,
+                ),
+                child: Icon(
+                  Icons.reply_rounded,
+                  size: 20,
+                  color: progress >= 1
+                      ? colorScheme.onPrimary
+                      : colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+          AnimatedContainer(
+            duration: _isDragging ? Duration.zero : _settleDuration,
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(-_dragDistance, 0, 0),
+            child: widget.child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _MessageBubble extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
