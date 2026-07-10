@@ -5,6 +5,7 @@ class _MessageList extends StatefulWidget {
   final List<ChatMessage> messages;
   final int extentRevision;
   final int messageRevision;
+  final Map<String, List<_ReadReceiptUser>> readReceiptsByMessageId;
   final List<String> typingUsers;
   final ScrollController scrollController;
   final bool isLoadingPreviousMessages;
@@ -29,6 +30,7 @@ class _MessageList extends StatefulWidget {
     required this.messages,
     required this.extentRevision,
     required this.messageRevision,
+    required this.readReceiptsByMessageId,
     required this.typingUsers,
     required this.scrollController,
     required this.isLoadingPreviousMessages,
@@ -246,6 +248,7 @@ class _MessageListState extends State<_MessageList> {
           resetToken: Object.hash(
             widget.extentRevision,
             _extentEstimator.layoutFingerprint,
+            _readReceiptLayoutFingerprint(),
           ),
           estimateExtent: (index) =>
               _estimateExtentForIndex(index, showHistoryStatus),
@@ -765,6 +768,8 @@ class _MessageListState extends State<_MessageList> {
         senderLayout: senderLayout,
         showSenderName: request.isFirstInGroup,
         showAvatar: request.showAvatar,
+        hasReadReceipts:
+            widget.readReceiptsByMessageId[message.id]?.isNotEmpty ?? false,
       ),
       notify: false,
     );
@@ -916,6 +921,7 @@ class _MessageListState extends State<_MessageList> {
     required _MessageParagraphLayout? senderLayout,
     required bool showSenderName,
     required bool showAvatar,
+    required bool hasReadReceipts,
   }) {
     final outerTopSpacing = showSenderName ? 12.0 : 2.0;
     final formattedBody = message.formattedBody;
@@ -968,7 +974,10 @@ class _MessageListState extends State<_MessageList> {
               _HistoryExtentEstimator._senderBottomPadding
         : 0.0;
     final avatarHeight = showAvatar ? 30.0 : 0.0;
-    final contentHeight = senderHeight + bubbleHeight;
+    final readReceiptHeight = hasReadReceipts
+        ? _HistoryExtentEstimator._readReceiptExtent
+        : 0.0;
+    final contentHeight = senderHeight + bubbleHeight + readReceiptHeight;
     return outerTopSpacing +
         (contentHeight > avatarHeight ? contentHeight : avatarHeight);
   }
@@ -1151,6 +1160,19 @@ class _MessageListState extends State<_MessageList> {
       message: messageMetrics.message,
       showSenderName: messageMetrics.isFirstInGroup,
       showAvatar: !messageMetrics.message.isMe && messageMetrics.isFirstInGroup,
+      hasReadReceipts:
+          widget
+              .readReceiptsByMessageId[messageMetrics.message.id]
+              ?.isNotEmpty ??
+          false,
+    );
+  }
+
+  int _readReceiptLayoutFingerprint() {
+    return Object.hashAllUnordered(
+      widget.readReceiptsByMessageId.entries.map(
+        (entry) => Object.hash(entry.key, entry.value.length),
+      ),
     );
   }
 
@@ -1265,6 +1287,8 @@ class _MessageListState extends State<_MessageList> {
               isFirstInGroup: messageMetrics.isFirstInGroup,
               isLastInGroup: messageMetrics.isLastInGroup,
               repliedToMessage: repliedToMessage,
+              readReceipts:
+                  widget.readReceiptsByMessageId[message.id] ?? const [],
               onOpenUserProfile: widget.onOpenUserProfile,
               onOpenUserProfileByUserId: widget.onOpenUserProfileByUserId,
               onMention: widget.onMention,
@@ -1985,6 +2009,7 @@ class _HistoryExtentEstimator {
   static const double _audioTranscriptionMaxWidth = 320;
   static const double _senderBottomPadding = 4;
   static const double _senderMeRightPadding = 12;
+  static const double _readReceiptExtent = 24;
   static const double _typingTopMargin = 10;
   static const double _typingMinHeight = 36;
   static const double _historyVerticalPadding = 32;
@@ -2146,6 +2171,7 @@ class _HistoryExtentEstimator {
     required ChatMessage message,
     required bool showSenderName,
     required bool showAvatar,
+    required bool hasReadReceipts,
   }) {
     final outerTopSpacing = showSenderName ? 12.0 : 2.0;
     final bodyStyle = _messageBodyStyleForMessage(
@@ -2200,7 +2226,9 @@ class _HistoryExtentEstimator {
         : 0.0;
     final avatarHeight = showAvatar ? 30.0 : 0.0;
     final reactionsHeight = _reactionChipsHeight(message);
-    final contentHeight = senderHeight + bubbleHeight + reactionsHeight;
+    final readReceiptHeight = hasReadReceipts ? _readReceiptExtent : 0.0;
+    final contentHeight =
+        senderHeight + bubbleHeight + reactionsHeight + readReceiptHeight;
     return outerTopSpacing +
         (contentHeight > avatarHeight ? contentHeight : avatarHeight);
   }

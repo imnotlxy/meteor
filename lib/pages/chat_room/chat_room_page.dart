@@ -76,6 +76,18 @@ class _PendingVoiceRecording {
   });
 }
 
+class _ReadReceiptUser {
+  final String userId;
+  final String displayName;
+  final String? avatarUrl;
+
+  const _ReadReceiptUser({
+    required this.userId,
+    required this.displayName,
+    this.avatarUrl,
+  });
+}
+
 class _VoiceRecordingFormat {
   final AudioEncoder encoder;
   final String extension;
@@ -188,6 +200,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
   int _messageExtentRevision = 0;
   int _messageDataRevision = 0;
+  int _roomMembersRevision = 0;
+  int _readReceiptsMessageRevision = -1;
+  int _readReceiptsMembersRevision = -1;
+  Map<String, List<_ReadReceiptUser>> _cachedReadReceiptsByMessageId = const {};
   int _missingReplyBackfillPagesRequested = 0;
   int _pendingReplyJumpBackfillPagesLoaded = 0;
   final Set<String> _missingReplyEventIds = <String>{};
@@ -222,6 +238,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _isLoading = false;
       });
       _resolveMissingReplyBackfillTargets();
+      _requestRoomMembersForReadReceipts();
       _markLatestLoadedMessageAsRead();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
@@ -251,6 +268,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             _isLoading = false;
           });
           _resolveMissingReplyBackfillTargets();
+          _requestRoomMembersForReadReceipts();
           _markLatestLoadedMessageAsRead();
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) {
@@ -420,6 +438,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       setState(() {
         _roomMembers = response.toUiModels();
         _roomMembersLoaded = true;
+        _roomMembersRevision++;
       });
     });
     RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
@@ -525,11 +544,70 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _setMentionQuery(null);
       return;
     }
-    if (!_roomMembersRequested) {
-      _roomMembersRequested = true;
-      RequestRoomMembers(roomId: widget.roomId).sendSignalToRust();
-    }
+    _requestRoomMembers();
     _setMentionQuery(query);
+  }
+
+  void _requestRoomMembersForReadReceipts() {
+    if (_roomMembersRequested ||
+        !_messages.any((message) => message.readReceiptUserIds.isNotEmpty)) {
+      return;
+    }
+    _requestRoomMembers();
+  }
+
+  void _requestRoomMembers() {
+    if (_roomMembersRequested) {
+      return;
+    }
+    _roomMembersRequested = true;
+    RequestRoomMembers(roomId: widget.roomId).sendSignalToRust();
+  }
+
+  Map<String, List<_ReadReceiptUser>> _readReceiptsByMessageId() {
+    if (_readReceiptsMessageRevision == _messageDataRevision &&
+        _readReceiptsMembersRevision == _roomMembersRevision) {
+      return _cachedReadReceiptsByMessageId;
+    }
+
+    final membersByUserId = {
+      for (final member in _roomMembers) member.userId: member,
+    };
+    final latestOwnMessageIdByReader = <String, String>{};
+    String? latestOwnMessageId;
+    for (final message in _messages) {
+      if (message.isMe && !message.isSystem && message.eventId != null) {
+        latestOwnMessageId = message.id;
+      }
+      if (latestOwnMessageId == null) {
+        continue;
+      }
+      for (final userId in message.readReceiptUserIds) {
+        latestOwnMessageIdByReader[userId] = latestOwnMessageId;
+      }
+    }
+
+    final receiptsByMessageId = <String, List<_ReadReceiptUser>>{};
+    for (final entry in latestOwnMessageIdByReader.entries) {
+      final member = membersByUserId[entry.key];
+      receiptsByMessageId
+          .putIfAbsent(entry.value, () => <_ReadReceiptUser>[])
+          .add(
+            _ReadReceiptUser(
+              userId: entry.key,
+              displayName: member?.displayName ?? entry.key,
+              avatarUrl: member?.avatarUrl,
+            ),
+          );
+    }
+    for (final readers in receiptsByMessageId.values) {
+      readers.sort((a, b) => a.displayName.compareTo(b.displayName));
+    }
+
+    _readReceiptsMessageRevision = _messageDataRevision;
+    _readReceiptsMembersRevision = _roomMembersRevision;
+    _cachedReadReceiptsByMessageId = receiptsByMessageId;
+    return receiptsByMessageId;
   }
 
   void _setMentionQuery(String? query) {
@@ -2254,6 +2332,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           messages: _messages,
                           extentRevision: _messageExtentRevision,
                           messageRevision: _messageDataRevision,
+                          readReceiptsByMessageId: _readReceiptsByMessageId(),
                           typingUsers: _typingUsers,
                           scrollController: _scrollController,
                           isLoadingPreviousMessages: _isLoadingPreviousMessages,

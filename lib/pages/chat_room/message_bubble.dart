@@ -191,6 +191,7 @@ class _MessageBubble extends StatelessWidget {
   final bool isFirstInGroup;
   final bool isLastInGroup;
   final ChatMessage? repliedToMessage;
+  final List<_ReadReceiptUser> readReceipts;
   final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<String> onOpenUserProfileByUserId;
   final ValueChanged<ChatMessage> onMention;
@@ -214,6 +215,7 @@ class _MessageBubble extends StatelessWidget {
     required this.isFirstInGroup,
     required this.isLastInGroup,
     required this.repliedToMessage,
+    required this.readReceipts,
     required this.onOpenUserProfile,
     required this.onOpenUserProfileByUserId,
     required this.onMention,
@@ -434,11 +436,73 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (readReceipts.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: _ReadReceiptIndicator(
+                      roomId: roomId,
+                      readers: readReceipts,
+                      onTap: () => _showReadReceipts(context),
+                    ),
+                  ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _showReadReceipts(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final maxHeight = MediaQuery.heightOf(sheetContext) * 0.6;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                  child: Text(
+                    'Read by ${readReceipts.length}',
+                    style: Theme.of(sheetContext).textTheme.titleMedium,
+                  ),
+                ),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: readReceipts.length,
+                    itemBuilder: (context, index) {
+                      final reader = readReceipts[index];
+                      return ListTile(
+                        leading: Avatar(
+                          name: reader.displayName,
+                          avatarUrl: reader.avatarUrl,
+                          roomId: roomId,
+                          radius: 18,
+                        ),
+                        title: Text(reader.displayName),
+                        subtitle: reader.displayName == reader.userId
+                            ? null
+                            : Text(reader.userId),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          onOpenUserProfileByUserId(reader.userId);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1244,6 +1308,109 @@ class _MessageReactionChip extends StatelessWidget {
                     ),
                   ),
                 ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReadReceiptIndicator extends StatelessWidget {
+  static const double _avatarDiameter = 18;
+  static const double _avatarOverlap = 5;
+  static const int _visibleAvatarCount = 3;
+
+  final String roomId;
+  final List<_ReadReceiptUser> readers;
+  final VoidCallback onTap;
+
+  const _ReadReceiptIndicator({
+    required this.roomId,
+    required this.readers,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final visibleCount = math.min(readers.length, _visibleAvatarCount);
+    final hiddenCount = readers.length - visibleCount;
+    final circleCount = visibleCount + (hiddenCount > 0 ? 1 : 0);
+    final stackWidth =
+        _avatarDiameter +
+        math.max(0, circleCount - 1) * (_avatarDiameter - _avatarOverlap);
+    final label = readers.length == 1 ? 'Read' : '${readers.length} read';
+
+    return Semantics(
+      button: true,
+      label: '$label. Show readers.',
+      child: Tooltip(
+        message: readers.map((reader) => reader.displayName).join(', '),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: SizedBox(
+            height: 20,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: stackWidth,
+                  height: _avatarDiameter,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (var index = 0; index < visibleCount; index++)
+                        PositionedDirectional(
+                          start: index * (_avatarDiameter - _avatarOverlap),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colorScheme.surface,
+                                width: 1,
+                              ),
+                            ),
+                            child: Avatar(
+                              name: readers[index].displayName,
+                              avatarUrl: readers[index].avatarUrl,
+                              roomId: roomId,
+                              radius: 8,
+                            ),
+                          ),
+                        ),
+                      if (hiddenCount > 0)
+                        PositionedDirectional(
+                          start:
+                              visibleCount * (_avatarDiameter - _avatarOverlap),
+                          child: Container(
+                            width: _avatarDiameter,
+                            height: _avatarDiameter,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: colorScheme.surfaceContainerHighest,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colorScheme.surface,
+                                width: 1,
+                              ),
+                            ),
+                            child: Text(
+                              '+$hiddenCount',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                    fontSize: 8,
+                                    height: 1,
+                                  ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

@@ -16,7 +16,7 @@ use futures_util::{
     future::{BoxFuture, FutureExt, Shared},
 };
 use matrix_sdk::ruma::UserId;
-use matrix_sdk_ui::timeline::{Timeline, TimelineItem};
+use matrix_sdk_ui::timeline::{Timeline, TimelineItem, TimelineReadReceiptTracking};
 use once_cell::sync::Lazy;
 use rinf::RustSignal;
 use std::{
@@ -131,7 +131,9 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     let room = client.get_room(&room_id_parsed)?;
 
     let timeline = Arc::new(
-        matrix_sdk_ui::timeline::RoomExt::timeline(&room)
+        matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
+            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+            .build()
             .await
             .ok()?,
     );

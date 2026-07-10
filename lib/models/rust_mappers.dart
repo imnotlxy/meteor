@@ -168,6 +168,7 @@ extension ChatMessageDataMapper on ChatMessageData {
             ),
           )
           .toList(),
+      readReceiptUserIds: readReceiptUserIds,
       replyToEventId: replyToEventId,
     );
   }

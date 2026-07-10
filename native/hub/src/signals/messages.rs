@@ -142,6 +142,7 @@ pub struct ChatMessageData {
     pub can_edit: bool,
     pub is_edited: bool,
     pub reactions: Vec<ChatMessageReactionData>,
+    pub read_receipt_user_ids: Vec<String>,
     pub reply_to_event_id: Option<String>,
 }
 

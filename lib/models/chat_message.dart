@@ -76,6 +76,7 @@ class ChatMessage {
   final bool canEdit;
   final bool isEdited;
   final List<ChatMessageReaction> reactions;
+  final List<String> readReceiptUserIds;
   final String? replyToEventId;
 
   bool get hasImage => imageSource != null;
@@ -139,6 +140,7 @@ class ChatMessage {
     this.canEdit = false,
     this.isEdited = false,
     this.reactions = const [],
+    this.readReceiptUserIds = const [],
     this.replyToEventId,
   });
 }

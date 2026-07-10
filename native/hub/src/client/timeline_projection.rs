@@ -216,6 +216,12 @@ pub(super) fn timeline_item_to_chat_message(
         && permissions.can_send_room_message
         && is_supported_edit_type
         && event.is_editable();
+    let read_receipt_user_ids = event
+        .read_receipts()
+        .keys()
+        .filter(|user_id| user_id.as_str() != own_user_id.as_str())
+        .map(ToString::to_string)
+        .collect();
     let reply_to_event_id = reply_to_event_id(event);
     let poll = poll_state
         .map(|poll_state| chat_poll_data_from_state(poll_state, own_user_id))
@@ -270,6 +276,7 @@ pub(super) fn timeline_item_to_chat_message(
         can_edit,
         is_edited,
         reactions,
+        read_receipt_user_ids,
         reply_to_event_id,
     })
 }
