@@ -17,9 +17,9 @@ pub use media::{
     get_account_avatar, get_message_audio, get_message_image, get_room_avatar, save_message_file,
 };
 pub use messages::{
-    delete_room_message, edit_room_message, end_room_poll, forward_room_message, send_room_audio,
-    send_room_file, send_room_image, send_room_message, send_room_poll, send_room_poll_vote,
-    toggle_room_message_reaction,
+    delete_room_message, edit_room_message, end_room_poll, forward_room_message,
+    report_room_message, send_room_audio, send_room_file, send_room_image, send_room_message,
+    send_room_poll, send_room_poll_vote, toggle_room_message_reaction,
 };
 pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_members,

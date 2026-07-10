@@ -44,6 +44,7 @@ async fn main() {
     spawn(handlers::handle_send_chat_file_requests());
     spawn(handlers::handle_edit_chat_message_requests());
     spawn(handlers::handle_delete_chat_message_requests());
+    spawn(handlers::handle_report_chat_message_requests());
     spawn(handlers::handle_forward_chat_message_requests());
     spawn(handlers::handle_toggle_message_reaction_requests());
     spawn(handlers::handle_send_poll_requests());

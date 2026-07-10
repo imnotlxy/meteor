@@ -338,6 +338,30 @@ pub async fn delete_room_message(room_id: &str, event_id: &str) -> Result<(), St
         .map_err(|error| format!("Failed to delete message: {error}"))
 }
 
+pub async fn report_room_message(
+    room_id: &str,
+    event_id: &str,
+    reason: Option<String>,
+) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id)
+        .ok_or_else(|| "Room is not available".to_string())?;
+    let event_id = matrix_sdk::ruma::EventId::parse(event_id)
+        .map_err(|error| format!("Invalid event id: {error}"))?;
+    let reason = reason.and_then(|reason| {
+        let reason = reason.trim().to_string();
+        (!reason.is_empty()).then_some(reason)
+    });
+
+    room.report_content(event_id, reason)
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("Failed to report message: {error}"))
+}
+
 pub async fn send_room_poll(
     room_id: &str,
     question: String,

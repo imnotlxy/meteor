@@ -6,6 +6,7 @@ enum _MessageContextAction {
   selectText,
   copy,
   forward,
+  report,
   delete,
   transcribeAudio,
   moreEmoji,
@@ -665,6 +666,8 @@ class _MessageBubble extends StatelessWidget {
             SnackBar(content: Text('Message forwarded to $destinationName')),
           );
         }
+      case _MessageContextAction.report:
+        await _confirmAndReportMessage(context);
       case _MessageContextAction.delete:
         final eventId = message.eventId;
         if (eventId == null) {
@@ -749,6 +752,17 @@ class _MessageBubble extends StatelessWidget {
               title: Text('Transcribe audio'),
             ),
           ),
+        if (!message.isMe && !message.isSystem && message.eventId != null)
+          PopupMenuItem(
+            value: _MessageContextAction.report,
+            child: ListTile(
+              leading: Icon(Icons.flag_outlined, color: colorScheme.error),
+              title: Text(
+                'Report message',
+                style: TextStyle(color: colorScheme.error),
+              ),
+            ),
+          ),
         if (message.canDelete && message.eventId != null)
           PopupMenuItem(
             value: _MessageContextAction.delete,
@@ -764,6 +778,66 @@ class _MessageBubble extends StatelessWidget {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       clipBehavior: Clip.antiAlias,
     );
+  }
+
+  Future<void> _confirmAndReportMessage(BuildContext context) async {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return;
+    }
+
+    final reasonController = TextEditingController();
+    final shouldReport = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Report message?'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This sends the message and your reason to your homeserver administrators.',
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: reasonController,
+                autofocus: true,
+                maxLength: 500,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Reason (optional)',
+                  hintText: 'Describe why this message is inappropriate',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Report'),
+          ),
+        ],
+      ),
+    );
+    final reason = reasonController.text.trim();
+    reasonController.dispose();
+    if (shouldReport != true || !context.mounted) {
+      return;
+    }
+
+    ReportChatMessage(
+      roomId: roomId,
+      eventId: eventId,
+      reason: reason.isEmpty ? null : reason,
+    ).sendSignalToRust();
   }
 
   Future<void> _showTextSelectionSheet(BuildContext context) {

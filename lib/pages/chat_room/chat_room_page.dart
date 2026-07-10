@@ -166,6 +166,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final StreamSubscription _messagesDiffSubscription;
   late final StreamSubscription _loadPreviousMessagesSubscription;
   late final StreamSubscription _deleteMessageSubscription;
+  late final StreamSubscription _reportMessageSubscription;
   late final StreamSubscription _editMessageSubscription;
   late final StreamSubscription _toggleReactionSubscription;
   late final StreamSubscription _sendPollSubscription;
@@ -356,6 +357,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             context,
           ).showSnackBar(SnackBar(content: Text(error)));
         });
+    _reportMessageSubscription = ReportChatMessageResponse.rustSignalStream
+        .listen((signalPack) {
+          final response = signalPack.message;
+          if (!mounted || response.roomId != widget.roomId) {
+            return;
+          }
+
+          final message = response.success
+              ? 'Message reported'
+              : response.error ?? 'Failed to report message';
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(message)));
+        });
     _editMessageSubscription = EditChatMessageResponse.rustSignalStream.listen((
       signalPack,
     ) {
@@ -463,6 +478,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _messagesDiffSubscription.cancel();
     _loadPreviousMessagesSubscription.cancel();
     _deleteMessageSubscription.cancel();
+    _reportMessageSubscription.cancel();
     _editMessageSubscription.cancel();
     _toggleReactionSubscription.cancel();
     _sendPollSubscription.cancel();

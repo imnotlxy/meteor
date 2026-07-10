@@ -12,15 +12,15 @@ use crate::signals::{
     LoginRequest, LogoutRequest, MarkRoomAsRead, MessageAudioResponse, MessageFileResponse,
     MessageImageResponse, MessageSearchResponse, OAuthAbortLoginRequest, OAuthLoginRequest,
     OAuthRedirectRequest, PollSasVerificationRequest, ProbeLoginTypesRequest,
-    RecoverWithKeyRequest, RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountAvatar,
-    RequestAccountInfo, RequestChatMessages, RequestDirectChatUsers, RequestDiscoverRooms,
-    RequestMessageAudio, RequestMessageFile, RequestMessageImage, RequestMessageSearch,
-    RequestRoomAvatar, RequestRoomList, RequestRoomMediaPage, RequestRoomMembers,
-    RequestUserVerificationStatus, RequestVerificationStatus, ResetBackupRequest,
-    RoomAvatarResponse, RoomListResponse, RoomMediaPageResponse, RoomMembersResponse,
-    SendChatAudio, SendChatFile, SendChatFileResponse, SendChatImage, SendChatMessage,
-    SendPollRequest, SendPollResponse, SendPollVoteRequest, SendPollVoteResponse,
-    SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
+    RecoverWithKeyRequest, RejectRoomInviteRequest, RejectRoomInviteResponse, ReportChatMessage,
+    ReportChatMessageResponse, RequestAccountAvatar, RequestAccountInfo, RequestChatMessages,
+    RequestDirectChatUsers, RequestDiscoverRooms, RequestMessageAudio, RequestMessageFile,
+    RequestMessageImage, RequestMessageSearch, RequestRoomAvatar, RequestRoomList,
+    RequestRoomMediaPage, RequestRoomMembers, RequestUserVerificationStatus,
+    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
+    RoomMediaPageResponse, RoomMembersResponse, SendChatAudio, SendChatFile, SendChatFileResponse,
+    SendChatImage, SendChatMessage, SendPollRequest, SendPollResponse, SendPollVoteRequest,
+    SendPollVoteResponse, SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
     StartSasVerificationResponse, StartUserVerificationRequest, StartUserVerificationResponse,
     StorageConfigRequest, ToggleMessageReaction, ToggleMessageReactionResponse,
     UpdateAccountProfileRequest,
@@ -638,6 +638,23 @@ pub async fn handle_delete_chat_message_requests() {
         let request = signal_pack.message;
         let result = client::delete_room_message(&request.room_id, &request.event_id).await;
         DeleteChatMessageResponse {
+            room_id: request.room_id,
+            event_id: request.event_id,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
+    }
+}
+
+pub async fn handle_report_chat_message_requests() {
+    let receiver = ReportChatMessage::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result =
+            client::report_room_message(&request.room_id, &request.event_id, request.reason).await;
+        ReportChatMessageResponse {
             room_id: request.room_id,
             event_id: request.event_id,
             success: result.is_ok(),

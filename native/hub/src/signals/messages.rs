@@ -303,6 +303,21 @@ pub struct DeleteChatMessageResponse {
 }
 
 #[derive(Deserialize, DartSignal)]
+pub struct ReportChatMessage {
+    pub room_id: String,
+    pub event_id: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct ReportChatMessageResponse {
+    pub room_id: String,
+    pub event_id: String,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
 pub struct ForwardChatMessage {
     pub source_room_id: String,
     pub source_event_id: String,
