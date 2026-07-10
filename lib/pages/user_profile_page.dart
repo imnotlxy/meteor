@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -31,9 +32,18 @@ class _UserProfilePageState extends State<UserProfilePage> {
   late final StreamSubscription _startVerificationSubscription;
   late final StreamSubscription _verificationStatusSubscription;
   late final StreamSubscription _verificationFlowSubscription;
+  late final StreamSubscription _ignoredUsersSubscription;
+  late final StreamSubscription _setUserIgnoredSubscription;
+  late final StreamSubscription _accountInfoSubscription;
   UserVerificationStatusResponse? _verificationStatus;
+  String? _ownUserId;
   bool _isOpeningDirectChat = false;
   bool _isStartingVerification = false;
+  bool _isIgnored = false;
+  bool _isLoadingIgnoredState = true;
+  bool _isChangingIgnoredState = false;
+
+  bool get _isOwnProfile => _ownUserId == widget.userId;
 
   String get _profileName {
     final name = widget.displayName.trim();
@@ -43,6 +53,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   @override
   void initState() {
     super.initState();
+    _ownUserId = AccountInfoStore.instance.profile?.matrixId;
     _createDirectChatSubscription = CreateDirectChatResponse.rustSignalStream
         .listen(_handleCreateDirectChatResponse);
     _startVerificationSubscription = StartUserVerificationResponse
@@ -53,7 +64,26 @@ class _UserProfilePageState extends State<UserProfilePage> {
         .listen(_handleVerificationStatusResponse);
     _verificationFlowSubscription = VerificationStatusResponse.rustSignalStream
         .listen(_handleVerificationFlowStatusResponse);
+    _ignoredUsersSubscription = IgnoredUsersResponse.rustSignalStream.listen(
+      _handleIgnoredUsersResponse,
+    );
+    _setUserIgnoredSubscription = SetUserIgnoredResponse.rustSignalStream
+        .listen(_handleSetUserIgnoredResponse);
+    _accountInfoSubscription = AccountInfoResponse.rustSignalStream.listen((
+      signalPack,
+    ) {
+      final matrixId = signalPack.message.matrixId;
+      if (mounted && matrixId != null) {
+        setState(() {
+          _ownUserId = matrixId;
+        });
+      }
+    });
     _refreshVerificationStatus();
+    RequestIgnoredUsers().sendSignalToRust();
+    if (_ownUserId == null) {
+      RequestAccountInfo().sendSignalToRust();
+    }
   }
 
   @override
@@ -62,6 +92,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
     _startVerificationSubscription.cancel();
     _verificationStatusSubscription.cancel();
     _verificationFlowSubscription.cancel();
+    _ignoredUsersSubscription.cancel();
+    _setUserIgnoredSubscription.cancel();
+    _accountInfoSubscription.cancel();
     super.dispose();
   }
 
@@ -142,6 +175,44 @@ class _UserProfilePageState extends State<UserProfilePage> {
     }
   }
 
+  void _handleIgnoredUsersResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _isLoadingIgnoredState = false;
+      if (response.success) {
+        _isIgnored = response.userIds.contains(widget.userId);
+      }
+    });
+
+    if (!response.success) {
+      _showSnackBar(response.error ?? 'Failed to load ignored users');
+    }
+  }
+
+  void _handleSetUserIgnoredResponse(dynamic signalPack) {
+    final response = signalPack.message;
+    if (!mounted || response.userId != widget.userId) {
+      return;
+    }
+
+    setState(() {
+      _isChangingIgnoredState = false;
+      if (response.success) {
+        _isIgnored = response.ignored;
+      }
+    });
+
+    if (response.success) {
+      _showSnackBar(response.ignored ? 'User blocked' : 'User unblocked');
+    } else {
+      _showSnackBar(response.error ?? 'Failed to update blocked user');
+    }
+  }
+
   void _openDirectChat() {
     if (_isOpeningDirectChat) {
       return;
@@ -166,6 +237,46 @@ class _UserProfilePageState extends State<UserProfilePage> {
 
   void _refreshVerificationStatus() {
     RequestUserVerificationStatus(userId: widget.userId).sendSignalToRust();
+  }
+
+  Future<void> _changeIgnoredState() async {
+    if (_isChangingIgnoredState) {
+      return;
+    }
+
+    if (!_isIgnored) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Block user?'),
+          content: Text(
+            'Messages and invitations from $_profileName will be ignored. '
+            'This does not remove them from shared rooms.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Block'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) {
+        return;
+      }
+    }
+
+    setState(() {
+      _isChangingIgnoredState = true;
+    });
+    SetUserIgnoredRequest(
+      userId: widget.userId,
+      ignored: !_isIgnored,
+    ).sendSignalToRust();
   }
 
   Future<void> _copyMatrixId() async {
@@ -228,6 +339,15 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     onMessage: _openDirectChat,
                     onVerify: _startVerification,
                   ),
+                  if (_ownUserId != null && !_isOwnProfile) ...[
+                    const SizedBox(height: 18),
+                    _IgnoredUserAction(
+                      isIgnored: _isIgnored,
+                      isLoading: _isLoadingIgnoredState,
+                      isChanging: _isChangingIgnoredState,
+                      onPressed: _changeIgnoredState,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -421,6 +541,52 @@ class _VerifiedUserMark extends StatelessWidget {
             ),
           )
         : const SizedBox.shrink();
+  }
+}
+
+class _IgnoredUserAction extends StatelessWidget {
+  final bool isIgnored;
+  final bool isLoading;
+  final bool isChanging;
+  final VoidCallback onPressed;
+
+  const _IgnoredUserAction({
+    required this.isIgnored,
+    required this.isLoading,
+    required this.isChanging,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: ListTile(
+        leading: Icon(
+          isIgnored
+              ? Icons.person_add_alt_1_outlined
+              : Icons.person_off_outlined,
+          color: colorScheme.onSurfaceVariant,
+        ),
+        title: Text(isIgnored ? 'Unblock user' : 'Block user'),
+        trailing: isLoading || isChanging
+            ? const SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(
+                Icons.chevron_right_rounded,
+                color: colorScheme.onSurfaceVariant,
+              ),
+        enabled: !isLoading && !isChanging,
+        onTap: isLoading || isChanging ? null : onPressed,
+      ),
+    );
   }
 }
 

@@ -17,6 +17,15 @@ pub struct UpdateAccountProfileRequest {
     pub avatar_content_type: Option<String>,
 }
 
+#[derive(Deserialize, DartSignal)]
+pub struct RequestIgnoredUsers;
+
+#[derive(Deserialize, DartSignal)]
+pub struct SetUserIgnoredRequest {
+    pub user_id: String,
+    pub ignored: bool,
+}
+
 #[derive(Serialize, RustSignal)]
 pub struct AccountInfoResponse {
     pub matrix_id: Option<String>,
@@ -39,4 +48,19 @@ pub struct UpdateAccountProfileResponse {
     pub matrix_id: Option<String>,
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct IgnoredUsersResponse {
+    pub user_ids: Vec<String>,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct SetUserIgnoredResponse {
+    pub user_id: String,
+    pub ignored: bool,
+    pub success: bool,
+    pub error: Option<String>,
 }

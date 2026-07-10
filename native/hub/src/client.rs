@@ -11,7 +11,7 @@ mod timeline_projection;
 mod timeline_queries;
 mod verification;
 
-pub use account::{current_account_info, update_account_profile};
+pub use account::{current_account_info, ignored_users, set_user_ignored, update_account_profile};
 pub use discovery::{discover_public_rooms, join_discovered_room, search_direct_chat_users};
 pub use media::{
     get_account_avatar, get_message_audio, get_message_image, get_room_avatar, save_message_file,

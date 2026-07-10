@@ -10,8 +10,8 @@ use super::{
     },
 };
 use crate::signals::{
-    LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
-    SessionRestoreResponse, SsoIdentityProvider,
+    IgnoredUsersResponse, LoginResponse, LogoutResponse, OAuthLoginUrlResponse,
+    ProbeLoginTypesResponse, SessionRestoreResponse, SsoIdentityProvider,
 };
 use matrix_sdk::{
     Client, SessionChange,
@@ -846,9 +846,32 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     });
 
     spawn_recovery_state_listener(client.clone(), cancel.clone());
+    spawn_ignored_users_listener(client.clone(), cancel.clone());
     spawn_session_change_listener(client, cancel);
 
     Ok(())
+}
+
+fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) {
+    tokio::spawn(async move {
+        let mut subscriber = client.subscribe_to_ignore_user_list_changes();
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                user_ids = subscriber.next() => {
+                    let Some(user_ids) = user_ids else {
+                        break;
+                    };
+                    IgnoredUsersResponse {
+                        user_ids,
+                        success: true,
+                        error: None,
+                    }
+                    .send_signal_to_dart();
+                }
+            }
+        }
+    });
 }
 
 fn spawn_session_change_listener(client: Arc<Client>, cancel: CancellationToken) {

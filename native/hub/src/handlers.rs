@@ -6,7 +6,7 @@ use crate::signals::{
     CreateDirectChatRequest, CreateDirectChatResponse, CreateRoomRequest, CreateRoomResponse,
     DeleteChatMessage, DeleteChatMessageResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
     EditChatMessage, EditChatMessageResponse, EnableBackupRequest, EndPollRequest, EndPollResponse,
-    ForwardChatMessage, ForwardChatMessageResponse, InviteUserToRoomRequest,
+    ForwardChatMessage, ForwardChatMessageResponse, IgnoredUsersResponse, InviteUserToRoomRequest,
     InviteUserToRoomResponse, JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse,
     LeaveRoomRequest, LeaveRoomResponse, LoadPreviousMessagesRequest, LoadPreviousMessagesResponse,
     LoginRequest, LogoutRequest, MarkRoomAsRead, MessageAudioResponse, MessageFileResponse,
@@ -14,16 +14,16 @@ use crate::signals::{
     OAuthRedirectRequest, PollSasVerificationRequest, ProbeLoginTypesRequest,
     RecoverWithKeyRequest, RejectRoomInviteRequest, RejectRoomInviteResponse, ReportChatMessage,
     ReportChatMessageResponse, RequestAccountAvatar, RequestAccountInfo, RequestChatMessages,
-    RequestDirectChatUsers, RequestDiscoverRooms, RequestMessageAudio, RequestMessageFile,
-    RequestMessageImage, RequestMessageSearch, RequestRoomAvatar, RequestRoomList,
-    RequestRoomMediaPage, RequestRoomMembers, RequestUserVerificationStatus,
+    RequestDirectChatUsers, RequestDiscoverRooms, RequestIgnoredUsers, RequestMessageAudio,
+    RequestMessageFile, RequestMessageImage, RequestMessageSearch, RequestRoomAvatar,
+    RequestRoomList, RequestRoomMediaPage, RequestRoomMembers, RequestUserVerificationStatus,
     RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
     RoomMediaPageResponse, RoomMembersResponse, SendChatAudio, SendChatFile, SendChatFileResponse,
     SendChatImage, SendChatMessage, SendPollRequest, SendPollResponse, SendPollVoteRequest,
-    SendPollVoteResponse, SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
-    StartSasVerificationResponse, StartUserVerificationRequest, StartUserVerificationResponse,
-    StorageConfigRequest, ToggleMessageReaction, ToggleMessageReactionResponse,
-    UpdateAccountProfileRequest,
+    SendPollVoteResponse, SetRoomPinnedRequest, SetRoomPinnedResponse, SetUserIgnoredRequest,
+    SetUserIgnoredResponse, StartSasVerificationRequest, StartSasVerificationResponse,
+    StartUserVerificationRequest, StartUserVerificationResponse, StorageConfigRequest,
+    ToggleMessageReaction, ToggleMessageReactionResponse, UpdateAccountProfileRequest,
 };
 use rinf::{DartSignal, DartSignalBinary, RustSignal, RustSignalBinary};
 
@@ -835,6 +835,42 @@ pub async fn handle_account_info_requests() {
                     avatar_url: None,
                 });
         response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_ignored_users_requests() {
+    let receiver = RequestIgnoredUsers::get_dart_signal_receiver();
+
+    while receiver.recv().await.is_some() {
+        let response = match client::ignored_users().await {
+            Ok(user_ids) => IgnoredUsersResponse {
+                user_ids,
+                success: true,
+                error: None,
+            },
+            Err(error) => IgnoredUsersResponse {
+                user_ids: Vec::new(),
+                success: false,
+                error: Some(error),
+            },
+        };
+        response.send_signal_to_dart();
+    }
+}
+
+pub async fn handle_set_user_ignored_requests() {
+    let receiver = SetUserIgnoredRequest::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        let result = client::set_user_ignored(&request.user_id, request.ignored).await;
+        SetUserIgnoredResponse {
+            user_id: request.user_id,
+            ignored: request.ignored,
+            success: result.is_ok(),
+            error: result.err(),
+        }
+        .send_signal_to_dart();
     }
 }
 

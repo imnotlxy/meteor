@@ -7,6 +7,7 @@ import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/encryption_page.dart';
+import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -102,6 +103,15 @@ class _SettingsPageState extends State<SettingsPage> {
             Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const _GeneralSettingsPage()),
             );
+          },
+        ),
+        _SettingsTile(
+          icon: Icons.block_outlined,
+          title: 'Blocked users',
+          onTap: () {
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const IgnoredUsersPage()));
           },
         ),
         _SettingsTile(

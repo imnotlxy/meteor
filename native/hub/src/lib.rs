@@ -54,6 +54,8 @@ async fn main() {
     spawn(handlers::handle_join_discovered_room_requests());
     spawn(handlers::handle_direct_chat_users_requests());
     spawn(handlers::handle_account_info_requests());
+    spawn(handlers::handle_ignored_users_requests());
+    spawn(handlers::handle_set_user_ignored_requests());
     spawn(handlers::handle_account_avatar_requests());
     spawn(handlers::handle_update_account_profile_requests());
     spawn(handlers::handle_verification_status_requests());
