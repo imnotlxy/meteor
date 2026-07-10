@@ -1,5 +1,28 @@
 use crate::client;
-use crate::signals::*;
+use crate::signals::{
+    AcceptRoomInviteRequest, AcceptRoomInviteResponse, AcceptSasVerificationRequest,
+    AcceptSasVerificationResponse, AccountAvatarResponse, CancelSasVerificationRequest,
+    ChatMessagesResponse, ConfirmSasVerificationRequest, ConfirmSasVerificationResponse,
+    CreateDirectChatRequest, CreateDirectChatResponse, CreateRoomRequest, CreateRoomResponse,
+    DeleteChatMessage, DeleteChatMessageResponse, DirectChatUsersResponse, DiscoverRoomsResponse,
+    EditChatMessage, EditChatMessageResponse, EnableBackupRequest, EndPollRequest, EndPollResponse,
+    ForwardChatMessage, ForwardChatMessageResponse, InviteUserToRoomRequest,
+    InviteUserToRoomResponse, JoinDiscoveredRoomRequest, JoinDiscoveredRoomResponse,
+    LeaveRoomRequest, LeaveRoomResponse, LoadPreviousMessagesRequest, LoadPreviousMessagesResponse,
+    LoginRequest, LogoutRequest, MarkRoomAsRead, MessageAudioResponse, MessageFileResponse,
+    MessageImageResponse, MessageSearchResponse, PollSasVerificationRequest, RecoverWithKeyRequest,
+    RejectRoomInviteRequest, RejectRoomInviteResponse, RequestAccountAvatar, RequestAccountInfo,
+    RequestChatMessages, RequestDirectChatUsers, RequestDiscoverRooms, RequestMessageAudio,
+    RequestMessageFile, RequestMessageImage, RequestMessageSearch, RequestRoomAvatar,
+    RequestRoomList, RequestRoomMediaPage, RequestRoomMembers, RequestUserVerificationStatus,
+    RequestVerificationStatus, ResetBackupRequest, RoomAvatarResponse, RoomListResponse,
+    RoomMediaPageResponse, RoomMembersResponse, SendChatAudio, SendChatFile, SendChatFileResponse,
+    SendChatImage, SendChatMessage, SendPollRequest, SendPollResponse, SendPollVoteRequest,
+    SendPollVoteResponse, SetRoomPinnedRequest, SetRoomPinnedResponse, StartSasVerificationRequest,
+    StartSasVerificationResponse, StartUserVerificationRequest, StartUserVerificationResponse,
+    StorageConfigRequest, ToggleMessageReaction, ToggleMessageReactionResponse,
+    UpdateAccountProfileRequest,
+};
 use rinf::{DartSignal, DartSignalBinary, RustSignal, RustSignalBinary};
 
 pub async fn handle_storage_config_requests() {
@@ -23,7 +46,7 @@ pub async fn handle_login_requests() {
 pub async fn handle_logout_requests() {
     let receiver = LogoutRequest::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         let response = client::logout().await;
         response.send_signal_to_dart();
     }
@@ -32,7 +55,7 @@ pub async fn handle_logout_requests() {
 pub async fn handle_room_list_requests() {
     let receiver = RequestRoomList::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         let rooms = client::current_room_list().await;
         RoomListResponse { rooms }.send_signal_to_dart();
     }
@@ -749,7 +772,7 @@ pub async fn handle_direct_chat_users_requests() {
 pub async fn handle_account_info_requests() {
     let receiver = RequestAccountInfo::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         let response =
             client::current_account_info()
                 .await
@@ -807,7 +830,7 @@ pub async fn handle_update_account_profile_requests() {
 pub async fn handle_verification_status_requests() {
     let receiver = RequestVerificationStatus::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         client::current_verification_status()
             .await
             .send_signal_to_dart();
@@ -836,7 +859,7 @@ pub async fn handle_recover_with_key_requests() {
 pub async fn handle_enable_backup_requests() {
     let receiver = EnableBackupRequest::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         client::enable_backup().await.send_signal_to_dart();
     }
 }
@@ -844,7 +867,7 @@ pub async fn handle_enable_backup_requests() {
 pub async fn handle_reset_backup_requests() {
     let receiver = ResetBackupRequest::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         client::reset_backup().await.send_signal_to_dart();
     }
 }
@@ -891,7 +914,7 @@ pub async fn handle_start_user_verification_requests() {
 pub async fn handle_accept_sas_verification_requests() {
     let receiver = AcceptSasVerificationRequest::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         let response = match client::accept_pending_sas_verification().await {
             Ok(()) => AcceptSasVerificationResponse {
                 success: true,
@@ -909,7 +932,7 @@ pub async fn handle_accept_sas_verification_requests() {
 pub async fn handle_poll_sas_verification_requests() {
     let receiver = PollSasVerificationRequest::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         client::poll_sas_verification().await;
     }
 }
@@ -917,7 +940,7 @@ pub async fn handle_poll_sas_verification_requests() {
 pub async fn handle_confirm_sas_verification_requests() {
     let receiver = ConfirmSasVerificationRequest::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         let response = match client::confirm_sas_verification().await {
             Ok(()) => ConfirmSasVerificationResponse {
                 success: true,
@@ -935,7 +958,7 @@ pub async fn handle_confirm_sas_verification_requests() {
 pub async fn handle_cancel_sas_verification_requests() {
     let receiver = CancelSasVerificationRequest::get_dart_signal_receiver();
 
-    while let Some(_) = receiver.recv().await {
+    while receiver.recv().await.is_some() {
         client::cancel_sas_verification().await;
     }
 }

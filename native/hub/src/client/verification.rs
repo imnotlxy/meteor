@@ -579,8 +579,7 @@ pub async fn start_sas_verification(device_id: String) -> Result<(), String> {
     let user_id = client
         .user_id()
         .ok_or_else(|| "Missing user id".to_string())?;
-    let parsed_device_id = <&DeviceId>::try_from(device_id.as_str())
-        .map_err(|e| format!("Invalid device id: {}", e))?;
+    let parsed_device_id: &DeviceId = device_id.as_str().into();
     let Some(device) = client
         .encryption()
         .get_device(user_id, parsed_device_id)
@@ -763,13 +762,12 @@ async fn set_active_sas_verification(user_id: String, device_id: String, sas: Sa
     drop(pending_guard);
 
     let mut sas_guard = ACTIVE_SAS.write().await;
-    if let Some(active_sas) = sas_guard.as_ref() {
-        if active_sas.user_id == user_id
-            && active_sas.device_id == device_id
-            && sas_state_rank(&sas.state()) < sas_state_rank(&active_sas.sas.state())
-        {
-            return;
-        }
+    if let Some(active_sas) = sas_guard.as_ref()
+        && active_sas.user_id == user_id
+        && active_sas.device_id == device_id
+        && sas_state_rank(&sas.state()) < sas_state_rank(&active_sas.sas.state())
+    {
+        return;
     }
     *sas_guard = Some(ActiveSasVerification {
         user_id,

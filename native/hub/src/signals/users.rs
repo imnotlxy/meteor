@@ -1,4 +1,4 @@
-use super::*;
+use super::{DartSignal, Deserialize, RustSignal, Serialize, SignalPiece};
 
 #[derive(Deserialize, DartSignal)]
 pub struct RequestDirectChatUsers {

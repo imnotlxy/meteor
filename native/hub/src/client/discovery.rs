@@ -20,10 +20,10 @@ pub async fn discover_public_rooms(homeserver: &str, query: &str) -> Vec<Discove
     let trimmed_query = query.trim();
     let mut rooms = Vec::new();
 
-    if trimmed_query.starts_with('#') {
-        if let Some(room) = preview_room_alias(&client, trimmed_query).await {
-            rooms.push(room);
-        }
+    if trimmed_query.starts_with('#')
+        && let Some(room) = preview_room_alias(&client, trimmed_query).await
+    {
+        rooms.push(room);
     }
 
     let via_server = parse_directory_server(homeserver);

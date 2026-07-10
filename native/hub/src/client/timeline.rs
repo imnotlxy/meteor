@@ -128,9 +128,7 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
         Err(_) => return None,
     };
 
-    let Some(room) = client.get_room(&room_id_parsed) else {
-        return None;
-    };
+    let room = client.get_room(&room_id_parsed)?;
 
     let timeline = Arc::new(
         matrix_sdk_ui::timeline::RoomExt::timeline(&room)
