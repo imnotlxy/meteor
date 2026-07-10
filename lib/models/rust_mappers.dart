@@ -111,7 +111,9 @@ extension RoomMessageBriefDataMapper on RoomMessageBriefData {
     return RoomMessageBrief(
       content: content,
       timestamp: DateTime.fromMillisecondsSinceEpoch(timestampMillis),
+      senderId: senderId,
       senderName: senderName,
+      isOwnMessage: isOwnMessage,
     );
   }
 }

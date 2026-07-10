@@ -155,7 +155,9 @@ pub struct RoomSummaryData {
 pub struct RoomMessageBriefData {
     pub content: String,
     pub timestamp_millis: i64,
+    pub sender_id: String,
     pub sender_name: String,
+    pub is_own_message: bool,
 }
 
 #[derive(Serialize, SignalPiece)]

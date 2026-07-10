@@ -7,6 +7,9 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/services/notification_coordinator.dart'
+    show NotificationCoordinator, NotificationCoordinatorScope;
+import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rinf/rinf.dart';
@@ -19,6 +22,7 @@ Future<void> main() async {
   final appSupportDirectory = await getApplicationSupportDirectory();
   final dataDir = '${appSupportDirectory.path}${Platform.pathSeparator}meteor';
   await initializeRust(assignRustSignal);
+  await NotificationService.instance.init();
   runApp(MainApp(dataDir: dataDir));
 }
 
@@ -42,9 +46,11 @@ class _MainAppState extends State<MainApp> {
   late final StreamSubscription _acceptSasSubscription;
   late final StreamSubscription _confirmSasSubscription;
   late final AppSettingsController _settings;
+  late final NotificationCoordinator _notificationCoordinator;
   late AppAccentColor _themeAccentColor;
   late bool _themeUsePureBackground;
   final _navigatorKey = GlobalKey<NavigatorState>();
+  final _pendingOpenRoomIdNotifier = ValueNotifier<String?>(null);
   final _pendingSasRequestNotifier =
       ValueNotifier<PendingSasVerificationRequestData?>(null);
   final _incomingSasNotifier = ValueNotifier<SasVerificationData?>(null);
@@ -58,12 +64,17 @@ class _MainAppState extends State<MainApp> {
   void initState() {
     super.initState();
     _settings = AppSettingsController(dataDir: widget.dataDir);
+    _notificationCoordinator = NotificationCoordinator(settings: _settings);
+    _notificationCoordinator.onOpenRoom = _handleNotificationOpenRoom;
     _themeAccentColor = _settings.accentColor;
     _themeUsePureBackground = _settings.usePureBackground;
     _settings.addListener(_handleThemeSettingsChanged);
     unawaited(_settings.load());
+    unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
+      onStateChange: _notificationCoordinator.setLifecycle,
       onExitRequested: () async {
+        await _notificationCoordinator.stop();
         finalizeRust();
         return AppExitResponse.exit;
       },
@@ -118,6 +129,8 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription.cancel();
     _acceptSasSubscription.cancel();
     _confirmSasSubscription.cancel();
+    unawaited(_notificationCoordinator.stop());
+    _pendingOpenRoomIdNotifier.dispose();
     _pendingSasRequestNotifier.dispose();
     _incomingSasNotifier.dispose();
     _settings.removeListener(_handleThemeSettingsChanged);
@@ -154,12 +167,24 @@ class _MainAppState extends State<MainApp> {
   void _showRootScreen(AppAuthState state) {
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     _setAuthState(state);
+    _notificationCoordinator.setAuthenticated(
+      state == AppAuthState.authenticated,
+    );
     if (state == AppAuthState.authenticated) {
       RequestVerificationStatus().sendSignalToRust();
     } else {
+      _pendingOpenRoomIdNotifier.value = null;
       _pendingSasRequestNotifier.value = null;
       _incomingSasNotifier.value = null;
+      _notificationCoordinator.setActiveRoom(null);
     }
+  }
+
+  void _handleNotificationOpenRoom(String roomId) {
+    if (_authState != AppAuthState.authenticated) {
+      return;
+    }
+    _pendingOpenRoomIdNotifier.value = roomId;
   }
 
   void _handleVerificationStatus(VerificationStatusResponse status) {
@@ -488,20 +513,26 @@ class _MainAppState extends State<MainApp> {
 
     return AppSettingsScope(
       controller: _settings,
-      child: MaterialApp(
-        navigatorKey: _navigatorKey,
-        home: _AppRoot(authState: _authState),
-        theme: _buildAppTheme(
-          colorSchemeSeed: colorSchemeSeed,
-          brightness: Brightness.light,
-          usePureBackground: _themeUsePureBackground,
+      child: NotificationCoordinatorScope(
+        coordinator: _notificationCoordinator,
+        child: MaterialApp(
+          navigatorKey: _navigatorKey,
+          home: _AppRoot(
+            authState: _authState,
+            pendingOpenRoomIdListenable: _pendingOpenRoomIdNotifier,
+          ),
+          theme: _buildAppTheme(
+            colorSchemeSeed: colorSchemeSeed,
+            brightness: Brightness.light,
+            usePureBackground: _themeUsePureBackground,
+          ),
+          darkTheme: _buildAppTheme(
+            colorSchemeSeed: colorSchemeSeed,
+            brightness: Brightness.dark,
+            usePureBackground: _themeUsePureBackground,
+          ),
+          debugShowCheckedModeBanner: false,
         ),
-        darkTheme: _buildAppTheme(
-          colorSchemeSeed: colorSchemeSeed,
-          brightness: Brightness.dark,
-          usePureBackground: _themeUsePureBackground,
-        ),
-        debugShowCheckedModeBanner: false,
       ),
     );
   }
@@ -583,15 +614,21 @@ ColorScheme _neutralSurfaceColorScheme({
 }
 
 class _AppRoot extends StatelessWidget {
-  const _AppRoot({required this.authState});
+  const _AppRoot({
+    required this.authState,
+    required this.pendingOpenRoomIdListenable,
+  });
 
   final AppAuthState authState;
+  final ValueNotifier<String?> pendingOpenRoomIdListenable;
 
   @override
   Widget build(BuildContext context) {
     return switch (authState) {
       AppAuthState.checking => const _StartupPage(),
-      AppAuthState.authenticated => const RoomListPage(),
+      AppAuthState.authenticated => RoomListPage(
+        pendingOpenRoomIdListenable: pendingOpenRoomIdListenable,
+      ),
       AppAuthState.unauthenticated => const LoginPage(),
     };
   }

@@ -1,0 +1,302 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:meteor/services/notification_avatar.dart';
+
+/// Thin wrapper around [FlutterLocalNotificationsPlugin] for Meteor.
+///
+/// Handles platform initialization, permission prompts, and room-scoped
+/// notification show/cancel. Higher-level filtering belongs in
+/// [NotificationCoordinator].
+class NotificationService {
+  NotificationService._();
+
+  static final NotificationService instance = NotificationService._();
+
+  static const _androidChannelId = 'messages';
+  static const _androidChannelName = 'Messages';
+  static const _androidChannelDescription = 'New chat messages';
+  static const _windowsAppUserModelId = 'cc.lxy.meteor';
+  // Stable GUID used by Windows toast activation callbacks.
+  static const _windowsGuid = 'a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c';
+
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
+  final StreamController<String> _tappedRoomIds =
+      StreamController<String>.broadcast();
+
+  bool _initialized = false;
+  Completer<void>? _initCompleter;
+
+  Stream<String> get onNotificationTapped => _tappedRoomIds.stream;
+
+  Future<void> init() async {
+    if (_initialized) {
+      return;
+    }
+    if (_initCompleter != null) {
+      return _initCompleter!.future;
+    }
+
+    final completer = Completer<void>();
+    _initCompleter = completer;
+
+    try {
+      const androidSettings = AndroidInitializationSettings(
+        '@mipmap/ic_launcher',
+      );
+      const darwinSettings = DarwinInitializationSettings(
+        requestAlertPermission: false,
+        requestBadgePermission: false,
+        requestSoundPermission: false,
+      );
+      const linuxSettings = LinuxInitializationSettings(
+        defaultActionName: 'Open',
+      );
+      const windowsSettings = WindowsInitializationSettings(
+        appName: 'Meteor',
+        appUserModelId: _windowsAppUserModelId,
+        guid: _windowsGuid,
+      );
+
+      final settings = InitializationSettings(
+        android: androidSettings,
+        iOS: darwinSettings,
+        macOS: darwinSettings,
+        linux: linuxSettings,
+        windows: windowsSettings,
+      );
+
+      await _plugin.initialize(
+        settings: settings,
+        onDidReceiveNotificationResponse: _handleNotificationResponse,
+      );
+
+      if (!kIsWeb && Platform.isAndroid) {
+        final androidPlugin = _plugin
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >();
+        await androidPlugin?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _androidChannelId,
+            _androidChannelName,
+            description: _androidChannelDescription,
+            importance: Importance.high,
+          ),
+        );
+      }
+
+      // Linux does not implement getNotificationAppLaunchDetails in
+      // flutter_local_notifications. Show/cancel and in-process tap callbacks
+      // still work via onDidReceiveNotificationResponse.
+      if (_supportsLaunchDetails) {
+        final launchDetails =
+            await _plugin.getNotificationAppLaunchDetails();
+        final launchResponse = launchDetails?.notificationResponse;
+        if (launchDetails?.didNotificationLaunchApp == true &&
+            launchResponse != null) {
+          _handleNotificationResponse(launchResponse);
+        }
+      }
+
+      _initialized = true;
+      completer.complete();
+    } catch (error, stackTrace) {
+      completer.completeError(error, stackTrace);
+      rethrow;
+    } finally {
+      if (identical(_initCompleter, completer)) {
+        _initCompleter = null;
+      }
+    }
+  }
+
+  Future<bool> requestPermission() async {
+    await init();
+
+    if (kIsWeb) {
+      return false;
+    }
+
+    if (Platform.isAndroid) {
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      final granted = await androidPlugin?.requestNotificationsPermission();
+      return granted ?? false;
+    }
+
+    if (Platform.isIOS) {
+      final iosPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >();
+      final granted = await iosPlugin?.requestPermissions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      return granted ?? false;
+    }
+
+    if (Platform.isMacOS) {
+      final macPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            MacOSFlutterLocalNotificationsPlugin
+          >();
+      final granted = await macPlugin?.requestPermissions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      return granted ?? false;
+    }
+
+    // Linux and Windows do not use a runtime permission prompt here.
+    return true;
+  }
+
+  Future<void> showMessage({
+    required String roomId,
+    required String roomName,
+    required String body,
+    required bool isMention,
+    String? avatarUrl,
+  }) async {
+    await init();
+
+    final avatar = await NotificationAvatarLoader.instance.prepare(
+      roomId: roomId,
+      avatarUrl: avatarUrl,
+    );
+    final avatarPath = avatar == null
+        ? null
+        : await NotificationAvatarLoader.instance.writeTempPng(
+            roomId: roomId,
+            avatar: avatar,
+          );
+
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _androidChannelId,
+        _androidChannelName,
+        channelDescription: _androidChannelDescription,
+        importance: Importance.high,
+        priority: Priority.high,
+        category: AndroidNotificationCategory.message,
+        styleInformation: BigTextStyleInformation(body),
+        largeIcon: avatar == null
+            ? null
+            : ByteArrayAndroidBitmap(avatar.pngBytes),
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+        interruptionLevel: isMention
+            ? InterruptionLevel.timeSensitive
+            : InterruptionLevel.active,
+        attachments: _darwinAttachments(avatarPath),
+      ),
+      macOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBadge: true,
+        presentSound: true,
+        interruptionLevel: isMention
+            ? InterruptionLevel.timeSensitive
+            : InterruptionLevel.active,
+        attachments: _darwinAttachments(avatarPath),
+      ),
+      linux: LinuxNotificationDetails(
+        icon: avatar == null ? null : _linuxIcon(avatar),
+      ),
+      windows: WindowsNotificationDetails(
+        images: avatarPath == null
+            ? const <WindowsImage>[]
+            : <WindowsImage>[
+                WindowsImage(
+                  Uri.file(avatarPath),
+                  altText: roomName,
+                  placement: WindowsImagePlacement.appLogoOverride,
+                  crop: WindowsImageCrop.circle,
+                ),
+              ],
+      ),
+    );
+
+    await _plugin.show(
+      id: notificationIdForRoom(roomId),
+      title: roomName,
+      body: body,
+      notificationDetails: details,
+      payload: roomId,
+    );
+  }
+
+  Future<void> cancelRoom(String roomId) async {
+    if (!_initialized) {
+      return;
+    }
+    await _plugin.cancel(id: notificationIdForRoom(roomId));
+  }
+
+  Future<void> cancelAll() async {
+    if (!_initialized) {
+      return;
+    }
+    await _plugin.cancelAll();
+  }
+
+  static int notificationIdForRoom(String roomId) {
+    // Keep IDs positive and stable across process restarts so room
+    // notifications replace each other instead of stacking endlessly.
+    return roomId.hashCode & 0x7fffffff;
+  }
+
+  static bool get _supportsLaunchDetails {
+    if (kIsWeb) {
+      return false;
+    }
+    return Platform.isAndroid ||
+        Platform.isIOS ||
+        Platform.isMacOS ||
+        Platform.isWindows;
+  }
+
+  static LinuxNotificationIcon _linuxIcon(PreparedNotificationAvatar avatar) {
+    return ByteDataLinuxIcon(
+      LinuxRawIconData(
+        data: avatar.rgbaBytes,
+        width: avatar.width,
+        height: avatar.height,
+        rowStride: avatar.width * 4,
+        bitsPerSample: 8,
+        channels: 4,
+        hasAlpha: true,
+      ),
+    );
+  }
+
+  static List<DarwinNotificationAttachment>? _darwinAttachments(
+    String? avatarPath,
+  ) {
+    if (avatarPath == null) {
+      return null;
+    }
+    return <DarwinNotificationAttachment>[
+      DarwinNotificationAttachment(avatarPath),
+    ];
+  }
+
+  void _handleNotificationResponse(NotificationResponse response) {
+    final roomId = response.payload;
+    if (roomId == null || roomId.isEmpty) {
+      return;
+    }
+    _tappedRoomIds.add(roomId);
+  }
+}

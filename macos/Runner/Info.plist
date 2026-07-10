@@ -32,5 +32,7 @@
 	<string>Meteor needs microphone access to record and send voice messages.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Meteor uses Apple Speech to transcribe audio messages when you request it.</string>
+	<key>NSUserNotificationAlertStyle</key>
+	<string>alert</string>
 </dict>
 </plist>

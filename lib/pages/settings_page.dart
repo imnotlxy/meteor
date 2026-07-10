@@ -108,7 +108,11 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.notifications_outlined,
           title: 'Notifications',
           onTap: () {
-            // TODO: Implement Notifications settings
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const _NotificationSettingsPage(),
+              ),
+            );
           },
         ),
         _SettingsTile(
@@ -178,6 +182,119 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       LogoutRequest().sendSignalToRust();
     }
+  }
+}
+
+/// Lets users control local notification preferences.
+class _NotificationSettingsPage extends StatelessWidget {
+  const _NotificationSettingsPage();
+
+  Future<void> _setNotificationsEnabled(
+    BuildContext context,
+    AppSettingsController settings,
+    bool enabled,
+  ) async {
+    try {
+      await settings.setNotificationsEnabled(enabled);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save notification setting')),
+      );
+    }
+  }
+
+  Future<void> _setNotifyWhenAppInForeground(
+    BuildContext context,
+    AppSettingsController settings,
+    bool enabled,
+  ) async {
+    try {
+      await settings.setNotifyWhenAppInForeground(enabled);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save notification setting')),
+      );
+    }
+  }
+
+  Future<void> _setNotifyMentionsOnly(
+    BuildContext context,
+    AppSettingsController settings,
+    bool enabled,
+  ) async {
+    try {
+      await settings.setNotifyMentionsOnly(enabled);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save notification setting')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Notifications')),
+      body: ListView(
+        children: [
+          const SizedBox(height: 8),
+          SwitchListTile(
+            secondary: const Icon(Icons.notifications_outlined),
+            title: const Text('Enable notifications'),
+            subtitle: const Text(
+              'Show system notifications for new messages while Meteor is running',
+            ),
+            value: settings.notificationsEnabled,
+            onChanged: (value) =>
+                _setNotificationsEnabled(context, settings, value),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.phone_android_outlined),
+            title: const Text('Notify while using the app'),
+            subtitle: const Text(
+              'Also notify for rooms you are not currently viewing',
+            ),
+            value: settings.notifyWhenAppInForeground,
+            onChanged: settings.notificationsEnabled
+                ? (value) =>
+                      _setNotifyWhenAppInForeground(context, settings, value)
+                : null,
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.alternate_email),
+            title: const Text('Mentions only'),
+            subtitle: const Text('Only notify for messages that mention you'),
+            value: settings.notifyMentionsOnly,
+            onChanged: settings.notificationsEnabled
+                ? (value) => _setNotifyMentionsOnly(context, settings, value)
+                : null,
+          ),
+          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'These settings apply while Meteor is open or running in the background. '
+              'Notifications after the app is fully closed require a later push setup.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
   }
 }
 

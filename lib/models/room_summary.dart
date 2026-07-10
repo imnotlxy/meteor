@@ -61,11 +61,15 @@ class RoomSummary {
 class RoomMessageBrief {
   final String content;
   final DateTime timestamp;
+  final String senderId;
   final String senderName;
+  final bool isOwnMessage;
 
   const RoomMessageBrief({
     required this.content,
     required this.timestamp,
+    required this.senderId,
     required this.senderName,
+    this.isOwnMessage = false,
   });
 }

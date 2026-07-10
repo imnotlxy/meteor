@@ -9,6 +9,7 @@ import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
@@ -20,7 +21,9 @@ import 'package:meteor/pages/room_list/room_tile.dart';
 /// chat route normally, while resize transitions can still restore the selected
 /// room inside the two-pane layout.
 class RoomListPage extends StatefulWidget {
-  const RoomListPage({super.key});
+  const RoomListPage({this.pendingOpenRoomIdListenable, super.key});
+
+  final ValueNotifier<String?>? pendingOpenRoomIdListenable;
 
   @override
   State<RoomListPage> createState() => _RoomListPageState();
@@ -56,11 +59,13 @@ class _RoomListPageState extends State<RoomListPage> {
   bool? _wasTwoPane;
   bool _showSelectedRoomInlineInSinglePane = false;
   bool _isLoading = true;
+  NotificationCoordinator? _notificationCoordinator;
 
   @override
   void initState() {
     super.initState();
     _roomListScrollController = ScrollController();
+    widget.pendingOpenRoomIdListenable?.addListener(_handlePendingOpenRoom);
     _roomListSubscription = RoomListResponse.rustSignalStream.listen((
       signalPack,
     ) {
@@ -78,6 +83,12 @@ class _RoomListPageState extends State<RoomListPage> {
         if (_selectedRoomId != null &&
             !_rooms.any((room) => room.id == _selectedRoomId)) {
           _selectedRoomId = null;
+          _notificationCoordinator?.setActiveRoom(null);
+        }
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _handlePendingOpenRoom();
         }
       });
     });
@@ -106,7 +117,16 @@ class _RoomListPageState extends State<RoomListPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _notificationCoordinator = NotificationCoordinatorScope.of(context);
+    _notificationCoordinator?.setActiveRoom(_selectedRoomId);
+  }
+
+  @override
   void dispose() {
+    widget.pendingOpenRoomIdListenable?.removeListener(_handlePendingOpenRoom);
+    _notificationCoordinator?.setActiveRoom(null);
     _acceptInviteSubscription.cancel();
     _rejectInviteSubscription.cancel();
     _leaveRoomSubscription.cancel();
@@ -393,6 +413,7 @@ class _RoomListPageState extends State<RoomListPage> {
       _rooms = _markRoomAsReadLocally(_rooms, room.id);
       _filteredRooms = _filterRooms(_searchQuery);
     });
+    _notificationCoordinator?.setActiveRoom(room.id);
 
     if (isTwoPane) {
       return;
@@ -407,6 +428,36 @@ class _RoomListPageState extends State<RoomListPage> {
       _showSelectedRoomInlineInSinglePane = false;
       _filteredRooms = _filterRooms(_searchQuery);
     });
+    _notificationCoordinator?.setActiveRoom(null);
+  }
+
+  void _handlePendingOpenRoom() {
+    final roomId = widget.pendingOpenRoomIdListenable?.value;
+    if (roomId == null || roomId.isEmpty || !mounted) {
+      return;
+    }
+
+    widget.pendingOpenRoomIdListenable?.value = null;
+
+    RoomSummary? room;
+    for (final candidate in _rooms) {
+      if (candidate.id == roomId) {
+        room = candidate;
+        break;
+      }
+    }
+    room ??= RoomSummary(id: roomId, name: roomId);
+
+    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
+    if (_selectedRoomId == roomId) {
+      _notificationCoordinator?.setActiveRoom(roomId);
+      if (!isTwoPane && _activeRoomRouteId == null) {
+        _pushRoomRoute(room);
+      }
+      return;
+    }
+
+    _openRoom(room, isTwoPane: isTwoPane);
   }
 
   void _pushRoomRoute(RoomSummary room) {
@@ -458,6 +509,7 @@ class _RoomListPageState extends State<RoomListPage> {
       _selectedRoomId = null;
       _filteredRooms = _filterRooms(_searchQuery);
     });
+    _notificationCoordinator?.setActiveRoom(null);
   }
 
   void _onSearchChanged(String query) {
@@ -698,6 +750,9 @@ class _RoomListPageState extends State<RoomListPage> {
     });
 
     if (response.success) {
+      if (wasSelectedRoom) {
+        _notificationCoordinator?.setActiveRoom(null);
+      }
       if (shouldPopRoomRoute &&
           MediaQuery.widthOf(context) < kTwoPaneBreakpoint) {
         Navigator.of(context).maybePop();

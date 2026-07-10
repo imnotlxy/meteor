@@ -138,12 +138,18 @@ class AppSettingsController extends ChangeNotifier {
   AppAccentColor _accentColor = AppAccentColor.blue;
   bool _usePureBackground = true;
   double _chatFontScale = defaultChatFontScale;
+  bool _notificationsEnabled = true;
+  bool _notifyWhenAppInForeground = true;
+  bool _notifyMentionsOnly = false;
   bool _hasLoaded = false;
   bool _isDisposed = false;
 
   AppAccentColor get accentColor => _accentColor;
   bool get usePureBackground => _usePureBackground;
   double get chatFontScale => _chatFontScale;
+  bool get notificationsEnabled => _notificationsEnabled;
+  bool get notifyWhenAppInForeground => _notifyWhenAppInForeground;
+  bool get notifyMentionsOnly => _notifyMentionsOnly;
   bool get hasLoaded => _hasLoaded;
 
   static double normalizeChatFontScale(double chatFontScale) {
@@ -170,11 +176,20 @@ class AppSettingsController extends ChangeNotifier {
         );
         _usePureBackground = settingsJson['usePureBackground'] as bool? ?? true;
         _chatFontScale = _chatFontScaleFromJson(settingsJson['chatFontScale']);
+        _notificationsEnabled =
+            settingsJson['notificationsEnabled'] as bool? ?? true;
+        _notifyWhenAppInForeground =
+            settingsJson['notifyWhenAppInForeground'] as bool? ?? true;
+        _notifyMentionsOnly =
+            settingsJson['notifyMentionsOnly'] as bool? ?? false;
       }
     } catch (_) {
       _accentColor = AppAccentColor.blue;
       _usePureBackground = true;
       _chatFontScale = defaultChatFontScale;
+      _notificationsEnabled = true;
+      _notifyWhenAppInForeground = true;
+      _notifyMentionsOnly = false;
     } finally {
       _hasLoaded = true;
       _notifySettingsChanged();
@@ -236,6 +251,62 @@ class AppSettingsController extends ChangeNotifier {
     }
   }
 
+  Future<void> setNotificationsEnabled(bool notificationsEnabled) async {
+    if (_notificationsEnabled == notificationsEnabled) {
+      return;
+    }
+
+    final previousNotificationsEnabled = _notificationsEnabled;
+    _notificationsEnabled = notificationsEnabled;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _notificationsEnabled = previousNotificationsEnabled;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
+  Future<void> setNotifyWhenAppInForeground(
+    bool notifyWhenAppInForeground,
+  ) async {
+    if (_notifyWhenAppInForeground == notifyWhenAppInForeground) {
+      return;
+    }
+
+    final previousNotifyWhenAppInForeground = _notifyWhenAppInForeground;
+    _notifyWhenAppInForeground = notifyWhenAppInForeground;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _notifyWhenAppInForeground = previousNotifyWhenAppInForeground;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
+  Future<void> setNotifyMentionsOnly(bool notifyMentionsOnly) async {
+    if (_notifyMentionsOnly == notifyMentionsOnly) {
+      return;
+    }
+
+    final previousNotifyMentionsOnly = _notifyMentionsOnly;
+    _notifyMentionsOnly = notifyMentionsOnly;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _notifyMentionsOnly = previousNotifyMentionsOnly;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
@@ -259,6 +330,9 @@ class AppSettingsController extends ChangeNotifier {
         'accentColor': _accentColor.id,
         'usePureBackground': _usePureBackground,
         'chatFontScale': _chatFontScale,
+        'notificationsEnabled': _notificationsEnabled,
+        'notifyWhenAppInForeground': _notifyWhenAppInForeground,
+        'notifyMentionsOnly': _notifyMentionsOnly,
       }),
     );
   }

@@ -1901,13 +1901,18 @@ async fn build_last_message(room: &Room, room_id: &str) -> Option<RoomMessageBri
         LatestEventValue::Remote(event) => extract_latest_event(&event, room).await,
         LatestEventValue::RemoteInvite {
             inviter, timestamp, ..
-        } => Some(RoomMessageBriefData {
-            content: "Invited you to this room".to_string(),
-            timestamp_millis: timestamp.get().into(),
-            sender_name: inviter
+        } => {
+            let sender_id = inviter
                 .map(|user_id| user_id.to_string())
-                .unwrap_or_else(|| "System".to_string()),
-        }),
+                .unwrap_or_else(|| "System".to_string());
+            Some(RoomMessageBriefData {
+                content: "Invited you to this room".to_string(),
+                timestamp_millis: timestamp.get().into(),
+                sender_id: sender_id.clone(),
+                sender_name: sender_id,
+                is_own_message: false,
+            })
+        }
         LatestEventValue::LocalIsSending(_)
         | LatestEventValue::LocalHasBeenSent { .. }
         | LatestEventValue::LocalCannotBeSent(_) => {
@@ -1916,10 +1921,13 @@ async fn build_last_message(room: &Room, room_id: &str) -> Option<RoomMessageBri
                 .latest_event_timestamp()
                 .map(|t| t.get().into())
                 .unwrap_or(0);
+            let sender_id = room.own_user_id().to_string();
             Some(RoomMessageBriefData {
                 content: "Sending...".to_string(),
                 timestamp_millis,
+                sender_id,
                 sender_name: "You".to_string(),
+                is_own_message: true,
             })
         }
         LatestEventValue::None => None,
@@ -1940,7 +1948,9 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
     Some(RoomMessageBriefData {
         content: room_preview_from_chat_message(latest_message),
         timestamp_millis: latest_message.timestamp_millis,
+        sender_id: latest_message.sender_id.clone(),
         sender_name: latest_message.sender_name.clone(),
+        is_own_message: latest_message.is_me,
     })
 }
 
@@ -2054,14 +2064,17 @@ async fn extract_latest_event(event: &TimelineEvent, room: &Room) -> Option<Room
     let sender_id = latest_event_sender_id(&json);
     let sender_name = get_sender_display_name(room, &sender_id)
         .await
-        .unwrap_or(sender_id);
+        .unwrap_or_else(|| sender_id.clone());
     let content = parse_message_content(&json)
         .or_else(|| parse_latest_system_event_content(&json, &sender_name))?;
+    let is_own_message = sender_id == room.own_user_id().as_str();
 
     Some(RoomMessageBriefData {
         content,
         timestamp_millis: latest_event_timestamp_millis(event),
+        sender_id,
         sender_name,
+        is_own_message,
     })
 }
 
