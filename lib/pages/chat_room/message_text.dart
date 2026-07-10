@@ -1625,7 +1625,14 @@ class _MessageMarkupCache {
   }
 }
 
+@visibleForTesting
+String parseMessageHtmlForTesting(String html) {
+  return _MessageHtmlParser(html).parse().text;
+}
+
 class _MessageHtmlParser {
+  static const List<String> _unorderedListMarkers = ['•', '◦', '▪'];
+
   final String html;
   final StringBuffer _buffer = StringBuffer();
   final List<_MessageMarkupRun> _runs = [];
@@ -1634,6 +1641,7 @@ class _MessageHtmlParser {
   final List<_MessageMarkupStyle> _styleStack = [const _MessageMarkupStyle()];
   final List<int> _quoteStartStack = [];
   final List<int> _codeBlockStartStack = [];
+  final List<_MessageListContext> _listStack = [];
 
   _MessageHtmlParser(this.html);
 
@@ -1804,11 +1812,30 @@ class _MessageHtmlParser {
           ),
         );
       case 'li':
-        _appendBlockBreak();
-        _appendText('- ');
+        _appendListLineBreak();
+        final depth = math.max(0, _listStack.length - 1);
+        final indentation = List<String>.filled(depth, '  ').join();
+        final marker = _listStack.isEmpty
+            ? _unorderedListMarkers.first
+            : _listStack.last.takeMarker(
+                _unorderedListMarkers[depth % _unorderedListMarkers.length],
+              );
+        _buffer.write(indentation);
+        _appendText('$marker ');
         _pushStyle(_style);
       case 'ul' || 'ol':
-        _appendBlockBreak();
+        if (_listStack.isEmpty) {
+          _appendBlockBreak();
+        } else {
+          _appendListLineBreak();
+        }
+        final start = int.tryParse(_extractAttribute(rawBody, 'start') ?? '');
+        _listStack.add(
+          _MessageListContext(
+            ordered: tagName == 'ol',
+            nextIndex: tagName == 'ol' ? start ?? 1 : 1,
+          ),
+        );
         _pushStyle(_style);
       default:
         _pushStyle(_style);
@@ -1817,7 +1844,7 @@ class _MessageHtmlParser {
 
   void _closeTag(String tagName) {
     switch (tagName) {
-      case 'p' || 'div' || 'blockquote' || 'pre' || 'li':
+      case 'p' || 'div' || 'blockquote' || 'pre':
         if (tagName == 'blockquote') {
           _closeQuoteRange();
         } else if (tagName == 'pre') {
@@ -1825,6 +1852,17 @@ class _MessageHtmlParser {
         }
         _popStyle();
         _appendBlockBreak();
+      case 'li':
+        _popStyle();
+        _appendListLineBreak();
+      case 'ul' || 'ol':
+        _popStyle();
+        if (_listStack.isNotEmpty) {
+          _listStack.removeLast();
+        }
+        if (_listStack.isEmpty) {
+          _appendBlockBreak();
+        }
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
         _popStyle();
         _appendBlockBreak();
@@ -1911,6 +1949,13 @@ class _MessageHtmlParser {
     }
   }
 
+  void _appendListLineBreak() {
+    if (_buffer.isEmpty || _buffer.toString().endsWith('\n')) {
+      return;
+    }
+    _buffer.write('\n');
+  }
+
   String _tagName(String body) {
     final match = RegExp(r'^[A-Za-z][A-Za-z0-9]*').firstMatch(body);
     return match?.group(0) ?? '';
@@ -1970,6 +2015,20 @@ class _MessageHtmlParser {
     if (start < end) {
       _codeBlockRanges.add(_MessageTextRange(start: start, end: end));
     }
+  }
+}
+
+class _MessageListContext {
+  final bool ordered;
+  int nextIndex;
+
+  _MessageListContext({required this.ordered, required this.nextIndex});
+
+  String takeMarker(String unorderedMarker) {
+    if (!ordered) {
+      return unorderedMarker;
+    }
+    return '${nextIndex++}.';
   }
 }
 
