@@ -65,6 +65,10 @@ class ChatMessage {
   final int? audioSize;
   final List<int> audioWaveform;
   final bool isVoiceMessage;
+  final String? fileSource;
+  final String? fileName;
+  final String? fileMimeType;
+  final int? fileSize;
   final ChatPoll? poll;
   final DateTime timestamp;
   final bool isMe;
@@ -77,6 +81,8 @@ class ChatMessage {
   bool get hasImage => imageSource != null;
 
   bool get hasAudio => audioSource != null;
+
+  bool get hasFile => fileSource != null;
 
   bool get hasPoll => poll != null;
 
@@ -93,6 +99,9 @@ class ChatMessage {
     }
     if (hasAudio) {
       return isVoiceMessage ? 'Voice message' : 'Audio';
+    }
+    if (hasFile) {
+      return 'File: ${fileName ?? 'Attachment'}';
     }
     if (hasPoll) {
       return 'Poll: ${poll!.question}';
@@ -119,6 +128,10 @@ class ChatMessage {
     this.audioSize,
     this.audioWaveform = const [],
     this.isVoiceMessage = false,
+    this.fileSource,
+    this.fileName,
+    this.fileMimeType,
+    this.fileSize,
     this.poll,
     required this.timestamp,
     this.isMe = false,

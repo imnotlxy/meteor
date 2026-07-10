@@ -14,6 +14,7 @@ class _ComposeBar extends StatelessWidget {
   final ValueChanged<RoomMember> onSelectMention;
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
+  final Future<void> Function() onPickFile;
   final Future<void> Function() onStartVoiceRecording;
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
   final VoidCallback onClearPendingVoiceRecording;
@@ -35,6 +36,7 @@ class _ComposeBar extends StatelessWidget {
     required this.onSelectMention,
     required this.onSend,
     required this.onPickImages,
+    required this.onPickFile,
     required this.onStartVoiceRecording,
     required this.onFinishVoiceRecording,
     required this.onClearPendingVoiceRecording,
@@ -96,6 +98,7 @@ class _ComposeBar extends StatelessWidget {
                     hasVoiceRecordingState:
                         isRecordingVoice || pendingVoiceRecording != null,
                     onPickImages: onPickImages,
+                    onPickFile: onPickFile,
                     onCreatePoll: onCreatePoll,
                   ),
                   const SizedBox(width: 8),
@@ -231,6 +234,7 @@ class _AttachmentButton extends StatelessWidget {
   final bool isEditing;
   final bool hasVoiceRecordingState;
   final Future<void> Function() onPickImages;
+  final Future<void> Function() onPickFile;
   final Future<void> Function() onCreatePoll;
 
   const _AttachmentButton({
@@ -238,6 +242,7 @@ class _AttachmentButton extends StatelessWidget {
     required this.isEditing,
     required this.hasVoiceRecordingState,
     required this.onPickImages,
+    required this.onPickFile,
     required this.onCreatePoll,
   });
 
@@ -313,6 +318,7 @@ class _AttachmentButton extends StatelessWidget {
         await onCreatePoll();
       case _AttachmentAction.video:
       case _AttachmentAction.file:
+        await onPickFile();
       case _AttachmentAction.camera:
       case null:
         break;
@@ -1037,9 +1043,8 @@ class _MentionSuggestionsList extends StatelessWidget {
                           member.userId,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
                       ],
                     ),

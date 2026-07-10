@@ -931,6 +931,9 @@ class _MessageListState extends State<_MessageList> {
     final audioHeight = message.hasAudio
         ? _HistoryExtentEstimator._audioContentExtent
         : 0.0;
+    final fileHeight = message.hasFile
+        ? _HistoryExtentEstimator._fileContentExtent
+        : 0.0;
     final transcriptionHeight = message.hasAudio
         ? _extentEstimator.audioTranscriptionExtent(
             roomId: widget.roomId,
@@ -938,7 +941,8 @@ class _MessageListState extends State<_MessageList> {
             bodyMaxWidth: bodyMaxWidth,
           )
         : 0.0;
-    final mediaHeight = imageHeight + audioHeight + transcriptionHeight;
+    final mediaHeight =
+        imageHeight + audioHeight + fileHeight + transcriptionHeight;
     final mediaTextGap = mediaHeight > 0 && bodyHeight > 0 ? 8.0 : 0.0;
     final replyPreviewHeight = hasReplyPreview
         ? _HistoryExtentEstimator._replyPreviewExtent +
@@ -966,7 +970,7 @@ class _MessageListState extends State<_MessageList> {
   bool _shouldLayoutMessageBody(ChatMessage message) {
     return message.body.isNotEmpty ||
         message.formattedBody != null ||
-        (!message.hasImage && !message.hasAudio);
+        (!message.hasImage && !message.hasAudio && !message.hasFile);
   }
 
   void _attachViewportOffset(ViewportOffset offset) {
@@ -1954,6 +1958,7 @@ class _HistoryExtentEstimator {
   static const double _bubbleHorizontalPadding = 28;
   static const double _bubbleVerticalPadding = 20;
   static const double _audioContentExtent = 48;
+  static const double _fileContentExtent = 48;
   static const double _audioTranscriptionTopPadding = 10;
   static const double _audioTranscriptionDividerExtent = 1;
   static const double _audioTranscriptionLabelGap = 9;
@@ -2138,14 +2143,17 @@ class _HistoryExtentEstimator {
     final imageSize = imagePreviewSize(message, imageMaxWidth);
     final imageHeight = imageSize.height;
     final audioHeight = message.hasAudio ? _audioContentExtent : 0.0;
+    final fileHeight = message.hasFile ? _fileContentExtent : 0.0;
     final transcriptionHeight = audioTranscriptionExtent(
       roomId: roomId,
       message: message,
       bodyMaxWidth: bodyMaxWidth,
     );
-    final mediaHeight = imageHeight + audioHeight + transcriptionHeight;
+    final mediaHeight =
+        imageHeight + audioHeight + fileHeight + transcriptionHeight;
     final textHeight =
-        message.body.isEmpty && (message.hasImage || message.hasAudio)
+        message.body.isEmpty &&
+            (message.hasImage || message.hasAudio || message.hasFile)
         ? 0.0
         : _estimateTextHeight(
             _messageTextForEstimate(message),

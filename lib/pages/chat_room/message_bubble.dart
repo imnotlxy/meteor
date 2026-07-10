@@ -25,6 +25,7 @@ bool _shouldUseLargeEmojiMessageStyle(ChatMessage message) {
   return !message.isSystem &&
       !message.hasImage &&
       !message.hasAudio &&
+      !message.hasFile &&
       _isShortSingleLineEmojiText(message.body);
 }
 
@@ -274,6 +275,14 @@ class _MessageBubble extends StatelessWidget {
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
           )
+        : message.hasFile
+        ? _FileMessageContent(
+            roomId: roomId,
+            message: message,
+            bodyStyle: bodyStyle,
+            onMentionTap: onOpenUserProfileByUserId,
+            mentionColor: mentionColor,
+          )
         : message.hasPoll
         ? _PollMessageContent(
             message: message,
@@ -507,13 +516,14 @@ class _MessageBubble extends StatelessWidget {
               title: Text('Edit'),
             ),
           ),
-        const PopupMenuItem(
-          value: _MessageContextAction.copy,
-          child: ListTile(
-            leading: Icon(Icons.copy_outlined),
-            title: Text('Copy message'),
+        if (message.body.isNotEmpty)
+          const PopupMenuItem(
+            value: _MessageContextAction.copy,
+            child: ListTile(
+              leading: Icon(Icons.copy_outlined),
+              title: Text('Copy message'),
+            ),
           ),
-        ),
         if (message.hasAudio &&
             _MessageAudioTranscriptionRepository.isSupported)
           const PopupMenuItem(
@@ -2241,7 +2251,10 @@ class _ParticipantAvatar extends StatelessWidget {
     );
   }
 
-  Future<void> _showAvatarContextMenu(BuildContext context, Offset position) async {
+  Future<void> _showAvatarContextMenu(
+    BuildContext context,
+    Offset position,
+  ) async {
     final action = await showPopDialogMenu<_AvatarAction>(
       context: context,
       position: RelativeRect.fromLTRB(

@@ -18,6 +18,7 @@ async fn main() {
     spawn(handlers::handle_room_avatar_requests());
     spawn(handlers::handle_message_image_requests());
     spawn(handlers::handle_message_audio_requests());
+    spawn(handlers::handle_message_file_requests());
     spawn(handlers::handle_accept_room_invite_requests());
     spawn(handlers::handle_reject_room_invite_requests());
     spawn(handlers::handle_leave_room_requests());
@@ -34,6 +35,7 @@ async fn main() {
     spawn(handlers::handle_send_chat_message_requests());
     spawn(handlers::handle_send_chat_image_requests());
     spawn(handlers::handle_send_chat_audio_requests());
+    spawn(handlers::handle_send_chat_file_requests());
     spawn(handlers::handle_edit_chat_message_requests());
     spawn(handlers::handle_delete_chat_message_requests());
     spawn(handlers::handle_toggle_message_reaction_requests());

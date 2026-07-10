@@ -105,6 +105,33 @@ pub async fn handle_message_image_requests() {
     }
 }
 
+pub async fn handle_message_file_requests() {
+    let receiver = RequestMessageFile::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        tokio::spawn(async move {
+            let result = client::save_message_file(
+                &request.room_id,
+                &request.file_source,
+                &request.destination_path,
+                request.file_name,
+                &request.mime_type,
+            )
+            .await;
+            MessageFileResponse {
+                room_id: request.room_id,
+                request_id: request.request_id,
+                file_source: request.file_source,
+                destination_path: request.destination_path,
+                success: result.is_ok(),
+                error: result.err(),
+            }
+            .send_signal_to_dart();
+        });
+    }
+}
+
 pub async fn handle_message_audio_requests() {
     let receiver = RequestMessageAudio::get_dart_signal_receiver();
 
@@ -476,6 +503,32 @@ pub async fn handle_send_chat_image_requests() {
             request.reply_to_event_id,
         )
         .await;
+    }
+}
+
+pub async fn handle_send_chat_file_requests() {
+    let receiver = SendChatFile::get_dart_signal_receiver();
+
+    while let Some(signal_pack) = receiver.recv().await {
+        let request = signal_pack.message;
+        tokio::spawn(async move {
+            let result = client::send_room_file(
+                &request.room_id,
+                request.file_name,
+                request.mime_type,
+                request.source_path,
+                request.file_size,
+                request.reply_to_event_id,
+            )
+            .await;
+            SendChatFileResponse {
+                room_id: request.room_id,
+                request_id: request.request_id,
+                success: result.is_ok(),
+                error: result.err(),
+            }
+            .send_signal_to_dart();
+        });
     }
 }
 

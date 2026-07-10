@@ -131,6 +131,10 @@ pub struct ChatMessageData {
     pub audio_size: Option<u64>,
     pub audio_waveform: Vec<u32>,
     pub is_voice_message: bool,
+    pub file_source: Option<String>,
+    pub file_name: Option<String>,
+    pub file_mime_type: Option<String>,
+    pub file_size: Option<u64>,
     pub poll: Option<ChatPollData>,
     pub timestamp_millis: i64,
     pub is_me: bool,
@@ -225,6 +229,45 @@ pub struct SendChatAudio {
     pub bytes: Vec<u8>,
     pub duration_millis: u32,
     pub reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct SendChatFile {
+    pub room_id: String,
+    pub request_id: u32,
+    pub file_name: String,
+    pub mime_type: String,
+    pub source_path: String,
+    pub file_size: u64,
+    pub reply_to_event_id: Option<String>,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct SendChatFileResponse {
+    pub room_id: String,
+    pub request_id: u32,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, DartSignal)]
+pub struct RequestMessageFile {
+    pub room_id: String,
+    pub request_id: u32,
+    pub file_source: String,
+    pub destination_path: String,
+    pub file_name: String,
+    pub mime_type: String,
+}
+
+#[derive(Serialize, RustSignal)]
+pub struct MessageFileResponse {
+    pub room_id: String,
+    pub request_id: u32,
+    pub file_source: String,
+    pub destination_path: String,
+    pub success: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize, DartSignal)]

@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeSet, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -12,7 +12,7 @@ use futures_util::StreamExt;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
-    attachment::{AttachmentInfo, BaseAudioInfo, BaseImageInfo},
+    attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
     authentication::matrix::MatrixSession,
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
@@ -143,6 +143,13 @@ struct MessageAudioPreviewData {
     size: Option<u64>,
     waveform: Vec<u32>,
     is_voice_message: bool,
+}
+
+struct MessageFilePreviewData {
+    source: String,
+    name: String,
+    mime_type: Option<String>,
+    size: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -1754,6 +1761,51 @@ pub async fn get_message_image(
     Err(format!("Failed to load image: {}", errors.join("; ")))
 }
 
+pub async fn save_message_file(
+    room_id: &str,
+    file_source: &str,
+    destination_path: &str,
+    file_name: String,
+    mime_type: &str,
+) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    let source = serde_json::from_str::<MediaSource>(file_source)
+        .map_err(|error| format!("Invalid file source: {error}"))?;
+    let request = MediaRequestParameters {
+        source,
+        format: MediaFormat::File,
+    };
+    let destination = Path::new(destination_path);
+    let parent = destination
+        .parent()
+        .ok_or_else(|| "Invalid save location".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("Failed to prepare save location: {error}"))?;
+    let parsed_mime_type = mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+    let media_file = client
+        .media()
+        .get_media_file(
+            &request,
+            Some(file_name),
+            &parsed_mime_type,
+            false,
+            Some(parent.to_string_lossy().into_owned()),
+        )
+        .await
+        .map_err(|error| format!("Failed to download file: {error}"))?;
+
+    media_file
+        .persist(destination)
+        .map(|_| ())
+        .map_err(|error| format!("Failed to save file: {error}"))
+}
+
 pub async fn get_message_audio(
     room_id: &str,
     audio_source: &str,
@@ -1902,6 +1954,9 @@ fn room_preview_from_chat_message(message: &ChatMessageData) -> String {
     }
     if message.audio_source.is_some() {
         return audio_preview_label(message.is_voice_message);
+    }
+    if let Some(file_name) = message.file_name.as_deref() {
+        return format!("File: {file_name}");
     }
     if let Some(poll) = message.poll.as_ref() {
         return poll.question.clone();
@@ -3069,36 +3124,38 @@ fn timeline_item_to_chat_message(
     };
     let poll_state = content.as_poll();
     let poll_preview = poll_preview_from_event(event);
-    let (body, formatted_body, image_preview, audio_preview, is_edited) = if let Some(message) =
-        content.as_message()
-    {
-        if !timeline_message_is_visible(message) {
+    let (body, formatted_body, image_preview, audio_preview, file_preview, is_edited) =
+        if let Some(message) = content.as_message() {
+            if !timeline_message_is_visible(message) {
+                return None;
+            }
+            message_body_and_media_previews(message)
+        } else if let Some(poll_state) = poll_state {
+            (
+                poll_state.results().question,
+                None,
+                None,
+                None,
+                None,
+                poll_state.is_edit(),
+            )
+        } else if let Some(poll_preview) = poll_preview.as_ref() {
+            (poll_preview.question.clone(), None, None, None, None, false)
+        } else if content.is_unable_to_decrypt() {
+            (
+                "Unable to decrypt message".to_string(),
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+        } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name)
+        {
+            (system_message, None, None, None, None, false)
+        } else {
             return None;
-        }
-        message_body_and_media_previews(message)
-    } else if let Some(poll_state) = poll_state {
-        (
-            poll_state.results().question,
-            None,
-            None,
-            None,
-            poll_state.is_edit(),
-        )
-    } else if let Some(poll_preview) = poll_preview.as_ref() {
-        (poll_preview.question.clone(), None, None, None, false)
-    } else if content.is_unable_to_decrypt() {
-        (
-            "Unable to decrypt message".to_string(),
-            None,
-            None,
-            None,
-            false,
-        )
-    } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name) {
-        (system_message, None, None, None, false)
-    } else {
-        return None;
-    };
+        };
 
     let id = event
         .event_id()
@@ -3183,6 +3240,12 @@ fn timeline_item_to_chat_message(
         is_voice_message: audio_preview
             .as_ref()
             .is_some_and(|audio| audio.is_voice_message),
+        file_source: file_preview.as_ref().map(|file| file.source.clone()),
+        file_name: file_preview.as_ref().map(|file| file.name.clone()),
+        file_mime_type: file_preview
+            .as_ref()
+            .and_then(|file| file.mime_type.clone()),
+        file_size: file_preview.as_ref().and_then(|file| file.size),
         poll,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
@@ -3455,6 +3518,7 @@ fn message_body_and_media_previews(
     Option<String>,
     Option<MessageImagePreviewData>,
     Option<MessageAudioPreviewData>,
+    Option<MessageFilePreviewData>,
     bool,
 ) {
     match message.msgtype() {
@@ -3465,6 +3529,7 @@ fn message_body_and_media_previews(
                 body,
                 formatted_body,
                 image_preview_data(image),
+                None,
                 None,
                 message.is_edited(),
             )
@@ -3477,12 +3542,22 @@ fn message_body_and_media_previews(
                 formatted_body,
                 None,
                 audio_preview_data(audio),
+                None,
                 message.is_edited(),
             )
         }
+        MessageType::File(file) => (
+            file.caption().unwrap_or("").to_owned(),
+            file.formatted_caption().and_then(html_formatted_body),
+            None,
+            None,
+            file_preview_data(file),
+            message.is_edited(),
+        ),
         MessageType::Text(text) => (
             text.body.clone(),
             text.formatted.as_ref().and_then(html_formatted_body),
+            None,
             None,
             None,
             message.is_edited(),
@@ -3492,6 +3567,7 @@ fn message_body_and_media_previews(
             notice.formatted.as_ref().and_then(html_formatted_body),
             None,
             None,
+            None,
             message.is_edited(),
         ),
         MessageType::Emote(emote) => (
@@ -3499,10 +3575,12 @@ fn message_body_and_media_previews(
             emote.formatted.as_ref().and_then(html_formatted_body),
             None,
             None,
+            None,
             message.is_edited(),
         ),
         _ => (
             message.body().to_owned(),
+            None,
             None,
             None,
             None,
@@ -3575,6 +3653,18 @@ fn audio_preview_data(
         size,
         waveform,
         is_voice_message: audio.voice.is_some(),
+    })
+}
+
+fn file_preview_data(
+    file: &matrix_sdk::ruma::events::room::message::FileMessageEventContent,
+) -> Option<MessageFilePreviewData> {
+    let info = file.info.as_deref();
+    Some(MessageFilePreviewData {
+        source: serde_json::to_string(&file.source).ok()?,
+        name: file.filename().to_owned(),
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+        size: info.and_then(|info| info.size).map(u64::from),
     })
 }
 
@@ -3732,14 +3822,25 @@ fn room_message_search_results(
         .iter()
         .rev()
         .filter(|message| message_is_searchable(message))
-        .filter(|message| query.matches(&message.body))
+        .filter(|message| {
+            query.matches(&message.body)
+                || message
+                    .file_name
+                    .as_deref()
+                    .is_some_and(|file_name| query.matches(file_name))
+        })
         .take(limit)
         .cloned()
         .collect()
 }
 
 fn message_is_searchable(message: &ChatMessageData) -> bool {
-    !message.is_system && !message.body.trim().is_empty()
+    !message.is_system
+        && (!message.body.trim().is_empty()
+            || message
+                .file_name
+                .as_deref()
+                .is_some_and(|file_name| !file_name.trim().is_empty()))
 }
 
 struct MessageSearchQuery {
@@ -3979,7 +4080,11 @@ pub async fn send_room_message(
     room_timeline.timeline.send(content.into()).await.is_ok()
 }
 
-fn build_message_content(body: &str, formatted_body: Option<String>, mentions: &[String]) -> RoomMessageEventContent {
+fn build_message_content(
+    body: &str,
+    formatted_body: Option<String>,
+    mentions: &[String],
+) -> RoomMessageEventContent {
     let mut content = match formatted_body {
         Some(html) => RoomMessageEventContent::text_html(body, html),
         None => RoomMessageEventContent::text_plain(body),
@@ -3990,7 +4095,8 @@ fn build_message_content(body: &str, formatted_body: Option<String>, mentions: &
             .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
             .collect::<Vec<_>>();
         if !user_ids.is_empty() {
-            content = content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
+            content =
+                content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
         }
     }
     content
@@ -4035,6 +4141,80 @@ pub async fn send_room_image(
         .send_attachment(source, parsed_mime_type, config)
         .await
         .is_ok()
+}
+
+pub async fn send_room_file(
+    room_id: &str,
+    file_name: String,
+    mime_type: String,
+    source_path: String,
+    expected_file_size: u64,
+    reply_to_event_id: Option<String>,
+) -> Result<(), String> {
+    let source_path = PathBuf::from(source_path);
+    let metadata = std::fs::metadata(&source_path)
+        .map_err(|error| format!("Could not access {file_name}: {error}"))?;
+    if !metadata.is_file() {
+        return Err("The selected attachment is not a file".to_string());
+    }
+    let file_size = metadata.len();
+    if file_size == 0 {
+        return Err("Cannot send an empty file".to_string());
+    }
+    if file_size != expected_file_size {
+        return Err("The selected file changed before it could be sent".to_string());
+    }
+
+    let client = current_client().await?;
+    if let Ok(max_upload_size) = client.load_or_fetch_max_upload_size().await
+        && file_size > u64::from(max_upload_size)
+    {
+        return Err(format!(
+            "File exceeds the homeserver upload limit ({})",
+            format_file_size(u64::from(max_upload_size))
+        ));
+    }
+
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is unavailable".to_string());
+    };
+    let parsed_mime_type = mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+    let Some(in_reply_to) = parse_optional_reply_to_event_id(reply_to_event_id) else {
+        return Err("Invalid reply event id".to_string());
+    };
+    let config = AttachmentConfig {
+        info: Some(AttachmentInfo::File(BaseFileInfo {
+            size: UInt::new(file_size),
+        })),
+        in_reply_to,
+        ..Default::default()
+    };
+
+    room_timeline
+        .timeline
+        .send_attachment(
+            AttachmentSource::File(source_path),
+            parsed_mime_type,
+            config,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("Failed to send file: {error}"))
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} {}", bytes, UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
 }
 
 pub async fn send_room_audio(
@@ -4111,8 +4291,7 @@ pub async fn edit_room_message(
         .await
         .ok_or_else(|| "Message is not available in the timeline".to_string())?;
     let item_id = item.identifier();
-    let edited_content =
-        edit_content_for_timeline_item(&item, body, formatted_body, &mentions);
+    let edited_content = edit_content_for_timeline_item(&item, body, formatted_body, &mentions);
 
     room_timeline
         .timeline
@@ -4150,7 +4329,8 @@ fn edit_content_for_timeline_item(
             .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
             .collect::<Vec<_>>();
         if !user_ids.is_empty() {
-            content = content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
+            content =
+                content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
         }
     }
     EditedContent::RoomMessage(content)

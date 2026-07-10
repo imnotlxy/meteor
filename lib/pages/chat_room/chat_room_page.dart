@@ -39,6 +39,7 @@ part 'image_gallery.dart';
 part 'image_editor.dart';
 part 'message_image_repository.dart';
 part 'message_audio_repository.dart';
+part 'message_file.dart';
 part 'message_audio_transcription.dart';
 part 'message_text.dart';
 part 'compose_bar.dart';
@@ -174,6 +175,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isFillingPreviousMessagesBacklog = false;
   bool _queuedPreviousMessagesLoad = false;
   bool _isPickingImages = false;
+  bool _isPickingFile = false;
   bool _isRecordingVoice = false;
   bool _isBackfillingMissingReplies = false;
   bool _showJumpToBottomButton = false;
@@ -589,9 +591,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     final cursor = selection.isValid && selection.isCollapsed
         ? selection.baseOffset
         : text.length;
-    final prefix = (cursor > 0 &&
-            text[cursor - 1] != ' ' &&
-            text[cursor - 1] != '\n')
+    final prefix =
+        (cursor > 0 && text[cursor - 1] != ' ' && text[cursor - 1] != '\n')
         ? ' '
         : '';
     final insertion = '$prefix@$displayName ';
@@ -611,7 +612,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return;
       }
     }
-    _mentionEntries.add(_MentionEntry(userId: userId, displayName: displayName));
+    _mentionEntries.add(
+      _MentionEntry(userId: userId, displayName: displayName),
+    );
   }
 
   Future<void> _deleteFileIfExists(String path) async {
@@ -1675,7 +1678,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       while (true) {
         final index = text.indexOf(marker, start);
         if (index < 0) break;
-        final beforeOk = index == 0 ||
+        final beforeOk =
+            index == 0 ||
             text[index - 1] == ' ' ||
             text[index - 1] == '\n' ||
             text[index - 1] == '\t';
@@ -1777,6 +1781,48 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         setState(() {
           _isPickingImages = false;
           if (sentAnyImage) {
+            _replyingToMessage = null;
+          }
+        });
+      }
+    }
+  }
+
+  Future<void> _pickAndSendFile() async {
+    if (_isPickingFile || _editingMessage != null) {
+      return;
+    }
+
+    setState(() {
+      _isPickingFile = true;
+    });
+    var sent = false;
+    try {
+      final file = await file_selector.openFile();
+      if (!mounted || file == null) {
+        return;
+      }
+      final size = await file.length();
+      if (!mounted) {
+        return;
+      }
+      sent = await _showFileSendConfirmation(
+        file: file,
+        size: size,
+        replyToEventId: _replyingToMessage?.eventId,
+        replyingToName: _replyingToMessage?.senderName,
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not select file: $error')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isPickingFile = false;
+          if (sent) {
             _replyingToMessage = null;
           }
         });
@@ -2083,9 +2129,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _openUserProfileByUserId(String userId) {
-    final member = _roomMembers
-        .where((m) => m.userId == userId)
-        .firstOrNull;
+    final member = _roomMembers.where((m) => m.userId == userId).firstOrNull;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => UserProfilePage(
@@ -2257,7 +2301,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               textController: _textController,
               focusNode: _inputFocusNode,
               canSend: _canSend,
-              isPickingImages: _isPickingImages,
+              isPickingImages: _isPickingImages || _isPickingFile,
               isRecordingVoice: _isRecordingVoice,
               pendingVoiceRecording: _pendingVoiceRecording,
               replyingToMessage: _replyingToMessage,
@@ -2265,6 +2309,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               chatFontScale: chatFontScale,
               onSend: _submitComposeAction,
               onPickImages: _pickAndSendImages,
+              onPickFile: _pickAndSendFile,
               onStartVoiceRecording: _startVoiceRecording,
               onFinishVoiceRecording: _finishVoiceRecording,
               onClearPendingVoiceRecording: _clearPendingVoiceRecording,

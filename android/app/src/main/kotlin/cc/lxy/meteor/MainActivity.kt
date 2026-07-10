@@ -1,15 +1,48 @@
 package cc.lxy.meteor
 
+import android.app.Activity
 import android.content.ContentValues
+import android.content.Intent
 import android.os.Build
 import android.provider.MediaStore
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
+import java.io.FileInputStream
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var pendingFileExportResult: MethodChannel.Result? = null
+    private var pendingFileExportSource: String? = null
+    private val fileExportLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        completeFileExport(activityResult.resultCode, activityResult.data)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "meteor/file_exporter"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "exportFile" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    val sourcePath = arguments?.get("sourcePath") as? String
+                    val fileName = arguments?.get("fileName") as? String
+                    val mimeType = arguments?.get("mimeType") as? String
+                    if (sourcePath == null || fileName == null || mimeType == null) {
+                        result.error("invalid_file", "Expected a source path, file name, and MIME type", null)
+                    } else {
+                        exportFile(sourcePath, fileName, mimeType, result)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -27,6 +60,64 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun exportFile(
+        sourcePath: String,
+        fileName: String,
+        mimeType: String,
+        result: MethodChannel.Result
+    ) {
+        if (pendingFileExportResult != null) {
+            result.error("export_in_progress", "Another file is already being saved", null)
+            return
+        }
+        if (!File(sourcePath).isFile) {
+            result.error("missing_file", "The downloaded file is unavailable", null)
+            return
+        }
+
+        pendingFileExportResult = result
+        pendingFileExportSource = sourcePath
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType.ifBlank { "application/octet-stream" }
+            putExtra(Intent.EXTRA_TITLE, fileName)
+        }
+        try {
+            fileExportLauncher.launch(intent)
+        } catch (error: Exception) {
+            pendingFileExportResult = null
+            pendingFileExportSource = null
+            result.error("export_failed", error.message ?: "Could not open the save dialog", null)
+        }
+    }
+
+    private fun completeFileExport(resultCode: Int, data: Intent?) {
+        val result = pendingFileExportResult ?: return
+        val sourcePath = pendingFileExportSource
+        pendingFileExportResult = null
+        pendingFileExportSource = null
+        val destination = data?.data
+        if (resultCode != Activity.RESULT_OK || destination == null || sourcePath == null) {
+            result.success(false)
+            return
+        }
+
+        Thread {
+            try {
+                FileInputStream(sourcePath).use { input ->
+                    contentResolver.openOutputStream(destination, "w")?.use { output ->
+                        input.copyTo(output)
+                    } ?: throw IllegalStateException("Could not open the selected save location")
+                }
+                runOnUiThread { result.success(true) }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    result.error("export_failed", error.message ?: "Could not save file", null)
+                }
+            }
+        }.start()
     }
 
     private fun savePngToGallery(bytes: ByteArray, result: MethodChannel.Result) {
@@ -64,4 +155,5 @@ class MainActivity : FlutterActivity() {
             result.error("save_failed", error.message ?: "Could not save image", null)
         }
     }
+
 }
