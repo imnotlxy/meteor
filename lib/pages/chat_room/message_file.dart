@@ -509,6 +509,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
             style: widget.bodyStyle,
             onMentionTap: widget.onMentionTap,
             mentionColor: widget.mentionColor,
+            selectable: true,
           ),
         ],
       ],

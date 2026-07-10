@@ -9,6 +9,7 @@ class _CachedMessageText extends StatelessWidget {
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final bool selectable;
 
   const _CachedMessageText({
     required this.cacheId,
@@ -18,10 +19,22 @@ class _CachedMessageText extends StatelessWidget {
     this.textAlign = TextAlign.start,
     this.onMentionTap,
     this.mentionColor,
+    this.selectable = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (selectable && _supportsInlineMessageSelection) {
+      return _DesktopSelectableMessageText(
+        text: text,
+        formattedText: formattedText,
+        style: style,
+        textAlign: textAlign,
+        onMentionTap: onMentionTap,
+        mentionColor: mentionColor,
+      );
+    }
+
     final html = formattedText;
     final document = html == null
         ? null
@@ -46,6 +59,193 @@ class _CachedMessageText extends StatelessWidget {
       onMentionTap: onMentionTap,
       mentionColor: mentionColor,
     );
+  }
+}
+
+bool get _supportsInlineMessageSelection {
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.linux ||
+    TargetPlatform.macOS ||
+    TargetPlatform.windows => true,
+    TargetPlatform.android ||
+    TargetPlatform.fuchsia ||
+    TargetPlatform.iOS => false,
+  };
+}
+
+/// Enables native drag selection on desktop while leaving right-click handling
+/// to the message bubble's existing action menu.
+class _DesktopSelectableMessageText extends StatefulWidget {
+  final String text;
+  final String? formattedText;
+  final TextStyle style;
+  final TextAlign textAlign;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
+
+  const _DesktopSelectableMessageText({
+    required this.text,
+    required this.formattedText,
+    required this.style,
+    required this.textAlign,
+    required this.onMentionTap,
+    required this.mentionColor,
+  });
+
+  @override
+  State<_DesktopSelectableMessageText> createState() =>
+      _DesktopSelectableMessageTextState();
+}
+
+class _DesktopSelectableMessageTextState
+    extends State<_DesktopSelectableMessageText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+  late TextSpan _span;
+
+  @override
+  void initState() {
+    super.initState();
+    _span = _buildSpan();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopSelectableMessageText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    _recognizers.clear();
+    _span = _buildSpan();
+  }
+
+  @override
+  void dispose() {
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectionArea = SelectionArea(
+      contextMenuBuilder: (_, _) => const SizedBox.shrink(),
+      child: Text.rich(_span, textAlign: widget.textAlign),
+    );
+    final textColor = widget.style.color;
+    if (textColor == null) {
+      return selectionArea;
+    }
+
+    return TextSelectionTheme(
+      data: TextSelectionTheme.of(
+        context,
+      ).copyWith(selectionColor: textColor.withValues(alpha: 0.28)),
+      child: selectionArea,
+    );
+  }
+
+  TextSpan _buildSpan() {
+    final html = widget.formattedText;
+    final markup = html == null
+        ? null
+        : _MessageMarkupCache.instance.obtain(html);
+    if (markup != null && markup.runs.isNotEmpty) {
+      return _spanForMarkup(markup);
+    }
+
+    final plainText = markup?.text ?? widget.text;
+    final links = _MessageParagraphCache.instance._detectPlainTextLinks(
+      plainText,
+    );
+    if (links.isEmpty) {
+      return TextSpan(text: plainText, style: widget.style);
+    }
+
+    final children = <InlineSpan>[];
+    var cursor = 0;
+    for (final link in links) {
+      if (link.start > cursor) {
+        children.add(TextSpan(text: plainText.substring(cursor, link.start)));
+      }
+      children.add(
+        TextSpan(
+          text: plainText.substring(link.start, link.end),
+          style: const TextStyle(decoration: TextDecoration.underline),
+          mouseCursor: SystemMouseCursors.click,
+          recognizer: _linkRecognizer(link.url),
+        ),
+      );
+      cursor = link.end;
+    }
+    if (cursor < plainText.length) {
+      children.add(TextSpan(text: plainText.substring(cursor)));
+    }
+    return TextSpan(style: widget.style, children: children);
+  }
+
+  TextSpan _spanForMarkup(_MessageMarkup markup) {
+    final children = <InlineSpan>[];
+    var cursor = 0;
+    for (final run in markup.runs) {
+      if (run.start > cursor) {
+        children.add(TextSpan(text: markup.text.substring(cursor, run.start)));
+      }
+      var runStyle = _MessageParagraphCache.instance._styleForMarkupRun(
+        widget.style,
+        run,
+      );
+      if (run.code) {
+        runStyle = runStyle.copyWith(
+          backgroundColor: (widget.style.color ?? Colors.black).withValues(
+            alpha: 0.15,
+          ),
+        );
+      } else if (run.mention) {
+        runStyle = runStyle.copyWith(backgroundColor: widget.mentionColor);
+      }
+      children.add(
+        TextSpan(
+          text: markup.text.substring(run.start, run.end),
+          style: runStyle,
+          mouseCursor: run.link || run.mention
+              ? SystemMouseCursors.click
+              : null,
+          recognizer: run.link && run.linkUrl != null
+              ? _linkRecognizer(run.linkUrl!)
+              : run.mention && run.mentionUserId != null
+              ? _mentionRecognizer(run.mentionUserId!)
+              : null,
+        ),
+      );
+      cursor = run.end;
+    }
+    if (cursor < markup.text.length) {
+      children.add(TextSpan(text: markup.text.substring(cursor)));
+    }
+    return TextSpan(style: widget.style, children: children);
+  }
+
+  TapGestureRecognizer _linkRecognizer(String url) {
+    final recognizer = TapGestureRecognizer()
+      ..onTap = () {
+        final launchableUrl = _messageLaunchableUrl(url);
+        if (launchableUrl != null) {
+          launchUrl(
+            Uri.parse(launchableUrl),
+            mode: LaunchMode.externalApplication,
+          );
+        }
+      };
+    _recognizers.add(recognizer);
+    return recognizer;
+  }
+
+  TapGestureRecognizer _mentionRecognizer(String userId) {
+    final recognizer = TapGestureRecognizer()
+      ..onTap = () => widget.onMentionTap?.call(userId);
+    _recognizers.add(recognizer);
+    return recognizer;
   }
 }
 

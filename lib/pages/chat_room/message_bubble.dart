@@ -3,6 +3,7 @@ part of 'chat_room_page.dart';
 enum _MessageContextAction {
   reply,
   edit,
+  selectText,
   copy,
   delete,
   transcribeAudio,
@@ -307,6 +308,7 @@ class _MessageBubble extends StatelessWidget {
             style: bodyStyle,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            selectable: true,
           );
 
     final bubbleContent = hasReplyPreview
@@ -463,6 +465,8 @@ class _MessageBubble extends StatelessWidget {
         onReplyToMessage(message);
       case _MessageContextAction.edit:
         onEditMessage(message);
+      case _MessageContextAction.selectText:
+        await _showTextSelectionSheet(context);
       case _MessageContextAction.copy:
         await Clipboard.setData(ClipboardData(text: message.body));
       case _MessageContextAction.delete:
@@ -516,7 +520,14 @@ class _MessageBubble extends StatelessWidget {
               title: Text('Edit'),
             ),
           ),
-        if (message.body.isNotEmpty)
+        if (message.body.isNotEmpty) ...[
+          const PopupMenuItem(
+            value: _MessageContextAction.selectText,
+            child: ListTile(
+              leading: Icon(Icons.text_fields_rounded),
+              title: Text('Select text'),
+            ),
+          ),
           const PopupMenuItem(
             value: _MessageContextAction.copy,
             child: ListTile(
@@ -524,6 +535,7 @@ class _MessageBubble extends StatelessWidget {
               title: Text('Copy message'),
             ),
           ),
+        ],
         if (message.hasAudio &&
             _MessageAudioTranscriptionRepository.isSupported)
           const PopupMenuItem(
@@ -547,6 +559,74 @@ class _MessageBubble extends StatelessWidget {
       ],
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       clipBehavior: Clip.antiAlias,
+    );
+  }
+
+  Future<void> _showTextSelectionSheet(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            0,
+            24,
+            20 + MediaQuery.viewInsetsOf(sheetContext).bottom,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Select text',
+                        style: Theme.of(sheetContext).textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Copy entire message',
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: message.body),
+                        );
+                        if (sheetContext.mounted) {
+                          Navigator.pop(sheetContext);
+                        }
+                      },
+                      icon: const Icon(Icons.copy_all_outlined),
+                    ),
+                  ],
+                ),
+                Text(
+                  'Long press a word, then drag the handles.',
+                  style: Theme.of(sheetContext).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      message.body,
+                      style: Theme.of(sheetContext).textTheme.bodyLarge,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1323,6 +1403,7 @@ class _ImageMessageContent extends StatelessWidget {
             style: bodyStyle,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            selectable: true,
           ),
         ],
       ],
@@ -1362,6 +1443,7 @@ class _AudioMessageContent extends StatelessWidget {
             style: bodyStyle,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            selectable: true,
           ),
         ],
       ],

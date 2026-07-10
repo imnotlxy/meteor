@@ -1749,6 +1749,17 @@ class _RenderHistoryViewport extends RenderBox
     );
   }
 
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final parentData = child.parentData! as _HistoryViewportParentData;
+    transform.translateByDouble(
+      parentData.offset.dx,
+      parentData.offset.dy + _paintScrollPixels(),
+      0,
+      1,
+    );
+  }
+
   void _paintVisibleChildren(PaintingContext context, Offset offset) {
     final scrollTranslation = Offset(0, _paintScrollPixels());
     var child = firstChild;
