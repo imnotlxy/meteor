@@ -25,3 +25,7 @@ The Flutter UI is functional with the following pages: login, room list (adaptiv
 
 1. You don't need to re-write a whole source file if only a small part of it requires being changed.
 2. `rinf gen` is quick. When adding, removing, or changing rinf signal structs, or when Dart bindings in `lib/src/bindings` appear missing or stale, run `rinf gen` from the project root before checking diagnostics or building.
+
+## Flutter
+
+1. Newer Flutter versions have switched to a standalone `material_ui` package.
