@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/invite_users_page.dart';

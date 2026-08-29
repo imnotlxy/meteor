@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 
 /// Lists account-wide ignored Matrix users and allows restoring them.

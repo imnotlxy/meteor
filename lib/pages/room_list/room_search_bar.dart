@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A search bar for filtering rooms with built-in debounce functionality.
 class RoomSearchBar extends StatefulWidget {

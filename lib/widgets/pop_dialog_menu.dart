@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shows a popup menu through `showGeneralDialog` with a fade-only transition
 /// instead of the default top-down menu expansion.

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';

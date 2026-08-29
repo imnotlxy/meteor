@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:meteor/src/bindings/bindings.dart';
 
 /// Displays the emoji SAS state used by Matrix device verification dialogs.

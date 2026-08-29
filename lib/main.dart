@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/pages/login_page.dart';
@@ -494,9 +494,8 @@ class _MainAppState extends State<MainApp> {
   void _showRootSnackBar(String message) {
     final context = _navigatorKey.currentContext;
     if (context == null) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _handleSessionRestore(bool restored) {

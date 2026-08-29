@@ -26,6 +26,8 @@ dependencies:
   flutter_local_notifications: ^22.3.0
   image: ^4.9.2
 
+  material_ui: any
+  meta: any
 dev_dependencies:
   flutter_test:
     sdk: flutter
