@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
@@ -16,14 +17,28 @@ import 'package:rinf/rinf.dart';
 
 import 'src/bindings/bindings.dart';
 
+const _notoColorEmojiFamily = 'Noto Color Emoji';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   JustAudioMediaKit.ensureInitialized();
+  await _loadLinuxEmojiFont();
   final appSupportDirectory = await getApplicationSupportDirectory();
   final dataDir = '${appSupportDirectory.path}${Platform.pathSeparator}meteor';
   await initializeRust(assignRustSignal);
   await NotificationService.instance.init();
   runApp(MainApp(dataDir: dataDir));
+}
+
+Future<void> _loadLinuxEmojiFont() async {
+  if (!Platform.isLinux) {
+    return;
+  }
+
+  // `fonts:` in pubspec cannot be platform-filtered; the TTF is a Linux-only asset.
+  final loader = FontLoader(_notoColorEmojiFamily);
+  loader.addFont(rootBundle.load('assets/fonts/NotoColorEmoji.ttf'));
+  await loader.load();
 }
 
 enum AppAuthState { checking, authenticated, unauthenticated }
@@ -554,7 +569,7 @@ ThemeData _buildAppTheme({
 
   return ThemeData(
     colorScheme: colorScheme,
-    fontFamilyFallback: const ['Noto Color Emoji'],
+    fontFamilyFallback: Platform.isLinux ? const [_notoColorEmojiFamily] : null,
     scaffoldBackgroundColor: colorScheme.surface,
     canvasColor: colorScheme.surface,
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),

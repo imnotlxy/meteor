@@ -35,7 +35,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  fonts:
-    - family: Noto Color Emoji
-      fonts:
-        - asset: assets/fonts/NotoColorEmoji.ttf
+  assets:
+    - path: assets/fonts/NotoColorEmoji.ttf
+      platforms:
+        - linux
