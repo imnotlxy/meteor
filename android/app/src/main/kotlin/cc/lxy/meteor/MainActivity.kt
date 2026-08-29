@@ -5,7 +5,6 @@ import android.content.ContentValues
 import android.content.Intent
 import android.os.Build
 import android.provider.MediaStore
-import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
 import java.io.FileInputStream
 import io.flutter.embedding.android.FlutterActivity
@@ -13,12 +12,19 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private companion object {
+        const val FILE_EXPORT_REQUEST_CODE = 0x4d45
+    }
+
     private var pendingFileExportResult: MethodChannel.Result? = null
     private var pendingFileExportSource: String? = null
-    private val fileExportLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { activityResult ->
-        completeFileExport(activityResult.resultCode, activityResult.data)
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == FILE_EXPORT_REQUEST_CODE) {
+            completeFileExport(resultCode, data)
+        } else {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -85,7 +91,7 @@ class MainActivity : FlutterActivity() {
             putExtra(Intent.EXTRA_TITLE, fileName)
         }
         try {
-            fileExportLauncher.launch(intent)
+            startActivityForResult(intent, FILE_EXPORT_REQUEST_CODE)
         } catch (error: Exception) {
             pendingFileExportResult = null
             pendingFileExportSource = null
