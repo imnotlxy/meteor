@@ -250,6 +250,11 @@ class _MessageListState extends State<_MessageList> {
             _extentEstimator.layoutFingerprint,
             _readReceiptLayoutFingerprint(),
           ),
+          estimateToken: Object.hash(
+            showHistoryStatus,
+            widget.isLoadingPreviousMessages,
+            widget.typingUsers.length,
+          ),
           estimateExtent: (index) =>
               _estimateExtentForIndex(index, showHistoryStatus),
         );
@@ -1811,6 +1816,7 @@ class _RenderHistoryViewport extends RenderBox
 class _HistoryGeometry extends ChangeNotifier {
   int _itemCount = 0;
   int? _resetToken;
+  int? _estimateToken;
   double Function(int index) _estimateExtent = (_) => 56;
   final List<double> _prefixExtents = [0];
   final List<double?> _measuredExtents = [];
@@ -1837,11 +1843,13 @@ class _HistoryGeometry extends ChangeNotifier {
   void configure({
     required int itemCount,
     required int resetToken,
+    required int estimateToken,
     required double Function(int index) estimateExtent,
   }) {
     _estimateExtent = estimateExtent;
     if (_resetToken != resetToken) {
       _resetToken = resetToken;
+      _estimateToken = estimateToken;
       _itemCount = itemCount;
       _measuredExtents
         ..clear()
@@ -1852,6 +1860,10 @@ class _HistoryGeometry extends ChangeNotifier {
     }
 
     _itemCount = itemCount;
+    if (_estimateToken != estimateToken) {
+      _estimateToken = estimateToken;
+      _dropEstimatedPrefixExtents();
+    }
     if (_measuredExtents.length < itemCount) {
       final firstUnstableIndex = _measuredExtents.length > 2
           ? _measuredExtents.length - 2
@@ -1883,6 +1895,22 @@ class _HistoryGeometry extends ChangeNotifier {
       ..add(0);
   }
 
+  /// Keeps prefix sums that only depend on measured rows and discards the
+  /// rest, so cached estimates from a previous estimator are not reused.
+  void _dropEstimatedPrefixExtents() {
+    var firstEstimatedIndex = 0;
+    while (firstEstimatedIndex < _measuredExtents.length &&
+        _measuredExtents[firstEstimatedIndex] != null) {
+      firstEstimatedIndex++;
+    }
+    if (_prefixExtents.length > firstEstimatedIndex + 1) {
+      _prefixExtents.removeRange(
+        firstEstimatedIndex + 1,
+        _prefixExtents.length,
+      );
+    }
+  }
+
   double get estimatedTotalExtent {
     _ensurePrefixThrough(_itemCount);
     return _prefixExtents.last;
@@ -1911,20 +1939,19 @@ class _HistoryGeometry extends ChangeNotifier {
       return;
     }
 
-    _ensurePrefixThrough(index);
     _ensurePrefixThrough(index + 1);
-    final previousExtent = _measuredExtents[index];
-    if (previousExtent != null && (previousExtent - extent).abs() <= 0.5) {
+    _measuredExtents[index] = extent;
+    // Compare against the extent actually baked into the prefix sums rather
+    // than the current estimate: the prefix may still hold an estimate made
+    // with an older estimator (e.g. the history row while it was hidden).
+    final prefixExtent = _prefixExtents[index + 1] - _prefixExtents[index];
+    final delta = extent - prefixExtent;
+    if (delta.abs() <= 0.5) {
       return;
     }
 
-    final oldExtent = _extentFor(index);
-    _measuredExtents[index] = extent;
-    final delta = extent - oldExtent;
-    if (delta.abs() > 0.5 && index + 1 < _prefixExtents.length) {
-      for (var i = index + 1; i < _prefixExtents.length; i++) {
-        _prefixExtents[i] += delta;
-      }
+    for (var i = index + 1; i < _prefixExtents.length; i++) {
+      _prefixExtents[i] += delta;
     }
     if (notify) {
       _scheduleNotification();
