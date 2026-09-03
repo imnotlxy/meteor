@@ -432,8 +432,7 @@ class _MessageBubble extends StatelessWidget {
               }
             },
           )
-        : _CachedMessageText(
-            cacheId: message.id,
+        : _MessageText(
             text: message.body,
             formattedText: message.formattedBody,
             style: bodyStyle,
@@ -505,8 +504,7 @@ class _MessageBubble extends StatelessWidget {
                       left: showAvatar ? 0 : senderLeftInset,
                       bottom: 4,
                     ),
-                    child: _CachedMessageText(
-                      cacheId: 'sender-${message.id}',
+                    child: _MessageText(
                       text: message.senderName,
                       style: textStyles.senderStyle,
                     ),
@@ -514,8 +512,7 @@ class _MessageBubble extends StatelessWidget {
                 if (showSenderName && isMe)
                   Padding(
                     padding: const EdgeInsets.only(right: 12, bottom: 4),
-                    child: _CachedMessageText(
-                      cacheId: 'sender-${message.id}',
+                    child: _MessageText(
                       text: message.senderName,
                       style: textStyles.senderStyle,
                     ),
@@ -1792,8 +1789,7 @@ class _ImageMessageContent extends StatelessWidget {
         ),
         if (message.body.isNotEmpty) ...[
           const SizedBox(height: 8),
-          _CachedMessageText(
-            cacheId: message.id,
+          _MessageText(
             text: message.body,
             formattedText: message.formattedBody,
             style: bodyStyle,
@@ -1832,8 +1828,7 @@ class _AudioMessageContent extends StatelessWidget {
         _AudioTranscriptionContent(roomId: roomId, message: message),
         if (message.body.isNotEmpty) ...[
           const SizedBox(height: 8),
-          _CachedMessageText(
-            cacheId: message.id,
+          _MessageText(
             text: message.body,
             formattedText: message.formattedBody,
             style: bodyStyle,

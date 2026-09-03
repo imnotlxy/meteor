@@ -502,8 +502,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
         ),
         if (widget.message.body.isNotEmpty) ...[
           const SizedBox(height: 8),
-          _CachedMessageText(
-            cacheId: '${widget.message.id}-file-caption',
+          _MessageText(
             text: widget.message.body,
             formattedText: widget.message.formattedBody,
             style: widget.bodyStyle,

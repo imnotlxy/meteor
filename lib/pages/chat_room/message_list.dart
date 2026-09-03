@@ -57,7 +57,6 @@ class _MessageList extends StatefulWidget {
 class _MessageListState extends State<_MessageList> {
   static const int _preloadedScreensCount = 4;
   static const double _viewportMaterializedCacheScreens = 1;
-  static const Duration _textWarmupFrameBudget = Duration(milliseconds: 4);
   static const EdgeInsets _viewportPadding = EdgeInsets.fromLTRB(12, 8, 12, 12);
   static const ScrollPhysics _scrollPhysics = BouncingScrollPhysics(
     parent: AlwaysScrollableScrollPhysics(),
@@ -65,22 +64,13 @@ class _MessageListState extends State<_MessageList> {
 
   final _HistoryGeometry _geometry = _HistoryGeometry();
   final _HistoryExtentEstimator _extentEstimator = _HistoryExtentEstimator();
-  final ListQueue<_PendingMessageTextLayout> _pendingTextLayouts = ListQueue();
   ViewportOffset? _viewportOffset;
   double _viewportHeight = 0;
   int _visibleFirstIndex = 0;
   int _visibleLastIndex = -1;
   int _materializedFirstIndex = 0;
   int _materializedLastIndex = -1;
-  int _preparedFirstIndex = 0;
-  int _preparedLastIndex = -1;
-  bool _textWarmupScheduled = false;
   bool _viewportMaintenanceScheduled = false;
-  double _lastMaxBubbleWidth = 0;
-  _MessageTextStyles? _lastMessageTextStyles;
-  TextScaler? _lastTextScaler;
-  Locale? _lastLocale;
-  TextDirection? _lastTextDirection;
   List<ChatMessage>? _replyLookupSource;
   int? _replyLookupRevision;
   Map<String, ChatMessage> _replyLookupByEventId = const {};
@@ -288,14 +278,6 @@ class _MessageListState extends State<_MessageList> {
     final viewportHeight = constraints.maxHeight.isFinite
         ? constraints.maxHeight
         : MediaQuery.heightOf(context);
-    final textScaler = MediaQuery.textScalerOf(context);
-    final locale = Localizations.maybeLocaleOf(context);
-    final textDirection = Directionality.of(context);
-    _lastMaxBubbleWidth = maxBubbleWidth;
-    _lastMessageTextStyles = messageTextStyles;
-    _lastTextScaler = textScaler;
-    _lastLocale = locale;
-    _lastTextDirection = textDirection;
     final viewportHeightChanged = _viewportHeight != viewportHeight;
     if (viewportHeightChanged) {
       _viewportHeight = viewportHeight;
@@ -306,19 +288,13 @@ class _MessageListState extends State<_MessageList> {
     );
     if (viewportHeightChanged ||
         visibleRangeUpdate.visibleRangeChanged ||
-        _visibleFirstIndex > _visibleLastIndex ||
-        _preparedFirstIndex > _preparedLastIndex) {
+        _visibleFirstIndex > _visibleLastIndex) {
       _scheduleViewportMaintenance();
     }
 
     final children = <Widget>[];
     if (_materializedFirstIndex <= _materializedLastIndex &&
         _geometry.itemCount > 0) {
-      final pixels = _effectiveScrollPixels(viewportHeight: viewportHeight);
-      final viewportFirstIndex = _geometry.indexAtOffset(pixels);
-      final viewportLastIndex = _geometry.indexAtOffset(
-        pixels + viewportHeight,
-      );
       final firstIndex = _materializedFirstIndex.clamp(
         0,
         _geometry.itemCount - 1,
@@ -329,14 +305,6 @@ class _MessageListState extends State<_MessageList> {
       );
 
       for (var index = firstIndex; index <= lastIndex; index++) {
-        if (!_shouldBuildMaterializedIndex(
-          index,
-          viewportFirstIndex,
-          viewportLastIndex,
-        )) {
-          continue;
-        }
-
         final messageMetrics = _messageMetricsForViewportIndex(index);
         children.add(
           _HistoryViewportItem(
@@ -362,30 +330,14 @@ class _MessageListState extends State<_MessageList> {
       offset: offset,
       geometry: _geometry,
       cacheExtent: _materializedCacheExtent,
-      preparedFirstIndex: _preparedFirstIndex,
-      preparedLastIndex: _preparedLastIndex,
       children: children,
     );
   }
 
-  double get _preparedCacheExtent => _viewportHeight * _preloadedScreensCount;
+  double get _preloadCacheExtent => _viewportHeight * _preloadedScreensCount;
 
   double get _materializedCacheExtent =>
       _viewportHeight * _viewportMaterializedCacheScreens;
-
-  bool _shouldBuildMaterializedIndex(
-    int index,
-    int viewportFirstIndex,
-    int viewportLastIndex,
-  ) {
-    if (index >= viewportFirstIndex && index <= viewportLastIndex) {
-      return true;
-    }
-
-    return _preparedFirstIndex <= _preparedLastIndex &&
-        index >= _preparedFirstIndex &&
-        index <= _preparedLastIndex;
-  }
 
   double _effectiveScrollPixels({double? viewportHeight}) {
     final offset = _viewportOffset;
@@ -425,441 +377,6 @@ class _MessageListState extends State<_MessageList> {
     return ValueKey('history-item-$index');
   }
 
-  void _updatePreparedTextLayouts({
-    required double maxBubbleWidth,
-    required _MessageTextStyles textStyles,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-  }) {
-    if (_visibleFirstIndex > _visibleLastIndex) {
-      return;
-    }
-
-    final pending = <_PendingMessageTextLayout>[];
-
-    for (var index = _visibleFirstIndex; index <= _visibleLastIndex; index++) {
-      final request = _textLayoutRequestForIndex(
-        index: index,
-        maxBubbleWidth: maxBubbleWidth,
-        textStyles: textStyles,
-        textScaler: textScaler,
-        locale: locale,
-        textDirection: textDirection,
-      );
-      if (request == null) {
-        continue;
-      }
-
-      if (_isTextLayoutCached(request)) {
-        _recordTextLayoutExtent(request);
-      } else {
-        pending.add(request);
-      }
-    }
-
-    pending.sort(
-      (a, b) => _distanceFromViewport(
-        a.index,
-      ).compareTo(_distanceFromViewport(b.index)),
-    );
-    _pendingTextLayouts
-      ..clear()
-      ..addAll(pending);
-    _scheduleTextWarmup();
-  }
-
-  void _seedPreparedViewportIfNeeded({
-    required double maxBubbleWidth,
-    required _MessageTextStyles textStyles,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-  }) {
-    if (_preparedFirstIndex <= _preparedLastIndex) {
-      return;
-    }
-
-    final pixels = _effectiveScrollPixels();
-    final viewportFirstIndex = _geometry.indexAtOffset(pixels);
-    final viewportLastIndex = _geometry.indexAtOffset(pixels + _viewportHeight);
-
-    for (var index = viewportFirstIndex; index <= viewportLastIndex; index++) {
-      final request = _textLayoutRequestForIndex(
-        index: index,
-        maxBubbleWidth: maxBubbleWidth,
-        textStyles: textStyles,
-        textScaler: textScaler,
-        locale: locale,
-        textDirection: textDirection,
-      );
-      if (request != null) {
-        _recordTextLayoutExtent(request);
-      }
-    }
-  }
-
-  void _updatePreparedRange({
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-    required double maxBubbleWidth,
-    required _MessageTextStyles textStyles,
-  }) {
-    if (_geometry.itemCount <= 0) {
-      _preparedFirstIndex = 0;
-      _preparedLastIndex = -1;
-      return;
-    }
-
-    final pixels = _effectiveScrollPixels();
-    final viewportFirstIndex = _geometry.indexAtOffset(pixels);
-    final viewportLastIndex = _geometry.indexAtOffset(pixels + _viewportHeight);
-    final anchor =
-        _preparedFirstIndex <= _preparedLastIndex &&
-            viewportFirstIndex >= _preparedFirstIndex &&
-            viewportLastIndex <= _preparedLastIndex
-        ? viewportFirstIndex
-        : _nearestPreparedIndex(
-            viewportFirstIndex,
-            viewportLastIndex,
-            maxBubbleWidth,
-            textStyles,
-            textScaler,
-            locale,
-            textDirection,
-          );
-    if (anchor == null) {
-      _preparedFirstIndex = 0;
-      _preparedLastIndex = -1;
-      return;
-    }
-
-    var first = anchor;
-    while (first > 0 &&
-        _isIndexPrepared(
-          first - 1,
-          maxBubbleWidth,
-          textStyles,
-          textScaler,
-          locale,
-          textDirection,
-        )) {
-      first--;
-    }
-
-    var last = anchor;
-    while (last + 1 < _geometry.itemCount &&
-        _isIndexPrepared(
-          last + 1,
-          maxBubbleWidth,
-          textStyles,
-          textScaler,
-          locale,
-          textDirection,
-        )) {
-      last++;
-    }
-
-    _preparedFirstIndex = first;
-    _preparedLastIndex = last;
-  }
-
-  int? _nearestPreparedIndex(
-    int firstIndex,
-    int lastIndex,
-    double maxBubbleWidth,
-    _MessageTextStyles textStyles,
-    TextScaler textScaler,
-    Locale? locale,
-    TextDirection textDirection,
-  ) {
-    for (var index = firstIndex; index <= lastIndex; index++) {
-      if (_isIndexPrepared(
-        index,
-        maxBubbleWidth,
-        textStyles,
-        textScaler,
-        locale,
-        textDirection,
-      )) {
-        return index;
-      }
-    }
-
-    if (_preparedFirstIndex <= _preparedLastIndex) {
-      if (lastIndex < _preparedFirstIndex) {
-        return _preparedFirstIndex;
-      }
-      if (firstIndex > _preparedLastIndex) {
-        return _preparedLastIndex;
-      }
-      return firstIndex.clamp(_preparedFirstIndex, _preparedLastIndex);
-    }
-
-    return null;
-  }
-
-  bool _isIndexPrepared(
-    int index,
-    double maxBubbleWidth,
-    _MessageTextStyles textStyles,
-    TextScaler textScaler,
-    Locale? locale,
-    TextDirection textDirection,
-  ) {
-    final request = _textLayoutRequestForIndex(
-      index: index,
-      maxBubbleWidth: maxBubbleWidth,
-      textStyles: textStyles,
-      textScaler: textScaler,
-      locale: locale,
-      textDirection: textDirection,
-    );
-    return request == null || _isTextLayoutCached(request);
-  }
-
-  _PendingMessageTextLayout? _textLayoutRequestForIndex({
-    required int index,
-    required double maxBubbleWidth,
-    required _MessageTextStyles textStyles,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-  }) {
-    final metrics = _messageMetricsForViewportIndex(index);
-    if (metrics == null) {
-      return null;
-    }
-
-    final message = metrics.message;
-    final bodyMaxWidth =
-        (maxBubbleWidth - _HistoryExtentEstimator._bubbleHorizontalPadding)
-            .clamp(0.0, double.infinity)
-            .toDouble();
-    final systemMaxWidth =
-        (_extentEstimator.contentWidth -
-                _HistoryExtentEstimator._systemHorizontalPadding)
-            .clamp(0.0, double.infinity)
-            .toDouble();
-    final bodyStyle = _messageBodyStyleForMessage(
-      message,
-      message.isMe
-          ? textStyles.outgoingBodyStyle
-          : textStyles.incomingBodyStyle,
-    );
-
-    return _PendingMessageTextLayout(
-      index: index,
-      message: message,
-      isFirstInGroup: metrics.isFirstInGroup,
-      showAvatar: !message.isMe && metrics.isFirstInGroup,
-      bodyStyle: bodyStyle,
-      senderStyle: textStyles.senderStyle,
-      systemStyle: textStyles.systemStyle,
-      textScaler: textScaler,
-      locale: locale,
-      textDirection: textDirection,
-      bodyMaxWidth: bodyMaxWidth,
-      bubbleMaxWidth: maxBubbleWidth,
-      senderMaxWidth: message.isMe
-          ? maxBubbleWidth - _HistoryExtentEstimator._senderMeRightPadding
-          : maxBubbleWidth,
-      systemMaxWidth: systemMaxWidth,
-    );
-  }
-
-  bool _isTextLayoutCached(_PendingMessageTextLayout request) {
-    final cache = _MessageParagraphCache.instance;
-    final message = request.message;
-    if (message.isSystem) {
-      return cache.contains(
-        cacheId: 'system-${message.id}',
-        text: message.body,
-        style: request.systemStyle,
-        textScaler: request.textScaler,
-        locale: request.locale,
-        textDirection: request.textDirection,
-        textAlign: TextAlign.center,
-        maxWidth: request.systemMaxWidth,
-      );
-    }
-
-    if (_shouldLayoutMessageBody(message)) {
-      final bodyReady = cache.contains(
-        cacheId: message.id,
-        text: message.body,
-        formattedText: message.formattedBody,
-        style: request.bodyStyle,
-        textScaler: request.textScaler,
-        locale: request.locale,
-        textDirection: request.textDirection,
-        textAlign: TextAlign.start,
-        maxWidth: request.bodyMaxWidth,
-      );
-      if (!bodyReady) {
-        return false;
-      }
-    }
-    if (!request.isFirstInGroup) {
-      return true;
-    }
-    return cache.contains(
-      cacheId: 'sender-${message.id}',
-      text: message.senderName,
-      style: request.senderStyle,
-      textScaler: request.textScaler,
-      locale: request.locale,
-      textDirection: request.textDirection,
-      textAlign: TextAlign.start,
-      maxWidth: request.senderMaxWidth,
-    );
-  }
-
-  void _recordTextLayoutExtent(_PendingMessageTextLayout request) {
-    final cache = _MessageParagraphCache.instance;
-    final message = request.message;
-    if (message.isSystem) {
-      final layout = cache.obtain(
-        cacheId: 'system-${message.id}',
-        text: message.body,
-        style: request.systemStyle,
-        textScaler: request.textScaler,
-        locale: request.locale,
-        textDirection: request.textDirection,
-        textAlign: TextAlign.center,
-        maxWidth: request.systemMaxWidth,
-      );
-      _geometry.recordMeasuredExtent(
-        request.index,
-        layout.height + 20,
-        notify: false,
-      );
-      return;
-    }
-
-    final bodyLayout = _shouldLayoutMessageBody(message)
-        ? cache.obtain(
-            cacheId: message.id,
-            text: message.body,
-            formattedText: message.formattedBody,
-            style: request.bodyStyle,
-            textScaler: request.textScaler,
-            locale: request.locale,
-            textDirection: request.textDirection,
-            textAlign: TextAlign.start,
-            maxWidth: request.bodyMaxWidth,
-          )
-        : null;
-    final senderLayout = request.isFirstInGroup
-        ? cache.obtain(
-            cacheId: 'sender-${message.id}',
-            text: message.senderName,
-            style: request.senderStyle,
-            textScaler: request.textScaler,
-            locale: request.locale,
-            textDirection: request.textDirection,
-            textAlign: TextAlign.start,
-            maxWidth: request.senderMaxWidth,
-          )
-        : null;
-    _geometry.recordMeasuredExtent(
-      request.index,
-      _preparedMessageExtent(
-        bodyLayout: bodyLayout,
-        message: message,
-        bodyMaxWidth: request.bodyMaxWidth,
-        bubbleMaxWidth: request.bubbleMaxWidth,
-        senderLayout: senderLayout,
-        showSenderName: request.isFirstInGroup,
-        showAvatar: request.showAvatar,
-        hasReadReceipts:
-            widget.readReceiptsByMessageId[message.id]?.isNotEmpty ?? false,
-      ),
-      notify: false,
-    );
-  }
-
-  double _distanceFromViewport(int index) {
-    final viewportTop = _effectiveScrollPixels();
-    final viewportBottom = viewportTop + _viewportHeight;
-    final itemTop = _geometry.offsetOf(index);
-    final itemBottom = _geometry.offsetOf(index + 1);
-    if (itemBottom < viewportTop) {
-      return viewportTop - itemBottom;
-    }
-    if (itemTop > viewportBottom) {
-      return itemTop - viewportBottom;
-    }
-    return 0;
-  }
-
-  void _scheduleTextWarmup() {
-    if (_textWarmupScheduled || _pendingTextLayouts.isEmpty) {
-      return;
-    }
-
-    _textWarmupScheduled = true;
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      _runTextWarmupBatch();
-    });
-  }
-
-  void _runTextWarmupBatch() {
-    _textWarmupScheduled = false;
-    if (!mounted) {
-      _pendingTextLayouts.clear();
-      return;
-    }
-
-    final stopwatch = Stopwatch()..start();
-    var processed = 0;
-    var recordedAnyExtent = false;
-    while (_pendingTextLayouts.isNotEmpty) {
-      final request = _pendingTextLayouts.removeFirst();
-      final current = _messageMetricsForViewportIndex(request.index);
-      if (current == null || current.message.id != request.message.id) {
-        continue;
-      }
-
-      _recordTextLayoutExtent(request);
-      recordedAnyExtent = true;
-      processed++;
-      if (processed > 0 && stopwatch.elapsed >= _textWarmupFrameBudget) {
-        break;
-      }
-    }
-
-    if (recordedAnyExtent) {
-      _geometry.requestWindowRefresh();
-      if (_refreshPreparedRangeFromLastLayout()) {
-        setState(() {});
-      }
-    }
-    _scheduleTextWarmup();
-  }
-
-  bool _refreshPreparedRangeFromLastLayout() {
-    final textStyles = _lastMessageTextStyles;
-    final textScaler = _lastTextScaler;
-    final textDirection = _lastTextDirection;
-    if (textStyles == null || textScaler == null || textDirection == null) {
-      return false;
-    }
-
-    final previousFirst = _preparedFirstIndex;
-    final previousLast = _preparedLastIndex;
-    _updatePreparedRange(
-      textScaler: textScaler,
-      locale: _lastLocale,
-      textDirection: textDirection,
-      maxBubbleWidth: _lastMaxBubbleWidth,
-      textStyles: textStyles,
-    );
-    return previousFirst != _preparedFirstIndex ||
-        previousLast != _preparedLastIndex;
-  }
-
   void _scheduleViewportMaintenance() {
     if (_viewportMaintenanceScheduled) {
       return;
@@ -876,121 +393,11 @@ class _MessageListState extends State<_MessageList> {
   }
 
   void _runViewportMaintenance() {
-    final textStyles = _lastMessageTextStyles;
-    final textScaler = _lastTextScaler;
-    final textDirection = _lastTextDirection;
-    if (textStyles == null || textScaler == null || textDirection == null) {
-      return;
-    }
-
-    final firstRangeUpdate = _refreshVisibleRange(notify: false);
-    _updatePreparedTextLayouts(
-      maxBubbleWidth: _lastMaxBubbleWidth,
-      textStyles: textStyles,
-      textScaler: textScaler,
-      locale: _lastLocale,
-      textDirection: textDirection,
-    );
-    final measuredRangeUpdate = _refreshVisibleRange(notify: false);
-    if (measuredRangeUpdate.visibleRangeChanged) {
-      _updatePreparedTextLayouts(
-        maxBubbleWidth: _lastMaxBubbleWidth,
-        textStyles: textStyles,
-        textScaler: textScaler,
-        locale: _lastLocale,
-        textDirection: textDirection,
-      );
-    }
-
-    _seedPreparedViewportIfNeeded(
-      maxBubbleWidth: _lastMaxBubbleWidth,
-      textStyles: textStyles,
-      textScaler: textScaler,
-      locale: _lastLocale,
-      textDirection: textDirection,
-    );
-    _preloadPreparedAudioMessages();
-    final preparedRangeChanged = _refreshPreparedRangeFromLastLayout();
-    if (firstRangeUpdate.materializedRangeChanged ||
-        measuredRangeUpdate.materializedRangeChanged ||
-        preparedRangeChanged) {
+    final rangeUpdate = _refreshVisibleRange(notify: false);
+    _preloadVisibleAudioMessages();
+    if (rangeUpdate.materializedRangeChanged) {
       setState(() {});
     }
-  }
-
-  double _preparedMessageExtent({
-    required _MessageParagraphLayout? bodyLayout,
-    required ChatMessage message,
-    required double bodyMaxWidth,
-    required double bubbleMaxWidth,
-    required _MessageParagraphLayout? senderLayout,
-    required bool showSenderName,
-    required bool showAvatar,
-    required bool hasReadReceipts,
-  }) {
-    final outerTopSpacing = showSenderName ? 12.0 : 2.0;
-    final formattedBody = message.formattedBody;
-    final tableEstimate = formattedBody == null
-        ? 0.0
-        : _MessageDocumentCache.instance
-              .obtain(formattedBody)
-              .additionalEstimatedHeight;
-    final bodyHeight = (bodyLayout?.height ?? 0) + tableEstimate;
-    final hasReplyPreview = message.replyToEventId != null;
-    final isImageOnly =
-        message.hasImage && message.body.isEmpty && !hasReplyPreview;
-    final imageMaxWidth = isImageOnly ? bubbleMaxWidth : bodyMaxWidth;
-    final imageSize = _HistoryExtentEstimator.imagePreviewSize(
-      message,
-      imageMaxWidth,
-    );
-    final imageHeight = imageSize.height;
-    final audioHeight = message.hasAudio
-        ? _HistoryExtentEstimator._audioContentExtent
-        : 0.0;
-    final fileHeight = message.hasFile
-        ? _HistoryExtentEstimator._fileContentExtent
-        : 0.0;
-    final transcriptionHeight = message.hasAudio
-        ? _extentEstimator.audioTranscriptionExtent(
-            roomId: widget.roomId,
-            message: message,
-            bodyMaxWidth: bodyMaxWidth,
-          )
-        : 0.0;
-    final mediaHeight =
-        imageHeight + audioHeight + fileHeight + transcriptionHeight;
-    final mediaTextGap = mediaHeight > 0 && bodyHeight > 0 ? 8.0 : 0.0;
-    final replyPreviewHeight = hasReplyPreview
-        ? _HistoryExtentEstimator._replyPreviewExtent +
-              _HistoryExtentEstimator._replyPreviewBottomGap
-        : 0.0;
-    final verticalPadding = isImageOnly
-        ? 0.0
-        : _HistoryExtentEstimator._bubbleVerticalPadding;
-    final bubbleHeight =
-        replyPreviewHeight +
-        mediaHeight +
-        mediaTextGap +
-        bodyHeight +
-        verticalPadding;
-    final senderHeight = showSenderName
-        ? (senderLayout?.height ?? 0) +
-              _HistoryExtentEstimator._senderBottomPadding
-        : 0.0;
-    final avatarHeight = showAvatar ? 30.0 : 0.0;
-    final readReceiptHeight = hasReadReceipts
-        ? _HistoryExtentEstimator._readReceiptExtent
-        : 0.0;
-    final contentHeight = senderHeight + bubbleHeight + readReceiptHeight;
-    return outerTopSpacing +
-        (contentHeight > avatarHeight ? contentHeight : avatarHeight);
-  }
-
-  bool _shouldLayoutMessageBody(ChatMessage message) {
-    return message.body.isNotEmpty ||
-        message.formattedBody != null ||
-        (!message.hasImage && !message.hasAudio && !message.hasFile);
   }
 
   void _attachViewportOffset(ViewportOffset offset) {
@@ -1028,10 +435,10 @@ class _MessageListState extends State<_MessageList> {
     }
 
     final pixels = _effectiveScrollPixels(viewportHeight: _viewportHeight);
-    final visibleStart = (pixels - _preparedCacheExtent)
+    final visibleStart = (pixels - _preloadCacheExtent)
         .clamp(0, double.infinity)
         .toDouble();
-    final visibleEnd = pixels + _viewportHeight + _preparedCacheExtent;
+    final visibleEnd = pixels + _viewportHeight + _preloadCacheExtent;
     final firstIndex = _geometry.indexAtOffset(visibleStart);
     final lastIndex = _geometry.indexAtOffset(visibleEnd);
 
@@ -1344,14 +751,14 @@ class _MessageListState extends State<_MessageList> {
     );
   }
 
-  void _preloadPreparedAudioMessages() {
-    if (_preparedFirstIndex > _preparedLastIndex) {
+  void _preloadVisibleAudioMessages() {
+    if (_visibleFirstIndex > _visibleLastIndex || _geometry.itemCount <= 0) {
       return;
     }
 
     final repository = _MessageAudioRepository.instance;
-    final firstIndex = _preparedFirstIndex.clamp(0, _geometry.itemCount - 1);
-    final lastIndex = _preparedLastIndex.clamp(
+    final firstIndex = _visibleFirstIndex.clamp(0, _geometry.itemCount - 1);
+    final lastIndex = _visibleLastIndex.clamp(
       firstIndex,
       _geometry.itemCount - 1,
     );
@@ -1377,53 +784,15 @@ class _MessageMetrics {
   });
 }
 
-class _PendingMessageTextLayout {
-  final int index;
-  final ChatMessage message;
-  final bool isFirstInGroup;
-  final bool showAvatar;
-  final TextStyle bodyStyle;
-  final TextStyle senderStyle;
-  final TextStyle systemStyle;
-  final TextScaler textScaler;
-  final Locale? locale;
-  final TextDirection textDirection;
-  final double bodyMaxWidth;
-  final double bubbleMaxWidth;
-  final double senderMaxWidth;
-  final double systemMaxWidth;
-
-  const _PendingMessageTextLayout({
-    required this.index,
-    required this.message,
-    required this.isFirstInGroup,
-    required this.showAvatar,
-    required this.bodyStyle,
-    required this.senderStyle,
-    required this.systemStyle,
-    required this.textScaler,
-    required this.locale,
-    required this.textDirection,
-    required this.bodyMaxWidth,
-    required this.bubbleMaxWidth,
-    required this.senderMaxWidth,
-    required this.systemMaxWidth,
-  });
-}
-
 class _HistoryViewport extends MultiChildRenderObjectWidget {
   final ViewportOffset offset;
   final _HistoryGeometry geometry;
   final double cacheExtent;
-  final int preparedFirstIndex;
-  final int preparedLastIndex;
 
   const _HistoryViewport({
     required this.offset,
     required this.geometry,
     required this.cacheExtent,
-    required this.preparedFirstIndex,
-    required this.preparedLastIndex,
     required super.children,
   });
 
@@ -1433,8 +802,6 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
       offset: offset,
       geometry: geometry,
       cacheExtent: cacheExtent,
-      preparedFirstIndex: preparedFirstIndex,
-      preparedLastIndex: preparedLastIndex,
     );
   }
 
@@ -1446,8 +813,7 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
     renderObject
       ..offset = offset
       ..geometryIndex = geometry
-      ..cacheExtent = cacheExtent
-      ..preparedRange = (preparedFirstIndex, preparedLastIndex);
+      ..cacheExtent = cacheExtent;
   }
 }
 
@@ -1497,20 +863,14 @@ class _RenderHistoryViewport extends RenderBox
   ViewportOffset _offset;
   _HistoryGeometry _geometry;
   double _cacheExtent;
-  int _preparedFirstIndex;
-  int _preparedLastIndex;
   double _scrollMin = 0;
   double _scrollMax = 0;
-  double _preparedStartOffset = 0;
-  double _preparedEndOffset = 0;
   double? _lastPaintScrollPixels;
 
   _RenderHistoryViewport({
     required this._offset,
     required this._geometry,
     required this._cacheExtent,
-    required this._preparedFirstIndex,
-    required this._preparedLastIndex,
   });
 
   set offset(ViewportOffset value) {
@@ -1547,17 +907,6 @@ class _RenderHistoryViewport extends RenderBox
     }
 
     _cacheExtent = value;
-    _lastPaintScrollPixels = null;
-    markNeedsLayout();
-  }
-
-  set preparedRange((int, int) value) {
-    if (_preparedFirstIndex == value.$1 && _preparedLastIndex == value.$2) {
-      return;
-    }
-
-    _preparedFirstIndex = value.$1;
-    _preparedLastIndex = value.$2;
     _lastPaintScrollPixels = null;
     markNeedsLayout();
   }
@@ -1713,21 +1062,10 @@ class _RenderHistoryViewport extends RenderBox
   }
 
   void _updateScrollBounds() {
-    final estimatedTotalExtent = _geometry.estimatedTotalExtent;
-    final fullMax = (estimatedTotalExtent - size.height).clamp(
+    final fullMax = (_geometry.estimatedTotalExtent - size.height).clamp(
       0.0,
       double.infinity,
     );
-    if (_preparedFirstIndex > _preparedLastIndex ||
-        _preparedFirstIndex < 0 ||
-        _preparedLastIndex >= _geometry.itemCount) {
-      _preparedStartOffset = 0;
-      _preparedEndOffset = estimatedTotalExtent;
-    } else {
-      _preparedStartOffset = _geometry.offsetOf(_preparedFirstIndex);
-      _preparedEndOffset = _geometry.offsetOf(_preparedLastIndex + 1);
-    }
-
     _scrollMin = 0;
     _scrollMax = fullMax.toDouble();
   }
@@ -1738,23 +1076,17 @@ class _RenderHistoryViewport extends RenderBox
     if (first == null || last == null) {
       return;
     }
-    if (_preparedFirstIndex > _preparedLastIndex) {
-      return;
-    }
 
     final firstParentData = first.parentData! as _HistoryViewportParentData;
     final lastParentData = last.parentData! as _HistoryViewportParentData;
     final scrollPixels = _effectiveScrollPixels();
-    final rawDesiredStart = (scrollPixels - _cacheExtent)
+    final desiredStart = (scrollPixels - _cacheExtent)
         .clamp(0, double.infinity)
         .toDouble();
-    final rawDesiredEnd = scrollPixels + size.height + _cacheExtent;
-    final desiredStart = rawDesiredStart < _preparedStartOffset
-        ? _preparedStartOffset
-        : rawDesiredStart;
-    final desiredEnd = rawDesiredEnd > _preparedEndOffset
-        ? _preparedEndOffset
-        : rawDesiredEnd;
+    final desiredEnd = (scrollPixels + size.height + _cacheExtent).clamp(
+      0.0,
+      _geometry.estimatedTotalExtent,
+    );
     final mountedStart = _geometry.offsetOf(firstParentData.index);
     final mountedEnd = _geometry.offsetOf(lastParentData.index + 1);
     const tolerance = 24.0;
@@ -2226,15 +1558,22 @@ class _HistoryExtentEstimator {
     );
     final mediaHeight =
         imageHeight + audioHeight + fileHeight + transcriptionHeight;
+    final formattedBody = message.formattedBody;
+    final tableHeight = formattedBody == null
+        ? 0.0
+        : _MessageDocumentCache.instance
+              .obtain(formattedBody)
+              .additionalEstimatedHeight;
     final textHeight =
         message.body.isEmpty &&
             (message.hasImage || message.hasAudio || message.hasFile)
         ? 0.0
         : _estimateTextHeight(
-            _messageTextForEstimate(message),
-            bodyStyle,
-            maxWidth: bodyMaxWidth,
-          );
+                _messageTextForEstimate(message),
+                bodyStyle,
+                maxWidth: bodyMaxWidth,
+              ) +
+              tableHeight;
     final mediaTextGap = mediaHeight > 0 && textHeight > 0 ? 8.0 : 0.0;
     final replyPreviewHeight = hasReplyPreview
         ? _replyPreviewExtent + _replyPreviewBottomGap
@@ -2486,8 +1825,7 @@ class _SystemTimelineEvent extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
       child: Center(
-        child: _CachedMessageText(
-          cacheId: 'system-${message.id}',
+        child: _MessageText(
           text: message.body,
           style: textStyle,
           textAlign: TextAlign.center,

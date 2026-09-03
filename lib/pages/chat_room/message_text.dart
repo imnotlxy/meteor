@@ -1,8 +1,10 @@
 part of 'chat_room_page.dart';
 
 /// Renders Matrix formatted text, including horizontally scrollable tables.
-class _CachedMessageText extends StatelessWidget {
-  final String cacheId;
+///
+/// On desktop, [selectable] wraps the content in a [SelectionArea] so the user
+/// can drag-select; mobile keeps the long-press "Select text" sheet instead.
+class _MessageText extends StatelessWidget {
   final String text;
   final String? formattedText;
   final TextStyle style;
@@ -11,8 +13,7 @@ class _CachedMessageText extends StatelessWidget {
   final Color? mentionColor;
   final bool selectable;
 
-  const _CachedMessageText({
-    required this.cacheId,
+  const _MessageText({
     required this.text,
     this.formattedText,
     required this.style,
@@ -24,40 +25,44 @@ class _CachedMessageText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (selectable && _supportsInlineMessageSelection) {
-      return _DesktopSelectableMessageText(
-        text: text,
-        formattedText: formattedText,
-        style: style,
-        textAlign: textAlign,
-        onMentionTap: onMentionTap,
-        mentionColor: mentionColor,
-      );
-    }
-
     final html = formattedText;
     final document = html == null
         ? null
         : _MessageDocumentCache.instance.obtain(html);
-    if (document == null || !document.hasTables) {
-      return _CachedMessageParagraph(
-        cacheId: cacheId,
-        text: text,
-        formattedText: formattedText,
-        style: style,
-        textAlign: textAlign,
-        onMentionTap: onMentionTap,
-        mentionColor: mentionColor,
-      );
+    final content = document == null || !document.hasTables
+        ? _MessageParagraph(
+            text: text,
+            formattedText: formattedText,
+            style: style,
+            textAlign: textAlign,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
+          )
+        : _MessageDocumentView(
+            document: document,
+            style: style,
+            textAlign: textAlign,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
+          );
+
+    if (!selectable || !_supportsInlineMessageSelection) {
+      return content;
     }
 
-    return _MessageDocumentView(
-      cacheId: cacheId,
-      document: document,
-      style: style,
-      textAlign: textAlign,
-      onMentionTap: onMentionTap,
-      mentionColor: mentionColor,
+    final selectionArea = SelectionArea(
+      contextMenuBuilder: (_, _) => const SizedBox.shrink(),
+      child: content,
+    );
+    final textColor = style.color;
+    if (textColor == null) {
+      return selectionArea;
+    }
+
+    return TextSelectionTheme(
+      data: TextSelectionTheme.of(context)
+          .copyWith(selectionColor: textColor.withValues(alpha: 0.28)),
+      child: selectionArea,
     );
   }
 }
@@ -73,9 +78,9 @@ bool get _supportsInlineMessageSelection {
   };
 }
 
-/// Enables native drag selection on desktop while leaving right-click handling
-/// to the message bubble's existing action menu.
-class _DesktopSelectableMessageText extends StatefulWidget {
+/// A single paragraph of message text with quote bars, code block backgrounds
+/// and mention pills painted behind a regular [Text.rich].
+class _MessageParagraph extends StatefulWidget {
   final String text;
   final String? formattedText;
   final TextStyle style;
@@ -83,147 +88,169 @@ class _DesktopSelectableMessageText extends StatefulWidget {
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
 
-  const _DesktopSelectableMessageText({
+  const _MessageParagraph({
     required this.text,
-    required this.formattedText,
+    this.formattedText,
     required this.style,
-    required this.textAlign,
-    required this.onMentionTap,
-    required this.mentionColor,
+    this.textAlign = TextAlign.start,
+    this.onMentionTap,
+    this.mentionColor,
   });
 
   @override
-  State<_DesktopSelectableMessageText> createState() =>
-      _DesktopSelectableMessageTextState();
+  State<_MessageParagraph> createState() => _MessageParagraphState();
 }
 
-class _DesktopSelectableMessageTextState
-    extends State<_DesktopSelectableMessageText> {
+class _MessageParagraphState extends State<_MessageParagraph> {
+  final GlobalKey _paragraphKey = GlobalKey();
   final List<TapGestureRecognizer> _recognizers = [];
+  late _MessageParagraphContent _content;
   late TextSpan _span;
 
   @override
   void initState() {
     super.initState();
-    _span = _buildSpan();
+    _rebuild();
   }
 
   @override
-  void didUpdateWidget(covariant _DesktopSelectableMessageText oldWidget) {
+  void didUpdateWidget(covariant _MessageParagraph oldWidget) {
     super.didUpdateWidget(oldWidget);
-    for (final recognizer in _recognizers) {
-      recognizer.dispose();
+    if (oldWidget.text != widget.text ||
+        oldWidget.formattedText != widget.formattedText ||
+        oldWidget.style != widget.style ||
+        oldWidget.onMentionTap != widget.onMentionTap) {
+      _rebuild();
     }
-    _recognizers.clear();
-    _span = _buildSpan();
   }
 
   @override
   void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  void _disposeRecognizers() {
     for (final recognizer in _recognizers) {
       recognizer.dispose();
     }
-    super.dispose();
+    _recognizers.clear();
+  }
+
+  void _rebuild() {
+    _disposeRecognizers();
+    _content = _MessageParagraphContent.resolve(
+      text: widget.text,
+      formattedText: widget.formattedText,
+    );
+    _span = _buildSpan(_content);
   }
 
   @override
   Widget build(BuildContext context) {
-    final selectionArea = SelectionArea(
-      contextMenuBuilder: (_, _) => const SizedBox.shrink(),
-      child: Text.rich(_span, textAlign: widget.textAlign),
+    final content = _content;
+    final leftInset =
+        (content.quoteRanges.isNotEmpty
+            ? _MessageParagraphContent.quoteInset
+            : 0.0) +
+        (content.codeBlockRanges.isNotEmpty
+            ? _MessageParagraphContent.codeBlockInset
+            : 0.0);
+    final rightInset = content.codeBlockRanges.isNotEmpty
+        ? _MessageParagraphContent.codeBlockInset
+        : 0.0;
+    final verticalInset = content.codeBlockRanges.isNotEmpty
+        ? _MessageParagraphContent.codeBlockVerticalInset
+        : 0.0;
+    final paragraph = Text.rich(
+      _span,
+      key: _paragraphKey,
+      textAlign: widget.textAlign,
     );
-    final textColor = widget.style.color;
-    if (textColor == null) {
-      return selectionArea;
+    if (content.quoteRanges.isEmpty &&
+        content.codeBlockRanges.isEmpty &&
+        content.mentionRanges.isEmpty) {
+      return paragraph;
     }
 
-    return TextSelectionTheme(
-      data: TextSelectionTheme.of(
-        context,
-      ).copyWith(selectionColor: textColor.withValues(alpha: 0.28)),
-      child: selectionArea,
-    );
-  }
-
-  TextSpan _buildSpan() {
-    final html = widget.formattedText;
-    final markup = html == null
-        ? null
-        : _MessageMarkupCache.instance.obtain(html);
-    if (markup != null && markup.runs.isNotEmpty) {
-      return _spanForMarkup(markup);
-    }
-
-    final plainText = markup?.text ?? widget.text;
-    final links = _MessageParagraphCache.instance._detectPlainTextLinks(
-      plainText,
-    );
-    if (links.isEmpty) {
-      return TextSpan(text: plainText, style: widget.style);
-    }
-
-    final children = <InlineSpan>[];
-    var cursor = 0;
-    for (final link in links) {
-      if (link.start > cursor) {
-        children.add(TextSpan(text: plainText.substring(cursor, link.start)));
-      }
-      children.add(
-        TextSpan(
-          text: plainText.substring(link.start, link.end),
-          style: const TextStyle(decoration: TextDecoration.underline),
-          mouseCursor: SystemMouseCursors.click,
-          recognizer: _linkRecognizer(link.url),
+    return CustomPaint(
+      painter: _MessageParagraphDecorationPainter(
+        paragraphKey: _paragraphKey,
+        paragraphOffset: Offset(leftInset, verticalInset),
+        content: content,
+        style: widget.style,
+        mentionColor: widget.mentionColor,
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          leftInset,
+          verticalInset,
+          rightInset,
+          verticalInset,
         ),
-      );
-      cursor = link.end;
-    }
-    if (cursor < plainText.length) {
-      children.add(TextSpan(text: plainText.substring(cursor)));
-    }
-    return TextSpan(style: widget.style, children: children);
+        child: paragraph,
+      ),
+    );
   }
 
-  TextSpan _spanForMarkup(_MessageMarkup markup) {
+  TextSpan _buildSpan(_MessageParagraphContent content) {
+    final style = widget.style;
+    final text = content.text;
+    if (content.runs.isEmpty && content.linkRanges.isEmpty) {
+      return TextSpan(text: text, style: style);
+    }
+
     final children = <InlineSpan>[];
     var cursor = 0;
-    for (final run in markup.runs) {
-      if (run.start > cursor) {
-        children.add(TextSpan(text: markup.text.substring(cursor, run.start)));
-      }
-      var runStyle = _MessageParagraphCache.instance._styleForMarkupRun(
-        widget.style,
-        run,
-      );
-      if (run.code) {
-        runStyle = runStyle.copyWith(
-          backgroundColor: (widget.style.color ?? Colors.black).withValues(
-            alpha: 0.15,
+    if (content.runs.isNotEmpty) {
+      for (final run in content.runs) {
+        if (run.start > cursor) {
+          children.add(TextSpan(text: text.substring(cursor, run.start)));
+        }
+        var runStyle = _styleForMarkupRun(style, run);
+        if (run.code && !content.isInsideCodeBlock(run.start)) {
+          runStyle = runStyle.copyWith(
+            backgroundColor: (style.color ?? Colors.black).withValues(
+              alpha: 0.15,
+            ),
+          );
+        }
+        children.add(
+          TextSpan(
+            text: text.substring(run.start, run.end),
+            style: runStyle,
+            mouseCursor: run.link || run.mention
+                ? SystemMouseCursors.click
+                : null,
+            recognizer: run.link && run.linkUrl != null
+                ? _linkRecognizer(run.linkUrl!)
+                : run.mention && run.mentionUserId != null
+                ? _mentionRecognizer(run.mentionUserId!)
+                : null,
           ),
         );
-      } else if (run.mention) {
-        runStyle = runStyle.copyWith(backgroundColor: widget.mentionColor);
+        cursor = run.end;
       }
-      children.add(
-        TextSpan(
-          text: markup.text.substring(run.start, run.end),
-          style: runStyle,
-          mouseCursor: run.link || run.mention
-              ? SystemMouseCursors.click
-              : null,
-          recognizer: run.link && run.linkUrl != null
-              ? _linkRecognizer(run.linkUrl!)
-              : run.mention && run.mentionUserId != null
-              ? _mentionRecognizer(run.mentionUserId!)
-              : null,
-        ),
-      );
-      cursor = run.end;
+    } else {
+      for (final link in content.linkRanges) {
+        if (link.start > cursor) {
+          children.add(TextSpan(text: text.substring(cursor, link.start)));
+        }
+        children.add(
+          TextSpan(
+            text: text.substring(link.start, link.end),
+            style: const TextStyle(decoration: TextDecoration.underline),
+            mouseCursor: SystemMouseCursors.click,
+            recognizer: _linkRecognizer(link.url),
+          ),
+        );
+        cursor = link.end;
+      }
     }
-    if (cursor < markup.text.length) {
-      children.add(TextSpan(text: markup.text.substring(cursor)));
+    if (cursor < text.length) {
+      children.add(TextSpan(text: text.substring(cursor)));
     }
-    return TextSpan(style: widget.style, children: children);
+    return TextSpan(style: style, children: children);
   }
 
   TapGestureRecognizer _linkRecognizer(String url) {
@@ -249,701 +276,34 @@ class _DesktopSelectableMessageTextState
   }
 }
 
-class _CachedMessageParagraph extends LeafRenderObjectWidget {
-  final String cacheId;
-  final String text;
-  final String? formattedText;
-  final TextStyle style;
-  final TextAlign textAlign;
-  final ValueChanged<String>? onMentionTap;
-  final Color? mentionColor;
-
-  const _CachedMessageParagraph({
-    required this.cacheId,
-    required this.text,
-    this.formattedText,
-    required this.style,
-    this.textAlign = TextAlign.start,
-    this.onMentionTap,
-    this.mentionColor,
-  });
-
-  @override
-  RenderObject createRenderObject(BuildContext context) {
-    return _RenderCachedMessageText(
-      cacheId: cacheId,
-      text: text,
-      formattedText: formattedText,
-      style: style,
-      textAlign: textAlign,
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
-      textDirection: Directionality.of(context),
-      onMentionTap: onMentionTap,
-      mentionColor: mentionColor,
-    );
-  }
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderCachedMessageText renderObject,
-  ) {
-    renderObject
-      ..cacheId = cacheId
-      ..text = text
-      ..formattedText = formattedText
-      ..style = style
-      ..textAlign = textAlign
-      ..textScaler = MediaQuery.textScalerOf(context)
-      ..locale = Localizations.maybeLocaleOf(context)
-      ..textDirection = Directionality.of(context)
-      ..onMentionTap = onMentionTap
-      ..mentionColor = mentionColor;
-  }
-}
-
-class _RenderCachedMessageText extends RenderBox
-    implements MouseTrackerAnnotation {
-  String _cacheId;
-  String _text;
-  String? _formattedText;
-  TextStyle _style;
-  TextAlign _textAlign;
-  TextScaler _textScaler;
-  Locale? _locale;
-  TextDirection _textDirection;
-  ValueChanged<String>? _onMentionTap;
-  Color? _mentionColor;
-  _MessageParagraphLayout? _layout;
-  TapGestureRecognizer? _tapRecognizer;
-
-  _RenderCachedMessageText({
-    required this._cacheId,
-    required this._text,
-    required this._formattedText,
-    required this._style,
-    required this._textAlign,
-    required this._textScaler,
-    required this._locale,
-    required this._textDirection,
-    this._onMentionTap,
-    this._mentionColor,
-  });
-
-  set cacheId(String value) {
-    if (_cacheId == value) {
-      return;
-    }
-    _cacheId = value;
-    _clearLayout();
-    markNeedsLayout();
-  }
-
-  set text(String value) {
-    if (_text == value) {
-      return;
-    }
-    _text = value;
-    _clearLayout();
-    markNeedsLayout();
-    markNeedsSemanticsUpdate();
-  }
-
-  set formattedText(String? value) {
-    if (_formattedText == value) {
-      return;
-    }
-    _formattedText = value;
-    _clearLayout();
-    markNeedsLayout();
-  }
-
-  set style(TextStyle value) {
-    if (_style == value) {
-      return;
-    }
-    _style = value;
-    _clearLayout();
-    markNeedsLayout();
-  }
-
-  set textAlign(TextAlign value) {
-    if (_textAlign == value) {
-      return;
-    }
-    _textAlign = value;
-    _clearLayout();
-    markNeedsLayout();
-  }
-
-  set textScaler(TextScaler value) {
-    if (_textScaler == value) {
-      return;
-    }
-    _textScaler = value;
-    _clearLayout();
-    markNeedsLayout();
-  }
-
-  set locale(Locale? value) {
-    if (_locale == value) {
-      return;
-    }
-    _locale = value;
-    _clearLayout();
-    markNeedsLayout();
-  }
-
-  set textDirection(TextDirection value) {
-    if (_textDirection == value) {
-      return;
-    }
-    _textDirection = value;
-    _clearLayout();
-    markNeedsLayout();
-    markNeedsSemanticsUpdate();
-  }
-
-  set onMentionTap(ValueChanged<String>? value) {
-    _onMentionTap = value;
-  }
-
-  set mentionColor(Color? value) {
-    if (_mentionColor == value) {
-      return;
-    }
-    _mentionColor = value;
-    markNeedsPaint();
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    if (_layout == null) {
-      markNeedsLayout();
-    }
-  }
-
-  @override
-  void detach() {
-    _clearLayout();
-    super.detach();
-  }
-
-  @override
-  void dispose() {
-    _tapRecognizer?.dispose();
-    _tapRecognizer = null;
-    super.dispose();
-  }
-
-  @override
-  void performLayout() {
-    final layoutWidth = constraints.maxWidth.isFinite
-        ? constraints.maxWidth
-        : constraints.biggest.width;
-    final constrainedWidth = layoutWidth.isFinite
-        ? layoutWidth.clamp(0.0, double.infinity).toDouble()
-        : 0.0;
-    final layout = _MessageParagraphCache.instance.obtain(
-      cacheId: _cacheId,
-      text: _text,
-      formattedText: _formattedText,
-      style: _style,
-      textScaler: _textScaler,
-      locale: _locale,
-      textDirection: _textDirection,
-      textAlign: _textAlign,
-      maxWidth: constrainedWidth,
-    );
-    _setLayout(layout);
-    size = constraints.constrain(_layout!.size);
-  }
-
-  @override
-  double computeMinIntrinsicWidth(double height) {
-    return _layoutForIntrinsic(double.infinity).paragraph.minIntrinsicWidth;
-  }
-
-  @override
-  double computeMaxIntrinsicWidth(double height) {
-    return _layoutForIntrinsic(double.infinity).paragraph.maxIntrinsicWidth;
-  }
-
-  @override
-  double computeMinIntrinsicHeight(double width) {
-    return _layoutForIntrinsic(width).height;
-  }
-
-  @override
-  double computeMaxIntrinsicHeight(double width) {
-    return _layoutForIntrinsic(width).height;
-  }
-
-  @override
-  double? computeDistanceToActualBaseline(TextBaseline baseline) {
-    final layout = _layout;
-    if (layout == null) {
-      return null;
-    }
-    return switch (baseline) {
-      TextBaseline.alphabetic =>
-        layout.paragraph.alphabeticBaseline + layout.paragraphOffset.dy,
-      TextBaseline.ideographic =>
-        layout.paragraph.ideographicBaseline + layout.paragraphOffset.dy,
-    };
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    final layout = _layout;
-    if (layout == null) {
-      return;
-    }
-    layout.paintDecorations(context.canvas, offset, _style, _mentionColor);
-    context.canvas.drawParagraph(
-      layout.paragraph,
-      offset + layout.paragraphOffset,
-    );
-  }
-
-  @override
-  bool hitTestSelf(Offset position) {
-    final layout = _layout;
-    if (layout == null) return false;
-    if (layout.linkRanges.isNotEmpty && layout.linkUrlAt(position) != null) {
-      return true;
-    }
-    if (layout.mentionRanges.isNotEmpty &&
-        layout.mentionUserIdAt(position) != null) {
-      return true;
-    }
-    return false;
-  }
-
-  @override
-  void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
-    assert(debugHandleEvent(event, entry));
-    if (event is PointerDownEvent) {
-      final layout = _layout;
-      if (layout == null) return;
-      final url = layout.linkUrlAt(event.localPosition);
-      final mentionUserId = layout.mentionUserIdAt(event.localPosition);
-      if (url == null && mentionUserId == null) return;
-      _tapRecognizer?.dispose();
-      final recognizer = TapGestureRecognizer()
-        ..onTapUp = (_) {
-          if (url != null) {
-            _launchUrl(url);
-          } else if (mentionUserId != null) {
-            _onMentionTap?.call(mentionUserId);
-          }
-        };
-      recognizer.addPointer(event);
-      _tapRecognizer = recognizer;
-    }
-  }
-
-  void _launchUrl(String url) {
-    final launchableUrl = _messageLaunchableUrl(url);
-    if (launchableUrl == null) return;
-    launchUrl(Uri.parse(launchableUrl), mode: LaunchMode.externalApplication);
-  }
-
-  @override
-  void describeSemanticsConfiguration(SemanticsConfiguration config) {
-    super.describeSemanticsConfiguration(config);
-    config
-      ..label = _text
-      ..textDirection = _textDirection;
-  }
-
-  // -- MouseTrackerAnnotation --
-
-  @override
-  MouseCursor get cursor => SystemMouseCursors.click;
-
-  @override
-  PointerEnterEventListener? get onEnter => null;
-
-  @override
-  PointerExitEventListener? get onExit => null;
-
-  @override
-  bool get validForMouseTracker => true;
-
-  _MessageParagraphLayout _layoutForIntrinsic(double maxWidth) {
-    final width = maxWidth.isFinite
-        ? maxWidth.clamp(0.0, double.infinity).toDouble()
-        : double.infinity;
-    return _MessageParagraphCache.instance.obtain(
-      cacheId: _cacheId,
-      text: _text,
-      formattedText: _formattedText,
-      style: _style,
-      textScaler: _textScaler,
-      locale: _locale,
-      textDirection: _textDirection,
-      textAlign: _textAlign,
-      maxWidth: width,
-    );
-  }
-
-  void _setLayout(_MessageParagraphLayout layout) {
-    if (identical(_layout, layout)) {
-      return;
-    }
-    _clearLayout();
-    _layout = layout..retain();
-  }
-
-  void _clearLayout() {
-    final layout = _layout;
-    if (layout == null) {
-      return;
-    }
-    _layout = null;
-    layout.release();
-  }
-}
-
-class _MessageParagraphLayout {
+/// The plain text of a paragraph plus the ranges that need styling or
+/// decoration, resolved from either Matrix HTML or plain-text conventions.
+class _MessageParagraphContent {
   static const double quoteInset = 14;
   static const double quoteStrokeWidth = 3;
   static const double codeBlockInset = 6;
   static const double codeBlockVerticalInset = 4;
 
-  final ui.Paragraph paragraph;
-  final Size size;
-  final Offset paragraphOffset;
+  final String text;
+  final List<_MessageMarkupRun> runs;
   final List<_MessageTextRange> quoteRanges;
   final List<_MessageTextRange> codeBlockRanges;
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
-  int _activeCount = 0;
-  bool _isDisposed = false;
 
-  _MessageParagraphLayout({
-    required this.paragraph,
-    required this.size,
-    this.paragraphOffset = Offset.zero,
-    this.quoteRanges = const [],
-    this.codeBlockRanges = const [],
-    this.linkRanges = const [],
-    this.mentionRanges = const [],
+  const _MessageParagraphContent({
+    required this.text,
+    required this.runs,
+    required this.quoteRanges,
+    required this.codeBlockRanges,
+    required this.linkRanges,
+    required this.mentionRanges,
   });
 
-  String? linkUrlAt(Offset localOffset) {
-    if (linkRanges.isEmpty) return null;
-    final textOffset = localOffset - paragraphOffset;
-    final position = paragraph.getPositionForOffset(textOffset);
-    final charIndex = position.offset;
-    for (final range in linkRanges) {
-      if (charIndex >= range.start && charIndex < range.end) {
-        return range.url;
-      }
-    }
-    return null;
-  }
-
-  String? mentionUserIdAt(Offset localOffset) {
-    if (mentionRanges.isEmpty) return null;
-    final textOffset = localOffset - paragraphOffset;
-    final position = paragraph.getPositionForOffset(textOffset);
-    final charIndex = position.offset;
-    for (final range in mentionRanges) {
-      if (charIndex >= range.start && charIndex < range.end) {
-        return range.userId;
-      }
-    }
-    return null;
-  }
-
-  double get height => size.height;
-
-  bool get isActive => _activeCount > 0;
-
-  void retain() {
-    assert(!_isDisposed);
-    _activeCount++;
-  }
-
-  void release() {
-    assert(_activeCount > 0);
-    _activeCount--;
-    _MessageParagraphCache.instance.evictOverflow();
-  }
-
-  void dispose() {
-    if (_isDisposed) {
-      return;
-    }
-    _isDisposed = true;
-    paragraph.dispose();
-  }
-
-  void paintDecorations(
-    Canvas canvas,
-    Offset offset,
-    TextStyle style, [
-    Color? mentionColor,
-  ]) {
-    if (codeBlockRanges.isNotEmpty) {
-      const verticalPadding = codeBlockVerticalInset;
-      const horizontalPadding = codeBlockInset;
-      final bgColor = (style.color ?? const Color(0xFF000000)).withValues(
-        alpha: 0.15,
-      );
-      for (final range in codeBlockRanges) {
-        final boxes = paragraph.getBoxesForRange(range.start, range.end);
-        if (boxes.isEmpty) {
-          continue;
-        }
-        final left =
-            boxes
-                .map((box) => box.left)
-                .reduce((current, next) => current < next ? current : next) +
-            offset.dx +
-            paragraphOffset.dx -
-            horizontalPadding;
-        final top =
-            boxes
-                .map((box) => box.top)
-                .reduce((current, next) => current < next ? current : next) +
-            offset.dy +
-            paragraphOffset.dy -
-            verticalPadding;
-        final right =
-            boxes
-                .map((box) => box.right)
-                .reduce((current, next) => current > next ? current : next) +
-            offset.dx +
-            paragraphOffset.dx +
-            horizontalPadding;
-        final bottom =
-            boxes
-                .map((box) => box.bottom)
-                .reduce((current, next) => current > next ? current : next) +
-            offset.dy +
-            paragraphOffset.dy +
-            verticalPadding;
-        if (right <= left || bottom <= top) {
-          continue;
-        }
-        final rect = RRect.fromLTRBR(
-          left,
-          top,
-          right,
-          bottom,
-          const Radius.circular(6),
-        );
-        canvas.drawRRect(rect, Paint()..color = bgColor);
-      }
-    }
-
-    if (mentionRanges.isNotEmpty) {
-      const mentionVerticalPadding = 3.0;
-      const mentionHorizontalPadding = 5.0;
-      final pillColor =
-          mentionColor ??
-          (style.color ?? const Color(0xFF000000)).withValues(alpha: 0.18);
-      for (final range in mentionRanges) {
-        final boxes = paragraph.getBoxesForRange(range.start, range.end);
-        for (final box in boxes) {
-          final left =
-              box.left +
-              offset.dx +
-              paragraphOffset.dx -
-              mentionHorizontalPadding;
-          final top =
-              box.top + offset.dy + paragraphOffset.dy - mentionVerticalPadding;
-          final right =
-              box.right +
-              offset.dx +
-              paragraphOffset.dx +
-              mentionHorizontalPadding;
-          final bottom =
-              box.bottom +
-              offset.dy +
-              paragraphOffset.dy +
-              mentionVerticalPadding;
-          final rect = RRect.fromLTRBR(
-            left,
-            top,
-            right,
-            bottom,
-            Radius.circular((bottom - top) / 2),
-          );
-          canvas.drawRRect(rect, Paint()..color = pillColor);
-        }
-      }
-    }
-
-    if (quoteRanges.isEmpty) {
-      return;
-    }
-
-    final paint = Paint()
-      ..color = (style.color ?? Colors.black).withValues(alpha: 0.45)
-      ..strokeWidth = quoteStrokeWidth
-      ..strokeCap = StrokeCap.round;
-    final lineX = offset.dx + quoteStrokeWidth / 2;
-    for (final range in quoteRanges) {
-      final boxes = paragraph.getBoxesForRange(range.start, range.end);
-      if (boxes.isEmpty) {
-        continue;
-      }
-      final top =
-          boxes
-              .map((box) => box.top)
-              .reduce((current, next) => current < next ? current : next) +
-          offset.dy +
-          paragraphOffset.dy +
-          1;
-      final bottom =
-          boxes
-              .map((box) => box.bottom)
-              .reduce((current, next) => current > next ? current : next) +
-          offset.dy +
-          paragraphOffset.dy -
-          1;
-      if (bottom <= top) {
-        continue;
-      }
-      canvas.drawLine(Offset(lineX, top), Offset(lineX, bottom), paint);
-    }
-  }
-}
-
-class _MessageParagraphCache {
-  static const int _maxEntries = 1024;
-  static final _MessageParagraphCache instance = _MessageParagraphCache._();
-
-  final LinkedHashMap<_MessageParagraphKey, _MessageParagraphLayout> _layouts =
-      LinkedHashMap<_MessageParagraphKey, _MessageParagraphLayout>();
-
-  _MessageParagraphCache._();
-
-  _MessageParagraphLayout obtain({
-    required String cacheId,
+  static _MessageParagraphContent resolve({
     required String text,
-    String? formattedText,
-    required TextStyle style,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-    required TextAlign textAlign,
-    required double maxWidth,
+    required String? formattedText,
   }) {
-    final key = _key(
-      cacheId: cacheId,
-      text: text,
-      formattedText: formattedText,
-      style: style,
-      textScaler: textScaler,
-      locale: locale,
-      textDirection: textDirection,
-      textAlign: textAlign,
-      maxWidth: maxWidth,
-    );
-    final cached = _layouts.remove(key);
-    if (cached != null) {
-      _layouts[key] = cached;
-      return cached;
-    }
-
-    final layout = _buildLayout(
-      text: text,
-      formattedText: formattedText,
-      style: style,
-      textScaler: textScaler,
-      locale: locale,
-      textDirection: textDirection,
-      textAlign: textAlign,
-      maxWidth: maxWidth,
-    );
-    _layouts[key] = layout;
-    evictOverflow();
-    return layout;
-  }
-
-  bool contains({
-    required String cacheId,
-    required String text,
-    String? formattedText,
-    required TextStyle style,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-    required TextAlign textAlign,
-    required double maxWidth,
-  }) {
-    return _layouts.containsKey(
-      _key(
-        cacheId: cacheId,
-        text: text,
-        formattedText: formattedText,
-        style: style,
-        textScaler: textScaler,
-        locale: locale,
-        textDirection: textDirection,
-        textAlign: textAlign,
-        maxWidth: maxWidth,
-      ),
-    );
-  }
-
-  _MessageParagraphKey _key({
-    required String cacheId,
-    required String text,
-    String? formattedText,
-    required TextStyle style,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-    required TextAlign textAlign,
-    required double maxWidth,
-  }) {
-    return _MessageParagraphKey(
-      cacheId: cacheId,
-      text: text,
-      formattedText: formattedText,
-      style: style,
-      textScaler: textScaler,
-      locale: locale,
-      textDirection: textDirection,
-      textAlign: textAlign,
-      widthBucket: _widthBucket(maxWidth),
-    );
-  }
-
-  int _widthBucket(double width) {
-    if (!width.isFinite) {
-      return -1;
-    }
-    return (width * 10).round();
-  }
-
-  _MessageParagraphLayout _buildLayout({
-    required String text,
-    String? formattedText,
-    required TextStyle style,
-    required TextScaler textScaler,
-    required Locale? locale,
-    required TextDirection textDirection,
-    required TextAlign textAlign,
-    required double maxWidth,
-  }) {
-    final effectiveMaxWidth = maxWidth.isFinite
-        ? maxWidth.clamp(0.0, double.infinity).toDouble()
-        : double.infinity;
-    final paragraphStyle = style.getParagraphStyle(
-      textAlign: textAlign,
-      textDirection: textDirection,
-      textScaler: textScaler,
-      locale: locale,
-    );
     final markup = formattedText == null
         ? null
         : _MessageMarkupCache.instance.obtain(formattedText);
@@ -961,231 +321,224 @@ class _MessageParagraphCache {
         ? plainTextQuoteMarkup!.text
         : markup?.text ?? plainTextQuoteMarkup!.text;
     final shouldDetectPlainTextLinks = markup == null || hasPlainTextQuotes;
-    final plainTextLinks = shouldDetectPlainTextLinks
+    final linkRanges = shouldDetectPlainTextLinks
         ? _detectPlainTextLinks(paragraphText)
-        : const <_MessageLinkRange>[];
+        : markup.linkRanges;
     final quoteRanges =
         (markup?.quoteRanges.isNotEmpty == true ? markup!.quoteRanges : null) ??
         plainTextQuoteMarkup?.quoteRanges ??
         const <_MessageTextRange>[];
-    final codeBlockRanges =
-        markup?.codeBlockRanges ?? const <_MessageTextRange>[];
-    final hasCodeBlocks = codeBlockRanges.isNotEmpty;
-    final quoteInset = quoteRanges.isNotEmpty
-        ? _MessageParagraphLayout.quoteInset
-        : 0.0;
-    final codeInset = hasCodeBlocks
-        ? _MessageParagraphLayout.codeBlockInset
-        : 0.0;
-    final codeVerticalInset = hasCodeBlocks
-        ? _MessageParagraphLayout.codeBlockVerticalInset
-        : 0.0;
-    final leftInset = quoteInset + codeInset;
-    final paragraphMaxWidth = effectiveMaxWidth.isFinite
-        ? (effectiveMaxWidth - leftInset - codeInset)
-              .clamp(0.0, double.infinity)
-              .toDouble()
-        : effectiveMaxWidth;
-    final builder = ui.ParagraphBuilder(paragraphStyle);
-    if (markup != null && markup.runs.isNotEmpty) {
-      var cursor = 0;
-      for (final run in markup.runs) {
-        if (run.start > cursor) {
-          builder
-            ..pushStyle(style.getTextStyle(textScaler: textScaler))
-            ..addText(paragraphText.substring(cursor, run.start))
-            ..pop();
-        }
-        builder
-          ..pushStyle(
-            _styleForMarkupRun(style, run).getTextStyle(textScaler: textScaler),
-          )
-          ..addText(paragraphText.substring(run.start, run.end))
-          ..pop();
-        cursor = run.end;
-      }
-      if (cursor < paragraphText.length) {
-        builder
-          ..pushStyle(style.getTextStyle(textScaler: textScaler))
-          ..addText(paragraphText.substring(cursor));
-      }
-    } else if (plainTextLinks.isNotEmpty) {
-      final linkStyle = style.copyWith(decoration: TextDecoration.underline);
-      var cursor = 0;
-      for (final link in plainTextLinks) {
-        if (link.start > cursor) {
-          builder
-            ..pushStyle(style.getTextStyle(textScaler: textScaler))
-            ..addText(paragraphText.substring(cursor, link.start))
-            ..pop();
-        }
-        builder
-          ..pushStyle(linkStyle.getTextStyle(textScaler: textScaler))
-          ..addText(paragraphText.substring(link.start, link.end))
-          ..pop();
-        cursor = link.end;
-      }
-      if (cursor < paragraphText.length) {
-        builder
-          ..pushStyle(style.getTextStyle(textScaler: textScaler))
-          ..addText(paragraphText.substring(cursor));
-      }
-    } else {
-      builder
-        ..pushStyle(style.getTextStyle(textScaler: textScaler))
-        ..addText(paragraphText);
-    }
-    final paragraph = builder.build()
-      ..layout(ui.ParagraphConstraints(width: paragraphMaxWidth));
-    final paragraphWidth =
-        _usesFullParagraphWidth(textAlign) && paragraphMaxWidth.isFinite
-        ? paragraphMaxWidth
-        : paragraphMaxWidth.isFinite
-        ? paragraph.maxIntrinsicWidth.clamp(0.0, paragraphMaxWidth).toDouble()
-        : paragraph.maxIntrinsicWidth;
-    final width = paragraphWidth + leftInset + codeInset;
-    final height = paragraph.height + 2 * codeVerticalInset;
-    final linkRanges = shouldDetectPlainTextLinks
-        ? plainTextLinks
-        : markup.linkRanges;
-    final mentionRanges =
-        markup?.mentionRanges ?? const <_MessageMentionRange>[];
-    return _MessageParagraphLayout(
-      paragraph: paragraph,
-      size: Size(width, height),
-      paragraphOffset: Offset(leftInset, codeVerticalInset),
+
+    return _MessageParagraphContent(
+      text: paragraphText,
+      runs: markup?.runs ?? const <_MessageMarkupRun>[],
       quoteRanges: quoteRanges,
-      codeBlockRanges: codeBlockRanges,
+      codeBlockRanges: markup?.codeBlockRanges ?? const <_MessageTextRange>[],
       linkRanges: linkRanges,
-      mentionRanges: mentionRanges,
+      mentionRanges: markup?.mentionRanges ?? const <_MessageMentionRange>[],
     );
   }
 
-  static final RegExp _urlPattern = RegExp(
-    r'https?://[^\s<>"\)\]]+',
-    caseSensitive: false,
-  );
-
-  List<_MessageLinkRange> _detectPlainTextLinks(String text) {
-    final matches = _urlPattern.allMatches(text);
-    if (matches.isEmpty) return const [];
-    return matches
-        .map(
-          (m) => _MessageLinkRange(
-            start: m.start,
-            end: m.end,
-            url: text.substring(m.start, m.end),
-          ),
-        )
-        .toList(growable: false);
-  }
-
-  TextStyle _styleForMarkupRun(TextStyle baseStyle, _MessageMarkupRun run) {
-    final baseFontSize = baseStyle.fontSize ?? 14;
-    final headingScale = switch (run.headingLevel) {
-      1 => 1.6,
-      2 => 1.45,
-      3 => 1.3,
-      4 => 1.18,
-      5 => 1.08,
-      6 => 1.0,
-      _ => 1.0,
-    };
-    final decoration = <TextDecoration>[
-      if (run.strike) TextDecoration.lineThrough,
-      if (run.link) TextDecoration.underline,
-    ];
-
-    return baseStyle.copyWith(
-      fontFamily: run.code ? 'monospace' : baseStyle.fontFamily,
-      fontSize: baseFontSize * headingScale * (run.code ? 0.95 : 1.0),
-      fontWeight: run.bold || run.headingLevel != null || run.mention
-          ? FontWeight.w700
-          : baseStyle.fontWeight,
-      fontStyle: run.italic ? FontStyle.italic : baseStyle.fontStyle,
-      decoration: decoration.isEmpty
-          ? baseStyle.decoration
-          : TextDecoration.combine(decoration),
-      height: run.headingLevel != null ? 1.2 : baseStyle.height,
-    );
-  }
-
-  bool _usesFullParagraphWidth(TextAlign textAlign) {
-    return switch (textAlign) {
-      TextAlign.left ||
-      TextAlign.right ||
-      TextAlign.center ||
-      TextAlign.justify => true,
-      TextAlign.start || TextAlign.end => false,
-    };
-  }
-
-  void evictOverflow() {
-    if (_layouts.length <= _maxEntries) {
-      return;
-    }
-    for (final key in List<_MessageParagraphKey>.of(_layouts.keys)) {
-      if (_layouts.length <= _maxEntries) {
-        return;
+  bool isInsideCodeBlock(int offset) {
+    for (final range in codeBlockRanges) {
+      if (offset >= range.start && offset < range.end) {
+        return true;
       }
-      final layout = _layouts[key];
-      if (layout == null || layout.isActive) {
-        continue;
-      }
-      _layouts.remove(key);
-      layout.dispose();
     }
+    return false;
   }
 }
 
-class _MessageParagraphKey {
-  final String cacheId;
-  final String text;
-  final String? formattedText;
+class _MessageParagraphDecorationPainter extends CustomPainter {
+  final GlobalKey paragraphKey;
+  final Offset paragraphOffset;
+  final _MessageParagraphContent content;
   final TextStyle style;
-  final TextScaler textScaler;
-  final Locale? locale;
-  final TextDirection textDirection;
-  final TextAlign textAlign;
-  final int widthBucket;
+  final Color? mentionColor;
 
-  const _MessageParagraphKey({
-    required this.cacheId,
-    required this.text,
-    required this.formattedText,
+  const _MessageParagraphDecorationPainter({
+    required this.paragraphKey,
+    required this.paragraphOffset,
+    required this.content,
     required this.style,
-    required this.textScaler,
-    required this.locale,
-    required this.textDirection,
-    required this.textAlign,
-    required this.widthBucket,
+    required this.mentionColor,
   });
 
   @override
-  bool operator ==(Object other) {
-    return other is _MessageParagraphKey &&
-        cacheId == other.cacheId &&
-        text == other.text &&
-        formattedText == other.formattedText &&
-        style == other.style &&
-        textScaler == other.textScaler &&
-        locale == other.locale &&
-        textDirection == other.textDirection &&
-        textAlign == other.textAlign &&
-        widthBucket == other.widthBucket;
+  void paint(Canvas canvas, Size size) {
+    final paragraph = _findRenderParagraph(
+      paragraphKey.currentContext?.findRenderObject(),
+    );
+    if (paragraph == null || !paragraph.hasSize) {
+      return;
+    }
+
+    _paintCodeBlocks(canvas, paragraph);
+    _paintMentions(canvas, paragraph);
+    _paintQuotes(canvas, paragraph);
+  }
+
+  RenderParagraph? _findRenderParagraph(RenderObject? root) {
+    if (root == null || root is RenderParagraph) {
+      return root as RenderParagraph?;
+    }
+    RenderParagraph? found;
+    root.visitChildren((child) {
+      found ??= _findRenderParagraph(child);
+    });
+    return found;
+  }
+
+  List<TextBox> _boxesFor(RenderParagraph paragraph, int start, int end) {
+    return paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: end),
+    );
+  }
+
+  Rect? _boundsOf(List<TextBox> boxes) {
+    if (boxes.isEmpty) {
+      return null;
+    }
+    var rect = boxes.first.toRect();
+    for (final box in boxes.skip(1)) {
+      rect = rect.expandToInclude(box.toRect());
+    }
+    return rect.shift(paragraphOffset);
+  }
+
+  void _paintCodeBlocks(Canvas canvas, RenderParagraph paragraph) {
+    if (content.codeBlockRanges.isEmpty) {
+      return;
+    }
+    final paint = Paint()
+      ..color = (style.color ?? const Color(0xFF000000)).withValues(
+        alpha: 0.15,
+      );
+    for (final range in content.codeBlockRanges) {
+      final bounds = _boundsOf(_boxesFor(paragraph, range.start, range.end));
+      if (bounds == null || bounds.isEmpty) {
+        continue;
+      }
+      final rect = bounds.inflateXY(
+        _MessageParagraphContent.codeBlockInset,
+        _MessageParagraphContent.codeBlockVerticalInset,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+        paint,
+      );
+    }
+  }
+
+  void _paintMentions(Canvas canvas, RenderParagraph paragraph) {
+    if (content.mentionRanges.isEmpty) {
+      return;
+    }
+    const verticalPadding = 3.0;
+    const horizontalPadding = 5.0;
+    final paint = Paint()
+      ..color =
+          mentionColor ??
+          (style.color ?? const Color(0xFF000000)).withValues(alpha: 0.18);
+    for (final range in content.mentionRanges) {
+      for (final box in _boxesFor(paragraph, range.start, range.end)) {
+        final rect = box
+            .toRect()
+            .shift(paragraphOffset)
+            .inflateXY(horizontalPadding, verticalPadding);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, Radius.circular(rect.height / 2)),
+          paint,
+        );
+      }
+    }
+  }
+
+  void _paintQuotes(Canvas canvas, RenderParagraph paragraph) {
+    if (content.quoteRanges.isEmpty) {
+      return;
+    }
+    final paint = Paint()
+      ..color = (style.color ?? Colors.black).withValues(alpha: 0.45)
+      ..strokeWidth = _MessageParagraphContent.quoteStrokeWidth
+      ..strokeCap = StrokeCap.round;
+    final lineX = _MessageParagraphContent.quoteStrokeWidth / 2;
+    for (final range in content.quoteRanges) {
+      final bounds = _boundsOf(_boxesFor(paragraph, range.start, range.end));
+      if (bounds == null) {
+        continue;
+      }
+      final top = bounds.top + 1;
+      final bottom = bounds.bottom - 1;
+      if (bottom <= top) {
+        continue;
+      }
+      canvas.drawLine(Offset(lineX, top), Offset(lineX, bottom), paint);
+    }
   }
 
   @override
-  int get hashCode => Object.hash(
-    cacheId,
-    text,
-    formattedText,
-    style,
-    textScaler,
-    locale,
-    textDirection,
-    textAlign,
-    widthBucket,
+  bool shouldRepaint(covariant _MessageParagraphDecorationPainter oldDelegate) {
+    return oldDelegate.paragraphKey != paragraphKey ||
+        oldDelegate.paragraphOffset != paragraphOffset ||
+        oldDelegate.content != content ||
+        oldDelegate.style != style ||
+        oldDelegate.mentionColor != mentionColor;
+  }
+}
+
+extension on Rect {
+  Rect inflateXY(double dx, double dy) {
+    return Rect.fromLTRB(left - dx, top - dy, right + dx, bottom + dy);
+  }
+}
+
+final RegExp _plainTextUrlPattern = RegExp(
+  r'https?://[^\s<>"\)\]]+',
+  caseSensitive: false,
+);
+
+List<_MessageLinkRange> _detectPlainTextLinks(String text) {
+  final matches = _plainTextUrlPattern.allMatches(text);
+  if (matches.isEmpty) return const [];
+  return matches
+      .map(
+        (m) => _MessageLinkRange(
+          start: m.start,
+          end: m.end,
+          url: text.substring(m.start, m.end),
+        ),
+      )
+      .toList(growable: false);
+}
+
+TextStyle _styleForMarkupRun(TextStyle baseStyle, _MessageMarkupRun run) {
+  final baseFontSize = baseStyle.fontSize ?? 14;
+  final headingScale = switch (run.headingLevel) {
+    1 => 1.6,
+    2 => 1.45,
+    3 => 1.3,
+    4 => 1.18,
+    5 => 1.08,
+    6 => 1.0,
+    _ => 1.0,
+  };
+  final decoration = <TextDecoration>[
+    if (run.strike) TextDecoration.lineThrough,
+    if (run.link) TextDecoration.underline,
+  ];
+
+  return baseStyle.copyWith(
+    fontFamily: run.code ? 'monospace' : baseStyle.fontFamily,
+    fontSize: baseFontSize * headingScale * (run.code ? 0.95 : 1.0),
+    fontWeight: run.bold || run.headingLevel != null || run.mention
+        ? FontWeight.w700
+        : baseStyle.fontWeight,
+    fontStyle: run.italic ? FontStyle.italic : baseStyle.fontStyle,
+    decoration: decoration.isEmpty
+        ? baseStyle.decoration
+        : TextDecoration.combine(decoration),
+    height: run.headingLevel != null ? 1.2 : baseStyle.height,
   );
 }
 
@@ -1244,7 +597,6 @@ String? _matrixToUserId(String? url) {
 }
 
 class _MessageDocumentView extends StatelessWidget {
-  final String cacheId;
   final _MessageDocument document;
   final TextStyle style;
   final TextAlign textAlign;
@@ -1252,7 +604,6 @@ class _MessageDocumentView extends StatelessWidget {
   final Color? mentionColor;
 
   const _MessageDocumentView({
-    required this.cacheId,
     required this.document,
     required this.style,
     required this.textAlign,
@@ -1271,7 +622,6 @@ class _MessageDocumentView extends StatelessWidget {
       if (block.table case final table?) {
         children.add(
           _MessageTable(
-            cacheId: '$cacheId-table-$index',
             table: table,
             style: style,
             onMentionTap: onMentionTap,
@@ -1281,8 +631,7 @@ class _MessageDocumentView extends StatelessWidget {
       } else {
         final markup = block.markup!;
         children.add(
-          _CachedMessageParagraph(
-            cacheId: '$cacheId-block-$index',
+          _MessageParagraph(
             text: markup.text,
             formattedText: block.html,
             style: style,
@@ -1307,14 +656,12 @@ class _MessageTable extends StatelessWidget {
   static const double _maximumColumnWidth = 240;
   static const double _horizontalCellPadding = 10;
 
-  final String cacheId;
   final _MessageTableData table;
   final TextStyle style;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
 
   const _MessageTable({
-    required this.cacheId,
     required this.table,
     required this.style,
     this.onMentionTap,
@@ -1424,8 +771,7 @@ class _MessageTable extends StatelessWidget {
   }
 
   Widget _buildCell(_MessageTableCell cell, int row, int column) {
-    return _CachedMessageParagraph(
-      cacheId: '$cacheId-$row-$column',
+    return _MessageParagraph(
       text: cell.markup.text,
       formattedText: cell.html,
       style: cell.isHeader
