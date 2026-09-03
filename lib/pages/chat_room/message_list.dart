@@ -75,11 +75,15 @@ class _MessageListState extends State<_MessageList> {
   // out, even when the surrounding list changes (pagination, receipts, ...).
   final Map<Key, _CachedHistoryItem> _itemCache = {};
   int? _itemCacheFingerprint;
-  // Snapshot of the previous message list, used to find how many of the
-  // newest messages survived a history insert unchanged so their measured
-  // extents can be kept instead of reset.
+  // Snapshot of the message list (and read receipt rows) the geometry was last
+  // configured with. Used to find how many of the newest messages survived a
+  // history insert unchanged, and to carry measured extents over to the rows
+  // that are identical after any other data change.
   List<ChatMessage> _geometryMessagesSnapshot = const [];
+  Map<String, int> _geometryMessageIndexById = const {};
+  Map<String, int> _geometryReadReceiptCounts = const {};
   int? _geometryMessagesRevision;
+  int? _geometryDataToken;
   int _stableNewestMessageCount = 0;
   bool _deferredMaterializationScheduled = false;
   ViewportOffset? _viewportOffset;
@@ -288,14 +292,17 @@ class _MessageListState extends State<_MessageList> {
           widget.chatFontScale,
         );
         final itemCount = _itemCount();
-        _syncGeometryMessagesSnapshot();
+        final dataToken = Object.hash(
+          widget.extentRevision,
+          _readReceiptLayoutFingerprint(),
+        );
+        final messagesChanged =
+            _geometryMessagesRevision != widget.messageRevision;
+        _syncStableNewestMessageCount(messagesChanged);
         _geometry.configure(
           itemCount: itemCount,
-          resetToken: Object.hash(
-            widget.extentRevision,
-            _extentEstimator.layoutFingerprint,
-            _readReceiptLayoutFingerprint(),
-          ),
+          resetToken: _extentEstimator.layoutFingerprint,
+          dataToken: dataToken,
           estimateToken: Object.hash(
             showHistoryStatus,
             widget.isLoadingPreviousMessages,
@@ -305,7 +312,11 @@ class _MessageListState extends State<_MessageList> {
           stableItemCount: _stableNewestMessageCount + 2,
           estimateExtent: (index) =>
               _estimateExtentForIndex(index, showHistoryStatus),
+          previousIndexOf: _previousViewportIndexOf,
         );
+        if (messagesChanged || _geometryDataToken != dataToken) {
+          _syncGeometryMessagesSnapshot(dataToken);
+        }
 
         return Scrollable(
           controller: widget.scrollController,
@@ -327,9 +338,9 @@ class _MessageListState extends State<_MessageList> {
     );
   }
 
-  void _syncGeometryMessagesSnapshot() {
+  void _syncStableNewestMessageCount(bool messagesChanged) {
     final messages = widget.messages;
-    if (_geometryMessagesRevision == widget.messageRevision) {
+    if (!messagesChanged) {
       _stableNewestMessageCount = messages.length;
       return;
     }
@@ -344,8 +355,76 @@ class _MessageListState extends State<_MessageList> {
       stable++;
     }
     _stableNewestMessageCount = stable;
+  }
+
+  void _syncGeometryMessagesSnapshot(int dataToken) {
+    final messages = widget.messages;
     _geometryMessagesSnapshot = List.of(messages, growable: false);
+    _geometryMessageIndexById = {
+      for (var index = 0; index < messages.length; index++)
+        messages[index].id: index,
+    };
+    _geometryReadReceiptCounts = {
+      for (final entry in widget.readReceiptsByMessageId.entries)
+        if (entry.value.isNotEmpty) entry.key: entry.value.length,
+    };
     _geometryMessagesRevision = widget.messageRevision;
+    _geometryDataToken = dataToken;
+  }
+
+  /// Maps a viewport index of the current list to the index the same row had
+  /// in the list the geometry was last configured with, or `null` when the row
+  /// is new or its content changed and must be measured again.
+  int? _previousViewportIndexOf(int index) {
+    final previousMessages = _geometryMessagesSnapshot;
+    if (index == 0 || index == 1) {
+      return index;
+    }
+    if (index == _historyIndex()) {
+      return previousMessages.length + 2;
+    }
+    if (index == _topPaddingIndex()) {
+      return previousMessages.length + 3;
+    }
+
+    final messageIndex = widget.messages.length - index + 1;
+    if (messageIndex < 0 || messageIndex >= widget.messages.length) {
+      return null;
+    }
+    final messages = widget.messages;
+    final message = messages[messageIndex];
+    final previousMessageIndex = _geometryMessageIndexById[message.id];
+    if (previousMessageIndex == null ||
+        !identical(previousMessages[previousMessageIndex], message)) {
+      return null;
+    }
+    // Grouping (sender header, bubble tail) depends on the neighbours.
+    if (!_sameGroupNeighbour(
+          _messageAt(messages, messageIndex - 1),
+          _messageAt(previousMessages, previousMessageIndex - 1),
+        ) ||
+        !_sameGroupNeighbour(
+          _messageAt(messages, messageIndex + 1),
+          _messageAt(previousMessages, previousMessageIndex + 1),
+        )) {
+      return null;
+    }
+    final receiptCount = widget.readReceiptsByMessageId[message.id]?.length ?? 0;
+    if (receiptCount != (_geometryReadReceiptCounts[message.id] ?? 0)) {
+      return null;
+    }
+    return previousMessages.length - previousMessageIndex + 1;
+  }
+
+  static ChatMessage? _messageAt(List<ChatMessage> messages, int index) {
+    return index >= 0 && index < messages.length ? messages[index] : null;
+  }
+
+  static bool _sameGroupNeighbour(ChatMessage? a, ChatMessage? b) {
+    if (a == null || b == null) {
+      return a == null && b == null;
+    }
+    return a.isSystem == b.isSystem && a.senderId == b.senderId;
   }
 
   void _syncItemCacheFingerprint(
@@ -1432,6 +1511,7 @@ class _RenderHistoryViewport extends RenderBox
 class _HistoryGeometry extends ChangeNotifier {
   int _itemCount = 0;
   int? _resetToken;
+  int? _dataToken;
   int? _estimateToken;
   double Function(int index) _estimateExtent = (_) => 56;
   final List<double> _prefixExtents = [0];
@@ -1456,24 +1536,52 @@ class _HistoryGeometry extends ChangeNotifier {
     super.dispose();
   }
 
-  /// [stableItemCount] is the number of leading viewport items whose rows are
-  /// unchanged since the last configuration; measurements beyond it are
-  /// dropped when the list grows without a reset.
+  /// [resetToken] changes drop every measurement (the layout itself changed).
+  /// [dataToken] changes carry measurements over through [previousIndexOf],
+  /// which maps a new viewport index to the index the same row had before, so
+  /// rows that did not change keep their exact height instead of flashing
+  /// back to an estimate. [stableItemCount] is the number of leading viewport
+  /// items whose rows are unchanged when the list grows without either token
+  /// changing; measurements beyond it are dropped.
   void configure({
     required int itemCount,
     required int resetToken,
+    required int dataToken,
     required int estimateToken,
     required int stableItemCount,
     required double Function(int index) estimateExtent,
+    required int? Function(int index) previousIndexOf,
   }) {
     _estimateExtent = estimateExtent;
     if (_resetToken != resetToken) {
       _resetToken = resetToken;
+      _dataToken = dataToken;
       _estimateToken = estimateToken;
       _itemCount = itemCount;
       _measuredExtents
         ..clear()
         ..length = itemCount;
+      _clearPrefixExtents();
+      _scheduleNotification();
+      return;
+    }
+
+    if (_dataToken != dataToken) {
+      _dataToken = dataToken;
+      _estimateToken = estimateToken;
+      _itemCount = itemCount;
+      final previousExtents = List<double?>.of(_measuredExtents);
+      _measuredExtents
+        ..clear()
+        ..length = itemCount;
+      for (var index = 0; index < itemCount; index++) {
+        final previousIndex = previousIndexOf(index);
+        if (previousIndex != null &&
+            previousIndex >= 0 &&
+            previousIndex < previousExtents.length) {
+          _measuredExtents[index] = previousExtents[previousIndex];
+        }
+      }
       _clearPrefixExtents();
       _scheduleNotification();
       return;

@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/room_member.dart';
-import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/invite_users_page.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// Shows active members in a Matrix room and their room-level roles.
@@ -24,7 +23,6 @@ class RoomMembersPage extends StatefulWidget {
 
 class _RoomMembersPageState extends State<RoomMembersPage> {
   final TextEditingController _searchController = TextEditingController();
-  late final StreamSubscription _membersSubscription;
   List<RoomMember> _members = const [];
   String _query = '';
   String? _error;
@@ -33,28 +31,11 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
   @override
   void initState() {
     super.initState();
-    _membersSubscription = RoomMembersResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId) {
-        return;
-      }
-
-      setState(() {
-        _isLoading = false;
-        _error = response.success
-            ? null
-            : response.error ?? 'Failed to load room members';
-        _members = response.success ? response.toUiModels() : const [];
-      });
-    });
     _requestMembers();
   }
 
   @override
   void dispose() {
-    _membersSubscription.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -90,12 +71,24 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
       )
       .length;
 
-  void _requestMembers() {
+  Future<void> _requestMembers() async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
-    RequestRoomMembers(roomId: widget.roomId).sendSignalToRust();
+    List<RoomMember> members = const [];
+    String? error;
+    try {
+      members = await Hub.roomMembers(widget.roomId);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      _error = error;
+      _members = members;
+    });
   }
 
   Future<void> _openInviteUsers() async {
@@ -411,16 +404,14 @@ class _MembersSectionHeader extends StatelessWidget {
       children: [
         Text(
           label,
-          style: Theme.of(
-            context,
-          ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          style: Theme.of(context).textTheme.titleSmall
+              ?.copyWith(fontWeight: FontWeight.w700),
         ),
         const Spacer(),
         Text(
           countLabel,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
       ],
     );
@@ -502,9 +493,8 @@ class _MemberDetails extends StatelessWidget {
                 member.displayName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             if (member.isCurrentUser) const _MemberBadge(label: 'You'),
@@ -515,9 +505,8 @@ class _MemberDetails extends StatelessWidget {
           member.userId,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 9),
         _MemberBadges(member: member),
@@ -655,9 +644,8 @@ class _MembersLoadingState extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             'Loading members…',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
           ),
         ],
       ),
@@ -741,9 +729,8 @@ class _EmptyMembersState extends StatelessWidget {
             Text(
               'This room has no active members to display yet.',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -782,9 +769,8 @@ class _NoMemberSearchResultsState extends StatelessWidget {
             Text(
               'Try searching by display name or Matrix ID.',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ],
         ),

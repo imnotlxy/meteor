@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 /// A search bar for filtering rooms with built-in debounce functionality.

@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/verification.dart';
 
 /// Displays the emoji SAS state used by Matrix device verification dialogs.
 class SasVerificationDialogContent extends StatelessWidget {
-  final SasVerificationData? sas;
+  final SasVerification? sas;
   final String? error;
   final bool isStarting;
   final bool isWaitingForOtherDevice;

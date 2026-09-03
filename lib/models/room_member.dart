@@ -1,3 +1,5 @@
+import 'package:meteor/models/json.dart';
+
 /// Represents whether a member has joined the room or has a pending invite.
 enum RoomMemberMembership { joined, invited }
 
@@ -21,4 +23,19 @@ class RoomMember {
     required this.role,
     required this.isCurrentUser,
   });
+
+  /// Decodes `RoomMemberData` from `native/hub/src/dto/rooms.rs`.
+  factory RoomMember.fromJson(JsonMap json) {
+    return RoomMember(
+      userId: json.string('userId'),
+      displayName: json.string('displayName'),
+      avatarUrl: json.stringOrNull('avatarUrl'),
+      membership: enumFromJson(
+        RoomMemberMembership.values,
+        json.string('membership'),
+      ),
+      role: enumFromJson(RoomMemberRole.values, json.string('role')),
+      isCurrentUser: json.boolean('isCurrentUser'),
+    );
+  }
 }

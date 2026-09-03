@@ -3,15 +3,13 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_service.dart';
-import 'package:meteor/src/bindings/bindings.dart';
-import 'package:rinf/rinf.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// Tracks room summary updates and shows local notifications for new messages.
 ///
-/// Uses [RoomSummaryUpdateResponse] and [RoomListResponse] as the signal source
+/// Uses [HubEvents.roomList] and [HubEvents.roomSummary] as the signal source
 /// while the app process is alive. Filtering (active room, lifecycle, own
 /// messages, settings) lives here; platform presentation is delegated to
 /// [NotificationService].
@@ -27,9 +25,8 @@ class NotificationCoordinator {
   final Map<String, _RoomNotificationSnapshot> _snapshots = {};
   final Set<String> _pendingReadRoomIds = <String>{};
 
-  StreamSubscription<RustSignalPack<RoomListResponse>>? _roomListSubscription;
-  StreamSubscription<RustSignalPack<RoomSummaryUpdateResponse>>?
-  _roomSummarySubscription;
+  StreamSubscription<List<RoomSummary>>? _roomListSubscription;
+  StreamSubscription<RoomSummary>? _roomSummarySubscription;
   StreamSubscription<String>? _tapSubscription;
 
   AppLifecycleState _lifecycle = AppLifecycleState.resumed;
@@ -52,15 +49,8 @@ class NotificationCoordinator {
     _tapSubscription = _notifications.onNotificationTapped.listen((roomId) {
       onOpenRoom?.call(roomId);
     });
-    _roomListSubscription = RoomListResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      _handleRoomList(signalPack.message.toUiModels());
-    });
-    _roomSummarySubscription = RoomSummaryUpdateResponse.rustSignalStream
-        .listen((signalPack) {
-          _handleRoomSummary(signalPack.message.room.toUiModel());
-        });
+    _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
+    _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
   }
 
   Future<void> stop() async {
@@ -98,7 +88,6 @@ class NotificationCoordinator {
     // Wait for the next room list before notifying so session restore does not
     // replay every unread room as a fresh message.
     _baselineReady = false;
-    NotificationAvatarLoader.instance.ensureListening();
     unawaited(_notifications.requestPermission());
   }
 
@@ -218,9 +207,7 @@ class NotificationCoordinator {
 
     // Prefer unread/mention bumps. Also accept a changed unread preview so a
     // second message in an already-unread room still updates the notification.
-    if (!unreadIncreased &&
-        !mentionIncreased &&
-        !newerOrChangedUnreadMessage) {
+    if (!unreadIncreased && !mentionIncreased && !newerOrChangedUnreadMessage) {
       return;
     }
 

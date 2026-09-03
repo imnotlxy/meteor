@@ -4,7 +4,7 @@
 
 Meteor is a Matrix chat client. It utilizes Flutter for performant cross-platform GUI, and Matrix Rust SDK for Matrix standard compliance.
 
-Communication between Dart and Rust is supported by `rinf`. FFI signal protocols have been implemented and wired to Matrix SDK flows for authentication (login/logout/session restore), room list and sync updates, room discovery and joining, direct chat user search and creation, room creation/invites/members, chat messages (fetch, send, delete, reactions, media, pagination), account info/profile updates, and encryption verification (SAS, key backup, recovery).
+Communication between Dart and Rust goes through a hand-written `dart:ffi` layer: Dart issues commands via `meteor_command` (JSON args + optional byte payload, results delivered on a `ReceivePort`), Rust pushes events through the same port (`native/hub/src/ffi/events.rs`), and hot paths like the message timeline are read synchronously via snapshot handles. DTOs are `serde_json` camelCase structs in `native/hub/src/dto` mirrored by `fromJson` models in `lib/models`. The typed Dart surface is `Hub`/`HubEvents` in `lib/services/native/hub.dart`. These are wired to Matrix SDK flows for authentication (login/logout/session restore), room list and sync updates, room discovery and joining, direct chat user search and creation, room creation/invites/members, chat messages (fetch, send, delete, reactions, media, pagination), account info/profile updates, and encryption verification (SAS, key backup, recovery).
 
 The Flutter UI is functional with the following pages: login, room list (adaptive single/two-pane layout), chat room (with message bubbles and compose bar), encryption settings, account settings, room discovery, new direct chat, and new room creation.
 
@@ -17,14 +17,13 @@ The Flutter UI is functional with the following pages: login, room list (adaptiv
 5. Provide concise introductory comments for public classes and complex components. While internal logic should remain self-explanatory (Rule 2), a high-level summary at the class/file level helps developers quickly establish context and understand the component's role.
 6. Always obtain colors from `Theme.of(context).colorScheme` (e.g., `colorScheme.primary`, `colorScheme.surface`). Define custom semantic colors as `ThemeExtension` when the built-in ColorScheme roles are insufficient.
 7. Do not hold `tokio::sync::RwLock` read guards across `.await` points. Clone the inner `Arc<Client>` inside a narrow scope, `drop` the guard immediately, and perform all async work with the cloned `Arc`. This prevents blocking writes (login/logout/sync updates) and eliminates deadlock risk.
-8. In `main()`, spawn all rinf signal handlers before any blocking async initialization (e.g., `try_restore_session`). If initialization blocks `main()`, Dart signals sent before handlers are registered will be lost.
+8. `meteor_init` must only install the Dart port and spawn work onto the tokio runtime; never block it. On Flutter hot restart the Rust runtime survives, so one-time initialization (e.g. `configure_app_data_dir`) must detect the already-initialized state and re-emit current state events instead of failing.
 9. The Matrix sync loop must use exponential backoff on failure. Use `SyncSettings::token()` to pass the previous `next_batch` token explicitly between `sync_once` calls, avoiding repeated full initial syncs.
-10. When a `rustSignalStream` is listened from multiple widgets, ensure only one listener is responsible for navigation. Other listeners should ignore success events that trigger navigation, to avoid `setState` or `SnackBar` calls after a widget has been disposed.
 
 ## Tools
 
 1. You don't need to re-write a whole source file if only a small part of it requires being changed.
-2. `rinf gen` is quick. When adding, removing, or changing rinf signal structs, or when Dart bindings in `lib/src/bindings` appear missing or stale, run `rinf gen` from the project root before checking diagnostics or building.
+2. There is no code generation for the FFI layer. When adding a command, add its arg struct and `dispatch` arm in `native/hub/src/ffi/commands.rs`, a typed wrapper in `lib/services/native/hub.dart`, and keep the DTO in `native/hub/src/dto` and the Dart `fromJson` model in sync. For events, add an emitter in `native/hub/src/ffi/events.rs` and a stream in `HubEvents`.
 
 ## Flutter
 

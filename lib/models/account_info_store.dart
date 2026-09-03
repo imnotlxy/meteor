@@ -1,34 +1,45 @@
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'dart:typed_data';
+
+import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// Caches the signed-in user's account profile so pages can render it
 /// instantly on entry instead of waiting for a fresh Rust round-trip each visit.
 class AccountInfoStore {
-  AccountInfoStore._() {
-    AccountInfoResponse.rustSignalStream.listen((signalPack) {
-      final profile = signalPack.message.toUiModel();
-      if (profile != null) {
-        _profile = profile;
-      }
-    });
-    UpdateAccountProfileResponse.rustSignalStream.listen((signalPack) {
-      if (signalPack.message.success) {
-        final profile = signalPack.message.toUiModel();
-        if (profile != null) {
-          _profile = profile;
-        }
-      }
-    });
-    LogoutResponse.rustSignalStream.listen((signalPack) {
-      if (signalPack.message.success) {
-        _profile = null;
-      }
-    });
-  }
+  AccountInfoStore._();
 
   static final AccountInfoStore instance = AccountInfoStore._();
 
   AccountProfile? _profile;
 
   AccountProfile? get profile => _profile;
+
+  /// Fetches the current profile from Rust and refreshes the cache.
+  Future<AccountProfile?> fetch() async {
+    final profile = await Hub.accountInfo();
+    if (profile != null) {
+      _profile = profile;
+    }
+    return profile;
+  }
+
+  Future<AccountProfile> update({
+    String? displayName,
+    required bool updateAvatar,
+    String? avatarContentType,
+    Uint8List? avatarBytes,
+  }) async {
+    final profile = await Hub.updateAccountProfile(
+      displayName: displayName,
+      updateAvatar: updateAvatar,
+      avatarContentType: avatarContentType,
+      avatarBytes: avatarBytes,
+    );
+    _profile = profile;
+    return profile;
+  }
+
+  void clear() {
+    _profile = null;
+  }
 }

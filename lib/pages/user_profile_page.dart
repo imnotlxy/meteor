@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/verification.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// Displays a Matrix user's public profile with quick actions from a room.
@@ -28,14 +29,9 @@ class UserProfilePage extends StatefulWidget {
 }
 
 class _UserProfilePageState extends State<UserProfilePage> {
-  late final StreamSubscription _createDirectChatSubscription;
-  late final StreamSubscription _startVerificationSubscription;
-  late final StreamSubscription _verificationStatusSubscription;
   late final StreamSubscription _verificationFlowSubscription;
   late final StreamSubscription _ignoredUsersSubscription;
-  late final StreamSubscription _setUserIgnoredSubscription;
-  late final StreamSubscription _accountInfoSubscription;
-  UserVerificationStatusResponse? _verificationStatus;
+  UserVerificationStatus? _verificationStatus;
   String? _ownUserId;
   bool _isOpeningDirectChat = false;
   bool _isStartingVerification = false;
@@ -54,72 +50,95 @@ class _UserProfilePageState extends State<UserProfilePage> {
   void initState() {
     super.initState();
     _ownUserId = AccountInfoStore.instance.profile?.matrixId;
-    _createDirectChatSubscription = CreateDirectChatResponse.rustSignalStream
-        .listen(_handleCreateDirectChatResponse);
-    _startVerificationSubscription = StartUserVerificationResponse
-        .rustSignalStream
-        .listen(_handleStartVerificationResponse);
-    _verificationStatusSubscription = UserVerificationStatusResponse
-        .rustSignalStream
-        .listen(_handleVerificationStatusResponse);
-    _verificationFlowSubscription = VerificationStatusResponse.rustSignalStream
-        .listen(_handleVerificationFlowStatusResponse);
-    _ignoredUsersSubscription = IgnoredUsersResponse.rustSignalStream.listen(
-      _handleIgnoredUsersResponse,
+    _verificationFlowSubscription = HubEvents.verificationStatus.listen(
+      _handleVerificationFlowStatus,
     );
-    _setUserIgnoredSubscription = SetUserIgnoredResponse.rustSignalStream
-        .listen(_handleSetUserIgnoredResponse);
-    _accountInfoSubscription = AccountInfoResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final matrixId = signalPack.message.matrixId;
-      if (mounted && matrixId != null) {
-        setState(() {
-          _ownUserId = matrixId;
-        });
-      }
-    });
+    _ignoredUsersSubscription = HubEvents.ignoredUsers.listen(
+      _applyIgnoredUsers,
+    );
     _refreshVerificationStatus();
-    RequestIgnoredUsers().sendSignalToRust();
+    _loadIgnoredState();
     if (_ownUserId == null) {
-      RequestAccountInfo().sendSignalToRust();
+      _loadOwnUserId();
     }
   }
 
   @override
   void dispose() {
-    _createDirectChatSubscription.cancel();
-    _startVerificationSubscription.cancel();
-    _verificationStatusSubscription.cancel();
     _verificationFlowSubscription.cancel();
     _ignoredUsersSubscription.cancel();
-    _setUserIgnoredSubscription.cancel();
-    _accountInfoSubscription.cancel();
     super.dispose();
   }
 
-  void _handleCreateDirectChatResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    if (!mounted || !_isOpeningDirectChat || response.userId != widget.userId) {
+  Future<void> _loadOwnUserId() async {
+    try {
+      final profile = await AccountInfoStore.instance.fetch();
+      if (mounted && profile != null) {
+        setState(() {
+          _ownUserId = profile.matrixId;
+        });
+      }
+    } on HubException {
+      // The profile is only used to hide self-actions; ignore failures.
+    }
+  }
+
+  Future<void> _loadIgnoredState() async {
+    try {
+      _applyIgnoredUsers(await Hub.ignoredUsers());
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingIgnoredState = false;
+      });
+      _showSnackBar(error.message);
+    }
+  }
+
+  void _applyIgnoredUsers(List<String> userIds) {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isLoadingIgnoredState = false;
+      _isIgnored = userIds.contains(widget.userId);
+    });
+  }
+
+  void _handleVerificationFlowStatus(VerificationStatus status) {
+    final activeSas = status.activeSas;
+    if (!mounted || activeSas?.userId != widget.userId) {
+      return;
+    }
+    if (activeSas?.state == SasVerificationState.done ||
+        activeSas?.state == SasVerificationState.cancelled) {
+      _refreshVerificationStatus();
+    }
+  }
+
+  Future<void> _openDirectChat() async {
+    if (_isOpeningDirectChat) {
       return;
     }
 
     setState(() {
+      _isOpeningDirectChat = true;
+    });
+    final String roomId;
+    try {
+      roomId = await Hub.createDirectChat(widget.userId);
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isOpeningDirectChat = false;
+      });
+      _showSnackBar(error.message);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
       _isOpeningDirectChat = false;
     });
-
-    if (!response.success) {
-      _showSnackBar(response.error ?? 'Failed to open direct chat');
-      return;
-    }
-
-    final roomId = response.roomId;
-    if (roomId == null) {
-      _showSnackBar('Direct chat did not return a room id');
-      return;
-    }
-
-    RequestRoomList().sendSignalToRust();
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (context) => ChatRoomPage(
@@ -131,100 +150,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     );
   }
 
-  void _handleStartVerificationResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    if (!mounted ||
-        !_isStartingVerification ||
-        response.userId != widget.userId) {
-      return;
-    }
-
-    setState(() {
-      _isStartingVerification = false;
-    });
-
-    if (!response.success) {
-      _showSnackBar(response.error ?? 'Failed to start verification');
-      _refreshVerificationStatus();
-      return;
-    }
-
-    _showSnackBar('Verification request sent');
-    _refreshVerificationStatus();
-  }
-
-  void _handleVerificationStatusResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    if (!mounted || response.userId != widget.userId) {
-      return;
-    }
-
-    setState(() {
-      _verificationStatus = response;
-    });
-  }
-
-  void _handleVerificationFlowStatusResponse(dynamic signalPack) {
-    final activeSas = signalPack.message.activeSas;
-    if (!mounted || activeSas?.userId != widget.userId) {
-      return;
-    }
-    if (activeSas?.state == SasVerificationStateData.done ||
-        activeSas?.state == SasVerificationStateData.cancelled) {
-      _refreshVerificationStatus();
-    }
-  }
-
-  void _handleIgnoredUsersResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    if (!mounted) {
-      return;
-    }
-
-    setState(() {
-      _isLoadingIgnoredState = false;
-      if (response.success) {
-        _isIgnored = response.userIds.contains(widget.userId);
-      }
-    });
-
-    if (!response.success) {
-      _showSnackBar(response.error ?? 'Failed to load ignored users');
-    }
-  }
-
-  void _handleSetUserIgnoredResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    if (!mounted || response.userId != widget.userId) {
-      return;
-    }
-
-    setState(() {
-      _isChangingIgnoredState = false;
-      if (response.success) {
-        _isIgnored = response.ignored;
-      }
-    });
-
-    if (response.success) {
-      _showSnackBar(response.ignored ? 'User blocked' : 'User unblocked');
-    } else {
-      _showSnackBar(response.error ?? 'Failed to update blocked user');
-    }
-  }
-
-  void _openDirectChat() {
-    if (_isOpeningDirectChat) {
-      return;
-    }
-
-    setState(() {
-      _isOpeningDirectChat = true;
-    });
-    CreateDirectChatRequest(userId: widget.userId).sendSignalToRust();
-  }
-
-  void _startVerification() {
+  Future<void> _startVerification() async {
     if (_isStartingVerification) {
       return;
     }
@@ -232,11 +158,30 @@ class _UserProfilePageState extends State<UserProfilePage> {
     setState(() {
       _isStartingVerification = true;
     });
-    StartUserVerificationRequest(userId: widget.userId).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.startUserVerification(widget.userId);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isStartingVerification = false;
+    });
+    _showSnackBar(error ?? 'Verification request sent');
+    _refreshVerificationStatus();
   }
 
-  void _refreshVerificationStatus() {
-    RequestUserVerificationStatus(userId: widget.userId).sendSignalToRust();
+  Future<void> _refreshVerificationStatus() async {
+    try {
+      final result = await Hub.userVerificationStatus(widget.userId);
+      if (!mounted) return;
+      setState(() {
+        _verificationStatus = result.status;
+      });
+    } on HubException {
+      // Keep the last known status; the badge simply stays unchanged.
+    }
   }
 
   Future<void> _changeIgnoredState() async {
@@ -270,13 +215,24 @@ class _UserProfilePageState extends State<UserProfilePage> {
       }
     }
 
+    final ignored = !_isIgnored;
     setState(() {
       _isChangingIgnoredState = true;
     });
-    SetUserIgnoredRequest(
-      userId: widget.userId,
-      ignored: !_isIgnored,
-    ).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.setUserIgnored(widget.userId, ignored);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isChangingIgnoredState = false;
+      if (error == null) {
+        _isIgnored = ignored;
+      }
+    });
+    _showSnackBar(error ?? (ignored ? 'User blocked' : 'User unblocked'));
   }
 
   Future<void> _copyMatrixId() async {
@@ -291,9 +247,8 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   void _showSnackBar(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -328,12 +283,11 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     sourceRoomId: widget.sourceRoomId,
                     onCopyMatrixId: _copyMatrixId,
                     verified:
-                        _verificationStatus?.status ==
-                        UserVerificationStatusData.verified,
+                        _verificationStatus == UserVerificationStatus.verified,
                   ),
                   const SizedBox(height: 18),
                   _ProfileActionRow(
-                    verificationStatus: _verificationStatus?.status,
+                    verificationStatus: _verificationStatus,
                     isOpeningDirectChat: _isOpeningDirectChat,
                     isStartingVerification: _isStartingVerification,
                     onMessage: _openDirectChat,
@@ -591,7 +545,7 @@ class _IgnoredUserAction extends StatelessWidget {
 }
 
 class _ProfileActionRow extends StatelessWidget {
-  final UserVerificationStatusData? verificationStatus;
+  final UserVerificationStatus? verificationStatus;
   final bool isOpeningDirectChat;
   final bool isStartingVerification;
   final VoidCallback onMessage;
@@ -607,8 +561,7 @@ class _ProfileActionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isVerified =
-        verificationStatus == UserVerificationStatusData.verified;
+    final isVerified = verificationStatus == UserVerificationStatus.verified;
 
     return Row(
       children: [

@@ -9,10 +9,11 @@ use super::{
         clear_verification_state, register_verification_handlers, spawn_recovery_state_listener,
     },
 };
-use crate::signals::{
-    IgnoredUsersResponse, LoginResponse, LogoutResponse, OAuthLoginUrlResponse,
-    ProbeLoginTypesResponse, SessionRestoreResponse, SsoIdentityProvider,
+use crate::dto::{
+    LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
+    SsoIdentityProvider,
 };
+use crate::ffi::events;
 use matrix_sdk::{
     Client, SessionChange,
     authentication::{
@@ -28,7 +29,6 @@ use matrix_sdk::{
     ruma::{api::client::session::get_login_types::v3::LoginType, serde::Raw},
 };
 use once_cell::sync::Lazy;
-use rinf::RustSignal;
 use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
@@ -94,6 +94,10 @@ fn stored_to_auth_session(session: StoredAuthSession) -> AuthSession {
 
 pub async fn configure_app_data_dir(path: String) {
     if APP_DATA_DIR.set(PathBuf::from(path)).is_err() {
+        // Flutter hot restart: the runtime and client survived, only Dart
+        // state was lost, so just report the current session state.
+        let restored = CLIENT.read().await.is_some();
+        events::session_restored(restored);
         return;
     }
     try_restore_session().await;
@@ -155,7 +159,7 @@ fn remove_stored_session() {
 
 pub async fn try_restore_session() {
     let Some(stored) = read_stored_session() else {
-        SessionRestoreResponse { restored: false }.send_signal_to_dart();
+        events::session_restored(false);
         return;
     };
 
@@ -175,7 +179,7 @@ pub async fn try_restore_session() {
         Ok(c) => Arc::new(c),
         Err(_) => {
             remove_stored_session();
-            SessionRestoreResponse { restored: false }.send_signal_to_dart();
+            events::session_restored(false);
             return;
         }
     };
@@ -183,16 +187,16 @@ pub async fn try_restore_session() {
     let session = stored_to_auth_session(stored.session);
     if client.restore_session(session).await.is_err() {
         remove_stored_session();
-        SessionRestoreResponse { restored: false }.send_signal_to_dart();
+        events::session_restored(false);
         return;
     }
 
     if start_sync(client.clone()).await.is_err() {
-        SessionRestoreResponse { restored: false }.send_signal_to_dart();
+        events::session_restored(false);
         return;
     }
 
-    SessionRestoreResponse { restored: true }.send_signal_to_dart();
+    events::session_restored(true);
 }
 
 async fn clear_existing_session() {
@@ -398,16 +402,19 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         };
     }
 
-    LoginResponse {
+    let response = LoginResponse {
         success: true,
         error: None,
-    }
+    };
+    events::login_completed(&response);
+    response
 }
 
 pub async fn logout() -> LogoutResponse {
     let client_guard = CLIENT.read().await;
     let Some(client) = client_guard.as_ref().cloned() else {
         remove_stored_session();
+        events::logged_out();
         return LogoutResponse { success: true };
     };
     drop(client_guard);
@@ -427,6 +434,9 @@ pub async fn logout() -> LogoutResponse {
     clear_room_timelines().await;
     remove_stored_session();
 
+    if logout_ok {
+        events::logged_out();
+    }
     LogoutResponse { success: logout_ok }
 }
 
@@ -722,28 +732,25 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     clear_pending_oauth_state().await;
 
     if let Err(e) = start_sync(client).await {
-        LoginResponse {
+        events::login_completed(&LoginResponse {
             success: false,
             error: Some(format!("Failed to start sync: {}", e)),
-        }
-        .send_signal_to_dart();
+        });
         return;
     }
 
-    LoginResponse {
+    events::login_completed(&LoginResponse {
         success: true,
         error: None,
-    }
-    .send_signal_to_dart();
+    });
 }
 
 async fn complete_oauth_login_failed(error: impl Into<String>) {
     clear_pending_oauth_state().await;
-    LoginResponse {
+    events::login_completed(&LoginResponse {
         success: false,
         error: Some(error.into()),
-    }
-    .send_signal_to_dart();
+    });
 }
 
 pub async fn oauth_complete_from_redirect(redirect_url: String) {
@@ -883,12 +890,7 @@ fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) 
                     let Some(user_ids) = user_ids else {
                         break;
                     };
-                    IgnoredUsersResponse {
-                        user_ids,
-                        success: true,
-                        error: None,
-                    }
-                    .send_signal_to_dart();
+                    events::ignored_users(&user_ids);
                 }
             }
         }

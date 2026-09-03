@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/verification.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 
 /// Lets the user verify this Matrix device through recovery or emoji SAS.
@@ -13,128 +14,36 @@ class EncryptionPage extends StatefulWidget {
   State<EncryptionPage> createState() => _EncryptionPageState();
 }
 
+/// Outcome of a backup enable/reset request shown inside the dialog.
+class _BackupResult {
+  final String? recoveryKey;
+  final String? error;
+
+  const _BackupResult({this.recoveryKey, this.error});
+
+  bool get success => error == null;
+}
+
 class _EncryptionPageState extends State<EncryptionPage> {
   final _recoveryKeyController = TextEditingController();
-  late final StreamSubscription _statusSubscription;
-  late final StreamSubscription _recoverSubscription;
-  late final StreamSubscription _enableBackupSubscription;
-  late final StreamSubscription _resetBackupSubscription;
-  late final StreamSubscription _startSasSubscription;
-  late final StreamSubscription _confirmSasSubscription;
+  late final StreamSubscription<VerificationStatus> _statusSubscription;
   late final Timer _statusRefreshTimer;
 
-  VerificationStatusResponse? _status;
+  VerificationStatus? _status;
   bool _isRecovering = false;
   bool _isEnablingBackup = false;
   bool _isResettingBackup = false;
   bool _isStartingSas = false;
   bool _isConfirming = false;
-  final _activeSasNotifier = ValueNotifier<SasVerificationData?>(null);
+  final _activeSasNotifier = ValueNotifier<SasVerification?>(null);
   final _isStartingSasNotifier = ValueNotifier<bool>(false);
-  Completer<EnableBackupResponse>? _enableBackupCompleter;
-  Completer<ResetBackupResponse>? _resetBackupCompleter;
-  Completer<ConfirmSasVerificationResponse>? _confirmSasCompleter;
   String? _lastStatusError;
   DateTime? _lastStatusErrorAt;
 
   @override
   void initState() {
     super.initState();
-    _statusSubscription = VerificationStatusResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      if (!mounted) return;
-      setState(() {
-        _status = signalPack.message;
-      });
-      _activeSasNotifier.value = signalPack.message.activeSas;
-      final error = signalPack.message.error;
-      if (error != null) {
-        _showStatusErrorSnackBar(error);
-      }
-    });
-    _recoverSubscription = RecoverWithKeyResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      if (!mounted) return;
-      setState(() {
-        _isRecovering = false;
-      });
-      if (signalPack.message.success) {
-        _recoveryKeyController.clear();
-        _showSnackBar('Recovery key accepted');
-      } else {
-        _showSnackBar(signalPack.message.error ?? 'Recovery failed');
-      }
-    });
-    _enableBackupSubscription = EnableBackupResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      if (!mounted) return;
-      setState(() {
-        _isEnablingBackup = false;
-      });
-      final completer = _enableBackupCompleter;
-      if (completer != null && !completer.isCompleted) {
-        completer.complete(signalPack.message);
-      } else if (!signalPack.message.success) {
-        _showSnackBar(signalPack.message.error ?? 'Failed to enable backup');
-      }
-    });
-    _resetBackupSubscription = ResetBackupResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      if (!mounted) return;
-      setState(() {
-        _isResettingBackup = false;
-      });
-      final completer = _resetBackupCompleter;
-      if (completer != null && !completer.isCompleted) {
-        completer.complete(signalPack.message);
-      } else if (!signalPack.message.success) {
-        _showSnackBar(signalPack.message.error ?? 'Failed to reset backup');
-      }
-    });
-    _startSasSubscription = StartSasVerificationResponse.rustSignalStream
-        .listen((signalPack) {
-          if (!mounted) return;
-          setState(() {
-            _isStartingSas = false;
-          });
-          _isStartingSasNotifier.value = false;
-          if (!signalPack.message.success) {
-            _showSnackBar(
-              signalPack.message.error ?? 'Failed to start emoji verification',
-            );
-          } else {
-            RequestVerificationStatus().sendSignalToRust();
-          }
-        });
-    _confirmSasSubscription = ConfirmSasVerificationResponse.rustSignalStream
-        .listen((signalPack) {
-          if (!mounted) return;
-          setState(() {
-            _isConfirming = false;
-          });
-          if (signalPack.message.success) {
-            final completer = _confirmSasCompleter;
-            if (completer != null && !completer.isCompleted) {
-              completer.complete(signalPack.message);
-            } else {
-              _showSnackBar('Emoji verification confirmed');
-            }
-          } else {
-            final completer = _confirmSasCompleter;
-            if (completer != null && !completer.isCompleted) {
-              completer.complete(signalPack.message);
-            } else {
-              _showSnackBar(
-                signalPack.message.error ?? 'Failed to confirm verification',
-              );
-            }
-          }
-        });
-
+    _statusSubscription = HubEvents.verificationStatus.listen(_applyStatus);
     _refresh();
     _statusRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted) return;
@@ -145,11 +54,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
   @override
   void dispose() {
     _statusSubscription.cancel();
-    _recoverSubscription.cancel();
-    _enableBackupSubscription.cancel();
-    _resetBackupSubscription.cancel();
-    _startSasSubscription.cancel();
-    _confirmSasSubscription.cancel();
     _statusRefreshTimer.cancel();
     _recoveryKeyController.dispose();
     _activeSasNotifier.dispose();
@@ -157,11 +61,23 @@ class _EncryptionPageState extends State<EncryptionPage> {
     super.dispose();
   }
 
+  void _applyStatus(VerificationStatus status) {
+    if (!mounted) return;
+    setState(() {
+      _status = status;
+    });
+    _activeSasNotifier.value = status.activeSas;
+    final error = status.error;
+    if (error != null) {
+      _showStatusErrorSnackBar(error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = _status;
     final needsVerification =
-        status?.ownDeviceStatus != OwnDeviceVerificationStatusData.verified;
+        status?.ownDeviceStatus != OwnDeviceVerificationStatus.verified;
 
     return Scaffold(
       appBar: AppBar(
@@ -215,8 +131,12 @@ class _EncryptionPageState extends State<EncryptionPage> {
     );
   }
 
-  void _refresh() {
-    RequestVerificationStatus().sendSignalToRust();
+  Future<void> _refresh() async {
+    try {
+      _applyStatus(await Hub.verificationStatus());
+    } on HubException catch (error) {
+      _showStatusErrorSnackBar(error.message);
+    }
   }
 
   void _refreshIfNeeded() {
@@ -228,12 +148,12 @@ class _EncryptionPageState extends State<EncryptionPage> {
         status.activeSas != null ||
         _isStartingSas ||
         _isConfirming ||
-        status.ownDeviceStatus != OwnDeviceVerificationStatusData.verified) {
+        status.ownDeviceStatus != OwnDeviceVerificationStatus.verified) {
       _refresh();
     }
   }
 
-  void _recoverWithKey() {
+  Future<void> _recoverWithKey() async {
     final recoveryKey = _recoveryKeyController.text.trim();
     if (recoveryKey.isEmpty) {
       _showSnackBar('Enter your recovery key');
@@ -243,114 +163,86 @@ class _EncryptionPageState extends State<EncryptionPage> {
     setState(() {
       _isRecovering = true;
     });
-    RecoverWithKeyRequest(recoveryKey: recoveryKey).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.recoverWithKey(recoveryKey);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isRecovering = false;
+    });
+    if (error == null) {
+      _recoveryKeyController.clear();
+      _showSnackBar('Recovery key accepted');
+    } else {
+      _showSnackBar(error);
+    }
+    _refresh();
   }
 
   Future<void> _showEnableBackupDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        var isLoading = false;
-        EnableBackupResponse? response;
-
-        return StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('Enable backup'),
-            content: _BackupDialogContent(
-              isLoading: isLoading,
-              recoveryKey: response?.recoveryKey,
-              error: response?.success == false
-                  ? response?.error ?? 'Failed to enable backup'
-                  : null,
-              idleMessage: 'Create a recovery key for this account.',
-              loadingMessage: 'Generating encrypted backup...',
-              successMessage:
-                  'Save this recovery key now. It will not be shown again.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: isLoading
-                    ? null
-                    : () => Navigator.of(dialogContext).pop(),
-                child: Text(response?.success == true ? 'Close' : 'Cancel'),
-              ),
-              if (response?.recoveryKey != null)
-                FilledButton.tonalIcon(
-                  onPressed: () => _copyRecoveryKey(response!.recoveryKey!),
-                  icon: const Icon(Icons.copy),
-                  label: const Text('Copy key'),
-                )
-              else
-                FilledButton(
-                  onPressed: isLoading
-                      ? null
-                      : () async {
-                          setDialogState(() {
-                            isLoading = true;
-                            response = null;
-                          });
-                          final result = await _enableBackup();
-                          if (!dialogContext.mounted) return;
-                          setDialogState(() {
-                            isLoading = false;
-                            response = result;
-                          });
-                        },
-                  child: const Text('Enable backup'),
-                ),
-            ],
-          ),
-        );
-      },
+    await _showBackupDialog(
+      title: 'Enable backup',
+      idleMessage: 'Create a recovery key for this account.',
+      loadingMessage: 'Generating encrypted backup...',
+      successMessage: 'Save this recovery key now. It will not be shown again.',
+      actionLabel: 'Enable backup',
+      destructive: false,
+      run: _enableBackup,
     );
-  }
-
-  Future<EnableBackupResponse> _enableBackup() {
-    final completer = Completer<EnableBackupResponse>();
-    _enableBackupCompleter = completer;
-    setState(() {
-      _isEnablingBackup = true;
-    });
-    EnableBackupRequest().sendSignalToRust();
-    return completer.future.whenComplete(() {
-      if (_enableBackupCompleter == completer) {
-        _enableBackupCompleter = null;
-      }
-    });
   }
 
   Future<void> _showResetBackupDialog() async {
+    await _showBackupDialog(
+      title: 'Reset backup',
+      idleMessage: 'Replace your current backup and create a new recovery key.',
+      loadingMessage: 'Resetting encrypted backup...',
+      successMessage:
+          'Save this new recovery key now. It will not be shown again.',
+      actionLabel: 'Reset backup',
+      destructive: true,
+      run: _resetBackup,
+    );
+  }
+
+  Future<void> _showBackupDialog({
+    required String title,
+    required String idleMessage,
+    required String loadingMessage,
+    required String successMessage,
+    required String actionLabel,
+    required bool destructive,
+    required Future<_BackupResult> Function() run,
+  }) async {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
         var isLoading = false;
-        ResetBackupResponse? response;
+        _BackupResult? result;
 
         return StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
-            title: const Text('Reset backup'),
+            title: Text(title),
             content: _BackupDialogContent(
               isLoading: isLoading,
-              recoveryKey: response?.recoveryKey,
-              error: response?.success == false
-                  ? response?.error ?? 'Failed to reset backup'
-                  : null,
-              idleMessage:
-                  'Replace your current backup and create a new recovery key.',
-              loadingMessage: 'Resetting encrypted backup...',
-              successMessage:
-                  'Save this new recovery key now. It will not be shown again.',
+              recoveryKey: result?.recoveryKey,
+              error: result?.error,
+              idleMessage: idleMessage,
+              loadingMessage: loadingMessage,
+              successMessage: successMessage,
             ),
             actions: [
               TextButton(
                 onPressed: isLoading
                     ? null
                     : () => Navigator.of(dialogContext).pop(),
-                child: Text(response?.success == true ? 'Close' : 'Cancel'),
+                child: Text(result?.success == true ? 'Close' : 'Cancel'),
               ),
-              if (response?.recoveryKey != null)
+              if (result?.recoveryKey != null)
                 FilledButton.tonalIcon(
-                  onPressed: () => _copyRecoveryKey(response!.recoveryKey!),
+                  onPressed: () => _copyRecoveryKey(result!.recoveryKey!),
                   icon: const Icon(Icons.copy),
                   label: const Text('Copy key'),
                 )
@@ -361,20 +253,24 @@ class _EncryptionPageState extends State<EncryptionPage> {
                       : () async {
                           setDialogState(() {
                             isLoading = true;
-                            response = null;
+                            result = null;
                           });
-                          final result = await _resetBackup();
+                          final outcome = await run();
                           if (!dialogContext.mounted) return;
                           setDialogState(() {
                             isLoading = false;
-                            response = result;
+                            result = outcome;
                           });
                         },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.error,
-                    foregroundColor: Theme.of(context).colorScheme.onError,
-                  ),
-                  child: const Text('Reset backup'),
+                  style: destructive
+                      ? FilledButton.styleFrom(
+                          backgroundColor: Theme.of(context).colorScheme.error,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onError,
+                        )
+                      : null,
+                  child: Text(actionLabel),
                 ),
             ],
           ),
@@ -383,18 +279,40 @@ class _EncryptionPageState extends State<EncryptionPage> {
     );
   }
 
-  Future<ResetBackupResponse> _resetBackup() {
-    final completer = Completer<ResetBackupResponse>();
-    _resetBackupCompleter = completer;
+  Future<_BackupResult> _enableBackup() async {
+    setState(() {
+      _isEnablingBackup = true;
+    });
+    try {
+      return _BackupResult(recoveryKey: await Hub.enableBackup());
+    } on HubException catch (error) {
+      return _BackupResult(error: error.message);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isEnablingBackup = false;
+        });
+      }
+      _refresh();
+    }
+  }
+
+  Future<_BackupResult> _resetBackup() async {
     setState(() {
       _isResettingBackup = true;
     });
-    ResetBackupRequest().sendSignalToRust();
-    return completer.future.whenComplete(() {
-      if (_resetBackupCompleter == completer) {
-        _resetBackupCompleter = null;
+    try {
+      return _BackupResult(recoveryKey: await Hub.resetBackup());
+    } on HubException catch (error) {
+      return _BackupResult(error: error.message);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isResettingBackup = false;
+        });
       }
-    });
+      _refresh();
+    }
   }
 
   void _copyRecoveryKey(String recoveryKey) {
@@ -407,14 +325,33 @@ class _EncryptionPageState extends State<EncryptionPage> {
       _isStartingSas = true;
     });
     _isStartingSasNotifier.value = true;
-    StartSasVerificationRequest(deviceId: deviceId).sendSignalToRust();
+    unawaited(_startSas(deviceId));
     await _showSasVerificationDialog();
   }
 
+  Future<void> _startSas(String deviceId) async {
+    String? error;
+    try {
+      await Hub.startSasVerification(deviceId);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isStartingSas = false;
+    });
+    _isStartingSasNotifier.value = false;
+    if (error != null) {
+      _showSnackBar(error);
+    } else {
+      _refresh();
+    }
+  }
+
   Future<void> _showSasVerificationDialog() async {
-    PollSasVerificationRequest().sendSignalToRust();
+    unawaited(Hub.pollSasVerification());
     final pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      PollSasVerificationRequest().sendSignalToRust();
+      unawaited(Hub.pollSasVerification());
     });
 
     try {
@@ -432,7 +369,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
               builder: (context, isStarting, child) => ValueListenableBuilder(
                 valueListenable: _activeSasNotifier,
                 builder: (context, sas, child) {
-                  if (sas?.state == SasVerificationStateData.done &&
+                  if (sas?.state == SasVerificationState.done &&
                       !didFinishVerification) {
                     didFinishVerification = true;
                     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -442,7 +379,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
                     });
                   }
                   final canConfirm =
-                      sas?.state == SasVerificationStateData.readyToCompare &&
+                      sas?.state == SasVerificationState.readyToCompare &&
                       sas?.emojis.isNotEmpty == true &&
                       !isWaitingForOtherDevice;
 
@@ -457,7 +394,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
                     actions: [
                       TextButton(
                         onPressed: () {
-                          CancelSasVerificationRequest().sendSignalToRust();
+                          unawaited(Hub.cancelSasVerification());
                           Navigator.of(dialogContext).pop();
                         },
                         child: const Text('Cancel'),
@@ -469,11 +406,10 @@ class _EncryptionPageState extends State<EncryptionPage> {
                                   isConfirming = true;
                                   error = null;
                                 });
-                                final result = await _confirmSas();
+                                final confirmError = await _confirmSas();
                                 if (!dialogContext.mounted) return;
-                                if (result.success) {
-                                  PollSasVerificationRequest()
-                                      .sendSignalToRust();
+                                if (confirmError == null) {
+                                  unawaited(Hub.pollSasVerification());
                                   setDialogState(() {
                                     isConfirming = false;
                                     isWaitingForOtherDevice = true;
@@ -482,9 +418,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
                                 }
                                 setDialogState(() {
                                   isConfirming = false;
-                                  error =
-                                      result.error ??
-                                      'Failed to confirm verification';
+                                  error = confirmError;
                                 });
                               }
                             : null,
@@ -512,29 +446,33 @@ class _EncryptionPageState extends State<EncryptionPage> {
       );
     } finally {
       pollTimer.cancel();
-      RequestVerificationStatus().sendSignalToRust();
+      _refresh();
     }
   }
 
-  Future<ConfirmSasVerificationResponse> _confirmSas() {
-    final completer = Completer<ConfirmSasVerificationResponse>();
-    _confirmSasCompleter = completer;
+  /// Returns an error message, or null when the confirmation succeeded.
+  Future<String?> _confirmSas() async {
     setState(() {
       _isConfirming = true;
     });
-    ConfirmSasVerificationRequest().sendSignalToRust();
-    return completer.future.whenComplete(() {
-      if (_confirmSasCompleter == completer) {
-        _confirmSasCompleter = null;
+    try {
+      await Hub.confirmSasVerification();
+      return null;
+    } on HubException catch (error) {
+      return error.message;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isConfirming = false;
+        });
       }
-    });
+    }
   }
 
   void _showSnackBar(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _showStatusErrorSnackBar(String message) {
@@ -612,7 +550,7 @@ class _BackupDialogContent extends StatelessWidget {
 }
 
 class _BackupSection extends StatelessWidget {
-  final RecoveryStateData recoveryState;
+  final RecoveryState recoveryState;
   final bool isEnabling;
   final bool isResetting;
   final VoidCallback onEnable;
@@ -628,7 +566,7 @@ class _BackupSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final backupEnabled = recoveryState == RecoveryStateData.enabled;
+    final backupEnabled = recoveryState == RecoveryState.enabled;
     final isBusy = isEnabling || isResetting;
     final colorScheme = Theme.of(context).colorScheme;
 
@@ -686,7 +624,7 @@ class _BackupSection extends StatelessWidget {
 }
 
 class _StatusSection extends StatelessWidget {
-  final VerificationStatusResponse status;
+  final VerificationStatus status;
 
   const _StatusSection({required this.status});
 
@@ -694,7 +632,7 @@ class _StatusSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final verified =
-        status.ownDeviceStatus == OwnDeviceVerificationStatusData.verified;
+        status.ownDeviceStatus == OwnDeviceVerificationStatus.verified;
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -723,12 +661,12 @@ class _StatusSection extends StatelessWidget {
     );
   }
 
-  String _recoveryStateLabel(RecoveryStateData state) {
+  String _recoveryStateLabel(RecoveryState state) {
     return switch (state) {
-      RecoveryStateData.enabled => 'enabled',
-      RecoveryStateData.disabled => 'disabled',
-      RecoveryStateData.incomplete => 'incomplete',
-      RecoveryStateData.unknown => 'unknown',
+      RecoveryState.enabled => 'enabled',
+      RecoveryState.disabled => 'disabled',
+      RecoveryState.incomplete => 'incomplete',
+      RecoveryState.unknown => 'unknown',
     };
   }
 }
@@ -783,7 +721,7 @@ class _RecoveryKeySection extends StatelessWidget {
 }
 
 class _DeviceListSection extends StatelessWidget {
-  final List<VerificationDeviceData> devices;
+  final List<VerificationDevice> devices;
   final bool isStarting;
   final ValueChanged<String> onStart;
 
@@ -841,7 +779,7 @@ class _DeviceListSection extends StatelessWidget {
 }
 
 class _SasSection extends StatelessWidget {
-  final SasVerificationData sas;
+  final SasVerification sas;
   final bool isConfirming;
   final VoidCallback onOpen;
 

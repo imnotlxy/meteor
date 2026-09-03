@@ -9,6 +9,7 @@ mod session;
 mod timeline;
 mod timeline_projection;
 mod timeline_queries;
+pub mod timeline_snapshot;
 mod verification;
 
 pub use account::{current_account_info, ignored_users, set_user_ignored, update_account_profile};
@@ -29,8 +30,8 @@ pub use session::{
     configure_app_data_dir, login, logout, oauth_abort_login, oauth_complete_from_redirect,
     oauth_login, probe_login_types,
 };
-pub use timeline::load_previous_room_messages;
-pub use timeline_queries::{get_room_messages, load_room_media_page, search_room_messages};
+pub use timeline::{load_previous_room_messages, open_room_timeline};
+pub use timeline_queries::{load_room_media_page, search_room_messages};
 pub use verification::{
     accept_pending_sas_verification, cancel_sas_verification, confirm_sas_verification,
     current_verification_status, enable_backup, poll_sas_verification, recover_with_key,

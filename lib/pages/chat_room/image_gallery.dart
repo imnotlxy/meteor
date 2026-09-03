@@ -30,14 +30,14 @@ class _GalleryImageItem {
     );
   }
 
-  factory _GalleryImageItem.fromData(RoomMediaItemData data) {
+  factory _GalleryImageItem.fromData(RoomMediaItem data) {
     return _GalleryImageItem(
       messageId: data.messageId,
       imageSource: data.imageSource,
       imageThumbnailSource: data.imageThumbnailSource,
       imageWidth: data.imageWidth,
       imageHeight: data.imageHeight,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(data.timestampMillis),
+      timestamp: data.timestamp,
     );
   }
 }
@@ -66,7 +66,6 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
 
   late final PageController _pageController;
   late final FocusNode _focusNode;
-  late final StreamSubscription _mediaPageSubscription;
   late List<_GalleryImageItem> _images;
   late int _currentIndex;
   double _activeScale = 1;
@@ -84,21 +83,10 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     _currentIndex = widget.initialIndex.clamp(0, _images.length - 1);
     _pageController = PageController(initialPage: _currentIndex);
     _focusNode = FocusNode();
-    _mediaPageSubscription = RoomMediaPageResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId) {
-        return;
-      }
-
-      _handleMediaPageResponse(response);
-    });
   }
 
   @override
   void dispose() {
-    _mediaPageSubscription.cancel();
     _pageController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -195,7 +183,7 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     return false;
   }
 
-  void _loadOlderImages({required bool openLoadedPage}) {
+  Future<void> _loadOlderImages({required bool openLoadedPage}) async {
     if (_isLoadingOlder || _hasReachedOldest || _images.isEmpty) {
       return;
     }
@@ -204,15 +192,17 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
       _isLoadingOlder = true;
       _openLoadedOlderPage = openLoadedPage;
     });
-    RequestRoomMediaPage(
-      roomId: widget.roomId,
+    final page = await _fetchMediaPage(
       anchorMessageId: _images.first.messageId,
       direction: RoomMediaPageDirection.older,
-      limit: _mediaPageSize,
-    ).sendSignalToRust();
+    );
+    if (!mounted) {
+      return;
+    }
+    _handleOlderMediaPageResponse(page);
   }
 
-  void _loadNewerImages({required bool openLoadedPage}) {
+  Future<void> _loadNewerImages({required bool openLoadedPage}) async {
     if (_isLoadingNewer || _hasReachedNewest || _images.isEmpty) {
       return;
     }
@@ -221,29 +211,37 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
       _isLoadingNewer = true;
       _openLoadedNewerPage = openLoadedPage;
     });
-    RequestRoomMediaPage(
-      roomId: widget.roomId,
+    final page = await _fetchMediaPage(
       anchorMessageId: _images.last.messageId,
       direction: RoomMediaPageDirection.newer,
-      limit: _mediaPageSize,
-    ).sendSignalToRust();
+    );
+    if (!mounted) {
+      return;
+    }
+    _handleNewerMediaPageResponse(page);
   }
 
-  void _handleMediaPageResponse(RoomMediaPageResponse response) {
-    switch (response.direction) {
-      case RoomMediaPageDirection.older:
-        _handleOlderMediaPageResponse(response);
-      case RoomMediaPageDirection.newer:
-        _handleNewerMediaPageResponse(response);
+  /// Fetches a media page, treating failures as an empty, non-terminal page.
+  Future<RoomMediaPage> _fetchMediaPage({
+    required String anchorMessageId,
+    required RoomMediaPageDirection direction,
+  }) async {
+    try {
+      return await Hub.roomMediaPage(
+        roomId: widget.roomId,
+        anchorMessageId: anchorMessageId,
+        direction: direction,
+        limit: _mediaPageSize,
+      );
+    } on HubException {
+      return const RoomMediaPage(items: [], reachedBoundary: false);
     }
   }
 
-  void _handleOlderMediaPageResponse(RoomMediaPageResponse response) {
-    final newItems = response.success
-        ? _deduplicateMediaItems(
-            response.items.map(_GalleryImageItem.fromData),
-          ).toList(growable: false)
-        : const <_GalleryImageItem>[];
+  void _handleOlderMediaPageResponse(RoomMediaPage response) {
+    final newItems = _deduplicateMediaItems(
+      response.items.map(_GalleryImageItem.fromData),
+    ).toList(growable: false);
     final targetIndex = _openLoadedOlderPage && newItems.isNotEmpty
         ? newItems.length - 1
         : _currentIndex + newItems.length;
@@ -263,12 +261,10 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     }
   }
 
-  void _handleNewerMediaPageResponse(RoomMediaPageResponse response) {
-    final newItems = response.success
-        ? _deduplicateMediaItems(
-            response.items.map(_GalleryImageItem.fromData),
-          ).toList(growable: false)
-        : const <_GalleryImageItem>[];
+  void _handleNewerMediaPageResponse(RoomMediaPage response) {
+    final newItems = _deduplicateMediaItems(
+      response.items.map(_GalleryImageItem.fromData),
+    ).toList(growable: false);
     final shouldOpenLoadedPage = _openLoadedNewerPage && newItems.isNotEmpty;
     final targetIndex = shouldOpenLoadedPage ? _images.length : _currentIndex;
 

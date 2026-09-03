@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/discovery.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// Lets room members search Matrix users and invite them to an existing room.
 class InviteUsersPage extends StatefulWidget {
@@ -21,8 +21,6 @@ class InviteUsersPage extends StatefulWidget {
 
 class _InviteUsersPageState extends State<InviteUsersPage> {
   final TextEditingController _searchController = TextEditingController();
-  late final StreamSubscription _usersSubscription;
-  late final StreamSubscription _inviteSubscription;
   Timer? _searchDebounce;
   List<DirectChatUserEntry> _results = const [];
   final Set<String> _pendingUserIds = <String>{};
@@ -30,50 +28,8 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
   bool _isSearching = false;
 
   @override
-  void initState() {
-    super.initState();
-    _usersSubscription = DirectChatUsersResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.query != _searchController.text.trim()) {
-        return;
-      }
-
-      setState(() {
-        _results = response.toUiModels();
-        _isSearching = false;
-      });
-    });
-    _inviteSubscription = InviteUserToRoomResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId) {
-        return;
-      }
-
-      setState(() {
-        _pendingUserIds.remove(response.userId);
-        if (response.success) {
-          _invitedUserIds.add(response.userId);
-        }
-      });
-
-      final message = response.success
-          ? 'Invite sent to ${response.userId}'
-          : response.error ?? 'Failed to invite ${response.userId}';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-    });
-  }
-
-  @override
   void dispose() {
     _searchDebounce?.cancel();
-    _usersSubscription.cancel();
-    _inviteSubscription.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -89,7 +45,7 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
     );
   }
 
-  void _sendSearchRequest() {
+  Future<void> _sendSearchRequest() async {
     final query = _searchController.text.trim();
     if (query.isEmpty) {
       setState(() {
@@ -99,10 +55,23 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
       return;
     }
 
-    RequestDirectChatUsers(query: query).sendSignalToRust();
+    final List<DirectChatUserEntry> results;
+    try {
+      results = await Hub.searchDirectChatUsers(query);
+    } on HubException {
+      return;
+    }
+    // Ignore results for queries the user has already typed past.
+    if (!mounted || query != _searchController.text.trim()) {
+      return;
+    }
+    setState(() {
+      _results = results;
+      _isSearching = false;
+    });
   }
 
-  void _inviteUser(DirectChatUserEntry user) {
+  Future<void> _inviteUser(DirectChatUserEntry user) async {
     if (_pendingUserIds.contains(user.mxid) ||
         _invitedUserIds.contains(user.mxid)) {
       return;
@@ -111,10 +80,22 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
     setState(() {
       _pendingUserIds.add(user.mxid);
     });
-    InviteUserToRoomRequest(
-      roomId: widget.roomId,
-      userId: user.mxid,
-    ).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.inviteUserToRoom(widget.roomId, user.mxid);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _pendingUserIds.remove(user.mxid);
+      if (error == null) {
+        _invitedUserIds.add(user.mxid);
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? 'Invite sent to ${user.mxid}')),
+    );
   }
 
   @override
@@ -214,9 +195,8 @@ class _EmptyInviteSearchState extends StatelessWidget {
       child: Text(
         'Search for a Matrix user to invite.',
         textAlign: TextAlign.center,
-        style: Theme.of(
-          context,
-        ).textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+        style: Theme.of(context).textTheme.bodyMedium
+            ?.copyWith(color: colorScheme.onSurfaceVariant),
       ),
     );
   }

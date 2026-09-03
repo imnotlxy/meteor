@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/discovery.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// Discover page for finding public rooms from Matrix room directories.
@@ -16,8 +16,6 @@ class DiscoverPage extends StatefulWidget {
 class _DiscoverPageState extends State<DiscoverPage> {
   late final TextEditingController _homeserverController;
   late final TextEditingController _queryController;
-  late final StreamSubscription _discoverSubscription;
-  late final StreamSubscription _joinSubscription;
   Timer? _debounce;
   late final FocusNode _homeserverFocusNode;
   List<DiscoverRoomEntry> _results = const [];
@@ -36,26 +34,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
           setState(() => _homeserverExpanded = false);
         }
       });
-    _discoverSubscription = DiscoverRoomsResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted ||
-          response.homeserver != _normalizedHomeserver() ||
-          response.query != _queryController.text.trim()) {
-        return;
-      }
-
-      setState(() {
-        _results = response.toUiModels();
-        _isLoading = false;
-      });
-    });
-    _joinSubscription = JoinDiscoveredRoomResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      _handleJoinResponse(signalPack.message);
-    });
     _homeserverController.addListener(_scheduleDiscoverRequest);
     _queryController.addListener(_scheduleDiscoverRequest);
     _sendDiscoverRequest();
@@ -64,8 +42,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _discoverSubscription.cancel();
-    _joinSubscription.cancel();
     _homeserverFocusNode.dispose();
     _homeserverController.dispose();
     _queryController.dispose();
@@ -81,17 +57,31 @@ class _DiscoverPageState extends State<DiscoverPage> {
     _debounce = Timer(const Duration(milliseconds: 250), _sendDiscoverRequest);
   }
 
-  void _sendDiscoverRequest() {
+  Future<void> _sendDiscoverRequest() async {
     setState(() {
       _isLoading = true;
     });
-    RequestDiscoverRooms(
-      homeserver: _normalizedHomeserver(),
-      query: _queryController.text.trim(),
-    ).sendSignalToRust();
+    final homeserver = _normalizedHomeserver();
+    final query = _queryController.text.trim();
+    final List<DiscoverRoomEntry> results;
+    try {
+      results = await Hub.discoverRooms(homeserver: homeserver, query: query);
+    } on HubException {
+      return;
+    }
+    // Drop stale results once the inputs have moved on.
+    if (!mounted ||
+        homeserver != _normalizedHomeserver() ||
+        query != _queryController.text.trim()) {
+      return;
+    }
+    setState(() {
+      _results = results;
+      _isLoading = false;
+    });
   }
 
-  void _joinRoom(DiscoverRoomEntry room) {
+  Future<void> _joinRoom(DiscoverRoomEntry room) async {
     final identifier = _joinIdentifier(room);
     if (_pendingJoinIdentifiers.contains(identifier)) {
       return;
@@ -100,30 +90,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
     setState(() {
       _pendingJoinIdentifiers.add(identifier);
     });
-    JoinDiscoveredRoomRequest(roomIdOrAlias: identifier).sendSignalToRust();
-  }
-
-  void _handleJoinResponse(JoinDiscoveredRoomResponse response) {
-    if (!mounted || !_pendingJoinIdentifiers.contains(response.roomIdOrAlias)) {
+    String? error;
+    try {
+      await Hub.joinDiscoveredRoom(identifier);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) {
       return;
     }
-
     setState(() {
-      _pendingJoinIdentifiers.remove(response.roomIdOrAlias);
+      _pendingJoinIdentifiers.remove(identifier);
     });
-
-    if (!response.success) {
-      final message = response.error ?? 'Failed to join room';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-      return;
-    }
-
-    RequestRoomList().sendSignalToRust();
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Joined room')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(error ?? 'Joined room')));
   }
 
   String _joinIdentifier(DiscoverRoomEntry room) {

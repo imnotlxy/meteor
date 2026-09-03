@@ -10,7 +10,7 @@ use matrix_sdk::{
 };
 
 use super::{rooms::push_room_list_update_for_client, session::current_client};
-use crate::signals::{DirectChatUserData, DiscoverRoomData};
+use crate::dto::{DirectChatUserData, DiscoverRoomData};
 
 pub async fn discover_public_rooms(homeserver: &str, query: &str) -> Vec<DiscoverRoomData> {
     let Ok(client) = current_client().await else {

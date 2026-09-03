@@ -682,7 +682,14 @@ class _MessageBubble extends StatelessWidget {
         if (eventId == null) {
           return;
         }
-        DeleteChatMessage(roomId: roomId, eventId: eventId).sendSignalToRust();
+        try {
+          await Hub.deleteMessage(roomId, eventId);
+        } on HubException catch (error) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(error.message)));
+          }
+        }
       case _MessageContextAction.transcribeAudio:
         await _MessageAudioTranscriptionRepository.instance.transcribe(
           roomId: roomId,
@@ -842,11 +849,21 @@ class _MessageBubble extends StatelessWidget {
       return;
     }
 
-    ReportChatMessage(
-      roomId: roomId,
-      eventId: eventId,
-      reason: reason.isEmpty ? null : reason,
-    ).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.reportMessage(
+        roomId: roomId,
+        eventId: eventId,
+        reason: reason.isEmpty ? null : reason,
+      );
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!context.mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(error ?? 'Message reported')));
   }
 
   Future<void> _showTextSelectionSheet(BuildContext context) {
@@ -896,9 +913,8 @@ class _MessageBubble extends StatelessWidget {
                 ),
                 Text(
                   'Long press a word, then drag the handles.',
-                  style: Theme.of(sheetContext).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
+                  style: Theme.of(sheetContext).textTheme.bodySmall
+                      ?.copyWith(color: colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 16),
                 Flexible(
@@ -1977,10 +1993,8 @@ class _AudioTranscriptionContentState
               const SizedBox(height: 6),
               SelectableText(
                 body,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: foreground,
-                  height: 1.35,
-                ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: foreground, height: 1.35),
               ),
             ],
           ),

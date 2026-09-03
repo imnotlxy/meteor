@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/discovery.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// New direct chat page backed by Matrix user directory search and DM creation.
@@ -15,8 +15,6 @@ class NewDirectChatPage extends StatefulWidget {
 
 class _NewDirectChatPageState extends State<NewDirectChatPage> {
   String _query = '';
-  late final StreamSubscription _usersSubscription;
-  late final StreamSubscription _createDirectChatSubscription;
   Timer? _searchDebounce;
   List<DirectChatUserEntry> _items = const [];
   bool _isLoading = false;
@@ -25,50 +23,8 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
   bool get _isCreating => _pendingUserId != null;
 
   @override
-  void initState() {
-    super.initState();
-    _usersSubscription = DirectChatUsersResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.query != _query.trim()) {
-        return;
-      }
-
-      setState(() {
-        _items = response.toUiModels();
-        _isLoading = false;
-      });
-    });
-    _createDirectChatSubscription = CreateDirectChatResponse.rustSignalStream
-        .listen((signalPack) {
-          final response = signalPack.message;
-          if (!mounted || response.userId != _pendingUserId) {
-            return;
-          }
-
-          setState(() {
-            _pendingUserId = null;
-          });
-
-          if (!response.success) {
-            final error = response.error ?? 'Failed to create direct chat';
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text(error)));
-            return;
-          }
-
-          RequestRoomList().sendSignalToRust();
-          Navigator.of(context).pop(response.roomId);
-        });
-  }
-
-  @override
   void dispose() {
     _searchDebounce?.cancel();
-    _usersSubscription.cancel();
-    _createDirectChatSubscription.cancel();
     super.dispose();
   }
 
@@ -82,7 +38,7 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
     _searchDebounce = Timer(const Duration(milliseconds: 250), _sendRequest);
   }
 
-  void _sendRequest() {
+  Future<void> _sendRequest() async {
     final query = _query.trim();
     if (query.isEmpty) {
       setState(() {
@@ -91,10 +47,22 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
       });
       return;
     }
-    RequestDirectChatUsers(query: query).sendSignalToRust();
+    final List<DirectChatUserEntry> items;
+    try {
+      items = await Hub.searchDirectChatUsers(query);
+    } on HubException {
+      return;
+    }
+    if (!mounted || query != _query.trim()) {
+      return;
+    }
+    setState(() {
+      _items = items;
+      _isLoading = false;
+    });
   }
 
-  void _createDirectChat(DirectChatUserEntry user) {
+  Future<void> _createDirectChat(DirectChatUserEntry user) async {
     if (_isCreating) {
       return;
     }
@@ -102,7 +70,23 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
     setState(() {
       _pendingUserId = user.mxid;
     });
-    CreateDirectChatRequest(userId: user.mxid).sendSignalToRust();
+    final String roomId;
+    try {
+      roomId = await Hub.createDirectChat(user.mxid);
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _pendingUserId = null;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _pendingUserId = null;
+    });
+    Navigator.of(context).pop(roomId);
   }
 
   @override

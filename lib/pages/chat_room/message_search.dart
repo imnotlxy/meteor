@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/room_media.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// Provides full-screen message search for a single Matrix room.
@@ -32,7 +32,6 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
-  late final StreamSubscription _searchSubscription;
   List<ChatMessage> _results = const [];
   Timer? _debounce;
   String _query = '';
@@ -48,49 +47,11 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_loadMoreIfNearBottom);
-    _searchSubscription = MessageSearchResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted ||
-          response.roomId != widget.roomId ||
-          response.requestId != _activeRequestId) {
-        return;
-      }
-
-      final messages = response.messages
-          .map((message) => message.toUiModel())
-          .toList();
-      final shouldAppend = response.anchorMessageId != null;
-      setState(() {
-        _isSearching = false;
-        _isLoadingMore = false;
-        _reachedStart = response.reachedStart;
-
-        if (!response.success) {
-          _error = response.error ?? 'Message search failed';
-          return;
-        }
-
-        _error = null;
-        if (!shouldAppend) {
-          _results = messages;
-          return;
-        }
-
-        final existingIds = _results.map((message) => message.id).toSet();
-        _results = [
-          ..._results,
-          ...messages.where((message) => !existingIds.contains(message.id)),
-        ];
-      });
-    });
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
-    _searchSubscription.cancel();
     _scrollController.removeListener(_loadMoreIfNearBottom);
     _scrollController.dispose();
     _searchController.dispose();
@@ -219,7 +180,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     _sendSearch(anchorMessageId: _results.isEmpty ? null : _results.last.id);
   }
 
-  void _sendSearch({required String? anchorMessageId}) {
+  Future<void> _sendSearch({required String? anchorMessageId}) async {
     final query = _searchController.text.trim();
     if (query.isEmpty) {
       return;
@@ -227,14 +188,46 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
     final requestId = _nextRequestId++;
     _activeRequestId = requestId;
-    RequestMessageSearch(
-      roomId: widget.roomId,
-      query: query,
-      requestId: requestId,
-      anchorMessageId: anchorMessageId,
-      limit: _pageSize,
-      searchBackwardsLimit: _searchBackwardsLimit,
-    ).sendSignalToRust();
+    MessageSearchPage? page;
+    String? error;
+    try {
+      page = await Hub.searchMessages(
+        roomId: widget.roomId,
+        query: query,
+        anchorMessageId: anchorMessageId,
+        limit: _pageSize,
+        searchBackwardsLimit: _searchBackwardsLimit,
+      );
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    // A newer query superseded this one while it was in flight.
+    if (!mounted || requestId != _activeRequestId) {
+      return;
+    }
+
+    setState(() {
+      _isSearching = false;
+      _isLoadingMore = false;
+
+      if (page == null) {
+        _error = error ?? 'Message search failed';
+        return;
+      }
+
+      _error = null;
+      _reachedStart = page.reachedStart;
+      if (anchorMessageId == null) {
+        _results = page.messages;
+        return;
+      }
+
+      final existingIds = _results.map((message) => message.id).toSet();
+      _results = [
+        ..._results,
+        ...page.messages.where((message) => !existingIds.contains(message.id)),
+      ];
+    });
   }
 
   @override
@@ -375,9 +368,8 @@ class _SearchOptionsBar extends StatelessWidget {
                     const SizedBox(width: 6),
                     Text(
                       'Look back: ${_formatBackwardsLimit(selectedLimit)}',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.labelLarge
+                          ?.copyWith(color: colorScheme.onSurfaceVariant),
                     ),
                     const SizedBox(width: 2),
                     Icon(
@@ -496,9 +488,8 @@ class _NoSearchResultsState extends StatelessWidget {
     return Center(
       child: Text(
         'No messages found',
-        style: Theme.of(
-          context,
-        ).textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+        style: Theme.of(context).textTheme.bodyMedium
+            ?.copyWith(color: colorScheme.onSurfaceVariant),
       ),
     );
   }
@@ -525,9 +516,8 @@ class _SearchErrorState extends StatelessWidget {
             Text(
               error,
               textAlign: TextAlign.center,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(color: colorScheme.error),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.error),
             ),
             const SizedBox(height: 12),
             TextButton.icon(
@@ -582,9 +572,8 @@ class _SearchFooter extends StatelessWidget {
                 error!,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: colorScheme.error),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colorScheme.error),
               ),
             ),
             TextButton(onPressed: onRetry, child: const Text('Retry')),
@@ -689,9 +678,8 @@ TextSpan _highlightedSnippet({
 }) {
   final colorScheme = Theme.of(context).colorScheme;
   final baseStyle = _scaledTextStyleOrNull(
-    Theme.of(
-      context,
-    ).textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+    Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: colorScheme.onSurfaceVariant),
     chatFontScale,
   );
   final highlightStyle = baseStyle?.copyWith(

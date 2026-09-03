@@ -91,43 +91,12 @@ class _FileSendConfirmation extends StatefulWidget {
 }
 
 class _FileSendConfirmationState extends State<_FileSendConfirmation> {
-  StreamSubscription? _responseSubscription;
-  int? _requestId;
   bool _isSending = false;
   String? _error;
 
   String get _fileName => _safeFileName(widget.file.name);
   String get _mimeType => _fileMimeType(widget.file, _fileName);
   bool get _canSend => widget.size > 0 && !_isSending;
-
-  @override
-  void initState() {
-    super.initState();
-    _responseSubscription = SendChatFileResponse.rustSignalStream.listen((
-      pack,
-    ) {
-      final response = pack.message;
-      if (!mounted ||
-          response.roomId != widget.roomId ||
-          response.requestId != _requestId) {
-        return;
-      }
-      if (response.success) {
-        Navigator.of(context).pop(true);
-        return;
-      }
-      setState(() {
-        _isSending = false;
-        _error = response.error ?? 'Failed to send file';
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _responseSubscription?.cancel();
-    super.dispose();
-  }
 
   Future<void> _send() async {
     if (!_canSend) {
@@ -138,17 +107,24 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
       _error = null;
     });
     try {
-      final requestId = _nextFileTransferRequestId();
-      _requestId = requestId;
-      SendChatFile(
+      await Hub.sendFile(
         roomId: widget.roomId,
-        requestId: requestId,
         fileName: _fileName,
         mimeType: _mimeType,
         sourcePath: widget.file.path,
-        fileSize: Uint64.fromBigInt(BigInt.from(widget.size)),
+        fileSize: widget.size,
         replyToEventId: widget.replyToEventId,
-      ).sendSignalToRust();
+      );
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } on HubException catch (error) {
+      if (mounted) {
+        setState(() {
+          _isSending = false;
+          _error = error.message;
+        });
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -266,43 +242,24 @@ class _FileMessageContent extends StatefulWidget {
 enum _FileDownloadStatus { idle, choosingLocation, downloading, saved, failed }
 
 class _FileMessageContentState extends State<_FileMessageContent> {
-  late final StreamSubscription _responseSubscription;
   _FileDownloadStatus _status = _FileDownloadStatus.idle;
   int? _requestId;
   String? _savePath;
   bool _usesTemporaryDownload = false;
   String? _error;
 
-  @override
-  void initState() {
-    super.initState();
-    _responseSubscription = MessageFileResponse.rustSignalStream.listen(
-      _handleResponse,
-    );
-  }
-
-  @override
-  void dispose() {
-    _responseSubscription.cancel();
-    super.dispose();
-  }
-
-  Future<void> _handleResponse(dynamic pack) async {
-    final response = pack.message as MessageFileResponse;
-    if (!mounted ||
-        response.roomId != widget.roomId ||
-        response.requestId != _requestId ||
-        response.fileSource != widget.message.fileSource) {
+  Future<void> _handleDownloadResult({
+    required int requestId,
+    required String path,
+    required String? error,
+  }) async {
+    if (!mounted || requestId != _requestId || path != _savePath) {
       return;
     }
-    final path = _savePath;
-    if (path == null || response.destinationPath != path) {
-      return;
-    }
-    if (!response.success) {
+    if (error != null) {
       setState(() {
         _status = _FileDownloadStatus.failed;
-        _error = response.error ?? 'Failed to download file';
+        _error = error;
       });
       await _deleteTemporaryDownload(path);
       return;
@@ -419,14 +376,23 @@ class _FileMessageContentState extends State<_FileMessageContent> {
         _savePath = destinationPath;
         _usesTemporaryDownload = isMobile;
       });
-      RequestMessageFile(
-        roomId: widget.roomId,
+      String? downloadError;
+      try {
+        await Hub.saveMessageFile(
+          roomId: widget.roomId,
+          fileSource: source,
+          destinationPath: destinationPath,
+          fileName: _safeFileName(widget.message.fileName),
+          mimeType: widget.message.fileMimeType ?? 'application/octet-stream',
+        );
+      } on HubException catch (error) {
+        downloadError = error.message;
+      }
+      await _handleDownloadResult(
         requestId: requestId,
-        fileSource: source,
-        destinationPath: destinationPath,
-        fileName: _safeFileName(widget.message.fileName),
-        mimeType: widget.message.fileMimeType ?? 'application/octet-stream',
-      ).sendSignalToRust();
+        path: destinationPath,
+        error: downloadError,
+      );
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -566,19 +532,16 @@ class _FileSummary extends StatelessWidget {
                 fileName,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: foreground,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: foreground, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 2),
               Text(
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: secondary),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: secondary),
               ),
             ],
           ),
@@ -642,8 +605,7 @@ String _fileMimeType(file_selector.XFile file, String fileName) {
     'xlsx' =>
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'ppt' => 'application/vnd.ms-powerpoint',
-    'pptx' =>
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     _ => 'application/octet-stream',
   };
 }

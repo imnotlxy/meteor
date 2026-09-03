@@ -15,9 +15,7 @@ class _MessageImageRepository {
   final Map<String, Set<_MessageImageChangeListener>> _listeners =
       <String, Set<_MessageImageChangeListener>>{};
 
-  _MessageImageRepository._() {
-    MessageImageResponse.rustSignalStream.listen(_handleImageResponse);
-  }
+  _MessageImageRepository._();
 
   String buildKey(String roomId, String imageSource) {
     return '$roomId|$imageSource';
@@ -58,13 +56,13 @@ class _MessageImageRepository {
     });
   }
 
-  void request({
+  Future<void> request({
     required String roomId,
     required String imageSource,
     required String? imageThumbnailSource,
     required int width,
     required int height,
-  }) {
+  }) async {
     final key = buildKey(roomId, imageSource);
     final requestedLongSide = width > height ? width : height;
     final cachedLongSide = _cacheLongSideByKey[key];
@@ -91,27 +89,29 @@ class _MessageImageRepository {
     _pendingAtByKey[key] = now;
     _pendingLongSideByKey[key] = requestedLongSide;
 
-    RequestMessageImage(
-      roomId: roomId,
-      imageSource: imageSource,
-      imageThumbnailSource: imageThumbnailSource,
-      width: width.clamp(1, 2048).toInt(),
-      height: height.clamp(1, 2048).toInt(),
-    ).sendSignalToRust();
-  }
+    Uint8List? bytes;
+    try {
+      bytes = await Hub.messageImage(
+        roomId: roomId,
+        imageSource: imageSource,
+        imageThumbnailSource: imageThumbnailSource,
+        width: width.clamp(1, 2048).toInt(),
+        height: height.clamp(1, 2048).toInt(),
+      );
+    } on HubException {
+      bytes = null;
+    }
 
-  void _handleImageResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    final key = buildKey(response.roomId, response.imageSource);
-    final requestedLongSide = _pendingLongSideByKey.remove(key);
+    // A newer request for the same key may have superseded this one.
+    if (_pendingAtByKey[key] != now) {
+      return;
+    }
+    _pendingLongSideByKey.remove(key);
     _pendingAtByKey.remove(key);
 
-    final bytes = signalPack.binary as Uint8List;
-    if (response.success && bytes.isNotEmpty) {
+    if (bytes != null && bytes.isNotEmpty) {
       _cache[key] = bytes;
-      if (requestedLongSide != null) {
-        _cacheLongSideByKey[key] = requestedLongSide;
-      }
+      _cacheLongSideByKey[key] = requestedLongSide;
       _failedAtByKey.remove(key);
     } else {
       _failedAtByKey[key] = DateTime.now();

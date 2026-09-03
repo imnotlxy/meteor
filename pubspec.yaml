@@ -11,6 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_svg: ^2.3.0
+  ffi: ^2.1.0
   file_selector: ^1.1.0
   image_picker: ^1.2.3
   just_audio: ^0.10.6
@@ -19,7 +20,8 @@ dependencies:
   media_kit_libs_windows_audio: ^1.0.9
   path_provider: ^2.1.6
   record: ^7.1.1
-  rinf: ^8.10.1
+  rust_builder:
+    path: rust_builder
   tuple: ^2.0.2
   url_launcher: ^6.3.2
   webview_flutter: ^4.14.1

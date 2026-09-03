@@ -22,13 +22,14 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_member.dart';
-import 'package:meteor/models/rust_mappers.dart';
+import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
@@ -162,19 +163,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final AudioRecorder _audioRecorder = AudioRecorder();
 
   late final FocusNode _inputFocusNode;
-  late final StreamSubscription _messagesSubscription;
-  late final StreamSubscription _messagesDiffSubscription;
-  late final StreamSubscription _loadPreviousMessagesSubscription;
-  late final StreamSubscription _deleteMessageSubscription;
-  late final StreamSubscription _reportMessageSubscription;
-  late final StreamSubscription _editMessageSubscription;
-  late final StreamSubscription _toggleReactionSubscription;
-  late final StreamSubscription _sendPollSubscription;
-  late final StreamSubscription _endPollSubscription;
-  late final StreamSubscription _sendPollVoteSubscription;
-  late final StreamSubscription _roomMembersSubscription;
+  late NativeTimeline _timeline;
+  late StreamSubscription _timelineChangesSubscription;
   List<ChatMessage> _messages = [];
-  List<String> _typingUsers = [];
+  // Typing indicators are not delivered through the snapshot channel yet.
+  final List<String> _typingUsers = const [];
   String? _lastReadReceiptMessageId;
   String? _pendingSearchJumpMessageId;
   String? _pendingReplyJumpEventId;
@@ -224,244 +217,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _textController.addListener(_onTextChanged);
     _scrollController.addListener(_onScroll);
     _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
-    _messagesSubscription = ChatMessagesResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId) {
-        return;
-      }
-
-      final shouldJumpToBottom = _isLoading || _isNearBottom;
-      final messages = response.toUiModels();
-      setState(() {
-        _messages = messages;
-        _messageExtentRevision++;
-        _messageDataRevision++;
-        _typingUsers = response.typingUsers;
-        _isLoading = false;
-      });
-      _resolveMissingReplyBackfillTargets();
-      _requestRoomMembersForReadReceipts();
-      _markLatestLoadedMessageAsRead();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
-        }
-        if (shouldJumpToBottom) {
-          _jumpToBottom();
-        }
-        _scrollToPendingMessageSearchResult();
-        _scrollToPendingReplyTarget();
-        _loadPreviousMessagesIfViewportUnderfilled();
-        _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
-      });
-    });
-    _messagesDiffSubscription = ChatMessagesDiffResponse.rustSignalStream
-        .listen((signalPack) {
-          final response = signalPack.message;
-          if (!mounted || response.roomId != widget.roomId) {
-            return;
-          }
-
-          final shouldJumpToBottom =
-              response.kind == ChatMessagesDiffKind.append && _isNearBottom;
-          setState(() {
-            _applyChatMessagesDiff(response);
-            _typingUsers = response.typingUsers;
-            _isLoading = false;
-          });
-          _resolveMissingReplyBackfillTargets();
-          _requestRoomMembersForReadReceipts();
-          _markLatestLoadedMessageAsRead();
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) {
-              return;
-            }
-            if (shouldJumpToBottom) {
-              _jumpToBottom();
-            }
-            _scrollToPendingMessageSearchResult();
-            _scrollToPendingReplyTarget();
-            _loadPreviousMessagesIfViewportUnderfilled();
-            _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
-          });
-        });
-    _loadPreviousMessagesSubscription = LoadPreviousMessagesResponse
-        .rustSignalStream
-        .listen((signalPack) {
-          final response = signalPack.message;
-          if (!mounted || response.roomId != widget.roomId) {
-            return;
-          }
-
-          final shouldContinueBacklogFill =
-              response.success &&
-              !response.reachedStart &&
-              (_queuedPreviousMessagesLoad ||
-                  _isFillingPreviousMessagesBacklog);
-          final shouldContinueMissingReplyBackfill =
-              response.success &&
-              !response.reachedStart &&
-              _isBackfillingMissingReplies;
-          _queuedPreviousMessagesLoad = false;
-
-          setState(() {
-            _isLoadingPreviousMessages = false;
-            if (response.success && response.reachedStart) {
-              _hasMorePreviousMessages = false;
-              _isFillingPreviousMessagesBacklog = false;
-              _isBackfillingMissingReplies = false;
-            }
-          });
-          if (response.success) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                _loadPreviousMessagesIfViewportUnderfilled();
-                final stoppedPendingReplyJump =
-                    _recordPendingReplyJumpBackfillResult(
-                      reachedStart: response.reachedStart,
-                    );
-                if (shouldContinueBacklogFill) {
-                  _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
-                }
-                if (!stoppedPendingReplyJump &&
-                    shouldContinueMissingReplyBackfill) {
-                  _continueMissingReplyBackfill();
-                }
-                if (!stoppedPendingReplyJump) {
-                  _scrollToPendingReplyTarget();
-                }
-              }
-            });
-          }
-
-          if (!response.success) {
-            _isFillingPreviousMessagesBacklog = false;
-            _isBackfillingMissingReplies = false;
-            _clearPendingReplyJump();
-            final error = response.error ?? 'Failed to load previous messages';
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text(error)));
-          }
-        });
-    _deleteMessageSubscription = DeleteChatMessageResponse.rustSignalStream
-        .listen((signalPack) {
-          final response = signalPack.message;
-          if (!mounted ||
-              response.roomId != widget.roomId ||
-              response.success) {
-            return;
-          }
-
-          final error = response.error ?? 'Failed to delete message';
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(error)));
-        });
-    _reportMessageSubscription = ReportChatMessageResponse.rustSignalStream
-        .listen((signalPack) {
-          final response = signalPack.message;
-          if (!mounted || response.roomId != widget.roomId) {
-            return;
-          }
-
-          final message = response.success
-              ? 'Message reported'
-              : response.error ?? 'Failed to report message';
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(message)));
-        });
-    _editMessageSubscription = EditChatMessageResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId || response.success) {
-        return;
-      }
-
-      final error = response.error ?? 'Failed to edit message';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
-    });
-    _toggleReactionSubscription = ToggleMessageReactionResponse.rustSignalStream
-        .listen((signalPack) {
-          final response = signalPack.message;
-          if (!mounted || response.roomId != widget.roomId) {
-            return;
-          }
-
-          if (_removePendingReactionToggle(response.eventId, response.key)) {
-            setState(() {
-              _messageInteractionRevision++;
-            });
-          }
-
-          if (response.success) {
-            return;
-          }
-
-          final error = response.error ?? 'Failed to update reaction';
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(error)));
-        });
-    _sendPollSubscription = SendPollResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId || response.success) {
-        return;
-      }
-
-      final error = response.error ?? 'Failed to create poll';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
-    });
-    _endPollSubscription = EndPollResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId || response.success) {
-        return;
-      }
-
-      final error = response.error ?? 'Failed to end poll';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
-    });
-    _sendPollVoteSubscription = SendPollVoteResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId || response.success) {
-        return;
-      }
-
-      final error = response.error ?? 'Failed to vote';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error)));
-    });
-    _roomMembersSubscription = RoomMembersResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.roomId != widget.roomId || !response.success) {
-        return;
-      }
-      setState(() {
-        _roomMembers = response.toUiModels();
-        _roomMembersLoaded = true;
-        _roomMembersRevision++;
-      });
-    });
-    RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
+    _attachTimeline();
   }
 
   @override
@@ -472,24 +228,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _pendingSearchJumpMessageId = null;
       _showJumpToBottomButton = false;
       _clearPendingReplyJump();
-      RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
+      _detachTimeline();
+      _attachTimeline();
     }
   }
 
   @override
   void dispose() {
     _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
-    _messagesSubscription.cancel();
-    _messagesDiffSubscription.cancel();
-    _loadPreviousMessagesSubscription.cancel();
-    _deleteMessageSubscription.cancel();
-    _reportMessageSubscription.cancel();
-    _editMessageSubscription.cancel();
-    _toggleReactionSubscription.cancel();
-    _sendPollSubscription.cancel();
-    _endPollSubscription.cancel();
-    _sendPollVoteSubscription.cancel();
-    _roomMembersSubscription.cancel();
+    _detachTimeline();
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
@@ -577,12 +324,42 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _requestRoomMembers();
   }
 
-  void _requestRoomMembers() {
+  Future<void> _requestRoomMembers() async {
     if (_roomMembersRequested) {
       return;
     }
     _roomMembersRequested = true;
-    RequestRoomMembers(roomId: widget.roomId).sendSignalToRust();
+    final roomId = widget.roomId;
+    try {
+      final members = await Hub.roomMembers(roomId);
+      if (!mounted || roomId != widget.roomId) {
+        return;
+      }
+      setState(() {
+        _roomMembers = members;
+        _roomMembersLoaded = true;
+        _roomMembersRevision++;
+      });
+    } on HubException {
+      // Read receipts and mentions degrade gracefully without members.
+    }
+  }
+
+  /// Runs a fire-and-forget hub command, surfacing failures as a snackbar.
+  Future<void> _runRoomCommand(
+    Future<void> Function() command,
+    String fallbackError,
+  ) async {
+    try {
+      await command();
+    } on HubException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.message.isEmpty ? fallbackError : error.message),
+        ),
+      );
+    }
   }
 
   Map<String, List<_ReadReceiptUser>> _readReceiptsByMessageId() {
@@ -735,7 +512,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
     _pendingSearchJumpMessageId = messageId;
     if (!_hasMessageWithId(messageId)) {
-      RequestChatMessages(roomId: widget.roomId).sendSignalToRust();
+      // Search may have back-paginated the Rust timeline while this page was
+      // covered; pull the latest snapshot before trying to scroll.
+      _refreshMessagesFromSnapshot();
     }
     _scrollToPendingMessageSearchResult();
   }
@@ -917,64 +696,174 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     return _messages.any((message) => message.id == messageId);
   }
 
-  void _applyChatMessagesDiff(ChatMessagesDiffResponse response) {
-    final messages = response.messages
-        .map((message) => message.toUiModel())
-        .toList();
+  void _attachTimeline() {
+    final timeline = NativeTimeline(widget.roomId);
+    _timeline = timeline;
+    _timelineChangesSubscription = timeline.changes.listen((_) {
+      if (mounted && identical(timeline, _timeline)) {
+        _refreshMessagesFromSnapshot();
+      }
+    });
 
-    switch (response.kind) {
-      case ChatMessagesDiffKind.reset:
-        _messages = messages;
-        _messageExtentRevision++;
-        _messageDataRevision++;
-      case ChatMessagesDiffKind.clear:
+    final messages = timeline.readMessages();
+    if (messages != null) {
+      _applyMessagesSnapshot(messages);
+    } else if (!_isLoading) {
+      setState(() {
         _messages = [];
         _messageExtentRevision++;
         _messageDataRevision++;
-      case ChatMessagesDiffKind.prepend:
-        if (messages.isNotEmpty) {
-          _messages.insertAll(0, messages);
-          _messageDataRevision++;
-        }
-      case ChatMessagesDiffKind.append:
-        _messages.addAll(messages);
-        _messageExtentRevision++;
-        _messageDataRevision++;
-      case ChatMessagesDiffKind.insert:
-        // Like prepend, an insert keeps every newer message in place; the
-        // list detects the unchanged suffix itself and keeps its measurements.
-        if (response.index <= _messages.length) {
-          _messages.insertAll(response.index, messages);
-          _messageDataRevision++;
-        }
-      case ChatMessagesDiffKind.set:
-        if (messages.isNotEmpty && response.index < _messages.length) {
-          _messages[response.index] = messages.first;
-          _messageExtentRevision++;
-          _messageDataRevision++;
-        }
-      case ChatMessagesDiffKind.remove:
-        if (_removeMessagesAt(response.index, response.length)) {
-          _messageExtentRevision++;
-          _messageDataRevision++;
-        }
-      case ChatMessagesDiffKind.truncate:
-        if (response.length < _messages.length) {
-          _messages = _messages.take(response.length).toList();
-          _messageExtentRevision++;
-          _messageDataRevision++;
-        }
+        _isLoading = true;
+      });
+    }
+
+    unawaited(
+      timeline.open().then(
+        (_) {
+          if (mounted && identical(timeline, _timeline)) {
+            _refreshMessagesFromSnapshot();
+          }
+        },
+        onError: (Object error) {
+          if (mounted && identical(timeline, _timeline)) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(error.toString())));
+          }
+        },
+      ),
+    );
+  }
+
+  void _detachTimeline() {
+    _timelineChangesSubscription.cancel();
+    _timeline.dispose();
+  }
+
+  void _refreshMessagesFromSnapshot() {
+    final messages = _timeline.readMessages();
+    if (messages != null) {
+      _applyMessagesSnapshot(messages);
     }
   }
 
-  bool _removeMessagesAt(int index, int length) {
-    if (length <= 0 || index >= _messages.length) {
-      return false;
+  /// Swaps in a freshly pulled snapshot. Because unchanged messages keep their
+  /// object identity, the kind of change can be classified cheaply and the
+  /// same follow-up behaviour as the old per-diff handlers is preserved.
+  void _applyMessagesSnapshot(List<ChatMessage> messages) {
+    final change = _classifyMessageListChange(_messages, messages);
+    if (change == _MessageListChange.unchanged && !_isLoading) {
+      return;
     }
 
-    final end = (index + length).clamp(index, _messages.length);
-    _messages.removeRange(index, end);
-    return end > index;
+    final shouldJumpToBottom =
+        _isLoading || (change == _MessageListChange.append && _isNearBottom);
+    setState(() {
+      _messages = messages;
+      _messageDataRevision++;
+      // Older insertions keep every newer message in place; the list detects
+      // the unchanged suffix itself and keeps its measurements.
+      if (change != _MessageListChange.olderInserted) {
+        _messageExtentRevision++;
+      }
+      _isLoading = false;
+    });
+    _resolveMissingReplyBackfillTargets();
+    _requestRoomMembersForReadReceipts();
+    _markLatestLoadedMessageAsRead();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      if (shouldJumpToBottom) {
+        _jumpToBottom();
+      }
+      _scrollToPendingMessageSearchResult();
+      _scrollToPendingReplyTarget();
+      _loadPreviousMessagesIfViewportUnderfilled();
+      _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
+    });
+  }
+
+  static _MessageListChange _classifyMessageListChange(
+    List<ChatMessage> previous,
+    List<ChatMessage> next,
+  ) {
+    if (next.length < previous.length) {
+      return _MessageListChange.other;
+    }
+
+    var retained = 0;
+    for (final message in next) {
+      if (retained < previous.length &&
+          identical(message, previous[retained])) {
+        retained++;
+      }
+    }
+    if (retained != previous.length) {
+      return _MessageListChange.other;
+    }
+    if (next.length == previous.length) {
+      return _MessageListChange.unchanged;
+    }
+    if (previous.isNotEmpty && identical(previous.last, next.last)) {
+      return _MessageListChange.olderInserted;
+    }
+    return _MessageListChange.append;
+  }
+
+  void _onPreviousMessagesLoaded(
+    NativeTimeline timeline, {
+    required bool success,
+    required bool reachedStart,
+    String? error,
+  }) {
+    if (!mounted || !identical(timeline, _timeline)) {
+      return;
+    }
+
+    final shouldContinueBacklogFill =
+        success &&
+        !reachedStart &&
+        (_queuedPreviousMessagesLoad || _isFillingPreviousMessagesBacklog);
+    final shouldContinueMissingReplyBackfill =
+        success && !reachedStart && _isBackfillingMissingReplies;
+    _queuedPreviousMessagesLoad = false;
+
+    setState(() {
+      _isLoadingPreviousMessages = false;
+      if (success && reachedStart) {
+        _hasMorePreviousMessages = false;
+        _isFillingPreviousMessagesBacklog = false;
+        _isBackfillingMissingReplies = false;
+      }
+    });
+    if (success) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _loadPreviousMessagesIfViewportUnderfilled();
+          final stoppedPendingReplyJump = _recordPendingReplyJumpBackfillResult(
+            reachedStart: reachedStart,
+          );
+          if (shouldContinueBacklogFill) {
+            _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
+          }
+          if (!stoppedPendingReplyJump && shouldContinueMissingReplyBackfill) {
+            _continueMissingReplyBackfill();
+          }
+          if (!stoppedPendingReplyJump) {
+            _scrollToPendingReplyTarget();
+          }
+        }
+      });
+      return;
+    }
+
+    _isFillingPreviousMessagesBacklog = false;
+    _isBackfillingMissingReplies = false;
+    _clearPendingReplyJump();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? 'Failed to load previous messages')),
+    );
   }
 
   void _onScroll() {
@@ -1019,10 +908,24 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     setState(() {
       _isLoadingPreviousMessages = true;
     });
-    LoadPreviousMessagesRequest(
-      roomId: widget.roomId,
-      limit: _previousMessagesPageSize,
-    ).sendSignalToRust();
+    final timeline = _timeline;
+    unawaited(
+      timeline
+          .loadPrevious(_previousMessagesPageSize)
+          .then(
+            (reachedStart) => _onPreviousMessagesLoaded(
+              timeline,
+              success: true,
+              reachedStart: reachedStart,
+            ),
+            onError: (Object error) => _onPreviousMessagesLoaded(
+              timeline,
+              success: false,
+              reachedStart: false,
+              error: error.toString(),
+            ),
+          ),
+    );
   }
 
   void _requestMissingReplyMessages(
@@ -1231,11 +1134,30 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           .add(reactionKey);
       _messageInteractionRevision++;
     });
-    ToggleMessageReaction(
-      roomId: widget.roomId,
-      eventId: eventId,
-      key: reactionKey,
-    ).sendSignalToRust();
+    unawaited(_toggleReactionOnHub(eventId, reactionKey));
+  }
+
+  Future<void> _toggleReactionOnHub(String eventId, String reactionKey) async {
+    String? error;
+    try {
+      await Hub.toggleReaction(
+        roomId: widget.roomId,
+        eventId: eventId,
+        key: reactionKey,
+      );
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    if (_removePendingReactionToggle(eventId, reactionKey)) {
+      setState(() {
+        _messageInteractionRevision++;
+      });
+    }
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
   }
 
   bool _removePendingReactionToggle(String eventId, String key) {
@@ -1252,11 +1174,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _votePoll(String pollEventId, String answerId) {
-    SendPollVoteRequest(
-      roomId: widget.roomId,
-      pollEventId: pollEventId,
-      answerId: answerId,
-    ).sendSignalToRust();
+    unawaited(
+      _runRoomCommand(
+        () => Hub.sendPollVote(
+          roomId: widget.roomId,
+          pollEventId: pollEventId,
+          answerId: answerId,
+        ),
+        'Failed to vote',
+      ),
+    );
   }
 
   Future<void> _confirmEndPoll(String pollEventId) async {
@@ -1283,10 +1210,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
-    EndPollRequest(
-      roomId: widget.roomId,
-      pollEventId: pollEventId,
-    ).sendSignalToRust();
+    unawaited(
+      _runRoomCommand(
+        () => Hub.endPoll(widget.roomId, pollEventId),
+        'Failed to end poll',
+      ),
+    );
   }
 
   Future<void> _showCreatePollDialog() async {
@@ -1424,12 +1353,17 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     if (!mounted || poll == null) {
       return;
     }
-    SendPollRequest(
-      roomId: widget.roomId,
-      question: poll.question,
-      answers: poll.answers,
-      hideResultsUntilClosed: poll.hideResultsUntilClosed,
-    ).sendSignalToRust();
+    unawaited(
+      _runRoomCommand(
+        () => Hub.sendPoll(
+          roomId: widget.roomId,
+          question: poll.question,
+          answers: poll.answers,
+          hideResultsUntilClosed: poll.hideResultsUntilClosed,
+        ),
+        'Failed to create poll',
+      ),
+    );
   }
 
   void _submitComposeAction() {
@@ -1622,14 +1556,19 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return;
       }
 
-      SendChatAudio(
-        roomId: widget.roomId,
-        fileName: pending.fileName,
-        mimeType: pending.mimeType,
-        bytes: bytes,
-        durationMillis: pending.duration.inMilliseconds,
-        replyToEventId: _replyingToMessage?.eventId,
-      ).sendSignalToRust();
+      unawaited(
+        _runRoomCommand(
+          () => Hub.sendAudio(
+            roomId: widget.roomId,
+            fileName: pending.fileName,
+            mimeType: pending.mimeType,
+            bytes: bytes,
+            durationMillis: pending.duration.inMilliseconds,
+            replyToEventId: _replyingToMessage?.eventId,
+          ),
+          'Failed to send recording',
+        ),
+      );
       unawaited(_deleteFileIfExists(pending.path));
       setState(() {
         _pendingVoiceRecording = null;
@@ -1655,13 +1594,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
     final processed = _processMentions(rawText, _mentionEntries);
     final replyToEventId = _replyingToMessage?.eventId;
-    SendChatMessage(
-      roomId: widget.roomId,
-      body: processed.body,
-      formattedBody: processed.formattedBody,
-      mentions: processed.mentionUserIds,
-      replyToEventId: replyToEventId,
-    ).sendSignalToRust();
+    unawaited(
+      _runRoomCommand(
+        () => Hub.sendMessage(
+          roomId: widget.roomId,
+          body: processed.body,
+          formattedBody: processed.formattedBody,
+          mentions: processed.mentionUserIds,
+          replyToEventId: replyToEventId,
+        ),
+        'Failed to send message',
+      ),
+    );
     _textController.clear();
     setState(() {
       _canSend = false;
@@ -1682,13 +1626,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
     if (rawText != message.body.trim()) {
       final processed = _processMentions(rawText, _mentionEntries);
-      EditChatMessage(
-        roomId: widget.roomId,
-        eventId: eventId,
-        body: processed.body,
-        formattedBody: processed.formattedBody,
-        mentions: processed.mentionUserIds,
-      ).sendSignalToRust();
+      unawaited(
+        _runRoomCommand(
+          () => Hub.editMessage(
+            roomId: widget.roomId,
+            eventId: eventId,
+            body: processed.body,
+            formattedBody: processed.formattedBody,
+            mentions: processed.mentionUserIds,
+          ),
+          'Failed to edit message',
+        ),
+      );
     }
     _textController.clear();
     setState(() {
@@ -1994,15 +1943,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           return false;
         }
 
-        SendChatImage(
-          roomId: widget.roomId,
-          fileName: _editedImageFileName(image),
-          mimeType: 'image/png',
-          bytes: result.bytes,
-          width: result.width,
-          height: result.height,
-          replyToEventId: replyToEventId,
-        ).sendSignalToRust();
+        unawaited(
+          _runRoomCommand(
+            () => Hub.sendImage(
+              roomId: widget.roomId,
+              fileName: _editedImageFileName(image),
+              mimeType: 'image/png',
+              bytes: result.bytes,
+              width: result.width,
+              height: result.height,
+              replyToEventId: replyToEventId,
+            ),
+            'Failed to send image',
+          ),
+        );
         return true;
     }
   }
@@ -2013,15 +1967,20 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     required String? replyToEventId,
   }) async {
     final imageSize = await _decodeImageSize(bytes);
-    SendChatImage(
-      roomId: widget.roomId,
-      fileName: _imageFileName(image),
-      mimeType: _imageMimeType(image),
-      bytes: bytes,
-      width: imageSize?.width.round() ?? 0,
-      height: imageSize?.height.round() ?? 0,
-      replyToEventId: replyToEventId,
-    ).sendSignalToRust();
+    unawaited(
+      _runRoomCommand(
+        () => Hub.sendImage(
+          roomId: widget.roomId,
+          fileName: _imageFileName(image),
+          mimeType: _imageMimeType(image),
+          bytes: bytes,
+          width: imageSize?.width.round() ?? 0,
+          height: imageSize?.height.round() ?? 0,
+          replyToEventId: replyToEventId,
+        ),
+        'Failed to send image',
+      ),
+    );
   }
 
   Future<Size?> _decodeImageSize(Uint8List bytes) async {
@@ -2096,17 +2055,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Saved to gallery')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Saved to gallery')));
     } on PlatformException catch (error) {
       if (!mounted) {
         return;
       }
       final message = error.message ?? 'This platform cannot save to gallery';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     } catch (error) {
       if (!mounted) {
         return;
@@ -2156,9 +2113,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Saved to $path')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Saved to $path')));
     } catch (error) {
       if (!mounted) {
         return;
@@ -2196,7 +2152,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
 
     _lastReadReceiptMessageId = latestMessageId;
-    MarkRoomAsRead(roomId: widget.roomId).sendSignalToRust();
+    unawaited(Hub.markRoomAsRead(widget.roomId));
   }
 
   void _openInviteUsers() {
@@ -2429,6 +2385,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 }
+
+/// How a freshly pulled message snapshot differs from the displayed list.
+enum _MessageListChange { unchanged, append, olderInserted, other }
 
 class _MentionEntry {
   final String userId;

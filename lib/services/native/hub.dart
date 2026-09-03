@@ -1,0 +1,568 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/json.dart';
+import 'package:meteor/models/login_types.dart';
+import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/verification.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+
+/// Typed request/response API over the Rust hub.
+///
+/// Every method maps 1:1 to a command handled in
+/// `native/hub/src/ffi/commands.rs`. Failures surface as [HubException]; the
+/// message list itself is read synchronously through `NativeTimeline`.
+abstract final class Hub {
+  static Future<NativeCommandResult> _run(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    final result = await MeteorNative.instance.command(name, args, payload);
+    if (!result.ok) {
+      throw HubException(result.error ?? 'Command $name failed');
+    }
+    return result;
+  }
+
+  static Future<void> _call(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    await _run(name, args, payload);
+  }
+
+  static Future<T> _decode<T>(
+    String name,
+    Map<String, Object?> args,
+    T Function(JsonMap) decode,
+  ) async {
+    final result = await _run(name, args);
+    return decode(result.value as JsonMap);
+  }
+
+  static Future<List<T>> _decodeList<T>(
+    String name,
+    Map<String, Object?> args,
+    T Function(JsonMap) decode,
+  ) async {
+    final result = await _run(name, args);
+    return (result.value as List<Object?>)
+        .map((item) => decode(item as JsonMap))
+        .toList();
+  }
+
+  /// Media commands answer with raw bytes; an empty buffer means "no media".
+  static Future<Uint8List?> _bytes(
+    String name,
+    Map<String, Object?> args,
+  ) async {
+    final result = await _run(name, args);
+    final bytes = result.bytes;
+    return bytes == null || bytes.isEmpty ? null : bytes;
+  }
+
+  // Session
+
+  static Future<void> configureStorage(String dataDir) =>
+      _call('configure_storage', {'dataDir': dataDir});
+
+  static Future<LoginTypes> probeLoginTypes(String serverNameOrUrl) => _decode(
+    'probe_login_types',
+    {'serverNameOrUrl': serverNameOrUrl},
+    LoginTypes.fromJson,
+  );
+
+  static Future<void> login({
+    required String homeserverUrl,
+    required String username,
+    required String password,
+  }) => _call('login', {
+    'homeserverUrl': homeserverUrl,
+    'username': username,
+    'password': password,
+  });
+
+  static Future<void> logout() => _call('logout');
+
+  static Future<OAuthLoginUrl> oauthLogin(String serverNameOrUrl) => _decode(
+    'oauth_login',
+    {'serverNameOrUrl': serverNameOrUrl},
+    OAuthLoginUrl.fromJson,
+  );
+
+  static Future<void> oauthAbortLogin() => _call('oauth_abort_login');
+
+  static Future<void> oauthRedirect(String redirectUrl) =>
+      _call('oauth_redirect', {'redirectUrl': redirectUrl});
+
+  // Rooms
+
+  static Future<List<RoomSummary>> roomList() =>
+      _decodeList('room_list', const {}, RoomSummary.fromJson);
+
+  static Future<Uint8List?> roomAvatar({
+    required String roomId,
+    required String avatarUrl,
+    required int width,
+    required int height,
+  }) => _bytes('room_avatar', {
+    'roomId': roomId,
+    'avatarUrl': avatarUrl,
+    'width': width,
+    'height': height,
+  });
+
+  static Future<Uint8List?> accountAvatar({
+    required String avatarUrl,
+    required int width,
+    required int height,
+  }) => _bytes('account_avatar', {
+    'avatarUrl': avatarUrl,
+    'width': width,
+    'height': height,
+  });
+
+  static Future<void> acceptRoomInvite(String roomId) =>
+      _call('accept_room_invite', {'roomId': roomId});
+
+  static Future<void> rejectRoomInvite(String roomId) =>
+      _call('reject_room_invite', {'roomId': roomId});
+
+  static Future<void> leaveRoom(String roomId) =>
+      _call('leave_room', {'roomId': roomId});
+
+  static Future<void> setRoomPinned(String roomId, bool isPinned) =>
+      _call('set_room_pinned', {'roomId': roomId, 'isPinned': isPinned});
+
+  /// Returns the new room id.
+  static Future<String> createRoom({
+    required String name,
+    String? topic,
+    String? roomAliasName,
+    required List<String> inviteUserIds,
+    required bool isPublic,
+    required bool isEncrypted,
+  }) async {
+    final result = await _run('create_room', {
+      'name': name,
+      'topic': topic,
+      'roomAliasName': roomAliasName,
+      'inviteUserIds': inviteUserIds,
+      'isPublic': isPublic,
+      'isEncrypted': isEncrypted,
+    });
+    return result.value as String;
+  }
+
+  /// Returns the direct chat room id.
+  static Future<String> createDirectChat(String userId) async {
+    final result = await _run('create_direct_chat', {'userId': userId});
+    return result.value as String;
+  }
+
+  static Future<void> inviteUserToRoom(String roomId, String userId) =>
+      _call('invite_user_to_room', {'roomId': roomId, 'userId': userId});
+
+  static Future<List<RoomMember>> roomMembers(String roomId) =>
+      _decodeList('room_members', {'roomId': roomId}, RoomMember.fromJson);
+
+  static Future<void> markRoomAsRead(String roomId) =>
+      _call('mark_room_as_read', {'roomId': roomId});
+
+  // Timeline
+
+  static Future<void> timelineOpen(String roomId) =>
+      _call('timeline_open', {'roomId': roomId});
+
+  /// Returns whether the start of the room history has been reached.
+  static Future<bool> timelineLoadPrevious(String roomId, int limit) async {
+    final result = await _run('timeline_load_previous', {
+      'roomId': roomId,
+      'limit': limit,
+    });
+    return result.value as bool;
+  }
+
+  static Future<MessageSearchPage> searchMessages({
+    required String roomId,
+    required String query,
+    String? anchorMessageId,
+    required int limit,
+    required int searchBackwardsLimit,
+  }) => _decode('message_search', {
+    'roomId': roomId,
+    'query': query,
+    'anchorMessageId': anchorMessageId,
+    'limit': limit,
+    'searchBackwardsLimit': searchBackwardsLimit,
+  }, MessageSearchPage.fromJson);
+
+  static Future<RoomMediaPage> roomMediaPage({
+    required String roomId,
+    String? anchorMessageId,
+    required RoomMediaPageDirection direction,
+    required int limit,
+  }) => _decode('room_media_page', {
+    'roomId': roomId,
+    'anchorMessageId': anchorMessageId,
+    'direction': direction.name,
+    'limit': limit,
+  }, RoomMediaPage.fromJson);
+
+  // Media
+
+  static Future<Uint8List?> messageImage({
+    required String roomId,
+    required String imageSource,
+    String? imageThumbnailSource,
+    required int width,
+    required int height,
+  }) => _bytes('message_image', {
+    'roomId': roomId,
+    'imageSource': imageSource,
+    'imageThumbnailSource': imageThumbnailSource,
+    'width': width,
+    'height': height,
+  });
+
+  static Future<Uint8List?> messageAudio({
+    required String roomId,
+    required String audioSource,
+  }) => _bytes('message_audio', {'roomId': roomId, 'audioSource': audioSource});
+
+  static Future<void> saveMessageFile({
+    required String roomId,
+    required String fileSource,
+    required String destinationPath,
+    required String fileName,
+    required String mimeType,
+  }) => _call('message_file_save', {
+    'roomId': roomId,
+    'fileSource': fileSource,
+    'destinationPath': destinationPath,
+    'fileName': fileName,
+    'mimeType': mimeType,
+  });
+
+  // Messages
+
+  static Future<void> sendMessage({
+    required String roomId,
+    required String body,
+    String? formattedBody,
+    List<String> mentions = const [],
+    String? replyToEventId,
+  }) => _call('send_message', {
+    'roomId': roomId,
+    'body': body,
+    'formattedBody': formattedBody,
+    'mentions': mentions,
+    'replyToEventId': replyToEventId,
+  });
+
+  static Future<void> sendImage({
+    required String roomId,
+    required String fileName,
+    required String mimeType,
+    required Uint8List bytes,
+    required int width,
+    required int height,
+    String? replyToEventId,
+  }) => _call('send_image', {
+    'roomId': roomId,
+    'fileName': fileName,
+    'mimeType': mimeType,
+    'width': width,
+    'height': height,
+    'replyToEventId': replyToEventId,
+  }, bytes);
+
+  static Future<void> sendAudio({
+    required String roomId,
+    required String fileName,
+    required String mimeType,
+    required Uint8List bytes,
+    required int durationMillis,
+    String? replyToEventId,
+  }) => _call('send_audio', {
+    'roomId': roomId,
+    'fileName': fileName,
+    'mimeType': mimeType,
+    'durationMillis': durationMillis,
+    'replyToEventId': replyToEventId,
+  }, bytes);
+
+  static Future<void> sendFile({
+    required String roomId,
+    required String fileName,
+    required String mimeType,
+    required String sourcePath,
+    required int fileSize,
+    String? replyToEventId,
+  }) => _call('send_file', {
+    'roomId': roomId,
+    'fileName': fileName,
+    'mimeType': mimeType,
+    'sourcePath': sourcePath,
+    'fileSize': fileSize,
+    'replyToEventId': replyToEventId,
+  });
+
+  static Future<void> editMessage({
+    required String roomId,
+    required String eventId,
+    required String body,
+    String? formattedBody,
+    List<String> mentions = const [],
+  }) => _call('edit_message', {
+    'roomId': roomId,
+    'eventId': eventId,
+    'body': body,
+    'formattedBody': formattedBody,
+    'mentions': mentions,
+  });
+
+  static Future<void> deleteMessage(String roomId, String eventId) =>
+      _call('delete_message', {'roomId': roomId, 'eventId': eventId});
+
+  static Future<void> reportMessage({
+    required String roomId,
+    required String eventId,
+    String? reason,
+  }) => _call('report_message', {
+    'roomId': roomId,
+    'eventId': eventId,
+    'reason': reason,
+  });
+
+  static Future<void> forwardMessage({
+    required String sourceRoomId,
+    required String sourceEventId,
+    required String targetRoomId,
+  }) => _call('forward_message', {
+    'sourceRoomId': sourceRoomId,
+    'sourceEventId': sourceEventId,
+    'targetRoomId': targetRoomId,
+  });
+
+  /// Returns whether the reaction was added (true) or removed (false).
+  static Future<bool> toggleReaction({
+    required String roomId,
+    required String eventId,
+    required String key,
+  }) async {
+    final result = await _run('toggle_reaction', {
+      'roomId': roomId,
+      'eventId': eventId,
+      'key': key,
+    });
+    return result.value as bool;
+  }
+
+  static Future<void> sendPoll({
+    required String roomId,
+    required String question,
+    required List<String> answers,
+    required bool hideResultsUntilClosed,
+  }) => _call('send_poll', {
+    'roomId': roomId,
+    'question': question,
+    'answers': answers,
+    'hideResultsUntilClosed': hideResultsUntilClosed,
+  });
+
+  static Future<void> endPoll(String roomId, String pollEventId) =>
+      _call('end_poll', {'roomId': roomId, 'pollEventId': pollEventId});
+
+  static Future<void> sendPollVote({
+    required String roomId,
+    required String pollEventId,
+    required String answerId,
+  }) => _call('send_poll_vote', {
+    'roomId': roomId,
+    'pollEventId': pollEventId,
+    'answerId': answerId,
+  });
+
+  // Discovery
+
+  static Future<List<DiscoverRoomEntry>> discoverRooms({
+    required String homeserver,
+    required String query,
+  }) => _decodeList('discover_rooms', {
+    'homeserver': homeserver,
+    'query': query,
+  }, DiscoverRoomEntry.fromJson);
+
+  /// Returns the joined room id.
+  static Future<String> joinDiscoveredRoom(String roomIdOrAlias) async {
+    final result = await _run('join_discovered_room', {
+      'roomIdOrAlias': roomIdOrAlias,
+    });
+    return result.value as String;
+  }
+
+  static Future<List<DirectChatUserEntry>> searchDirectChatUsers(
+    String query,
+  ) => _decodeList('search_direct_chat_users', {
+    'query': query,
+  }, DirectChatUserEntry.fromJson);
+
+  // Account
+
+  /// `null` when no session is active.
+  static Future<AccountProfile?> accountInfo() async {
+    final result = await _run('account_info');
+    final json = result.value as JsonMap?;
+    return json == null ? null : AccountProfile.fromJson(json);
+  }
+
+  static Future<List<String>> ignoredUsers() async {
+    final result = await _run('ignored_users');
+    return (result.value as List<Object?>).cast<String>();
+  }
+
+  static Future<void> setUserIgnored(String userId, bool ignored) =>
+      _call('set_user_ignored', {'userId': userId, 'ignored': ignored});
+
+  static Future<AccountProfile> updateAccountProfile({
+    String? displayName,
+    required bool updateAvatar,
+    String? avatarContentType,
+    Uint8List? avatarBytes,
+  }) async {
+    final result = await _run('update_account_profile', {
+      'displayName': displayName,
+      'updateAvatar': updateAvatar,
+      'avatarContentType': avatarContentType,
+    }, avatarBytes);
+    return AccountProfile.fromJson(result.value as JsonMap);
+  }
+
+  // Verification
+
+  static Future<VerificationStatus> verificationStatus() =>
+      _decode('verification_status', const {}, VerificationStatus.fromJson);
+
+  static Future<UserVerificationStatusResult> userVerificationStatus(
+    String userId,
+  ) => _decode('user_verification_status', {
+    'userId': userId,
+  }, UserVerificationStatusResult.fromJson);
+
+  static Future<void> recoverWithKey(String recoveryKey) =>
+      _call('recover_with_key', {'recoveryKey': recoveryKey});
+
+  /// Returns the new recovery key when the server issued one.
+  static Future<String?> enableBackup() async {
+    final result = await _run('enable_backup');
+    return result.value as String?;
+  }
+
+  /// Returns the new recovery key when the server issued one.
+  static Future<String?> resetBackup() async {
+    final result = await _run('reset_backup');
+    return result.value as String?;
+  }
+
+  static Future<void> startSasVerification(String deviceId) =>
+      _call('start_sas_verification', {'deviceId': deviceId});
+
+  static Future<void> startUserVerification(String userId) =>
+      _call('start_user_verification', {'userId': userId});
+
+  static Future<void> acceptSasVerification() =>
+      _call('accept_sas_verification');
+
+  static Future<void> pollSasVerification() => _call('poll_sas_verification');
+
+  static Future<void> confirmSasVerification() =>
+      _call('confirm_sas_verification');
+
+  static Future<void> cancelSasVerification() =>
+      _call('cancel_sas_verification');
+}
+
+/// Rust-initiated notifications, decoded into models. Names match
+/// `native/hub/src/ffi/events.rs`.
+abstract final class HubEvents {
+  static Stream<T> _on<T>(String name, T Function(Object? payload) decode) {
+    return MeteorNative.instance.events
+        .where((event) => event.name == name)
+        .map((event) => decode(event.payload));
+  }
+
+  static Stream<bool> get sessionRestored =>
+      _on('session_restored', (payload) => payload as bool);
+
+  /// Emitted for every login attempt that reached the network, including
+  /// OAuth logins that finish after `Hub.oauthLogin` returned the URL.
+  static Stream<LoginCompleted> get loginCompleted =>
+      _on('login_completed', (payload) {
+        final json = payload as JsonMap;
+        return LoginCompleted(
+          success: json.boolean('success'),
+          error: json.stringOrNull('error'),
+        );
+      });
+
+  static Stream<void> get loggedOut => _on('logged_out', (_) {});
+
+  static Stream<List<RoomSummary>> get roomList => _on(
+    'room_list',
+    (payload) => (payload as List<Object?>)
+        .map((item) => RoomSummary.fromJson(item as JsonMap))
+        .toList(),
+  );
+
+  static Stream<RoomSummary> get roomSummary => _on(
+    'room_summary',
+    (payload) => RoomSummary.fromJson(payload as JsonMap),
+  );
+
+  static Stream<List<String>> get ignoredUsers =>
+      _on('ignored_users', (payload) => (payload as List<Object?>).cast());
+
+  static Stream<VerificationStatus> get verificationStatus => _on(
+    'verification_status',
+    (payload) => VerificationStatus.fromJson(payload as JsonMap),
+  );
+
+  static Stream<TimelineChanged> get timelineChanged =>
+      _on('timeline_changed', (payload) {
+        final json = payload as JsonMap;
+        return TimelineChanged(
+          roomId: json.string('roomId'),
+          revision: json.integer('revision'),
+        );
+      });
+}
+
+class LoginCompleted {
+  final bool success;
+  final String? error;
+
+  const LoginCompleted({required this.success, this.error});
+}
+
+class TimelineChanged {
+  final String roomId;
+  final int revision;
+
+  const TimelineChanged({required this.roomId, required this.revision});
+}
+
+class HubException implements Exception {
+  final String message;
+
+  const HubException(this.message);
+
+  @override
+  String toString() => message;
+}

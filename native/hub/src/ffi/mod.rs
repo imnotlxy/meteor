@@ -1,0 +1,167 @@
+//! Hand-written C ABI exposed to Dart.
+//!
+//! Three interaction styles are supported:
+//! - **Sync query**: `meteor_timeline_snapshot` + `meteor_snapshot_*` read an
+//!   immutable, reference-counted snapshot without touching any tokio lock, so
+//!   Dart can call them from `build()`.
+//! - **Async command**: `meteor_command` spawns work on the hub's tokio runtime
+//!   and posts a command-result message tagged with the caller's `request_id`.
+//! - **Event**: Rust pushes named JSON events through the Dart native port
+//!   registered by `meteor_init`.
+
+mod commands;
+pub mod events;
+mod runtime;
+
+use crate::client::timeline_snapshot::{self, TimelineSnapshot};
+use allo_isolate::ffi::DartPostCObjectFnType;
+use std::sync::Arc;
+
+/// Borrowed view into memory owned by a live snapshot.
+#[repr(C)]
+pub struct MeteorSlice {
+    pub ptr: *const u8,
+    pub len: u32,
+}
+
+impl MeteorSlice {
+    const EMPTY: Self = Self {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+}
+
+/// Registers the Dart native port used for all Rust-to-Dart traffic and starts
+/// the hub runtime if it is not running yet.
+///
+/// # Safety
+/// `post_cobject` must be `NativeApi.postCObject` obtained from Dart.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_init(post_cobject: DartPostCObjectFnType, port: i64) {
+    unsafe { runtime::initialize(post_cobject, port) };
+}
+
+/// Runs a named command asynchronously. `args` is a UTF-8 JSON object and
+/// `payload` an optional byte buffer; both are copied before returning, so the
+/// caller may free them immediately. The result is posted to the Dart port with
+/// `request_id`.
+///
+/// # Safety
+/// Each pointer must be valid for its length (or null when the length is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_command(
+    name: *const u8,
+    name_len: usize,
+    args: *const u8,
+    args_len: usize,
+    payload: *const u8,
+    payload_len: usize,
+    request_id: u64,
+) {
+    let Some(name) = (unsafe { utf8_arg(name, name_len) }) else {
+        runtime::post_command_result(request_id, Err("Invalid command name".to_owned()));
+        return;
+    };
+    let Some(args) = (unsafe { utf8_arg(args, args_len) }) else {
+        runtime::post_command_result(request_id, Err("Invalid command arguments".to_owned()));
+        return;
+    };
+    let payload = unsafe { bytes_arg(payload, payload_len) };
+    runtime::spawn(async move {
+        let result = commands::dispatch(&name, &args, payload).await;
+        runtime::post_command_result(request_id, result);
+    });
+}
+
+/// Acquires the current snapshot for a room, or null if none is published.
+/// The caller owns one reference and must call `meteor_snapshot_release`.
+///
+/// # Safety
+/// `room_id` must point to `room_id_len` valid UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_timeline_snapshot(
+    room_id: *const u8,
+    room_id_len: usize,
+) -> *const TimelineSnapshot {
+    let Some(room_id) = (unsafe { utf8_arg(room_id, room_id_len) }) else {
+        return std::ptr::null();
+    };
+    match timeline_snapshot::current(&room_id) {
+        Some(snapshot) => Arc::into_raw(snapshot),
+        None => std::ptr::null(),
+    }
+}
+
+/// # Safety
+/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_snapshot_revision(snapshot: *const TimelineSnapshot) -> u64 {
+    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.revision)
+}
+
+/// # Safety
+/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_snapshot_len(snapshot: *const TimelineSnapshot) -> u32 {
+    unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.items.len() as u32)
+}
+
+/// Returns the item's identity+version stamp, or 0 when out of range. Equal
+/// stamps guarantee byte-identical payloads, which lets Dart skip decoding.
+///
+/// # Safety
+/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_snapshot_item_revision(
+    snapshot: *const TimelineSnapshot,
+    index: u32,
+) -> u64 {
+    unsafe { snapshot.as_ref() }
+        .and_then(|snapshot| snapshot.items.get(index as usize))
+        .map_or(0, |item| item.revision)
+}
+
+/// Returns the JSON-encoded `ChatMessageData` for an item. The slice stays
+/// valid until the snapshot is released.
+///
+/// # Safety
+/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_snapshot_item_bytes(
+    snapshot: *const TimelineSnapshot,
+    index: u32,
+) -> MeteorSlice {
+    unsafe { snapshot.as_ref() }
+        .and_then(|snapshot| snapshot.items.get(index as usize))
+        .map_or(MeteorSlice::EMPTY, |item| MeteorSlice {
+            ptr: item.encoded.as_ptr(),
+            len: item.encoded.len() as u32,
+        })
+}
+
+/// # Safety
+/// `snapshot` must come from `meteor_timeline_snapshot` and be released once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapshot) {
+    if !snapshot.is_null() {
+        drop(unsafe { Arc::from_raw(snapshot) });
+    }
+}
+
+unsafe fn utf8_arg(ptr: *const u8, len: usize) -> Option<String> {
+    if len == 0 {
+        return Some(String::new());
+    }
+    if ptr.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    std::str::from_utf8(bytes).ok().map(str::to_owned)
+}
+
+unsafe fn bytes_arg(ptr: *const u8, len: usize) -> Vec<u8> {
+    if ptr.is_null() || len == 0 {
+        return Vec::new();
+    }
+    unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec()
+}

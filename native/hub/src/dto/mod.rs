@@ -1,0 +1,21 @@
+//! Data transfer objects shared with Dart.
+//!
+//! Every type here is serialized with `serde_json` using camelCase field names
+//! and camelCase enum variants; the Dart side decodes them in
+//! `lib/services/native/hub_models.dart`. Keep both in sync when editing.
+
+mod account;
+mod auth;
+mod discover;
+mod messages;
+mod rooms;
+mod users;
+mod verification;
+
+pub use account::*;
+pub use auth::*;
+pub use discover::*;
+pub use messages::*;
+pub use rooms::*;
+pub use users::*;
+pub use verification::*;

@@ -47,8 +47,3 @@ app.*.map.json
 # Rust related
 /.cargo/
 /target/
-
-# Generated signals
-/lib/src/bincode
-/lib/src/serde
-/lib/src/bindings

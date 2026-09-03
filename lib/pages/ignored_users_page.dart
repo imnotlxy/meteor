@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// Lists account-wide ignored Matrix users and allows restoring them.
 class IgnoredUsersPage extends StatefulWidget {
@@ -13,7 +13,6 @@ class IgnoredUsersPage extends StatefulWidget {
 
 class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
   late final StreamSubscription _ignoredUsersSubscription;
-  late final StreamSubscription _setUserIgnoredSubscription;
   List<String> _userIds = const [];
   final Set<String> _pendingUserIds = {};
   bool _isLoading = true;
@@ -22,80 +21,68 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
   @override
   void initState() {
     super.initState();
-    _ignoredUsersSubscription = IgnoredUsersResponse.rustSignalStream.listen(
-      _handleIgnoredUsersResponse,
-    );
-    _setUserIgnoredSubscription = SetUserIgnoredResponse.rustSignalStream
-        .listen(_handleSetUserIgnoredResponse);
+    // Server-side changes (e.g. from another device) arrive as events.
+    _ignoredUsersSubscription = HubEvents.ignoredUsers.listen(_applyUserIds);
     _requestIgnoredUsers();
   }
 
   @override
   void dispose() {
     _ignoredUsersSubscription.cancel();
-    _setUserIgnoredSubscription.cancel();
     super.dispose();
   }
 
-  void _handleIgnoredUsersResponse(dynamic signalPack) {
-    final response = signalPack.message;
+  void _applyUserIds(List<String> userIds) {
     if (!mounted) {
       return;
     }
-
     setState(() {
       _isLoading = false;
-      _error = response.success
-          ? null
-          : response.error ?? 'Failed to load blocked users';
-      if (response.success) {
-        _userIds = List<String>.from(response.userIds)..sort();
-      }
+      _error = null;
+      _userIds = List<String>.from(userIds)..sort();
     });
   }
 
-  void _handleSetUserIgnoredResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    if (!mounted || !_pendingUserIds.contains(response.userId)) {
-      return;
-    }
-
-    setState(() {
-      _pendingUserIds.remove(response.userId);
-      if (response.success && !response.ignored) {
-        _userIds = _userIds
-            .where((userId) => userId != response.userId)
-            .toList(growable: false);
-      }
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          response.success
-              ? 'User unblocked'
-              : response.error ?? 'Failed to unblock user',
-        ),
-      ),
-    );
-  }
-
-  void _requestIgnoredUsers() {
+  Future<void> _requestIgnoredUsers() async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
-    RequestIgnoredUsers().sendSignalToRust();
+    try {
+      _applyUserIds(await Hub.ignoredUsers());
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = error.message;
+      });
+    }
   }
 
-  void _unblock(String userId) {
+  Future<void> _unblock(String userId) async {
     if (_pendingUserIds.contains(userId)) {
       return;
     }
     setState(() {
       _pendingUserIds.add(userId);
     });
-    SetUserIgnoredRequest(userId: userId, ignored: false).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.setUserIgnored(userId, false);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _pendingUserIds.remove(userId);
+      if (error == null) {
+        _userIds = _userIds
+            .where((candidate) => candidate != userId)
+            .toList(growable: false);
+      }
+    });
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(error ?? 'User unblocked')));
   }
 
   @override

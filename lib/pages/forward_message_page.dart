@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// Lets the user choose a joined room and confirm forwarding a message to it.
@@ -24,7 +23,6 @@ class ForwardMessagePage extends StatefulWidget {
 
 class _ForwardMessagePageState extends State<ForwardMessagePage> {
   late final StreamSubscription _roomListSubscription;
-  late final StreamSubscription _forwardSubscription;
   List<RoomSummary> _rooms = const [];
   String? _pendingRoomId;
   bool _isLoading = true;
@@ -32,49 +30,33 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
   @override
   void initState() {
     super.initState();
-    _roomListSubscription = RoomListResponse.rustSignalStream.listen((pack) {
-      if (!mounted) return;
-
-      final rooms =
-          pack.message.toUiModels().where((room) => !room.isInvited).toList()
-            ..sort(_compareRooms);
-      setState(() {
-        _rooms = rooms;
-        _isLoading = false;
-      });
-    });
-    _forwardSubscription = ForwardChatMessageResponse.rustSignalStream.listen((
-      pack,
-    ) {
-      final response = pack.message;
-      if (!mounted ||
-          response.sourceRoomId != widget.sourceRoomId ||
-          response.sourceEventId != widget.message.eventId ||
-          response.targetRoomId != _pendingRoomId) {
-        return;
-      }
-
-      final room = _rooms
-          .where((room) => room.id == response.targetRoomId)
-          .firstOrNull;
-      if (response.success) {
-        Navigator.of(context).pop(room?.name ?? 'room');
-        return;
-      }
-
-      setState(() => _pendingRoomId = null);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(response.error ?? 'Failed to forward message')),
-      );
-    });
-    RequestRoomList().sendSignalToRust();
+    _roomListSubscription = HubEvents.roomList.listen(_applyRooms);
+    unawaited(_loadRooms());
   }
 
   @override
   void dispose() {
     _roomListSubscription.cancel();
-    _forwardSubscription.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadRooms() async {
+    try {
+      _applyRooms(await Hub.roomList());
+    } on HubException {
+      // Wait for the next pushed room list instead.
+    }
+  }
+
+  void _applyRooms(List<RoomSummary> allRooms) {
+    if (!mounted) return;
+
+    final rooms = allRooms.where((room) => !room.isInvited).toList()
+      ..sort(_compareRooms);
+    setState(() {
+      _rooms = rooms;
+      _isLoading = false;
+    });
   }
 
   static int _compareRooms(RoomSummary left, RoomSummary right) {
@@ -132,11 +114,20 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
     if (eventId == null) return;
 
     setState(() => _pendingRoomId = room.id);
-    ForwardChatMessage(
-      sourceRoomId: widget.sourceRoomId,
-      sourceEventId: eventId,
-      targetRoomId: room.id,
-    ).sendSignalToRust();
+    try {
+      await Hub.forwardMessage(
+        sourceRoomId: widget.sourceRoomId,
+        sourceEventId: eventId,
+        targetRoomId: room.id,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(room.name);
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() => _pendingRoomId = null);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    }
   }
 
   @override

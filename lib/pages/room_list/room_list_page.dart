@@ -3,14 +3,13 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/models/rust_mappers.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 
@@ -39,10 +38,6 @@ class _RoomListPageState extends State<RoomListPage> {
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
   late final StreamSubscription _roomSummaryUpdateSubscription;
-  late final StreamSubscription _acceptInviteSubscription;
-  late final StreamSubscription _rejectInviteSubscription;
-  late final StreamSubscription _leaveRoomSubscription;
-  late final StreamSubscription _setRoomPinnedSubscription;
   List<RoomSummary> _serverRooms = [];
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
@@ -66,54 +61,46 @@ class _RoomListPageState extends State<RoomListPage> {
     super.initState();
     _roomListScrollController = ScrollController();
     widget.pendingOpenRoomIdListenable?.addListener(_handlePendingOpenRoom);
-    _roomListSubscription = RoomListResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
+    _roomListSubscription = HubEvents.roomList.listen(_applyServerRooms);
+    _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
       if (!mounted) {
         return;
       }
-
-      final serverRooms = signalPack.message.toUiModels();
-      setState(() {
-        _isLoading = false;
-        _serverRooms = serverRooms;
-        _removeSyncedPinOverrides(serverRooms);
-        _rooms = _applyRoomOverrides(serverRooms);
-        _filteredRooms = _filterRooms(_searchQuery);
-        if (_selectedRoomId != null &&
-            !_rooms.any((room) => room.id == _selectedRoomId)) {
-          _selectedRoomId = null;
-          _notificationCoordinator?.setActiveRoom(null);
-        }
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _handlePendingOpenRoom();
-        }
-      });
+      _applyRoomSummaryUpdate(room);
     });
-    _roomSummaryUpdateSubscription = RoomSummaryUpdateResponse.rustSignalStream
-        .listen((signalPack) {
-          if (!mounted) {
-            return;
-          }
-          _applyRoomSummaryUpdate(signalPack.message.room.toUiModel());
-        });
-    _acceptInviteSubscription = AcceptRoomInviteResponse.rustSignalStream
-        .listen(
-          (signalPack) => _handleAcceptInviteResponse(signalPack.message),
-        );
-    _rejectInviteSubscription = RejectRoomInviteResponse.rustSignalStream
-        .listen(
-          (signalPack) => _handleRejectInviteResponse(signalPack.message),
-        );
-    _leaveRoomSubscription = LeaveRoomResponse.rustSignalStream.listen(
-      (signalPack) => _handleLeaveRoomResponse(signalPack.message),
-    );
-    _setRoomPinnedSubscription = SetRoomPinnedResponse.rustSignalStream.listen(
-      (signalPack) => _handleSetRoomPinnedResponse(signalPack.message),
-    );
-    RequestRoomList().sendSignalToRust();
+    unawaited(_refreshRoomList());
+  }
+
+  Future<void> _refreshRoomList() async {
+    try {
+      _applyServerRooms(await Hub.roomList());
+    } on HubException {
+      // The sync loop keeps pushing `room_list` events; nothing to do here.
+    }
+  }
+
+  void _applyServerRooms(List<RoomSummary> serverRooms) {
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _isLoading = false;
+      _serverRooms = serverRooms;
+      _removeSyncedPinOverrides(serverRooms);
+      _rooms = _applyRoomOverrides(serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+      if (_selectedRoomId != null &&
+          !_rooms.any((room) => room.id == _selectedRoomId)) {
+        _selectedRoomId = null;
+        _notificationCoordinator?.setActiveRoom(null);
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _handlePendingOpenRoom();
+      }
+    });
   }
 
   @override
@@ -127,10 +114,6 @@ class _RoomListPageState extends State<RoomListPage> {
   void dispose() {
     widget.pendingOpenRoomIdListenable?.removeListener(_handlePendingOpenRoom);
     _notificationCoordinator?.setActiveRoom(null);
-    _acceptInviteSubscription.cancel();
-    _rejectInviteSubscription.cancel();
-    _leaveRoomSubscription.cancel();
-    _setRoomPinnedSubscription.cancel();
     _roomSummaryUpdateSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
@@ -342,7 +325,23 @@ class _RoomListPageState extends State<RoomListPage> {
     );
   }
 
-  void _acceptInvite(String roomId) {
+  Future<void> _acceptInvite(String roomId) => _runInviteAction(
+    roomId,
+    Hub.acceptRoomInvite,
+    failurePrefix: 'Failed to accept invite',
+  );
+
+  Future<void> _rejectInvite(String roomId) => _runInviteAction(
+    roomId,
+    Hub.rejectRoomInvite,
+    failurePrefix: 'Failed to reject invite',
+  );
+
+  Future<void> _runInviteAction(
+    String roomId,
+    Future<void> Function(String roomId) action, {
+    required String failurePrefix,
+  }) async {
     if (_pendingInviteRoomIds.contains(roomId)) {
       return;
     }
@@ -350,18 +349,17 @@ class _RoomListPageState extends State<RoomListPage> {
     setState(() {
       _pendingInviteRoomIds.add(roomId);
     });
-    AcceptRoomInviteRequest(roomId: roomId).sendSignalToRust();
-  }
-
-  void _rejectInvite(String roomId) {
-    if (_pendingInviteRoomIds.contains(roomId)) {
-      return;
+    String? error;
+    try {
+      await action(roomId);
+    } on HubException catch (exception) {
+      error = exception.message;
     }
-
-    setState(() {
-      _pendingInviteRoomIds.add(roomId);
-    });
-    RejectRoomInviteRequest(roomId: roomId).sendSignalToRust();
+    _handleInviteActionResponse(
+      roomId: roomId,
+      error: error,
+      failurePrefix: failurePrefix,
+    );
   }
 
   Future<void> _leaveRoom(
@@ -400,7 +398,13 @@ class _RoomListPageState extends State<RoomListPage> {
         _leaveRoomRoutePopIds.add(room.id);
       }
     });
-    LeaveRoomRequest(roomId: room.id).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.leaveRoom(room.id);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    _handleLeaveRoomResponse(room.id, error: error);
   }
 
   GlobalKey _responsiveChatRoomKeyFor(String roomId) {
@@ -601,9 +605,8 @@ class _RoomListPageState extends State<RoomListPage> {
   }
 
   void _openSettings() {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (context) => const SettingsPage()));
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (context) => const SettingsPage()));
   }
 
   Future<void> _openNewChatActions() async {
@@ -676,15 +679,17 @@ class _RoomListPageState extends State<RoomListPage> {
   }
 
   Future<void> _openRoomCreationPage({required WidgetBuilder builder}) async {
-    final roomId = await Navigator.of(
-      context,
-    ).push<String>(MaterialPageRoute(builder: builder));
+    final roomId = await Navigator.of(context)
+        .push<String>(MaterialPageRoute(builder: builder));
 
     if (!mounted || roomId == null) {
       return;
     }
 
-    RequestRoomList().sendSignalToRust();
+    await _refreshRoomList();
+    if (!mounted) {
+      return;
+    }
     final room = _findRoom(roomId);
     if (room == null) {
       return;
@@ -705,51 +710,34 @@ class _RoomListPageState extends State<RoomListPage> {
     return null;
   }
 
-  void _handleAcceptInviteResponse(AcceptRoomInviteResponse response) {
-    _handleInviteActionResponse(
-      roomId: response.roomId,
-      success: response.success,
-      error: response.error,
-      failurePrefix: 'Failed to accept invite',
-    );
-  }
-
-  void _handleRejectInviteResponse(RejectRoomInviteResponse response) {
-    _handleInviteActionResponse(
-      roomId: response.roomId,
-      success: response.success,
-      error: response.error,
-      failurePrefix: 'Failed to reject invite',
-    );
-  }
-
-  void _handleLeaveRoomResponse(LeaveRoomResponse response) {
+  void _handleLeaveRoomResponse(String roomId, {required String? error}) {
     if (!mounted) {
       return;
     }
 
-    final wasSelectedRoom = _selectedRoomId == response.roomId;
-    final shouldPopRoomRoute = _leaveRoomRoutePopIds.contains(response.roomId);
+    final success = error == null;
+    final wasSelectedRoom = _selectedRoomId == roomId;
+    final shouldPopRoomRoute = _leaveRoomRoutePopIds.contains(roomId);
     setState(() {
-      _pendingLeaveRoomIds.remove(response.roomId);
-      _leaveRoomRoutePopIds.remove(response.roomId);
-      if (response.success) {
-        _pinOverrides.remove(response.roomId);
-        _pendingPinRoomIds.remove(response.roomId);
+      _pendingLeaveRoomIds.remove(roomId);
+      _leaveRoomRoutePopIds.remove(roomId);
+      if (success) {
+        _pinOverrides.remove(roomId);
+        _pendingPinRoomIds.remove(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
         }
         _serverRooms = _serverRooms
-            .where((room) => room.id != response.roomId)
+            .where((room) => room.id != roomId)
             .toList(growable: false);
         _rooms = _rooms
-            .where((room) => room.id != response.roomId)
+            .where((room) => room.id != roomId)
             .toList(growable: false);
         _filteredRooms = _filterRooms(_searchQuery);
       }
     });
 
-    if (response.success) {
+    if (success) {
       if (wasSelectedRoom) {
         _notificationCoordinator?.setActiveRoom(null);
       }
@@ -760,17 +748,12 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    final message = response.error == null
-        ? 'Failed to leave room'
-        : 'Failed to leave room: ${response.error}';
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Failed to leave room: $error')));
   }
 
   void _handleInviteActionResponse({
     required String roomId,
-    required bool success,
     required String? error,
     required String failurePrefix,
   }) {
@@ -782,42 +765,38 @@ class _RoomListPageState extends State<RoomListPage> {
       _pendingInviteRoomIds.remove(roomId);
     });
 
-    if (success) {
+    if (error == null) {
       return;
     }
 
-    final message = error == null ? failurePrefix : '$failurePrefix: $error';
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('$failurePrefix: $error')));
   }
 
-  void _handleSetRoomPinnedResponse(SetRoomPinnedResponse response) {
+  void _handleSetRoomPinnedResponse(String roomId, {required String? error}) {
     if (!mounted) {
       return;
     }
 
+    final success = error == null;
     setState(() {
-      _pendingPinRoomIds.remove(response.roomId);
-      if (response.success) {
+      _pendingPinRoomIds.remove(roomId);
+      if (success) {
         _removeSyncedPinOverrides(_serverRooms);
       } else {
-        _pinOverrides.remove(response.roomId);
+        _pinOverrides.remove(roomId);
       }
       _rooms = _applyRoomOverrides(_serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
     });
 
-    if (response.success) {
+    if (success) {
       return;
     }
 
-    final message = response.error == null
-        ? 'Failed to update pinned room'
-        : 'Failed to update pinned room: ${response.error}';
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Failed to update pinned room: $error')),
+    );
   }
 
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
@@ -842,7 +821,7 @@ class _RoomListPageState extends State<RoomListPage> {
     return [...invited, ...pinned, ...unpinned];
   }
 
-  void _togglePin(String roomId) {
+  Future<void> _togglePin(String roomId) async {
     if (_pendingPinRoomIds.contains(roomId)) {
       return;
     }
@@ -859,7 +838,13 @@ class _RoomListPageState extends State<RoomListPage> {
       _rooms = _applyRoomOverrides(_serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
     });
-    SetRoomPinnedRequest(roomId: roomId, isPinned: isPinned).sendSignalToRust();
+    String? error;
+    try {
+      await Hub.setRoomPinned(roomId, isPinned);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    _handleSetRoomPinnedResponse(roomId, error: error);
   }
 }
 
@@ -967,9 +952,8 @@ class _RoomListHeader extends StatelessWidget {
               Expanded(
                 child: Text(
                   'Chats',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               IconButton(
@@ -1003,17 +987,15 @@ class _ChatPlaceholder extends StatelessWidget {
               const SizedBox(height: 20),
               Text(
                 'Select a room',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 12),
               Text(
                 'Choose a conversation from the room list to preview the chat here.',
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
+                style: Theme.of(context).textTheme.bodyLarge
+                    ?.copyWith(color: colorScheme.onSurfaceVariant),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -1048,9 +1030,8 @@ class _EmptyState extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             'Join a room to start chatting',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.outline,
-            ),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: Theme.of(context).colorScheme.outline),
           ),
         ],
       ),
@@ -1078,17 +1059,15 @@ class _NoSearchResultsState extends StatelessWidget {
             trimmedQuery.isEmpty
                 ? 'No rooms found'
                 : 'No rooms match “$trimmedQuery”',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
           Text(
             'Try a different room name.',
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: colorScheme.outline),
             textAlign: TextAlign.center,
           ),
         ],

@@ -1,3 +1,5 @@
+import 'package:meteor/models/json.dart';
+
 /// A grouped emoji reaction attached to a chat message.
 class ChatMessageReaction {
   final String key;
@@ -9,6 +11,14 @@ class ChatMessageReaction {
     required this.count,
     this.isMe = false,
   });
+
+  factory ChatMessageReaction.fromJson(JsonMap json) {
+    return ChatMessageReaction(
+      key: json.string('key'),
+      count: json.integer('count'),
+      isMe: json.boolean('isMe'),
+    );
+  }
 }
 
 /// A single answer option in a poll message.
@@ -24,6 +34,15 @@ class ChatPollAnswer {
     required this.voteCount,
     this.isSelected = false,
   });
+
+  factory ChatPollAnswer.fromJson(JsonMap json) {
+    return ChatPollAnswer(
+      id: json.string('id'),
+      text: json.string('text'),
+      voteCount: json.integer('voteCount'),
+      isSelected: json.boolean('isSelected'),
+    );
+  }
 }
 
 /// Represents a Matrix poll embedded in a chat message.
@@ -43,6 +62,17 @@ class ChatPoll {
     this.resultsVisible = true,
     this.isClosed = false,
   });
+
+  factory ChatPoll.fromJson(JsonMap json) {
+    return ChatPoll(
+      question: json.string('question'),
+      answers: json.list('answers', ChatPollAnswer.fromJson),
+      totalVotes: json.integer('totalVotes'),
+      maxSelections: json.integer('maxSelections'),
+      resultsVisible: json.boolean('resultsVisible'),
+      isClosed: json.boolean('isClosed'),
+    );
+  }
 }
 
 /// Represents a single chat message in a room.
@@ -143,4 +173,44 @@ class ChatMessage {
     this.readReceiptUserIds = const [],
     this.replyToEventId,
   });
+
+  /// Decodes `ChatMessageData` from `native/hub/src/dto/messages.rs`.
+  factory ChatMessage.fromJson(JsonMap json) {
+    final poll = json.mapOrNull('poll');
+    return ChatMessage(
+      id: json.string('id'),
+      eventId: json.stringOrNull('eventId'),
+      isSystem: json.boolean('isSystem'),
+      senderId: json.string('senderId'),
+      senderName: json.string('senderName'),
+      senderAvatarUrl: json.stringOrNull('senderAvatarUrl'),
+      body: json.string('body'),
+      formattedBody: json.stringOrNull('formattedBody'),
+      imageSource: json.stringOrNull('imageSource'),
+      imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),
+      imageWidth: json.integerOrNull('imageWidth'),
+      imageHeight: json.integerOrNull('imageHeight'),
+      audioSource: json.stringOrNull('audioSource'),
+      audioMimeType: json.stringOrNull('audioMimeType'),
+      audioDurationMillis: json.integerOrNull('audioDurationMillis'),
+      audioSize: json.integerOrNull('audioSize'),
+      audioWaveform: json.intList('audioWaveform'),
+      isVoiceMessage: json.boolean('isVoiceMessage'),
+      fileSource: json.stringOrNull('fileSource'),
+      fileName: json.stringOrNull('fileName'),
+      fileMimeType: json.stringOrNull('fileMimeType'),
+      fileSize: json.integerOrNull('fileSize'),
+      poll: poll == null ? null : ChatPoll.fromJson(poll),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(
+        json.integer('timestampMillis'),
+      ),
+      isMe: json.boolean('isMe'),
+      canDelete: json.boolean('canDelete'),
+      canEdit: json.boolean('canEdit'),
+      isEdited: json.boolean('isEdited'),
+      reactions: json.list('reactions', ChatMessageReaction.fromJson),
+      readReceiptUserIds: json.stringList('readReceiptUserIds'),
+      replyToEventId: json.stringOrNull('replyToEventId'),
+    );
+  }
 }

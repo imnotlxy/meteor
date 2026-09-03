@@ -4,12 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/account_info_store.dart';
-import 'package:meteor/models/rust_mappers.dart';
+import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// A full-screen settings page that displays user account information
@@ -22,8 +22,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final StreamSubscription _accountSubscription;
-  late final StreamSubscription _logoutSubscription;
   AccountProfile? _accountInfo;
   bool _hasLoadedAccountInfo = false;
   bool _isLoggingOut = false;
@@ -34,39 +32,23 @@ class _SettingsPageState extends State<SettingsPage> {
     final cachedProfile = AccountInfoStore.instance.profile;
     _accountInfo = cachedProfile;
     _hasLoadedAccountInfo = cachedProfile != null;
-    _accountSubscription = AccountInfoResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _hasLoadedAccountInfo = true;
-        _accountInfo = signalPack.message.toUiModel();
-      });
-    });
-    _logoutSubscription = LogoutResponse.rustSignalStream.listen((signalPack) {
-      if (signalPack.message.success) {
-        // Navigation is handled by main.dart; no-op here to avoid setState after dispose.
-        return;
-      }
-      if (!mounted) return;
-      setState(() {
-        _isLoggingOut = false;
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Logout failed')));
-    });
-    RequestAccountInfo().sendSignalToRust();
+    unawaited(_loadAccountInfo());
   }
 
-  @override
-  void dispose() {
-    _accountSubscription.cancel();
-    _logoutSubscription.cancel();
-    super.dispose();
+  Future<void> _loadAccountInfo() async {
+    final AccountProfile? profile;
+    try {
+      profile = await AccountInfoStore.instance.fetch();
+    } on HubException {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _hasLoadedAccountInfo = true;
+      _accountInfo = profile;
+    });
   }
 
   @override
@@ -190,7 +172,18 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         _isLoggingOut = true;
       });
-      LogoutRequest().sendSignalToRust();
+      // Navigation on success is handled by main.dart via `HubEvents.loggedOut`.
+      try {
+        await Hub.logout();
+        AccountInfoStore.instance.clear();
+      } on HubException {
+        if (!mounted) return;
+        setState(() {
+          _isLoggingOut = false;
+        });
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Logout failed')));
+      }
     }
   }
 }
@@ -391,9 +384,8 @@ class _GeneralSettingsPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
               'Accent color',
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(color: colorScheme.primary),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(color: colorScheme.primary),
             ),
           ),
           Padding(
@@ -762,9 +754,8 @@ class _AccountHeader extends StatelessWidget {
 
   void _copyToClipboard(BuildContext context, String text) {
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('ID copied to clipboard')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('ID copied to clipboard')));
   }
 
   @override

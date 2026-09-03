@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/discovery.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// Form for creating non-DM Matrix rooms with optional initial invitees.
 class NewRoomPage extends StatefulWidget {
@@ -17,8 +17,6 @@ class _NewRoomPageState extends State<NewRoomPage> {
   final TextEditingController _aliasController = TextEditingController();
   final TextEditingController _topicController = TextEditingController();
   final TextEditingController _inviteSearchController = TextEditingController();
-  late final StreamSubscription _createRoomSubscription;
-  late final StreamSubscription _usersSubscription;
   Timer? _searchDebounce;
   List<DirectChatUserEntry> _searchResults = const [];
   final List<DirectChatUserEntry> _invitees = [];
@@ -28,51 +26,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
   bool _isSearching = false;
 
   @override
-  void initState() {
-    super.initState();
-    _createRoomSubscription = CreateRoomResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || !_isCreating) {
-        return;
-      }
-
-      setState(() {
-        _isCreating = false;
-      });
-
-      if (!response.success) {
-        final error = response.error ?? 'Failed to create room';
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error)));
-        return;
-      }
-
-      RequestRoomList().sendSignalToRust();
-      Navigator.of(context).pop(response.roomId);
-    });
-    _usersSubscription = DirectChatUsersResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      final response = signalPack.message;
-      if (!mounted || response.query != _inviteSearchController.text.trim()) {
-        return;
-      }
-
-      setState(() {
-        _searchResults = response.toUiModels();
-        _isSearching = false;
-      });
-    });
-  }
-
-  @override
   void dispose() {
     _searchDebounce?.cancel();
-    _createRoomSubscription.cancel();
-    _usersSubscription.cancel();
     _nameController.dispose();
     _aliasController.dispose();
     _topicController.dispose();
@@ -91,7 +46,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
     );
   }
 
-  void _sendInviteSearchRequest() {
+  Future<void> _sendInviteSearchRequest() async {
     final query = _inviteSearchController.text.trim();
     if (query.isEmpty) {
       setState(() {
@@ -101,7 +56,19 @@ class _NewRoomPageState extends State<NewRoomPage> {
       return;
     }
 
-    RequestDirectChatUsers(query: query).sendSignalToRust();
+    final List<DirectChatUserEntry> results;
+    try {
+      results = await Hub.searchDirectChatUsers(query);
+    } on HubException {
+      return;
+    }
+    if (!mounted || query != _inviteSearchController.text.trim()) {
+      return;
+    }
+    setState(() {
+      _searchResults = results;
+      _isSearching = false;
+    });
   }
 
   void _addInvitee(DirectChatUserEntry user) {
@@ -123,12 +90,11 @@ class _NewRoomPageState extends State<NewRoomPage> {
     });
   }
 
-  void _createRoom() {
+  Future<void> _createRoom() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Room name is required')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Room name is required')));
       return;
     }
 
@@ -136,14 +102,30 @@ class _NewRoomPageState extends State<NewRoomPage> {
       _isCreating = true;
     });
 
-    CreateRoomRequest(
-      name: name,
-      topic: _optionalText(_topicController),
-      roomAliasName: _optionalText(_aliasController),
-      inviteUserIds: _invitees.map((invitee) => invitee.mxid).toList(),
-      isPublic: _isPublic,
-      isEncrypted: _isEncrypted,
-    ).sendSignalToRust();
+    final String roomId;
+    try {
+      roomId = await Hub.createRoom(
+        name: name,
+        topic: _optionalText(_topicController),
+        roomAliasName: _optionalText(_aliasController),
+        inviteUserIds: _invitees.map((invitee) => invitee.mxid).toList(),
+        isPublic: _isPublic,
+        isEncrypted: _isEncrypted,
+      );
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isCreating = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isCreating = false;
+    });
+    Navigator.of(context).pop(roomId);
   }
 
   String? _optionalText(TextEditingController controller) {

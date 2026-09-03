@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/login_types.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -47,16 +48,14 @@ class _Header extends StatelessWidget {
         const SizedBox(height: 16),
         Text(
           'Meteor',
-          style: Theme.of(
-            context,
-          ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.bold),
+          style: Theme.of(context).textTheme.headlineLarge
+              ?.copyWith(fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
         Text(
           'Sign in to your Matrix account',
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
+          style: Theme.of(context).textTheme.bodyLarge
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ],
     );
@@ -100,40 +99,11 @@ class _ServerInputStepState extends State<_ServerInputStep> {
   final _formKey = GlobalKey<FormState>();
   final _serverController = TextEditingController();
 
-  late final StreamSubscription _probeSubscription;
   bool _isProbing = false;
   String? _errorMessage;
 
   @override
-  void initState() {
-    super.initState();
-    _probeSubscription = ProbeLoginTypesResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      if (!mounted) return;
-      final response = signalPack.message;
-      if (!response.success) {
-        setState(() {
-          _isProbing = false;
-          _errorMessage = response.error ?? 'Failed to probe server';
-        });
-        return;
-      }
-      setState(() {
-        _isProbing = false;
-        _errorMessage = null;
-      });
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => _LoginMethodsPage(probeResult: response),
-        ),
-      );
-    });
-  }
-
-  @override
   void dispose() {
-    _probeSubscription.cancel();
     _serverController.dispose();
     super.dispose();
   }
@@ -203,7 +173,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
     );
   }
 
-  void _handleProbe() {
+  Future<void> _handleProbe() async {
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -213,9 +183,27 @@ class _ServerInputStepState extends State<_ServerInputStep> {
       _errorMessage = null;
     });
 
-    ProbeLoginTypesRequest(
-      serverNameOrUrl: _serverController.text.trim(),
-    ).sendSignalToRust();
+    final LoginTypes loginTypes;
+    try {
+      loginTypes = await Hub.probeLoginTypes(_serverController.text.trim());
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isProbing = false;
+        _errorMessage = error.message;
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isProbing = false;
+      _errorMessage = null;
+    });
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _LoginMethodsPage(probeResult: loginTypes),
+      ),
+    );
   }
 }
 
@@ -225,7 +213,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
 class _LoginMethodsPage extends StatelessWidget {
   const _LoginMethodsPage({required this.probeResult});
 
-  final ProbeLoginTypesResponse probeResult;
+  final LoginTypes probeResult;
 
   @override
   Widget build(BuildContext context) {
@@ -233,8 +221,7 @@ class _LoginMethodsPage extends StatelessWidget {
     // clients (like Meteor, which uses client.oauth()) must only offer SSO
     // and suppress the password form even if the server also supports it.
     final showPassword =
-        probeResult.supportsPassword &&
-        !probeResult.ssoOauthAwarePreferred;
+        probeResult.supportsPassword && !probeResult.ssoOauthAwarePreferred;
     final showSso = probeResult.supportsSso;
     final hasAnyMethod = showPassword || showSso;
 
@@ -267,8 +254,7 @@ class _LoginMethodsPage extends StatelessWidget {
                     if (showSso)
                       _SsoLoginSection(
                         serverNameOrUrl: probeResult.homeserverUrl,
-                        identityProviders:
-                            probeResult.ssoIdentityProviders,
+                        identityProviders: probeResult.ssoIdentityProviders,
                       ),
                   ],
                 ],
@@ -298,10 +284,7 @@ class _ServerInfoCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.dns,
-            color: Theme.of(context).colorScheme.primary,
-          ),
+          Icon(Icons.dns, color: Theme.of(context).colorScheme.primary),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -376,28 +359,11 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  late final StreamSubscription _loginSubscription;
   bool _isLoading = false;
   String? _errorMessage;
 
   @override
-  void initState() {
-    super.initState();
-    _loginSubscription = LoginResponse.rustSignalStream.listen((signalPack) {
-      if (signalPack.message.success) {
-        return;
-      }
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _errorMessage = signalPack.message.error ?? 'Login failed';
-      });
-    });
-  }
-
-  @override
   void dispose() {
-    _loginSubscription.cancel();
     _usernameController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -412,9 +378,8 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
         children: [
           Text(
             'Password',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 16),
           TextFormField(
@@ -483,7 +448,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
     );
   }
 
-  void _handleLogin() {
+  Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -493,11 +458,21 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
       _errorMessage = null;
     });
 
-    LoginRequest(
-      homeserverUrl: widget.homeserverUrl,
-      username: _usernameController.text.trim(),
-      password: _passwordController.text,
-    ).sendSignalToRust();
+    // Navigation on success is driven by `HubEvents.loginCompleted` in the
+    // app root; this form only reports failures.
+    try {
+      await Hub.login(
+        homeserverUrl: widget.homeserverUrl,
+        username: _usernameController.text.trim(),
+        password: _passwordController.text,
+      );
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = error.message;
+      });
+    }
   }
 }
 
@@ -519,60 +494,45 @@ class _SsoLoginSection extends StatefulWidget {
 
 class _SsoLoginSectionState extends State<_SsoLoginSection> {
   late final StreamSubscription _loginSubscription;
-  late final StreamSubscription _oauthUrlSubscription;
   bool _isLoading = false;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _loginSubscription = LoginResponse.rustSignalStream.listen((signalPack) {
-      if (signalPack.message.success) {
-        return;
-      }
-      if (!mounted) return;
+    // The OAuth flow completes out of band (browser redirect), so failures
+    // arrive as events rather than as the result of `Hub.oauthLogin`.
+    _loginSubscription = HubEvents.loginCompleted.listen((result) {
+      if (result.success || !mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = signalPack.message.error ?? 'Login failed';
+        _errorMessage = result.error ?? 'Login failed';
       });
-    });
-    _oauthUrlSubscription = OAuthLoginUrlResponse.rustSignalStream.listen((
-      signalPack,
-    ) {
-      if (!mounted) return;
-      final response = signalPack.message;
-      if (!response.success) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = response.error ?? 'Failed to start OAuth login';
-        });
-        return;
-      }
-      final authUrl = response.authUrl;
-      if (authUrl == null) return;
-      if (Platform.isAndroid || Platform.isIOS) {
-        final redirectUri = response.redirectUri;
-        if (redirectUri == null) return;
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => _OAuthWebViewPage(
-              authUrl: authUrl,
-              redirectUri: redirectUri,
-            ),
-            fullscreenDialog: true,
-          ),
-        );
-      } else {
-        _launchUrl(authUrl);
-      }
     });
   }
 
   @override
   void dispose() {
     _loginSubscription.cancel();
-    _oauthUrlSubscription.cancel();
     super.dispose();
+  }
+
+  void _openAuthUrl(OAuthLoginUrl response) {
+    if (Platform.isAndroid || Platform.isIOS) {
+      final redirectUri = response.redirectUri;
+      if (redirectUri == null) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => _OAuthWebViewPage(
+            authUrl: response.authUrl,
+            redirectUri: redirectUri,
+          ),
+          fullscreenDialog: true,
+        ),
+      );
+    } else {
+      _launchUrl(response.authUrl);
+    }
   }
 
   Future<void> _launchUrl(String url) async {
@@ -593,9 +553,8 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       children: [
         Text(
           'Single Sign-On',
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.bold),
         ),
         if (widget.identityProviders.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -631,7 +590,9 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
                 )
               : const Icon(Icons.login),
           label: Text(
-            _isLoading ? 'Waiting for browser...' : 'Continue with Single Sign-On',
+            _isLoading
+                ? 'Waiting for browser...'
+                : 'Continue with Single Sign-On',
           ),
         ),
         if (_isLoading) ...[
@@ -644,28 +605,33 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
             ),
           ),
           const SizedBox(height: 8),
-          TextButton(
-            onPressed: _cancelSsoLogin,
-            child: const Text('Cancel'),
-          ),
+          TextButton(onPressed: _cancelSsoLogin, child: const Text('Cancel')),
         ],
       ],
     );
   }
 
-  void _handleSsoLogin() {
+  Future<void> _handleSsoLogin() async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
-    OAuthLoginRequest(
-      serverNameOrUrl: widget.serverNameOrUrl,
-    ).sendSignalToRust();
+    try {
+      final response = await Hub.oauthLogin(widget.serverNameOrUrl);
+      if (!mounted) return;
+      _openAuthUrl(response);
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = error.message;
+      });
+    }
   }
 
   void _cancelSsoLogin() {
-    OAuthAbortLoginRequest().sendSignalToRust();
+    unawaited(Hub.oauthAbortLogin());
     setState(() {
       _isLoading = false;
     });
@@ -674,7 +640,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
 
 /// Full-screen in-app webview for completing OAuth 2.0 authentication on
 /// mobile platforms. The navigation delegate intercepts the redirect to the
-/// loopback URI, forwards it to Rust via [OAuthRedirectRequest], and closes
+/// loopback URI, forwards it to Rust via [Hub.oauthRedirect], and closes
 /// the page.
 class _OAuthWebViewPage extends StatefulWidget {
   const _OAuthWebViewPage({required this.authUrl, required this.redirectUri});
@@ -698,9 +664,10 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) {
-            if (!_redirectHandled && request.url.startsWith(widget.redirectUri)) {
+            if (!_redirectHandled &&
+                request.url.startsWith(widget.redirectUri)) {
               _redirectHandled = true;
-              OAuthRedirectRequest(redirectUrl: request.url).sendSignalToRust();
+              unawaited(Hub.oauthRedirect(request.url));
               if (mounted) Navigator.of(context).pop();
               return NavigationDecision.prevent;
             }
@@ -718,7 +685,7 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
         leading: IconButton(
           icon: const Icon(Icons.close),
           onPressed: () {
-            OAuthAbortLoginRequest().sendSignalToRust();
+            unawaited(Hub.oauthAbortLogin());
             Navigator.of(context).pop();
           },
         ),

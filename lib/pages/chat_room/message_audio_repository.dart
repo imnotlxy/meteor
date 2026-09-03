@@ -16,9 +16,7 @@ class _MessageAudioRepository {
   final Map<String, Set<_MessageAudioChangeListener>> _listeners =
       <String, Set<_MessageAudioChangeListener>>{};
 
-  _MessageAudioRepository._() {
-    MessageAudioResponse.rustSignalStream.listen(_handleAudioResponse);
-  }
+  _MessageAudioRepository._();
 
   String buildKey(String roomId, String audioSource) {
     return '$roomId|$audioSource';
@@ -69,7 +67,10 @@ class _MessageAudioRepository {
     request(roomId: roomId, audioSource: audioSource);
   }
 
-  void request({required String roomId, required String audioSource}) {
+  Future<void> request({
+    required String roomId,
+    required String audioSource,
+  }) async {
     final key = buildKey(roomId, audioSource);
     if (_cache.containsKey(key)) {
       return;
@@ -92,10 +93,27 @@ class _MessageAudioRepository {
     _failedAtByKey.remove(key);
     _pendingAtByKey[key] = now;
     _schedulePendingTimeout(key, now);
-    RequestMessageAudio(
-      roomId: roomId,
-      audioSource: audioSource,
-    ).sendSignalToRust();
+    _notify(key);
+
+    Uint8List? bytes;
+    try {
+      bytes = await Hub.messageAudio(roomId: roomId, audioSource: audioSource);
+    } on HubException {
+      bytes = null;
+    }
+    // The pending timeout or a newer request already resolved this key.
+    if (_pendingAtByKey[key] != now) {
+      return;
+    }
+    _pendingAtByKey.remove(key);
+
+    if (bytes != null && bytes.isNotEmpty) {
+      _cache[key] = bytes;
+      _failedAtByKey.remove(key);
+    } else {
+      _failedAtByKey[key] = DateTime.now();
+    }
+
     _notify(key);
   }
 
@@ -109,22 +127,6 @@ class _MessageAudioRepository {
       _failedAtByKey[key] = DateTime.now();
       _notify(key);
     });
-  }
-
-  void _handleAudioResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    final key = buildKey(response.roomId, response.audioSource);
-    _pendingAtByKey.remove(key);
-
-    final bytes = signalPack.binary as Uint8List;
-    if (response.success && bytes.isNotEmpty) {
-      _cache[key] = bytes;
-      _failedAtByKey.remove(key);
-    } else {
-      _failedAtByKey[key] = DateTime.now();
-    }
-
-    _notify(key);
   }
 
   void _notify(String key) {

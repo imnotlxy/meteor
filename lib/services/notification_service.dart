@@ -93,8 +93,7 @@ class NotificationService {
       // flutter_local_notifications. Show/cancel and in-process tap callbacks
       // still work via onDidReceiveNotificationResponse.
       if (_supportsLaunchDetails) {
-        final launchDetails =
-            await _plugin.getNotificationAppLaunchDetails();
+        final launchDetails = await _plugin.getNotificationAppLaunchDetails();
         final launchResponse = launchDetails?.notificationResponse;
         if (launchDetails?.didNotificationLaunchApp == true &&
             launchResponse != null) {

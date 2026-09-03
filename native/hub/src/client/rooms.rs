@@ -4,9 +4,9 @@ use super::{
     session::current_client,
     timeline::{cached_last_message, ensure_room_timeline, remove_room_timeline},
 };
-use crate::signals::{
-    ChatMessageData, PresenceStateData, RoomListResponse, RoomMemberData, RoomMemberMembershipData,
-    RoomMemberRoleData, RoomMessageBriefData, RoomSummaryData, RoomSummaryUpdateResponse,
+use crate::dto::{
+    ChatMessageData, PresenceStateData, RoomMemberData, RoomMemberMembershipData,
+    RoomMemberRoleData, RoomMessageBriefData, RoomSummaryData,
 };
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
@@ -29,7 +29,6 @@ use matrix_sdk::{
     },
 };
 use once_cell::sync::Lazy;
-use rinf::RustSignal;
 use std::sync::Arc;
 use tokio::{sync::Notify, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -51,7 +50,7 @@ async fn build_room_list(client: &Client) -> Vec<RoomSummaryData> {
 
 pub(super) async fn push_room_list_update_for_client(client: &Client) {
     let rooms = build_room_list(client).await;
-    RoomListResponse { rooms }.send_signal_to_dart();
+    crate::ffi::events::room_list(&rooms);
 }
 
 pub async fn push_room_list_update() {
@@ -106,7 +105,7 @@ pub(super) async fn push_room_summary_update(room_id: &str) {
     let _ = latest_events.listen_to_room(room.room_id()).await;
 
     match build_room_summary(&room).await {
-        Some(room) => RoomSummaryUpdateResponse { room }.send_signal_to_dart(),
+        Some(room) => crate::ffi::events::room_summary(&room),
         None => request_room_list_refresh(),
     }
 }

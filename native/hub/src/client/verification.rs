@@ -23,7 +23,6 @@ use matrix_sdk::{
     },
 };
 use once_cell::sync::Lazy;
-use rinf::RustSignal;
 use tokio::{spawn, sync::RwLock, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -32,7 +31,7 @@ use super::{
     session::current_client,
     timeline::{retry_active_timeline_decryption, spawn_active_timeline_decryption_retry},
 };
-use crate::signals::{
+use crate::dto::{
     EnableBackupResponse, OwnDeviceVerificationStatusData, PendingSasVerificationRequestData,
     RecoverWithKeyResponse, RecoveryStateData, ResetBackupResponse, SasVerificationData,
     SasVerificationStateData, UserVerificationStatusData, UserVerificationStatusResponse,
@@ -347,7 +346,7 @@ async fn store_pending_sas_verification_request(
     });
     drop(pending_guard);
 
-    current_verification_status().await.send_signal_to_dart();
+    crate::ffi::events::verification_status(&current_verification_status().await);
 }
 
 pub(super) fn spawn_recovery_state_listener(client: Arc<Client>, cancel: CancellationToken) {
@@ -500,7 +499,7 @@ pub async fn recover_with_key(recovery_key: String) -> RecoverWithKeyResponse {
     {
         Ok(()) => {
             spawn_active_timeline_decryption_retry();
-            current_verification_status().await.send_signal_to_dart();
+            crate::ffi::events::verification_status(&current_verification_status().await);
             RecoverWithKeyResponse {
                 success: true,
                 error: None,
@@ -527,7 +526,7 @@ pub async fn enable_backup() -> EnableBackupResponse {
 
     match client.encryption().recovery().enable().await {
         Ok(recovery_key) => {
-            current_verification_status().await.send_signal_to_dart();
+            crate::ffi::events::verification_status(&current_verification_status().await);
             EnableBackupResponse {
                 success: true,
                 recovery_key: Some(recovery_key.to_string()),
@@ -556,7 +555,7 @@ pub async fn reset_backup() -> ResetBackupResponse {
 
     match client.encryption().recovery().reset_key().await {
         Ok(recovery_key) => {
-            current_verification_status().await.send_signal_to_dart();
+            crate::ffi::events::verification_status(&current_verification_status().await);
             ResetBackupResponse {
                 success: true,
                 recovery_key: Some(recovery_key.to_string()),
@@ -663,7 +662,7 @@ pub async fn accept_pending_sas_verification() -> Result<(), String> {
         .await
         .map_err(|e| format!("Failed to accept verification request: {e}"))?;
 
-    current_verification_status().await.send_signal_to_dart();
+    crate::ffi::events::verification_status(&current_verification_status().await);
 
     spawn(async move {
         match wait_for_sas(pending_request.request).await {
@@ -685,7 +684,7 @@ pub async fn accept_pending_sas_verification() -> Result<(), String> {
 async fn send_verification_status_error(error: String) {
     let mut status = current_verification_status().await;
     status.error = Some(error);
-    status.send_signal_to_dart();
+    crate::ffi::events::verification_status(&status);
 }
 
 async fn wait_for_sas(
@@ -777,7 +776,7 @@ async fn set_active_sas_verification(user_id: String, device_id: String, sas: Sa
     drop(sas_guard);
 
     spawn_sas_state_listener(sas);
-    current_verification_status().await.send_signal_to_dart();
+    crate::ffi::events::verification_status(&current_verification_status().await);
 }
 
 fn sas_state_rank(state: &SasState) -> u8 {
@@ -796,7 +795,7 @@ fn spawn_sas_state_listener(sas: SasVerification) {
     spawn(async move {
         let mut changes = sas.changes();
         while let Some(state) = changes.next().await {
-            current_verification_status().await.send_signal_to_dart();
+            crate::ffi::events::verification_status(&current_verification_status().await);
             if matches!(state, SasState::Done { .. } | SasState::Cancelled(_)) {
                 break;
             }
@@ -805,7 +804,7 @@ fn spawn_sas_state_listener(sas: SasVerification) {
 }
 
 pub async fn poll_sas_verification() {
-    current_verification_status().await.send_signal_to_dart();
+    crate::ffi::events::verification_status(&current_verification_status().await);
 }
 
 pub async fn confirm_sas_verification() -> Result<(), String> {
@@ -823,7 +822,7 @@ pub async fn confirm_sas_verification() -> Result<(), String> {
         .await
         .map_err(|e| format!("Failed to confirm verification: {}", e))?;
 
-    current_verification_status().await.send_signal_to_dart();
+    crate::ffi::events::verification_status(&current_verification_status().await);
     Ok(())
 }
 
@@ -849,7 +848,7 @@ pub async fn cancel_sas_verification() {
     if let Some(active_sas) = active_sas {
         let _ = active_sas.sas.cancel().await;
     }
-    current_verification_status().await.send_signal_to_dart();
+    crate::ffi::events::verification_status(&current_verification_status().await);
 }
 
 async fn current_pending_sas_request() -> Option<PendingSasVerificationRequestData> {

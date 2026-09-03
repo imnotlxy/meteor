@@ -1,0 +1,86 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomMediaPageDirection {
+    Older,
+    Newer,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMediaItemData {
+    pub message_id: String,
+    pub image_source: String,
+    pub image_thumbnail_source: Option<String>,
+    pub image_width: Option<u32>,
+    pub image_height: Option<u32>,
+    pub timestamp_millis: i64,
+}
+
+/// Also served to Dart pre-encoded through the hand-written FFI snapshot
+/// (`client::timeline_snapshot`), so its layout must stay in sync with
+/// `ChatMessage.fromJson` on the Dart side.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageData {
+    pub id: String,
+    pub event_id: Option<String>,
+    pub is_system: bool,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub sender_avatar_url: Option<String>,
+    pub body: String,
+    pub formatted_body: Option<String>,
+    pub image_source: Option<String>,
+    pub image_thumbnail_source: Option<String>,
+    pub image_width: Option<u32>,
+    pub image_height: Option<u32>,
+    pub audio_source: Option<String>,
+    pub audio_mime_type: Option<String>,
+    pub audio_duration_millis: Option<u32>,
+    pub audio_size: Option<u64>,
+    pub audio_waveform: Vec<u32>,
+    pub is_voice_message: bool,
+    pub file_source: Option<String>,
+    pub file_name: Option<String>,
+    pub file_mime_type: Option<String>,
+    pub file_size: Option<u64>,
+    pub poll: Option<ChatPollData>,
+    pub timestamp_millis: i64,
+    pub is_me: bool,
+    pub can_delete: bool,
+    pub can_edit: bool,
+    pub is_edited: bool,
+    pub reactions: Vec<ChatMessageReactionData>,
+    pub read_receipt_user_ids: Vec<String>,
+    pub reply_to_event_id: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPollData {
+    pub question: String,
+    pub answers: Vec<ChatPollAnswerData>,
+    pub total_votes: u32,
+    pub max_selections: u32,
+    pub results_visible: bool,
+    pub is_closed: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPollAnswerData {
+    pub id: String,
+    pub text: String,
+    pub vote_count: u32,
+    pub is_selected: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageReactionData {
+    pub key: String,
+    pub count: u32,
+    pub is_me: bool,
+}

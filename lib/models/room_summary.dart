@@ -1,3 +1,5 @@
+import 'package:meteor/models/json.dart';
+
 /// Represents whether a room or DM participant presence is available.
 enum PresenceState { online, offline, unknown }
 
@@ -29,6 +31,28 @@ class RoomSummary {
     this.unreadMentionsCount = 0,
     this.presenceState = PresenceState.unknown,
   });
+
+  /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
+  factory RoomSummary.fromJson(JsonMap json) {
+    final lastMessage = json.mapOrNull('lastMessage');
+    return RoomSummary(
+      id: json.string('id'),
+      name: json.string('name'),
+      avatarUrl: json.stringOrNull('avatarUrl'),
+      isInvited: json.boolean('isInvited'),
+      isEncrypted: json.boolean('isEncrypted'),
+      isPinned: json.boolean('isPinned'),
+      lastMessage: lastMessage == null
+          ? null
+          : RoomMessageBrief.fromJson(lastMessage),
+      unreadCount: json.integer('unreadCount'),
+      unreadMentionsCount: json.integer('unreadMentionsCount'),
+      presenceState: enumFromJson(
+        PresenceState.values,
+        json.string('presenceState'),
+      ),
+    );
+  }
 
   RoomSummary copyWith({
     String? id,
@@ -72,4 +96,16 @@ class RoomMessageBrief {
     required this.senderName,
     this.isOwnMessage = false,
   });
+
+  factory RoomMessageBrief.fromJson(JsonMap json) {
+    return RoomMessageBrief(
+      content: json.string('content'),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(
+        json.integer('timestampMillis'),
+      ),
+      senderId: json.string('senderId'),
+      senderName: json.string('senderName'),
+      isOwnMessage: json.boolean('isOwnMessage'),
+    );
+  }
 }

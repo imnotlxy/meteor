@@ -8,8 +8,9 @@ use super::{
         timeline_item_is_poll_related, timeline_item_is_visible_message,
         timeline_item_to_chat_message,
     },
+    timeline_snapshot::{self, MessageListDiff, SnapshotItems},
 };
-use crate::signals::{ChatMessageData, ChatMessagesDiffKind, ChatMessagesDiffResponse};
+use crate::dto::ChatMessageData;
 use eyeball_im::VectorDiff;
 use futures_util::{
     StreamExt,
@@ -18,7 +19,6 @@ use futures_util::{
 use matrix_sdk::ruma::UserId;
 use matrix_sdk_ui::timeline::{Timeline, TimelineItem, TimelineReadReceiptTracking};
 use once_cell::sync::Lazy;
-use rinf::RustSignal;
 use std::{
     collections::{BTreeSet, HashMap},
     sync::{
@@ -71,6 +71,7 @@ pub(super) async fn clear_room_timelines() {
     }) {
         timeline.subscription.abort();
     }
+    timeline_snapshot::clear();
 }
 
 pub(super) async fn remove_room_timeline(room_id: &str) {
@@ -81,6 +82,16 @@ pub(super) async fn remove_room_timeline(room_id: &str) {
 
     if let Some(RoomTimelineEntry::Ready(timeline)) = entry {
         timeline.subscription.abort();
+    }
+    timeline_snapshot::remove(room_id);
+}
+
+/// Creates the room timeline if needed so that a snapshot is published for
+/// synchronous reads from Dart.
+pub async fn open_room_timeline(room_id: &str) -> Result<(), String> {
+    match ensure_room_timeline(room_id).await {
+        Some(_) => Ok(()),
+        None => Err("Room timeline is not available".to_owned()),
     }
 }
 
@@ -141,11 +152,10 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
     let permissions = room_message_permissions(&room).await;
     let own_user_id = room.own_user_id().to_owned();
-    let messages = Arc::new(RwLock::new(timeline_items_to_chat_messages(
-        &items,
-        permissions,
-        &own_user_id,
-    )));
+    let initial_messages = timeline_items_to_chat_messages(&items, permissions, &own_user_id);
+    let mut snapshot_items = SnapshotItems::from_messages(&initial_messages);
+    snapshot_items.publish(&room_id);
+    let messages = Arc::new(RwLock::new(initial_messages));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
         timeline_items_to_unable_to_decrypt_session_ids(&items),
     ));
@@ -161,11 +171,9 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
             let message_diffs = {
                 let mut messages = stream_messages.write().await;
                 apply_timeline_diffs(
-                    &stream_room_id,
                     &mut items,
                     &mut messages,
                     diffs,
-                    Vec::new(),
                     permissions,
                     &stream_own_user_id,
                 )
@@ -177,8 +185,11 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
                     timeline_items_to_unable_to_decrypt_session_ids(&items);
             }
 
-            for diff in coalesce_message_diffs(message_diffs) {
-                diff.send_signal_to_dart();
+            if !message_diffs.is_empty() {
+                for diff in &message_diffs {
+                    snapshot_items.apply(diff);
+                }
+                snapshot_items.publish(&stream_room_id);
             }
 
             push_room_summary_update(&stream_room_id).await;
@@ -196,7 +207,8 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
 }
 
 /// Applies timeline diffs to both the raw `items` and the visible `messages`
-/// snapshot in lock-step, returning the incremental diffs to forward to Dart.
+/// list in lock-step, returning the position-based edits to replay onto the
+/// published snapshot.
 ///
 /// Maintaining `messages` incrementally avoids rebuilding the entire
 /// `Vec<ChatMessageData>` on every diff batch. The invariant
@@ -204,115 +216,75 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
 /// `timeline_item_to_chat_message` yields `Some` exactly for items that
 /// `timeline_item_is_visible_message` accepts.
 fn apply_timeline_diffs(
-    room_id: &str,
     items: &mut Vec<Arc<TimelineItem>>,
     messages: &mut Vec<ChatMessageData>,
     diffs: Vec<VectorDiff<Arc<TimelineItem>>>,
-    typing_users: Vec<String>,
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
-) -> Vec<ChatMessagesDiffResponse> {
+) -> Vec<MessageListDiff> {
     let mut message_diffs = Vec::new();
     let mut should_rebuild_for_poll_update = false;
+    let to_message = |item: &Arc<TimelineItem>| {
+        timeline_item_to_chat_message(item, permissions, own_user_id, &HashMap::new())
+    };
 
     for diff in diffs {
         match diff {
             VectorDiff::Append { values } => {
-                let index = messages.len() as u32;
+                let index = messages.len();
                 let appended = values
                     .iter()
                     .filter_map(|item| {
                         should_rebuild_for_poll_update |= timeline_item_is_poll_related(item);
-                        timeline_item_to_chat_message(
-                            item,
-                            permissions,
-                            own_user_id,
-                            &HashMap::new(),
-                        )
+                        to_message(item)
                     })
                     .collect::<Vec<_>>();
                 items.extend(values);
                 if !appended.is_empty() {
                     messages.extend(appended.iter().cloned());
-                    message_diffs.push(chat_messages_diff(
-                        room_id,
-                        ChatMessagesDiffKind::Append,
+                    message_diffs.push(MessageListDiff::Insert {
                         index,
-                        0,
-                        appended,
-                        &typing_users,
-                    ));
+                        messages: appended,
+                    });
                 }
             }
             VectorDiff::Clear => {
                 if !items.is_empty() {
-                    message_diffs.push(chat_messages_diff(
-                        room_id,
-                        ChatMessagesDiffKind::Clear,
-                        0,
-                        0,
-                        Vec::new(),
-                        &typing_users,
-                    ));
+                    message_diffs.push(MessageListDiff::Clear);
                 }
                 items.clear();
                 messages.clear();
             }
             VectorDiff::PushFront { value } => {
                 should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
-                let message = timeline_item_to_chat_message(
-                    &value,
-                    permissions,
-                    own_user_id,
-                    &HashMap::new(),
-                );
+                let message = to_message(&value);
                 items.insert(0, value);
                 if let Some(message) = message {
                     messages.insert(0, message.clone());
-                    message_diffs.push(chat_messages_diff(
-                        room_id,
-                        ChatMessagesDiffKind::Prepend,
-                        0,
-                        0,
-                        vec![message],
-                        &typing_users,
-                    ));
+                    message_diffs.push(MessageListDiff::Insert {
+                        index: 0,
+                        messages: vec![message],
+                    });
                 }
             }
             VectorDiff::PushBack { value } => {
-                let index = messages.len() as u32;
+                let index = messages.len();
                 should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
-                let message = timeline_item_to_chat_message(
-                    &value,
-                    permissions,
-                    own_user_id,
-                    &HashMap::new(),
-                );
+                let message = to_message(&value);
                 items.push(value);
                 if let Some(message) = message {
                     messages.push(message.clone());
-                    message_diffs.push(chat_messages_diff(
-                        room_id,
-                        ChatMessagesDiffKind::Append,
+                    message_diffs.push(MessageListDiff::Insert {
                         index,
-                        0,
-                        vec![message],
-                        &typing_users,
-                    ));
+                        messages: vec![message],
+                    });
                 }
             }
             VectorDiff::PopFront => {
                 if !items.is_empty() {
                     if timeline_item_is_visible_message(&items[0]) {
                         messages.remove(0);
-                        message_diffs.push(chat_messages_diff(
-                            room_id,
-                            ChatMessagesDiffKind::Remove,
-                            0,
-                            1,
-                            Vec::new(),
-                            &typing_users,
-                        ));
+                        message_diffs.push(MessageListDiff::Remove { index: 0 });
                     }
                     items.remove(0);
                 }
@@ -321,16 +293,9 @@ fn apply_timeline_diffs(
                 if let Some(last_item) = items.last()
                     && timeline_item_is_visible_message(last_item)
                 {
-                    let index = messages.len().saturating_sub(1) as u32;
+                    let index = messages.len().saturating_sub(1);
                     messages.pop();
-                    message_diffs.push(chat_messages_diff(
-                        room_id,
-                        ChatMessagesDiffKind::Remove,
-                        index,
-                        1,
-                        Vec::new(),
-                        &typing_users,
-                    ));
+                    message_diffs.push(MessageListDiff::Remove { index });
                 }
                 items.pop();
             }
@@ -338,23 +303,14 @@ fn apply_timeline_diffs(
                 if index <= items.len() {
                     let message_index = visible_message_count_before(items, index);
                     should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
-                    let message = timeline_item_to_chat_message(
-                        &value,
-                        permissions,
-                        own_user_id,
-                        &HashMap::new(),
-                    );
+                    let message = to_message(&value);
                     items.insert(index, value);
                     if let Some(message) = message {
                         messages.insert(message_index, message.clone());
-                        message_diffs.push(chat_messages_diff(
-                            room_id,
-                            ChatMessagesDiffKind::Insert,
-                            message_index as u32,
-                            0,
-                            vec![message],
-                            &typing_users,
-                        ));
+                        message_diffs.push(MessageListDiff::Insert {
+                            index: message_index,
+                            messages: vec![message],
+                        });
                     }
                 }
             }
@@ -363,52 +319,29 @@ fn apply_timeline_diffs(
                     let message_index = visible_message_count_before(items, index);
                     should_rebuild_for_poll_update |= timeline_item_is_poll_related(&items[index]);
                     should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
-                    let previous_message = timeline_item_to_chat_message(
-                        &items[index],
-                        permissions,
-                        own_user_id,
-                        &HashMap::new(),
-                    );
-                    let next_message = timeline_item_to_chat_message(
-                        &value,
-                        permissions,
-                        own_user_id,
-                        &HashMap::new(),
-                    );
+                    let previous_message = to_message(&items[index]);
+                    let next_message = to_message(&value);
                     items[index] = value;
                     match (previous_message, next_message) {
                         (Some(previous), Some(next)) if previous != next => {
                             messages[message_index] = next.clone();
-                            message_diffs.push(chat_messages_diff(
-                                room_id,
-                                ChatMessagesDiffKind::Set,
-                                message_index as u32,
-                                1,
-                                vec![next],
-                                &typing_users,
-                            ));
+                            message_diffs.push(MessageListDiff::Set {
+                                index: message_index,
+                                message: Box::new(next),
+                            });
                         }
                         (Some(_), None) => {
                             messages.remove(message_index);
-                            message_diffs.push(chat_messages_diff(
-                                room_id,
-                                ChatMessagesDiffKind::Remove,
-                                message_index as u32,
-                                1,
-                                Vec::new(),
-                                &typing_users,
-                            ));
+                            message_diffs.push(MessageListDiff::Remove {
+                                index: message_index,
+                            });
                         }
                         (None, Some(next)) => {
                             messages.insert(message_index, next.clone());
-                            message_diffs.push(chat_messages_diff(
-                                room_id,
-                                ChatMessagesDiffKind::Insert,
-                                message_index as u32,
-                                0,
-                                vec![next],
-                                &typing_users,
-                            ));
+                            message_diffs.push(MessageListDiff::Insert {
+                                index: message_index,
+                                messages: vec![next],
+                            });
                         }
                         _ => {}
                     }
@@ -420,14 +353,9 @@ fn apply_timeline_diffs(
                     should_rebuild_for_poll_update |= timeline_item_is_poll_related(&items[index]);
                     if timeline_item_is_visible_message(&items[index]) {
                         messages.remove(message_index);
-                        message_diffs.push(chat_messages_diff(
-                            room_id,
-                            ChatMessagesDiffKind::Remove,
-                            message_index as u32,
-                            1,
-                            Vec::new(),
-                            &typing_users,
-                        ));
+                        message_diffs.push(MessageListDiff::Remove {
+                            index: message_index,
+                        });
                     }
                     items.remove(index);
                 }
@@ -437,14 +365,9 @@ fn apply_timeline_diffs(
                     let new_message_length = visible_message_count_before(items, length);
                     if new_message_length < messages.len() {
                         messages.truncate(new_message_length);
-                        message_diffs.push(chat_messages_diff(
-                            room_id,
-                            ChatMessagesDiffKind::Truncate,
-                            0,
-                            new_message_length as u32,
-                            Vec::new(),
-                            &typing_users,
-                        ));
+                        message_diffs.push(MessageListDiff::Truncate {
+                            length: new_message_length,
+                        });
                     }
                     items.truncate(length);
                 }
@@ -452,14 +375,7 @@ fn apply_timeline_diffs(
             VectorDiff::Reset { values } => {
                 *items = values.into_iter().collect();
                 *messages = timeline_items_to_chat_messages(items, permissions, own_user_id);
-                message_diffs.push(chat_messages_diff(
-                    room_id,
-                    ChatMessagesDiffKind::Reset,
-                    0,
-                    0,
-                    messages.clone(),
-                    &typing_users,
-                ));
+                message_diffs.push(MessageListDiff::Reset(messages.clone()));
             }
         }
     }
@@ -468,72 +384,11 @@ fn apply_timeline_diffs(
         let rebuilt_messages = timeline_items_to_chat_messages(items, permissions, own_user_id);
         if rebuilt_messages != *messages {
             *messages = rebuilt_messages.clone();
-            return vec![chat_messages_diff(
-                room_id,
-                ChatMessagesDiffKind::Reset,
-                0,
-                0,
-                rebuilt_messages,
-                &typing_users,
-            )];
+            return vec![MessageListDiff::Reset(rebuilt_messages)];
         }
     }
 
     message_diffs
-}
-
-/// Merges runs of adjacent insertions/appends into a single diff.
-///
-/// Back-pagination arrives as one `Insert` per event; forwarding each one as
-/// its own signal makes Dart rebuild the message list once per event. Every
-/// merged diff yields the same final list as applying the run one by one.
-fn coalesce_message_diffs(diffs: Vec<ChatMessagesDiffResponse>) -> Vec<ChatMessagesDiffResponse> {
-    let mut merged: Vec<ChatMessagesDiffResponse> = Vec::with_capacity(diffs.len());
-    for diff in diffs {
-        let was_merged = merged
-            .last_mut()
-            .is_some_and(|previous| try_merge_message_diff(previous, &diff));
-        if !was_merged {
-            merged.push(diff);
-        }
-    }
-    for diff in &mut merged {
-        if matches!(diff.kind, ChatMessagesDiffKind::Insert) && diff.index == 0 {
-            diff.kind = ChatMessagesDiffKind::Prepend;
-        }
-    }
-    merged
-}
-
-fn try_merge_message_diff(
-    previous: &mut ChatMessagesDiffResponse,
-    next: &ChatMessagesDiffResponse,
-) -> bool {
-    use ChatMessagesDiffKind::{Append, Insert, Prepend};
-
-    if previous.room_id != next.room_id || previous.typing_users != next.typing_users {
-        return false;
-    }
-
-    match (&previous.kind, &next.kind) {
-        (Append, Append) => {
-            previous.messages.extend(next.messages.iter().cloned());
-            true
-        }
-        (Insert | Prepend, Insert | Prepend) => {
-            let previous_end = previous.index + previous.messages.len() as u32;
-            if next.index < previous.index || next.index > previous_end {
-                return false;
-            }
-            let position = (next.index - previous.index) as usize;
-            previous
-                .messages
-                .splice(position..position, next.messages.iter().cloned());
-            previous.kind = Insert;
-            true
-        }
-        _ => false,
-    }
 }
 
 fn timeline_items_to_chat_messages(
@@ -559,24 +414,6 @@ fn visible_message_count(items: &[Arc<TimelineItem>]) -> usize {
 
 fn visible_message_count_before(items: &[Arc<TimelineItem>], index: usize) -> usize {
     visible_message_count(&items[..index.min(items.len())])
-}
-
-fn chat_messages_diff(
-    room_id: &str,
-    kind: ChatMessagesDiffKind,
-    index: u32,
-    length: u32,
-    messages: Vec<ChatMessageData>,
-    typing_users: &[String],
-) -> ChatMessagesDiffResponse {
-    ChatMessagesDiffResponse {
-        room_id: room_id.to_owned(),
-        kind,
-        index,
-        length,
-        messages,
-        typing_users: typing_users.to_vec(),
-    }
 }
 
 fn timeline_items_to_unable_to_decrypt_session_ids(items: &[Arc<TimelineItem>]) -> Vec<String> {

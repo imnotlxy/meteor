@@ -3,13 +3,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:rinf/rinf.dart';
 
 /// Loads and caches room avatar bytes for system notifications.
 ///
-/// Reuses the existing Rust media pipeline via [RequestRoomAvatar], then
+/// Reuses the existing Rust media pipeline via [Hub.roomAvatar], then
 /// normalizes the image into formats each platform notification API accepts.
 class NotificationAvatarLoader {
   NotificationAvatarLoader._();
@@ -22,34 +21,18 @@ class NotificationAvatarLoader {
   final Map<String, Uint8List> _encodedCache = {};
   final Map<String, PreparedNotificationAvatar> _preparedCache = {};
   final Map<String, Future<Uint8List?>> _inflight = {};
-  final Map<String, Completer<Uint8List?>> _waiters = {};
-  StreamSubscription<RustSignalPack<RoomAvatarResponse>>? _subscription;
   Directory? _tempDir;
-
-  void ensureListening() {
-    _subscription ??= RoomAvatarResponse.rustSignalStream.listen(
-      _handleRoomAvatarResponse,
-    );
-  }
 
   void clear() {
     _encodedCache.clear();
     _preparedCache.clear();
     _inflight.clear();
-    for (final waiter in _waiters.values) {
-      if (!waiter.isCompleted) {
-        waiter.complete(null);
-      }
-    }
-    _waiters.clear();
   }
 
   Future<PreparedNotificationAvatar?> prepare({
     required String roomId,
     required String? avatarUrl,
   }) async {
-    ensureListening();
-
     final normalizedUrl = avatarUrl?.trim();
     if (normalizedUrl == null || normalizedUrl.isEmpty) {
       return null;
@@ -129,53 +112,22 @@ class NotificationAvatarLoader {
     required String avatarUrl,
     required String cacheKey,
   }) async {
-    final completer = Completer<Uint8List?>();
-    _waiters[cacheKey] = completer;
-
-    RequestRoomAvatar(
-      roomId: roomId,
-      avatarUrl: avatarUrl,
-      width: iconSize,
-      height: iconSize,
-    ).sendSignalToRust();
-
+    Uint8List? bytes;
     try {
-      return await completer.future.timeout(
-        _requestTimeout,
-        onTimeout: () => null,
-      );
-    } finally {
-      final waiter = _waiters.remove(cacheKey);
-      if (waiter != null && !waiter.isCompleted) {
-        waiter.complete(null);
-      }
+      bytes = await Hub.roomAvatar(
+        roomId: roomId,
+        avatarUrl: avatarUrl,
+        width: iconSize,
+        height: iconSize,
+      ).timeout(_requestTimeout, onTimeout: () => null);
+    } on HubException {
+      return null;
     }
-  }
-
-  void _handleRoomAvatarResponse(RustSignalPack<RoomAvatarResponse> pack) {
-    final response = pack.message;
-    final cacheKey = _cacheKey(response.roomId, response.avatarUrl);
-    final waiter = _waiters[cacheKey];
-    if (waiter == null || waiter.isCompleted) {
-      if (response.success) {
-        final bytes = _toUint8List(response.bytes);
-        if (bytes != null) {
-          _encodedCache[cacheKey] = bytes;
-        }
-      }
-      return;
+    if (bytes == null || bytes.isEmpty) {
+      return null;
     }
-
-    if (!response.success) {
-      waiter.complete(null);
-      return;
-    }
-
-    final bytes = _toUint8List(response.bytes);
-    if (bytes != null) {
-      _encodedCache[cacheKey] = bytes;
-    }
-    waiter.complete(bytes);
+    _encodedCache[cacheKey] = bytes;
+    return bytes;
   }
 
   Future<PreparedNotificationAvatar?> _prepareAvatar(Uint8List encoded) async {
@@ -225,16 +177,6 @@ class NotificationAvatarLoader {
 
   static String _cacheKey(String roomId, String avatarUrl) {
     return '$roomId|$avatarUrl';
-  }
-
-  static Uint8List? _toUint8List(List<int>? bytes) {
-    if (bytes == null || bytes.isEmpty) {
-      return null;
-    }
-    if (bytes is Uint8List) {
-      return bytes;
-    }
-    return Uint8List.fromList(bytes);
   }
 }
 

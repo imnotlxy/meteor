@@ -1,0 +1,110 @@
+use serde::Serialize;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationStatusResponse {
+    pub own_device_status: OwnDeviceVerificationStatusData,
+    pub recovery_state: RecoveryStateData,
+    pub devices: Vec<VerificationDeviceData>,
+    pub pending_sas_request: Option<PendingSasVerificationRequestData>,
+    pub active_sas: Option<SasVerificationData>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnDeviceVerificationStatusData {
+    Unknown,
+    Verified,
+    Unverified,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecoveryStateData {
+    Unknown,
+    Enabled,
+    Disabled,
+    Incomplete,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationDeviceData {
+    pub device_id: String,
+    pub display_name: Option<String>,
+    pub is_current_device: bool,
+    pub is_verified: bool,
+    pub is_cross_signed: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserVerificationStatusResponse {
+    pub user_id: String,
+    pub status: UserVerificationStatusData,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UserVerificationStatusData {
+    Unknown,
+    Verified,
+    Unverified,
+    NoIdentity,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingSasVerificationRequestData {
+    pub user_id: String,
+    pub device_id: String,
+    pub we_started: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SasVerificationData {
+    pub user_id: String,
+    pub device_id: String,
+    pub state: SasVerificationStateData,
+    pub emojis: Vec<VerificationEmojiData>,
+    pub we_started: bool,
+    pub is_self_verification: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SasVerificationStateData {
+    Requested,
+    Accepted,
+    ReadyToCompare,
+    Confirmed,
+    Done,
+    Cancelled,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationEmojiData {
+    pub symbol: String,
+    pub description: String,
+}
+
+pub struct RecoverWithKeyResponse {
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+pub struct EnableBackupResponse {
+    pub success: bool,
+    pub recovery_key: Option<String>,
+    pub error: Option<String>,
+}
+
+pub struct ResetBackupResponse {
+    pub success: bool,
+    pub recovery_key: Option<String>,
+    pub error: Option<String>,
+}

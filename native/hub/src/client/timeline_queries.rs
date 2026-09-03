@@ -1,7 +1,7 @@
 //! Timeline snapshots, local message search, and room media paging.
 
 use super::timeline::{ensure_room_timeline, load_previous_room_messages};
-use crate::signals::{ChatMessageData, RoomMediaItemData, RoomMediaPageDirection};
+use crate::dto::{ChatMessageData, RoomMediaItemData, RoomMediaPageDirection};
 use std::sync::atomic::Ordering;
 
 const ROOM_MEDIA_PAGE_BACKFILL_BATCH_SIZE: u32 = 100;
@@ -13,13 +13,6 @@ const MESSAGE_SEARCH_MAX_BACKWARDS_LIMIT: u32 = 5000;
 pub struct RoomMediaPage {
     pub items: Vec<RoomMediaItemData>,
     pub reached_boundary: bool,
-}
-
-pub async fn get_room_messages(room_id: &str) -> Vec<ChatMessageData> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
-        return Vec::new();
-    };
-    room_timeline.messages.read().await.clone()
 }
 
 pub async fn search_room_messages(

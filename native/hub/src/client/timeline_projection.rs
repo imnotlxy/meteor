@@ -1,6 +1,6 @@
 //! Projection of Matrix timeline events into Dart-facing message models.
 
-use crate::signals::{ChatMessageData, ChatMessageReactionData, ChatPollAnswerData, ChatPollData};
+use crate::dto::{ChatMessageData, ChatMessageReactionData, ChatPollAnswerData, ChatPollData};
 use matrix_sdk::{
     Room,
     ruma::{
@@ -174,11 +174,10 @@ pub(super) fn timeline_item_to_chat_message(
             return None;
         };
 
-    let id = event
-        .event_id()
-        .map(ToString::to_string)
-        .or_else(|| event.transaction_id().map(ToString::to_string))
-        .unwrap_or_else(|| item.unique_id().0.clone());
+    // The SDK recycles the unique id when a local echo is replaced by its
+    // remote echo, so the Dart list keeps the same keyed element instead of
+    // remounting the bubble when the event id becomes known.
+    let id = item.unique_id().0.clone();
 
     let event_id = event.event_id().map(ToString::to_string);
     let reactions = content

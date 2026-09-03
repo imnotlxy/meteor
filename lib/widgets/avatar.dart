@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// Displays a Matrix room or user avatar with a themed initial fallback.
 ///
@@ -247,11 +247,6 @@ class _AvatarRepository {
   final Map<String, Set<_AvatarChangeListener>> _listeners =
       <String, Set<_AvatarChangeListener>>{};
 
-  _AvatarRepository() {
-    RoomAvatarResponse.rustSignalStream.listen(_handleRoomAvatarResponse);
-    AccountAvatarResponse.rustSignalStream.listen(_handleAccountAvatarResponse);
-  }
-
   String buildKey(String? roomId, String avatarUrl) {
     return '${roomId ?? 'account'}|$avatarUrl';
   }
@@ -292,12 +287,12 @@ class _AvatarRepository {
     });
   }
 
-  void request({
+  Future<void> request({
     required String? roomId,
     required String avatarUrl,
     required int width,
     required int height,
-  }) {
+  }) async {
     final avatarKey = buildKey(roomId, avatarUrl);
     if (_cache.containsKey(avatarKey) ||
         _pendingKeys.contains(avatarKey) ||
@@ -306,51 +301,30 @@ class _AvatarRepository {
     }
 
     _pendingKeys.add(avatarKey);
-    if (roomId == null) {
-      RequestAccountAvatar(
-        avatarUrl: avatarUrl,
-        width: width,
-        height: height,
-      ).sendSignalToRust();
-      return;
+    Uint8List? bytes;
+    var success = true;
+    try {
+      bytes = roomId == null
+          ? await Hub.accountAvatar(
+              avatarUrl: avatarUrl,
+              width: width,
+              height: height,
+            )
+          : await Hub.roomAvatar(
+              roomId: roomId,
+              avatarUrl: avatarUrl,
+              width: width,
+              height: height,
+            );
+    } on HubException {
+      // Transient failure: leave the key retryable instead of marking it
+      // unavailable.
+      success = false;
     }
-
-    RequestRoomAvatar(
-      roomId: roomId,
-      avatarUrl: avatarUrl,
-      width: width,
-      height: height,
-    ).sendSignalToRust();
-  }
-
-  void _handleRoomAvatarResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    _handleAvatarResponse(
-      avatarKey: buildKey(response.roomId, response.avatarUrl),
-      bytes: response.bytes,
-      success: response.success,
-    );
-  }
-
-  void _handleAccountAvatarResponse(dynamic signalPack) {
-    final response = signalPack.message;
-    _handleAvatarResponse(
-      avatarKey: buildKey(null, response.avatarUrl),
-      bytes: response.bytes,
-      success: response.success,
-    );
-  }
-
-  void _handleAvatarResponse({
-    required String avatarKey,
-    required Object? bytes,
-    required bool success,
-  }) {
     _pendingKeys.remove(avatarKey);
 
-    final avatarBytes = _avatarBytesFromResponse(bytes);
-    if (success && avatarBytes != null) {
-      _cache[avatarKey] = avatarBytes;
+    if (success && bytes != null && bytes.isNotEmpty) {
+      _cache[avatarKey] = bytes;
       _svgCache.remove(avatarKey);
       _imageDataCache.remove(avatarKey);
     } else if (success) {
@@ -388,19 +362,6 @@ class _AvatarRepository {
               height: imageCacheSize,
             ),
     );
-  }
-
-  Uint8List? _avatarBytesFromResponse(Object? bytes) {
-    if (bytes == null) {
-      return null;
-    }
-    if (bytes is Uint8List) {
-      return bytes;
-    }
-    if (bytes is List<int>) {
-      return Uint8List.fromList(bytes);
-    }
-    return null;
   }
 
   bool _looksLikeSvg(Uint8List bytes) {

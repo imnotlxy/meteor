@@ -1,0 +1,729 @@
+//! Command dispatcher behind `meteor_command`.
+//!
+//! Each command is identified by a snake_case name, takes a camelCase JSON
+//! argument object (plus an optional raw byte payload for uploads) and resolves
+//! to a [`CommandOutput`] or an error string. The Dart counterpart is
+//! `lib/services/native/hub.dart`; keep names and shapes in sync.
+
+use super::runtime::CommandOutput;
+use crate::client;
+use crate::dto::{ChatMessageData, RoomMediaItemData, RoomMediaPageDirection};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+type CommandResult = Result<CommandOutput, String>;
+
+pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> CommandResult {
+    match name {
+        "configure_storage" => {
+            let a: StorageArgs = parse(args)?;
+            client::configure_app_data_dir(a.data_dir).await;
+            unit()
+        }
+        "probe_login_types" => {
+            let a: ServerArgs = parse(args)?;
+            let response = client::probe_login_types(a.server_name_or_url).await;
+            if response.success {
+                CommandOutput::json(&response)
+            } else {
+                Err(response.error.unwrap_or_else(|| "Failed to probe server".to_owned()))
+            }
+        }
+        "login" => {
+            let a: LoginArgs = parse(args)?;
+            let response = client::login(a.homeserver_url, a.username, a.password).await;
+            flag(response.success, response.error, "Login failed")
+        }
+        "logout" => {
+            let response = client::logout().await;
+            flag(response.success, None, "Logout failed")
+        }
+        "oauth_login" => {
+            let a: ServerArgs = parse(args)?;
+            let response = client::oauth_login(a.server_name_or_url).await;
+            if response.success {
+                CommandOutput::json(&OAuthLoginUrl {
+                    auth_url: response.auth_url.unwrap_or_default(),
+                    redirect_uri: response.redirect_uri,
+                })
+            } else {
+                Err(response.error.unwrap_or_else(|| "OAuth login failed".to_owned()))
+            }
+        }
+        "oauth_abort_login" => {
+            client::oauth_abort_login().await;
+            unit()
+        }
+        "oauth_redirect" => {
+            let a: OAuthRedirectArgs = parse(args)?;
+            client::oauth_complete_from_redirect(a.redirect_url).await;
+            unit()
+        }
+
+        "room_list" => CommandOutput::json(&client::current_room_list().await),
+        "room_avatar" => {
+            let a: RoomAvatarArgs = parse(args)?;
+            client::get_room_avatar(&a.room_id, &a.avatar_url, a.width, a.height)
+                .await
+                .map(optional_bytes)
+        }
+        "account_avatar" => {
+            let a: AccountAvatarArgs = parse(args)?;
+            client::get_account_avatar(&a.avatar_url, a.width, a.height)
+                .await
+                .map(optional_bytes)
+        }
+        "accept_room_invite" => {
+            let a: RoomArgs = parse(args)?;
+            client::accept_room_invite(&a.room_id).await.and_then(|()| unit())
+        }
+        "reject_room_invite" => {
+            let a: RoomArgs = parse(args)?;
+            client::reject_room_invite(&a.room_id).await.and_then(|()| unit())
+        }
+        "leave_room" => {
+            let a: RoomArgs = parse(args)?;
+            client::leave_joined_room(&a.room_id).await.and_then(|()| unit())
+        }
+        "set_room_pinned" => {
+            let a: SetRoomPinnedArgs = parse(args)?;
+            client::set_room_pinned(&a.room_id, a.is_pinned)
+                .await
+                .and_then(|()| unit())
+        }
+        "create_room" => {
+            let a: CreateRoomArgs = parse(args)?;
+            let room_id = client::create_group_room(
+                a.name,
+                a.topic,
+                a.room_alias_name,
+                a.invite_user_ids,
+                a.is_public,
+                a.is_encrypted,
+            )
+            .await?;
+            CommandOutput::json(&room_id)
+        }
+        "create_direct_chat" => {
+            let a: UserArgs = parse(args)?;
+            let room_id = client::create_direct_chat(a.user_id).await?;
+            CommandOutput::json(&room_id)
+        }
+        "invite_user_to_room" => {
+            let a: RoomUserArgs = parse(args)?;
+            client::invite_user_to_room(&a.room_id, &a.user_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "room_members" => {
+            let a: RoomArgs = parse(args)?;
+            let members = client::get_room_members(&a.room_id).await?;
+            CommandOutput::json(&members)
+        }
+        "mark_room_as_read" => {
+            let a: RoomArgs = parse(args)?;
+            client::mark_room_as_read(&a.room_id).await;
+            unit()
+        }
+
+        "timeline_open" => {
+            let a: RoomArgs = parse(args)?;
+            client::open_room_timeline(&a.room_id).await?;
+            client::mark_room_as_read(&a.room_id).await;
+            unit()
+        }
+        "timeline_load_previous" => {
+            let a: LoadPreviousArgs = parse(args)?;
+            let reached_start = client::load_previous_room_messages(&a.room_id, a.limit).await?;
+            CommandOutput::json(&reached_start)
+        }
+        "message_search" => {
+            let a: MessageSearchArgs = parse(args)?;
+            let (messages, reached_start) = client::search_room_messages(
+                &a.room_id,
+                &a.query,
+                a.anchor_message_id.as_deref(),
+                a.limit,
+                a.search_backwards_limit,
+            )
+            .await?;
+            CommandOutput::json(&MessageSearchPage {
+                messages,
+                reached_start,
+            })
+        }
+        "room_media_page" => {
+            let a: RoomMediaPageArgs = parse(args)?;
+            let page = client::load_room_media_page(
+                &a.room_id,
+                a.anchor_message_id.as_deref(),
+                a.direction,
+                a.limit,
+            )
+            .await?;
+            CommandOutput::json(&RoomMediaPage {
+                items: page.items,
+                reached_boundary: page.reached_boundary,
+            })
+        }
+
+        "message_image" => {
+            let a: MessageImageArgs = parse(args)?;
+            client::get_message_image(
+                &a.room_id,
+                &a.image_source,
+                a.image_thumbnail_source.as_deref(),
+                a.width,
+                a.height,
+            )
+            .await
+            .map(optional_bytes)
+        }
+        "message_audio" => {
+            let a: MessageAudioArgs = parse(args)?;
+            client::get_message_audio(&a.room_id, &a.audio_source)
+                .await
+                .map(optional_bytes)
+        }
+        "message_file_save" => {
+            let a: MessageFileSaveArgs = parse(args)?;
+            client::save_message_file(
+                &a.room_id,
+                &a.file_source,
+                &a.destination_path,
+                a.file_name,
+                &a.mime_type,
+            )
+            .await
+            .and_then(|()| unit())
+        }
+
+        "send_message" => {
+            let a: SendMessageArgs = parse(args)?;
+            let sent = client::send_room_message(
+                &a.room_id,
+                a.body,
+                a.formatted_body,
+                a.mentions,
+                a.reply_to_event_id,
+            )
+            .await;
+            flag(sent, None, "Failed to send message")
+        }
+        "send_image" => {
+            let a: SendImageArgs = parse(args)?;
+            let sent = client::send_room_image(
+                &a.room_id,
+                a.file_name,
+                a.mime_type,
+                payload,
+                a.width,
+                a.height,
+                a.reply_to_event_id,
+            )
+            .await;
+            flag(sent, None, "Failed to send image")
+        }
+        "send_audio" => {
+            let a: SendAudioArgs = parse(args)?;
+            let sent = client::send_room_audio(
+                &a.room_id,
+                a.file_name,
+                a.mime_type,
+                payload,
+                a.duration_millis,
+                a.reply_to_event_id,
+            )
+            .await;
+            flag(sent, None, "Failed to send audio")
+        }
+        "send_file" => {
+            let a: SendFileArgs = parse(args)?;
+            client::send_room_file(
+                &a.room_id,
+                a.file_name,
+                a.mime_type,
+                a.source_path,
+                a.file_size,
+                a.reply_to_event_id,
+            )
+            .await
+            .and_then(|()| unit())
+        }
+        "edit_message" => {
+            let a: EditMessageArgs = parse(args)?;
+            client::edit_room_message(
+                &a.room_id,
+                &a.event_id,
+                a.body,
+                a.formatted_body,
+                a.mentions,
+            )
+            .await
+            .and_then(|()| unit())
+        }
+        "delete_message" => {
+            let a: RoomEventArgs = parse(args)?;
+            client::delete_room_message(&a.room_id, &a.event_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "report_message" => {
+            let a: ReportMessageArgs = parse(args)?;
+            client::report_room_message(&a.room_id, &a.event_id, a.reason)
+                .await
+                .and_then(|()| unit())
+        }
+        "forward_message" => {
+            let a: ForwardMessageArgs = parse(args)?;
+            client::forward_room_message(&a.source_room_id, &a.source_event_id, &a.target_room_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "toggle_reaction" => {
+            let a: ToggleReactionArgs = parse(args)?;
+            let added =
+                client::toggle_room_message_reaction(&a.room_id, &a.event_id, &a.key).await?;
+            CommandOutput::json(&added)
+        }
+        "send_poll" => {
+            let a: SendPollArgs = parse(args)?;
+            client::send_room_poll(
+                &a.room_id,
+                a.question,
+                a.answers,
+                a.hide_results_until_closed,
+            )
+            .await
+            .and_then(|()| unit())
+        }
+        "end_poll" => {
+            let a: PollArgs = parse(args)?;
+            client::end_room_poll(&a.room_id, &a.poll_event_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "send_poll_vote" => {
+            let a: PollVoteArgs = parse(args)?;
+            client::send_room_poll_vote(&a.room_id, &a.poll_event_id, a.answer_id)
+                .await
+                .and_then(|()| unit())
+        }
+
+        "discover_rooms" => {
+            let a: DiscoverRoomsArgs = parse(args)?;
+            CommandOutput::json(&client::discover_public_rooms(&a.homeserver, &a.query).await)
+        }
+        "join_discovered_room" => {
+            let a: JoinRoomArgs = parse(args)?;
+            let room_id = client::join_discovered_room(&a.room_id_or_alias).await?;
+            CommandOutput::json(&room_id)
+        }
+        "search_direct_chat_users" => {
+            let a: QueryArgs = parse(args)?;
+            CommandOutput::json(&client::search_direct_chat_users(&a.query).await)
+        }
+
+        "account_info" => CommandOutput::json(&client::current_account_info().await),
+        "ignored_users" => CommandOutput::json(&client::ignored_users().await?),
+        "set_user_ignored" => {
+            let a: SetUserIgnoredArgs = parse(args)?;
+            client::set_user_ignored(&a.user_id, a.ignored)
+                .await
+                .and_then(|()| unit())
+        }
+        "update_account_profile" => {
+            let a: UpdateAccountProfileArgs = parse(args)?;
+            let profile = client::update_account_profile(
+                a.display_name,
+                a.update_avatar,
+                a.avatar_content_type,
+                payload,
+            )
+            .await?;
+            CommandOutput::json(&profile)
+        }
+
+        "verification_status" => CommandOutput::json(&client::current_verification_status().await),
+        "user_verification_status" => {
+            let a: UserArgs = parse(args)?;
+            CommandOutput::json(&client::user_verification_status(a.user_id).await)
+        }
+        "recover_with_key" => {
+            let a: RecoverWithKeyArgs = parse(args)?;
+            let response = client::recover_with_key(a.recovery_key).await;
+            flag(response.success, response.error, "Recovery failed")
+        }
+        "enable_backup" => {
+            let response = client::enable_backup().await;
+            if response.success {
+                CommandOutput::json(&response.recovery_key)
+            } else {
+                Err(response.error.unwrap_or_else(|| "Failed to enable backup".to_owned()))
+            }
+        }
+        "reset_backup" => {
+            let response = client::reset_backup().await;
+            if response.success {
+                CommandOutput::json(&response.recovery_key)
+            } else {
+                Err(response.error.unwrap_or_else(|| "Failed to reset backup".to_owned()))
+            }
+        }
+        "start_sas_verification" => {
+            let a: DeviceArgs = parse(args)?;
+            client::start_sas_verification(a.device_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "start_user_verification" => {
+            let a: UserArgs = parse(args)?;
+            client::start_user_verification(a.user_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "accept_sas_verification" => client::accept_pending_sas_verification()
+            .await
+            .and_then(|()| unit()),
+        "poll_sas_verification" => {
+            client::poll_sas_verification().await;
+            unit()
+        }
+        "confirm_sas_verification" => client::confirm_sas_verification()
+            .await
+            .and_then(|()| unit()),
+        "cancel_sas_verification" => {
+            client::cancel_sas_verification().await;
+            unit()
+        }
+
+        other => Err(format!("Unknown command: {other}")),
+    }
+}
+
+fn parse<T: DeserializeOwned>(args: &str) -> Result<T, String> {
+    let args = if args.is_empty() { "{}" } else { args };
+    serde_json::from_str(args).map_err(|error| format!("Invalid command arguments: {error}"))
+}
+
+fn unit() -> CommandResult {
+    Ok(CommandOutput::default())
+}
+
+fn flag(success: bool, error: Option<String>, fallback: &str) -> CommandResult {
+    if success {
+        unit()
+    } else {
+        Err(error.unwrap_or_else(|| fallback.to_owned()))
+    }
+}
+
+fn optional_bytes(bytes: Option<Vec<u8>>) -> CommandOutput {
+    CommandOutput::bytes(bytes.unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageArgs {
+    data_dir: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerArgs {
+    server_name_or_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginArgs {
+    homeserver_url: String,
+    username: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OAuthLoginUrl {
+    auth_url: String,
+    redirect_uri: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OAuthRedirectArgs {
+    redirect_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomArgs {
+    room_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UserArgs {
+    user_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceArgs {
+    device_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueryArgs {
+    query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomUserArgs {
+    room_id: String,
+    user_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomEventArgs {
+    room_id: String,
+    event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomAvatarArgs {
+    room_id: String,
+    avatar_url: String,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountAvatarArgs {
+    avatar_url: String,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomPinnedArgs {
+    room_id: String,
+    is_pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateRoomArgs {
+    name: String,
+    topic: Option<String>,
+    room_alias_name: Option<String>,
+    invite_user_ids: Vec<String>,
+    is_public: bool,
+    is_encrypted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LoadPreviousArgs {
+    room_id: String,
+    limit: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageSearchArgs {
+    room_id: String,
+    query: String,
+    anchor_message_id: Option<String>,
+    limit: u32,
+    search_backwards_limit: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageSearchPage {
+    messages: Vec<ChatMessageData>,
+    reached_start: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomMediaPageArgs {
+    room_id: String,
+    anchor_message_id: Option<String>,
+    direction: RoomMediaPageDirection,
+    limit: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomMediaPage {
+    items: Vec<RoomMediaItemData>,
+    reached_boundary: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageImageArgs {
+    room_id: String,
+    image_source: String,
+    image_thumbnail_source: Option<String>,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageAudioArgs {
+    room_id: String,
+    audio_source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageFileSaveArgs {
+    room_id: String,
+    file_source: String,
+    destination_path: String,
+    file_name: String,
+    mime_type: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendMessageArgs {
+    room_id: String,
+    body: String,
+    formatted_body: Option<String>,
+    mentions: Vec<String>,
+    reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendImageArgs {
+    room_id: String,
+    file_name: String,
+    mime_type: String,
+    width: u32,
+    height: u32,
+    reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendAudioArgs {
+    room_id: String,
+    file_name: String,
+    mime_type: String,
+    duration_millis: u32,
+    reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendFileArgs {
+    room_id: String,
+    file_name: String,
+    mime_type: String,
+    source_path: String,
+    file_size: u64,
+    reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditMessageArgs {
+    room_id: String,
+    event_id: String,
+    body: String,
+    formatted_body: Option<String>,
+    mentions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportMessageArgs {
+    room_id: String,
+    event_id: String,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForwardMessageArgs {
+    source_room_id: String,
+    source_event_id: String,
+    target_room_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToggleReactionArgs {
+    room_id: String,
+    event_id: String,
+    key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendPollArgs {
+    room_id: String,
+    question: String,
+    answers: Vec<String>,
+    hide_results_until_closed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PollArgs {
+    room_id: String,
+    poll_event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PollVoteArgs {
+    room_id: String,
+    poll_event_id: String,
+    answer_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DiscoverRoomsArgs {
+    homeserver: String,
+    query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JoinRoomArgs {
+    room_id_or_alias: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetUserIgnoredArgs {
+    user_id: String,
+    ignored: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateAccountProfileArgs {
+    display_name: Option<String>,
+    update_avatar: bool,
+    avatar_content_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverWithKeyArgs {
+    recovery_key: String,
+}

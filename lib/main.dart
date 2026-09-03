@@ -10,12 +10,12 @@ import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/notification_coordinator.dart'
     show NotificationCoordinator, NotificationCoordinatorScope;
+import 'package:meteor/models/verification.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:rinf/rinf.dart';
-
-import 'src/bindings/bindings.dart';
 
 const _notoColorEmojiFamily = 'Noto Color Emoji';
 
@@ -25,7 +25,7 @@ Future<void> main() async {
   await _loadLinuxEmojiFont();
   final appSupportDirectory = await getApplicationSupportDirectory();
   final dataDir = '${appSupportDirectory.path}${Platform.pathSeparator}meteor';
-  await initializeRust(assignRustSignal);
+  MeteorNative.initialize();
   await NotificationService.instance.init();
   runApp(MainApp(dataDir: dataDir));
 }
@@ -54,12 +54,10 @@ class MainApp extends StatefulWidget {
 
 class _MainAppState extends State<MainApp> {
   late final AppLifecycleListener _listener;
-  late final StreamSubscription _loginSubscription;
-  late final StreamSubscription _logoutSubscription;
+  late final StreamSubscription _loginCompletedSubscription;
+  late final StreamSubscription _loggedOutSubscription;
   late final StreamSubscription _sessionRestoreSubscription;
   late final StreamSubscription _verificationStatusSubscription;
-  late final StreamSubscription _acceptSasSubscription;
-  late final StreamSubscription _confirmSasSubscription;
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late AppAccentColor _themeAccentColor;
@@ -67,10 +65,8 @@ class _MainAppState extends State<MainApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _pendingOpenRoomIdNotifier = ValueNotifier<String?>(null);
   final _pendingSasRequestNotifier =
-      ValueNotifier<PendingSasVerificationRequestData?>(null);
-  final _incomingSasNotifier = ValueNotifier<SasVerificationData?>(null);
-  Completer<AcceptSasVerificationResponse>? _incomingSasAcceptCompleter;
-  Completer<ConfirmSasVerificationResponse>? _incomingSasConfirmCompleter;
+      ValueNotifier<PendingSasVerificationRequest?>(null);
+  final _incomingSasNotifier = ValueNotifier<SasVerification?>(null);
   bool _isIncomingSasRequestDialogOpen = false;
   bool _isIncomingSasDialogOpen = false;
   AppAuthState _authState = AppAuthState.checking;
@@ -90,60 +86,33 @@ class _MainAppState extends State<MainApp> {
       onStateChange: _notificationCoordinator.setLifecycle,
       onExitRequested: () async {
         await _notificationCoordinator.stop();
-        finalizeRust();
         return AppExitResponse.exit;
       },
     );
-    _loginSubscription = LoginResponse.rustSignalStream.listen((signalPack) {
-      if (signalPack.message.success) {
+    _loginCompletedSubscription = HubEvents.loginCompleted.listen((result) {
+      if (result.success) {
         _showRootScreen(AppAuthState.authenticated);
       }
     });
-    _logoutSubscription = LogoutResponse.rustSignalStream.listen((signalPack) {
-      if (signalPack.message.success) {
-        _showRootScreen(AppAuthState.unauthenticated);
-      }
+    _loggedOutSubscription = HubEvents.loggedOut.listen((_) {
+      _showRootScreen(AppAuthState.unauthenticated);
     });
-    _sessionRestoreSubscription = SessionRestoreResponse.rustSignalStream
-        .listen((signalPack) {
-          _handleSessionRestore(signalPack.message.restored);
-        });
-    _verificationStatusSubscription = VerificationStatusResponse
-        .rustSignalStream
-        .listen((signalPack) {
-          _handleVerificationStatus(signalPack.message);
-        });
-    _acceptSasSubscription = AcceptSasVerificationResponse.rustSignalStream
-        .listen((signalPack) {
-          final completer = _incomingSasAcceptCompleter;
-          if (completer != null && !completer.isCompleted) {
-            completer.complete(signalPack.message);
-          }
-        });
-    _confirmSasSubscription = ConfirmSasVerificationResponse.rustSignalStream
-        .listen((signalPack) {
-          final completer = _incomingSasConfirmCompleter;
-          if (completer != null && !completer.isCompleted) {
-            completer.complete(signalPack.message);
-          }
-        });
-
-    final latestRestoreSignal = SessionRestoreResponse.latestRustSignal;
-    if (latestRestoreSignal != null) {
-      _handleSessionRestore(latestRestoreSignal.message.restored);
-    }
-    StorageConfigRequest(dataDir: widget.dataDir).sendSignalToRust();
+    _sessionRestoreSubscription = HubEvents.sessionRestored.listen(
+      _handleSessionRestore,
+    );
+    _verificationStatusSubscription = HubEvents.verificationStatus.listen(
+      _handleVerificationStatus,
+    );
+    unawaited(Hub.configureStorage(widget.dataDir));
   }
 
   @override
   void dispose() {
     _listener.dispose();
-    _loginSubscription.cancel();
-    _logoutSubscription.cancel();
+    _loginCompletedSubscription.cancel();
+    _loggedOutSubscription.cancel();
     _sessionRestoreSubscription.cancel();
     _verificationStatusSubscription.cancel();
-    _acceptSasSubscription.cancel();
-    _confirmSasSubscription.cancel();
     unawaited(_notificationCoordinator.stop());
     _pendingOpenRoomIdNotifier.dispose();
     _pendingSasRequestNotifier.dispose();
@@ -186,7 +155,7 @@ class _MainAppState extends State<MainApp> {
       state == AppAuthState.authenticated,
     );
     if (state == AppAuthState.authenticated) {
-      RequestVerificationStatus().sendSignalToRust();
+      unawaited(_refreshVerificationStatus());
     } else {
       _pendingOpenRoomIdNotifier.value = null;
       _pendingSasRequestNotifier.value = null;
@@ -202,7 +171,15 @@ class _MainAppState extends State<MainApp> {
     _pendingOpenRoomIdNotifier.value = roomId;
   }
 
-  void _handleVerificationStatus(VerificationStatusResponse status) {
+  Future<void> _refreshVerificationStatus() async {
+    try {
+      _handleVerificationStatus(await Hub.verificationStatus());
+    } on HubException {
+      // The pushed `verification_status` stream will catch up later.
+    }
+  }
+
+  void _handleVerificationStatus(VerificationStatus status) {
     if (!mounted || _authState != AppAuthState.authenticated) {
       return;
     }
@@ -304,7 +281,7 @@ class _MainAppState extends State<MainApp> {
                       onPressed: isAccepting
                           ? null
                           : () {
-                              CancelSasVerificationRequest().sendSignalToRust();
+                              unawaited(Hub.cancelSasVerification());
                               _closeRootDialog(context);
                             },
                       child: Text(isOutgoing ? 'Cancel' : 'Decline'),
@@ -317,17 +294,15 @@ class _MainAppState extends State<MainApp> {
                                   isAccepting = true;
                                   error = null;
                                 });
-                                final result = await _acceptIncomingSas();
+                                final acceptError = await _acceptIncomingSas();
                                 if (!context.mounted) return;
-                                if (result.success) {
+                                if (acceptError == null) {
                                   _closeRootDialog(context);
                                   return;
                                 }
                                 setDialogState(() {
                                   isAccepting = false;
-                                  error =
-                                      result.error ??
-                                      'Failed to accept verification request';
+                                  error = acceptError;
                                 });
                               }
                             : null,
@@ -350,7 +325,7 @@ class _MainAppState extends State<MainApp> {
       );
     } finally {
       _isIncomingSasRequestDialogOpen = false;
-      RequestVerificationStatus().sendSignalToRust();
+      unawaited(_refreshVerificationStatus());
     }
   }
 
@@ -361,9 +336,9 @@ class _MainAppState extends State<MainApp> {
     }
 
     _isIncomingSasDialogOpen = true;
-    PollSasVerificationRequest().sendSignalToRust();
+    unawaited(Hub.pollSasVerification());
     final pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      PollSasVerificationRequest().sendSignalToRust();
+      unawaited(Hub.pollSasVerification());
     });
 
     try {
@@ -391,7 +366,7 @@ class _MainAppState extends State<MainApp> {
                     _closeRootDialog(context);
                   });
                 }
-                if (sas?.state == SasVerificationStateData.done &&
+                if (sas?.state == SasVerificationState.done &&
                     !didFinishVerification) {
                   didFinishVerification = true;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -400,7 +375,7 @@ class _MainAppState extends State<MainApp> {
                     _showRootSnackBar('Emoji verification confirmed');
                   });
                 }
-                if (sas?.state == SasVerificationStateData.cancelled &&
+                if (sas?.state == SasVerificationState.cancelled &&
                     !didFinishVerification) {
                   didFinishVerification = true;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -411,7 +386,7 @@ class _MainAppState extends State<MainApp> {
                 }
 
                 final canConfirm =
-                    sas?.state == SasVerificationStateData.readyToCompare &&
+                    sas?.state == SasVerificationState.readyToCompare &&
                     sas?.emojis.isNotEmpty == true &&
                     !isWaitingForOtherDevice;
 
@@ -426,7 +401,7 @@ class _MainAppState extends State<MainApp> {
                   actions: [
                     TextButton(
                       onPressed: () {
-                        CancelSasVerificationRequest().sendSignalToRust();
+                        unawaited(Hub.cancelSasVerification());
                         _closeRootDialog(context);
                       },
                       child: const Text('Cancel'),
@@ -439,11 +414,11 @@ class _MainAppState extends State<MainApp> {
                                 error = null;
                               });
 
-                              final result = await _confirmIncomingSas();
+                              final confirmError = await _confirmIncomingSas();
 
                               if (!context.mounted) return;
-                              if (result.success) {
-                                PollSasVerificationRequest().sendSignalToRust();
+                              if (confirmError == null) {
+                                unawaited(Hub.pollSasVerification());
                                 setDialogState(() {
                                   isConfirming = false;
                                   isWaitingForOtherDevice = true;
@@ -452,9 +427,7 @@ class _MainAppState extends State<MainApp> {
                               }
                               setDialogState(() {
                                 isConfirming = false;
-                                error =
-                                    result.error ??
-                                    'Failed to confirm verification';
+                                error = confirmError;
                               });
                             }
                           : null,
@@ -480,30 +453,28 @@ class _MainAppState extends State<MainApp> {
     } finally {
       pollTimer.cancel();
       _isIncomingSasDialogOpen = false;
-      RequestVerificationStatus().sendSignalToRust();
+      unawaited(_refreshVerificationStatus());
     }
   }
 
-  Future<AcceptSasVerificationResponse> _acceptIncomingSas() {
-    final completer = Completer<AcceptSasVerificationResponse>();
-    _incomingSasAcceptCompleter = completer;
-    AcceptSasVerificationRequest().sendSignalToRust();
-    return completer.future.whenComplete(() {
-      if (_incomingSasAcceptCompleter == completer) {
-        _incomingSasAcceptCompleter = null;
-      }
-    });
+  /// Returns an error message, or `null` on success.
+  Future<String?> _acceptIncomingSas() async {
+    try {
+      await Hub.acceptSasVerification();
+      return null;
+    } on HubException catch (error) {
+      return error.message;
+    }
   }
 
-  Future<ConfirmSasVerificationResponse> _confirmIncomingSas() {
-    final completer = Completer<ConfirmSasVerificationResponse>();
-    _incomingSasConfirmCompleter = completer;
-    ConfirmSasVerificationRequest().sendSignalToRust();
-    return completer.future.whenComplete(() {
-      if (_incomingSasConfirmCompleter == completer) {
-        _incomingSasConfirmCompleter = null;
-      }
-    });
+  /// Returns an error message, or `null` on success.
+  Future<String?> _confirmIncomingSas() async {
+    try {
+      await Hub.confirmSasVerification();
+      return null;
+    } on HubException catch (error) {
+      return error.message;
+    }
   }
 
   void _showRootSnackBar(String message) {

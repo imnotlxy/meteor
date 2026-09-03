@@ -3,8 +3,9 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:meteor/models/rust_mappers.dart';
-import 'package:meteor/src/bindings/bindings.dart';
+import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// Lets the signed-in user update their Matrix profile name and avatar.
@@ -22,8 +23,6 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
   final ImagePicker _avatarPicker = ImagePicker();
   late final TextEditingController _displayNameController;
-  late final StreamSubscription _accountInfoSubscription;
-  late final StreamSubscription _profileUpdateSubscription;
   AccountProfile? _profile;
   Uint8List? _selectedAvatarBytes;
   String? _selectedAvatarContentType;
@@ -40,12 +39,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       text: widget.initialProfile?.displayName ?? '',
     );
     _displayNameController.addListener(_handleDisplayNameChanged);
-    _accountInfoSubscription = AccountInfoResponse.rustSignalStream.listen(
-      _handleAccountInfoResponse,
-    );
-    _profileUpdateSubscription = UpdateAccountProfileResponse.rustSignalStream
-        .listen(_handleProfileUpdateResponse);
-    RequestAccountInfo().sendSignalToRust();
+    unawaited(_loadAccountInfo());
   }
 
   @override
@@ -53,8 +47,6 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     _displayNameController
       ..removeListener(_handleDisplayNameChanged)
       ..dispose();
-    _accountInfoSubscription.cancel();
-    _profileUpdateSubscription.cancel();
     super.dispose();
   }
 
@@ -122,8 +114,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                 _ProfileTipCard(
                   icon: Icons.auto_awesome_outlined,
                   title: 'Make it recognisable',
-                  body:
-                      'Your profile is synced to Matrix, so friends and rooms can show your latest avatar and display name.',
+                  body: 'Your profile is synced to Matrix, so friends and rooms can show your latest avatar and display name.',
                 ),
                 const SizedBox(height: 24),
                 FilledButton.icon(
@@ -157,55 +148,27 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     setState(() {});
   }
 
-  void _handleAccountInfoResponse(dynamic signalPack) {
-    final response = signalPack.message as AccountInfoResponse;
-    final profile = response.toUiModel();
+  Future<void> _loadAccountInfo() async {
+    final AccountProfile? profile;
+    try {
+      profile = await AccountInfoStore.instance.fetch();
+    } on HubException {
+      return;
+    }
     if (!mounted || profile == null) {
       return;
     }
+    final loadedProfile = profile;
 
     final shouldUseServerDisplayName =
         !_hasDisplayNameChange && _selectedAvatarBytes == null && !_isSaving;
     setState(() {
       _isLoading = false;
-      _profile = profile;
+      _profile = loadedProfile;
       if (shouldUseServerDisplayName) {
-        _displayNameController.text = profile.displayName;
+        _displayNameController.text = loadedProfile.displayName;
       }
     });
-  }
-
-  void _handleProfileUpdateResponse(dynamic signalPack) {
-    if (!mounted || !_isSaving) {
-      return;
-    }
-
-    final response = signalPack.message as UpdateAccountProfileResponse;
-    if (!response.success) {
-      setState(() {
-        _isSaving = false;
-      });
-      final message = response.error == null
-          ? 'Could not update profile'
-          : 'Could not update profile: ${response.error}';
-      _showSnackBar(message);
-      return;
-    }
-
-    final updatedProfile = response.toUiModel();
-    if (updatedProfile == null) {
-      setState(() {
-        _isSaving = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Profile updated, but account info is unavailable'),
-        ),
-      );
-      return;
-    }
-
-    Navigator.of(context).pop(updatedProfile);
   }
 
   Future<void> _pickAvatarFromGallery() async {
@@ -267,7 +230,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     }
   }
 
-  void _saveProfile() {
+  Future<void> _saveProfile() async {
     if (!_canSave) {
       return;
     }
@@ -277,11 +240,24 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       _isSaving = true;
     });
 
-    UpdateAccountProfileRequest(
-      displayName: _hasDisplayNameChange ? displayName : null,
-      updateAvatar: _hasAvatarChange,
-      avatarContentType: _selectedAvatarContentType,
-    ).sendSignalToRust(_selectedAvatarBytes ?? Uint8List(0));
+    final AccountProfile updatedProfile;
+    try {
+      updatedProfile = await AccountInfoStore.instance.update(
+        displayName: _hasDisplayNameChange ? displayName : null,
+        updateAvatar: _hasAvatarChange,
+        avatarContentType: _selectedAvatarContentType,
+        avatarBytes: _selectedAvatarBytes,
+      );
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+      });
+      _showSnackBar('Could not update profile: ${error.message}');
+      return;
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop(updatedProfile);
   }
 
   String? _contentTypeForImage(XFile image, Uint8List bytes) {
@@ -606,16 +582,14 @@ class _ProfileTipCard extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     body,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: colorScheme.onSurfaceVariant),
                   ),
                 ],
               ),
