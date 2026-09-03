@@ -201,6 +201,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
   int _messageExtentRevision = 0;
   int _messageDataRevision = 0;
+  // Bumped when bubble-visible state that is only reachable through
+  // callbacks (e.g. pending reaction toggles) changes.
+  int _messageInteractionRevision = 0;
   int _roomMembersRevision = 0;
   int _readReceiptsMessageRevision = -1;
   int _readReceiptsMembersRevision = -1;
@@ -392,7 +395,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           }
 
           if (_removePendingReactionToggle(response.eventId, response.key)) {
-            setState(() {});
+            setState(() {
+              _messageInteractionRevision++;
+            });
           }
 
           if (response.success) {
@@ -936,9 +941,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _messageExtentRevision++;
         _messageDataRevision++;
       case ChatMessagesDiffKind.insert:
+        // Like prepend, an insert keeps every newer message in place; the
+        // list detects the unchanged suffix itself and keeps its measurements.
         if (response.index <= _messages.length) {
           _messages.insertAll(response.index, messages);
-          _messageExtentRevision++;
           _messageDataRevision++;
         }
       case ChatMessagesDiffKind.set:
@@ -1223,6 +1229,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _pendingReactionToggles
           .putIfAbsent(eventId, () => <String>{})
           .add(reactionKey);
+      _messageInteractionRevision++;
     });
     ToggleMessageReaction(
       roomId: widget.roomId,
@@ -2348,6 +2355,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           messages: _messages,
                           extentRevision: _messageExtentRevision,
                           messageRevision: _messageDataRevision,
+                          interactionRevision: _messageInteractionRevision,
                           readReceiptsByMessageId: _readReceiptsByMessageId(),
                           typingUsers: _typingUsers,
                           scrollController: _scrollController,

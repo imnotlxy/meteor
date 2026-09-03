@@ -5,6 +5,7 @@ class _MessageList extends StatefulWidget {
   final List<ChatMessage> messages;
   final int extentRevision;
   final int messageRevision;
+  final int interactionRevision;
   final Map<String, List<_ReadReceiptUser>> readReceiptsByMessageId;
   final List<String> typingUsers;
   final ScrollController scrollController;
@@ -30,6 +31,7 @@ class _MessageList extends StatefulWidget {
     required this.messages,
     required this.extentRevision,
     required this.messageRevision,
+    required this.interactionRevision,
     required this.readReceiptsByMessageId,
     required this.typingUsers,
     required this.scrollController,
@@ -56,6 +58,7 @@ class _MessageList extends StatefulWidget {
 
 class _MessageListState extends State<_MessageList> {
   static const int _preloadedScreensCount = 4;
+  static const int _maxNewItemsPerFrame = 8;
   static const double _viewportMaterializedCacheScreens = 1;
   static const EdgeInsets _viewportPadding = EdgeInsets.fromLTRB(12, 8, 12, 12);
   static const ScrollPhysics _scrollPhysics = BouncingScrollPhysics(
@@ -64,6 +67,21 @@ class _MessageListState extends State<_MessageList> {
 
   final _HistoryGeometry _geometry = _HistoryGeometry();
   final _HistoryExtentEstimator _extentEstimator = _HistoryExtentEstimator();
+  // Scroll-driven materialization changes only rebuild the viewport subtree
+  // (via this notifier), never the LayoutBuilder/Scrollable above it.
+  final ValueNotifier<int> _materializedRevision = ValueNotifier(0);
+  // Bubble widgets are reused by identity across viewport rebuilds so that
+  // messages which stay materialized and unchanged are not rebuilt or relaid
+  // out, even when the surrounding list changes (pagination, receipts, ...).
+  final Map<Key, _CachedHistoryItem> _itemCache = {};
+  int? _itemCacheFingerprint;
+  // Snapshot of the previous message list, used to find how many of the
+  // newest messages survived a history insert unchanged so their measured
+  // extents can be kept instead of reset.
+  List<ChatMessage> _geometryMessagesSnapshot = const [];
+  int? _geometryMessagesRevision;
+  int _stableNewestMessageCount = 0;
+  bool _deferredMaterializationScheduled = false;
   ViewportOffset? _viewportOffset;
   double _viewportHeight = 0;
   int _visibleFirstIndex = 0;
@@ -165,6 +183,20 @@ class _MessageListState extends State<_MessageList> {
   }
 
   @override
+  void didUpdateWidget(covariant _MessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_itemInputsChanged(oldWidget)) {
+      _itemCache.clear();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _itemCache.clear();
+  }
+
+  @override
   void dispose() {
     _viewportOffset?.removeListener(_handleViewportOffsetChanged);
     _geometry.removeListener(_handleGeometryChanged);
@@ -172,7 +204,29 @@ class _MessageListState extends State<_MessageList> {
       _handleTranscriptionLayoutChanged,
     );
     _geometry.dispose();
+    _materializedRevision.dispose();
     super.dispose();
+  }
+
+  /// Inputs that affect every cached bubble at once. Per-message inputs
+  /// (the message itself, grouping, reply target, read receipts) are compared
+  /// individually in [_reuseCachedItem].
+  bool _itemInputsChanged(_MessageList old) {
+    return old.roomId != widget.roomId ||
+        old.interactionRevision != widget.interactionRevision ||
+        old.chatFontScale != widget.chatFontScale ||
+        old.onOpenUserProfile != widget.onOpenUserProfile ||
+        old.onOpenUserProfileByUserId != widget.onOpenUserProfileByUserId ||
+        old.onMention != widget.onMention ||
+        old.onOpenImage != widget.onOpenImage ||
+        old.onReplyToMessage != widget.onReplyToMessage ||
+        old.onEditMessage != widget.onEditMessage ||
+        old.onOpenReplyTarget != widget.onOpenReplyTarget ||
+        old.onMissingReplyReferences != widget.onMissingReplyReferences ||
+        old.isReactionTogglePending != widget.isReactionTogglePending ||
+        old.onToggleReaction != widget.onToggleReaction ||
+        old.onVotePoll != widget.onVotePoll ||
+        old.onEndPoll != widget.onEndPoll;
   }
 
   void _handleTranscriptionLayoutChanged(String transcriptionKey) {
@@ -203,7 +257,8 @@ class _MessageListState extends State<_MessageList> {
       _geometry.invalidateMeasuredExtent(viewportIndex);
       _geometry.requestWindowRefresh();
       _scheduleViewportMaintenance();
-      setState(() {});
+      _itemCache.remove(ValueKey('history-message-${message.id}'));
+      _materializedRevision.value++;
       return;
     }
   }
@@ -233,6 +288,7 @@ class _MessageListState extends State<_MessageList> {
           widget.chatFontScale,
         );
         final itemCount = _itemCount();
+        _syncGeometryMessagesSnapshot();
         _geometry.configure(
           itemCount: itemCount,
           resetToken: Object.hash(
@@ -245,6 +301,8 @@ class _MessageListState extends State<_MessageList> {
             widget.isLoadingPreviousMessages,
             widget.typingUsers.length,
           ),
+          // Bottom padding and typing rows precede the newest message.
+          stableItemCount: _stableNewestMessageCount + 2,
           estimateExtent: (index) =>
               _estimateExtentForIndex(index, showHistoryStatus),
         );
@@ -253,17 +311,60 @@ class _MessageListState extends State<_MessageList> {
           controller: widget.scrollController,
           axisDirection: AxisDirection.up,
           physics: _scrollPhysics,
-          viewportBuilder: (context, offset) => _buildViewport(
-            context,
-            constraints,
-            offset,
-            showHistoryStatus,
-            maxBubbleWidth,
-            messageTextStyles,
+          viewportBuilder: (context, offset) => ListenableBuilder(
+            listenable: _materializedRevision,
+            builder: (context, _) => _buildViewport(
+              context,
+              constraints,
+              offset,
+              showHistoryStatus,
+              maxBubbleWidth,
+              messageTextStyles,
+            ),
           ),
         );
       },
     );
+  }
+
+  void _syncGeometryMessagesSnapshot() {
+    final messages = widget.messages;
+    if (_geometryMessagesRevision == widget.messageRevision) {
+      _stableNewestMessageCount = messages.length;
+      return;
+    }
+    final previous = _geometryMessagesSnapshot;
+    var stable = 0;
+    final limit = math.min(previous.length, messages.length);
+    while (stable < limit &&
+        identical(
+          previous[previous.length - 1 - stable],
+          messages[messages.length - 1 - stable],
+        )) {
+      stable++;
+    }
+    _stableNewestMessageCount = stable;
+    _geometryMessagesSnapshot = List.of(messages, growable: false);
+    _geometryMessagesRevision = widget.messageRevision;
+  }
+
+  void _syncItemCacheFingerprint(
+    bool showHistoryStatus,
+    double maxBubbleWidth,
+    _MessageTextStyles messageTextStyles,
+  ) {
+    final fingerprint = Object.hash(
+      showHistoryStatus,
+      maxBubbleWidth,
+      messageTextStyles.outgoingBodyStyle,
+      messageTextStyles.incomingBodyStyle,
+      messageTextStyles.senderStyle,
+      messageTextStyles.systemStyle,
+    );
+    if (_itemCacheFingerprint != fingerprint) {
+      _itemCacheFingerprint = fingerprint;
+      _itemCache.clear();
+    }
   }
 
   Widget _buildViewport(
@@ -292,39 +393,18 @@ class _MessageListState extends State<_MessageList> {
       _scheduleViewportMaintenance();
     }
 
-    final children = <Widget>[];
-    if (_materializedFirstIndex <= _materializedLastIndex &&
-        _geometry.itemCount > 0) {
-      final firstIndex = _materializedFirstIndex.clamp(
-        0,
-        _geometry.itemCount - 1,
-      );
-      final lastIndex = _materializedLastIndex.clamp(
-        firstIndex,
-        _geometry.itemCount - 1,
-      );
-
-      for (var index = firstIndex; index <= lastIndex; index++) {
-        final messageMetrics = _messageMetricsForViewportIndex(index);
-        children.add(
-          _HistoryViewportItem(
-            key: _viewportItemKey(
-              index,
-              showHistoryStatus,
-              messageMetrics?.message,
-            ),
-            index: index,
-            child: _buildItem(
-              index,
-              showHistoryStatus,
-              maxBubbleWidth,
-              messageTextStyles,
-              messageMetrics,
-            ),
-          ),
-        );
-      }
-    }
+    _syncItemCacheFingerprint(
+      showHistoryStatus,
+      maxBubbleWidth,
+      messageTextStyles,
+    );
+    final children = _materializeChildren(
+      showHistoryStatus,
+      maxBubbleWidth,
+      messageTextStyles,
+    );
+    final liveKeys = {for (final item in children) item.key};
+    _itemCache.removeWhere((key, _) => !liveKeys.contains(key));
 
     return _HistoryViewport(
       offset: offset,
@@ -332,6 +412,161 @@ class _MessageListState extends State<_MessageList> {
       cacheExtent: _materializedCacheExtent,
       children: children,
     );
+  }
+
+  /// Reuses cached items and inflates at most [_maxNewItemsPerFrame] new ones,
+  /// nearest to the visible viewport first. During very fast scrolling this
+  /// bounds per-frame work; skipped items are picked up on the next frame.
+  List<_HistoryViewportItem> _materializeChildren(
+    bool showHistoryStatus,
+    double maxBubbleWidth,
+    _MessageTextStyles messageTextStyles,
+  ) {
+    if (_materializedFirstIndex > _materializedLastIndex ||
+        _geometry.itemCount <= 0) {
+      return const [];
+    }
+
+    final firstIndex = _materializedFirstIndex.clamp(
+      0,
+      _geometry.itemCount - 1,
+    );
+    final lastIndex = _materializedLastIndex.clamp(
+      firstIndex,
+      _geometry.itemCount - 1,
+    );
+
+    final reusable = <int, _HistoryViewportItem>{};
+    final pendingMetrics = <int, _MessageMetrics?>{};
+    final newIndices = <int>[];
+    for (var index = firstIndex; index <= lastIndex; index++) {
+      final metrics = _messageMetricsForViewportIndex(index);
+      final reused = metrics == null
+          ? null
+          : _reuseCachedItem(index, metrics, showHistoryStatus);
+      if (reused != null) {
+        reusable[index] = reused;
+      } else {
+        pendingMetrics[index] = metrics;
+        newIndices.add(index);
+      }
+    }
+
+    final Set<int> deferred;
+    if (newIndices.length > _maxNewItemsPerFrame) {
+      final viewportCenter = _effectiveScrollPixels() + _viewportHeight / 2;
+      double distance(int index) =>
+          (_geometry.offsetOf(index) +
+                  _geometry.extentOfRange(index, index) / 2 -
+                  viewportCenter)
+              .abs();
+      newIndices.sort((a, b) => distance(a).compareTo(distance(b)));
+      deferred = newIndices.skip(_maxNewItemsPerFrame).toSet();
+      _scheduleDeferredMaterialization();
+    } else {
+      deferred = const {};
+    }
+
+    final children = <_HistoryViewportItem>[];
+    for (var index = firstIndex; index <= lastIndex; index++) {
+      if (deferred.contains(index)) {
+        continue;
+      }
+      final reused = reusable[index];
+      if (reused != null) {
+        children.add(reused);
+        continue;
+      }
+      final metrics = pendingMetrics[index];
+      children.add(
+        _buildViewportItem(
+          index,
+          showHistoryStatus,
+          maxBubbleWidth,
+          messageTextStyles,
+          metrics,
+        ),
+      );
+    }
+    return children;
+  }
+
+  _HistoryViewportItem? _reuseCachedItem(
+    int index,
+    _MessageMetrics metrics,
+    bool showHistoryStatus,
+  ) {
+    final key = _viewportItemKey(index, showHistoryStatus, metrics.message);
+    final cached = _itemCache[key];
+    if (cached == null ||
+        !cached.matches(
+          metrics: metrics,
+          repliedToMessage: _repliedToMessage(metrics.message),
+          readReceipts:
+              widget.readReceiptsByMessageId[metrics.message.id] ?? const [],
+        )) {
+      return null;
+    }
+    if (cached.item.index == index) {
+      return cached.item;
+    }
+    // Only the viewport index moved (e.g. a message was appended below):
+    // re-wrap the identical child so its subtree is skipped by the framework.
+    final rewrapped = _HistoryViewportItem(
+      key: key,
+      index: index,
+      child: cached.item.child,
+    );
+    _itemCache[key] = _CachedHistoryItem(
+      item: rewrapped,
+      metrics: cached.metrics,
+      repliedToMessage: cached.repliedToMessage,
+      readReceipts: cached.readReceipts,
+    );
+    return rewrapped;
+  }
+
+  _HistoryViewportItem _buildViewportItem(
+    int index,
+    bool showHistoryStatus,
+    double maxBubbleWidth,
+    _MessageTextStyles messageTextStyles,
+    _MessageMetrics? metrics,
+  ) {
+    final item = _HistoryViewportItem(
+      key: _viewportItemKey(index, showHistoryStatus, metrics?.message),
+      index: index,
+      child: _buildItem(
+        index,
+        showHistoryStatus,
+        maxBubbleWidth,
+        messageTextStyles,
+        metrics,
+      ),
+    );
+    if (metrics != null) {
+      _itemCache[item.key!] = _CachedHistoryItem(
+        item: item,
+        metrics: metrics,
+        repliedToMessage: _repliedToMessage(metrics.message),
+        readReceipts:
+            widget.readReceiptsByMessageId[metrics.message.id] ?? const [],
+      );
+    }
+    return item;
+  }
+
+  void _scheduleDeferredMaterialization() {
+    if (_deferredMaterializationScheduled) {
+      return;
+    }
+    _deferredMaterializationScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _deferredMaterializationScheduled = false;
+      if (mounted) {
+        _materializedRevision.value++;
+      }
+    });
   }
 
   double get _preloadCacheExtent => _viewportHeight * _preloadedScreensCount;
@@ -396,7 +631,7 @@ class _MessageListState extends State<_MessageList> {
     final rangeUpdate = _refreshVisibleRange(notify: false);
     _preloadVisibleAudioMessages();
     if (rangeUpdate.materializedRangeChanged) {
-      setState(() {});
+      _materializedRevision.value++;
     }
   }
 
@@ -508,7 +743,8 @@ class _MessageListState extends State<_MessageList> {
     }
 
     if (notify && materializedRangeChanged && mounted) {
-      setState(updateVisibleRange);
+      updateVisibleRange();
+      _materializedRevision.value++;
       return (
         scheduledBuild: true,
         visibleRangeChanged: visibleRangeChanged,
@@ -782,6 +1018,54 @@ class _MessageMetrics {
     required this.isFirstInGroup,
     required this.isLastInGroup,
   });
+}
+
+/// A materialized message row together with the inputs it was built from, so
+/// the widget can be reused verbatim while those inputs stay unchanged.
+class _CachedHistoryItem {
+  final _HistoryViewportItem item;
+  final _MessageMetrics metrics;
+  final ChatMessage? repliedToMessage;
+  final List<_ReadReceiptUser> readReceipts;
+
+  const _CachedHistoryItem({
+    required this.item,
+    required this.metrics,
+    required this.repliedToMessage,
+    required this.readReceipts,
+  });
+
+  bool matches({
+    required _MessageMetrics metrics,
+    required ChatMessage? repliedToMessage,
+    required List<_ReadReceiptUser> readReceipts,
+  }) {
+    return identical(this.metrics.message, metrics.message) &&
+        this.metrics.isFirstInGroup == metrics.isFirstInGroup &&
+        this.metrics.isLastInGroup == metrics.isLastInGroup &&
+        identical(this.repliedToMessage, repliedToMessage) &&
+        _sameReadReceipts(this.readReceipts, readReceipts);
+  }
+
+  static bool _sameReadReceipts(
+    List<_ReadReceiptUser> a,
+    List<_ReadReceiptUser> b,
+  ) {
+    if (identical(a, b)) {
+      return true;
+    }
+    if (a.length != b.length) {
+      return false;
+    }
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].userId != b[i].userId ||
+          a[i].displayName != b[i].displayName ||
+          a[i].avatarUrl != b[i].avatarUrl) {
+        return false;
+      }
+    }
+    return true;
+  }
 }
 
 class _HistoryViewport extends MultiChildRenderObjectWidget {
@@ -1172,10 +1456,14 @@ class _HistoryGeometry extends ChangeNotifier {
     super.dispose();
   }
 
+  /// [stableItemCount] is the number of leading viewport items whose rows are
+  /// unchanged since the last configuration; measurements beyond it are
+  /// dropped when the list grows without a reset.
   void configure({
     required int itemCount,
     required int resetToken,
     required int estimateToken,
+    required int stableItemCount,
     required double Function(int index) estimateExtent,
   }) {
     _estimateExtent = estimateExtent;
@@ -1197,12 +1485,14 @@ class _HistoryGeometry extends ChangeNotifier {
       _dropEstimatedPrefixExtents();
     }
     if (_measuredExtents.length < itemCount) {
-      final firstUnstableIndex = _measuredExtents.length > 2
-          ? _measuredExtents.length - 2
-          : 0;
-      // On history prepend, old message indices stay stable but the
-      // history/top-padding rows move upward. Do not reuse their measurements
-      // for newly revealed messages.
+      // On history prepend/insert, indices below the insertion point stay
+      // stable but everything above it (older messages, history/top-padding
+      // rows) moves upward. Do not reuse their measurements for newly
+      // revealed messages.
+      final firstUnstableIndex = math.max(
+        0,
+        math.min(_measuredExtents.length - 2, stableItemCount),
+      );
       for (var i = firstUnstableIndex; i < _measuredExtents.length; i++) {
         _measuredExtents[i] = null;
       }

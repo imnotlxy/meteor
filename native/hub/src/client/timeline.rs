@@ -177,7 +177,7 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
                     timeline_items_to_unable_to_decrypt_session_ids(&items);
             }
 
-            for diff in message_diffs {
+            for diff in coalesce_message_diffs(message_diffs) {
                 diff.send_signal_to_dart();
             }
 
@@ -480,6 +480,60 @@ fn apply_timeline_diffs(
     }
 
     message_diffs
+}
+
+/// Merges runs of adjacent insertions/appends into a single diff.
+///
+/// Back-pagination arrives as one `Insert` per event; forwarding each one as
+/// its own signal makes Dart rebuild the message list once per event. Every
+/// merged diff yields the same final list as applying the run one by one.
+fn coalesce_message_diffs(diffs: Vec<ChatMessagesDiffResponse>) -> Vec<ChatMessagesDiffResponse> {
+    let mut merged: Vec<ChatMessagesDiffResponse> = Vec::with_capacity(diffs.len());
+    for diff in diffs {
+        let was_merged = merged
+            .last_mut()
+            .is_some_and(|previous| try_merge_message_diff(previous, &diff));
+        if !was_merged {
+            merged.push(diff);
+        }
+    }
+    for diff in &mut merged {
+        if matches!(diff.kind, ChatMessagesDiffKind::Insert) && diff.index == 0 {
+            diff.kind = ChatMessagesDiffKind::Prepend;
+        }
+    }
+    merged
+}
+
+fn try_merge_message_diff(
+    previous: &mut ChatMessagesDiffResponse,
+    next: &ChatMessagesDiffResponse,
+) -> bool {
+    use ChatMessagesDiffKind::{Append, Insert, Prepend};
+
+    if previous.room_id != next.room_id || previous.typing_users != next.typing_users {
+        return false;
+    }
+
+    match (&previous.kind, &next.kind) {
+        (Append, Append) => {
+            previous.messages.extend(next.messages.iter().cloned());
+            true
+        }
+        (Insert | Prepend, Insert | Prepend) => {
+            let previous_end = previous.index + previous.messages.len() as u32;
+            if next.index < previous.index || next.index > previous_end {
+                return false;
+            }
+            let position = (next.index - previous.index) as usize;
+            previous
+                .messages
+                .splice(position..position, next.messages.iter().cloned());
+            previous.kind = Insert;
+            true
+        }
+        _ => false,
+    }
 }
 
 fn timeline_items_to_chat_messages(
