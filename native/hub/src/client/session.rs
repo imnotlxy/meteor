@@ -233,8 +233,23 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
 
     let homeserver_url = client.homeserver().to_string();
 
+    let supports_oauth = client.oauth().server_metadata().await.is_ok();
+
     let login_types = match client.matrix_auth().get_login_types().await {
         Ok(response) => response,
+        // Servers that delegate authentication entirely to OAuth 2.0 may
+        // not serve the legacy `/login` endpoint at all.
+        Err(_) if supports_oauth => {
+            return ProbeLoginTypesResponse {
+                success: true,
+                homeserver_url,
+                supports_password: false,
+                supports_sso: true,
+                sso_oauth_aware_preferred: true,
+                sso_identity_providers: vec![],
+                error: None,
+            };
+        }
         Err(e) => {
             return ProbeLoginTypesResponse {
                 success: false,
@@ -249,8 +264,8 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
     };
 
     let mut supports_password = false;
-    let mut supports_sso = false;
-    let mut sso_oauth_aware_preferred = false;
+    let mut supports_sso = supports_oauth;
+    let mut sso_oauth_aware_preferred = supports_oauth;
     let mut sso_identity_providers = Vec::new();
 
     for login_type in &login_types.flows {
@@ -544,10 +559,16 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
         },
     };
 
+    // RFC 8252 §7.3: loopback redirect URIs are registered without a port,
+    // and the authorization server must accept any port at authorization time.
+    // Some servers reject registration if a port is given.
+    let mut registered_redirect_uri = redirect_uri.clone();
+    let _ = registered_redirect_uri.set_port(None);
+
     let metadata = ClientMetadata {
         application_type: ApplicationType::Native,
         grant_types: vec![OAuthGrantType::AuthorizationCode {
-            redirect_uris: vec![redirect_uri.clone()],
+            redirect_uris: vec![registered_redirect_uri],
         }],
         client_uri: Localized::new(client_uri, []),
         client_name: Some(Localized::new("Meteor".to_string(), [])),
