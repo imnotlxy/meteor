@@ -375,9 +375,17 @@ class _MessageBubble extends StatelessWidget {
       message,
       imageMaxWidth,
     );
+    // Reserve room at the trailing edge so the edited indicator never
+    // overlaps the last line of the message body.
+    final reservesEditedIndicatorSpace = message.isEdited && !isImageOnly;
     final bubblePadding = isImageOnly
         ? EdgeInsets.zero
-        : const EdgeInsets.symmetric(horizontal: 14, vertical: 10);
+        : EdgeInsets.fromLTRB(
+            14,
+            10,
+            reservesEditedIndicatorSpace ? 14 + _editedIndicatorInset : 14,
+            10,
+          );
     final messageContent = message.hasImage
         ? _ImageMessageContent(
             roomId: roomId,
@@ -527,11 +535,15 @@ class _MessageBubble extends StatelessWidget {
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: Stack(
+                        // The indicator sits in the bubble's padding, outside
+                        // the Stack bounds; the Container still clips it to
+                        // the bubble shape.
+                        clipBehavior: Clip.none,
                         children: [
                           bubbleContent,
                           if (message.isEdited)
                             Positioned(
-                              right: isImageOnly ? 4 : -3,
+                              right: isImageOnly ? 4 : -_editedIndicatorInset,
                               bottom: isImageOnly ? 4 : -2,
                               child: _EditedMessageIndicator(isMe: isMe),
                             ),
@@ -1612,6 +1624,9 @@ class _ReadReceiptIndicator extends StatelessWidget {
     );
   }
 }
+
+/// Horizontal space reserved inside a text bubble for [_EditedMessageIndicator].
+const double _editedIndicatorInset = 12;
 
 class _EditedMessageIndicator extends StatelessWidget {
   final bool isMe;
