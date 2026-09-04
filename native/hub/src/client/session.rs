@@ -15,7 +15,7 @@ use crate::dto::{
 };
 use crate::ffi::events;
 use matrix_sdk::{
-    Client, SessionChange,
+    Client, SessionTokens,
     authentication::{
         AuthSession,
         matrix::MatrixSession,
@@ -141,20 +141,59 @@ fn read_stored_session() -> Option<StoredSession> {
     serde_json::from_str(&contents).ok()
 }
 
-fn write_stored_session(session: &StoredSession) {
-    let dir = app_data_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = session_path();
-    if let Ok(json) = serde_json::to_string(session) {
-        let _ = std::fs::write(path, json);
-    }
-}
-
 fn remove_stored_session() {
     let path = session_path();
     let _ = std::fs::remove_file(path);
     let data = data_path();
     let _ = std::fs::remove_dir_all(data);
+}
+
+fn persist_client_session(client: &Client) -> Result<(), String> {
+    let session = client
+        .session()
+        .ok_or_else(|| "No session to persist".to_string())?;
+    let stored = StoredSession {
+        homeserver_url: client.homeserver().to_string(),
+        session: auth_session_to_stored(session),
+    };
+    let dir = app_data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
+    let path = session_path();
+    // Write-then-rename so a crash mid-write can never leave a truncated
+    // session file behind, which would force a re-login.
+    let tmp_path = path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp_path, &path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn stored_session_tokens() -> Result<SessionTokens, String> {
+    let stored = read_stored_session().ok_or_else(|| "No stored session".to_string())?;
+    Ok(match stored.session {
+        StoredAuthSession::Matrix(matrix_session) => matrix_session.tokens,
+        StoredAuthSession::OAuth { user_session, .. } => user_session.tokens,
+    })
+}
+
+/// Refresh tokens issued by OAuth 2.0 servers (e.g. MAS) are single-use: the
+/// old one is revoked as soon as a new one is handed out. Persisting through
+/// the SDK's synchronous save callback guarantees the new tokens hit disk
+/// while the refresh lock is still held, before any request is retried. A
+/// broadcast listener spawned later would miss refreshes triggered by the
+/// first requests after restore and could be pre-empted by app termination,
+/// leaving a revoked refresh token on disk and forcing a re-login.
+fn install_session_persistence(client: &Client) {
+    let _ = client.set_session_callbacks(
+        Box::new(|_client| {
+            stored_session_tokens()
+                .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
+        }),
+        Box::new(|client| {
+            persist_client_session(&client)
+                .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
+        }),
+    );
 }
 
 pub async fn try_restore_session() {
@@ -183,6 +222,8 @@ pub async fn try_restore_session() {
             return;
         }
     };
+
+    install_session_persistence(&client);
 
     let session = stored_to_auth_session(stored.session);
     if client.restore_session(session).await.is_err() {
@@ -367,9 +408,12 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         }
     };
 
+    install_session_persistence(&client);
+
     if let Err(e) = client
         .matrix_auth()
         .login_username(&user_id, &password)
+        .request_refresh_token()
         .send()
         .await
     {
@@ -379,21 +423,12 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         };
     }
 
-    let session = match client.session() {
-        Some(session) => auth_session_to_stored(session),
-        _ => {
-            return LoginResponse {
-                success: false,
-                error: Some("No session found after login".to_string()),
-            };
-        }
-    };
-
-    let stored = StoredSession {
-        homeserver_url,
-        session,
-    };
-    write_stored_session(&stored);
+    if let Err(e) = persist_client_session(&client) {
+        return LoginResponse {
+            success: false,
+            error: Some(format!("Failed to persist session: {}", e)),
+        };
+    }
 
     if let Err(e) = start_sync(client.clone()).await {
         return LoginResponse {
@@ -474,6 +509,8 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
             };
         }
     };
+
+    install_session_persistence(&client);
 
     let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
 
@@ -714,20 +751,10 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
         return;
     }
 
-    let session = match client.session() {
-        Some(session) => session,
-        _ => {
-            complete_oauth_login_failed("No session found after OAuth login".to_string()).await;
-            return;
-        }
-    };
-
-    let homeserver_url = client.homeserver().to_string();
-    let stored = StoredSession {
-        homeserver_url,
-        session: auth_session_to_stored(session),
-    };
-    write_stored_session(&stored);
+    if let Err(e) = persist_client_session(&client) {
+        complete_oauth_login_failed(format!("Failed to persist session: {}", e)).await;
+        return;
+    }
 
     clear_pending_oauth_state().await;
 
@@ -874,8 +901,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     });
 
     spawn_recovery_state_listener(client.clone(), cancel.clone());
-    spawn_ignored_users_listener(client.clone(), cancel.clone());
-    spawn_session_change_listener(client, cancel);
+    spawn_ignored_users_listener(client, cancel);
 
     Ok(())
 }
@@ -891,28 +917,6 @@ fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) 
                         break;
                     };
                     events::ignored_users(&user_ids);
-                }
-            }
-        }
-    });
-}
-
-fn spawn_session_change_listener(client: Arc<Client>, cancel: CancellationToken) {
-    tokio::spawn(async move {
-        let mut receiver = client.subscribe_to_session_changes();
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                Ok(change) = receiver.recv() => {
-                    if matches!(change, SessionChange::TokensRefreshed)
-                        && let Some(session) = client.session()
-                    {
-                        let stored = StoredSession {
-                            homeserver_url: client.homeserver().to_string(),
-                            session: auth_session_to_stored(session),
-                        };
-                        write_stored_session(&stored);
-                    }
                 }
             }
         }
