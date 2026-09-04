@@ -4,6 +4,7 @@ mod account;
 mod discovery;
 mod media;
 mod messages;
+mod room_latest_message;
 mod rooms;
 mod session;
 mod timeline;

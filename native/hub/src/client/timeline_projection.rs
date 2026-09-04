@@ -403,6 +403,16 @@ fn poll_preview_from_event(
 ) -> Option<PollPreviewData> {
     let raw_json = event.original_json()?.json().get();
     let json: serde_json::Value = serde_json::from_str(raw_json).ok()?;
+    poll_preview_from_event_json(&json)
+}
+
+/// Question of a poll start event, or `None` if the event is not a poll start
+/// that the timeline would render.
+pub(super) fn poll_question_from_event_json(json: &serde_json::Value) -> Option<String> {
+    poll_preview_from_event_json(json).map(|preview| preview.question)
+}
+
+fn poll_preview_from_event_json(json: &serde_json::Value) -> Option<PollPreviewData> {
     let event_type = json.get("type")?.as_str()?;
     if event_type != "m.poll.start" && event_type != "org.matrix.msc3381.poll.start" {
         return None;
