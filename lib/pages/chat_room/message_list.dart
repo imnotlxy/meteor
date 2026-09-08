@@ -74,6 +74,10 @@ class _MessageListState extends State<_MessageList> {
   // messages which stay materialized and unchanged are not rebuilt or relaid
   // out, even when the surrounding list changes (pagination, receipts, ...).
   final Map<Key, _CachedHistoryItem> _itemCache = {};
+  // Keys of the rows mounted by the previous viewport build. A row that is
+  // already on screen or already mounted must never be skipped by the
+  // per-frame materialization budget, or it would blink out for a frame.
+  Set<Key> _mountedItemKeys = const {};
   int? _itemCacheFingerprint;
   // Snapshot of the message list (and read receipt rows) the geometry was last
   // configured with. Used to find how many of the newest messages survived a
@@ -427,13 +431,13 @@ class _MessageListState extends State<_MessageList> {
     return a.isSystem == b.isSystem && a.senderId == b.senderId;
   }
 
+  /// Only message rows are cached, and none of them depend on the history
+  /// status row, so pagination starting or stopping must not evict them.
   void _syncItemCacheFingerprint(
-    bool showHistoryStatus,
     double maxBubbleWidth,
     _MessageTextStyles messageTextStyles,
   ) {
     final fingerprint = Object.hash(
-      showHistoryStatus,
       maxBubbleWidth,
       messageTextStyles.outgoingBodyStyle,
       messageTextStyles.incomingBodyStyle,
@@ -472,18 +476,15 @@ class _MessageListState extends State<_MessageList> {
       _scheduleViewportMaintenance();
     }
 
-    _syncItemCacheFingerprint(
-      showHistoryStatus,
-      maxBubbleWidth,
-      messageTextStyles,
-    );
+    _syncItemCacheFingerprint(maxBubbleWidth, messageTextStyles);
     final children = _materializeChildren(
       showHistoryStatus,
       maxBubbleWidth,
       messageTextStyles,
     );
-    final liveKeys = {for (final item in children) item.key};
+    final liveKeys = {for (final item in children) item.key!};
     _itemCache.removeWhere((key, _) => !liveKeys.contains(key));
+    _mountedItemKeys = liveKeys;
 
     return _HistoryViewport(
       offset: offset,
@@ -493,9 +494,12 @@ class _MessageListState extends State<_MessageList> {
     );
   }
 
-  /// Reuses cached items and inflates at most [_maxNewItemsPerFrame] new ones,
-  /// nearest to the visible viewport first. During very fast scrolling this
-  /// bounds per-frame work; skipped items are picked up on the next frame.
+  /// Reuses cached items and inflates the rest. Rows that are on screen or
+  /// were mounted in the previous build are always inflated, so a row can
+  /// never disappear for a frame. Only rows that are both off screen and not
+  /// yet mounted (the look-ahead cache) are subject to the
+  /// [_maxNewItemsPerFrame] budget, nearest to the viewport first; skipped
+  /// rows are picked up on the next frame.
   List<_HistoryViewportItem> _materializeChildren(
     bool showHistoryStatus,
     double maxBubbleWidth,
@@ -514,10 +518,21 @@ class _MessageListState extends State<_MessageList> {
       firstIndex,
       _geometry.itemCount - 1,
     );
+    final scrollPixels = _effectiveScrollPixels();
+    // Padded by half a screen: geometry here still holds estimates for rows
+    // that get measured later in this frame, so a row near the edge may end
+    // up on screen even if the estimate placed it just outside.
+    final onScreenMargin = _viewportHeight / 2;
+    final onScreenFirstIndex = _geometry.indexAtOffset(
+      scrollPixels - onScreenMargin,
+    );
+    final onScreenLastIndex = _geometry.indexAtOffset(
+      scrollPixels + _viewportHeight + onScreenMargin,
+    );
 
     final reusable = <int, _HistoryViewportItem>{};
     final pendingMetrics = <int, _MessageMetrics?>{};
-    final newIndices = <int>[];
+    final deferrableIndices = <int>[];
     for (var index = firstIndex; index <= lastIndex; index++) {
       final metrics = _messageMetricsForViewportIndex(index);
       final reused = metrics == null
@@ -525,22 +540,29 @@ class _MessageListState extends State<_MessageList> {
           : _reuseCachedItem(index, metrics, showHistoryStatus);
       if (reused != null) {
         reusable[index] = reused;
-      } else {
-        pendingMetrics[index] = metrics;
-        newIndices.add(index);
+        continue;
+      }
+      pendingMetrics[index] = metrics;
+      final isOnScreen =
+          index >= onScreenFirstIndex && index <= onScreenLastIndex;
+      final isMounted = _mountedItemKeys.contains(
+        _viewportItemKey(index, showHistoryStatus, metrics?.message),
+      );
+      if (!isOnScreen && !isMounted) {
+        deferrableIndices.add(index);
       }
     }
 
     final Set<int> deferred;
-    if (newIndices.length > _maxNewItemsPerFrame) {
-      final viewportCenter = _effectiveScrollPixels() + _viewportHeight / 2;
+    if (deferrableIndices.length > _maxNewItemsPerFrame) {
+      final viewportCenter = scrollPixels + _viewportHeight / 2;
       double distance(int index) =>
           (_geometry.offsetOf(index) +
                   _geometry.extentOfRange(index, index) / 2 -
                   viewportCenter)
               .abs();
-      newIndices.sort((a, b) => distance(a).compareTo(distance(b)));
-      deferred = newIndices.skip(_maxNewItemsPerFrame).toSet();
+      deferrableIndices.sort((a, b) => distance(a).compareTo(distance(b)));
+      deferred = deferrableIndices.skip(_maxNewItemsPerFrame).toSet();
       _scheduleDeferredMaterialization();
     } else {
       deferred = const {};

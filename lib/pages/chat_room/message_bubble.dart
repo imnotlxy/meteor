@@ -1582,6 +1582,7 @@ class _ReadReceiptIndicator extends StatelessWidget {
                     children: [
                       for (var index = 0; index < visibleCount; index++)
                         PositionedDirectional(
+                          key: ValueKey(readers[index].userId),
                           start: index * (_avatarDiameter - _avatarOverlap),
                           child: DecoratedBox(
                             decoration: BoxDecoration(
@@ -2619,22 +2620,24 @@ class _MessageImagePreviewState extends State<_MessageImagePreview> {
       _subscription = _repository.watch(key, _handleImageChanged);
     }
 
-    _bytes = _repository.cachedBytesFor(key);
+    // Keep showing the previous bytes while a new source (e.g. the local echo
+    // being replaced by the uploaded mxc URI) is still being fetched, instead
+    // of flashing the placeholder in between.
+    final cachedBytes = _repository.cachedBytesFor(key);
+    _bytes = cachedBytes ?? _bytes;
     _isUnavailable = _repository.isUnavailable(key);
-    if (_bytes == null) {
-      _repository.request(
-        roomId: widget.roomId,
-        imageSource: widget.imageSource,
-        imageThumbnailSource: widget.imageThumbnailSource,
-        width: widget.width.ceil(),
-        height: widget.height.ceil(),
-      );
-    }
-    if (_bytes == null) {
-      _scheduleRetry();
-    } else {
+    if (cachedBytes != null) {
       _retryTimer?.cancel();
+      return;
     }
+    _repository.request(
+      roomId: widget.roomId,
+      imageSource: widget.imageSource,
+      imageThumbnailSource: widget.imageThumbnailSource,
+      width: widget.width.ceil(),
+      height: widget.height.ceil(),
+    );
+    _scheduleRetry();
   }
 
   void _scheduleRetry() {
