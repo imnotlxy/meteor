@@ -144,6 +144,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     );
 
     let is_pinned = room.is_favourite();
+    let active_members_count = u32::try_from(room.active_members_count()).unwrap_or(u32::MAX);
 
     let last_message = build_last_message(room, &id).await;
 
@@ -157,6 +158,8 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         is_invited,
         is_encrypted,
         is_pinned,
+        is_direct,
+        active_members_count,
         last_message,
         unread_count,
         unread_mentions_count,
@@ -258,6 +261,32 @@ pub async fn set_room_pinned(room_id: &str, is_pinned: bool) -> Result<(), Strin
     room.set_is_favourite(is_pinned, None)
         .await
         .map_err(|error| format!("Failed to update room favourite tag: {error}"))?;
+    Ok(())
+}
+
+/// Marks or unmarks a two-person room as a direct message via `m.direct`.
+///
+/// Only rooms with exactly two active members qualify: the SDK marks the room
+/// as a DM for every other active member, which is only meaningful one-on-one.
+pub async fn set_room_direct(room_id: &str, is_direct: bool) -> Result<(), String> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+
+    if !matches!(room.state(), RoomState::Joined) {
+        return Err("Room is not in joined state".to_string());
+    }
+
+    if is_direct && room.active_members_count() != 2 {
+        return Err("Only rooms with exactly two members can be marked as direct".to_string());
+    }
+
+    room.set_is_direct(is_direct)
+        .await
+        .map_err(|error| format!("Failed to update direct message flag: {error}"))?;
     Ok(())
 }
 

@@ -44,8 +44,10 @@ class _RoomListPageState extends State<RoomListPage> {
   final Set<String> _pendingInviteRoomIds = <String>{};
   final Set<String> _pendingLeaveRoomIds = <String>{};
   final Set<String> _pendingPinRoomIds = <String>{};
+  final Set<String> _pendingDirectRoomIds = <String>{};
   final Set<String> _leaveRoomRoutePopIds = <String>{};
   final Map<String, bool> _pinOverrides = <String, bool>{};
+  final Map<String, bool> _directOverrides = <String, bool>{};
   final Map<String, GlobalKey> _responsiveChatRoomKeys = <String, GlobalKey>{};
   String _searchQuery = '';
   String? _selectedRoomId;
@@ -87,7 +89,7 @@ class _RoomListPageState extends State<RoomListPage> {
     setState(() {
       _isLoading = false;
       _serverRooms = serverRooms;
-      _removeSyncedPinOverrides(serverRooms);
+      _removeSyncedOverrides(serverRooms);
       _rooms = _applyRoomOverrides(serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
       if (_selectedRoomId != null &&
@@ -311,6 +313,7 @@ class _RoomListPageState extends State<RoomListPage> {
           room: room,
           isSelected: isTwoPane && room.id == _selectedRoomId,
           onPinToggle: () => _togglePin(room.id),
+          onDirectToggle: () => _toggleDirect(room.id),
           onTap: room.isInvited
               ? null
               : () => _openRoom(room, isTwoPane: isTwoPane),
@@ -320,6 +323,7 @@ class _RoomListPageState extends State<RoomListPage> {
           isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
           isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
           isPinActionPending: _pendingPinRoomIds.contains(room.id),
+          isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
         );
       },
     );
@@ -548,14 +552,17 @@ class _RoomListPageState extends State<RoomListPage> {
     setState(() {
       _isLoading = false;
       _serverRooms = nextServerRooms;
-      _removeSyncedPinOverrides(_serverRooms);
+      _removeSyncedOverrides(_serverRooms);
       _rooms = _applyRoomOverrides(_serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
     });
   }
 
   List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {
-    return _markRoomAsReadLocally(_applyPinOverrides(rooms), _selectedRoomId);
+    return _markRoomAsReadLocally(
+      _applyDirectOverrides(_applyPinOverrides(rooms)),
+      _selectedRoomId,
+    );
   }
 
   List<RoomSummary> _applyPinOverrides(List<RoomSummary> rooms) {
@@ -571,7 +578,20 @@ class _RoomListPageState extends State<RoomListPage> {
         .toList(growable: false);
   }
 
-  void _removeSyncedPinOverrides(List<RoomSummary> serverRooms) {
+  List<RoomSummary> _applyDirectOverrides(List<RoomSummary> rooms) {
+    if (_directOverrides.isEmpty) {
+      return rooms;
+    }
+
+    return rooms
+        .map((room) {
+          final isDirect = _directOverrides[room.id];
+          return isDirect == null ? room : room.copyWith(isDirect: isDirect);
+        })
+        .toList(growable: false);
+  }
+
+  void _removeSyncedOverrides(List<RoomSummary> serverRooms) {
     _pinOverrides.removeWhere((roomId, isPinned) {
       if (_pendingPinRoomIds.contains(roomId)) {
         return false;
@@ -580,6 +600,19 @@ class _RoomListPageState extends State<RoomListPage> {
       for (final room in serverRooms) {
         if (room.id == roomId) {
           return room.isPinned == isPinned;
+        }
+      }
+
+      return true;
+    });
+    _directOverrides.removeWhere((roomId, isDirect) {
+      if (_pendingDirectRoomIds.contains(roomId)) {
+        return false;
+      }
+
+      for (final room in serverRooms) {
+        if (room.id == roomId) {
+          return room.isDirect == isDirect;
         }
       }
 
@@ -724,6 +757,8 @@ class _RoomListPageState extends State<RoomListPage> {
       if (success) {
         _pinOverrides.remove(roomId);
         _pendingPinRoomIds.remove(roomId);
+        _directOverrides.remove(roomId);
+        _pendingDirectRoomIds.remove(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
         }
@@ -782,7 +817,7 @@ class _RoomListPageState extends State<RoomListPage> {
     setState(() {
       _pendingPinRoomIds.remove(roomId);
       if (success) {
-        _removeSyncedPinOverrides(_serverRooms);
+        _removeSyncedOverrides(_serverRooms);
       } else {
         _pinOverrides.remove(roomId);
       }
@@ -846,6 +881,58 @@ class _RoomListPageState extends State<RoomListPage> {
     }
     _handleSetRoomPinnedResponse(roomId, error: error);
   }
+
+  Future<void> _toggleDirect(String roomId) async {
+    if (_pendingDirectRoomIds.contains(roomId)) {
+      return;
+    }
+
+    final index = _rooms.indexWhere((room) => room.id == roomId);
+    if (index == -1) {
+      return;
+    }
+
+    final isDirect = !_rooms[index].isDirect;
+    setState(() {
+      _pendingDirectRoomIds.add(roomId);
+      _directOverrides[roomId] = isDirect;
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+    String? error;
+    try {
+      await Hub.setRoomDirect(roomId, isDirect);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    _handleSetRoomDirectResponse(roomId, error: error);
+  }
+
+  void _handleSetRoomDirectResponse(String roomId, {required String? error}) {
+    if (!mounted) {
+      return;
+    }
+
+    final success = error == null;
+    setState(() {
+      _pendingDirectRoomIds.remove(roomId);
+      if (success) {
+        _removeSyncedOverrides(_serverRooms);
+      } else {
+        _directOverrides.remove(roomId);
+      }
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+
+    if (success) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Failed to update direct message flag: $error')),
+    );
+  }
 }
 
 // =============================================================================
@@ -858,6 +945,7 @@ class _SelectableRoomTile extends StatelessWidget {
   final RoomSummary room;
   final bool isSelected;
   final VoidCallback onPinToggle;
+  final VoidCallback? onDirectToggle;
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
@@ -865,12 +953,14 @@ class _SelectableRoomTile extends StatelessWidget {
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
+  final bool isDirectActionPending;
 
   const _SelectableRoomTile({
     super.key,
     required this.room,
     required this.isSelected,
     required this.onPinToggle,
+    this.onDirectToggle,
     this.onTap,
     this.onAcceptInvite,
     this.onRejectInvite,
@@ -878,6 +968,7 @@ class _SelectableRoomTile extends StatelessWidget {
     required this.isInviteActionPending,
     required this.isLeaveRoomPending,
     required this.isPinActionPending,
+    required this.isDirectActionPending,
   });
 
   @override
@@ -909,6 +1000,7 @@ class _SelectableRoomTile extends StatelessWidget {
           child: RoomTile(
             room: room,
             onPinToggle: onPinToggle,
+            onDirectToggle: onDirectToggle,
             onTap: onTap,
             onAcceptInvite: onAcceptInvite,
             onRejectInvite: onRejectInvite,
@@ -916,6 +1008,7 @@ class _SelectableRoomTile extends StatelessWidget {
             isInviteActionPending: isInviteActionPending,
             isLeaveRoomPending: isLeaveRoomPending,
             isPinActionPending: isPinActionPending,
+            isDirectActionPending: isDirectActionPending,
           ),
         ),
       ),

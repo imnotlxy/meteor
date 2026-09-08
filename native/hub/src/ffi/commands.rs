@@ -100,6 +100,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .and_then(|()| unit())
         }
+        "set_room_direct" => {
+            let a: SetRoomDirectArgs = parse(args)?;
+            client::set_room_direct(&a.room_id, a.is_direct)
+                .await
+                .and_then(|()| unit())
+        }
         "create_room" => {
             let a: CreateRoomArgs = parse(args)?;
             let room_id = client::create_group_room(
@@ -554,6 +560,13 @@ struct AccountAvatarArgs {
 struct SetRoomPinnedArgs {
     room_id: String,
     is_pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomDirectArgs {
+    room_id: String,
+    is_direct: bool,
 }
 
 #[derive(Deserialize)]

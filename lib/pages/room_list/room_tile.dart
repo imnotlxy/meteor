@@ -7,10 +7,12 @@ import 'package:meteor/widgets/pop_dialog_menu.dart';
 /// A list tile widget that displays a summary of a Matrix room.
 ///
 /// It shows the room avatar, name, last message, timestamp, and unread indicators.
-/// Supports context menu for pinning/unpinning rooms.
+/// Supports a context menu for pinning, marking two-person rooms as direct
+/// messages, and leaving rooms.
 class RoomTile extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback onPinToggle;
+  final VoidCallback? onDirectToggle;
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
@@ -18,11 +20,13 @@ class RoomTile extends StatelessWidget {
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
+  final bool isDirectActionPending;
 
   const RoomTile({
     super.key,
     required this.room,
     required this.onPinToggle,
+    this.onDirectToggle,
     this.onTap,
     this.onAcceptInvite,
     this.onRejectInvite,
@@ -30,6 +34,7 @@ class RoomTile extends StatelessWidget {
     this.isInviteActionPending = false,
     this.isLeaveRoomPending = false,
     this.isPinActionPending = false,
+    this.isDirectActionPending = false,
   });
 
   @override
@@ -65,9 +70,12 @@ class RoomTile extends StatelessWidget {
 
     return ContextMenuRegion(
       onPinToggle: onPinToggle,
+      onDirectToggle: room.canToggleDirect ? onDirectToggle : null,
       onLeaveRoom: onLeaveRoom,
       isPinned: room.isPinned,
+      isDirect: room.isDirect,
       isPinActionPending: isPinActionPending,
+      isDirectActionPending: isDirectActionPending,
       isLeaveRoomPending: isLeaveRoomPending,
       child: InkWell(onTap: onTap, child: content),
     );
@@ -164,18 +172,24 @@ class _InviteContent extends StatelessWidget {
 class ContextMenuRegion extends StatelessWidget {
   final Widget child;
   final VoidCallback onPinToggle;
+  final VoidCallback? onDirectToggle;
   final VoidCallback? onLeaveRoom;
   final bool isPinned;
+  final bool isDirect;
   final bool isPinActionPending;
+  final bool isDirectActionPending;
   final bool isLeaveRoomPending;
 
   const ContextMenuRegion({
     super.key,
     required this.child,
     required this.onPinToggle,
+    this.onDirectToggle,
     this.onLeaveRoom,
     required this.isPinned,
+    this.isDirect = false,
     required this.isPinActionPending,
+    this.isDirectActionPending = false,
     required this.isLeaveRoomPending,
   });
 
@@ -185,6 +199,14 @@ class ContextMenuRegion extends StatelessWidget {
     }
 
     return isPinned ? 'Unpin' : 'Pin';
+  }
+
+  String get _directMenuLabel {
+    if (isDirectActionPending) {
+      return isDirect ? 'Unmarking as DM...' : 'Marking as DM...';
+    }
+
+    return isDirect ? 'Unmark as DM' : 'Mark as DM';
   }
 
   void _showContextMenu(BuildContext context, Offset globalPosition) {
@@ -214,6 +236,21 @@ class ContextMenuRegion extends StatelessWidget {
             ],
           ),
         ),
+        if (onDirectToggle != null)
+          PopupMenuItem<String>(
+            value: 'direct',
+            enabled: !isDirectActionPending,
+            child: Row(
+              children: [
+                Icon(
+                  isDirect ? Icons.person_remove_outlined : Icons.person_outline,
+                  size: 20,
+                ),
+                const SizedBox(width: 12),
+                Text(_directMenuLabel),
+              ],
+            ),
+          ),
         if (onLeaveRoom != null) ...[
           const PopupMenuDivider(),
           PopupMenuItem<String>(
@@ -238,6 +275,8 @@ class ContextMenuRegion extends StatelessWidget {
       switch (value) {
         case 'pin':
           onPinToggle();
+        case 'direct':
+          onDirectToggle?.call();
         case 'leave':
           onLeaveRoom?.call();
       }

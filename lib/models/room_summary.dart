@@ -14,6 +14,8 @@ class RoomSummary {
   final bool isInvited;
   final bool isEncrypted;
   final bool isPinned;
+  final bool isDirect;
+  final int activeMembersCount;
   final RoomMessageBrief? lastMessage;
   final int unreadCount;
   final int unreadMentionsCount;
@@ -26,6 +28,8 @@ class RoomSummary {
     this.isInvited = false,
     this.isEncrypted = false,
     this.isPinned = false,
+    this.isDirect = false,
+    this.activeMembersCount = 0,
     this.lastMessage,
     this.unreadCount = 0,
     this.unreadMentionsCount = 0,
@@ -42,6 +46,8 @@ class RoomSummary {
       isInvited: json.boolean('isInvited'),
       isEncrypted: json.boolean('isEncrypted'),
       isPinned: json.boolean('isPinned'),
+      isDirect: json.boolean('isDirect'),
+      activeMembersCount: json.integer('activeMembersCount'),
       lastMessage: lastMessage == null
           ? null
           : RoomMessageBrief.fromJson(lastMessage),
@@ -54,6 +60,9 @@ class RoomSummary {
     );
   }
 
+  /// Whether the `m.direct` flag can be toggled for this room.
+  bool get canToggleDirect => !isInvited && (isDirect || activeMembersCount == 2);
+
   RoomSummary copyWith({
     String? id,
     String? name,
@@ -61,6 +70,8 @@ class RoomSummary {
     bool? isInvited,
     bool? isEncrypted,
     bool? isPinned,
+    bool? isDirect,
+    int? activeMembersCount,
     RoomMessageBrief? lastMessage,
     int? unreadCount,
     int? unreadMentionsCount,
@@ -73,6 +84,8 @@ class RoomSummary {
       isInvited: isInvited ?? this.isInvited,
       isEncrypted: isEncrypted ?? this.isEncrypted,
       isPinned: isPinned ?? this.isPinned,
+      isDirect: isDirect ?? this.isDirect,
+      activeMembersCount: activeMembersCount ?? this.activeMembersCount,
       lastMessage: lastMessage ?? this.lastMessage,
       unreadCount: unreadCount ?? this.unreadCount,
       unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,

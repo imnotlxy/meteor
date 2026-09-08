@@ -141,6 +141,9 @@ abstract final class Hub {
   static Future<void> setRoomPinned(String roomId, bool isPinned) =>
       _call('set_room_pinned', {'roomId': roomId, 'isPinned': isPinned});
 
+  static Future<void> setRoomDirect(String roomId, bool isDirect) =>
+      _call('set_room_direct', {'roomId': roomId, 'isDirect': isDirect});
+
   /// Returns the new room id.
   static Future<String> createRoom({
     required String name,
