@@ -146,15 +146,14 @@ fn next_revision() -> u64 {
     NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
 }
 
-fn read_snapshots() -> std::sync::RwLockReadGuard<'static, HashMap<String, Arc<TimelineSnapshot>>>
-{
+fn read_snapshots() -> std::sync::RwLockReadGuard<'static, HashMap<String, Arc<TimelineSnapshot>>> {
     SNAPSHOTS
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn write_snapshots()
--> std::sync::RwLockWriteGuard<'static, HashMap<String, Arc<TimelineSnapshot>>> {
+fn write_snapshots() -> std::sync::RwLockWriteGuard<'static, HashMap<String, Arc<TimelineSnapshot>>>
+{
     SNAPSHOTS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -1,6 +1,7 @@
 //! Matrix client facade grouped by domain-specific modules.
 
 mod account;
+mod devices;
 mod discovery;
 mod media;
 mod messages;
@@ -14,6 +15,7 @@ pub mod timeline_snapshot;
 mod verification;
 
 pub use account::{current_account_info, ignored_users, set_user_ignored, update_account_profile};
+pub use devices::{delete_device, list_devices, rename_device};
 pub use discovery::{discover_public_rooms, join_discovered_room, search_direct_chat_users};
 pub use media::{
     get_account_avatar, get_message_audio, get_message_image, get_room_avatar, save_message_file,

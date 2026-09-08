@@ -6,6 +6,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
@@ -105,6 +106,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 builder: (_) => const _NotificationSettingsPage(),
               ),
             );
+          },
+        ),
+        _SettingsTile(
+          icon: Icons.devices_outlined,
+          title: 'Devices',
+          onTap: () {
+            Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const DevicesPage()));
           },
         ),
         _SettingsTile(

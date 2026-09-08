@@ -108,7 +108,11 @@ pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput,
 }
 
 pub(super) fn post_event(name: &str, json: String) {
-    post(vec![TAG_EVENT.into_dart(), name.into_dart(), json.into_dart()]);
+    post(vec![
+        TAG_EVENT.into_dart(),
+        name.into_dart(),
+        json.into_dart(),
+    ]);
 }
 
 fn post(fields: Vec<DartCObject>) {
@@ -119,5 +123,7 @@ fn post(fields: Vec<DartCObject>) {
 }
 
 fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

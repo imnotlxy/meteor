@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
@@ -444,6 +445,29 @@ abstract final class Hub {
     }, avatarBytes);
     return AccountProfile.fromJson(result.value as JsonMap);
   }
+
+  // Devices
+
+  static Future<List<DeviceInfo>> listDevices() =>
+      _decodeList('list_devices', const {}, DeviceInfo.fromJson);
+
+  static Future<void> renameDevice({
+    required String deviceId,
+    required String displayName,
+  }) => _call('rename_device', {
+    'deviceId': deviceId,
+    'displayName': displayName,
+  });
+
+  /// Logs out another session. Pass [password] to answer a
+  /// [DevicePasswordRequired] outcome from a previous attempt.
+  static Future<DeleteDeviceOutcome> deleteDevice({
+    required String deviceId,
+    String? password,
+  }) => _decode('delete_device', {
+    'deviceId': deviceId,
+    'password': password,
+  }, DeleteDeviceOutcome.fromJson);
 
   // Verification
 

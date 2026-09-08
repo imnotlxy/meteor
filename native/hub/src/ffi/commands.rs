@@ -25,7 +25,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             if response.success {
                 CommandOutput::json(&response)
             } else {
-                Err(response.error.unwrap_or_else(|| "Failed to probe server".to_owned()))
+                Err(response
+                    .error
+                    .unwrap_or_else(|| "Failed to probe server".to_owned()))
             }
         }
         "login" => {
@@ -46,7 +48,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                     redirect_uri: response.redirect_uri,
                 })
             } else {
-                Err(response.error.unwrap_or_else(|| "OAuth login failed".to_owned()))
+                Err(response
+                    .error
+                    .unwrap_or_else(|| "OAuth login failed".to_owned()))
             }
         }
         "oauth_abort_login" => {
@@ -74,15 +78,21 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "accept_room_invite" => {
             let a: RoomArgs = parse(args)?;
-            client::accept_room_invite(&a.room_id).await.and_then(|()| unit())
+            client::accept_room_invite(&a.room_id)
+                .await
+                .and_then(|()| unit())
         }
         "reject_room_invite" => {
             let a: RoomArgs = parse(args)?;
-            client::reject_room_invite(&a.room_id).await.and_then(|()| unit())
+            client::reject_room_invite(&a.room_id)
+                .await
+                .and_then(|()| unit())
         }
         "leave_room" => {
             let a: RoomArgs = parse(args)?;
-            client::leave_joined_room(&a.room_id).await.and_then(|()| unit())
+            client::leave_joined_room(&a.room_id)
+                .await
+                .and_then(|()| unit())
         }
         "set_room_pinned" => {
             let a: SetRoomPinnedArgs = parse(args)?;
@@ -343,6 +353,18 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             CommandOutput::json(&profile)
         }
 
+        "list_devices" => CommandOutput::json(&client::list_devices().await?),
+        "rename_device" => {
+            let a: RenameDeviceArgs = parse(args)?;
+            client::rename_device(&a.device_id, &a.display_name)
+                .await
+                .and_then(|()| unit())
+        }
+        "delete_device" => {
+            let a: DeleteDeviceArgs = parse(args)?;
+            CommandOutput::json(&client::delete_device(&a.device_id, a.password).await?)
+        }
+
         "verification_status" => CommandOutput::json(&client::current_verification_status().await),
         "user_verification_status" => {
             let a: UserArgs = parse(args)?;
@@ -358,7 +380,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             if response.success {
                 CommandOutput::json(&response.recovery_key)
             } else {
-                Err(response.error.unwrap_or_else(|| "Failed to enable backup".to_owned()))
+                Err(response
+                    .error
+                    .unwrap_or_else(|| "Failed to enable backup".to_owned()))
             }
         }
         "reset_backup" => {
@@ -366,7 +390,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             if response.success {
                 CommandOutput::json(&response.recovery_key)
             } else {
-                Err(response.error.unwrap_or_else(|| "Failed to reset backup".to_owned()))
+                Err(response
+                    .error
+                    .unwrap_or_else(|| "Failed to reset backup".to_owned()))
             }
         }
         "start_sas_verification" => {
@@ -470,6 +496,20 @@ struct UserArgs {
 #[serde(rename_all = "camelCase")]
 struct DeviceArgs {
     device_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameDeviceArgs {
+    device_id: String,
+    display_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteDeviceArgs {
+    device_id: String,
+    password: Option<String>,
 }
 
 #[derive(Deserialize)]

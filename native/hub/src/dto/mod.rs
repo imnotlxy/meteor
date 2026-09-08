@@ -6,6 +6,7 @@
 
 mod account;
 mod auth;
+mod devices;
 mod discover;
 mod messages;
 mod rooms;
@@ -14,6 +15,7 @@ mod verification;
 
 pub use account::*;
 pub use auth::*;
+pub use devices::*;
 pub use discover::*;
 pub use messages::*;
 pub use rooms::*;

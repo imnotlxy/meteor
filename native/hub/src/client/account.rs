@@ -96,9 +96,7 @@ pub async fn update_account_profile(
     .await
 }
 
-async fn current_account_info_for_client(
-    client: &Client,
-) -> Option<AccountInfoData> {
+async fn current_account_info_for_client(client: &Client) -> Option<AccountInfoData> {
     let user_id = client.user_id()?.to_string();
     let account = client.account();
     let display_name = account

@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/models/verification.dart';
+import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 
-/// Lets the user verify this Matrix device through recovery or emoji SAS.
+/// Shows the encryption status, manages key backup and lets the user verify
+/// this device with a recovery key. Device-to-device verification lives in
+/// [DevicesPage].
 class EncryptionPage extends StatefulWidget {
   const EncryptionPage({super.key});
 
@@ -33,10 +35,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
   bool _isRecovering = false;
   bool _isEnablingBackup = false;
   bool _isResettingBackup = false;
-  bool _isStartingSas = false;
-  bool _isConfirming = false;
-  final _activeSasNotifier = ValueNotifier<SasVerification?>(null);
-  final _isStartingSasNotifier = ValueNotifier<bool>(false);
   String? _lastStatusError;
   DateTime? _lastStatusErrorAt;
 
@@ -56,8 +54,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
     _statusSubscription.cancel();
     _statusRefreshTimer.cancel();
     _recoveryKeyController.dispose();
-    _activeSasNotifier.dispose();
-    _isStartingSasNotifier.dispose();
     super.dispose();
   }
 
@@ -66,7 +62,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
     setState(() {
       _status = status;
     });
-    _activeSasNotifier.value = status.activeSas;
     final error = status.error;
     if (error != null) {
       _showStatusErrorSnackBar(error);
@@ -113,18 +108,15 @@ class _EncryptionPageState extends State<EncryptionPage> {
                   ),
                 ],
                 const Divider(),
-                if (status.activeSas != null)
-                  _SasSection(
-                    sas: status.activeSas!,
-                    isConfirming: _isConfirming,
-                    onOpen: _showSasVerificationDialog,
-                  )
-                else
-                  _DeviceListSection(
-                    devices: status.devices,
-                    isStarting: _isStartingSas,
-                    onStart: _showSasVerificationDialogForDevice,
-                  ),
+                _DevicesLinkSection(
+                  unverifiedOtherDeviceCount: status.devices
+                      .where(
+                        (device) =>
+                            !device.isCurrentDevice && !device.isVerified,
+                      )
+                      .length,
+                  onOpen: _openDevices,
+                ),
                 const SizedBox(height: 24),
               ],
             ),
@@ -145,12 +137,15 @@ class _EncryptionPageState extends State<EncryptionPage> {
 
     final status = _status;
     if (status == null ||
-        status.activeSas != null ||
-        _isStartingSas ||
-        _isConfirming ||
         status.ownDeviceStatus != OwnDeviceVerificationStatus.verified) {
       _refresh();
     }
+  }
+
+  Future<void> _openDevices() async {
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const DevicesPage()));
+    if (mounted) _refresh();
   }
 
   Future<void> _recoverWithKey() async {
@@ -318,155 +313,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
   void _copyRecoveryKey(String recoveryKey) {
     Clipboard.setData(ClipboardData(text: recoveryKey));
     _showSnackBar('Recovery key copied');
-  }
-
-  Future<void> _showSasVerificationDialogForDevice(String deviceId) async {
-    setState(() {
-      _isStartingSas = true;
-    });
-    _isStartingSasNotifier.value = true;
-    unawaited(_startSas(deviceId));
-    await _showSasVerificationDialog();
-  }
-
-  Future<void> _startSas(String deviceId) async {
-    String? error;
-    try {
-      await Hub.startSasVerification(deviceId);
-    } on HubException catch (exception) {
-      error = exception.message;
-    }
-    if (!mounted) return;
-    setState(() {
-      _isStartingSas = false;
-    });
-    _isStartingSasNotifier.value = false;
-    if (error != null) {
-      _showSnackBar(error);
-    } else {
-      _refresh();
-    }
-  }
-
-  Future<void> _showSasVerificationDialog() async {
-    unawaited(Hub.pollSasVerification());
-    final pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      unawaited(Hub.pollSasVerification());
-    });
-
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) {
-          var isConfirming = false;
-          var isWaitingForOtherDevice = false;
-          var didFinishVerification = false;
-          String? error;
-
-          return StatefulBuilder(
-            builder: (context, setDialogState) => ValueListenableBuilder<bool>(
-              valueListenable: _isStartingSasNotifier,
-              builder: (context, isStarting, child) => ValueListenableBuilder(
-                valueListenable: _activeSasNotifier,
-                builder: (context, sas, child) {
-                  if (sas?.state == SasVerificationState.done &&
-                      !didFinishVerification) {
-                    didFinishVerification = true;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (!dialogContext.mounted) return;
-                      Navigator.of(dialogContext).pop();
-                      _showSnackBar('Emoji verification confirmed');
-                    });
-                  }
-                  final canConfirm =
-                      sas?.state == SasVerificationState.readyToCompare &&
-                      sas?.emojis.isNotEmpty == true &&
-                      !isWaitingForOtherDevice;
-
-                  return AlertDialog(
-                    title: const Text('Compare emojis'),
-                    content: SasVerificationDialogContent(
-                      sas: sas,
-                      error: error,
-                      isStarting: isStarting,
-                      isWaitingForOtherDevice: isWaitingForOtherDevice,
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () {
-                          unawaited(Hub.cancelSasVerification());
-                          Navigator.of(dialogContext).pop();
-                        },
-                        child: const Text('Cancel'),
-                      ),
-                      FilledButton(
-                        onPressed: canConfirm && !isConfirming
-                            ? () async {
-                                setDialogState(() {
-                                  isConfirming = true;
-                                  error = null;
-                                });
-                                final confirmError = await _confirmSas();
-                                if (!dialogContext.mounted) return;
-                                if (confirmError == null) {
-                                  unawaited(Hub.pollSasVerification());
-                                  setDialogState(() {
-                                    isConfirming = false;
-                                    isWaitingForOtherDevice = true;
-                                  });
-                                  return;
-                                }
-                                setDialogState(() {
-                                  isConfirming = false;
-                                  error = confirmError;
-                                });
-                              }
-                            : null,
-                        child: isConfirming
-                            ? const SizedBox(
-                                height: 18,
-                                width: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : Text(
-                                isWaitingForOtherDevice
-                                    ? 'Waiting'
-                                    : 'They Match',
-                              ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          );
-        },
-      );
-    } finally {
-      pollTimer.cancel();
-      _refresh();
-    }
-  }
-
-  /// Returns an error message, or null when the confirmation succeeded.
-  Future<String?> _confirmSas() async {
-    setState(() {
-      _isConfirming = true;
-    });
-    try {
-      await Hub.confirmSasVerification();
-      return null;
-    } on HubException catch (error) {
-      return error.message;
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isConfirming = false;
-        });
-      }
-    }
   }
 
   void _showSnackBar(String message) {
@@ -720,22 +566,19 @@ class _RecoveryKeySection extends StatelessWidget {
   }
 }
 
-class _DeviceListSection extends StatelessWidget {
-  final List<VerificationDevice> devices;
-  final bool isStarting;
-  final ValueChanged<String> onStart;
+class _DevicesLinkSection extends StatelessWidget {
+  final int unverifiedOtherDeviceCount;
+  final VoidCallback onOpen;
 
-  const _DeviceListSection({
-    required this.devices,
-    required this.isStarting,
-    required this.onStart,
+  const _DevicesLinkSection({
+    required this.unverifiedOtherDeviceCount,
+    required this.onOpen,
   });
 
   @override
   Widget build(BuildContext context) {
-    final otherDevices = devices
-        .where((device) => !device.isCurrentDevice && !device.isVerified)
-        .toList();
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasUnverified = unverifiedOtherDeviceCount > 0;
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -743,75 +586,30 @@ class _DeviceListSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Verify with emojis',
+            'Verify with another device',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          const Text('Choose another device and compare the emojis.'),
-          const SizedBox(height: 8),
-          if (otherDevices.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('No unverified other devices found.'),
-            )
-          else
-            for (final device in otherDevices)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.devices_other_outlined),
-                title: Text(device.displayName ?? device.deviceId),
-                subtitle: Text(device.deviceId),
-                trailing: FilledButton.tonal(
-                  onPressed: isStarting ? null : () => onStart(device.deviceId),
-                  child: isStarting
-                      ? const SizedBox(
-                          height: 18,
-                          width: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Start'),
-                ),
-              ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SasSection extends StatelessWidget {
-  final SasVerification sas;
-  final bool isConfirming;
-  final VoidCallback onOpen;
-
-  const _SasSection({
-    required this.sas,
-    required this.isConfirming,
-    required this.onOpen,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Emoji verification',
-            style: Theme.of(context).textTheme.titleMedium,
+          const Text(
+            'Compare emojis with one of your other sessions to verify this '
+            'device, and manage all your sessions from the Devices page.',
           ),
-          const SizedBox(height: 8),
-          Text('Device: ${sas.deviceId}'),
           const SizedBox(height: 12),
-          FilledButton(
-            onPressed: isConfirming ? null : onOpen,
-            child: isConfirming
-                ? const SizedBox(
-                    height: 18,
-                    width: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Compare emojis'),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              hasUnverified ? Icons.gpp_maybe_outlined : Icons.devices_outlined,
+              color: hasUnverified ? colorScheme.error : null,
+            ),
+            title: const Text('Devices'),
+            subtitle: Text(
+              hasUnverified
+                  ? '$unverifiedOtherDeviceCount unverified '
+                        '${unverifiedOtherDeviceCount == 1 ? 'device' : 'devices'}'
+                  : 'All other devices are verified',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: onOpen,
           ),
         ],
       ),
