@@ -5,6 +5,7 @@ mod devices;
 mod discovery;
 mod media;
 mod messages;
+mod push;
 mod room_latest_message;
 mod rooms;
 mod session;
@@ -25,6 +26,7 @@ pub use messages::{
     report_room_message, send_room_audio, send_room_file, send_room_image, send_room_message,
     send_room_poll, send_room_poll_vote, toggle_room_message_reaction,
 };
+pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};
 pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_members,
     invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite, set_room_direct,

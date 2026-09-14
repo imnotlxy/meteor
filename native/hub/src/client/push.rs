@@ -1,0 +1,514 @@
+//! Push notifications: pusher registration with the homeserver and resolving
+//! `event_id_only` pushes into displayable content.
+//!
+//! Resolution has two modes. When the main client is running in this process
+//! (Android background isolate while the app is alive) the event is fetched
+//! through it and decryption piggybacks on the running sync. Otherwise (iOS and
+//! macOS notification service extensions, Android with a dead app process) a
+//! short-lived standalone client is restored from the shared session store and
+//! `NotificationClient` takes care of fetching missing room keys.
+
+use super::room_latest_message::{member_event_content, room_preview_from_msgtype};
+use super::session::{build_standalone_client, current_client, running_client};
+use super::timeline_projection::poll_question_from_event_json;
+use crate::dto::{PushNotificationData, PushNotificationStatus};
+use crate::ffi::runtime;
+use matrix_sdk::{
+    Client, Room,
+    deserialized_responses::{TimelineEvent, TimelineEventKind},
+    media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
+    ruma::{
+        EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, RoomId, UserId,
+        api::{
+            client::push::{Pusher, PusherIds, PusherInit, PusherKind},
+            error::ErrorKind,
+        },
+        events::{
+            AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
+            room::{encrypted::OriginalSyncRoomEncryptedEvent, message::SyncRoomMessageEvent},
+        },
+        events::room::MediaSource,
+        push::{Action, HttpPusherData, PushFormat},
+        serde::Raw,
+    },
+};
+use matrix_sdk_ui::notification_client::{
+    NotificationClient, NotificationEvent, NotificationItem, NotificationProcessSetup,
+    NotificationStatus, RawNotificationEvent,
+};
+use std::{path::Path, sync::Arc, time::Duration};
+
+const APP_DISPLAY_NAME: &str = "Meteor";
+const STANDALONE_LOCK_HOLDER: &str = "push";
+/// Notification service extensions get roughly 30 seconds; leave headroom for
+/// the caller to fall back to the generic payload.
+const STANDALONE_TIMEOUT: Duration = Duration::from_secs(20);
+const IN_PROCESS_TIMEOUT: Duration = Duration::from_secs(25);
+/// The avatar is decoration; never let it eat into the event fetch budget.
+const AVATAR_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5);
+const AVATAR_THUMBNAIL_SIZE: u32 = 128;
+const AVATAR_CACHE_DIR: &str = "notification_avatars";
+
+pub struct SetPusherRequest {
+    pub pushkey: String,
+    pub app_id: String,
+    pub gateway_url: String,
+    pub data_message: Option<String>,
+    pub device_display_name: Option<String>,
+    pub lang: String,
+}
+
+pub async fn set_pusher(request: SetPusherRequest) -> Result<(), String> {
+    let client = current_client().await?;
+
+    let device_display_name = match request.device_display_name {
+        Some(name) if !name.trim().is_empty() => name,
+        _ => own_device_display_name(&client)
+            .await
+            .unwrap_or_else(|| APP_DISPLAY_NAME.to_owned()),
+    };
+
+    let mut data = HttpPusherData::new(request.gateway_url);
+    data.format = Some(PushFormat::EventIdOnly);
+    if let Some(data_message) = request.data_message {
+        data.data.insert(
+            "data_message".to_owned(),
+            serde_json::Value::String(data_message),
+        );
+    }
+
+    let pusher: Pusher = PusherInit {
+        ids: PusherIds::new(request.pushkey, request.app_id),
+        kind: PusherKind::Http(data),
+        app_display_name: APP_DISPLAY_NAME.to_owned(),
+        device_display_name,
+        profile_tag: None,
+        lang: request.lang,
+    }
+    .into();
+
+    // `append = false`: this device belongs to one account, so pushers left
+    // behind by other accounts on the same push key are replaced.
+    client
+        .pusher()
+        .set(pusher, false)
+        .await
+        .map_err(|e| format!("Failed to register pusher: {e}"))
+}
+
+pub async fn delete_pusher(pushkey: String, app_id: String) -> Result<(), String> {
+    let client = current_client().await?;
+    client
+        .pusher()
+        .delete(PusherIds::new(pushkey, app_id))
+        .await
+        .map_err(|e| format!("Failed to delete pusher: {e}"))
+}
+
+async fn own_device_display_name(client: &Client) -> Option<String> {
+    let own_device_id = client.device_id()?;
+    let devices = client.devices().await.ok()?.devices;
+    devices
+        .into_iter()
+        .find(|device| device.device_id == own_device_id)
+        .and_then(|device| device.display_name)
+        .filter(|name| !name.trim().is_empty())
+}
+
+/// Resolves a push into displayable content, blocking the calling thread.
+/// Safe to call from any non-runtime thread; never panics on bad input.
+pub fn fetch_push_notification_blocking(
+    data_dir: &str,
+    room_id: &str,
+    event_id: &str,
+) -> PushNotificationData {
+    let (Ok(parsed_room_id), Ok(parsed_event_id)) =
+        (RoomId::parse(room_id), EventId::parse(event_id))
+    else {
+        return PushNotificationData::failed(room_id, event_id, "Invalid room or event id");
+    };
+
+    let data_dir = Path::new(data_dir);
+    if let Some(client) = running_client() {
+        return fetch_in_process(client, data_dir, parsed_room_id, parsed_event_id);
+    }
+
+    fetch_standalone(data_dir, parsed_room_id, parsed_event_id)
+}
+
+fn fetch_in_process(
+    client: Arc<Client>,
+    data_dir: &Path,
+    room_id: OwnedRoomId,
+    event_id: OwnedEventId,
+) -> PushNotificationData {
+    let Some(handle) = runtime::handle() else {
+        return PushNotificationData::failed(&room_id, &event_id, "Hub runtime not running");
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let task_room_id = room_id.clone();
+    let task_event_id = event_id.clone();
+    let task_data_dir = data_dir.to_path_buf();
+    handle.spawn(async move {
+        let mut result = fetch_with_client(&client, &task_room_id, &task_event_id).await;
+        if let Ok(data) = &mut result {
+            attach_room_avatar(&client, &task_data_dir, data).await;
+        }
+        let _ = tx.send(result);
+    });
+
+    match rx.recv_timeout(IN_PROCESS_TIMEOUT) {
+        Ok(Ok(data)) => data,
+        Ok(Err(error)) => PushNotificationData::failed(&room_id, &event_id, error),
+        Err(_) => PushNotificationData::failed(&room_id, &event_id, "Timed out fetching event"),
+    }
+}
+
+fn fetch_standalone(
+    data_dir: &Path,
+    room_id: OwnedRoomId,
+    event_id: OwnedEventId,
+) -> PushNotificationData {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return PushNotificationData::failed(&room_id, &event_id, "Failed to start runtime");
+    };
+
+    let result = rt.block_on(async {
+        tokio::time::timeout(
+            STANDALONE_TIMEOUT,
+            fetch_with_standalone_client(data_dir, &room_id, &event_id),
+        )
+        .await
+        .unwrap_or_else(|_| Err("Timed out fetching event".to_owned()))
+    });
+    // The SDK leaves background tasks behind; do not wait for them.
+    rt.shutdown_background();
+
+    result.unwrap_or_else(|error| PushNotificationData::failed(&room_id, &event_id, error))
+}
+
+async fn fetch_with_standalone_client(
+    data_dir: &Path,
+    room_id: &RoomId,
+    event_id: &EventId,
+) -> Result<PushNotificationData, String> {
+    let client = build_standalone_client(data_dir, STANDALONE_LOCK_HOLDER, room_id).await?;
+    let notification_client =
+        NotificationClient::new(client.clone(), NotificationProcessSetup::MultipleProcesses)
+            .await
+            .map_err(|e| format!("Failed to create notification client: {e}"))?;
+
+    let status = match notification_client.get_notification(room_id, event_id).await {
+        Ok(status) => status,
+        // Homeservers without sliding sync fail the first strategy outright;
+        // `/context` only needs the room to be in the state store.
+        Err(sliding_sync_error) => notification_client
+            .get_notification_with_context(room_id, event_id)
+            .await
+            .map_err(|e| format!("{sliding_sync_error}; {e}"))?,
+    };
+
+    Ok(match status {
+        NotificationStatus::Event(item) => {
+            let mut data = notification_item_to_data(*item, room_id, event_id);
+            attach_room_avatar(&client, data_dir, &mut data).await;
+            data
+        }
+        NotificationStatus::EventNotFound => {
+            PushNotificationData::empty(PushNotificationStatus::NotFound, room_id, event_id)
+        }
+        NotificationStatus::EventFilteredOut => {
+            PushNotificationData::empty(PushNotificationStatus::FilteredOut, room_id, event_id)
+        }
+        NotificationStatus::EventRedacted => {
+            PushNotificationData::empty(PushNotificationStatus::Redacted, room_id, event_id)
+        }
+    })
+}
+
+fn notification_item_to_data(
+    item: NotificationItem,
+    room_id: &RoomId,
+    event_id: &EventId,
+) -> PushNotificationData {
+    let raw_json = match &item.raw_event {
+        RawNotificationEvent::Timeline(raw) => raw.json().get().to_owned(),
+        RawNotificationEvent::Invite(raw) => raw.json().get().to_owned(),
+    };
+    let (sender_id, body) = match &item.event {
+        NotificationEvent::Timeline(event) => (
+            event.sender().to_string(),
+            describe_timeline_event(event, &raw_json),
+        ),
+        NotificationEvent::Invite(event) => (
+            event.sender.to_string(),
+            Some("Invited you to this room".to_owned()),
+        ),
+    };
+    let Some(body) = body else {
+        return PushNotificationData::empty(PushNotificationStatus::FilteredOut, room_id, event_id);
+    };
+
+    let is_mention = item.has_mention.unwrap_or(false)
+        || item
+            .actions
+            .as_deref()
+            .is_some_and(|actions| actions.iter().any(Action::is_highlight));
+
+    PushNotificationData {
+        status: PushNotificationStatus::Event,
+        room_id: room_id.to_string(),
+        event_id: event_id.to_string(),
+        room_name: Some(item.room_computed_display_name),
+        room_avatar_url: item.room_avatar_url,
+        room_avatar_path: None,
+        is_direct: item.is_direct_message_room || item.room_is_dm,
+        sender_id: Some(sender_id),
+        sender_name: item.sender_display_name,
+        body: Some(body),
+        is_mention,
+        is_noisy: item.is_noisy.unwrap_or(true),
+        error: None,
+    }
+}
+
+async fn fetch_with_client(
+    client: &Client,
+    room_id: &RoomId,
+    event_id: &EventId,
+) -> Result<PushNotificationData, String> {
+    let Some(room) = client.get_room(room_id) else {
+        return Ok(PushNotificationData::empty(
+            PushNotificationStatus::NotFound,
+            room_id,
+            event_id,
+        ));
+    };
+
+    let mut event = match room.event(event_id, None).await {
+        Ok(event) => event,
+        Err(matrix_sdk::Error::Http(error))
+            if error
+                .client_api_error_kind()
+                .is_some_and(|kind| matches!(kind, ErrorKind::NotFound)) =>
+        {
+            return Ok(PushNotificationData::empty(
+                PushNotificationStatus::NotFound,
+                room_id,
+                event_id,
+            ));
+        }
+        Err(error) => return Err(format!("Failed to fetch event: {error}")),
+    };
+
+    let parsed: AnySyncTimelineEvent = event
+        .raw()
+        .deserialize()
+        .map_err(|e| format!("Invalid event: {e}"))?;
+    if let AnySyncTimelineEvent::MessageLike(message_like) = &parsed
+        && message_like.is_redacted()
+    {
+        return Ok(PushNotificationData::empty(
+            PushNotificationStatus::Redacted,
+            room_id,
+            event_id,
+        ));
+    }
+
+    let push_context = room.push_context().await.ok().flatten();
+    if event.kind.is_utd()
+        && let Some(decrypted) = wait_for_decryption(&room, &event, push_context.as_ref()).await
+    {
+        event = decrypted;
+    }
+
+    let actions = match event.push_actions() {
+        Some(actions) => Some(actions.to_vec()),
+        None => match &push_context {
+            Some(context) => Some(context.for_event(event.raw()).await),
+            None => None,
+        },
+    };
+    if actions
+        .as_deref()
+        .is_some_and(|actions| !actions.iter().any(Action::should_notify))
+    {
+        return Ok(PushNotificationData::empty(
+            PushNotificationStatus::FilteredOut,
+            room_id,
+            event_id,
+        ));
+    }
+
+    let (sender_id, body) = if event.kind.is_utd() {
+        (
+            event.sender().map(|sender| sender.to_string()),
+            Some("Encrypted message".to_owned()),
+        )
+    } else {
+        let parsed: AnySyncTimelineEvent = event
+            .raw()
+            .deserialize()
+            .map_err(|e| format!("Invalid decrypted event: {e}"))?;
+        let raw_json = event.raw().json().get();
+        (
+            Some(parsed.sender().to_string()),
+            describe_timeline_event(&parsed, raw_json),
+        )
+    };
+    let Some(body) = body else {
+        return Ok(PushNotificationData::empty(
+            PushNotificationStatus::FilteredOut,
+            room_id,
+            event_id,
+        ));
+    };
+
+    let sender_name = match &sender_id {
+        Some(sender_id) => sender_display_name(&room, sender_id).await,
+        None => None,
+    };
+    let room_name = room
+        .cached_display_name()
+        .map(|name| name.to_string())
+        .or_else(|| room.name())
+        .unwrap_or_else(|| room_id.to_string());
+
+    Ok(PushNotificationData {
+        status: PushNotificationStatus::Event,
+        room_id: room_id.to_string(),
+        event_id: event_id.to_string(),
+        room_name: Some(room_name),
+        room_avatar_url: room.avatar_url().map(|url| url.to_string()),
+        room_avatar_path: None,
+        is_direct: room.is_direct().await.unwrap_or(false),
+        sender_id,
+        sender_name,
+        body: Some(body),
+        is_mention: actions
+            .as_deref()
+            .is_some_and(|actions| actions.iter().any(Action::is_highlight)),
+        is_noisy: actions
+            .as_deref()
+            .is_none_or(|actions| actions.iter().any(|action| action.sound().is_some())),
+        error: None,
+    })
+}
+
+/// Fills `room_avatar_path` with a cached thumbnail of the room avatar.
+///
+/// Thumbnails are keyed by their `mxc://` URI under the shared data directory,
+/// so a room only costs one download until its avatar changes. Failures are
+/// swallowed: the notification is still shown, just without an avatar.
+async fn attach_room_avatar(client: &Client, data_dir: &Path, data: &mut PushNotificationData) {
+    if data.status != PushNotificationStatus::Event {
+        return;
+    }
+    let Some(avatar_url) = data.room_avatar_url.as_deref().filter(|url| !url.is_empty()) else {
+        return;
+    };
+
+    let cache_dir = data_dir.join(AVATAR_CACHE_DIR);
+    let path = cache_dir.join(avatar_cache_file_name(avatar_url));
+    if path.is_file() {
+        data.room_avatar_path = Some(path.to_string_lossy().into_owned());
+        return;
+    }
+
+    let request = MediaRequestParameters {
+        source: MediaSource::Plain(OwnedMxcUri::from(avatar_url.to_owned())),
+        format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(
+            AVATAR_THUMBNAIL_SIZE.into(),
+            AVATAR_THUMBNAIL_SIZE.into(),
+        )),
+    };
+    let Ok(Ok(bytes)) = tokio::time::timeout(
+        AVATAR_DOWNLOAD_TIMEOUT,
+        client.media().get_media_content(&request, true),
+    )
+    .await
+    else {
+        return;
+    };
+
+    if std::fs::create_dir_all(&cache_dir).is_err() {
+        return;
+    }
+    // Write-then-rename so a concurrent notification never reads a partial file.
+    let tmp_path = path.with_extension("tmp");
+    if std::fs::write(&tmp_path, &bytes).is_ok() && std::fs::rename(&tmp_path, &path).is_ok() {
+        data.room_avatar_path = Some(path.to_string_lossy().into_owned());
+    }
+}
+
+fn avatar_cache_file_name(avatar_url: &str) -> String {
+    avatar_url
+        .trim_start_matches("mxc://")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// The running sync loop receives room keys shortly after the message that
+/// triggered the push; give it a few hundred milliseconds before giving up.
+async fn wait_for_decryption(
+    room: &Room,
+    event: &TimelineEvent,
+    push_context: Option<&matrix_sdk::room::PushContext>,
+) -> Option<TimelineEvent> {
+    let raw: &Raw<OriginalSyncRoomEncryptedEvent> = event.raw().cast_ref_unchecked();
+    let mut wait = Duration::from_millis(200);
+    for _ in 0..3 {
+        tokio::time::sleep(wait).await;
+        let decrypted = room.decrypt_event(raw, push_context).await.ok()?;
+        match &decrypted.kind {
+            TimelineEventKind::UnableToDecrypt { utd_info, .. } => {
+                if !utd_info.reason.is_missing_room_key() {
+                    return None;
+                }
+                wait *= 2;
+            }
+            _ => return Some(decrypted),
+        }
+    }
+    None
+}
+
+async fn sender_display_name(room: &Room, sender_id: &str) -> Option<String> {
+    let user_id = UserId::parse(sender_id).ok()?;
+    room.get_member_no_sync(&user_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|member| member.display_name().map(|name| name.to_owned()))
+}
+
+/// Human-readable preview for a notification event, mirroring the room list
+/// preview so the notification and the room list agree. `None` means the
+/// event has no user-visible representation and should not be shown.
+fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Option<String> {
+    match event {
+        AnySyncTimelineEvent::MessageLike(message_like) => match message_like {
+            AnySyncMessageLikeEvent::RoomMessage(SyncRoomMessageEvent::Original(message)) => {
+                Some(room_preview_from_msgtype(&message.content.msgtype, false))
+            }
+            AnySyncMessageLikeEvent::RoomEncrypted(_) => Some("Encrypted message".to_owned()),
+            AnySyncMessageLikeEvent::Sticker(_) => Some("Sticker".to_owned()),
+            AnySyncMessageLikeEvent::CallInvite(_) | AnySyncMessageLikeEvent::CallNotify(_) => {
+                Some("Incoming call".to_owned())
+            }
+            _ => {
+                let json = serde_json::from_str(raw_json).ok()?;
+                poll_question_from_event_json(&json)
+            }
+        },
+        AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(SyncStateEvent::Original(
+            member,
+        ))) => member_event_content(member),
+        AnySyncTimelineEvent::State(_) => None,
+    }
+}

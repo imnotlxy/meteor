@@ -3,7 +3,7 @@
 use super::{
     room_latest_message::build_last_message,
     session::current_client,
-    timeline::{ensure_room_timeline, remove_room_timeline},
+    timeline::{cached_latest_event_id, ensure_room_timeline, remove_room_timeline},
 };
 use crate::dto::{
     PresenceStateData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData,
@@ -13,7 +13,7 @@ use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
     room::RoomMemberRole,
     ruma::{
-        UserId,
+        OwnedEventId, UserId,
         api::client::{
             receipt::create_receipt::v3::ReceiptType,
             room::{
@@ -23,17 +23,31 @@ use matrix_sdk::{
         },
         events::{
             InitialStateEvent,
+            receipt::{ReceiptThread, ReceiptType as ReceiptEventType},
             room::{encryption::RoomEncryptionEventContent, member::MembershipState},
         },
     },
 };
+use matrix_sdk::latest_events::LatestEventValue;
 use once_cell::sync::Lazy;
-use std::sync::Arc;
-use tokio::{sync::Notify, time::Duration};
+use std::{collections::HashMap, sync::Arc};
+use tokio::{
+    sync::{Notify, RwLock},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 static ROOM_LIST_REFRESH: Lazy<Notify> = Lazy::new(Notify::new);
 const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// Latest event id per room for which a read receipt was sent locally.
+///
+/// The SDK's client-side unread counts only drop once our own receipt is
+/// echoed back through sync. Until then the summary would still carry the
+/// stale count, which the UI would surface as unread again (and notify) as soon
+/// as the room is closed.
+static LOCALLY_READ_EVENTS: Lazy<RwLock<HashMap<String, OwnedEventId>>> =
+    Lazy::new(|| RwLock::new(HashMap::new()));
 
 async fn build_room_list(client: &Client) -> Vec<RoomSummaryData> {
     let mut rooms = Vec::new();
@@ -148,8 +162,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
 
     let last_message = build_last_message(room, &id).await;
 
-    let unread_count = room.num_unread_notifications() as u32;
-    let unread_mentions_count = room.num_unread_mentions() as u32;
+    let (unread_count, unread_mentions_count) = unread_counts(room, &id).await;
 
     Some(RoomSummaryData {
         id,
@@ -174,13 +187,81 @@ pub async fn current_room_list() -> Vec<RoomSummaryData> {
     build_room_list(&client).await
 }
 
+async fn unread_counts(room: &Room, room_id: &str) -> (u32, u32) {
+    let unread_count = room.num_unread_notifications() as u32;
+    let unread_mentions_count = room.num_unread_mentions() as u32;
+    if unread_count == 0 && unread_mentions_count == 0 {
+        LOCALLY_READ_EVENTS.write().await.remove(room_id);
+        return (0, 0);
+    }
+
+    let Some(latest_event_id) = latest_event_id(room, room_id).await else {
+        return (unread_count, unread_mentions_count);
+    };
+
+    // The SDK's counts are recomputed from the events it currently holds in
+    // memory, so they can stay stale across restarts even though our own
+    // receipt was persisted. The stored receipt is the durable ground truth.
+    if own_read_receipt_covers(room, &latest_event_id).await {
+        LOCALLY_READ_EVENTS.write().await.remove(room_id);
+        return (0, 0);
+    }
+
+    let locally_read_event_id = LOCALLY_READ_EVENTS.read().await.get(room_id).cloned();
+    match locally_read_event_id {
+        Some(locally_read_event_id) if locally_read_event_id == latest_event_id => (0, 0),
+        Some(_) => {
+            LOCALLY_READ_EVENTS.write().await.remove(room_id);
+            (unread_count, unread_mentions_count)
+        }
+        None => (unread_count, unread_mentions_count),
+    }
+}
+
+async fn latest_event_id(room: &Room, room_id: &str) -> Option<OwnedEventId> {
+    if let Some(event_id) = cached_latest_event_id(room_id).await {
+        return Some(event_id);
+    }
+    match room.latest_event() {
+        LatestEventValue::Remote(event) => event.event_id(),
+        _ => None,
+    }
+}
+
+async fn own_read_receipt_covers(room: &Room, event_id: &OwnedEventId) -> bool {
+    let own_user_id = room.own_user_id();
+    for receipt_type in [ReceiptEventType::Read, ReceiptEventType::ReadPrivate] {
+        for thread in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+            if let Ok(Some((receipt_event_id, _))) = room
+                .load_user_receipt(receipt_type.clone(), thread, own_user_id)
+                .await
+                && receipt_event_id == *event_id
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(super) async fn clear_locally_read_events() {
+    LOCALLY_READ_EVENTS.write().await.clear();
+}
+
 pub async fn mark_room_as_read(room_id: &str) -> bool {
     let Some(room_timeline) = ensure_room_timeline(room_id).await else {
         return false;
     };
 
+    let latest_event_id = room_timeline.timeline.latest_event_id().await;
     let marked_as_read = room_timeline.timeline.mark_as_read(ReceiptType::Read).await;
     if marked_as_read.is_ok() {
+        if let Some(event_id) = latest_event_id {
+            LOCALLY_READ_EVENTS
+                .write()
+                .await
+                .insert(room_id.to_owned(), event_id);
+        }
         push_room_summary_update(room_id).await;
         return true;
     }

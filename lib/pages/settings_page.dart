@@ -11,6 +11,8 @@ import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/push/push_manager.dart';
+import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// A full-screen settings page that displays user account information
@@ -154,6 +156,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _performLogout() async {
+    final pushManager = PushManagerScope.of(context);
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -183,6 +186,9 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       // Navigation on success is handled by main.dart via `HubEvents.loggedOut`.
       try {
+        // Remove the pusher while the access token is still valid so this
+        // device stops receiving pushes for the account it just left.
+        await pushManager.unregisterForLogout();
         await Hub.logout();
         AccountInfoStore.instance.clear();
       } on HubException {
@@ -252,6 +258,23 @@ class _NotificationSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setPushProviderKind(
+    BuildContext context,
+    AppSettingsController settings,
+    PushProviderKind kind,
+  ) async {
+    try {
+      await settings.setPushProviderKind(kind);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save push setting')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.of(context);
@@ -265,12 +288,18 @@ class _NotificationSettingsPage extends StatelessWidget {
             secondary: const Icon(Icons.notifications_outlined),
             title: const Text('Enable notifications'),
             subtitle: const Text(
-              'Show system notifications for new messages while Meteor is running',
+              'Show system notifications for new messages',
             ),
             value: settings.notificationsEnabled,
             onChanged: (value) =>
                 _setNotificationsEnabled(context, settings, value),
           ),
+          _PushProviderSection(
+            selected: settings.pushProviderKind,
+            enabled: settings.notificationsEnabled,
+            onSelected: (kind) => _setPushProviderKind(context, settings, kind),
+          ),
+          const Divider(),
           SwitchListTile(
             secondary: const Icon(Icons.phone_android_outlined),
             title: const Text('Notify while using the app'),
@@ -292,20 +321,83 @@ class _NotificationSettingsPage extends StatelessWidget {
                 ? (value) => _setNotifyMentionsOnly(context, settings, value)
                 : null,
           ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              'These settings apply while Meteor is open or running in the background. '
-              'Notifications after the app is fully closed require a later push setup.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
           const SizedBox(height: 24),
         ],
       ),
+    );
+  }
+}
+
+/// Radio list of the push transports available on this platform, with an
+/// explanation of what each choice means for delivery when the app is closed.
+class _PushProviderSection extends StatelessWidget {
+  const _PushProviderSection({
+    required this.selected,
+    required this.enabled,
+    required this.onSelected,
+  });
+
+  final PushProviderKind selected;
+  final bool enabled;
+  final ValueChanged<PushProviderKind> onSelected;
+
+  static String _description(PushProviderKind kind) {
+    return switch (kind) {
+      PushProviderKind.disabled =>
+        'Notifications only while Meteor is running',
+      PushProviderKind.fcm =>
+        'Deliver notifications through Google/Apple push services while '
+            'Meteor is closed',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final kinds = PushProviderKind.supportedOnThisPlatform;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+          child: Text(
+            'Push service',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(color: colorScheme.primary),
+          ),
+        ),
+        RadioGroup<PushProviderKind>(
+          groupValue: selected,
+          onChanged: (value) {
+            if (value != null) {
+              onSelected(value);
+            }
+          },
+          child: Column(
+            children: [
+              for (final kind in kinds)
+                RadioListTile<PushProviderKind>(
+                  value: kind,
+                  enabled: enabled && kinds.length > 1,
+                  title: Text(kind.label),
+                  subtitle: Text(_description(kind)),
+                ),
+            ],
+          ),
+        ),
+        if (kinds.length == 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              'Push delivery is not available on this platform yet.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

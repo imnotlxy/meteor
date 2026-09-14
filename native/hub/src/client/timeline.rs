@@ -16,7 +16,7 @@ use futures_util::{
     StreamExt,
     future::{BoxFuture, FutureExt, Shared},
 };
-use matrix_sdk::ruma::UserId;
+use matrix_sdk::ruma::{OwnedEventId, UserId};
 use matrix_sdk_ui::timeline::{Timeline, TimelineItem, TimelineReadReceiptTracking};
 use once_cell::sync::Lazy;
 use std::{
@@ -63,6 +63,17 @@ pub(super) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData
     timeline.messages.read().await.last().cloned()
 }
 
+pub(super) async fn cached_latest_event_id(room_id: &str) -> Option<OwnedEventId> {
+    let timeline = {
+        let timelines = ROOM_TIMELINES.read().await;
+        match timelines.get(room_id) {
+            Some(RoomTimelineEntry::Ready(timeline)) => Some(timeline.clone()),
+            _ => None,
+        }
+    }?;
+    timeline.timeline.latest_event_id().await
+}
+
 pub(super) async fn clear_room_timelines() {
     let mut timelines = ROOM_TIMELINES.write().await;
     for timeline in timelines.drain().filter_map(|(_, entry)| match entry {
@@ -71,6 +82,8 @@ pub(super) async fn clear_room_timelines() {
     }) {
         timeline.subscription.abort();
     }
+    drop(timelines);
+    super::rooms::clear_locally_read_events().await;
     timeline_snapshot::clear();
 }
 

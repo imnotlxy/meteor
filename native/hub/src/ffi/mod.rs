@@ -11,10 +11,11 @@
 
 mod commands;
 pub mod events;
-mod runtime;
+pub(crate) mod runtime;
 
 use crate::client::timeline_snapshot::{self, TimelineSnapshot};
 use allo_isolate::ffi::DartPostCObjectFnType;
+use std::ffi::{CStr, CString, c_char};
 use std::sync::Arc;
 
 /// Borrowed view into memory owned by a live snapshot.
@@ -146,6 +147,54 @@ pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapsh
     if !snapshot.is_null() {
         drop(unsafe { Arc::from_raw(snapshot) });
     }
+}
+
+/// Resolves an `event_id_only` push into displayable content and returns it as
+/// a NUL-terminated JSON `PushNotificationData` document. Blocks the calling
+/// thread (up to ~25 s) and does not require `meteor_init`, so notification
+/// service extensions and background isolates can call it directly. The
+/// returned string must be released with `meteor_string_free`.
+///
+/// # Safety
+/// Every argument must be a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_fetch_notification(
+    data_dir: *const c_char,
+    room_id: *const c_char,
+    event_id: *const c_char,
+) -> *mut c_char {
+    let (Some(data_dir), Some(room_id), Some(event_id)) = (
+        unsafe { c_str_arg(data_dir) },
+        unsafe { c_str_arg(room_id) },
+        unsafe { c_str_arg(event_id) },
+    ) else {
+        return std::ptr::null_mut();
+    };
+
+    let data = crate::client::fetch_push_notification_blocking(&data_dir, &room_id, &event_id);
+    let Ok(json) = serde_json::to_string(&data) else {
+        return std::ptr::null_mut();
+    };
+    CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// `s` must come from `meteor_fetch_notification` and be freed exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_string_free(s: *mut c_char) {
+    if !s.is_null() {
+        drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+unsafe fn c_str_arg(ptr: *const c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .ok()
+        .map(str::to_owned)
 }
 
 unsafe fn utf8_arg(ptr: *const u8, len: usize) -> Option<String> {

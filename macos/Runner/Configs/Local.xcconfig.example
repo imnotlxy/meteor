@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig (git-ignored) and fill in your Apple Developer Team ID
+// so Xcode automatic signing works for the Runner and NotificationService targets.
+DEVELOPMENT_TEAM = XXXXXXXXXX

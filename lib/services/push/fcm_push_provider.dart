@@ -1,0 +1,160 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:meteor/firebase_options.dart';
+import 'package:meteor/services/push/push_background.dart';
+import 'package:meteor/services/push/push_provider.dart';
+
+/// Firebase Cloud Messaging transport (Android, iOS, macOS) talking to a
+/// hedwig push gateway.
+///
+/// On Apple platforms the gateway sends an alert push with `mutable-content`,
+/// so the notification service extension renders the message; on Android the
+/// gateway sends a data-only message handled by
+/// [handleBackgroundPushMessage]. Pushes arriving while the app is in the
+/// foreground are ignored here because the sync-driven
+/// `NotificationCoordinator` already covers that case.
+class FcmPushProvider implements PushProvider {
+  static const appId = 'cc.lxy.meteor';
+  static const gatewayUrl =
+      'https://push.meteor.lxy.cc/_matrix/push/v1/notify';
+
+  static const _tokenRetryDelay = Duration(seconds: 2);
+  static const _tokenRetries = 5;
+
+  final StreamController<PushEndpoint> _endpointChanges =
+      StreamController.broadcast();
+  final StreamController<String> _openedRoomIds = StreamController.broadcast();
+  StreamSubscription<String>? _tokenSubscription;
+  StreamSubscription<RemoteMessage>? _openedSubscription;
+  bool _started = false;
+
+  @override
+  PushProviderKind get kind => PushProviderKind.fcm;
+
+  /// Initializes the Firebase app once per isolate.
+  static Future<void> ensureFirebaseInitialized() async {
+    if (Firebase.apps.isNotEmpty) {
+      return;
+    }
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  }
+
+  /// Must run in `main()` before `runApp` on Android so data messages can be
+  /// handled while the app is not running. Harmless when the provider is
+  /// disabled: without a registered pusher nothing arrives.
+  static Future<void> registerBackgroundHandler() async {
+    if (!Platform.isAndroid) {
+      return;
+    }
+    await ensureFirebaseInitialized();
+    FirebaseMessaging.onBackgroundMessage(handleBackgroundPushMessage);
+  }
+
+  @override
+  Future<void> start() async {
+    if (_started) {
+      return;
+    }
+    _started = true;
+
+    await ensureFirebaseInitialized();
+    final messaging = FirebaseMessaging.instance;
+    await messaging.setAutoInitEnabled(true);
+
+    if (Platform.isIOS || Platform.isMacOS) {
+      // Foreground pushes are duplicated by the sync-driven coordinator;
+      // keep the badge so the server-side unread count still applies.
+      await messaging.setForegroundNotificationPresentationOptions(
+        alert: false,
+        badge: true,
+        sound: false,
+      );
+    }
+    await messaging.requestPermission();
+
+    _tokenSubscription = messaging.onTokenRefresh.listen((token) {
+      _endpointChanges.add(_endpointForToken(token));
+    });
+    _openedSubscription = FirebaseMessaging.onMessageOpenedApp.listen(
+      _handleOpenedMessage,
+    );
+    final initialMessage = await messaging.getInitialMessage();
+    if (initialMessage != null) {
+      _handleOpenedMessage(initialMessage);
+    }
+  }
+
+  @override
+  Future<PushEndpoint?> currentEndpoint() async {
+    await start();
+    final messaging = FirebaseMessaging.instance;
+    // On Apple platforms the FCM token is only issued once APNs has handed
+    // out its token, which happens asynchronously after permission is granted.
+    for (var attempt = 0; attempt < _tokenRetries; attempt++) {
+      try {
+        final token = await messaging.getToken();
+        if (token != null && token.isNotEmpty) {
+          return _endpointForToken(token);
+        }
+      } on FirebaseException {
+        // Typically `apns-token-not-set`; retry below.
+      }
+      await Future<void>.delayed(_tokenRetryDelay);
+    }
+    return null;
+  }
+
+  @override
+  Stream<PushEndpoint> get endpointChanges => _endpointChanges.stream;
+
+  @override
+  Stream<String> get openedRoomIds => _openedRoomIds.stream;
+
+  @override
+  Future<void> invalidateEndpoint() async {
+    if (Firebase.apps.isEmpty) {
+      return;
+    }
+    try {
+      await FirebaseMessaging.instance.deleteToken();
+    } on FirebaseException {
+      // The pusher is removed server-side regardless.
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    if (!_started) {
+      return;
+    }
+    _started = false;
+    await _tokenSubscription?.cancel();
+    await _openedSubscription?.cancel();
+    _tokenSubscription = null;
+    _openedSubscription = null;
+    if (Firebase.apps.isNotEmpty) {
+      await FirebaseMessaging.instance.setAutoInitEnabled(false);
+    }
+  }
+
+  void _handleOpenedMessage(RemoteMessage message) {
+    final push = PushMessage.fromData(message.data);
+    if (push != null) {
+      _openedRoomIds.add(push.roomId);
+    }
+  }
+
+  static PushEndpoint _endpointForToken(String token) {
+    return PushEndpoint(
+      pushkey: token,
+      appId: appId,
+      gatewayUrl: gatewayUrl,
+      dataMessage: Platform.isAndroid ? 'android' : 'ios',
+    );
+  }
+}

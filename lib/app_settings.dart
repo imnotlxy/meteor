@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/push/push_provider.dart';
 
 /// Describes one selectable application accent color.
 class AppAccentColor {
@@ -141,6 +142,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _notificationsEnabled = true;
   bool _notifyWhenAppInForeground = true;
   bool _notifyMentionsOnly = false;
+  PushProviderKind _pushProviderKind = PushProviderKind.platformDefault;
   bool _hasLoaded = false;
   bool _isDisposed = false;
 
@@ -150,6 +152,7 @@ class AppSettingsController extends ChangeNotifier {
   bool get notificationsEnabled => _notificationsEnabled;
   bool get notifyWhenAppInForeground => _notifyWhenAppInForeground;
   bool get notifyMentionsOnly => _notifyMentionsOnly;
+  PushProviderKind get pushProviderKind => _pushProviderKind;
   bool get hasLoaded => _hasLoaded;
 
   static double normalizeChatFontScale(double chatFontScale) {
@@ -182,6 +185,9 @@ class AppSettingsController extends ChangeNotifier {
             settingsJson['notifyWhenAppInForeground'] as bool? ?? true;
         _notifyMentionsOnly =
             settingsJson['notifyMentionsOnly'] as bool? ?? false;
+        _pushProviderKind = PushProviderKind.byId(
+          settingsJson['pushProviderId'] as String?,
+        );
       }
     } catch (_) {
       _accentColor = AppAccentColor.blue;
@@ -190,6 +196,7 @@ class AppSettingsController extends ChangeNotifier {
       _notificationsEnabled = true;
       _notifyWhenAppInForeground = true;
       _notifyMentionsOnly = false;
+      _pushProviderKind = PushProviderKind.platformDefault;
     } finally {
       _hasLoaded = true;
       _notifySettingsChanged();
@@ -307,6 +314,24 @@ class AppSettingsController extends ChangeNotifier {
     }
   }
 
+  Future<void> setPushProviderKind(PushProviderKind pushProviderKind) async {
+    if (_pushProviderKind == pushProviderKind) {
+      return;
+    }
+
+    final previousPushProviderKind = _pushProviderKind;
+    _pushProviderKind = pushProviderKind;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _pushProviderKind = previousPushProviderKind;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
@@ -333,6 +358,7 @@ class AppSettingsController extends ChangeNotifier {
         'notificationsEnabled': _notificationsEnabled,
         'notifyWhenAppInForeground': _notifyWhenAppInForeground,
         'notifyMentionsOnly': _notifyMentionsOnly,
+        'pushProviderId': _pushProviderKind.id,
       }),
     );
   }

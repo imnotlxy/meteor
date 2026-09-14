@@ -231,7 +231,7 @@ fn visible_room_message_content(
     Some(room_preview_from_msgtype(&msgtype, is_edited))
 }
 
-fn member_event_content(member: &OriginalSyncRoomMemberEvent) -> Option<String> {
+pub(super) fn member_event_content(member: &OriginalSyncRoomMemberEvent) -> Option<String> {
     let member_name = member
         .content
         .displayname
@@ -274,7 +274,7 @@ fn member_event_content(member: &OriginalSyncRoomMemberEvent) -> Option<String> 
 
 /// Mirrors `room_preview_from_chat_message` for a message that has not been
 /// projected into a `ChatMessageData`.
-fn room_preview_from_msgtype(msgtype: &MessageType, is_edited: bool) -> String {
+pub(super) fn room_preview_from_msgtype(msgtype: &MessageType, is_edited: bool) -> String {
     let body = match msgtype {
         MessageType::Image(image) => image.caption().unwrap_or(""),
         MessageType::Audio(audio) => audio.caption().unwrap_or(""),

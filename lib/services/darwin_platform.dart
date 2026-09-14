@@ -1,0 +1,66 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Small iOS/macOS-only bridge (`meteor/darwin_platform` in `AppDelegate` /
+/// `MainFlutterWindow`) for capabilities Flutter plugins do not cover:
+/// the App Group container shared with the notification service extension,
+/// and the app icon badge.
+abstract final class DarwinPlatform {
+  static const appGroupIdentifier = 'group.cc.lxy.meteor';
+
+  static const _channel = MethodChannel('meteor/darwin_platform');
+
+  static bool get isSupported =>
+      !kIsWeb && (Platform.isIOS || Platform.isMacOS);
+
+  /// Path of the App Group container, or `null` when the entitlement is
+  /// missing (e.g. an unsigned development build).
+  static Future<String?> appGroupContainerPath() async {
+    if (!isSupported) {
+      return null;
+    }
+    try {
+      return await _channel.invokeMethod<String>('appGroupContainerPath', {
+        'appGroupIdentifier': appGroupIdentifier,
+      });
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  static Future<void> setBadgeCount(int count) async {
+    if (!isSupported) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('setBadgeCount', {'count': count});
+    } on PlatformException {
+      // Badge is cosmetic; never surface failures.
+    } on MissingPluginException {
+      // Same as above.
+    }
+  }
+
+  /// Removes delivered remote (push) notifications for [roomId]. Pushes are
+  /// presented by the system rather than `flutter_local_notifications`, so
+  /// they are matched by the `threadIdentifier` / `room_id` the gateway and
+  /// notification service extension attach.
+  static Future<void> removeDeliveredNotifications(String roomId) async {
+    if (!isSupported) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('removeDeliveredNotifications', {
+        'roomId': roomId,
+      });
+    } on PlatformException {
+      // Stale notifications are cosmetic; never surface failures.
+    } on MissingPluginException {
+      // Same as above.
+    }
+  }
+}

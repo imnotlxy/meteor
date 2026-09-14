@@ -24,14 +24,16 @@ export CARGOKIT_CONFIGURATION=$CONFIGURATION
 # Path to directory containing Cargo.toml.
 export CARGOKIT_MANIFEST_DIR=$1
 
-# Temporary directory for build artifacts.
-export CARGOKIT_TARGET_TEMP_DIR="${TARGET_TEMP_DIR}/cargokit_hub"
+# Temporary directory for build artifacts. Targets other than the Runner
+# (the notification service extension) point this at the Runner's directory so
+# the Rust crate is compiled once per build instead of once per target.
+export CARGOKIT_TARGET_TEMP_DIR="${CARGOKIT_TARGET_TEMP_DIR:-${TARGET_TEMP_DIR}/cargokit_hub}"
 
 # Output directory for final artifacts (force-loaded from the Runner).
 export CARGOKIT_OUTPUT_DIR=$BUILT_PRODUCTS_DIR
 
 # Directory to store built tool artifacts.
-export CARGOKIT_TOOL_TEMP_DIR="${TARGET_TEMP_DIR}/cargokit_build_tool"
+export CARGOKIT_TOOL_TEMP_DIR="${CARGOKIT_TOOL_TEMP_DIR:-${TARGET_TEMP_DIR}/cargokit_build_tool}"
 
 # Directory inside root project. Not necessarily the top level directory of root project.
 export CARGOKIT_ROOT_PROJECT_DIR=$SRCROOT

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "462829932984",
+    "project_id": "meteor-44b30",
+    "storage_bucket": "meteor-44b30.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:462829932984:android:8c18b94a48ed215d8aff4d",
+        "android_client_info": {
+          "package_name": "cc.lxy.meteor"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDFmDOQ18h4bMD5DSsywp4ADD9uY0UCSbE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

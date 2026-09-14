@@ -39,6 +39,11 @@ class MeteorNative {
     return instance;
   }
 
+  /// Opens the hub library without registering a Dart port. Used by
+  /// [initialize] and by isolates that only need the blocking entry points
+  /// (e.g. the Android background push handler).
+  static DynamicLibrary openLibrary() => _openLibrary();
+
   static DynamicLibrary _openLibrary() {
     if (Platform.isLinux || Platform.isAndroid) {
       return DynamicLibrary.open('libhub.so');

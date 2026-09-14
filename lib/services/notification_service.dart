@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
 
 /// Thin wrapper around [FlutterLocalNotificationsPlugin] for Meteor.
@@ -240,7 +241,10 @@ class NotificationService {
     if (!_initialized) {
       return;
     }
-    await _plugin.cancel(id: notificationIdForRoom(roomId));
+    await Future.wait([
+      _plugin.cancel(id: notificationIdForRoom(roomId)),
+      DarwinPlatform.removeDeliveredNotifications(roomId),
+    ]);
   }
 
   Future<void> cancelAll() async {

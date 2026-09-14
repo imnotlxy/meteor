@@ -79,6 +79,11 @@ fn ensure_runtime() {
     }
 }
 
+/// Handle of the hub runtime, if it has been started by `meteor_init`.
+pub(crate) fn handle() -> Option<Handle> {
+    lock_ignoring_poison(&RUNTIME).clone()
+}
+
 pub(super) fn spawn<F>(future: F)
 where
     F: Future<Output = ()> + Send + 'static,

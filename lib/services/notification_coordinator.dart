@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -82,6 +83,7 @@ class NotificationCoordinator {
       _pendingReadRoomIds.clear();
       NotificationAvatarLoader.instance.clear();
       unawaited(_notifications.cancelAll());
+      unawaited(DarwinPlatform.setBadgeCount(0));
       return;
     }
 
@@ -96,26 +98,16 @@ class NotificationCoordinator {
   }
 
   void setActiveRoom(String? roomId) {
-    final previousRoomId = _activeRoomId;
     _activeRoomId = roomId;
 
     if (roomId != null) {
+      // The snapshot intentionally keeps the pre-open unread count: the server
+      // count only drops once our read receipt is echoed back, so a stale
+      // re-emission must compare as "not increased" rather than as new mail.
+      // The room stays in the pending set after it is closed until the count
+      // reaches zero.
       _pendingReadRoomIds.add(roomId);
-      final snapshot = _snapshots[roomId];
-      if (snapshot != null) {
-        _snapshots[roomId] = snapshot.copyWith(
-          unreadCount: 0,
-          unreadMentionsCount: 0,
-        );
-      }
       unawaited(_notifications.cancelRoom(roomId));
-    }
-
-    if (previousRoomId != null &&
-        previousRoomId != roomId &&
-        _pendingReadRoomIds.contains(previousRoomId)) {
-      // Keep the previous room suppressed until the server unread count
-      // catches up after mark-as-read.
     }
   }
 
@@ -123,6 +115,15 @@ class NotificationCoordinator {
     if (!_isAuthenticated) {
       return;
     }
+
+    // Keep the app icon badge equal to the server-side unread notification
+    // count that pushes carry, so reading a room while the app is open
+    // clears what the push set.
+    unawaited(
+      DarwinPlatform.setBadgeCount(
+        rooms.fold(0, (total, room) => total + room.unreadCount),
+      ),
+    );
 
     final nextSnapshots = <String, _RoomNotificationSnapshot>{};
     for (final room in rooms) {
@@ -291,22 +292,6 @@ class _RoomNotificationSnapshot {
   final String? lastMessageContent;
   final DateTime? lastMessageTimestamp;
   final bool lastMessageIsOwn;
-
-  _RoomNotificationSnapshot copyWith({
-    int? unreadCount,
-    int? unreadMentionsCount,
-    String? lastMessageContent,
-    DateTime? lastMessageTimestamp,
-    bool? lastMessageIsOwn,
-  }) {
-    return _RoomNotificationSnapshot(
-      unreadCount: unreadCount ?? this.unreadCount,
-      unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,
-      lastMessageContent: lastMessageContent ?? this.lastMessageContent,
-      lastMessageTimestamp: lastMessageTimestamp ?? this.lastMessageTimestamp,
-      lastMessageIsOwn: lastMessageIsOwn ?? this.lastMessageIsOwn,
-    );
-  }
 }
 
 /// Exposes the app-wide [NotificationCoordinator] below the root widget.

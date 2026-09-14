@@ -26,11 +26,13 @@ use matrix_sdk::{
     },
     config::SyncSettings,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
-    ruma::{api::client::session::get_login_types::v3::LoginType, serde::Raw},
+    ruma::{RoomId, api::client::session::get_login_types::v3::LoginType, serde::Raw},
+    cross_process_lock::CrossProcessLockConfig,
+    store::RoomLoadSettings,
 };
 use once_cell::sync::Lazy;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 use tokio::{
@@ -52,6 +54,9 @@ static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
 
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
+/// Matches the SDK's default cross-process store lock holder name, which the
+/// main app's `Client::builder()` already uses; other processes pick their own.
+const MAIN_PROCESS_LOCK_HOLDER: &str = "main";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum StoredAuthSession {
@@ -136,8 +141,11 @@ fn ensure_data_path() -> Result<PathBuf, String> {
 }
 
 fn read_stored_session() -> Option<StoredSession> {
-    let path = session_path();
-    let contents = std::fs::read_to_string(path).ok()?;
+    read_stored_session_at(&app_data_dir())
+}
+
+fn read_stored_session_at(dir: &Path) -> Option<StoredSession> {
+    let contents = std::fs::read_to_string(dir.join(SESSION_FILE)).ok()?;
     serde_json::from_str(&contents).ok()
 }
 
@@ -149,6 +157,10 @@ fn remove_stored_session() {
 }
 
 fn persist_client_session(client: &Client) -> Result<(), String> {
+    persist_client_session_at(&app_data_dir(), client)
+}
+
+fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> {
     let session = client
         .session()
         .ok_or_else(|| "No session to persist".to_string())?;
@@ -156,10 +168,9 @@ fn persist_client_session(client: &Client) -> Result<(), String> {
         homeserver_url: client.homeserver().to_string(),
         session: auth_session_to_stored(session),
     };
-    let dir = app_data_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
-    let path = session_path();
+    let path = dir.join(SESSION_FILE);
     // Write-then-rename so a crash mid-write can never leave a truncated
     // session file behind, which would force a re-login.
     let tmp_path = path.with_extension("json.tmp");
@@ -168,8 +179,8 @@ fn persist_client_session(client: &Client) -> Result<(), String> {
     Ok(())
 }
 
-fn stored_session_tokens() -> Result<SessionTokens, String> {
-    let stored = read_stored_session().ok_or_else(|| "No stored session".to_string())?;
+fn stored_session_tokens_at(dir: &Path) -> Result<SessionTokens, String> {
+    let stored = read_stored_session_at(dir).ok_or_else(|| "No stored session".to_string())?;
     Ok(match stored.session {
         StoredAuthSession::Matrix(matrix_session) => matrix_session.tokens,
         StoredAuthSession::OAuth { user_session, .. } => user_session.tokens,
@@ -184,16 +195,74 @@ fn stored_session_tokens() -> Result<SessionTokens, String> {
 /// first requests after restore and could be pre-empted by app termination,
 /// leaving a revoked refresh token on disk and forcing a re-login.
 fn install_session_persistence(client: &Client) {
+    install_session_persistence_at(client, app_data_dir());
+}
+
+fn install_session_persistence_at(client: &Client, dir: PathBuf) {
+    let reload_dir = dir.clone();
     let _ = client.set_session_callbacks(
-        Box::new(|_client| {
-            stored_session_tokens()
+        Box::new(move |_client| {
+            stored_session_tokens_at(&reload_dir)
                 .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
         }),
-        Box::new(|client| {
-            persist_client_session(&client)
+        Box::new(move |client| {
+            persist_client_session_at(&dir, &client)
                 .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
         }),
     );
+}
+
+/// The notification service extension (iOS/macOS) and the Android background
+/// isolate open the same stores as the main app. OAuth refresh tokens are
+/// single-use, so every process that may refresh must take part in the
+/// cross-process refresh lock; otherwise a refresh in one process silently
+/// logs the other one out.
+async fn enable_cross_process_refresh_lock(client: &Client, holder_name: &str) {
+    let _ = client
+        .oauth()
+        .enable_cross_process_refresh_lock(holder_name.to_owned())
+        .await;
+}
+
+/// Builds a client for a process other than the main app, restoring the
+/// persisted session found under `dir` without starting a sync loop. Only
+/// `room_id` is loaded from the state store to keep the extension's memory
+/// and startup time small.
+pub(super) async fn build_standalone_client(
+    dir: &Path,
+    holder_name: &str,
+    room_id: &RoomId,
+) -> Result<Client, String> {
+    let stored = read_stored_session_at(dir).ok_or_else(|| "No stored session".to_owned())?;
+    let data_path = dir.join("data");
+    if !data_path.is_dir() {
+        return Err("Session store is missing".to_owned());
+    }
+
+    let client = Client::builder()
+        .homeserver_url(&stored.homeserver_url)
+        .with_encryption_settings(encryption_settings())
+        .handle_refresh_tokens()
+        .sqlite_store(data_path, None)
+        .cross_process_store_config(CrossProcessLockConfig::MultiProcess {
+            holder_name: holder_name.to_owned(),
+        })
+        .build()
+        .await
+        .map_err(|e| format!("Failed to build client: {e}"))?;
+
+    install_session_persistence_at(&client, dir.to_path_buf());
+    enable_cross_process_refresh_lock(&client, holder_name).await;
+
+    client
+        .restore_session_with(
+            stored_to_auth_session(stored.session),
+            RoomLoadSettings::One(room_id.to_owned()),
+        )
+        .await
+        .map_err(|e| format!("Failed to restore session: {e}"))?;
+
+    Ok(client)
 }
 
 pub async fn try_restore_session() {
@@ -224,6 +293,7 @@ pub async fn try_restore_session() {
     };
 
     install_session_persistence(&client);
+    enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
 
     let session = stored_to_auth_session(stored.session);
     if client.restore_session(session).await.is_err() {
@@ -409,6 +479,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
     };
 
     install_session_persistence(&client);
+    enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
 
     if let Err(e) = client
         .matrix_auth()
@@ -511,6 +582,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     };
 
     install_session_persistence(&client);
+    enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
 
     let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
 
@@ -921,6 +993,13 @@ fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) 
             }
         }
     });
+}
+
+/// Non-blocking peek at the main client, for entry points that run outside the
+/// hub runtime (e.g. the push notification fetcher called from a background
+/// isolate). `None` also when the lock is momentarily held for writing.
+pub(super) fn running_client() -> Option<Arc<Client>> {
+    CLIENT.try_read().ok()?.as_ref().cloned()
 }
 
 pub(super) async fn current_client() -> Result<Arc<Client>, String> {

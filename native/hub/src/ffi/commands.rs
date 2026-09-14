@@ -359,6 +359,26 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             CommandOutput::json(&profile)
         }
 
+        "set_pusher" => {
+            let a: SetPusherArgs = parse(args)?;
+            client::set_pusher(client::SetPusherRequest {
+                pushkey: a.pushkey,
+                app_id: a.app_id,
+                gateway_url: a.gateway_url,
+                data_message: a.data_message,
+                device_display_name: a.device_display_name,
+                lang: a.lang,
+            })
+            .await
+            .and_then(|()| unit())
+        }
+        "delete_pusher" => {
+            let a: DeletePusherArgs = parse(args)?;
+            client::delete_pusher(a.pushkey, a.app_id)
+                .await
+                .and_then(|()| unit())
+        }
+
         "list_devices" => CommandOutput::json(&client::list_devices().await?),
         "rename_device" => {
             let a: RenameDeviceArgs = parse(args)?;
@@ -779,4 +799,22 @@ struct UpdateAccountProfileArgs {
 #[serde(rename_all = "camelCase")]
 struct RecoverWithKeyArgs {
     recovery_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetPusherArgs {
+    pushkey: String,
+    app_id: String,
+    gateway_url: String,
+    data_message: Option<String>,
+    device_display_name: Option<String>,
+    lang: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeletePusherArgs {
+    pushkey: String,
+    app_id: String,
 }

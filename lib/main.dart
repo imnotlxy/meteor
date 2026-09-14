@@ -11,11 +11,14 @@ import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/notification_coordinator.dart'
     show NotificationCoordinator, NotificationCoordinatorScope;
 import 'package:meteor/models/verification.dart';
+import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/push/fcm_push_provider.dart';
+import 'package:meteor/services/push/push_manager.dart'
+    show PushManager, PushManagerScope;
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
-import 'package:path_provider/path_provider.dart';
 
 const _notoColorEmojiFamily = 'Noto Color Emoji';
 
@@ -23,10 +26,10 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   JustAudioMediaKit.ensureInitialized();
   await _loadLinuxEmojiFont();
-  final appSupportDirectory = await getApplicationSupportDirectory();
-  final dataDir = '${appSupportDirectory.path}${Platform.pathSeparator}meteor';
+  final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
   await NotificationService.instance.init();
+  await FcmPushProvider.registerBackgroundHandler();
   runApp(MainApp(dataDir: dataDir));
 }
 
@@ -60,6 +63,7 @@ class _MainAppState extends State<MainApp> {
   late final StreamSubscription _verificationStatusSubscription;
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
+  late final PushManager _pushManager;
   late AppAccentColor _themeAccentColor;
   late bool _themeUsePureBackground;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -77,10 +81,14 @@ class _MainAppState extends State<MainApp> {
     _settings = AppSettingsController(dataDir: widget.dataDir);
     _notificationCoordinator = NotificationCoordinator(settings: _settings);
     _notificationCoordinator.onOpenRoom = _handleNotificationOpenRoom;
+    _pushManager = PushManager(settings: _settings, dataDir: widget.dataDir);
+    _pushManager.onOpenRoom = _handleNotificationOpenRoom;
     _themeAccentColor = _settings.accentColor;
     _themeUsePureBackground = _settings.usePureBackground;
     _settings.addListener(_handleThemeSettingsChanged);
-    unawaited(_settings.load());
+    // The push manager reads the persisted provider choice, so it must only
+    // start once settings are on hand.
+    unawaited(_settings.load().then((_) => _pushManager.start()));
     unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
       onStateChange: _notificationCoordinator.setLifecycle,
@@ -114,6 +122,7 @@ class _MainAppState extends State<MainApp> {
     _sessionRestoreSubscription.cancel();
     _verificationStatusSubscription.cancel();
     unawaited(_notificationCoordinator.stop());
+    _pushManager.dispose();
     _pendingOpenRoomIdNotifier.dispose();
     _pendingSasRequestNotifier.dispose();
     _incomingSasNotifier.dispose();
@@ -154,6 +163,7 @@ class _MainAppState extends State<MainApp> {
     _notificationCoordinator.setAuthenticated(
       state == AppAuthState.authenticated,
     );
+    _pushManager.setAuthenticated(state == AppAuthState.authenticated);
     if (state == AppAuthState.authenticated) {
       unawaited(_refreshVerificationStatus());
     } else {
@@ -500,7 +510,9 @@ class _MainAppState extends State<MainApp> {
       controller: _settings,
       child: NotificationCoordinatorScope(
         coordinator: _notificationCoordinator,
-        child: MaterialApp(
+        child: PushManagerScope(
+          manager: _pushManager,
+          child: MaterialApp(
           navigatorKey: _navigatorKey,
           home: _AppRoot(
             authState: _authState,
@@ -517,6 +529,7 @@ class _MainAppState extends State<MainApp> {
             usePureBackground: _themeUsePureBackground,
           ),
           debugShowCheckedModeBanner: false,
+          ),
         ),
       ),
     );
