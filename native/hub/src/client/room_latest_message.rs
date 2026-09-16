@@ -33,6 +33,7 @@ struct LatestVisibleEvent {
     content: String,
     sender_id: String,
     timestamp_millis: i64,
+    is_system: bool,
 }
 
 /// Reverse-scan state mirroring how the timeline folds edits and redactions
@@ -78,6 +79,7 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
                 sender_id: sender_id.clone(),
                 sender_name: sender_id,
                 is_own_message: false,
+                is_system: true,
             })
         }
         LatestEventValue::None
@@ -98,6 +100,7 @@ fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
         sender_id: room.own_user_id().to_string(),
         sender_name: "You".to_string(),
         is_own_message: true,
+        is_system: false,
     }
 }
 
@@ -109,6 +112,7 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
         sender_id: latest_message.sender_id.clone(),
         sender_name: latest_message.sender_name.clone(),
         is_own_message: latest_message.is_me,
+        is_system: latest_message.is_system,
     })
 }
 
@@ -135,6 +139,7 @@ fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleE
         content: room_preview_from_msgtype(&edited_msgtype, true),
         sender_id: event.sender()?.to_string(),
         timestamp_millis: event_timestamp_millis(event),
+        is_system: false,
     })
 }
 
@@ -148,6 +153,7 @@ async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> Roo
         is_own_message: event.sender_id == room.own_user_id().as_str(),
         sender_id: event.sender_id,
         sender_name,
+        is_system: event.is_system,
     }
 }
 
@@ -165,16 +171,17 @@ fn latest_visible_event(
             content: "Unable to decrypt message".to_string(),
             sender_id,
             timestamp_millis,
+            is_system: false,
         });
     }
 
-    let content = match event.raw().deserialize().ok()? {
+    let (content, is_system) = match event.raw().deserialize().ok()? {
         AnySyncTimelineEvent::MessageLike(message_like) => {
-            visible_message_like_content(event, message_like, scan_state)?
+            (visible_message_like_content(event, message_like, scan_state)?, false)
         }
         AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(SyncStateEvent::Original(
             member,
-        ))) => member_event_content(&member)?,
+        ))) => (member_event_content(&member)?, true),
         AnySyncTimelineEvent::State(_) => return None,
     };
 
@@ -182,6 +189,7 @@ fn latest_visible_event(
         content,
         sender_id,
         timestamp_millis,
+        is_system,
     })
 }
 

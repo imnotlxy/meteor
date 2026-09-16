@@ -25,6 +25,7 @@ pub struct RoomMessageBriefData {
     pub sender_id: String,
     pub sender_name: String,
     pub is_own_message: bool,
+    pub is_system: bool,
 }
 
 #[derive(Serialize)]

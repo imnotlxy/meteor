@@ -101,6 +101,7 @@ class RoomMessageBrief {
   final String senderId;
   final String senderName;
   final bool isOwnMessage;
+  final bool isSystem;
 
   const RoomMessageBrief({
     required this.content,
@@ -108,7 +109,15 @@ class RoomMessageBrief {
     required this.senderId,
     required this.senderName,
     this.isOwnMessage = false,
+    this.isSystem = false,
   });
+
+  /// Short label of who sent this message, or null for system events whose
+  /// content already names the actor (e.g. "Alice joined the room").
+  String? get senderLabel {
+    if (isSystem) return null;
+    return isOwnMessage ? 'You' : senderName;
+  }
 
   factory RoomMessageBrief.fromJson(JsonMap json) {
     return RoomMessageBrief(
@@ -119,6 +128,7 @@ class RoomMessageBrief {
       senderId: json.string('senderId'),
       senderName: json.string('senderName'),
       isOwnMessage: json.boolean('isOwnMessage'),
+      isSystem: json.boolean('isSystem'),
     );
   }
 }

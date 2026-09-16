@@ -331,14 +331,40 @@ class _Content extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 2),
-        Text(
-          room.lastMessage?.content ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
+        _LastMessageText(message: room.lastMessage),
       ],
+    );
+  }
+}
+
+/// Single-line preview of the last message, prefixed with the sender's name
+/// unless the message is a system event.
+class _LastMessageText extends StatelessWidget {
+  final RoomMessageBrief? message;
+
+  const _LastMessageText({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final baseStyle = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: colorScheme.onSurfaceVariant);
+    final senderLabel = message?.senderLabel;
+
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (senderLabel != null)
+            TextSpan(
+              text: '$senderLabel: ',
+              style: TextStyle(color: colorScheme.onSurface),
+            ),
+          TextSpan(text: message?.content ?? ''),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: baseStyle,
     );
   }
 }
