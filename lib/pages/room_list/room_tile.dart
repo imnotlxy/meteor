@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -243,7 +245,9 @@ class ContextMenuRegion extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  isDirect ? Icons.person_remove_outlined : Icons.person_outline,
+                  isDirect
+                      ? Icons.person_remove_outlined
+                      : Icons.person_outline,
                   size: 20,
                 ),
                 const SizedBox(width: 12),
@@ -405,6 +409,12 @@ class _Trailing extends StatelessWidget {
   }
 }
 
+/// Compact, context-aware timestamp for the last message: clock time for
+/// today, "Yesterday", the weekday within the past week, `M/d` within the
+/// current year, and a full date beyond that.
+///
+/// Rebuilds when the calendar day changes so a tile left on screen across
+/// midnight does not keep showing a bare clock time for yesterday's message.
 class _TimeText extends StatelessWidget {
   final DateTime timestamp;
 
@@ -412,19 +422,63 @@ class _TimeText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      _formatTime(timestamp),
-      style: Theme.of(context).textTheme.labelSmall
-          ?.copyWith(color: Theme.of(context).colorScheme.outline),
+    return ValueListenableBuilder<DateTime>(
+      valueListenable: _CurrentDay.instance,
+      builder: (context, today, _) => Text(
+        formatRoomListTimestamp(timestamp, today),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: Theme.of(context).colorScheme.outline),
+      ),
+    );
+  }
+}
+
+/// Notifies listeners with the current calendar date whenever the day rolls
+/// over, so date-relative labels stay accurate without per-tile timers.
+class _CurrentDay extends ValueNotifier<DateTime> {
+  static final instance = _CurrentDay._();
+
+  Timer? _timer;
+
+  _CurrentDay._() : super(_startOfDay(DateTime.now())) {
+    _scheduleNextRollover();
+  }
+
+  void _scheduleNextRollover() {
+    final now = DateTime.now();
+    final nextMidnight = _startOfDay(now).add(const Duration(days: 1));
+    _timer?.cancel();
+    _timer = Timer(
+      nextMidnight.difference(now) + const Duration(seconds: 1),
+      () {
+        value = _startOfDay(DateTime.now());
+        _scheduleNextRollover();
+      },
     );
   }
 
-  String _formatTime(DateTime time) {
-    final hour = time.hour.toString().padLeft(2, '0');
-    final minute = time.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
-  }
+  static DateTime _startOfDay(DateTime time) =>
+      DateTime(time.year, time.month, time.day);
 }
+
+const _weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/// Formats [timestamp] relative to [today] (a date at local midnight).
+String formatRoomListTimestamp(DateTime timestamp, DateTime today) {
+  final local = timestamp.toLocal();
+  final day = DateTime(local.year, local.month, local.day);
+  final daysAgo = today.difference(day).inDays;
+
+  if (daysAgo <= 0) {
+    return '${_twoDigits(local.hour)}:${_twoDigits(local.minute)}';
+  }
+  if (daysAgo == 1) return 'Yesterday';
+  if (daysAgo < 7) return _weekdayNames[local.weekday - 1];
+  if (local.year == today.year) return '${local.month}/${local.day}';
+  return '${local.year}/${local.month}/${local.day}';
+}
+
+String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
 /// A badge widget that displays unread counts.
 ///
