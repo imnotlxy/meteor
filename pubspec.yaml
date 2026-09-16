@@ -25,13 +25,13 @@ dependencies:
   tuple: ^2.0.2
   url_launcher: ^6.3.2
   webview_flutter: ^4.14.1
-  flutter_local_notifications: ^22.3.0
-  image: ^4.9.2
+  flutter_local_notifications: ^22.3.1
+  image: ^4.10.1
 
   material_ui: any
   meta: any
-  firebase_core: ^4.14.0
-  firebase_messaging: ^16.6.0
+  firebase_core: ^4.15.0
+  firebase_messaging: ^16.7.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
