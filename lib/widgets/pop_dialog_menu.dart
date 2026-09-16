@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 /// Shows a popup menu through `showGeneralDialog` with a fade-only transition
@@ -55,55 +57,98 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
+    final safeArea = MediaQuery.paddingOf(context);
+    final viewInsets = MediaQuery.viewInsetsOf(context);
+    final screenPadding = EdgeInsets.fromLTRB(
+      safeArea.left + _edgePadding,
+      safeArea.top + _edgePadding,
+      safeArea.right + _edgePadding,
+      math.max(safeArea.bottom, viewInsets.bottom) + _edgePadding,
+    );
     final menuConstraints =
         constraints ?? const BoxConstraints(minWidth: 112, maxWidth: 280);
-    final menuWidth = menuConstraints.maxWidth.isFinite
-        ? menuConstraints.maxWidth
-        : menuConstraints.minWidth;
-    final menuHeight = items.fold<double>(
-      0,
-      (height, item) => height + item.height,
-    );
 
-    final left = position.left.clamp(
-      _edgePadding,
-      (size.width - menuWidth - _edgePadding).clamp(_edgePadding, size.width),
-    );
-    final top = position.top.clamp(
-      _edgePadding,
-      (size.height - menuHeight - _edgePadding).clamp(
-        _edgePadding,
-        size.height,
+    return CustomSingleChildLayout(
+      delegate: _PopDialogMenuLayoutDelegate(
+        position: position,
+        screenPadding: screenPadding,
       ),
-    );
-
-    return Stack(
-      children: [
-        Positioned(
-          left: left.toDouble(),
-          top: top.toDouble(),
-          child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainer,
-            elevation: 8,
-            shadowColor: Theme.of(context).colorScheme.shadow,
-            shape:
-                shape ??
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            clipBehavior: clipBehavior,
-            child: ConstrainedBox(
-              constraints: menuConstraints,
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        elevation: 8,
+        shadowColor: Theme.of(context).colorScheme.shadow,
+        shape:
+            shape ??
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        clipBehavior: clipBehavior,
+        child: LayoutBuilder(
+          builder: (context, available) {
+            // The requested width may exceed a narrow phone screen; never let
+            // the menu grow past the space the layout delegate hands us.
+            final availableWidth = available.maxWidth;
+            final fittedConstraints = BoxConstraints(
+              minWidth: math.min(menuConstraints.minWidth, availableWidth),
+              maxWidth: math.min(menuConstraints.maxWidth, availableWidth),
+            );
+            return ConstrainedBox(
+              constraints: fittedConstraints,
               child: IntrinsicWidth(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: items,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: items,
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
-      ],
+      ),
     );
+  }
+}
+
+/// Anchors the menu at the tap position, then shifts it back on-screen using
+/// the child's real laid-out size rather than an estimate, so items can never
+/// end up outside the visible (and tappable) area. When the menu is taller
+/// than the screen it is capped to the available height and scrolls.
+class _PopDialogMenuLayoutDelegate extends SingleChildLayoutDelegate {
+  final RelativeRect position;
+  final EdgeInsets screenPadding;
+
+  const _PopDialogMenuLayoutDelegate({
+    required this.position,
+    required this.screenPadding,
+  });
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    return BoxConstraints(
+      maxWidth: math.max(0, constraints.maxWidth - screenPadding.horizontal),
+      maxHeight: math.max(0, constraints.maxHeight - screenPadding.vertical),
+    );
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxLeft = math.max(
+      screenPadding.left,
+      size.width - screenPadding.right - childSize.width,
+    );
+    final maxTop = math.max(
+      screenPadding.top,
+      size.height - screenPadding.bottom - childSize.height,
+    );
+    return Offset(
+      position.left.clamp(screenPadding.left, maxLeft),
+      position.top.clamp(screenPadding.top, maxTop),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_PopDialogMenuLayoutDelegate oldDelegate) {
+    return position != oldDelegate.position ||
+        screenPadding != oldDelegate.screenPadding;
   }
 }
