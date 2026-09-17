@@ -375,17 +375,20 @@ class _MessageBubble extends StatelessWidget {
       message,
       imageMaxWidth,
     );
-    // Reserve room at the trailing edge so the edited indicator never
-    // overlaps the last line of the message body.
-    final reservesEditedIndicatorSpace = message.isEdited && !isImageOnly;
     final bubblePadding = isImageOnly
         ? EdgeInsets.zero
-        : EdgeInsets.fromLTRB(
-            14,
-            10,
-            reservesEditedIndicatorSpace ? 14 + _editedIndicatorInset : 14,
-            10,
-          );
+        : const EdgeInsets.fromLTRB(14, 10, 14, 10);
+    final footerInlinesWithBody = _MessageBubbleFooter.canInlineWithBody(
+      message,
+    );
+    final bodyTrailingInset = footerInlinesWithBody
+        ? _MessageBubbleFooter.measureWidth(
+                message: message,
+                style: textStyles.timestampStyle,
+                textScaler: MediaQuery.textScalerOf(context),
+              ) +
+              _MessageBubbleFooter.inlineGap
+        : null;
     final messageContent = message.hasImage
         ? _ImageMessageContent(
             roomId: roomId,
@@ -398,6 +401,7 @@ class _MessageBubble extends StatelessWidget {
             onOpenImage: onOpenImage,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            bodyTrailingInset: bodyTrailingInset,
           )
         : message.hasAudio
         ? _AudioMessageContent(
@@ -406,6 +410,7 @@ class _MessageBubble extends StatelessWidget {
             bodyStyle: bodyStyle,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            bodyTrailingInset: bodyTrailingInset,
           )
         : message.hasFile
         ? _FileMessageContent(
@@ -414,6 +419,7 @@ class _MessageBubble extends StatelessWidget {
             bodyStyle: bodyStyle,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            bodyTrailingInset: bodyTrailingInset,
           )
         : message.hasPoll
         ? _PollMessageContent(
@@ -439,9 +445,10 @@ class _MessageBubble extends StatelessWidget {
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
             selectable: true,
+            trailingInset: bodyTrailingInset,
           );
 
-    final bubbleContent = hasReplyPreview
+    final mainContent = hasReplyPreview
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -462,6 +469,34 @@ class _MessageBubble extends StatelessWidget {
             ],
           )
         : messageContent;
+    final footer = _MessageBubbleFooter(
+      message: message,
+      isMe: isMe,
+      style: textStyles.timestampStyle,
+      overlaysImage: isImageOnly,
+    );
+    final bubbleContent = isImageOnly
+        ? Stack(
+            children: [
+              mainContent,
+              Positioned(right: 6, bottom: 6, child: footer),
+            ],
+          )
+        : footerInlinesWithBody
+        // The body text reserves [bodyTrailingInset] after its last character,
+        // so the footer can sit in that gap on the last line or on the extra
+        // line the paragraph wrapped it onto.
+        ? Stack(
+            children: [
+              mainContent,
+              PositionedDirectional(end: 0, bottom: 1, child: footer),
+            ],
+          )
+        : _ContentWithTrailingFooter(
+            gap: _MessageBubbleFooter.topGap,
+            textDirection: Directionality.of(context),
+            children: [mainContent, footer],
+          );
     final outerTopSpacing = isFirstInGroup ? 12.0 : 2.0;
     const avatarSlotWidth = 32.0;
     const avatarBubbleGap = 4.0;
@@ -531,21 +566,7 @@ class _MessageBubble extends StatelessWidget {
                         borderRadius: _bubbleRadius(),
                       ),
                       clipBehavior: Clip.antiAlias,
-                      child: Stack(
-                        // The indicator sits in the bubble's padding, outside
-                        // the Stack bounds; the Container still clips it to
-                        // the bubble shape.
-                        clipBehavior: Clip.none,
-                        children: [
-                          bubbleContent,
-                          if (message.isEdited)
-                            Positioned(
-                              right: isImageOnly ? 4 : -_editedIndicatorInset,
-                              bottom: isImageOnly ? 4 : -2,
-                              child: _EditedMessageIndicator(isMe: isMe),
-                            ),
-                        ],
-                      ),
+                      child: bubbleContent,
                     ),
                   ),
                 ),
@@ -1639,37 +1660,245 @@ class _ReadReceiptIndicator extends StatelessWidget {
   }
 }
 
-/// Horizontal space reserved inside a text bubble for [_EditedMessageIndicator].
-const double _editedIndicatorInset = 12;
+/// The bottom line of a bubble: send time plus an edited marker. On image-only
+/// bubbles it is drawn as a scrim pill over the picture.
+class _MessageBubbleFooter extends StatelessWidget {
+  /// Vertical gap when the footer gets its own row below the content.
+  static const double topGap = 4;
 
-class _EditedMessageIndicator extends StatelessWidget {
+  /// Horizontal gap between the last character of the body and the footer
+  /// when they share a line.
+  static const double inlineGap = 10;
+  static const double _editedIconGap = 3;
+
+  final ChatMessage message;
   final bool isMe;
+  final TextStyle style;
+  final bool overlaysImage;
 
-  const _EditedMessageIndicator({required this.isMe});
+  const _MessageBubbleFooter({
+    required this.message,
+    required this.isMe,
+    required this.style,
+    required this.overlaysImage,
+  });
+
+  /// Whether the bubble ends with a body paragraph the footer can share a
+  /// line with. Tables and polls have no free trailing space to borrow.
+  static bool canInlineWithBody(ChatMessage message) {
+    if (message.hasPoll || message.body.isEmpty) {
+      return false;
+    }
+    final formattedBody = message.formattedBody;
+    return formattedBody == null ||
+        !_MessageDocumentCache.instance.obtain(formattedBody).hasTables;
+  }
+
+  static double _iconSize(TextStyle style) => (style.fontSize ?? 11) + 1;
+
+  static double measureWidth({
+    required ChatMessage message,
+    required TextStyle style,
+    required TextScaler textScaler,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(text: formatMessageTime(message.timestamp), style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final timeWidth = painter.width;
+    painter.dispose();
+    final editedWidth = message.isEdited
+        ? textScaler.scale(_iconSize(style)) + _editedIconGap
+        : 0.0;
+    return timeWidth + editedWidth;
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final foreground = isMe
-        ? colorScheme.onPrimary.withValues(alpha: 0.86)
+    final foreground = overlaysImage
+        ? Colors.white
+        : isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.78)
         : colorScheme.onSurfaceVariant;
-    final background = isMe
-        ? colorScheme.onPrimary.withValues(alpha: 0.14)
-        : colorScheme.surfaceContainerHighest.withValues(alpha: 0.84);
+    final iconSize = MediaQuery.textScalerOf(context).scale(_iconSize(style));
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (message.isEdited) ...[
+          Tooltip(
+            message: 'Edited',
+            child: Icon(Icons.edit_rounded, size: iconSize, color: foreground),
+          ),
+          const SizedBox(width: _editedIconGap),
+        ],
+        Text(
+          formatMessageTime(message.timestamp),
+          style: style.copyWith(color: foreground),
+          maxLines: 1,
+        ),
+      ],
+    );
 
-    return Tooltip(
-      message: 'Edited',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(2),
-          child: Icon(Icons.edit_rounded, size: 9, color: foreground),
-        ),
+    if (!overlaysImage) {
+      return content;
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        child: content,
       ),
     );
+  }
+}
+
+/// Shrink-wraps the first child and places the second flush with the trailing
+/// edge beneath it, so a footer can right-align without stretching the bubble
+/// to its maximum width or requiring intrinsic sizing of the content.
+class _ContentWithTrailingFooter extends MultiChildRenderObjectWidget {
+  final double gap;
+  final TextDirection textDirection;
+
+  const _ContentWithTrailingFooter({
+    required this.gap,
+    required this.textDirection,
+    required super.children,
+  });
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderContentWithTrailingFooter(gap, textDirection);
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderContentWithTrailingFooter renderObject,
+  ) {
+    renderObject
+      ..gap = gap
+      ..textDirection = textDirection;
+  }
+}
+
+class _TrailingFooterParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderContentWithTrailingFooter extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _TrailingFooterParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _TrailingFooterParentData> {
+  double _gap;
+  TextDirection _textDirection;
+
+  _RenderContentWithTrailingFooter(this._gap, this._textDirection);
+
+  set gap(double value) {
+    if (_gap == value) return;
+    _gap = value;
+    markNeedsLayout();
+  }
+
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _TrailingFooterParentData) {
+      child.parentData = _TrailingFooterParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final content = firstChild;
+    final footer = content == null ? null : childAfter(content);
+    if (content == null || footer == null) {
+      size = constraints.smallest;
+      return;
+    }
+
+    final loose = constraints.loosen();
+    content.layout(loose, parentUsesSize: true);
+    footer.layout(loose, parentUsesSize: true);
+
+    final width = math.max(content.size.width, footer.size.width);
+    final height = content.size.height + _gap + footer.size.height;
+    size = constraints.constrain(Size(width, height));
+
+    final footerLeft = _textDirection == TextDirection.ltr
+        ? size.width - footer.size.width
+        : 0.0;
+    final contentLeft = _textDirection == TextDirection.ltr
+        ? 0.0
+        : size.width - content.size.width;
+    (content.parentData! as _TrailingFooterParentData).offset = Offset(
+      contentLeft,
+      0,
+    );
+    (footer.parentData! as _TrailingFooterParentData).offset = Offset(
+      footerLeft,
+      content.size.height + _gap,
+    );
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    return _maxOverChildren((child) => child.getMinIntrinsicWidth(height));
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    return _maxOverChildren((child) => child.getMaxIntrinsicWidth(height));
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) {
+    return _sumOverChildren((child) => child.getMinIntrinsicHeight(width));
+  }
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    return _sumOverChildren((child) => child.getMaxIntrinsicHeight(width));
+  }
+
+  double _maxOverChildren(double Function(RenderBox child) measure) {
+    var result = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      result = math.max(result, measure(child));
+      child = childAfter(child);
+    }
+    return result;
+  }
+
+  double _sumOverChildren(double Function(RenderBox child) measure) {
+    var result = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      if (child != firstChild) result += _gap;
+      result += measure(child);
+      child = childAfter(child);
+    }
+    return result;
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return defaultHitTestChildren(result, position: position);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
   }
 }
 
@@ -1777,6 +2006,7 @@ class _ImageMessageContent extends StatelessWidget {
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final double? bodyTrailingInset;
 
   const _ImageMessageContent({
     required this.roomId,
@@ -1787,6 +2017,7 @@ class _ImageMessageContent extends StatelessWidget {
     required this.onOpenImage,
     this.onMentionTap,
     this.mentionColor,
+    this.bodyTrailingInset,
   });
 
   @override
@@ -1813,6 +2044,7 @@ class _ImageMessageContent extends StatelessWidget {
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
             selectable: true,
+            trailingInset: bodyTrailingInset,
           ),
         ],
       ],
@@ -1826,6 +2058,7 @@ class _AudioMessageContent extends StatelessWidget {
   final TextStyle bodyStyle;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final double? bodyTrailingInset;
 
   const _AudioMessageContent({
     required this.roomId,
@@ -1833,6 +2066,7 @@ class _AudioMessageContent extends StatelessWidget {
     required this.bodyStyle,
     this.onMentionTap,
     this.mentionColor,
+    this.bodyTrailingInset,
   });
 
   @override
@@ -1852,6 +2086,7 @@ class _AudioMessageContent extends StatelessWidget {
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
             selectable: true,
+            trailingInset: bodyTrailingInset,
           ),
         ],
       ],

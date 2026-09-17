@@ -413,7 +413,8 @@ class _MessageListState extends State<_MessageList> {
         )) {
       return null;
     }
-    final receiptCount = widget.readReceiptsByMessageId[message.id]?.length ?? 0;
+    final receiptCount =
+        widget.readReceiptsByMessageId[message.id]?.length ?? 0;
     if (receiptCount != (_geometryReadReceiptCounts[message.id] ?? 0)) {
       return null;
     }
@@ -900,21 +901,27 @@ class _MessageListState extends State<_MessageList> {
       return 56;
     }
 
+    final daySeparatorExtent = messageMetrics.daySeparatorLabel == null
+        ? 0.0
+        : _extentEstimator.daySeparatorExtent;
     if (messageMetrics.message.isSystem) {
-      return _extentEstimator.systemMessageExtent(messageMetrics.message);
+      return daySeparatorExtent +
+          _extentEstimator.systemMessageExtent(messageMetrics.message);
     }
 
-    return _extentEstimator.messageBubbleExtent(
-      roomId: widget.roomId,
-      message: messageMetrics.message,
-      showSenderName: messageMetrics.isFirstInGroup,
-      showAvatar: !messageMetrics.message.isMe && messageMetrics.isFirstInGroup,
-      hasReadReceipts:
-          widget
-              .readReceiptsByMessageId[messageMetrics.message.id]
-              ?.isNotEmpty ??
-          false,
-    );
+    return daySeparatorExtent +
+        _extentEstimator.messageBubbleExtent(
+          roomId: widget.roomId,
+          message: messageMetrics.message,
+          showSenderName: messageMetrics.isFirstInGroup,
+          showAvatar:
+              !messageMetrics.message.isMe && messageMetrics.isFirstInGroup,
+          hasReadReceipts:
+              widget
+                  .readReceiptsByMessageId[messageMetrics.message.id]
+                  ?.isNotEmpty ??
+              false,
+        );
   }
 
   int _readReceiptLayoutFingerprint() {
@@ -1018,42 +1025,56 @@ class _MessageListState extends State<_MessageList> {
 
     final message = messageMetrics.message;
     final repliedToMessage = _repliedToMessage(message);
+    final daySeparatorLabel = messageMetrics.daySeparatorLabel;
+    final messageRow = message.isSystem
+        ? _SystemTimelineEvent(
+            message: message,
+            textStyle: messageTextStyles.systemStyle,
+          )
+        : _SwipeToReply(
+            key: ValueKey('swipe-to-reply-${message.id}'),
+            enabled: message.eventId != null,
+            onReply: () => widget.onReplyToMessage(message),
+            child: _MessageBubble(
+              roomId: widget.roomId,
+              message: message,
+              maxBubbleWidth: maxBubbleWidth,
+              textStyles: messageTextStyles,
+              chatFontScale: widget.chatFontScale,
+              showSenderName: messageMetrics.isFirstInGroup,
+              showAvatar: !message.isMe && messageMetrics.isFirstInGroup,
+              isFirstInGroup: messageMetrics.isFirstInGroup,
+              isLastInGroup: messageMetrics.isLastInGroup,
+              repliedToMessage: repliedToMessage,
+              readReceipts:
+                  widget.readReceiptsByMessageId[message.id] ?? const [],
+              onOpenUserProfile: widget.onOpenUserProfile,
+              onOpenUserProfileByUserId: widget.onOpenUserProfileByUserId,
+              onMention: widget.onMention,
+              onOpenImage: widget.onOpenImage,
+              onReplyToMessage: widget.onReplyToMessage,
+              onEditMessage: widget.onEditMessage,
+              onOpenReplyTarget: widget.onOpenReplyTarget,
+              isReactionTogglePending: widget.isReactionTogglePending,
+              onToggleReaction: widget.onToggleReaction,
+              onVotePoll: widget.onVotePoll,
+              onEndPoll: widget.onEndPoll,
+            ),
+          );
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-      child: message.isSystem
-          ? _SystemTimelineEvent(
-              message: message,
-              textStyle: messageTextStyles.systemStyle,
-            )
-          : _SwipeToReply(
-              key: ValueKey('swipe-to-reply-${message.id}'),
-              enabled: message.eventId != null,
-              onReply: () => widget.onReplyToMessage(message),
-              child: _MessageBubble(
-                roomId: widget.roomId,
-                message: message,
-                maxBubbleWidth: maxBubbleWidth,
-                textStyles: messageTextStyles,
-                chatFontScale: widget.chatFontScale,
-                showSenderName: messageMetrics.isFirstInGroup,
-                showAvatar: !message.isMe && messageMetrics.isFirstInGroup,
-                isFirstInGroup: messageMetrics.isFirstInGroup,
-                isLastInGroup: messageMetrics.isLastInGroup,
-                repliedToMessage: repliedToMessage,
-                readReceipts:
-                    widget.readReceiptsByMessageId[message.id] ?? const [],
-                onOpenUserProfile: widget.onOpenUserProfile,
-                onOpenUserProfileByUserId: widget.onOpenUserProfileByUserId,
-                onMention: widget.onMention,
-                onOpenImage: widget.onOpenImage,
-                onReplyToMessage: widget.onReplyToMessage,
-                onEditMessage: widget.onEditMessage,
-                onOpenReplyTarget: widget.onOpenReplyTarget,
-                isReactionTogglePending: widget.isReactionTogglePending,
-                onToggleReaction: widget.onToggleReaction,
-                onVotePoll: widget.onVotePoll,
-                onEndPoll: widget.onEndPoll,
-              ),
+      child: daySeparatorLabel == null
+          ? messageRow
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _DaySeparator(
+                  label: daySeparatorLabel,
+                  textStyle: messageTextStyles.daySeparatorStyle,
+                ),
+                messageRow,
+              ],
             ),
     );
   }
@@ -1080,11 +1101,17 @@ class _MessageListState extends State<_MessageList> {
         nextMessage == null ||
         nextMessage.isSystem ||
         nextMessage.senderId != message.senderId;
+    final startsNewDay =
+        previousMessage == null ||
+        !_isSameLocalDay(previousMessage.timestamp, message.timestamp);
 
     return _MessageMetrics(
       message: message,
       isFirstInGroup: isFirstInGroup,
       isLastInGroup: isLastInGroup,
+      daySeparatorLabel: startsNewDay
+          ? formatDaySeparatorLabel(message.timestamp, DateTime.now())
+          : null,
     );
   }
 
@@ -1114,12 +1141,74 @@ class _MessageMetrics {
   final bool isFirstInGroup;
   final bool isLastInGroup;
 
+  /// Non-null when this message is the first one of its calendar day.
+  final String? daySeparatorLabel;
+
   const _MessageMetrics({
     required this.message,
     required this.isFirstInGroup,
     required this.isLastInGroup,
+    required this.daySeparatorLabel,
   });
 }
+
+bool _isSameLocalDay(DateTime a, DateTime b) {
+  final localA = a.toLocal();
+  final localB = b.toLocal();
+  return localA.year == localB.year &&
+      localA.month == localB.month &&
+      localA.day == localB.day;
+}
+
+const _daySeparatorWeekdayNames = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+const _daySeparatorMonthNames = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/// Formats the calendar day of [timestamp] for a timeline day separator,
+/// relative to [now].
+String formatDaySeparatorLabel(DateTime timestamp, DateTime now) {
+  final local = timestamp.toLocal();
+  final day = DateTime(local.year, local.month, local.day);
+  final today = DateTime(now.year, now.month, now.day);
+  final daysAgo = today.difference(day).inDays;
+
+  if (daysAgo == 0) return 'Today';
+  if (daysAgo == 1) return 'Yesterday';
+  final weekday = _daySeparatorWeekdayNames[local.weekday - 1];
+  if (daysAgo > 1 && daysAgo < 7) return weekday;
+  final monthDay = '${_daySeparatorMonthNames[local.month - 1]} ${local.day}';
+  if (local.year == today.year) return '$weekday, $monthDay';
+  return '$monthDay, ${local.year}';
+}
+
+/// Formats the wall-clock time of [timestamp] for a message bubble footer.
+String formatMessageTime(DateTime timestamp) {
+  final local = timestamp.toLocal();
+  return '${_twoDigits(local.hour)}:${_twoDigits(local.minute)}';
+}
+
+String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
 /// A materialized message row together with the inputs it was built from, so
 /// the widget can be reused verbatim while those inputs stay unchanged.
@@ -1144,6 +1233,7 @@ class _CachedHistoryItem {
     return identical(this.metrics.message, metrics.message) &&
         this.metrics.isFirstInGroup == metrics.isFirstInGroup &&
         this.metrics.isLastInGroup == metrics.isLastInGroup &&
+        this.metrics.daySeparatorLabel == metrics.daySeparatorLabel &&
         identical(this.repliedToMessage, repliedToMessage) &&
         _sameReadReceipts(this.readReceipts, readReceipts);
   }
@@ -1808,6 +1898,8 @@ class _HistoryExtentEstimator {
   late TextStyle _systemStyle;
   late TextStyle _typingStyle;
   late TextStyle _historyStyle;
+  late TextStyle _timestampStyle;
+  late TextStyle _daySeparatorStyle;
   double contentWidth = 0;
   double maxBubbleWidth = 0;
   int layoutFingerprint = 0;
@@ -1865,6 +1957,15 @@ class _HistoryExtentEstimator {
       color: colorScheme.onSurfaceVariant,
       fontWeight: FontWeight.w500,
     );
+    _timestampStyle = _MessageTextStyles.timestampStyleFor(
+      textTheme,
+      chatFontScale,
+    );
+    _daySeparatorStyle = _MessageTextStyles.daySeparatorStyleFor(
+      textTheme,
+      colorScheme,
+      chatFontScale,
+    );
 
     layoutFingerprint = Object.hash(
       contentWidth,
@@ -1878,7 +1979,21 @@ class _HistoryExtentEstimator {
       _styleFingerprint(_systemStyle),
       _styleFingerprint(_typingStyle),
       _styleFingerprint(_historyStyle),
+      _styleFingerprint(_timestampStyle),
+      _styleFingerprint(_daySeparatorStyle),
     );
+  }
+
+  double get daySeparatorExtent {
+    final labelHeight = _estimateTextHeight(
+      'Wednesday, September 16',
+      _daySeparatorStyle,
+      maxWidth: contentWidth,
+      maxLines: 1,
+    );
+    return _DaySeparator.verticalPadding +
+        _DaySeparator.labelVerticalPadding * 2 +
+        labelHeight;
   }
 
   double typingIndicatorExtent(List<String> typingUsers) {
@@ -1984,12 +2099,20 @@ class _HistoryExtentEstimator {
         : _MessageDocumentCache.instance
               .obtain(formattedBody)
               .additionalEstimatedHeight;
+    final footerInlinesWithBody = _MessageBubbleFooter.canInlineWithBody(
+      message,
+    );
+    // Mirror the placeholder the body appends for an inline footer as
+    // trailing characters, so a wrapped footer counts as an extra line.
+    final inlineFooterText = footerInlinesWithBody
+        ? _inlineFooterEstimateText(message, bodyStyle)
+        : '';
     final textHeight =
         message.body.isEmpty &&
             (message.hasImage || message.hasAudio || message.hasFile)
         ? 0.0
         : _estimateTextHeight(
-                _messageTextForEstimate(message),
+                _messageTextForEstimate(message) + inlineFooterText,
                 bodyStyle,
                 maxWidth: bodyMaxWidth,
               ) +
@@ -1999,11 +2122,22 @@ class _HistoryExtentEstimator {
         ? _replyPreviewExtent + _replyPreviewBottomGap
         : 0.0;
     final verticalPadding = isImageOnly ? 0.0 : _bubbleVerticalPadding;
+    // Image-only bubbles overlay the footer on the image instead.
+    final footerHeight = isImageOnly || footerInlinesWithBody
+        ? 0.0
+        : _MessageBubbleFooter.topGap +
+              _estimateTextHeight(
+                '00:00',
+                _timestampStyle,
+                maxWidth: bodyMaxWidth,
+                maxLines: 1,
+              );
     final bubbleHeight =
         replyPreviewHeight +
         mediaHeight +
         mediaTextGap +
         textHeight +
+        footerHeight +
         verticalPadding;
     final senderHeight = showSenderName
         ? _estimateTextHeight(
@@ -2073,6 +2207,19 @@ class _HistoryExtentEstimator {
     ].reduce((current, next) => next < current ? next : current);
 
     return Size(naturalWidth * scale, naturalHeight * scale);
+  }
+
+  String _inlineFooterEstimateText(ChatMessage message, TextStyle bodyStyle) {
+    final footerWidth =
+        _MessageBubbleFooter.measureWidth(
+          message: message,
+          style: _timestampStyle,
+          textScaler: _textScaler,
+        ) +
+        _MessageBubbleFooter.inlineGap;
+    final unitWidth = _textScaler.scale(bodyStyle.fontSize ?? 14) * 0.56;
+    final units = (footerWidth / unitWidth).ceil();
+    return ' ' * units;
   }
 
   String _messageTextForEstimate(ChatMessage message) {
@@ -2303,18 +2450,86 @@ class _TypingIndicator extends StatelessWidget {
   }
 }
 
+/// Draws a centered day label between two hairlines above the first message
+/// of each calendar day.
+class _DaySeparator extends StatelessWidget {
+  static const double verticalPadding = 24;
+  static const double labelVerticalPadding = 4;
+
+  final String label;
+  final TextStyle textStyle;
+
+  const _DaySeparator({required this.label, required this.textStyle});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final lineColor = colorScheme.outlineVariant.withValues(alpha: 0.6);
+
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: verticalPadding - 8,
+        bottom: 8,
+        left: 8,
+        right: 8,
+      ),
+      child: Row(
+        children: [
+          Expanded(child: Divider(height: 1, color: lineColor)),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: labelVerticalPadding,
+            ),
+            child: Text(label, style: textStyle, maxLines: 1),
+          ),
+          Expanded(child: Divider(height: 1, color: lineColor)),
+        ],
+      ),
+    );
+  }
+}
+
 class _MessageTextStyles {
   final TextStyle outgoingBodyStyle;
   final TextStyle incomingBodyStyle;
   final TextStyle senderStyle;
   final TextStyle systemStyle;
+  final TextStyle daySeparatorStyle;
+
+  /// Uncolored base style for bubble footers; the bubble tints it to match
+  /// its own foreground.
+  final TextStyle timestampStyle;
 
   const _MessageTextStyles({
     required this.outgoingBodyStyle,
     required this.incomingBodyStyle,
     required this.senderStyle,
     required this.systemStyle,
+    required this.daySeparatorStyle,
+    required this.timestampStyle,
   });
+
+  static TextStyle timestampStyleFor(
+    TextTheme textTheme,
+    double chatFontScale,
+  ) {
+    return _scaledChatTextStyle(
+      textTheme.labelSmall ?? const TextStyle(),
+      chatFontScale,
+    ).copyWith(height: 1.2, letterSpacing: 0);
+  }
+
+  static TextStyle daySeparatorStyleFor(
+    TextTheme textTheme,
+    ColorScheme colorScheme,
+    double chatFontScale,
+  ) {
+    return _scaledChatTextStyle(
+      textTheme.labelMedium ?? const TextStyle(),
+      chatFontScale,
+    ).copyWith(color: colorScheme.onSurfaceVariant, height: 1.2);
+  }
 
   factory _MessageTextStyles.fromContext(
     BuildContext context,
@@ -2354,6 +2569,12 @@ class _MessageTextStyles {
             height: 1.35,
             fontStyle: FontStyle.normal,
           ),
+      daySeparatorStyle: daySeparatorStyleFor(
+        textTheme,
+        colorScheme,
+        chatFontScale,
+      ),
+      timestampStyle: timestampStyleFor(textTheme, chatFontScale),
     );
   }
 }

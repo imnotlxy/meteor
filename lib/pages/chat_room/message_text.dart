@@ -13,6 +13,11 @@ class _MessageText extends StatelessWidget {
   final Color? mentionColor;
   final bool selectable;
 
+  /// Width reserved after the last character so a caller can overlay a
+  /// footer there; the paragraph wraps it to a new line when it doesn't fit.
+  /// Ignored when the content contains tables.
+  final double? trailingInset;
+
   const _MessageText({
     required this.text,
     this.formattedText,
@@ -21,6 +26,7 @@ class _MessageText extends StatelessWidget {
     this.onMentionTap,
     this.mentionColor,
     this.selectable = false,
+    this.trailingInset,
   });
 
   @override
@@ -37,6 +43,7 @@ class _MessageText extends StatelessWidget {
             textAlign: textAlign,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            trailingInset: trailingInset,
           )
         : _MessageDocumentView(
             document: document,
@@ -87,6 +94,7 @@ class _MessageParagraph extends StatefulWidget {
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final double? trailingInset;
 
   const _MessageParagraph({
     required this.text,
@@ -95,6 +103,7 @@ class _MessageParagraph extends StatefulWidget {
     this.textAlign = TextAlign.start,
     this.onMentionTap,
     this.mentionColor,
+    this.trailingInset,
   });
 
   @override
@@ -119,7 +128,8 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     if (oldWidget.text != widget.text ||
         oldWidget.formattedText != widget.formattedText ||
         oldWidget.style != widget.style ||
-        oldWidget.onMentionTap != widget.onMentionTap) {
+        oldWidget.onMentionTap != widget.onMentionTap ||
+        oldWidget.trailingInset != widget.trailingInset) {
       _rebuild();
     }
   }
@@ -196,8 +206,24 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   TextSpan _buildSpan(_MessageParagraphContent content) {
     final style = widget.style;
     final text = content.text;
+    final trailingInset = widget.trailingInset;
+    final trailingPlaceholder = trailingInset == null
+        ? null
+        : WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: SizedBox(width: trailingInset, height: 1),
+          );
     if (content.runs.isEmpty && content.linkRanges.isEmpty) {
-      return TextSpan(text: text, style: style);
+      if (trailingPlaceholder == null) {
+        return TextSpan(text: text, style: style);
+      }
+      return TextSpan(
+        style: style,
+        children: [
+          TextSpan(text: text),
+          trailingPlaceholder,
+        ],
+      );
     }
 
     final children = <InlineSpan>[];
@@ -249,6 +275,9 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     }
     if (cursor < text.length) {
       children.add(TextSpan(text: text.substring(cursor)));
+    }
+    if (trailingPlaceholder != null) {
+      children.add(trailingPlaceholder);
     }
     return TextSpan(style: style, children: children);
   }

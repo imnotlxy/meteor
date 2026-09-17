@@ -226,6 +226,7 @@ class _FileMessageContent extends StatefulWidget {
   final TextStyle bodyStyle;
   final ValueChanged<String> onMentionTap;
   final Color mentionColor;
+  final double? bodyTrailingInset;
 
   const _FileMessageContent({
     required this.roomId,
@@ -233,6 +234,7 @@ class _FileMessageContent extends StatefulWidget {
     required this.bodyStyle,
     required this.onMentionTap,
     required this.mentionColor,
+    this.bodyTrailingInset,
   });
 
   @override
@@ -475,6 +477,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
             onMentionTap: widget.onMentionTap,
             mentionColor: widget.mentionColor,
             selectable: true,
+            trailingInset: widget.bodyTrailingInset,
           ),
         ],
       ],
