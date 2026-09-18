@@ -29,9 +29,9 @@ pub use messages::{
 };
 pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};
 pub use rooms::{
-    accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_members,
-    invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite, set_room_direct,
-    set_room_pinned,
+    accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_details,
+    get_room_members, invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite,
+    set_my_room_nickname, set_room_direct, set_room_pinned,
 };
 pub use session::{
     configure_app_data_dir, current_sync_state, login, logout, oauth_abort_login,

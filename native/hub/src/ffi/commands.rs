@@ -135,6 +135,17 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let members = client::get_room_members(&a.room_id).await?;
             CommandOutput::json(&members)
         }
+        "room_details" => {
+            let a: RoomArgs = parse(args)?;
+            let details = client::get_room_details(&a.room_id).await?;
+            CommandOutput::json(&details)
+        }
+        "set_my_room_nickname" => {
+            let a: SetMyRoomNicknameArgs = parse(args)?;
+            client::set_my_room_nickname(&a.room_id, a.nickname)
+                .await
+                .and_then(|()| unit())
+        }
         "mark_room_as_read" => {
             let a: RoomArgs = parse(args)?;
             client::mark_room_as_read(&a.room_id).await;
@@ -562,6 +573,13 @@ struct QueryArgs {
 struct RoomUserArgs {
     room_id: String,
     user_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetMyRoomNicknameArgs {
+    room_id: String,
+    nickname: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -6,6 +6,7 @@ import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
+import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -176,6 +177,14 @@ abstract final class Hub {
 
   static Future<List<RoomMember>> roomMembers(String roomId) =>
       _decodeList('room_members', {'roomId': roomId}, RoomMember.fromJson);
+
+  static Future<RoomDetails> roomDetails(String roomId) =>
+      _decode('room_details', {'roomId': roomId}, RoomDetails.fromJson);
+
+  /// Sets the caller's display name within a single room. A null or blank
+  /// [nickname] reverts to the account-wide display name.
+  static Future<void> setMyRoomNickname(String roomId, String? nickname) =>
+      _call('set_my_room_nickname', {'roomId': roomId, 'nickname': nickname});
 
   static Future<void> markRoomAsRead(String roomId) =>
       _call('mark_room_as_read', {'roomId': roomId});

@@ -6,11 +6,12 @@ use super::{
     timeline::{cached_latest_event_id, ensure_room_timeline, remove_room_timeline},
 };
 use crate::dto::{
-    PresenceStateData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData,
-    RoomSummaryData,
+    PresenceStateData, RoomDetailsData, RoomMemberData, RoomMemberMembershipData,
+    RoomMemberRoleData, RoomSummaryData,
 };
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
+    deserialized_responses::MemberEvent,
     room::RoomMemberRole,
     ruma::{
         OwnedEventId, UserId,
@@ -24,7 +25,10 @@ use matrix_sdk::{
         events::{
             InitialStateEvent,
             receipt::{ReceiptThread, ReceiptType as ReceiptEventType},
-            room::{encryption::RoomEncryptionEventContent, member::MembershipState},
+            room::{
+                encryption::RoomEncryptionEventContent,
+                member::{MembershipState, RoomMemberEventContent},
+            },
         },
     },
 };
@@ -526,6 +530,115 @@ pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, Stri
     });
 
     Ok(members)
+}
+
+pub async fn get_room_details(room_id: &str) -> Result<RoomDetailsData, String> {
+    let client = current_client().await?;
+    let room = joined_room(&client, room_id, "view room details")?;
+    let id = room.room_id().to_string();
+
+    let name = room
+        .cached_display_name()
+        .map(|d| d.to_string())
+        .or_else(|| room.name())
+        .unwrap_or_else(|| id.clone());
+    let is_direct = room.is_direct().await.unwrap_or(false);
+    let avatar_url = if is_direct {
+        direct_chat_member(&room)
+            .await
+            .and_then(|member| member.avatar_url().map(|url| url.to_string()))
+    } else {
+        None
+    }
+    .or_else(|| room.avatar_url().map(|url| url.to_string()));
+    let is_encrypted = matches!(
+        room.encryption_state(),
+        matrix_sdk::EncryptionState::Encrypted
+    );
+
+    let own_member = own_room_member(&client, &room).await?;
+    let my_room_nickname = own_member
+        .as_ref()
+        .and_then(|member| member.display_name().map(|name| name.to_string()));
+    let my_global_display_name = client
+        .account()
+        .get_display_name()
+        .await
+        .map_err(|error| format!("Failed to load account display name: {error}"))?;
+
+    Ok(RoomDetailsData {
+        id,
+        name,
+        topic: room.topic(),
+        avatar_url,
+        is_encrypted,
+        is_direct,
+        joined_members_count: room.joined_members_count(),
+        my_room_nickname,
+        my_global_display_name,
+    })
+}
+
+/// Sets the current user's `displayname` in this room's `m.room.member` state
+/// (the same mechanism Element exposes as `/myroomnick`). Passing `None`
+/// reverts to the account-wide display name.
+pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> Result<(), String> {
+    let client = current_client().await?;
+    let room = joined_room(&client, room_id, "change your nickname")?;
+    let user_id = client
+        .user_id()
+        .ok_or_else(|| "Not logged in".to_string())?
+        .to_owned();
+
+    let nickname = match non_empty_string(nickname) {
+        Some(nickname) => Some(nickname),
+        None => client
+            .account()
+            .get_display_name()
+            .await
+            .map_err(|error| format!("Failed to load account display name: {error}"))?,
+    };
+
+    let mut content = own_room_member(&client, &room)
+        .await?
+        .and_then(|member| match member.event().as_ref() {
+            MemberEvent::Sync(event) => event.as_original().map(|event| event.content.clone()),
+            MemberEvent::Stripped(_) => None,
+        })
+        .unwrap_or_else(|| RoomMemberEventContent::new(MembershipState::Join));
+    if content.membership != MembershipState::Join {
+        return Err("You must be joined to the room to change your nickname".to_string());
+    }
+    content.displayname = nickname;
+
+    room.send_state_event_for_key(&user_id, content)
+        .await
+        .map_err(|error| format!("Failed to update nickname: {error}"))?;
+    Ok(())
+}
+
+fn joined_room(client: &Client, room_id: &str, action: &str) -> Result<Room, String> {
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| "Room not found".to_string())?;
+    if !matches!(room.state(), RoomState::Joined) {
+        return Err(format!("You must be joined to the room to {action}"));
+    }
+    Ok(room)
+}
+
+async fn own_room_member(
+    client: &Client,
+    room: &Room,
+) -> Result<Option<matrix_sdk::room::RoomMember>, String> {
+    let Some(user_id) = client.user_id() else {
+        return Ok(None);
+    };
+    room.get_member(user_id)
+        .await
+        .map_err(|error| format!("Failed to load your room membership: {error}"))
 }
 
 fn room_member_role_data(role: RoomMemberRole) -> RoomMemberRoleData {

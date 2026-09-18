@@ -1,0 +1,531 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/models/room_details.dart';
+import 'package:meteor/pages/invite_users_page.dart';
+import 'package:meteor/pages/room_members_page.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/avatar.dart';
+
+/// Hub page for a single room: shows room metadata, per-room personal settings
+/// such as the user's nickname, and links to secondary pages (members, ...).
+class RoomDetailsPage extends StatefulWidget {
+  final String roomId;
+  final String roomName;
+
+  const RoomDetailsPage({
+    super.key,
+    required this.roomId,
+    required this.roomName,
+  });
+
+  @override
+  State<RoomDetailsPage> createState() => _RoomDetailsPageState();
+}
+
+class _RoomDetailsPageState extends State<RoomDetailsPage> {
+  RoomDetails? _details;
+  String? _error;
+  bool _isLoading = true;
+  bool _isSavingNickname = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _requestDetails();
+  }
+
+  Future<void> _requestDetails() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    RoomDetails? details;
+    String? error;
+    try {
+      details = await Hub.roomDetails(widget.roomId);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      _error = error;
+      _details = details ?? _details;
+    });
+  }
+
+  Future<void> _saveNickname(String? nickname) async {
+    setState(() => _isSavingNickname = true);
+    String? error;
+    try {
+      await Hub.setMyRoomNickname(widget.roomId, nickname);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() => _isSavingNickname = false);
+    if (error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+    await _requestDetails();
+  }
+
+  Future<void> _openMembers() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            RoomMembersPage(roomId: widget.roomId, roomName: widget.roomName),
+      ),
+    );
+    if (mounted) unawaited(_requestDetails());
+  }
+
+  Future<void> _openInviteUsers() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) =>
+            InviteUsersPage(roomId: widget.roomId, roomName: widget.roomName),
+      ),
+    );
+    if (mounted) unawaited(_requestDetails());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      backgroundColor: colorScheme.surface,
+      appBar: AppBar(title: const Text('Room details')),
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    final details = _details;
+    if (details == null) {
+      if (_isLoading) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return _RoomDetailsErrorState(
+        error: _error ?? 'Failed to load room details.',
+        onRetry: _requestDetails,
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _requestDetails,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          _RoomDetailsHero(details: details),
+          const SizedBox(height: 20),
+          const _SectionTitle('You in this room'),
+          _MyNicknameField(
+            details: details,
+            isSaving: _isSavingNickname,
+            onSave: (nickname) => unawaited(_saveNickname(nickname)),
+          ),
+          const SizedBox(height: 20),
+          const _SectionTitle('Room'),
+          _NavigationTile(
+            icon: Icons.group_outlined,
+            title: 'Members',
+            subtitle: _pluralize(details.joinedMembersCount, 'member'),
+            onTap: _openMembers,
+          ),
+          _NavigationTile(
+            icon: Icons.person_add_alt_1_outlined,
+            title: 'Invite users',
+            onTap: _openInviteUsers,
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _pluralize(int count, String label) {
+    return count == 1 ? '1 $label' : '$count ${label}s';
+  }
+}
+
+class _RoomDetailsHero extends StatelessWidget {
+  final RoomDetails details;
+
+  const _RoomDetailsHero({required this.details});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final topic = details.topic?.trim();
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        gradient: LinearGradient(
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+          colors: [
+            colorScheme.primaryContainer,
+            colorScheme.secondaryContainer.withValues(alpha: 0.78),
+          ],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Avatar(
+                  roomId: details.id,
+                  name: details.name,
+                  avatarUrl: details.avatarUrl,
+                  radius: 30,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        details.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleLarge?.copyWith(
+                          color: colorScheme.onPrimaryContainer,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        details.id,
+                        maxLines: 1,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onPrimaryContainer.withValues(
+                            alpha: 0.76,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (topic != null && topic.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text(
+                topic,
+                style: textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onPrimaryContainer,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _HeroChip(
+                  icon: Icons.people_outline,
+                  label: details.joinedMembersCount.toString(),
+                ),
+                if (details.isEncrypted)
+                  const _HeroChip(icon: Icons.lock_outline, label: 'Encrypted'),
+                if (details.isDirect)
+                  const _HeroChip(
+                    icon: Icons.person_outline,
+                    label: 'Direct chat',
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeroChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _HeroChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surface.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: colorScheme.primary),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: colorScheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  final String label;
+
+  const _SectionTitle(this.label);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+          color: Theme.of(context).colorScheme.primary,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+/// Inline editor for the user's per-room nickname. Typing reveals a save
+/// action; an existing nickname can be cleared in place.
+class _MyNicknameField extends StatefulWidget {
+  final RoomDetails details;
+  final bool isSaving;
+  final ValueChanged<String?> onSave;
+
+  const _MyNicknameField({
+    required this.details,
+    required this.isSaving,
+    required this.onSave,
+  });
+
+  @override
+  State<_MyNicknameField> createState() => _MyNicknameFieldState();
+}
+
+class _MyNicknameFieldState extends State<_MyNicknameField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: _savedNickname ?? '',
+  );
+
+  String? get _savedNickname => widget.details.hasCustomRoomNickname
+      ? widget.details.myRoomNickname
+      : null;
+
+  String? get _enteredNickname {
+    final text = _controller.text.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  bool get _hasChanges => _enteredNickname != _savedNickname;
+
+  @override
+  void didUpdateWidget(covariant _MyNicknameField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.details.myRoomNickname != widget.details.myRoomNickname) {
+      _controller.text = _savedNickname ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_hasChanges && !widget.isSaving) widget.onSave(_enteredNickname);
+  }
+
+  void _clear() {
+    _controller.clear();
+    if (_savedNickname != null) {
+      widget.onSave(null);
+    } else {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final fallbackName = widget.details.myGlobalDisplayName;
+
+    return _SettingsCard(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.badge_outlined, color: colorScheme.onSurfaceVariant),
+                const SizedBox(width: 12),
+                Text(
+                  'My nickname in this room',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              enabled: !widget.isSaving,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: fallbackName ?? 'Your account name',
+                border: const OutlineInputBorder(),
+                suffixIcon: _buildSuffix(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Only visible in this room. '
+              'Leave empty to use your account name.',
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget? _buildSuffix() {
+    if (widget.isSaving) {
+      return const Padding(
+        padding: EdgeInsets.all(12),
+        child: SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (_hasChanges) {
+      return IconButton(
+        tooltip: 'Save',
+        icon: const Icon(Icons.check),
+        onPressed: _submit,
+      );
+    }
+    if (_controller.text.isNotEmpty) {
+      return IconButton(
+        tooltip: 'Clear nickname',
+        icon: const Icon(Icons.close),
+        onPressed: _clear,
+      );
+    }
+    return null;
+  }
+}
+
+class _NavigationTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+
+  const _NavigationTile({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = this.subtitle;
+
+    return _SettingsCard(
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: subtitle == null ? null : Text(subtitle),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _SettingsCard extends StatelessWidget {
+  final Widget child;
+
+  const _SettingsCard({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.34),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(
+            color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
+    );
+  }
+}
+
+class _RoomDetailsErrorState extends StatelessWidget {
+  final String error;
+  final VoidCallback onRetry;
+
+  const _RoomDetailsErrorState({required this.error, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -25,8 +25,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/forward_message_page.dart';
-import 'package:meteor/pages/invite_users_page.dart';
-import 'package:meteor/pages/room_members_page.dart';
+import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -2155,20 +2154,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     unawaited(Hub.markRoomAsRead(widget.roomId));
   }
 
-  void _openInviteUsers() {
+  void _openRoomDetails() {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) =>
-            InviteUsersPage(roomId: widget.roomId, roomName: widget.roomName),
-      ),
-    );
-  }
-
-  void _openRoomMembers() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) =>
-            RoomMembersPage(roomId: widget.roomId, roomName: widget.roomName),
+            RoomDetailsPage(roomId: widget.roomId, roomName: widget.roomName),
       ),
     );
   }
@@ -2295,8 +2285,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               chatFontScale: chatFontScale,
               onBack: widget.onBack,
               onSearch: () => unawaited(_openMessageSearch()),
-              onInviteUsers: _openInviteUsers,
-              onViewMembers: _openRoomMembers,
+              onOpenRoomDetails: _openRoomDetails,
               onLeaveRoom: widget.onLeaveRoom,
               isLeaveRoomPending: widget.isLeaveRoomPending,
             ),

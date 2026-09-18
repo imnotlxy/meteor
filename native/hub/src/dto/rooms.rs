@@ -39,6 +39,23 @@ pub struct RoomMemberData {
     pub is_current_user: bool,
 }
 
+/// Room-level metadata shown on the room details page.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomDetailsData {
+    pub id: String,
+    pub name: String,
+    pub topic: Option<String>,
+    pub avatar_url: Option<String>,
+    pub is_encrypted: bool,
+    pub is_direct: bool,
+    pub joined_members_count: u64,
+    /// The `displayname` of the current user's `m.room.member` state in this room.
+    pub my_room_nickname: Option<String>,
+    /// The account-wide display name, used as the fallback when no room nickname is set.
+    pub my_global_display_name: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RoomMemberMembershipData {

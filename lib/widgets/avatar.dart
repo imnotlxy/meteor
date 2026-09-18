@@ -458,7 +458,7 @@ class _AvatarFallback extends StatelessWidget {
       dimension: radius * 2,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: colorScheme.primaryContainer,
+          color: colorScheme.primary,
           shape: BoxShape.circle,
         ),
         child: Center(
@@ -467,7 +467,7 @@ class _AvatarFallback extends StatelessWidget {
             style: TextStyle(
               fontSize: radius * 5 / 6,
               fontWeight: FontWeight.bold,
-              color: colorScheme.onPrimaryContainer,
+              color: colorScheme.onPrimary,
             ),
           ),
         ),

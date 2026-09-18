@@ -5,8 +5,7 @@ class _ChatHeader extends StatelessWidget {
   final double chatFontScale;
   final VoidCallback? onBack;
   final VoidCallback onSearch;
-  final VoidCallback onInviteUsers;
-  final VoidCallback onViewMembers;
+  final VoidCallback onOpenRoomDetails;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
@@ -14,8 +13,7 @@ class _ChatHeader extends StatelessWidget {
     required this.roomName,
     required this.chatFontScale,
     required this.onSearch,
-    required this.onInviteUsers,
-    required this.onViewMembers,
+    required this.onOpenRoomDetails,
     this.onBack,
     this.onLeaveRoom,
     required this.isLeaveRoomPending,
@@ -50,8 +48,7 @@ class _ChatHeader extends StatelessWidget {
               ),
               _ChatHeaderMenu(
                 chatFontScale: chatFontScale,
-                onInviteUsers: onInviteUsers,
-                onViewMembers: onViewMembers,
+                onOpenRoomDetails: onOpenRoomDetails,
                 onLeaveRoom: onLeaveRoom,
                 isLeaveRoomPending: isLeaveRoomPending,
               ),
@@ -72,14 +69,24 @@ class _ChatHeader extends StatelessWidget {
   }
 
   Widget _buildRoomTitle(BuildContext context) {
-    return Text(
-      roomName,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: _scaledChatTextStyleOrNull(
-        Theme.of(context).textTheme.titleMedium
-            ?.copyWith(fontWeight: FontWeight.w600),
-        chatFontScale,
+    return InkWell(
+      onTap: onOpenRoomDetails,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            roomName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _scaledChatTextStyleOrNull(
+              Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w600),
+              chatFontScale,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -87,15 +94,13 @@ class _ChatHeader extends StatelessWidget {
 
 class _ChatHeaderMenu extends StatelessWidget {
   final double chatFontScale;
-  final VoidCallback onInviteUsers;
-  final VoidCallback onViewMembers;
+  final VoidCallback onOpenRoomDetails;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
   const _ChatHeaderMenu({
     required this.chatFontScale,
-    required this.onInviteUsers,
-    required this.onViewMembers,
+    required this.onOpenRoomDetails,
     required this.onLeaveRoom,
     required this.isLeaveRoomPending,
   });
@@ -111,10 +116,8 @@ class _ChatHeaderMenu extends StatelessWidget {
 
   void _handleActionSelected(_ChatRoomAction action) {
     switch (action) {
-      case _ChatRoomAction.viewMembers:
-        onViewMembers();
-      case _ChatRoomAction.inviteUsers:
-        onInviteUsers();
+      case _ChatRoomAction.roomDetails:
+        onOpenRoomDetails();
       case _ChatRoomAction.leaveRoom:
         onLeaveRoom?.call();
     }
@@ -124,15 +127,9 @@ class _ChatHeaderMenu extends StatelessWidget {
     return [
       _buildMenuItem(
         context: context,
-        value: _ChatRoomAction.viewMembers,
-        icon: Icons.group_outlined,
-        label: 'Members',
-      ),
-      _buildMenuItem(
-        context: context,
-        value: _ChatRoomAction.inviteUsers,
-        icon: Icons.person_add_alt_1_outlined,
-        label: 'Invite users',
+        value: _ChatRoomAction.roomDetails,
+        icon: Icons.info_outline,
+        label: 'Room details',
       ),
       if (onLeaveRoom != null) ...[
         const PopupMenuDivider(),
@@ -182,4 +179,4 @@ class _ChatHeaderMenu extends StatelessWidget {
   }
 }
 
-enum _ChatRoomAction { viewMembers, inviteUsers, leaveRoom }
+enum _ChatRoomAction { roomDetails, leaveRoom }
