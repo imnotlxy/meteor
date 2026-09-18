@@ -34,8 +34,8 @@ pub use rooms::{
     set_room_pinned,
 };
 pub use session::{
-    configure_app_data_dir, login, logout, oauth_abort_login, oauth_complete_from_redirect,
-    oauth_login, probe_login_types,
+    configure_app_data_dir, current_sync_state, login, logout, oauth_abort_login,
+    oauth_complete_from_redirect, oauth_login, probe_login_types,
 };
 pub use timeline::{load_previous_room_messages, open_room_timeline};
 pub use timeline_queries::{load_room_media_page, search_room_messages};

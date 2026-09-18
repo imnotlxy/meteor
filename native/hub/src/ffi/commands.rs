@@ -352,6 +352,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
 
         "account_info" => CommandOutput::json(&client::current_account_info().await),
+        "sync_state" => CommandOutput::json(&client::current_sync_state()),
         "ignored_users" => CommandOutput::json(&client::ignored_users().await?),
         "set_user_ignored" => {
             let a: SetUserIgnoredArgs = parse(args)?;

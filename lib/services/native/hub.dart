@@ -9,6 +9,7 @@ import 'package:meteor/models/login_types.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
@@ -441,6 +442,11 @@ abstract final class Hub {
     return json == null ? null : AccountProfile.fromJson(json);
   }
 
+  static Future<SyncState> syncState() async {
+    final result = await _run('sync_state');
+    return SyncState.fromJson(result.value);
+  }
+
   static Future<List<String>> ignoredUsers() async {
     final result = await _run('ignored_users');
     return (result.value as List<Object?>).cast<String>();
@@ -581,6 +587,9 @@ abstract final class HubEvents {
       });
 
   static Stream<void> get loggedOut => _on('logged_out', (_) {});
+
+  static Stream<SyncState> get syncState =>
+      _on('sync_state', SyncState.fromJson);
 
   static Stream<List<RoomSummary>> get roomList => _on(
     'room_list',

@@ -9,6 +9,20 @@ pub struct LogoutResponse {
     pub success: bool,
 }
 
+/// Coarse state of the sync loop, shown in the room list header.
+///
+/// Steady-state `/sync` is a long poll that is always in flight, so `Updating`
+/// cannot mean "a request is pending". It means the client has not yet received
+/// a successful response since (re)starting or since the last failure, i.e. the
+/// room list may still be stale.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncState {
+    Connecting,
+    Updating,
+    Idle,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeLoginTypesResponse {

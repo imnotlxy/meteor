@@ -635,30 +635,8 @@ class _AppRoot extends StatelessWidget {
 class _StartupPage extends StatelessWidget {
   const _StartupPage();
 
+  // Only visible while the local store is opened (tens of milliseconds), so a
+  // blank surface avoids a spinner flashing before the room list appears.
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(color: colorScheme.primary),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Restoring session...',
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const Scaffold();
 }

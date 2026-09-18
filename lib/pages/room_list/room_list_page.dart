@@ -12,6 +12,7 @@ import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
+import 'package:meteor/pages/room_list/sync_status_title.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///
@@ -192,7 +193,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Chats'),
+        title: const SyncStatusTitle(),
         backgroundColor: colorScheme.surface,
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
@@ -1043,10 +1044,13 @@ class _RoomListHeader extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  'Chats',
-                  style: Theme.of(context).textTheme.titleLarge
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: SyncStatusTitle(
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ),
               IconButton(

@@ -2,7 +2,7 @@
 //! are mirrored by `HubEvents` in `lib/services/native/hub.dart`.
 
 use super::runtime::post_event;
-use crate::dto::{LoginResponse, RoomSummaryData, VerificationStatusResponse};
+use crate::dto::{LoginResponse, RoomSummaryData, SyncState, VerificationStatusResponse};
 use serde::Serialize;
 
 fn emit<T: Serialize>(name: &str, payload: &T) {
@@ -36,6 +36,10 @@ pub fn login_completed(response: &LoginResponse) {
 
 pub fn logged_out() {
     emit("logged_out", &());
+}
+
+pub fn sync_state(state: SyncState) {
+    emit("sync_state", &state);
 }
 
 pub fn room_list(rooms: &[RoomSummaryData]) {

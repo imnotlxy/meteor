@@ -11,11 +11,11 @@ use super::{
 };
 use crate::dto::{
     LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
-    SsoIdentityProvider,
+    SsoIdentityProvider, SyncState,
 };
 use crate::ffi::events;
 use matrix_sdk::{
-    Client, SessionTokens,
+    Client, SessionChange, SessionTokens,
     authentication::{
         AuthSession,
         matrix::MatrixSession,
@@ -33,7 +33,7 @@ use matrix_sdk::{
 use once_cell::sync::Lazy;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -51,6 +51,24 @@ static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| Rw
 static PENDING_OAUTH_STATE: Lazy<RwLock<Option<CsrfToken>>> = Lazy::new(|| RwLock::new(None));
 static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
     Lazy::new(|| RwLock::new(None));
+static SYNC_STATE: Mutex<SyncState> = Mutex::new(SyncState::Updating);
+
+fn set_sync_state(state: SyncState) {
+    let mut current = SYNC_STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *current == state {
+        return;
+    }
+    *current = state;
+    events::sync_state(state);
+}
+
+pub fn current_sync_state() -> SyncState {
+    *SYNC_STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn emit_current_sync_state() {
+    events::sync_state(current_sync_state());
+}
 
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
@@ -103,6 +121,9 @@ pub async fn configure_app_data_dir(path: String) {
         // state was lost, so just report the current session state.
         let restored = CLIENT.read().await.is_some();
         events::session_restored(restored);
+        if restored {
+            emit_current_sync_state();
+        }
         return;
     }
     try_restore_session().await;
@@ -302,12 +323,13 @@ pub async fn try_restore_session() {
         return;
     }
 
+    // The room list is served from the local store, so Dart can show it as
+    // soon as the session is valid; sync progress is reported via `sync_state`.
+    events::session_restored(true);
+
     if start_sync(client.clone()).await.is_err() {
         events::session_restored(false);
-        return;
     }
-
-    events::session_restored(true);
 }
 
 async fn clear_existing_session() {
@@ -931,14 +953,11 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     drop(token_guard);
 
     let _ = client.event_cache().subscribe();
-    client
-        .encryption()
-        .wait_for_e2ee_initialization_tasks()
-        .await;
-
     register_verification_handlers(&client);
 
-    // Send initial room list before starting sync loop
+    set_sync_state(SyncState::Updating);
+    // Send the locally cached room list before any network work so the UI is
+    // usable immediately; e2ee initialization may block on the network.
     push_room_list_update_for_client(&client).await;
 
     spawn_room_list_refresh_worker(client.clone(), cancel.clone());
@@ -946,6 +965,12 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     let sync_client = client.clone();
     let sync_cancel = cancel.clone();
     tokio::spawn(async move {
+        let encryption = sync_client.encryption();
+        tokio::select! {
+            _ = sync_cancel.cancelled() => return,
+            _ = encryption.wait_for_e2ee_initialization_tasks() => {}
+        }
+
         let mut next_batch: Option<String> = None;
         let mut backoff_secs = 1u64;
         loop {
@@ -966,9 +991,11 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
                                 sync_client.send_queue().set_enabled(true).await;
                             }
                             backoff_secs = 1;
+                            set_sync_state(SyncState::Idle);
                             request_room_list_refresh();
                         }
                         Err(_) => {
+                            set_sync_state(SyncState::Connecting);
                             tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
                             backoff_secs = (backoff_secs * 2).min(60);
                         }
@@ -979,9 +1006,35 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     });
 
     spawn_recovery_state_listener(client.clone(), cancel.clone());
+    spawn_session_invalidation_listener(client.clone(), cancel.clone());
     spawn_ignored_users_listener(client, cancel);
 
     Ok(())
+}
+
+/// The SDK only broadcasts `UnknownToken` once the access token is rejected
+/// and cannot be refreshed, so at that point the session is unrecoverable
+/// without re-authenticating. Tear it down and send Dart back to the login
+/// page instead of letting the sync loop retry forever.
+fn spawn_session_invalidation_listener(client: Arc<Client>, cancel: CancellationToken) {
+    tokio::spawn(async move {
+        let mut changes = client.subscribe_to_session_changes();
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                change = changes.recv() => match change {
+                    Ok(SessionChange::UnknownToken(_)) => {
+                        clear_existing_session().await;
+                        events::logged_out();
+                        break;
+                    }
+                    Ok(SessionChange::TokensRefreshed) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+    });
 }
 
 fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) {
