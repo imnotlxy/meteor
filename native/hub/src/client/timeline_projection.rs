@@ -1,6 +1,9 @@
 //! Projection of Matrix timeline events into Dart-facing message models.
 
-use crate::dto::{ChatMessageData, ChatMessageReactionData, ChatPollAnswerData, ChatPollData};
+use crate::dto::{
+    ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
+    ChatPollData,
+};
 use matrix_sdk::{
     Room,
     ruma::{
@@ -12,7 +15,7 @@ use matrix_sdk::{
         },
     },
 };
-use matrix_sdk_ui::timeline::{Message, TimelineDetails, TimelineItem};
+use matrix_sdk_ui::timeline::{EventSendState, Message, TimelineDetails, TimelineItem};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -277,6 +280,12 @@ pub(super) fn timeline_item_to_chat_message(
         reactions,
         read_receipt_user_ids,
         reply_to_event_id,
+        send_state: event.send_state().and_then(|state| match state {
+            EventSendState::NotSentYet { .. } => Some(ChatMessageSendState::Sending),
+            EventSendState::SendingFailed { .. } => Some(ChatMessageSendState::Failed),
+            EventSendState::Sent { .. } => None,
+        }),
+        transaction_id: event.transaction_id().map(ToString::to_string),
     })
 }
 

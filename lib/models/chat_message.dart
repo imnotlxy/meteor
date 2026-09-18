@@ -75,6 +75,19 @@ class ChatPoll {
   }
 }
 
+/// Delivery state of an outgoing local echo; `null` on [ChatMessage] means the
+/// server has acknowledged the event.
+enum ChatMessageSendState {
+  sending,
+  failed;
+
+  static ChatMessageSendState? fromJson(String? value) => switch (value) {
+    'sending' => ChatMessageSendState.sending,
+    'failed' => ChatMessageSendState.failed,
+    _ => null,
+  };
+}
+
 /// Represents a single chat message in a room.
 class ChatMessage {
   final String id;
@@ -108,6 +121,12 @@ class ChatMessage {
   final List<ChatMessageReaction> reactions;
   final List<String> readReceiptUserIds;
   final String? replyToEventId;
+  final ChatMessageSendState? sendState;
+  final String? transactionId;
+
+  bool get isSending => sendState == ChatMessageSendState.sending;
+
+  bool get isSendFailed => sendState == ChatMessageSendState.failed;
 
   bool get hasImage => imageSource != null;
 
@@ -172,6 +191,8 @@ class ChatMessage {
     this.reactions = const [],
     this.readReceiptUserIds = const [],
     this.replyToEventId,
+    this.sendState,
+    this.transactionId,
   });
 
   /// Decodes `ChatMessageData` from `native/hub/src/dto/messages.rs`.
@@ -211,6 +232,8 @@ class ChatMessage {
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
       readReceiptUserIds: json.stringList('readReceiptUserIds'),
       replyToEventId: json.stringOrNull('replyToEventId'),
+      sendState: ChatMessageSendState.fromJson(json.stringOrNull('sendState')),
+      transactionId: json.stringOrNull('transactionId'),
     );
   }
 }

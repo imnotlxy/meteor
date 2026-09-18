@@ -283,6 +283,18 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .and_then(|()| unit())
         }
+        "retry_message" => {
+            let a: RoomTransactionArgs = parse(args)?;
+            client::retry_room_message(&a.room_id, &a.transaction_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "discard_unsent_message" => {
+            let a: RoomTransactionArgs = parse(args)?;
+            client::discard_unsent_room_message(&a.room_id, &a.transaction_id)
+                .await
+                .and_then(|()| unit())
+        }
         "report_message" => {
             let a: ReportMessageArgs = parse(args)?;
             client::report_room_message(&a.room_id, &a.event_id, a.reason)
@@ -556,6 +568,13 @@ struct RoomUserArgs {
 struct RoomEventArgs {
     room_id: String,
     event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomTransactionArgs {
+    room_id: String,
+    transaction_id: String,
 }
 
 #[derive(Deserialize)]

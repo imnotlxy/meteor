@@ -25,9 +25,9 @@ use matrix_sdk::{
         },
     },
     config::SyncSettings,
+    cross_process_lock::CrossProcessLockConfig,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     ruma::{RoomId, api::client::session::get_login_types::v3::LoginType, serde::Raw},
-    cross_process_lock::CrossProcessLockConfig,
     store::RoomLoadSettings,
 };
 use once_cell::sync::Lazy;
@@ -959,6 +959,12 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
                     match result {
                         Ok(response) => {
                             next_batch = Some(response.next_batch);
+                            // A recoverable send failure pauses the room's send
+                            // queue; a sync succeeding after failures means the
+                            // network is back, so resume queued messages.
+                            if backoff_secs > 1 {
+                                sync_client.send_queue().set_enabled(true).await;
+                            }
                             backoff_secs = 1;
                             request_room_list_refresh();
                         }

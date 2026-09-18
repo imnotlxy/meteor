@@ -335,6 +335,20 @@ abstract final class Hub {
   static Future<void> deleteMessage(String roomId, String eventId) =>
       _call('delete_message', {'roomId': roomId, 'eventId': eventId});
 
+  static Future<void> retryMessage(String roomId, String transactionId) =>
+      _call('retry_message', {
+        'roomId': roomId,
+        'transactionId': transactionId,
+      });
+
+  static Future<void> discardUnsentMessage(
+    String roomId,
+    String transactionId,
+  ) => _call('discard_unsent_message', {
+    'roomId': roomId,
+    'transactionId': transactionId,
+  });
+
   static Future<void> reportMessage({
     required String roomId,
     required String eventId,

@@ -338,6 +338,54 @@ pub async fn delete_room_message(room_id: &str, event_id: &str) -> Result<(), St
         .map_err(|error| format!("Failed to delete message: {error}"))
 }
 
+/// Resends a local echo that failed to send. Recoverable failures (network)
+/// pause the room's send queue, unrecoverable ones wedge the single request;
+/// both are cleared here so a retry is meaningful in either case.
+pub async fn retry_room_message(room_id: &str, transaction_id: &str) -> Result<(), String> {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+    let timeline = &room_timeline.timeline;
+    let item = local_echo_by_transaction_id(timeline, transaction_id)
+        .await
+        .ok_or_else(|| "Message is no longer pending".to_string())?;
+
+    if let Some(handle) = item.local_echo_send_handle() {
+        handle
+            .unwedge()
+            .await
+            .map_err(|error| format!("Failed to retry message: {error}"))?;
+    }
+    timeline.room().send_queue().set_enabled(true);
+    Ok(())
+}
+
+/// Drops a local echo that has not reached the server.
+pub async fn discard_unsent_room_message(
+    room_id: &str,
+    transaction_id: &str,
+) -> Result<(), String> {
+    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+        return Err("Room timeline is not available".to_string());
+    };
+    let item_id = TimelineEventItemId::TransactionId(transaction_id.into());
+    room_timeline
+        .timeline
+        .redact(&item_id, None)
+        .await
+        .map_err(|error| format!("Failed to discard message: {error}"))
+}
+
+async fn local_echo_by_transaction_id(
+    timeline: &matrix_sdk_ui::timeline::Timeline,
+    transaction_id: &str,
+) -> Option<EventTimelineItem> {
+    timeline.items().await.iter().find_map(|item| {
+        let event = item.as_event()?;
+        (event.transaction_id()?.as_str() == transaction_id).then(|| event.clone())
+    })
+}
+
 pub async fn report_room_message(
     room_id: &str,
     event_id: &str,

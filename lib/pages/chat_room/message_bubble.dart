@@ -552,24 +552,47 @@ class _MessageBubble extends StatelessWidget {
                       style: textStyles.senderStyle,
                     ),
                   ),
-                GestureDetector(
-                  onLongPressStart: (details) =>
-                      _showContextMenu(context, details.globalPosition),
-                  onSecondaryTapDown: (details) =>
-                      _showContextMenu(context, details.globalPosition),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-                    child: Container(
-                      padding: bubblePadding,
-                      decoration: BoxDecoration(
-                        color: bubbleColor,
-                        borderRadius: _bubbleRadius(),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (message.sendState != null)
+                      _SendStatusSlot(
+                        state: message.sendState!,
+                        onTapFailed: () => _showUnsentMessageActions(context),
                       ),
-                      clipBehavior: Clip.antiAlias,
-                      child: bubbleContent,
+                    Flexible(
+                      child: GestureDetector(
+                        onTap: message.isSendFailed
+                            ? () => _showUnsentMessageActions(context)
+                            : null,
+                        onLongPressStart: (details) =>
+                            _showContextMenu(context, details.globalPosition),
+                        onSecondaryTapDown: (details) =>
+                            _showContextMenu(context, details.globalPosition),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                          child: Container(
+                            padding: bubblePadding,
+                            decoration: BoxDecoration(
+                              color: bubbleColor,
+                              borderRadius: _bubbleRadius(),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: bubbleContent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (message.isSendFailed)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, right: 2),
+                    child: _SendFailedCaption(
+                      onTap: () => _showUnsentMessageActions(context),
                     ),
                   ),
-                ),
                 if (message.reactions.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -601,6 +624,36 @@ class _MessageBubble extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _showUnsentMessageActions(BuildContext context) async {
+    final transactionId = message.transactionId;
+    if (transactionId == null) {
+      return;
+    }
+    final action = await showModalBottomSheet<_UnsentMessageAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => _UnsentMessageActionsSheet(
+        onSelected: (action) => Navigator.of(sheetContext).pop(action),
+      ),
+    );
+    if (action == null || !context.mounted) {
+      return;
+    }
+    try {
+      switch (action) {
+        case _UnsentMessageAction.retry:
+          await Hub.retryMessage(roomId, transactionId);
+        case _UnsentMessageAction.discard:
+          await Hub.discardUnsentMessage(roomId, transactionId);
+      }
+    } on HubException catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
   }
 
   Future<void> _showReadReceipts(BuildContext context) async {
@@ -1551,6 +1604,118 @@ class _MessageReactionChip extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Sits to the left of an outgoing bubble while the message is a local echo:
+/// a spinner while sending, an error icon after failure. Nothing is rendered
+/// once the server acknowledges the event.
+class _SendStatusSlot extends StatelessWidget {
+  static const double _width = 20;
+  static const double _gap = 6;
+
+  final ChatMessageSendState state;
+  final VoidCallback onTapFailed;
+
+  const _SendStatusSlot({required this.state, required this.onTapFailed});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final indicator = switch (state) {
+      ChatMessageSendState.sending => Semantics(
+        key: const ValueKey(ChatMessageSendState.sending),
+        label: 'Sending',
+        child: SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(
+            strokeWidth: 1.6,
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+      ChatMessageSendState.failed => Semantics(
+        key: const ValueKey(ChatMessageSendState.failed),
+        button: true,
+        label: 'Not delivered. Show options.',
+        child: GestureDetector(
+          onTap: onTapFailed,
+          child: Icon(Icons.error_rounded, size: 20, color: colorScheme.error),
+        ),
+      ),
+    };
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: _gap),
+      child: SizedBox(
+        width: _width,
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          transitionBuilder: (child, animation) => ScaleTransition(
+            scale: animation,
+            child: FadeTransition(opacity: animation, child: child),
+          ),
+          child: indicator,
+        ),
+      ),
+    );
+  }
+}
+
+class _SendFailedCaption extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _SendFailedCaption({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: Text(
+          'Not delivered · Tap to retry',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.error,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _UnsentMessageAction { retry, discard }
+
+class _UnsentMessageActionsSheet extends StatelessWidget {
+  final ValueChanged<_UnsentMessageAction> onSelected;
+
+  const _UnsentMessageActionsSheet({required this.onSelected});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.refresh_rounded),
+            title: const Text('Retry'),
+            onTap: () => onSelected(_UnsentMessageAction.retry),
+          ),
+          ListTile(
+            leading: Icon(
+              Icons.delete_outline_rounded,
+              color: colorScheme.error,
+            ),
+            title: Text('Delete', style: TextStyle(color: colorScheme.error)),
+            onTap: () => onSelected(_UnsentMessageAction.discard),
+          ),
+        ],
       ),
     );
   }

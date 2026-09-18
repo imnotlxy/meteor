@@ -55,6 +55,17 @@ pub struct ChatMessageData {
     pub reactions: Vec<ChatMessageReactionData>,
     pub read_receipt_user_ids: Vec<String>,
     pub reply_to_event_id: Option<String>,
+    /// `None` once the server has acknowledged the event.
+    pub send_state: Option<ChatMessageSendState>,
+    /// Identifies a local echo for retry/discard until the remote echo arrives.
+    pub transaction_id: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatMessageSendState {
+    Sending,
+    Failed,
 }
 
 #[derive(Clone, PartialEq, Serialize)]
