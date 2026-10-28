@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:meteor/models/json.dart';
 
 /// A grouped emoji reaction attached to a chat message.
@@ -102,6 +104,9 @@ class ChatMessage {
   final String? imageThumbnailSource;
   final int? imageWidth;
   final int? imageHeight;
+
+  /// An `m.sticker` event: [body] is its alt text, not a caption.
+  final bool isSticker;
   final String? audioSource;
   final String? audioMimeType;
   final int? audioDurationMillis;
@@ -136,6 +141,21 @@ class ChatMessage {
 
   bool get hasPoll => poll != null;
 
+  /// The mxc URI of an unencrypted image, which other events can reuse.
+  String? get plainImageUrl {
+    final source = imageSource;
+    if (source == null) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(source);
+      final url = decoded is Map ? decoded['url'] : null;
+      return url is String && url.startsWith('mxc://') ? url : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// Media messages keep their attachment when edited; only the caption, which
   /// may be empty, is replaced.
   bool get hasAttachment => hasImage || hasAudio || hasFile;
@@ -145,6 +165,9 @@ class ChatMessage {
       : Duration(milliseconds: audioDurationMillis!);
 
   String get previewText {
+    if (isSticker) {
+      return 'Sticker';
+    }
     if (body.trim().isNotEmpty) {
       return body.trim().replaceAll(RegExp(r'\s+'), ' ');
     }
@@ -176,6 +199,7 @@ class ChatMessage {
     this.imageThumbnailSource,
     this.imageWidth,
     this.imageHeight,
+    this.isSticker = false,
     this.audioSource,
     this.audioMimeType,
     this.audioDurationMillis,
@@ -215,6 +239,7 @@ class ChatMessage {
       imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),
       imageWidth: json.integerOrNull('imageWidth'),
       imageHeight: json.integerOrNull('imageHeight'),
+      isSticker: json.boolean('isSticker'),
       audioSource: json.stringOrNull('audioSource'),
       audioMimeType: json.stringOrNull('audioMimeType'),
       audioDurationMillis: json.integerOrNull('audioDurationMillis'),

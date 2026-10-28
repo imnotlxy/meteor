@@ -21,6 +21,7 @@ use matrix_sdk::{
                 FormattedBody, MessageType, RoomMessageEventContent,
                 RoomMessageEventContentWithoutRelation,
             },
+            sticker::StickerEventContent,
         },
     },
 };
@@ -576,6 +577,21 @@ pub async fn forward_room_message(
             .send(content.into())
             .await
             .map_err(|error| format!("Failed to forward message: {error}"))?;
+        return Ok(());
+    }
+
+    if let Some(sticker) = source_item.content().as_sticker() {
+        let original = sticker.content();
+        let content = StickerEventContent::with_source(
+            original.body.clone(),
+            original.info.clone(),
+            original.source.clone(),
+        );
+        target_timeline
+            .timeline
+            .send(AnyMessageLikeEventContent::Sticker(content))
+            .await
+            .map_err(|error| format!("Failed to forward sticker: {error}"))?;
         return Ok(());
     }
 

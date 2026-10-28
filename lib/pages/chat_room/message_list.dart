@@ -1874,6 +1874,7 @@ class _HistoryExtentEstimator {
   static const double _bubbleVerticalPadding = 20;
   static const double _audioContentExtent = 48;
   static const double _fileContentExtent = 48;
+  static const double _stickerMaxExtent = 180;
   static const double _audioTranscriptionTopPadding = 10;
   static const double _audioTranscriptionDividerExtent = 1;
   static const double _audioTranscriptionLabelGap = 9;
@@ -2079,8 +2080,7 @@ class _HistoryExtentEstimator {
     );
     final bodyMaxWidth = maxBubbleWidth - _bubbleHorizontalPadding;
     final hasReplyPreview = message.replyToEventId != null;
-    final isImageOnly =
-        message.hasImage && message.body.isEmpty && !hasReplyPreview;
+    final isImageOnly = _HistoryExtentEstimator.isImageOnly(message);
     final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
     final imageSize = imagePreviewSize(message, imageMaxWidth);
     final imageHeight = imageSize.height;
@@ -2108,8 +2108,9 @@ class _HistoryExtentEstimator {
         ? _inlineFooterEstimateText(message, bodyStyle)
         : '';
     final textHeight =
-        message.body.isEmpty &&
-            (message.hasImage || message.hasAudio || message.hasFile)
+        message.isSticker ||
+            message.body.isEmpty &&
+                (message.hasImage || message.hasAudio || message.hasFile)
         ? 0.0
         : _estimateTextHeight(
                 _messageTextForEstimate(message) + inlineFooterText,
@@ -2184,25 +2185,36 @@ class _HistoryExtentEstimator {
     return 4 + rowCount * 24 + (rowCount - 1) * 4;
   }
 
+  /// Whether the bubble is just the image, with the footer overlaid on it.
+  /// A sticker's body is alt text rather than a caption, so it never counts.
+  static bool isImageOnly(ChatMessage message) {
+    return message.hasImage &&
+        (message.body.isEmpty || message.isSticker) &&
+        message.replyToEventId == null;
+  }
+
   static Size imagePreviewSize(ChatMessage message, double maxWidth) {
     if (!message.hasImage || maxWidth <= 0) {
       return Size.zero;
     }
 
+    final boundedWidth = message.isSticker
+        ? math.min(maxWidth, _stickerMaxExtent)
+        : maxWidth;
     final width = message.imageWidth;
     final height = message.imageHeight;
-    final maxHeight = maxWidth * 1.25;
+    final maxHeight = message.isSticker ? boundedWidth : boundedWidth * 1.25;
     final upperBound = maxHeight < 260.0 ? maxHeight : 260.0;
 
     if (width == null || height == null || width <= 0 || height <= 0) {
-      return Size(maxWidth, upperBound < 180.0 ? upperBound : 180.0);
+      return Size(boundedWidth, upperBound < 180.0 ? upperBound : 180.0);
     }
 
     final naturalWidth = width.toDouble();
     final naturalHeight = height.toDouble();
     final scale = <double>[
       1,
-      maxWidth / naturalWidth,
+      boundedWidth / naturalWidth,
       upperBound / naturalHeight,
     ].reduce((current, next) => next < current ? next : current);
 

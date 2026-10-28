@@ -290,6 +290,9 @@ fn room_media_items_after_anchor(
 }
 
 fn chat_message_to_room_media_item(message: &ChatMessageData) -> Option<RoomMediaItemData> {
+    if message.is_sticker {
+        return None;
+    }
     Some(RoomMediaItemData {
         message_id: message.id.clone(),
         image_source: message.image_source.clone()?,

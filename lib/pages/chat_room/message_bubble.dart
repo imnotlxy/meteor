@@ -9,6 +9,7 @@ enum _MessageContextAction {
   report,
   delete,
   transcribeAudio,
+  addToMyStickers,
   moreEmoji,
 }
 
@@ -25,34 +26,42 @@ TextStyle _messageBodyStyleForMessage(
 }
 
 bool _shouldUseLargeEmojiMessageStyle(ChatMessage message) {
-  return !message.isSystem &&
-      !message.hasImage &&
-      !message.hasAudio &&
-      !message.hasFile &&
-      _isShortSingleLineEmojiText(message.body);
+  if (message.isSystem ||
+      message.hasImage ||
+      message.hasAudio ||
+      message.hasFile) {
+    return false;
+  }
+  final formattedBody = message.formattedBody;
+  if (formattedBody != null &&
+      _MessageMarkupCache.instance.obtain(formattedBody).isShortEmoticonOnly) {
+    return true;
+  }
+  return _isShortSingleLineEmojiText(message.body);
 }
 
 bool _isShortSingleLineEmojiText(String text) {
-  if (text.isEmpty || text.contains('\n') || text.contains('\r')) {
+  if (text.contains('\n') || text.contains('\r')) {
     return false;
   }
+  final emojiCount = _emojiClusterCount(text);
+  return emojiCount != null && emojiCount > 0 && emojiCount <= 3;
+}
 
+/// Number of emoji in [text], or `null` if it contains anything else.
+int? _emojiClusterCount(String text) {
   final runes = text.runes.toList(growable: false);
   var index = 0;
   var emojiCount = 0;
   while (index < runes.length) {
     final nextIndex = _consumeEmojiCluster(runes, index);
     if (nextIndex == index) {
-      return false;
+      return null;
     }
-
     emojiCount++;
-    if (emojiCount > 3) {
-      return false;
-    }
     index = nextIndex;
   }
-  return emojiCount > 0;
+  return emojiCount;
 }
 
 int _consumeEmojiCluster(List<int> runes, int start) {
@@ -368,8 +377,8 @@ class _MessageBubble extends StatelessWidget {
         .clamp(0, double.infinity)
         .toDouble();
     final hasReplyPreview = message.replyToEventId != null;
-    final isImageOnly =
-        message.hasImage && message.body.isEmpty && !hasReplyPreview;
+    final isImageOnly = _HistoryExtentEstimator.isImageOnly(message);
+    final isBareSticker = message.isSticker && isImageOnly;
     final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
     final imageSize = _HistoryExtentEstimator.imagePreviewSize(
       message,
@@ -394,9 +403,9 @@ class _MessageBubble extends StatelessWidget {
             roomId: roomId,
             message: message,
             imageSize: imageSize,
-            imageBorderRadius: isImageOnly
+            imageBorderRadius: isImageOnly && !isBareSticker
                 ? BorderRadius.zero
-                : const BorderRadius.all(Radius.circular(8)),
+                : const BorderRadius.all(Radius.circular(12)),
             bodyStyle: bodyStyle,
             onOpenImage: onOpenImage,
             onMentionTap: onOpenUserProfileByUserId,
@@ -574,11 +583,15 @@ class _MessageBubble extends StatelessWidget {
                           constraints: BoxConstraints(maxWidth: maxBubbleWidth),
                           child: Container(
                             padding: bubblePadding,
-                            decoration: BoxDecoration(
-                              color: bubbleColor,
-                              borderRadius: _bubbleRadius(),
-                            ),
-                            clipBehavior: Clip.antiAlias,
+                            decoration: isBareSticker
+                                ? null
+                                : BoxDecoration(
+                                    color: bubbleColor,
+                                    borderRadius: _bubbleRadius(),
+                                  ),
+                            clipBehavior: isBareSticker
+                                ? Clip.none
+                                : Clip.antiAlias,
                             child: bubbleContent,
                           ),
                         ),
@@ -776,8 +789,37 @@ class _MessageBubble extends StatelessWidget {
           roomId: roomId,
           message: message,
         );
+      case _MessageContextAction.addToMyStickers:
+        await _addStickerToUserPack(context);
       case _MessageContextAction.moreEmoji:
         break;
+    }
+  }
+
+  Future<void> _addStickerToUserPack(BuildContext context) async {
+    final url = message.plainImageUrl;
+    if (url == null) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final packs = await Hub.addImageToUserPack(
+        image: ImagePackImage(
+          shortcode: _shortcodeSuggestion(message.body),
+          url: url,
+          body: message.body.trim().isEmpty ? null : message.body.trim(),
+          width: message.imageWidth,
+          height: message.imageHeight,
+          isEmoticon: false,
+        ),
+        roomId: roomId,
+      );
+      _ImagePackStore.instance.store(roomId, packs);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Added to your stickers')),
+      );
+    } on HubException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
     }
   }
 
@@ -824,7 +866,15 @@ class _MessageBubble extends StatelessWidget {
               title: Text('Edit'),
             ),
           ),
-        if (message.body.isNotEmpty) ...[
+        if (message.isSticker && message.plainImageUrl != null)
+          const PopupMenuItem(
+            value: _MessageContextAction.addToMyStickers,
+            child: ListTile(
+              leading: Icon(Icons.bookmark_add_outlined),
+              title: Text('Add to my stickers'),
+            ),
+          ),
+        if (message.body.isNotEmpty && !message.isSticker) ...[
           const PopupMenuItem(
             value: _MessageContextAction.selectText,
             child: ListTile(
@@ -1891,7 +1941,7 @@ class _MessageBubbleFooter extends StatelessWidget {
   /// Whether the bubble ends with a body paragraph the footer can share a
   /// line with. Tables and polls have no free trailing space to borrow.
   static bool canInlineWithBody(ChatMessage message) {
-    if (message.hasPoll || message.body.isEmpty) {
+    if (message.hasPoll || message.isSticker || message.body.isEmpty) {
       return false;
     }
     final formattedBody = message.formattedBody;
@@ -2238,9 +2288,11 @@ class _ImageMessageContent extends StatelessWidget {
           width: imageSize.width,
           height: imageSize.height,
           borderRadius: imageBorderRadius,
-          onTap: () => onOpenImage(message),
+          isSticker: message.isSticker,
+          semanticLabel: message.isSticker ? message.body : null,
+          onTap: message.isSticker ? null : () => onOpenImage(message),
         ),
-        if (message.body.isNotEmpty) ...[
+        if (message.body.isNotEmpty && !message.isSticker) ...[
           const SizedBox(height: 8),
           _MessageText(
             text: message.body,
@@ -3001,6 +3053,12 @@ class _MessageImagePreview extends StatefulWidget {
   final double width;
   final double height;
   final BorderRadius borderRadius;
+
+  /// Stickers are fetched as the original file, since thumbnails drop
+  /// animation, and drawn without a backdrop once loaded so transparent
+  /// stickers float freely.
+  final bool isSticker;
+  final String? semanticLabel;
   final VoidCallback? onTap;
 
   const _MessageImagePreview({
@@ -3010,6 +3068,8 @@ class _MessageImagePreview extends StatefulWidget {
     required this.width,
     required this.height,
     required this.borderRadius,
+    this.isSticker = false,
+    this.semanticLabel,
     this.onTap,
   });
 
@@ -3076,6 +3136,7 @@ class _MessageImagePreviewState extends State<_MessageImagePreview> {
       imageThumbnailSource: widget.imageThumbnailSource,
       width: widget.width.ceil(),
       height: widget.height.ceil(),
+      original: widget.isSticker,
     );
     _scheduleRetry();
   }
@@ -3100,6 +3161,13 @@ class _MessageImagePreviewState extends State<_MessageImagePreview> {
     setState(_syncImageRequest);
   }
 
+  Widget _decoratedImage(ColorScheme colorScheme, Widget image) {
+    if (widget.isSticker) {
+      return image;
+    }
+    return ColoredBox(color: colorScheme.surfaceContainerHighest, child: image);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -3113,25 +3181,31 @@ class _MessageImagePreviewState extends State<_MessageImagePreview> {
         child: SizedBox(
           width: widget.width,
           height: widget.height,
-          child: ColoredBox(
-            color: colorScheme.surfaceContainerHighest,
-            child: bytes == null
-                ? Icon(
+          child: bytes == null
+              ? ColoredBox(
+                  color: colorScheme.surfaceContainerHighest,
+                  child: Icon(
                     _isUnavailable
                         ? Icons.broken_image_outlined
+                        : widget.isSticker
+                        ? Icons.emoji_emotions_outlined
                         : Icons.image_outlined,
                     color: colorScheme.onSurfaceVariant,
-                  )
-                : Image.memory(
+                  ),
+                )
+              : _decoratedImage(
+                  colorScheme,
+                  Image.memory(
                     bytes,
                     fit: BoxFit.contain,
                     gaplessPlayback: true,
+                    semanticLabel: widget.semanticLabel,
                     errorBuilder: (context, error, stackTrace) => Icon(
                       Icons.broken_image_outlined,
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
-          ),
+                ),
         ),
       ),
     );

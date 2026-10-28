@@ -1,0 +1,854 @@
+part of 'chat_room_page.dart';
+
+/// Remembers the last pack list per room so the picker opens instantly and
+/// refreshes in the background.
+class _ImagePackStore {
+  static final _ImagePackStore instance = _ImagePackStore._();
+
+  final Map<String, List<ImagePack>> _packsByRoomId = {};
+
+  _ImagePackStore._();
+
+  List<ImagePack>? cached(String roomId) => _packsByRoomId[roomId];
+
+  void store(String roomId, List<ImagePack> packs) {
+    _packsByRoomId[roomId] = packs;
+  }
+}
+
+/// Shortcodes are typed between colons, so colons and whitespace are
+/// replaced; the result may be empty.
+String _sanitizeShortcode(String text) {
+  return text
+      .trim()
+      .replaceAll(RegExp(r'[\s:]+'), '_')
+      .replaceAll(RegExp(r'_+'), '_')
+      .replaceAll(RegExp(r'^_|_$'), '');
+}
+
+/// A short shortcode derived from free text such as a file name or sticker
+/// alt text.
+String _shortcodeSuggestion(String text) {
+  final shortcode = _sanitizeShortcode(text.toLowerCase());
+  if (shortcode.isEmpty) {
+    return 'sticker';
+  }
+  final runes = shortcode.runes.toList(growable: false);
+  return runes.length <= 32 ? shortcode : String.fromCharCodes(runes.take(32));
+}
+
+enum _ImagePackPickerTab { stickers, emoticons }
+
+/// What the user picked in [_ImagePackPickerSheet].
+class _ImagePackSelection {
+  final ImagePackImage image;
+  final _ImagePackPickerTab tab;
+
+  const _ImagePackSelection({required this.image, required this.tab});
+}
+
+/// Bottom sheet for sending custom stickers and inserting custom emoticons
+/// from MSC2545 image packs, and for managing the personal pack.
+class _ImagePackPickerSheet extends StatefulWidget {
+  final String roomId;
+  final ImagePicker imagePicker;
+  final bool canSendStickers;
+
+  const _ImagePackPickerSheet({
+    required this.roomId,
+    required this.imagePicker,
+    required this.canSendStickers,
+  });
+
+  @override
+  State<_ImagePackPickerSheet> createState() => _ImagePackPickerSheetState();
+}
+
+class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
+  List<ImagePack>? _packs;
+  late _ImagePackPickerTab _tab;
+  String? _selectedPackId;
+  String? _error;
+  bool _isBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tab = widget.canSendStickers
+        ? _ImagePackPickerTab.stickers
+        : _ImagePackPickerTab.emoticons;
+    _packs = _ImagePackStore.instance.cached(widget.roomId);
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final packs = await Hub.imagePacks(roomId: widget.roomId);
+      _applyPacks(packs);
+    } on HubException catch (error) {
+      if (mounted) {
+        setState(() => _error = error.message);
+      }
+    }
+  }
+
+  void _applyPacks(List<ImagePack> packs) {
+    _ImagePackStore.instance.store(widget.roomId, packs);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _packs = packs;
+      _error = null;
+    });
+  }
+
+  List<ImagePackImage> _imagesFor(ImagePack pack) =>
+      _tab == _ImagePackPickerTab.stickers ? pack.stickers : pack.emoticons;
+
+  /// The personal pack is always listed so it can be filled; other packs only
+  /// when they have images for the current tab.
+  List<ImagePack> get _visiblePacks => (_packs ?? const <ImagePack>[])
+      .where((pack) => pack.isEditable || _imagesFor(pack).isNotEmpty)
+      .toList(growable: false);
+
+  ImagePack? _selectedPack(List<ImagePack> packs) {
+    if (packs.isEmpty) {
+      return null;
+    }
+    for (final pack in packs) {
+      if (pack.id == _selectedPackId) {
+        return pack;
+      }
+    }
+    return packs.firstWhere(
+      (pack) => _imagesFor(pack).isNotEmpty,
+      orElse: () => packs.first,
+    );
+  }
+
+  Future<void> _runPackEdit(Future<List<ImagePack>> Function() edit) async {
+    setState(() {
+      _isBusy = true;
+      _error = null;
+    });
+    try {
+      _applyPacks(await edit());
+    } on HubException catch (error) {
+      if (mounted) {
+        setState(() => _error = error.message);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isBusy = false);
+      }
+    }
+  }
+
+  Future<void> _addImage() async {
+    final file = await widget.imagePicker.pickImage(
+      source: ImageSource.gallery,
+    );
+    if (file == null || !mounted) {
+      return;
+    }
+    final bytes = await file.readAsBytes();
+    final size = await _decodeImageSize(bytes);
+    if (!mounted) {
+      return;
+    }
+    if (size == null) {
+      setState(() => _error = 'This image format is not supported');
+      return;
+    }
+
+    final fileName = file.name;
+    final extensionStart = fileName.lastIndexOf('.');
+    final baseName = extensionStart > 0
+        ? fileName.substring(0, extensionStart)
+        : fileName;
+    final details = await showDialog<_NewPackImageDetails>(
+      context: context,
+      builder: (context) => _NewPackImageDialog(
+        bytes: bytes,
+        suggestedShortcode: _shortcodeSuggestion(baseName),
+        initialTab: _tab,
+      ),
+    );
+    if (details == null || !mounted) {
+      return;
+    }
+
+    await _runPackEdit(
+      () => Hub.uploadImageToUserPack(
+        image: ImagePackImage(
+          shortcode: details.shortcode,
+          url: '',
+          width: size.width.round(),
+          height: size.height.round(),
+          mimeType: file.mimeType ?? _imageMimeTypeForFileName(fileName),
+          isSticker: details.isSticker,
+          isEmoticon: details.isEmoticon,
+        ),
+        bytes: bytes,
+        roomId: widget.roomId,
+      ),
+    );
+  }
+
+  Future<void> _removeImage(ImagePackImage image) async {
+    final shouldRemove = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove :${image.shortcode}:?'),
+        content: const Text(
+          'It will no longer appear in your stickers and emoji. Messages '
+          'that already use it are not affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (shouldRemove != true || !mounted) {
+      return;
+    }
+    await _runPackEdit(
+      () => Hub.removeImageFromUserPack(
+        shortcode: image.shortcode,
+        roomId: widget.roomId,
+      ),
+    );
+  }
+
+  Future<void> _setEnabledGlobally(ImagePack pack, bool enabled) async {
+    final packRoomId = pack.roomId;
+    final stateKey = pack.stateKey;
+    if (packRoomId == null || stateKey == null) {
+      return;
+    }
+    await _runPackEdit(
+      () => Hub.setImagePackEnabledGlobally(
+        packRoomId: packRoomId,
+        stateKey: stateKey,
+        enabled: enabled,
+        roomId: widget.roomId,
+      ),
+    );
+  }
+
+  void _select(ImagePackImage image) {
+    Navigator.of(context).pop(_ImagePackSelection(image: image, tab: _tab));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final packs = _visiblePacks;
+    final selectedPack = _selectedPack(packs);
+    final sheetHeight = math.min(MediaQuery.heightOf(context) * 0.62, 560.0);
+
+    return SizedBox(
+      height: sheetHeight,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SegmentedButton<_ImagePackPickerTab>(
+              segments: [
+                ButtonSegment(
+                  value: _ImagePackPickerTab.stickers,
+                  icon: const Icon(Icons.sticky_note_2_outlined),
+                  label: const Text('Stickers'),
+                  enabled: widget.canSendStickers,
+                ),
+                const ButtonSegment(
+                  value: _ImagePackPickerTab.emoticons,
+                  icon: Icon(Icons.emoji_emotions_outlined),
+                  label: Text('Emoji'),
+                ),
+              ],
+              selected: {_tab},
+              showSelectedIcon: false,
+              onSelectionChanged: (selection) =>
+                  setState(() => _tab = selection.single),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (packs.isNotEmpty)
+            _ImagePackStrip(
+              packs: packs,
+              selectedPackId: selectedPack?.id,
+              tab: _tab,
+              onSelected: (pack) => setState(() => _selectedPackId = pack.id),
+            ),
+          SizedBox(
+            height: 2,
+            child: _isBusy ? const LinearProgressIndicator() : null,
+          ),
+          if (_error case final error?)
+            _ImagePackErrorBanner(
+              message: error,
+              onDismiss: () => setState(() => _error = null),
+            ),
+          Expanded(
+            child: _packs == null
+                ? const Center(child: CircularProgressIndicator())
+                : selectedPack == null
+                ? const SizedBox.shrink()
+                : _ImagePackContent(
+                    pack: selectedPack,
+                    images: _imagesFor(selectedPack),
+                    tab: _tab,
+                    isBusy: _isBusy,
+                    onSelect: _select,
+                    onAdd: _addImage,
+                    onRemove: _removeImage,
+                    onSetEnabledGlobally: (enabled) =>
+                        _setEnabledGlobally(selectedPack, enabled),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<Size?> _decodeImageSize(Uint8List bytes) async {
+  try {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final size = Size(
+      descriptor.width.toDouble(),
+      descriptor.height.toDouble(),
+    );
+    descriptor.dispose();
+    buffer.dispose();
+    return size.isEmpty ? null : size;
+  } on Exception {
+    return null;
+  }
+}
+
+String _imageMimeTypeForFileName(String fileName) {
+  final extension = fileName.split('.').last.toLowerCase();
+  return switch (extension) {
+    'jpg' || 'jpeg' => 'image/jpeg',
+    'gif' => 'image/gif',
+    'webp' => 'image/webp',
+    _ => 'image/png',
+  };
+}
+
+/// Horizontal row of pack icons for switching between packs.
+class _ImagePackStrip extends StatelessWidget {
+  final List<ImagePack> packs;
+  final String? selectedPackId;
+  final _ImagePackPickerTab tab;
+  final ValueChanged<ImagePack> onSelected;
+
+  const _ImagePackStrip({
+    required this.packs,
+    required this.selectedPackId,
+    required this.tab,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 56,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        itemCount: packs.length,
+        separatorBuilder: (context, index) => const SizedBox(width: 4),
+        itemBuilder: (context, index) {
+          final pack = packs[index];
+          return _ImagePackStripItem(
+            pack: pack,
+            tab: tab,
+            isSelected: pack.id == selectedPackId,
+            onTap: () => onSelected(pack),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ImagePackStripItem extends StatelessWidget {
+  final ImagePack pack;
+  final _ImagePackPickerTab tab;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _ImagePackStripItem({
+    required this.pack,
+    required this.tab,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final images = tab == _ImagePackPickerTab.stickers
+        ? pack.stickers
+        : pack.emoticons;
+    // The personal pack keeps its own icon so it stays recognizable when it
+    // holds images copied from a room pack.
+    final iconUrl =
+        pack.avatarUrl ??
+        (pack.isEditable || images.isEmpty ? null : images.first.url);
+
+    return Tooltip(
+      message: pack.displayName,
+      child: Material(
+        type: isSelected ? MaterialType.canvas : MaterialType.transparency,
+        color: isSelected ? colorScheme.secondaryContainer : null,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 56,
+            child: Center(
+              child: iconUrl == null
+                  ? Icon(
+                      pack.isEditable
+                          ? Icons.person_outline
+                          : Icons.collections_outlined,
+                      color: isSelected
+                          ? colorScheme.onSecondaryContainer
+                          : colorScheme.onSurfaceVariant,
+                    )
+                  : MxcImage(url: iconUrl, width: 36, height: 36),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ImagePackErrorBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback onDismiss;
+
+  const _ImagePackErrorBanner({required this.message, required this.onDismiss});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 4, 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(color: colorScheme.onErrorContainer),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Dismiss',
+              icon: const Icon(Icons.close),
+              color: colorScheme.onErrorContainer,
+              onPressed: onDismiss,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The selected pack: its title and actions above a grid of its images.
+class _ImagePackContent extends StatelessWidget {
+  final ImagePack pack;
+  final List<ImagePackImage> images;
+  final _ImagePackPickerTab tab;
+  final bool isBusy;
+  final ValueChanged<ImagePackImage> onSelect;
+  final VoidCallback onAdd;
+  final ValueChanged<ImagePackImage> onRemove;
+  final ValueChanged<bool> onSetEnabledGlobally;
+
+  const _ImagePackContent({
+    required this.pack,
+    required this.images,
+    required this.tab,
+    required this.isBusy,
+    required this.onSelect,
+    required this.onAdd,
+    required this.onRemove,
+    required this.onSetEnabledGlobally,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isStickers = tab == _ImagePackPickerTab.stickers;
+    final canAdd = pack.isEditable && !isBusy;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _ImagePackHeader(
+          pack: pack,
+          isBusy: isBusy,
+          onSetEnabledGlobally: onSetEnabledGlobally,
+        ),
+        Expanded(
+          child: images.isEmpty
+              ? _ImagePackEmptyState(
+                  isStickers: isStickers,
+                  isEditable: pack.isEditable,
+                  onAdd: canAdd ? onAdd : null,
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: isStickers ? 104 : 56,
+                    mainAxisSpacing: 4,
+                    crossAxisSpacing: 4,
+                  ),
+                  itemCount: images.length + (pack.isEditable ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (pack.isEditable && index == 0) {
+                      return _AddPackImageTile(onTap: canAdd ? onAdd : null);
+                    }
+                    final image = images[index - (pack.isEditable ? 1 : 0)];
+                    return _PackImageTile(
+                      image: image,
+                      padding: isStickers ? 6 : 8,
+                      onTap: () => onSelect(image),
+                      onLongPress: pack.isEditable && !isBusy
+                          ? () => onRemove(image)
+                          : null,
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ImagePackHeader extends StatelessWidget {
+  final ImagePack pack;
+  final bool isBusy;
+  final ValueChanged<bool> onSetEnabledGlobally;
+
+  const _ImagePackHeader({
+    required this.pack,
+    required this.isBusy,
+    required this.onSetEnabledGlobally,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
+    final subtitle = switch (pack.source) {
+      ImagePackSource.user => 'Your personal pack · long-press to remove',
+      ImagePackSource.room => 'Room pack',
+      ImagePackSource.global => 'Room pack enabled in all rooms',
+    };
+
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(20, 8, 12, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  pack.displayName,
+                  style: textTheme.titleSmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  subtitle,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!pack.isEditable) ...[
+            Text('All rooms', style: textTheme.labelMedium),
+            const SizedBox(width: 8),
+            Switch(
+              value: pack.isEnabledGlobally,
+              onChanged: isBusy ? null : onSetEnabledGlobally,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PackImageTile extends StatelessWidget {
+  final ImagePackImage image;
+  final double padding;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  const _PackImageTile({
+    required this.image,
+    required this.padding,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: ':${image.shortcode}:',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        onLongPress: onLongPress,
+        onSecondaryTap: onLongPress,
+        child: Padding(
+          padding: EdgeInsets.all(padding),
+          child: LayoutBuilder(
+            builder: (context, constraints) => MxcImage(
+              url: image.url,
+              width: constraints.maxWidth,
+              height: constraints.maxHeight,
+              semanticLabel: image.label,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddPackImageTile extends StatelessWidget {
+  final VoidCallback? onTap;
+
+  const _AddPackImageTile({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: Material(
+        color: colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Tooltip(
+            message: 'Add to my pack',
+            child: Icon(
+              Icons.add_photo_alternate_outlined,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ImagePackEmptyState extends StatelessWidget {
+  final bool isStickers;
+  final bool isEditable;
+  final VoidCallback? onAdd;
+
+  const _ImagePackEmptyState({
+    required this.isStickers,
+    required this.isEditable,
+    required this.onAdd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
+    final kind = isStickers ? 'stickers' : 'custom emoji';
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isStickers
+                  ? Icons.sticky_note_2_outlined
+                  : Icons.emoji_emotions_outlined,
+              size: 48,
+              color: colorScheme.primary,
+            ),
+            const SizedBox(height: 12),
+            Text('No $kind yet', style: textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              isEditable
+                  ? 'Add images from your device, or long-press a sticker '
+                        'someone sent and choose "Add to my stickers". Room '
+                        'packs show up here too.'
+                  : 'This pack has no $kind.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (isEditable) ...[
+              const SizedBox(height: 16),
+              FilledButton.tonalIcon(
+                onPressed: onAdd,
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(isStickers ? 'Add sticker' : 'Add emoji'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NewPackImageDetails {
+  final String shortcode;
+  final bool isSticker;
+  final bool isEmoticon;
+
+  const _NewPackImageDetails({
+    required this.shortcode,
+    required this.isSticker,
+    required this.isEmoticon,
+  });
+}
+
+/// Asks for the shortcode and usage of an image being added to the personal
+/// pack.
+class _NewPackImageDialog extends StatefulWidget {
+  final Uint8List bytes;
+  final String suggestedShortcode;
+  final _ImagePackPickerTab initialTab;
+
+  const _NewPackImageDialog({
+    required this.bytes,
+    required this.suggestedShortcode,
+    required this.initialTab,
+  });
+
+  @override
+  State<_NewPackImageDialog> createState() => _NewPackImageDialogState();
+}
+
+class _NewPackImageDialogState extends State<_NewPackImageDialog> {
+  late final TextEditingController _shortcodeController = TextEditingController(
+    text: widget.suggestedShortcode,
+  );
+  late Set<_ImagePackPickerTab> _usages = {widget.initialTab};
+
+  @override
+  void dispose() {
+    _shortcodeController.dispose();
+    super.dispose();
+  }
+
+  String get _shortcode => _sanitizeShortcode(_shortcodeController.text);
+
+  void _submit() {
+    final shortcode = _shortcode;
+    if (shortcode.isEmpty) {
+      return;
+    }
+    Navigator.of(context).pop(
+      _NewPackImageDetails(
+        shortcode: shortcode,
+        isSticker: _usages.contains(_ImagePackPickerTab.stickers),
+        isEmoticon: _usages.contains(_ImagePackPickerTab.emoticons),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return AlertDialog(
+      title: const Text('Add to my pack'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              height: 128,
+              width: 128,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Image.memory(widget.bytes, fit: BoxFit.contain),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _shortcodeController,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Shortcode',
+                prefixText: ':',
+                suffixText: ':',
+                helperText: 'Type it between colons to use it as emoji',
+              ),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 16),
+            SegmentedButton<_ImagePackPickerTab>(
+              segments: const [
+                ButtonSegment(
+                  value: _ImagePackPickerTab.stickers,
+                  label: Text('Sticker'),
+                ),
+                ButtonSegment(
+                  value: _ImagePackPickerTab.emoticons,
+                  label: Text('Emoji'),
+                ),
+              ],
+              selected: _usages,
+              multiSelectionEnabled: true,
+              onSelectionChanged: (selection) =>
+                  setState(() => _usages = selection),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _shortcode.isEmpty ? null : _submit,
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}

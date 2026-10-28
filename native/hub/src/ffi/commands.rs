@@ -7,7 +7,7 @@
 
 use super::runtime::CommandOutput;
 use crate::client;
-use crate::dto::{ChatMessageData, RoomMediaItemData, RoomMediaPageDirection};
+use crate::dto::{ChatMessageData, ImagePackImageData, RoomMediaItemData, RoomMediaPageDirection};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 type CommandResult = Result<CommandOutput, String>;
@@ -216,9 +216,16 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.image_thumbnail_source.as_deref(),
                 a.width,
                 a.height,
+                a.original,
             )
             .await
             .map(optional_bytes)
+        }
+        "mxc_image" => {
+            let a: MxcImageArgs = parse(args)?;
+            client::get_mxc_image(&a.url, a.width, a.height, a.original)
+                .await
+                .map(optional_bytes)
         }
         "message_audio" => {
             let a: MessageAudioArgs = parse(args)?;
@@ -338,6 +345,44 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let added =
                 client::toggle_room_message_reaction(&a.room_id, &a.event_id, &a.key).await?;
             CommandOutput::json(&added)
+        }
+        "image_packs" => {
+            let a: OptionalRoomArgs = parse(args)?;
+            CommandOutput::json(&client::image_packs(a.room_id.as_deref()).await?)
+        }
+        "send_sticker" => {
+            let a: SendStickerArgs = parse(args)?;
+            client::send_sticker(&a.room_id, a.image, a.reply_to_event_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "add_image_to_user_pack" => {
+            let a: AddImageToUserPackArgs = parse(args)?;
+            let packs = client::add_image_to_user_pack(a.image, a.room_id.as_deref()).await?;
+            CommandOutput::json(&packs)
+        }
+        "upload_image_to_user_pack" => {
+            let a: AddImageToUserPackArgs = parse(args)?;
+            let packs =
+                client::upload_image_to_user_pack(a.image, payload, a.room_id.as_deref()).await?;
+            CommandOutput::json(&packs)
+        }
+        "remove_image_from_user_pack" => {
+            let a: RemoveImageFromUserPackArgs = parse(args)?;
+            let packs =
+                client::remove_image_from_user_pack(&a.shortcode, a.room_id.as_deref()).await?;
+            CommandOutput::json(&packs)
+        }
+        "set_image_pack_enabled_globally" => {
+            let a: SetImagePackEnabledGloballyArgs = parse(args)?;
+            let packs = client::set_image_pack_enabled_globally(
+                &a.pack_room_id,
+                &a.state_key,
+                a.enabled,
+                a.room_id.as_deref(),
+            )
+            .await?;
+            CommandOutput::json(&packs)
         }
         "send_poll" => {
             let a: SendPollArgs = parse(args)?;
@@ -581,6 +626,44 @@ struct RoomArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct OptionalRoomArgs {
+    room_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendStickerArgs {
+    room_id: String,
+    image: ImagePackImageData,
+    reply_to_event_id: Option<String>,
+}
+
+/// `room_id` only scopes the pack list returned after the edit.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddImageToUserPackArgs {
+    image: ImagePackImageData,
+    room_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoveImageFromUserPackArgs {
+    shortcode: String,
+    room_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetImagePackEnabledGloballyArgs {
+    pack_room_id: String,
+    state_key: String,
+    enabled: bool,
+    room_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct UserArgs {
     user_id: String,
 }
@@ -736,6 +819,18 @@ struct MessageImageArgs {
     image_thumbnail_source: Option<String>,
     width: u32,
     height: u32,
+    #[serde(default)]
+    original: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MxcImageArgs {
+    url: String,
+    width: u32,
+    height: u32,
+    #[serde(default)]
+    original: bool,
 }
 
 #[derive(Deserialize)]

@@ -62,6 +62,7 @@ class _MessageImageRepository {
     required String? imageThumbnailSource,
     required int width,
     required int height,
+    bool original = false,
   }) async {
     final key = buildKey(roomId, imageSource);
     final requestedLongSide = width > height ? width : height;
@@ -97,6 +98,7 @@ class _MessageImageRepository {
         imageThumbnailSource: imageThumbnailSource,
         width: width.clamp(1, 2048).toInt(),
         height: height.clamp(1, 2048).toInt(),
+        original: original,
       );
     } on HubException {
       bytes = null;

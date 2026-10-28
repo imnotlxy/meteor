@@ -12,7 +12,11 @@ use matrix_sdk::{
         events::{
             MessageLikeEventType,
             poll::start::PollKind,
-            room::message::{FormattedBody, MessageType},
+            room::{
+                MediaSource,
+                message::{FormattedBody, MessageType},
+            },
+            sticker::StickerEventContent,
         },
     },
 };
@@ -99,6 +103,7 @@ pub(super) fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
     if content
         .as_message()
         .is_some_and(timeline_message_is_visible)
+        || content.is_sticker()
         || content.is_poll()
         || content.is_unable_to_decrypt()
         || poll_preview_from_event(event).is_some()
@@ -151,6 +156,16 @@ pub(super) fn timeline_item_to_chat_message(
                 return None;
             }
             message_body_and_media_previews(message)
+        } else if let Some(sticker) = content.as_sticker() {
+            let sticker = sticker.content();
+            (
+                sticker.body.clone(),
+                None,
+                sticker_preview_data(sticker),
+                None,
+                None,
+                false,
+            )
         } else if let Some(poll_state) = poll_state {
             (
                 poll_state.results().question,
@@ -198,7 +213,11 @@ pub(super) fn timeline_item_to_chat_message(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let is_system = !content.is_message() && !content.is_poll() && !content.is_unable_to_decrypt();
+    let is_sticker = content.is_sticker();
+    let is_system = !content.is_message()
+        && !is_sticker
+        && !content.is_poll()
+        && !content.is_unable_to_decrypt();
     let can_delete = event_id.is_some()
         && !is_system
         && !content.is_redacted()
@@ -250,6 +269,7 @@ pub(super) fn timeline_item_to_chat_message(
             .and_then(|image| image.thumbnail_source.clone()),
         image_width: image_preview.as_ref().and_then(|image| image.width),
         image_height: image_preview.and_then(|image| image.height),
+        is_sticker,
         audio_source: audio_preview.as_ref().map(|audio| audio.source.clone()),
         audio_mime_type: audio_preview
             .as_ref()
@@ -673,6 +693,23 @@ fn image_preview_data(
         thumbnail_source,
         width,
         height,
+    })
+}
+
+/// Thumbnails would flatten animated stickers, so only the original is offered.
+fn sticker_preview_data(sticker: &StickerEventContent) -> Option<MessageImagePreviewData> {
+    let source = MediaSource::from(sticker.source.clone());
+    Some(MessageImagePreviewData {
+        source: serde_json::to_string(&source).ok()?,
+        thumbnail_source: None,
+        width: sticker
+            .info
+            .width
+            .and_then(|width| u32::try_from(width).ok()),
+        height: sticker
+            .info
+            .height
+            .and_then(|height| u32::try_from(height).ok()),
     })
 }
 

@@ -213,7 +213,9 @@ class _MessageParagraphState extends State<_MessageParagraph> {
             alignment: PlaceholderAlignment.middle,
             child: SizedBox(width: trailingInset, height: 1),
           );
-    if (content.runs.isEmpty && content.linkRanges.isEmpty) {
+    if (content.runs.isEmpty &&
+        content.linkRanges.isEmpty &&
+        content.inlineImages.isEmpty) {
       if (trailingPlaceholder == null) {
         return TextSpan(text: text, style: style);
       }
@@ -230,9 +232,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     var cursor = 0;
     if (content.runs.isNotEmpty) {
       for (final run in content.runs) {
-        if (run.start > cursor) {
-          children.add(TextSpan(text: text.substring(cursor, run.start)));
-        }
+        _addTextWithInlineImages(children, content, cursor, run.start);
         var runStyle = _styleForMarkupRun(style, run);
         if (run.code && !content.isInsideCodeBlock(run.start)) {
           runStyle = runStyle.copyWith(
@@ -259,9 +259,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       }
     } else {
       for (final link in content.linkRanges) {
-        if (link.start > cursor) {
-          children.add(TextSpan(text: text.substring(cursor, link.start)));
-        }
+        _addTextWithInlineImages(children, content, cursor, link.start);
         children.add(
           TextSpan(
             text: text.substring(link.start, link.end),
@@ -273,13 +271,44 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         cursor = link.end;
       }
     }
-    if (cursor < text.length) {
-      children.add(TextSpan(text: text.substring(cursor)));
-    }
+    _addTextWithInlineImages(children, content, cursor, text.length);
     if (trailingPlaceholder != null) {
       children.add(trailingPlaceholder);
     }
     return TextSpan(style: style, children: children);
+  }
+
+  /// Inline images never fall inside a markup run, so only the unstyled gaps
+  /// between runs need to be split around them.
+  void _addTextWithInlineImages(
+    List<InlineSpan> children,
+    _MessageParagraphContent content,
+    int start,
+    int end,
+  ) {
+    final text = content.text;
+    var cursor = start;
+    for (final image in content.inlineImages) {
+      if (image.offset < start || image.offset >= end) {
+        continue;
+      }
+      if (image.offset > cursor) {
+        children.add(TextSpan(text: text.substring(cursor, image.offset)));
+      }
+      children.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: _InlineMessageImage(
+            image: image,
+            fontSize: widget.style.fontSize ?? 14,
+          ),
+        ),
+      );
+      cursor = image.offset + 1;
+    }
+    if (cursor < end) {
+      children.add(TextSpan(text: text.substring(cursor, end)));
+    }
   }
 
   TapGestureRecognizer _linkRecognizer(String url) {
@@ -305,6 +334,36 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   }
 }
 
+/// A custom emoticon sized to the surrounding text, or another mxc image
+/// bounded so it cannot dominate the message.
+class _InlineMessageImage extends StatelessWidget {
+  static const double _emoticonScale = 1.3;
+  static const double _maxImageHeight = 128;
+
+  final _MessageInlineImage image;
+  final double fontSize;
+
+  const _InlineMessageImage({required this.image, required this.fontSize});
+
+  @override
+  Widget build(BuildContext context) {
+    final scaledFontSize = MediaQuery.textScalerOf(context).scale(fontSize);
+    final height = image.isEmoticon
+        ? scaledFontSize * _emoticonScale
+        : _maxImageHeight;
+    final picture = MxcImage(
+      url: image.url,
+      height: height,
+      original: image.isEmoticon,
+      semanticLabel: image.alt,
+    );
+    if (image.alt.isEmpty || !_supportsInlineMessageSelection) {
+      return picture;
+    }
+    return Tooltip(message: image.alt, child: picture);
+  }
+}
+
 /// The plain text of a paragraph plus the ranges that need styling or
 /// decoration, resolved from either Matrix HTML or plain-text conventions.
 class _MessageParagraphContent {
@@ -319,6 +378,7 @@ class _MessageParagraphContent {
   final List<_MessageTextRange> codeBlockRanges;
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
+  final List<_MessageInlineImage> inlineImages;
 
   const _MessageParagraphContent({
     required this.text,
@@ -327,6 +387,7 @@ class _MessageParagraphContent {
     required this.codeBlockRanges,
     required this.linkRanges,
     required this.mentionRanges,
+    required this.inlineImages,
   });
 
   static _MessageParagraphContent resolve({
@@ -340,7 +401,8 @@ class _MessageParagraphContent {
         markup == null ||
         (markup.quoteRanges.isEmpty &&
             markup.runs.isEmpty &&
-            markup.linkRanges.isEmpty);
+            markup.linkRanges.isEmpty &&
+            markup.inlineImages.isEmpty);
     final plainTextQuoteMarkup = canParsePlainTextQuotes
         ? _PlainTextQuoteParser(markup?.text ?? text).parse()
         : null;
@@ -365,6 +427,7 @@ class _MessageParagraphContent {
       codeBlockRanges: markup?.codeBlockRanges ?? const <_MessageTextRange>[],
       linkRanges: linkRanges,
       mentionRanges: markup?.mentionRanges ?? const <_MessageMentionRange>[],
+      inlineImages: markup?.inlineImages ?? const <_MessageInlineImage>[],
     );
   }
 
@@ -1023,6 +1086,7 @@ class _MessageMarkup {
   final List<_MessageTextRange> codeBlockRanges;
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
+  final List<_MessageInlineImage> inlineImages;
 
   const _MessageMarkup({
     required this.text,
@@ -1031,6 +1095,44 @@ class _MessageMarkup {
     required this.codeBlockRanges,
     required this.linkRanges,
     required this.mentionRanges,
+    required this.inlineImages,
+  });
+
+  /// Whether the markup is nothing but one to three custom emoticons,
+  /// optionally mixed with standard emoji, which is shown enlarged like an
+  /// emoji-only message.
+  bool get isShortEmoticonOnly {
+    if (inlineImages.isEmpty ||
+        inlineImages.length > 3 ||
+        inlineImages.any((image) => !image.isEmoticon)) {
+      return false;
+    }
+    final remainder = text
+        .replaceAll(_MessageInlineImage.placeholder, '')
+        .replaceAll(RegExp(r'\s+'), '');
+    if (remainder.isEmpty) {
+      return true;
+    }
+    final emojiCount = _emojiClusterCount(remainder);
+    return emojiCount != null && emojiCount + inlineImages.length <= 3;
+  }
+}
+
+/// An `<img>` in message HTML. Its text range holds a single
+/// [placeholder] character so offsets match the [WidgetSpan] it becomes.
+class _MessageInlineImage {
+  static const String placeholder = '\uFFFC';
+
+  final int offset;
+  final String url;
+  final String alt;
+  final bool isEmoticon;
+
+  const _MessageInlineImage({
+    required this.offset,
+    required this.url,
+    required this.alt,
+    required this.isEmoticon,
   });
 }
 
@@ -1205,6 +1307,23 @@ String parseMessageHtmlForTesting(String html) {
   return _MessageHtmlParser(html).parse().text;
 }
 
+/// The inline images of [html] as `(offset, url, alt, isEmoticon)` records.
+@visibleForTesting
+List<(int, String, String, bool)> parseMessageHtmlImagesForTesting(
+  String html,
+) {
+  return _MessageHtmlParser(html)
+      .parse()
+      .inlineImages
+      .map((image) => (image.offset, image.url, image.alt, image.isEmoticon))
+      .toList(growable: false);
+}
+
+@visibleForTesting
+bool isShortEmoticonOnlyHtmlForTesting(String html) {
+  return _MessageHtmlParser(html).parse().isShortEmoticonOnly;
+}
+
 class _MessageHtmlParser {
   static const List<String> _unorderedListMarkers = ['•', '◦', '▪'];
 
@@ -1213,6 +1332,7 @@ class _MessageHtmlParser {
   final List<_MessageMarkupRun> _runs = [];
   final List<_MessageTextRange> _quoteRanges = [];
   final List<_MessageTextRange> _codeBlockRanges = [];
+  final List<_MessageInlineImage> _inlineImages = [];
   final List<_MessageMarkupStyle> _styleStack = [const _MessageMarkupStyle()];
   final List<int> _quoteStartStack = [];
   final List<int> _codeBlockStartStack = [];
@@ -1308,6 +1428,9 @@ class _MessageHtmlParser {
           ),
         )
         .toList(growable: false);
+    final inlineImages = _inlineImages
+        .where((image) => image.offset < text.length)
+        .toList(growable: false);
     return _MessageMarkup(
       text: text,
       runs: runs,
@@ -1315,6 +1438,7 @@ class _MessageHtmlParser {
       codeBlockRanges: codeBlockRanges,
       linkRanges: linkRanges,
       mentionRanges: mentionRanges,
+      inlineImages: inlineImages,
     );
   }
 
@@ -1331,6 +1455,14 @@ class _MessageHtmlParser {
         : trimmed.substring(0, isSelfClosing ? trimmed.length - 1 : null);
     final tagName = _tagName(body).toLowerCase();
     if (tagName.isEmpty) {
+      return;
+    }
+
+    // `img` is a void element: it must neither push nor pop a style.
+    if (tagName == 'img') {
+      if (!isClosing) {
+        _appendInlineImage(body);
+      }
       return;
     }
 
@@ -1502,6 +1634,31 @@ class _MessageHtmlParser {
     }
   }
 
+  /// Only mxc images are rendered, since fetching other URLs would leak the
+  /// reader's IP address; anything else falls back to its alt text.
+  void _appendInlineImage(String rawBody) {
+    final src = _extractAttribute(rawBody, 'src');
+    final alt = _decodeEntities(
+      _extractAttribute(rawBody, 'alt') ??
+          _extractAttribute(rawBody, 'title') ??
+          '',
+    );
+    if (src == null || !src.startsWith('mxc://')) {
+      _appendText(alt);
+      return;
+    }
+
+    _inlineImages.add(
+      _MessageInlineImage(
+        offset: _buffer.length,
+        url: src,
+        alt: alt,
+        isEmoticon: _isEmoticonImage(rawBody, alt),
+      ),
+    );
+    _buffer.write(_MessageInlineImage.placeholder);
+  }
+
   void _appendNewline() {
     if (_buffer.isEmpty || _buffer.toString().endsWith('\n')) {
       return;
@@ -1548,10 +1705,27 @@ class _MessageHtmlParser {
 
   String? _extractAttribute(String body, String attribute) {
     final pattern = RegExp(
-      attribute + r'''\s*=\s*["']([^"']*)["']''',
+      r'(?:^|\s)' + attribute + r'''\s*=\s*(?:"([^"]*)"|'([^']*)')''',
       caseSensitive: false,
     );
-    return pattern.firstMatch(body)?.group(1);
+    final match = pattern.firstMatch(body);
+    return match?.group(1) ?? match?.group(2);
+  }
+
+  /// The SDK's HTML sanitizer drops `data-mx-emoticon`, so the `:shortcode:`
+  /// alt or title that MSC2545 senders also write is accepted as the marker.
+  bool _isEmoticonImage(String rawBody, String alt) {
+    final shortcodePattern = RegExp(r'^:[^:\s]+:$');
+    return _hasAttribute(rawBody, 'data-mx-emoticon') ||
+        shortcodePattern.hasMatch(alt) ||
+        shortcodePattern.hasMatch(_extractAttribute(rawBody, 'title') ?? '');
+  }
+
+  bool _hasAttribute(String body, String attribute) {
+    return RegExp(
+      r'(?:^|\s)' + RegExp.escape(attribute) + r'(?=[\s=/]|$)',
+      caseSensitive: false,
+    ).hasMatch(body);
   }
 
   String _trimTrailingNewlines(String text) {

@@ -3,6 +3,7 @@
 mod account;
 mod devices;
 mod discovery;
+mod image_packs;
 mod media;
 mod messages;
 mod push;
@@ -21,8 +22,13 @@ pub use account::{
 };
 pub use devices::{delete_device, list_devices, rename_device};
 pub use discovery::{discover_public_rooms, join_discovered_room, search_direct_chat_users};
+pub use image_packs::{
+    add_image_to_user_pack, image_packs, remove_image_from_user_pack, send_sticker,
+    set_image_pack_enabled_globally, upload_image_to_user_pack,
+};
 pub use media::{
-    get_account_avatar, get_message_audio, get_message_image, get_room_avatar, save_message_file,
+    get_account_avatar, get_message_audio, get_message_image, get_mxc_image, get_room_avatar,
+    save_message_file,
 };
 pub use messages::{
     delete_room_message, discard_unsent_room_message, edit_room_message, end_room_poll,
@@ -33,8 +39,9 @@ pub use messages::{
 pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};
 pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_details,
-    get_room_members, invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite,
-    set_my_room_nickname, set_room_direct, set_room_pinned, unban_user_from_room,
+    get_room_members, invite_user_to_room, leave_joined_room, mark_room_as_read,
+    reject_room_invite, set_my_room_nickname, set_room_direct, set_room_pinned,
+    unban_user_from_room,
 };
 pub use session::{
     configure_app_data_dir, current_sync_state, login, logout, oauth_abort_login,

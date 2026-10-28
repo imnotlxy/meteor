@@ -37,6 +37,38 @@ pub async fn get_account_avatar(
     get_avatar_media(&client, avatar_url, width, height).await
 }
 
+/// Inline images such as custom emoticons are addressed only by their mxc URI.
+/// `original` skips the thumbnail so animated images keep their frames.
+pub async fn get_mxc_image(
+    url: &str,
+    width: u32,
+    height: u32,
+    original: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    let client = current_client().await?;
+    if !original {
+        return get_avatar_media(&client, url, width, height).await;
+    }
+    if url.is_empty() {
+        return Ok(None);
+    }
+
+    let request = MediaRequestParameters {
+        source: MediaSource::Plain(matrix_sdk::ruma::OwnedMxcUri::from(url.to_owned())),
+        format: MediaFormat::File,
+    };
+    match timeout(
+        MESSAGE_IMAGE_DOWNLOAD_TIMEOUT,
+        client.media().get_media_content(&request, true),
+    )
+    .await
+    {
+        Ok(Ok(bytes)) => Ok(Some(bytes)),
+        Ok(Err(error)) => Err(format!("Failed to load image: {error}")),
+        Err(_) => Err("Failed to load image: timed out".to_string()),
+    }
+}
+
 async fn get_avatar_media(
     client: &Client,
     avatar_url: &str,
@@ -82,6 +114,7 @@ pub async fn get_message_image(
     image_thumbnail_source: Option<&str>,
     width: u32,
     height: u32,
+    original: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
@@ -100,14 +133,16 @@ pub async fn get_message_image(
     let media = client.media();
 
     let requests = [
-        Some((
-            "generated thumbnail",
-            MediaRequestParameters {
-                source: source.clone(),
-                format: MediaFormat::Thumbnail(thumbnail_settings),
-            },
-        )),
-        thumbnail_source.map(|source| {
+        (!original).then(|| {
+            (
+                "generated thumbnail",
+                MediaRequestParameters {
+                    source: source.clone(),
+                    format: MediaFormat::Thumbnail(thumbnail_settings),
+                },
+            )
+        }),
+        thumbnail_source.filter(|_| !original).map(|source| {
             (
                 "event thumbnail",
                 MediaRequestParameters {

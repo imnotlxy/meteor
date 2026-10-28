@@ -36,6 +36,8 @@ pub struct ChatMessageData {
     pub image_thumbnail_source: Option<String>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
+    /// `m.sticker` events reuse the image fields but render without a bubble.
+    pub is_sticker: bool,
     pub audio_source: Option<String>,
     pub audio_mime_type: Option<String>,
     pub audio_duration_millis: Option<u32>,

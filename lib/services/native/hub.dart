@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/models/room_details.dart';
@@ -248,12 +249,28 @@ abstract final class Hub {
     String? imageThumbnailSource,
     required int width,
     required int height,
+    bool original = false,
   }) => _bytes('message_image', {
     'roomId': roomId,
     'imageSource': imageSource,
     'imageThumbnailSource': imageThumbnailSource,
     'width': width,
     'height': height,
+    'original': original,
+  });
+
+  /// Fetches an image addressed only by its mxc URI, such as an inline
+  /// emoticon; [original] skips thumbnailing so animations survive.
+  static Future<Uint8List?> mxcImage({
+    required String url,
+    required int width,
+    required int height,
+    bool original = false,
+  }) => _bytes('mxc_image', {
+    'url': url,
+    'width': width,
+    'height': height,
+    'original': original,
   });
 
   static Future<Uint8List?> messageAudio({
@@ -403,6 +420,68 @@ abstract final class Hub {
     });
     return result.value as bool;
   }
+
+  // Stickers and image packs (MSC2545)
+
+  /// The user's personal pack first, then packs of [roomId], then room packs
+  /// enabled in every room.
+  static Future<List<ImagePack>> imagePacks({String? roomId}) =>
+      _decodeList('image_packs', {'roomId': roomId}, ImagePack.fromJson);
+
+  static Future<void> sendSticker({
+    required String roomId,
+    required ImagePackImage image,
+    String? replyToEventId,
+  }) => _call('send_sticker', {
+    'roomId': roomId,
+    'image': image.toJson(),
+    'replyToEventId': replyToEventId,
+  });
+
+  /// Pack edits answer with the refreshed pack list for [roomId].
+  static Future<List<ImagePack>> addImageToUserPack({
+    required ImagePackImage image,
+    String? roomId,
+  }) => _decodeList('add_image_to_user_pack', {
+    'image': image.toJson(),
+    'roomId': roomId,
+  }, ImagePack.fromJson);
+
+  /// Uploads [bytes] and adds them to the personal pack; the `url` of [image]
+  /// is replaced by the uploaded content URI.
+  static Future<List<ImagePack>> uploadImageToUserPack({
+    required ImagePackImage image,
+    required Uint8List bytes,
+    String? roomId,
+  }) async {
+    final result = await _run('upload_image_to_user_pack', {
+      'image': image.toJson(),
+      'roomId': roomId,
+    }, bytes);
+    return (result.value as List<Object?>)
+        .map((item) => ImagePack.fromJson(item as JsonMap))
+        .toList();
+  }
+
+  static Future<List<ImagePack>> removeImageFromUserPack({
+    required String shortcode,
+    String? roomId,
+  }) => _decodeList('remove_image_from_user_pack', {
+    'shortcode': shortcode,
+    'roomId': roomId,
+  }, ImagePack.fromJson);
+
+  static Future<List<ImagePack>> setImagePackEnabledGlobally({
+    required String packRoomId,
+    required String stateKey,
+    required bool enabled,
+    String? roomId,
+  }) => _decodeList('set_image_pack_enabled_globally', {
+    'packRoomId': packRoomId,
+    'stateKey': stateKey,
+    'enabled': enabled,
+    'roomId': roomId,
+  }, ImagePack.fromJson);
 
   static Future<void> sendPoll({
     required String roomId,

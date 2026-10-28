@@ -19,6 +19,7 @@ class _ComposeBar extends StatelessWidget {
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
   final VoidCallback onClearPendingVoiceRecording;
   final Future<void> Function() onCreatePoll;
+  final VoidCallback onOpenImagePacks;
   final VoidCallback onCancelReply;
   final VoidCallback onCancelEdit;
 
@@ -41,6 +42,7 @@ class _ComposeBar extends StatelessWidget {
     required this.onFinishVoiceRecording,
     required this.onClearPendingVoiceRecording,
     required this.onCreatePoll,
+    required this.onOpenImagePacks,
     required this.onCancelReply,
     required this.onCancelEdit,
   });
@@ -109,6 +111,7 @@ class _ComposeBar extends StatelessWidget {
                       onFinishVoiceRecording: onFinishVoiceRecording,
                       onClearPendingVoiceRecording:
                           onClearPendingVoiceRecording,
+                      onOpenImagePacks: onOpenImagePacks,
                     ),
                   ),
                 ],
@@ -328,6 +331,7 @@ class _ComposeInputField extends StatelessWidget {
   final Future<void> Function() onStartVoiceRecording;
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
   final VoidCallback onClearPendingVoiceRecording;
+  final VoidCallback onOpenImagePacks;
 
   const _ComposeInputField({
     required this.textController,
@@ -341,6 +345,7 @@ class _ComposeInputField extends StatelessWidget {
     required this.onStartVoiceRecording,
     required this.onFinishVoiceRecording,
     required this.onClearPendingVoiceRecording,
+    required this.onOpenImagePacks,
   });
 
   @override
@@ -348,6 +353,7 @@ class _ComposeInputField extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     final pendingRecording = pendingVoiceRecording;
+    final isTyping = !isRecordingVoice && pendingRecording == null;
 
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
@@ -384,6 +390,13 @@ class _ComposeInputField extends StatelessWidget {
                     ),
             ),
           ),
+          if (isTyping)
+            IconButton(
+              tooltip: 'Stickers and emoji',
+              onPressed: onOpenImagePacks,
+              icon: const Icon(Icons.emoji_emotions_outlined),
+              color: colorScheme.onSurfaceVariant,
+            ),
           _ComposeActionButton(
             canSend: canSend,
             isEditing: isEditing,

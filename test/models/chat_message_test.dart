@@ -38,6 +38,7 @@ void main() {
       'canEdit': false,
       'isEdited': false,
       'isVoiceMessage': false,
+      'isSticker': false,
       'reactions': <Object>[],
       'readReceiptUserIds': <Object>[],
       'audioWaveform': <Object>[],
@@ -47,5 +48,20 @@ void main() {
 
     expect(message.replyToEventId, r'$original');
     expect(message.isSending, isTrue);
+  });
+
+  test('stickers preview as stickers and expose their mxc URI', () {
+    final message = ChatMessage(
+      id: 'id',
+      senderId: '@sticker:localhost',
+      senderName: 'sticker',
+      body: 'A waving cat',
+      imageSource: '{"url":"mxc://localhost/cat"}',
+      isSticker: true,
+      timestamp: DateTime(2026),
+    );
+
+    expect(message.previewText, 'Sticker');
+    expect(message.plainImageUrl, 'mxc://localhost/cat');
   });
 }

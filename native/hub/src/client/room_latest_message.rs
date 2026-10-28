@@ -29,6 +29,8 @@ use matrix_sdk::{
 };
 use std::collections::{HashMap, HashSet};
 
+const STICKER_PREVIEW: &str = "Sticker";
+
 struct LatestVisibleEvent {
     content: String,
     sender_id: String,
@@ -176,9 +178,10 @@ fn latest_visible_event(
     }
 
     let (content, is_system) = match event.raw().deserialize().ok()? {
-        AnySyncTimelineEvent::MessageLike(message_like) => {
-            (visible_message_like_content(event, message_like, scan_state)?, false)
-        }
+        AnySyncTimelineEvent::MessageLike(message_like) => (
+            visible_message_like_content(event, message_like, scan_state)?,
+            false,
+        ),
         AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(SyncStateEvent::Original(
             member,
         ))) => (member_event_content(&member)?, true),
@@ -201,6 +204,10 @@ fn visible_message_like_content(
     match message_like {
         AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
             visible_room_message_content(message, scan_state)
+        }
+        AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
+            (!scan_state.redacted_event_ids.contains(&sticker.event_id))
+                .then(|| STICKER_PREVIEW.to_string())
         }
         AnySyncMessageLikeEvent::RoomRedaction(SyncRoomRedactionEvent::Original(redaction)) => {
             if let Some(redacts) = redaction.redacts.or(redaction.content.redacts) {
@@ -302,6 +309,9 @@ pub(super) fn room_preview_from_msgtype(msgtype: &MessageType, is_edited: bool) 
 }
 
 fn room_preview_from_chat_message(message: &ChatMessageData) -> String {
+    if message.is_sticker {
+        return STICKER_PREVIEW.to_string();
+    }
     let body = message.body.trim();
     if !body.is_empty() {
         return collapse_whitespace(room_preview_body(body, message.is_edited));

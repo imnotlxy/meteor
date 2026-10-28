@@ -21,6 +21,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
@@ -30,6 +31,7 @@ import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
 part 'chat_room_header.dart';
@@ -44,6 +46,7 @@ part 'message_file.dart';
 part 'message_audio_transcription.dart';
 part 'message_text.dart';
 part 'compose_bar.dart';
+part 'image_pack_picker.dart';
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
   final fontSize = style.fontSize;
@@ -213,6 +216,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final Set<String> _missingReplyEventIds = <String>{};
   final Map<String, Set<String>> _pendingReactionToggles = {};
   final List<_MentionEntry> _mentionEntries = [];
+  final Map<String, ImagePackImage> _emoticonsByShortcode = {};
   List<RoomMember> _roomMembers = [];
   bool _roomMembersRequested = false;
   bool _roomMembersLoaded = false;
@@ -1607,7 +1611,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
-    final processed = _processMentions(rawText, _mentionEntries);
+    final processed = _composeMessage(rawText);
     final replyToEventId = _replyingToMessage?.eventId;
     unawaited(
       _runRoomCommand(
@@ -1626,6 +1630,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _canSend = false;
       _replyingToMessage = null;
       _mentionEntries.clear();
+      _emoticonsByShortcode.clear();
       _mentionQuery = null;
     });
     _inputFocusNode.requestFocus();
@@ -1642,7 +1647,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
 
     if (rawText != message.body.trim()) {
-      final processed = _processMentions(rawText, _mentionEntries);
+      final processed = _composeMessage(rawText);
       unawaited(
         _runRoomCommand(
           () => Hub.editMessage(
@@ -1661,6 +1666,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _canSend = false;
       _editingMessage = null;
       _mentionEntries.clear();
+      _emoticonsByShortcode.clear();
       _mentionQuery = null;
     });
     _inputFocusNode.requestFocus();
@@ -1695,6 +1701,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _textController.selection = TextSelection.collapsed(
       offset: _textController.text.length,
     );
+    _rememberEmoticonsOf(message);
     setState(() {
       _canSend =
           _textController.text.trim().isNotEmpty || message.hasAttachment;
@@ -1718,29 +1725,61 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _canSend = false;
       _editingMessage = null;
       _mentionEntries.clear();
+      _emoticonsByShortcode.clear();
       _mentionQuery = null;
     });
     _inputFocusNode.requestFocus();
   }
 
-  _ProcessedMentions _processMentions(
-    String text,
-    List<_MentionEntry> mentions,
-  ) {
-    if (mentions.isEmpty) {
-      return _ProcessedMentions(
+  /// Turns picked mentions and custom emoticons in [text] into Matrix HTML;
+  /// the plain body keeps display names and `:shortcode:`s.
+  _ComposedMessage _composeMessage(String text) {
+    final tokens = [..._mentionTokens(text), ..._emoticonTokens(text)]
+      ..sort((a, b) => a.start.compareTo(b.start));
+    if (tokens.isEmpty) {
+      return _ComposedMessage(
         body: text,
         formattedBody: null,
         mentionUserIds: const [],
       );
     }
 
+    final plainBuffer = StringBuffer();
+    final htmlBuffer = StringBuffer();
+    final userIds = <String>{};
+    var cursor = 0;
+
+    for (final token in tokens) {
+      if (token.start < cursor) continue;
+      final before = text.substring(cursor, token.start);
+      plainBuffer.write(before);
+      htmlBuffer.write(_escapeHtml(before));
+      plainBuffer.write(token.plainText);
+      htmlBuffer.write(token.html);
+      if (token.mentionedUserId case final userId?) {
+        userIds.add(userId);
+      }
+      cursor = token.end;
+    }
+
+    final remaining = text.substring(cursor);
+    plainBuffer.write(remaining);
+    htmlBuffer.write(_escapeHtml(remaining));
+
+    return _ComposedMessage(
+      body: plainBuffer.toString(),
+      formattedBody: htmlBuffer.toString(),
+      mentionUserIds: userIds.toList(),
+    );
+  }
+
+  List<_ComposedToken> _mentionTokens(String text) {
     final uniqueMentions = <String, _MentionEntry>{};
-    for (final entry in mentions) {
+    for (final entry in _mentionEntries) {
       uniqueMentions.putIfAbsent(entry.displayName, () => entry);
     }
 
-    final occurrences = <_MentionOccurrence>[];
+    final tokens = <_ComposedToken>[];
     for (final entry in uniqueMentions.values) {
       final marker = '@${entry.displayName}';
       var start = 0;
@@ -1753,56 +1792,124 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             text[index - 1] == '\n' ||
             text[index - 1] == '\t';
         if (beforeOk) {
-          occurrences.add(
-            _MentionOccurrence(
+          tokens.add(
+            _ComposedToken(
               start: index,
               end: index + marker.length,
-              entry: entry,
+              plainText: entry.displayName,
+              html:
+                  '<a href="https://matrix.to/#/${entry.userId}">'
+                  '${_escapeHtml(entry.displayName)}</a>',
+              mentionedUserId: entry.userId,
             ),
           );
         }
         start = index + marker.length;
       }
     }
+    return tokens;
+  }
 
-    if (occurrences.isEmpty) {
-      return _ProcessedMentions(
-        body: text,
-        formattedBody: null,
-        mentionUserIds: const [],
-      );
+  List<_ComposedToken> _emoticonTokens(String text) {
+    final tokens = <_ComposedToken>[];
+    for (final emoticon in _emoticonsByShortcode.values) {
+      final marker = ':${emoticon.shortcode}:';
+      final escapedMarker = _escapeHtml(marker);
+      var start = 0;
+      while (true) {
+        final index = text.indexOf(marker, start);
+        if (index < 0) break;
+        tokens.add(
+          _ComposedToken(
+            start: index,
+            end: index + marker.length,
+            plainText: marker,
+            html:
+                '<img data-mx-emoticon src="${_escapeHtml(emoticon.url)}" '
+                'alt="$escapedMarker" title="$escapedMarker" height="32" />',
+          ),
+        );
+        start = index + marker.length;
+      }
     }
+    return tokens;
+  }
 
-    occurrences.sort((a, b) => a.start.compareTo(b.start));
-
-    final plainBuffer = StringBuffer();
-    final htmlBuffer = StringBuffer();
-    final userIds = <String>{};
-    var cursor = 0;
-
-    for (final occ in occurrences) {
-      if (occ.start < cursor) continue;
-      final before = text.substring(cursor, occ.start);
-      plainBuffer.write(before);
-      htmlBuffer.write(_escapeHtml(before));
-      plainBuffer.write(occ.entry.displayName);
-      htmlBuffer.write(
-        '<a href="https://matrix.to/#/${occ.entry.userId}">'
-        '${_escapeHtml(occ.entry.displayName)}</a>',
-      );
-      userIds.add(occ.entry.userId);
-      cursor = occ.end;
+  /// Editing replaces the formatted body too, so emoticons already in the
+  /// message must be known again or they would degrade to plain shortcodes.
+  void _rememberEmoticonsOf(ChatMessage message) {
+    final formattedBody = message.formattedBody;
+    if (formattedBody == null) {
+      return;
     }
+    final shortcodePattern = RegExp(r'^:([^:\s]+):$');
+    for (final image
+        in _MessageMarkupCache.instance.obtain(formattedBody).inlineImages) {
+      final shortcode = shortcodePattern.firstMatch(image.alt)?.group(1);
+      if (image.isEmoticon && shortcode != null) {
+        _emoticonsByShortcode[shortcode] = ImagePackImage(
+          shortcode: shortcode,
+          url: image.url,
+          isSticker: false,
+        );
+      }
+    }
+  }
 
-    final remaining = text.substring(cursor);
-    plainBuffer.write(remaining);
-    htmlBuffer.write(_escapeHtml(remaining));
-
-    return _ProcessedMentions(
-      body: plainBuffer.toString(),
-      formattedBody: htmlBuffer.toString(),
-      mentionUserIds: userIds.toList(),
+  Future<void> _openImagePackPicker() async {
+    final selection = await showModalBottomSheet<_ImagePackSelection>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => _ImagePackPickerSheet(
+        roomId: widget.roomId,
+        imagePicker: _imagePicker,
+        canSendStickers: _editingMessage == null,
+      ),
     );
+    if (!mounted || selection == null) {
+      return;
+    }
+    switch (selection.tab) {
+      case _ImagePackPickerTab.stickers:
+        _sendSticker(selection.image);
+      case _ImagePackPickerTab.emoticons:
+        _insertEmoticon(selection.image);
+    }
+  }
+
+  void _sendSticker(ImagePackImage sticker) {
+    final replyToEventId = _replyingToMessage?.eventId;
+    unawaited(
+      _runRoomCommand(
+        () => Hub.sendSticker(
+          roomId: widget.roomId,
+          image: sticker,
+          replyToEventId: replyToEventId,
+        ),
+        'Failed to send sticker',
+      ),
+    );
+    if (replyToEventId != null) {
+      setState(() {
+        _replyingToMessage = null;
+      });
+    }
+  }
+
+  void _insertEmoticon(ImagePackImage emoticon) {
+    _emoticonsByShortcode[emoticon.shortcode] = emoticon;
+    final text = _textController.text;
+    final selection = _textController.selection;
+    final start = selection.isValid ? selection.start : text.length;
+    final end = selection.isValid ? selection.end : text.length;
+    final insertion = ':${emoticon.shortcode}:';
+    _textController.value = TextEditingValue(
+      text: text.replaceRange(start, end, insertion),
+      selection: TextSelection.collapsed(offset: start + insertion.length),
+    );
+    _inputFocusNode.requestFocus();
   }
 
   Future<void> _pickAndSendImages() async {
@@ -2283,7 +2390,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   void _openImageGallery(ChatMessage message) {
     final images = _messages
-        .where((message) => message.hasImage)
+        .where((message) => message.hasImage && !message.isSticker)
         .map(_GalleryImageItem.fromMessage)
         .toList(growable: false);
     if (images.isEmpty) {
@@ -2463,6 +2570,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               onFinishVoiceRecording: _finishVoiceRecording,
               onClearPendingVoiceRecording: _clearPendingVoiceRecording,
               onCreatePoll: _showCreatePollDialog,
+              onOpenImagePacks: _openImagePackPicker,
               onCancelReply: _cancelReply,
               onCancelEdit: _cancelEdit,
               mentionSuggestions: _filteredMentionSuggestions,
@@ -2555,24 +2663,29 @@ class _MentionEntry {
   const _MentionEntry({required this.userId, required this.displayName});
 }
 
-class _MentionOccurrence {
+/// A span of composed text that becomes rich content in the formatted body.
+class _ComposedToken {
   final int start;
   final int end;
-  final _MentionEntry entry;
+  final String plainText;
+  final String html;
+  final String? mentionedUserId;
 
-  const _MentionOccurrence({
+  const _ComposedToken({
     required this.start,
     required this.end,
-    required this.entry,
+    required this.plainText,
+    required this.html,
+    this.mentionedUserId,
   });
 }
 
-class _ProcessedMentions {
+class _ComposedMessage {
   final String body;
   final String? formattedBody;
   final List<String> mentionUserIds;
 
-  const _ProcessedMentions({
+  const _ComposedMessage({
     required this.body,
     required this.formattedBody,
     required this.mentionUserIds,
