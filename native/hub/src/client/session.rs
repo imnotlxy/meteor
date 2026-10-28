@@ -183,6 +183,18 @@ fn encryption_settings() -> EncryptionSettings {
     }
 }
 
+/// Without a cross-signing identity other users cannot verify this account,
+/// so the main app creates one when it is missing. Password logins answer the
+/// upload's user-interactive auth with the login password; other logins and
+/// restored sessions rely on servers allowing the first upload without it.
+/// Background processes keep the plain settings so they never upload keys.
+fn main_app_encryption_settings() -> EncryptionSettings {
+    EncryptionSettings {
+        auto_enable_cross_signing: true,
+        ..encryption_settings()
+    }
+}
+
 fn ensure_data_path() -> Result<PathBuf, String> {
     let path = data_path();
     std::fs::create_dir_all(&path)
@@ -328,7 +340,7 @@ pub async fn try_restore_session() {
 
     let client = match Client::builder()
         .homeserver_url(&stored.homeserver_url)
-        .with_encryption_settings(encryption_settings())
+        .with_encryption_settings(main_app_encryption_settings())
         .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()
@@ -514,7 +526,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
 
     let client = match Client::builder()
         .homeserver_url(&homeserver_url)
-        .with_encryption_settings(encryption_settings())
+        .with_encryption_settings(main_app_encryption_settings())
         .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()
@@ -622,7 +634,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
 
     let client = match Client::builder()
         .server_name_or_homeserver_url(&server_name_or_url)
-        .with_encryption_settings(encryption_settings())
+        .with_encryption_settings(main_app_encryption_settings())
         .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()
