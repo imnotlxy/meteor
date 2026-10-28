@@ -852,7 +852,9 @@ class _ComposeActionButton extends StatelessWidget {
   }
 }
 
-class _VoiceRecordButton extends StatelessWidget {
+/// Records a voice message while pressed and held. Keyboard and assistive
+/// technology users activate it instead to toggle recording on and off.
+class _VoiceRecordButton extends StatefulWidget {
   final bool isRecordingVoice;
   final Future<void> Function() onStartVoiceRecording;
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
@@ -863,32 +865,55 @@ class _VoiceRecordButton extends StatelessWidget {
     required this.onFinishVoiceRecording,
   });
 
+  @override
+  State<_VoiceRecordButton> createState() => _VoiceRecordButtonState();
+}
+
+class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
+  bool _showFocusHighlight = false;
+
+  late final Map<Type, Action<Intent>> _activationActions = {
+    ActivateIntent: CallbackAction<ActivateIntent>(
+      onInvoke: (_) => _toggleRecording(),
+    ),
+    ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+      onInvoke: (_) => _toggleRecording(),
+    ),
+  };
+
   void _startRecording() {
     unawaited(HapticFeedback.mediumImpact());
-    unawaited(onStartVoiceRecording());
+    unawaited(widget.onStartVoiceRecording());
   }
 
   void _finishRecording() {
     unawaited(HapticFeedback.lightImpact());
-    unawaited(onFinishVoiceRecording());
+    unawaited(widget.onFinishVoiceRecording());
   }
 
   void _discardRecording() {
     unawaited(HapticFeedback.selectionClick());
-    unawaited(onFinishVoiceRecording(discard: true));
+    unawaited(widget.onFinishVoiceRecording(discard: true));
   }
 
-  void _handleSemanticTap() {
-    if (isRecordingVoice) {
+  void _toggleRecording() {
+    if (widget.isRecordingVoice) {
       _finishRecording();
       return;
     }
     _startRecording();
   }
 
+  void _onShowFocusHighlight(bool showFocusHighlight) {
+    setState(() {
+      _showFocusHighlight = showFocusHighlight;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final isRecordingVoice = widget.isRecordingVoice;
 
     return Padding(
       padding: const EdgeInsets.only(right: 2),
@@ -898,28 +923,46 @@ class _VoiceRecordButton extends StatelessWidget {
         label: 'Voice message',
         value: isRecordingVoice ? 'Recording' : 'Not recording',
         hint: isRecordingVoice
-            ? 'Double tap to send the recording.'
-            : 'Press and hold to record. Double tap to start recording.',
-        onTap: _handleSemanticTap,
-        child: GestureDetector(
-          excludeFromSemantics: true,
-          onTapDown: (_) => _startRecording(),
-          onTapUp: (_) => _finishRecording(),
-          onTapCancel: _discardRecording,
-          child: ExcludeSemantics(
-            child: IconButton(
-              onPressed: null,
-              icon: Icon(
-                isRecordingVoice ? Icons.stop_rounded : Icons.mic_none_rounded,
-              ),
-              style: IconButton.styleFrom(
-                backgroundColor: isRecordingVoice
-                    ? colorScheme.errorContainer
-                    : Colors.transparent,
-                disabledForegroundColor: isRecordingVoice
-                    ? colorScheme.onErrorContainer
-                    : colorScheme.onSurfaceVariant,
-                minimumSize: const Size(40, 40),
+            ? 'Activate to stop recording.'
+            : 'Press and hold to record, or activate to start recording.',
+        onTap: _toggleRecording,
+        child: FocusableActionDetector(
+          actions: _activationActions,
+          mouseCursor: SystemMouseCursors.click,
+          onShowFocusHighlight: _onShowFocusHighlight,
+          child: Tooltip(
+            message: isRecordingVoice
+                ? 'Stop recording'
+                : 'Hold to record a voice message',
+            // Long-press tooltips would steal the press-and-hold gesture.
+            triggerMode: TooltipTriggerMode.manual,
+            excludeFromSemantics: true,
+            child: GestureDetector(
+              excludeFromSemantics: true,
+              onTapDown: (_) => _startRecording(),
+              onTapUp: (_) => _finishRecording(),
+              onTapCancel: _discardRecording,
+              child: ExcludeSemantics(
+                child: IconButton(
+                  onPressed: null,
+                  icon: Icon(
+                    isRecordingVoice
+                        ? Icons.stop_rounded
+                        : Icons.mic_none_rounded,
+                  ),
+                  style: IconButton.styleFrom(
+                    backgroundColor: isRecordingVoice
+                        ? colorScheme.errorContainer
+                        : Colors.transparent,
+                    disabledForegroundColor: isRecordingVoice
+                        ? colorScheme.onErrorContainer
+                        : colorScheme.onSurfaceVariant,
+                    minimumSize: const Size(40, 40),
+                    side: _showFocusHighlight
+                        ? BorderSide(color: colorScheme.primary, width: 2)
+                        : null,
+                  ),
+                ),
               ),
             ),
           ),
@@ -927,6 +970,19 @@ class _VoiceRecordButton extends StatelessWidget {
       ),
     );
   }
+}
+
+@visibleForTesting
+Widget voiceRecordButtonForTesting({
+  required bool isRecordingVoice,
+  required Future<void> Function() onStartVoiceRecording,
+  required Future<void> Function({bool discard}) onFinishVoiceRecording,
+}) {
+  return _VoiceRecordButton(
+    isRecordingVoice: isRecordingVoice,
+    onStartVoiceRecording: onStartVoiceRecording,
+    onFinishVoiceRecording: onFinishVoiceRecording,
+  );
 }
 
 class _SendMessageButton extends StatelessWidget {
