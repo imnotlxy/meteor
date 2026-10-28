@@ -1,0 +1,477 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/spaces/space_room_list_view.dart';
+import 'package:meteor/pages/spaces/spaces_pane_header.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/avatar.dart';
+
+/// The Spaces destination of the room list page, modelled on Element X's
+/// Spaces tab: the joined top-level spaces and pending space invites, from
+/// which spaces and their subspaces are opened in place.
+///
+/// The opened spaces form a stack inside this pane instead of routes, so the
+/// two-pane layout keeps the hierarchy on the left while chats open on the
+/// right. System back pops that stack while the pane is [isActive].
+class SpacesPane extends StatefulWidget {
+  final List<RoomSummary> spaceInvites;
+  final String? selectedRoomId;
+  final bool isActive;
+  final bool isTwoPane;
+  final ValueChanged<SpaceRoom> onOpenRoom;
+  final VoidCallback onOpenSettings;
+
+  const SpacesPane({
+    super.key,
+    required this.spaceInvites,
+    required this.isActive,
+    required this.isTwoPane,
+    required this.onOpenRoom,
+    required this.onOpenSettings,
+    this.selectedRoomId,
+  });
+
+  @override
+  State<SpacesPane> createState() => _SpacesPaneState();
+}
+
+class _SpacesPaneState extends State<SpacesPane> {
+  late final StreamSubscription<List<SpaceRoom>> _spaceListSubscription;
+  List<SpaceRoom>? _spaces;
+  final List<SpaceRoom> _openSpaces = <SpaceRoom>[];
+  final Set<String> _pendingInviteIds = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _spaceListSubscription = HubEvents.spaceList.listen(_applySpaces);
+    unawaited(_loadSpaces());
+  }
+
+  @override
+  void dispose() {
+    _spaceListSubscription.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadSpaces() async {
+    try {
+      _applySpaces(await Hub.spaceList());
+    } on HubException {
+      // Every room list refresh pushes `space_list` again.
+    }
+  }
+
+  void _applySpaces(List<SpaceRoom> spaces) {
+    if (mounted) {
+      setState(() => _spaces = spaces);
+    }
+  }
+
+  void _openSpace(SpaceRoom space) {
+    setState(() => _openSpaces.add(space));
+  }
+
+  void _closeSpace() {
+    if (_openSpaces.isNotEmpty) {
+      setState(_openSpaces.removeLast);
+    }
+  }
+
+  void _closeSpacesFrom(int depth) {
+    setState(() => _openSpaces.removeRange(depth, _openSpaces.length));
+  }
+
+  Future<void> _respondToInvite(
+    RoomSummary invite, {
+    required bool accept,
+  }) async {
+    if (_pendingInviteIds.contains(invite.id)) {
+      return;
+    }
+    setState(() => _pendingInviteIds.add(invite.id));
+    try {
+      if (accept) {
+        await Hub.acceptRoomInvite(invite.id);
+      } else {
+        await Hub.rejectRoomInvite(invite.id);
+      }
+    } on HubException catch (exception) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(exception.message)));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _pendingInviteIds.remove(invite.id));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final depth = _openSpaces.length;
+
+    return PopScope(
+      canPop: !widget.isActive || _openSpaces.isEmpty,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          _closeSpace();
+        }
+      },
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.04, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: depth == 0
+            ? _SpaceListView(
+                key: const ValueKey('spaces'),
+                spaces: _spaces,
+                invites: widget.spaceInvites,
+                pendingInviteIds: _pendingInviteIds,
+                isTwoPane: widget.isTwoPane,
+                onOpenSpace: _openSpace,
+                onOpenSettings: widget.onOpenSettings,
+                onAcceptInvite: (invite) =>
+                    _respondToInvite(invite, accept: true),
+                onDeclineInvite: (invite) =>
+                    _respondToInvite(invite, accept: false),
+              )
+            : SpaceRoomListView(
+                key: ValueKey('$depth:${_openSpaces.last.roomId}'),
+                space: _openSpaces.last,
+                selectedRoomId: widget.selectedRoomId,
+                isTwoPane: widget.isTwoPane,
+                onBack: _closeSpace,
+                onOpenSpace: _openSpace,
+                onOpenRoom: widget.onOpenRoom,
+                onLeftSpace: () => _closeSpacesFrom(depth - 1),
+              ),
+      ),
+    );
+  }
+}
+
+class _SpaceListView extends StatelessWidget {
+  final List<SpaceRoom>? spaces;
+  final List<RoomSummary> invites;
+  final Set<String> pendingInviteIds;
+  final bool isTwoPane;
+  final ValueChanged<SpaceRoom> onOpenSpace;
+  final VoidCallback onOpenSettings;
+  final ValueChanged<RoomSummary> onAcceptInvite;
+  final ValueChanged<RoomSummary> onDeclineInvite;
+
+  const _SpaceListView({
+    super.key,
+    required this.spaces,
+    required this.invites,
+    required this.pendingInviteIds,
+    required this.isTwoPane,
+    required this.onOpenSpace,
+    required this.onOpenSettings,
+    required this.onAcceptInvite,
+    required this.onDeclineInvite,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        if (isTwoPane) const SizedBox(height: 8),
+        SpacesPaneHeader(
+          title: 'Spaces',
+          actions: [
+            IconButton(
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings),
+              onPressed: onOpenSettings,
+            ),
+          ],
+        ),
+        Expanded(child: _buildBody()),
+      ],
+    );
+  }
+
+  Widget _buildBody() {
+    final spaces = this.spaces;
+    if (spaces == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (spaces.isEmpty && invites.isEmpty) {
+      return const _NoSpacesState();
+    }
+
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 16),
+      children: [
+        if (invites.isNotEmpty) ...[
+          const _SectionLabel('Invites'),
+          for (final invite in invites)
+            _SpaceInviteTile(
+              key: ValueKey(invite.id),
+              invite: invite,
+              isPending: pendingInviteIds.contains(invite.id),
+              onTap: () => onOpenSpace(_invitedSpace(invite)),
+              onAccept: () => onAcceptInvite(invite),
+              onDecline: () => onDeclineInvite(invite),
+            ),
+          if (spaces.isNotEmpty) const _SectionLabel('Your spaces'),
+        ],
+        for (final space in spaces)
+          _SpaceTile(
+            key: ValueKey(space.roomId),
+            space: space,
+            onTap: () => onOpenSpace(space),
+          ),
+      ],
+    );
+  }
+
+  SpaceRoom _invitedSpace(RoomSummary invite) {
+    return SpaceRoom(
+      roomId: invite.id,
+      name: invite.name,
+      avatarUrl: invite.avatarUrl,
+      isSpace: true,
+      joinedMembersCount: invite.activeMembersCount,
+      membership: SpaceRoomMembership.invited,
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  final String text;
+
+  const _SectionLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.titleSmall
+            ?.copyWith(color: Theme.of(context).colorScheme.primary),
+      ),
+    );
+  }
+}
+
+class _SpaceTile extends StatelessWidget {
+  final SpaceRoom space;
+  final VoidCallback onTap;
+
+  const _SpaceTile({super.key, required this.space, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final topic = space.topic;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Avatar(
+                  name: space.name,
+                  avatarUrl: space.avatarUrl,
+                  roomId: space.roomId,
+                  isSpace: true,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        space.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${space.childrenLabel} · ${space.membersLabel}',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (topic != null)
+                        Text(
+                          topic,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpaceInviteTile extends StatelessWidget {
+  final RoomSummary invite;
+  final bool isPending;
+  final VoidCallback onTap;
+  final VoidCallback onAccept;
+  final VoidCallback onDecline;
+
+  const _SpaceInviteTile({
+    super.key,
+    required this.invite,
+    required this.isPending,
+    required this.onTap,
+    required this.onAccept,
+    required this.onDecline,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Avatar(
+                  name: invite.name,
+                  avatarUrl: invite.avatarUrl,
+                  roomId: invite.id,
+                  isSpace: true,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        invite.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Invited you to join this space',
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          FilledButton.tonal(
+                            onPressed: isPending ? null : onAccept,
+                            child: const Text('Accept'),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: isPending ? null : onDecline,
+                            child: const Text('Decline'),
+                          ),
+                          if (isPending) ...[
+                            const SizedBox(width: 12),
+                            const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NoSpacesState extends StatelessWidget {
+  const _NoSpacesState();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.workspaces_outline,
+              size: 64,
+              color: colorScheme.outline,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'No spaces yet',
+              style: textTheme.titleMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Spaces group rooms and people. Spaces you join or are invited '
+              'to appear here.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

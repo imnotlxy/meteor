@@ -15,6 +15,7 @@ class RoomSummary {
   final bool isEncrypted;
   final bool isPinned;
   final bool isDirect;
+  final bool isSpace;
   final int activeMembersCount;
   final RoomMessageBrief? lastMessage;
   final int unreadCount;
@@ -29,6 +30,7 @@ class RoomSummary {
     this.isEncrypted = false,
     this.isPinned = false,
     this.isDirect = false,
+    this.isSpace = false,
     this.activeMembersCount = 0,
     this.lastMessage,
     this.unreadCount = 0,
@@ -47,6 +49,7 @@ class RoomSummary {
       isEncrypted: json.boolean('isEncrypted'),
       isPinned: json.boolean('isPinned'),
       isDirect: json.boolean('isDirect'),
+      isSpace: json.boolean('isSpace'),
       activeMembersCount: json.integer('activeMembersCount'),
       lastMessage: lastMessage == null
           ? null
@@ -71,6 +74,7 @@ class RoomSummary {
     bool? isEncrypted,
     bool? isPinned,
     bool? isDirect,
+    bool? isSpace,
     int? activeMembersCount,
     RoomMessageBrief? lastMessage,
     int? unreadCount,
@@ -85,6 +89,7 @@ class RoomSummary {
       isEncrypted: isEncrypted ?? this.isEncrypted,
       isPinned: isPinned ?? this.isPinned,
       isDirect: isDirect ?? this.isDirect,
+      isSpace: isSpace ?? this.isSpace,
       activeMembersCount: activeMembersCount ?? this.activeMembersCount,
       lastMessage: lastMessage ?? this.lastMessage,
       unreadCount: unreadCount ?? this.unreadCount,

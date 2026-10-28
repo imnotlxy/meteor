@@ -1,0 +1,45 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/models/space.dart';
+
+void main() {
+  test('decodes a hierarchy room the client does not know yet', () {
+    final room = SpaceRoom.fromJson({
+      'roomId': '!design:localhost',
+      'name': 'Design',
+      'canonicalAlias': null,
+      'topic': 'Mockups',
+      'avatarUrl': null,
+      'isSpace': true,
+      'joinedMembersCount': 1,
+      'childrenCount': 3,
+      'membership': 'none',
+      'joinRule': 'knockRestricted',
+      'joinAction': 'joinOrKnock',
+      'suggested': true,
+      'via': ['localhost'],
+    });
+
+    expect(room.isSpace, isTrue);
+    expect(room.isJoined, isFalse);
+    expect(room.isKnownRoom, isFalse);
+    expect(room.joinRule, SpaceJoinRule.knockRestricted);
+    expect(room.joinAction, SpaceJoinAction.joinOrKnock);
+    expect(room.via, ['localhost']);
+    expect(room.membersLabel, '1 member');
+    expect(room.childrenLabel, '3 rooms');
+  });
+
+  test('decodes a space room list snapshot', () {
+    final snapshot = SpaceRoomListSnapshot.fromJson({
+      'spaceId': '!team:localhost',
+      'space': null,
+      'rooms': <Object?>[],
+      'isLoading': true,
+      'endReached': false,
+    });
+
+    expect(snapshot.space, isNull);
+    expect(snapshot.rooms, isEmpty);
+    expect(snapshot.isLoading, isTrue);
+  });
+}

@@ -7,7 +7,10 @@
 
 use super::runtime::CommandOutput;
 use crate::client;
-use crate::dto::{ChatMessageData, ImagePackImageData, RoomMediaItemData, RoomMediaPageDirection};
+use crate::dto::{
+    ChatMessageData, ImagePackImageData, RoomMediaItemData, RoomMediaPageDirection,
+    SpaceJoinActionData,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 type CommandResult = Result<CommandOutput, String>;
@@ -446,6 +449,44 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             CommandOutput::json(&client::search_direct_chat_users(&a.query).await)
         }
 
+        "space_list" => CommandOutput::json(&client::current_space_list().await?),
+        "open_space_room_list" => {
+            let a: SpaceArgs = parse(args)?;
+            CommandOutput::json(&client::open_space_room_list(&a.space_id).await?)
+        }
+        "paginate_space_room_list" => {
+            let a: SpaceArgs = parse(args)?;
+            client::paginate_space_room_list(&a.space_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "reload_space_room_list" => {
+            let a: SpaceArgs = parse(args)?;
+            client::reload_space_room_list(&a.space_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "close_space_room_list" => {
+            let a: SpaceArgs = parse(args)?;
+            client::close_space_room_list(&a.space_id);
+            unit()
+        }
+        "join_space_room" => {
+            let a: JoinSpaceRoomArgs = parse(args)?;
+            let outcome = client::join_space_room(&a.room_id, a.via, a.join_action).await?;
+            CommandOutput::json(&outcome)
+        }
+        "leave_space_preview" => {
+            let a: SpaceArgs = parse(args)?;
+            CommandOutput::json(&client::leave_space_preview(&a.space_id).await?)
+        }
+        "leave_space" => {
+            let a: LeaveSpaceArgs = parse(args)?;
+            client::leave_space(&a.space_id, a.room_ids)
+                .await
+                .and_then(|()| unit())
+        }
+
         "account_info" => CommandOutput::json(&client::current_account_info().await),
         "sync_state" => CommandOutput::json(&client::current_sync_state()),
         "retry_sync_now" => {
@@ -656,6 +697,12 @@ struct OptionalRoomArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SpaceArgs {
+    space_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SendStickerArgs {
     room_id: String,
     image: ImagePackImageData,
@@ -672,6 +719,15 @@ struct AddImageToUserPackArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct JoinSpaceRoomArgs {
+    room_id: String,
+    #[serde(default)]
+    via: Vec<String>,
+    join_action: SpaceJoinActionData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RemoveImageFromUserPackArgs {
     shortcode: String,
     room_id: Option<String>,
@@ -684,6 +740,14 @@ struct SetImagePackEnabledGloballyArgs {
     state_key: String,
     enabled: bool,
     room_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LeaveSpaceArgs {
+    space_id: String,
+    /// Rooms below the space to leave along with it.
+    room_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]

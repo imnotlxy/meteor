@@ -1,0 +1,481 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/spaces/space_info_sheet.dart';
+import 'package:meteor/pages/spaces/space_room_tile.dart';
+import 'package:meteor/pages/spaces/spaces_pane_header.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/avatar.dart';
+
+/// The rooms and subspaces of one space, loaded page by page from the
+/// server's `/hierarchy` through the SDK's `SpaceRoomList` (Element X's space
+/// screen).
+class SpaceRoomListView extends StatefulWidget {
+  /// What is already known about the space, shown until the hierarchy loads.
+  final SpaceRoom space;
+  final String? selectedRoomId;
+  final VoidCallback onBack;
+  final ValueChanged<SpaceRoom> onOpenSpace;
+  final ValueChanged<SpaceRoom> onOpenRoom;
+  final VoidCallback onLeftSpace;
+
+  /// Adds the gap that lines the header up with the detail pane.
+  final bool isTwoPane;
+
+  const SpaceRoomListView({
+    super.key,
+    required this.space,
+    required this.onBack,
+    required this.onOpenSpace,
+    required this.onOpenRoom,
+    required this.onLeftSpace,
+    this.selectedRoomId,
+    this.isTwoPane = false,
+  });
+
+  @override
+  State<SpaceRoomListView> createState() => _SpaceRoomListViewState();
+}
+
+class _SpaceRoomListViewState extends State<SpaceRoomListView> {
+  late final StreamSubscription<SpaceRoomListSnapshot> _subscription;
+  SpaceRoomListSnapshot? _snapshot;
+  String? _error;
+  bool _isPaginating = false;
+  bool _isDeclinePending = false;
+  final Set<String> _pendingJoinRoomIds = <String>{};
+
+  /// Memberships gained here, shown until the hierarchy entry catches up: the
+  /// SDK only refreshes entries on sync updates, which may lag (or, for
+  /// knocks, never come on some servers).
+  final Map<String, SpaceRoomMembership> _membershipOverrides = {};
+
+  String get _spaceId => widget.space.roomId;
+
+  SpaceRoom get _space =>
+      _withMembershipOverride(_snapshot?.space ?? widget.space);
+
+  SpaceRoom _withMembershipOverride(SpaceRoom room) {
+    final membership = _membershipOverrides[room.roomId];
+    final isStale =
+        room.membership == SpaceRoomMembership.none ||
+        room.membership == SpaceRoomMembership.left ||
+        room.membership == SpaceRoomMembership.invited;
+    return membership == null || !isStale
+        ? room
+        : room.withMembership(membership);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = HubEvents.spaceRoomList
+        .where((snapshot) => snapshot.spaceId == _spaceId)
+        .listen(_applySnapshot);
+    unawaited(_open());
+  }
+
+  @override
+  void dispose() {
+    _subscription.cancel();
+    unawaited(Hub.closeSpaceRoomList(_spaceId).catchError((_) {}));
+    super.dispose();
+  }
+
+  Future<void> _open() async {
+    try {
+      _applySnapshot(await Hub.openSpaceRoomList(_spaceId));
+    } on HubException catch (exception) {
+      if (mounted) {
+        setState(() => _error = exception.message);
+      }
+    }
+  }
+
+  void _applySnapshot(SpaceRoomListSnapshot snapshot) {
+    if (!mounted) {
+      return;
+    }
+    setState(() => _snapshot = snapshot);
+  }
+
+  Future<void> _paginate() async {
+    if (_isPaginating) {
+      return;
+    }
+    _isPaginating = true;
+    try {
+      await Hub.paginateSpaceRoomList(_spaceId);
+    } on HubException catch (exception) {
+      if (mounted) {
+        setState(() => _error = exception.message);
+      }
+    } finally {
+      _isPaginating = false;
+    }
+  }
+
+  Future<void> _reload() async {
+    setState(() => _error = null);
+    try {
+      await Hub.reloadSpaceRoomList(_spaceId);
+    } on HubException catch (exception) {
+      if (mounted) {
+        setState(() => _error = exception.message);
+      }
+    }
+  }
+
+  void _retry() {
+    setState(() => _error = null);
+    if (_snapshot == null) {
+      unawaited(_open());
+    } else {
+      unawaited(_paginate());
+    }
+  }
+
+  Future<void> _join(SpaceRoom room) async {
+    if (_pendingJoinRoomIds.contains(room.roomId)) {
+      return;
+    }
+    setState(() => _pendingJoinRoomIds.add(room.roomId));
+    try {
+      final outcome = room.membership == SpaceRoomMembership.invited
+          ? await Hub.acceptRoomInvite(room.roomId)
+                .then((_) => JoinSpaceRoomOutcome.joined)
+          : await Hub.joinSpaceRoom(room);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _membershipOverrides[room.roomId] = switch (outcome) {
+          JoinSpaceRoomOutcome.joined => SpaceRoomMembership.joined,
+          JoinSpaceRoomOutcome.knocked => SpaceRoomMembership.knocked,
+        };
+      });
+      switch (outcome) {
+        case JoinSpaceRoomOutcome.joined when room.roomId == _spaceId:
+          await _reload();
+        case JoinSpaceRoomOutcome.joined:
+          _openJoinedRoom(room);
+        case JoinSpaceRoomOutcome.knocked:
+          _showMessage('Asked to join ${room.name}');
+      }
+    } on HubException catch (exception) {
+      _showMessage(exception.message);
+    } finally {
+      if (mounted) {
+        setState(() => _pendingJoinRoomIds.remove(room.roomId));
+      }
+    }
+  }
+
+  void _openJoinedRoom(SpaceRoom room) {
+    if (mounted && !room.isSpace) {
+      widget.onOpenRoom(room);
+    }
+  }
+
+  Future<void> _declineSpaceInvite() async {
+    setState(() => _isDeclinePending = true);
+    try {
+      await Hub.rejectRoomInvite(_spaceId);
+      widget.onLeftSpace();
+    } on HubException catch (exception) {
+      _showMessage(exception.message);
+    } finally {
+      if (mounted) {
+        setState(() => _isDeclinePending = false);
+      }
+    }
+  }
+
+  Future<void> _showInfo() async {
+    final space = _space;
+    final action = await showSpaceInfoSheet(context, space);
+    if (!mounted || action != SpaceInfoAction.leave) {
+      return;
+    }
+    final left = await showLeaveSpaceDialog(context, space);
+    if (!mounted || !left) {
+      return;
+    }
+    _showMessage('Left ${space.name}');
+    widget.onLeftSpace();
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void Function()? _tapHandler(SpaceRoom room) {
+    if (room.isSpace) {
+      return () => widget.onOpenSpace(room);
+    }
+    if (room.isJoined) {
+      return () => widget.onOpenRoom(room);
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final space = _space;
+
+    return Column(
+      children: [
+        if (widget.isTwoPane) const SizedBox(height: 8),
+        SpacesPaneHeader(
+          title: space.name,
+          onBack: widget.onBack,
+          actions: [
+            IconButton(
+              tooltip: 'Space info',
+              icon: const Icon(Icons.info_outline),
+              onPressed: _showInfo,
+            ),
+          ],
+        ),
+        Expanded(
+          child: RefreshIndicator(onRefresh: _reload, child: _buildList(space)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildList(SpaceRoom space) {
+    final snapshot = _snapshot;
+    final rooms = snapshot?.rooms ?? const <SpaceRoom>[];
+    final hasMore = snapshot != null && !snapshot.endReached;
+
+    return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 16),
+      itemCount: rooms.length + 2,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return _SpaceHeaderCard(
+            space: space,
+            isActionPending:
+                _isDeclinePending || _pendingJoinRoomIds.contains(_spaceId),
+            onJoin: () => _join(space),
+            onDeclineInvite: _declineSpaceInvite,
+          );
+        }
+        if (index == rooms.length + 1) {
+          return _buildFooter(
+            isLoading: snapshot == null || snapshot.isLoading,
+            hasMore: hasMore,
+            isEmpty: rooms.isEmpty,
+          );
+        }
+
+        final room = _withMembershipOverride(rooms[index - 1]);
+        return SpaceRoomTile(
+          key: ValueKey(room.roomId),
+          room: room,
+          isSelected: room.roomId == widget.selectedRoomId,
+          isJoinPending: _pendingJoinRoomIds.contains(room.roomId),
+          onTap: _tapHandler(room),
+          onJoin: canActOnSpaceRoomMembership(room) ? () => _join(room) : null,
+        );
+      },
+    );
+  }
+
+  Widget _buildFooter({
+    required bool isLoading,
+    required bool hasMore,
+    required bool isEmpty,
+  }) {
+    final error = _error;
+    if (error != null) {
+      return _ListMessage(
+        icon: Icons.error_outline,
+        text: error,
+        action: TextButton(onPressed: _retry, child: const Text('Retry')),
+      );
+    }
+    if (isLoading) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (hasMore) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_paginate());
+        }
+      });
+      return const SizedBox(height: 48);
+    }
+    if (isEmpty) {
+      return const _ListMessage(
+        icon: Icons.meeting_room_outlined,
+        text: 'This space has no rooms yet',
+      );
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+class _SpaceHeaderCard extends StatelessWidget {
+  final SpaceRoom space;
+  final bool isActionPending;
+  final VoidCallback onJoin;
+  final VoidCallback onDeclineInvite;
+
+  const _SpaceHeaderCard({
+    required this.space,
+    required this.isActionPending,
+    required this.onJoin,
+    required this.onDeclineInvite,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final topic = space.topic;
+    final isInvited = space.membership == SpaceRoomMembership.invited;
+    final joinLabel = spaceRoomJoinLabel(space);
+    final canJoin = canActOnSpaceRoomMembership(space);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Avatar(
+                name: space.name,
+                avatarUrl: space.avatarUrl,
+                roomId: space.isKnownRoom ? space.roomId : null,
+                radius: 32,
+                isSpace: true,
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      space.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          joinRuleIcon(space.joinRule),
+                          size: 16,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            [
+                              '${joinRuleLabel(space.joinRule)} space',
+                              // Invites only carry stripped state, which has
+                              // no member count.
+                              if (space.joinedMembersCount > 0)
+                                space.membersLabel,
+                            ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (topic != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              topic,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodyMedium,
+            ),
+          ],
+          if (joinLabel != null) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                FilledButton(
+                  onPressed: canJoin && !isActionPending ? onJoin : null,
+                  child: Text(
+                    canJoin && !isInvited ? '$joinLabel space' : joinLabel,
+                  ),
+                ),
+                if (isInvited) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: isActionPending ? null : onDeclineInvite,
+                    child: const Text('Decline'),
+                  ),
+                ],
+                if (isActionPending) ...[
+                  const SizedBox(width: 12),
+                  const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ListMessage extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Widget? action;
+
+  const _ListMessage({required this.icon, required this.text, this.action});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final action = this.action;
+
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        children: [
+          Icon(icon, size: 48, color: colorScheme.outline),
+          const SizedBox(height: 12),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+          ?action,
+        ],
+      ),
+    );
+  }
+}

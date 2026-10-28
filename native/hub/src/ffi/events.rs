@@ -3,8 +3,8 @@
 
 use super::runtime::post_event;
 use crate::dto::{
-    LoginResponse, RoomSummaryData, SyncStatusData, VerificationCancellationData,
-    VerificationStatusResponse,
+    LoginResponse, RoomSummaryData, SpaceRoomData, SpaceRoomListData, SyncStatusData,
+    VerificationCancellationData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -51,6 +51,16 @@ pub fn room_list(rooms: &[RoomSummaryData]) {
 
 pub fn room_summary(room: &RoomSummaryData) {
     emit("room_summary", room);
+}
+
+/// The joined top-level spaces, re-sent with every room list refresh.
+pub fn space_list(spaces: &[SpaceRoomData]) {
+    emit("space_list", &spaces);
+}
+
+/// Full snapshot of a space room list opened with `open_space_room_list`.
+pub fn space_room_list(list: &SpaceRoomListData) {
+    emit("space_room_list", list);
 }
 
 pub fn ignored_users(user_ids: &[String]) {

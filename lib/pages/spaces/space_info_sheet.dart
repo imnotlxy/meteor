@@ -1,0 +1,447 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/room_members_page.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/avatar.dart';
+
+enum SpaceInfoAction { leave }
+
+/// Bottom sheet with a space's details and actions, like the space settings
+/// screen of Element X. Resolves to the action the user picked.
+Future<SpaceInfoAction?> showSpaceInfoSheet(
+  BuildContext context,
+  SpaceRoom space,
+) {
+  return showModalBottomSheet<SpaceInfoAction>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (context) => _SpaceInfoSheet(space: space),
+  );
+}
+
+class _SpaceInfoSheet extends StatelessWidget {
+  final SpaceRoom space;
+
+  const _SpaceInfoSheet({required this.space});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final alias = space.canonicalAlias;
+    final topic = space.topic;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Avatar(
+              name: space.name,
+              avatarUrl: space.avatarUrl,
+              roomId: space.isKnownRoom ? space.roomId : null,
+              radius: 40,
+              isSpace: true,
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                space.name,
+                textAlign: TextAlign.center,
+                style: textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (alias != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: SelectableText(
+                  alias,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                _FactChip(
+                  icon: Icons.group_outlined,
+                  label: space.membersLabel,
+                ),
+                _FactChip(icon: Icons.tag, label: space.childrenLabel),
+                _FactChip(
+                  icon: joinRuleIcon(space.joinRule),
+                  label: joinRuleLabel(space.joinRule),
+                ),
+              ],
+            ),
+            if (topic != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                child: SelectableText(
+                  topic,
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodyLarge,
+                ),
+              ),
+            const SizedBox(height: 16),
+            if (space.isJoined) ...[
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: const Icon(Icons.group_outlined),
+                title: const Text('Members'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => RoomMembersPage(
+                        roomId: space.roomId,
+                        roomName: space.name,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                leading: Icon(Icons.logout, color: colorScheme.error),
+                title: Text(
+                  'Leave space',
+                  style: TextStyle(color: colorScheme.error),
+                ),
+                onTap: () => Navigator.of(context).pop(SpaceInfoAction.leave),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FactChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _FactChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Chip(
+      avatar: Icon(icon, size: 18),
+      label: Text(label),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+String joinRuleLabel(SpaceJoinRule joinRule) {
+  return switch (joinRule) {
+    SpaceJoinRule.public => 'Public',
+    SpaceJoinRule.invite || SpaceJoinRule.private => 'Invite only',
+    SpaceJoinRule.knock => 'Ask to join',
+    SpaceJoinRule.restricted => 'Space members',
+    SpaceJoinRule.knockRestricted => 'Space members or ask',
+    SpaceJoinRule.unknown => 'Unknown access',
+  };
+}
+
+IconData joinRuleIcon(SpaceJoinRule joinRule) {
+  return switch (joinRule) {
+    SpaceJoinRule.public => Icons.public,
+    SpaceJoinRule.restricted ||
+    SpaceJoinRule.knockRestricted => Icons.workspaces_outline,
+    _ => Icons.lock_outline,
+  };
+}
+
+/// Confirms leaving [space] and lets the user pick which of its joined rooms
+/// to leave too, mirroring Element X's leave-space screen. Rooms the user is
+/// the last administrator of are kept. Resolves to true once the space was
+/// left.
+Future<bool> showLeaveSpaceDialog(BuildContext context, SpaceRoom space) async {
+  final left = await showDialog<bool>(
+    context: context,
+    builder: (context) => _LeaveSpaceDialog(space: space),
+  );
+  return left ?? false;
+}
+
+class _LeaveSpaceDialog extends StatefulWidget {
+  final SpaceRoom space;
+
+  const _LeaveSpaceDialog({required this.space});
+
+  @override
+  State<_LeaveSpaceDialog> createState() => _LeaveSpaceDialogState();
+}
+
+class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
+  List<LeaveSpaceRoom>? _childRooms;
+  bool _isLastSpaceOwner = false;
+  final Set<String> _selectedRoomIds = <String>{};
+  String? _error;
+  bool _isLeaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPreview();
+  }
+
+  Future<void> _loadPreview() async {
+    try {
+      final rooms = await Hub.leaveSpacePreview(widget.space.roomId);
+      if (!mounted) {
+        return;
+      }
+      final childRooms = rooms
+          .where((entry) => entry.room.roomId != widget.space.roomId)
+          .toList(growable: false);
+      setState(() {
+        _isLastSpaceOwner = rooms.any(
+          (entry) =>
+              entry.room.roomId == widget.space.roomId && entry.isLastOwner,
+        );
+        _childRooms = childRooms;
+        _selectedRoomIds.addAll(
+          childRooms
+              .where((entry) => !entry.isLastOwner)
+              .map((entry) => entry.room.roomId),
+        );
+      });
+    } on HubException catch (exception) {
+      if (mounted) {
+        setState(() => _error = exception.message);
+      }
+    }
+  }
+
+  Future<void> _leave() async {
+    setState(() {
+      _isLeaving = true;
+      _error = null;
+    });
+    try {
+      await Hub.leaveSpace(widget.space.roomId, _selectedRoomIds.toList());
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } on HubException catch (exception) {
+      if (mounted) {
+        setState(() {
+          _isLeaving = false;
+          _error = exception.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final childRooms = _childRooms;
+    final error = _error;
+
+    return AlertDialog(
+      title: Text('Leave ${widget.space.name}?'),
+      content: SizedBox(
+        width: 420,
+        child: childRooms == null && error == null
+            ? const SizedBox(
+                height: 96,
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_isLastSpaceOwner)
+                      _LeaveWarning(
+                        text:
+                            "You're the only admin of this space. Nobody will "
+                            'be able to manage it after you leave.',
+                      ),
+                    if (childRooms != null && childRooms.isNotEmpty)
+                      _LeaveRoomSelection(
+                        rooms: childRooms,
+                        selectedRoomIds: _selectedRoomIds,
+                        enabled: !_isLeaving,
+                        onChanged: (roomId, selected) => setState(() {
+                          if (selected) {
+                            _selectedRoomIds.add(roomId);
+                          } else {
+                            _selectedRoomIds.remove(roomId);
+                          }
+                        }),
+                        onSelectAll: (selectAll) => setState(() {
+                          _selectedRoomIds.clear();
+                          if (selectAll) {
+                            _selectedRoomIds.addAll(
+                              childRooms
+                                  .where((entry) => !entry.isLastOwner)
+                                  .map((entry) => entry.room.roomId),
+                            );
+                          }
+                        }),
+                      )
+                    else if (childRooms != null)
+                      const Text(
+                        "You'll stop seeing this space and its rooms you "
+                        "haven't joined.",
+                      ),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          error,
+                          style: TextStyle(color: colorScheme.error),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isLeaving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: colorScheme.error,
+            foregroundColor: colorScheme.onError,
+          ),
+          onPressed: childRooms == null || _isLeaving ? null : _leave,
+          child: _isLeaving
+              ? SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: colorScheme.onError,
+                  ),
+                )
+              : Text(
+                  _selectedRoomIds.isEmpty
+                      ? 'Leave space'
+                      : 'Leave space and ${_selectedRoomIds.length} '
+                            '${_selectedRoomIds.length == 1 ? 'room' : 'rooms'}',
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LeaveWarning extends StatelessWidget {
+  final String text;
+
+  const _LeaveWarning({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            color: colorScheme.onErrorContainer,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(color: colorScheme.onErrorContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LeaveRoomSelection extends StatelessWidget {
+  final List<LeaveSpaceRoom> rooms;
+  final Set<String> selectedRoomIds;
+  final bool enabled;
+  final void Function(String roomId, bool selected) onChanged;
+  final ValueChanged<bool> onSelectAll;
+
+  const _LeaveRoomSelection({
+    required this.rooms,
+    required this.selectedRoomIds,
+    required this.enabled,
+    required this.onChanged,
+    required this.onSelectAll,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final selectableCount = rooms.where((entry) => !entry.isLastOwner).length;
+    final allSelected =
+        selectableCount > 0 && selectedRoomIds.length == selectableCount;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: Text('Also leave these rooms:')),
+            if (selectableCount > 0)
+              TextButton(
+                onPressed: enabled ? () => onSelectAll(!allSelected) : null,
+                child: Text(allSelected ? 'Deselect all' : 'Select all'),
+              ),
+          ],
+        ),
+        for (final entry in rooms)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.trailing,
+            value: selectedRoomIds.contains(entry.room.roomId),
+            onChanged: enabled && !entry.isLastOwner
+                ? (selected) => onChanged(entry.room.roomId, selected ?? false)
+                : null,
+            secondary: Avatar(
+              name: entry.room.name,
+              avatarUrl: entry.room.avatarUrl,
+              roomId: entry.room.roomId,
+              radius: 18,
+              isSpace: entry.room.isSpace,
+            ),
+            title: Text(
+              entry.room.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: entry.isLastOwner
+                ? Text(
+                    "You're the only admin",
+                    style: TextStyle(color: colorScheme.error),
+                  )
+                : null,
+          ),
+      ],
+    );
+  }
+}

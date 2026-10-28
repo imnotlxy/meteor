@@ -12,6 +12,7 @@ import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
+import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -616,6 +617,47 @@ abstract final class Hub {
     'query': query,
   }, DirectChatUserEntry.fromJson);
 
+  // Spaces
+
+  /// The joined spaces that are not a child of another joined space.
+  static Future<List<SpaceRoom>> spaceList() =>
+      _decodeList('space_list', const {}, SpaceRoom.fromJson);
+
+  /// Starts loading the space's hierarchy; later changes arrive through
+  /// [HubEvents.spaceRoomList]. Balance every call with [closeSpaceRoomList].
+  static Future<SpaceRoomListSnapshot> openSpaceRoomList(String spaceId) =>
+      _decode('open_space_room_list', {
+        'spaceId': spaceId,
+      }, SpaceRoomListSnapshot.fromJson);
+
+  static Future<void> paginateSpaceRoomList(String spaceId) =>
+      _call('paginate_space_room_list', {'spaceId': spaceId});
+
+  static Future<void> reloadSpaceRoomList(String spaceId) =>
+      _call('reload_space_room_list', {'spaceId': spaceId});
+
+  static Future<void> closeSpaceRoomList(String spaceId) =>
+      _call('close_space_room_list', {'spaceId': spaceId});
+
+  static Future<JoinSpaceRoomOutcome> joinSpaceRoom(SpaceRoom room) async {
+    final result = await _run('join_space_room', {
+      'roomId': room.roomId,
+      'via': room.via,
+      'joinAction': room.joinAction.name,
+    });
+    return enumFromJson(JoinSpaceRoomOutcome.values, result.value as String);
+  }
+
+  /// The space itself and the joined rooms below it that leaving can include.
+  static Future<List<LeaveSpaceRoom>> leaveSpacePreview(String spaceId) =>
+      _decodeList('leave_space_preview', {
+        'spaceId': spaceId,
+      }, LeaveSpaceRoom.fromJson);
+
+  /// Leaves the space along with the given rooms below it.
+  static Future<void> leaveSpace(String spaceId, List<String> roomIds) =>
+      _call('leave_space', {'spaceId': spaceId, 'roomIds': roomIds});
+
   // Account
 
   /// `null` when no session is active.
@@ -815,6 +857,18 @@ abstract final class HubEvents {
   static Stream<RoomSummary> get roomSummary => _on(
     'room_summary',
     (payload) => RoomSummary.fromJson(payload as JsonMap),
+  );
+
+  static Stream<List<SpaceRoom>> get spaceList => _on(
+    'space_list',
+    (payload) => (payload as List<Object?>)
+        .map((item) => SpaceRoom.fromJson(item as JsonMap))
+        .toList(),
+  );
+
+  static Stream<SpaceRoomListSnapshot> get spaceRoomList => _on(
+    'space_room_list',
+    (payload) => SpaceRoomListSnapshot.fromJson(payload as JsonMap),
   );
 
   static Stream<List<String>> get ignoredUsers =>

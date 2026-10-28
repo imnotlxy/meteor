@@ -10,6 +10,7 @@ pub struct RoomSummaryData {
     pub is_encrypted: bool,
     pub is_pinned: bool,
     pub is_direct: bool,
+    pub is_space: bool,
     pub active_members_count: u32,
     pub last_message: Option<RoomMessageBriefData>,
     pub unread_count: u32,

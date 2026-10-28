@@ -12,6 +12,7 @@ mod image_packs;
 mod messages;
 mod push;
 mod rooms;
+mod spaces;
 mod users;
 mod verification;
 
@@ -23,5 +24,6 @@ pub use image_packs::*;
 pub use messages::*;
 pub use push::*;
 pub use rooms::*;
+pub use spaces::*;
 pub use users::*;
 pub use verification::*;

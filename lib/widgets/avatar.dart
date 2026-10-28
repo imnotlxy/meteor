@@ -18,6 +18,10 @@ class Avatar extends StatefulWidget {
   final PresenceState presenceState;
   final double radius;
 
+  /// Spaces are drawn as rounded squares so they stand apart from rooms, as in
+  /// Element.
+  final bool isSpace;
+
   const Avatar({
     super.key,
     required this.name,
@@ -25,6 +29,7 @@ class Avatar extends StatefulWidget {
     this.roomId,
     this.presenceState = PresenceState.unknown,
     this.radius = 24,
+    this.isSpace = false,
   });
 
   @override
@@ -87,6 +92,7 @@ class _AvatarState extends State<Avatar> {
       fallbackInitial: _fallbackInitial,
       radius: widget.radius,
       image: _avatarImage,
+      isSpace: widget.isSpace,
     );
 
     if (indicatorColor == null) {
@@ -397,12 +403,14 @@ class _AvatarCircle extends StatelessWidget {
   final String fallbackInitial;
   final double radius;
   final _AvatarImageData? image;
+  final bool isSpace;
 
   const _AvatarCircle({
     required this.name,
     required this.fallbackInitial,
     required this.radius,
     required this.image,
+    required this.isSpace,
   });
 
   @override
@@ -413,8 +421,8 @@ class _AvatarCircle extends StatelessWidget {
     }
 
     if (image.looksLikeSvg) {
-      return ClipOval(
-        child: SvgPicture.memory(
+      return _clip(
+        SvgPicture.memory(
           image.bytes,
           width: radius * 2,
           height: radius * 2,
@@ -430,8 +438,8 @@ class _AvatarCircle extends StatelessWidget {
       return _buildFallback();
     }
 
-    return ClipOval(
-      child: Image(
+    return _clip(
+      Image(
         image: imageProvider,
         width: radius * 2,
         height: radius * 2,
@@ -442,11 +450,22 @@ class _AvatarCircle extends StatelessWidget {
     );
   }
 
+  Widget _clip(Widget child) {
+    if (!isSpace) {
+      return ClipOval(child: child);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(_spaceCornerRadius(radius)),
+      child: child,
+    );
+  }
+
   Widget _buildFallback() {
     return _AvatarFallback(
       name: name,
       initial: fallbackInitial,
       radius: radius,
+      isSpace: isSpace,
     );
   }
 }
@@ -457,11 +476,13 @@ class _AvatarFallback extends StatelessWidget {
   final String name;
   final String initial;
   final double radius;
+  final bool isSpace;
 
   const _AvatarFallback({
     required this.name,
     required this.initial,
     required this.radius,
+    required this.isSpace,
   });
 
   @override
@@ -478,7 +499,12 @@ class _AvatarFallback extends StatelessWidget {
     return SizedBox.square(
       dimension: radius * 2,
       child: DecoratedBox(
-        decoration: BoxDecoration(color: background, shape: BoxShape.circle),
+        decoration: isSpace
+            ? BoxDecoration(
+                color: background,
+                borderRadius: BorderRadius.circular(_spaceCornerRadius(radius)),
+              )
+            : BoxDecoration(color: background, shape: BoxShape.circle),
         child: Center(
           child: Text(
             initial,
@@ -493,3 +519,5 @@ class _AvatarFallback extends StatelessWidget {
     );
   }
 }
+
+double _spaceCornerRadius(double radius) => radius / 2;

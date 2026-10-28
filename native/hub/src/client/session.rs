@@ -7,6 +7,7 @@ use super::{
         spawn_room_list_refresh_worker,
     },
     root_cause,
+    spaces::clear_space_state,
     timeline::clear_room_timelines,
     verification::{
         clear_verification_state, register_verification_handlers, spawn_recovery_state_listener,
@@ -394,6 +395,7 @@ async fn clear_existing_session() {
     }
 
     clear_room_timelines().await;
+    clear_space_state();
     remove_stored_session();
 }
 
@@ -610,6 +612,7 @@ pub async fn logout() -> LogoutResponse {
     drop(client_guard);
 
     clear_room_timelines().await;
+    clear_space_state();
     remove_stored_session();
 
     if logout_ok {
@@ -999,6 +1002,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     drop(cancel_guard);
 
     clear_room_timelines().await;
+    clear_space_state();
     clear_verification_state().await;
 
     let mut client_guard = CLIENT.write().await;

@@ -55,8 +55,9 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
   void _applyRooms(List<RoomSummary> allRooms) {
     if (!mounted) return;
 
-    final rooms = allRooms.where((room) => !room.isInvited).toList()
-      ..sort(_compareRooms);
+    final rooms =
+        allRooms.where((room) => !room.isInvited && !room.isSpace).toList()
+          ..sort(_compareRooms);
     setState(() {
       _rooms = rooms;
       _isLoading = false;

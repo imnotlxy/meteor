@@ -10,6 +10,7 @@ mod push;
 mod room_latest_message;
 mod rooms;
 mod session;
+mod spaces;
 mod threads;
 mod timeline;
 mod timeline_projection;
@@ -47,6 +48,10 @@ pub use rooms::{
 pub use session::{
     configure_app_data_dir, current_sync_state, login, logout, oauth_abort_login,
     oauth_complete_from_redirect, oauth_login, probe_login_types, retry_sync_now,
+};
+pub use spaces::{
+    close_space_room_list, current_space_list, join_space_room, leave_space, leave_space_preview,
+    open_space_room_list, paginate_space_room_list, reload_space_room_list,
 };
 pub use threads::{room_threads, thread_latest_reply};
 pub use timeline::{

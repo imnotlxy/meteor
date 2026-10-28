@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/pages/spaces/spaces_pane.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
@@ -36,6 +38,7 @@ class _RoomListPageState extends State<RoomListPage> {
     parent: AlwaysScrollableScrollPhysics(),
   );
 
+  final GlobalKey _spacesPaneKey = GlobalKey();
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
   late final StreamSubscription _roomSummaryUpdateSubscription;
@@ -57,6 +60,7 @@ class _RoomListPageState extends State<RoomListPage> {
   bool? _wasTwoPane;
   bool _showSelectedRoomInlineInSinglePane = false;
   bool _isLoading = true;
+  _RoomListSection _section = _RoomListSection.chats;
   NotificationCoordinator? _notificationCoordinator;
 
   @override
@@ -190,33 +194,79 @@ class _RoomListPageState extends State<RoomListPage> {
 
   Widget _buildSinglePaneList() {
     final colorScheme = Theme.of(context).colorScheme;
+    final isChats = _section == _RoomListSection.chats;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const SyncStatusTitle(),
-        backgroundColor: colorScheme.surface,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            onPressed: _openSettings,
+      appBar: isChats
+          ? AppBar(
+              title: const SyncStatusTitle(),
+              backgroundColor: colorScheme.surface,
+              surfaceTintColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.settings),
+                  onPressed: _openSettings,
+                ),
+              ],
+            )
+          : null,
+      body: IndexedStack(
+        index: _section.index,
+        children: [
+          Column(
+            children: [
+              RoomSearchBar(onChanged: _onSearchChanged),
+              Expanded(child: _buildRoomListBody(isTwoPane: false)),
+            ],
+          ),
+          SafeArea(bottom: false, child: _buildSpacesPane(isTwoPane: false)),
+        ],
+      ),
+      floatingActionButton: isChats
+          ? FloatingActionButton.extended(
+              heroTag: null,
+              onPressed: _openNewChatActions,
+              icon: const Icon(Icons.add),
+              label: const Text('New Chat'),
+            )
+          : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _section.index,
+        onDestinationSelected: _selectSection,
+        destinations: [
+          const NavigationDestination(
+            icon: Icon(Icons.chat_bubble_outline),
+            selectedIcon: Icon(Icons.chat_bubble),
+            label: 'Chats',
+          ),
+          NavigationDestination(
+            icon: _SpacesIcon(inviteCount: _spaceInvites.length),
+            selectedIcon: _SpacesIcon(
+              inviteCount: _spaceInvites.length,
+              isSelected: true,
+            ),
+            label: 'Spaces',
           ),
         ],
       ),
-      body: Column(
-        children: [
-          RoomSearchBar(onChanged: _onSearchChanged),
-          Expanded(child: _buildRoomListBody(isTwoPane: false)),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: null,
-        onPressed: _openNewChatActions,
-        icon: const Icon(Icons.add),
-        label: const Text('New Chat'),
-      ),
     );
+  }
+
+  Widget _buildSpacesPane({required bool isTwoPane}) {
+    return SpacesPane(
+      key: _spacesPaneKey,
+      spaceInvites: _spaceInvites,
+      selectedRoomId: isTwoPane ? _selectedRoomId : null,
+      isActive: _section == _RoomListSection.spaces,
+      isTwoPane: isTwoPane,
+      onOpenRoom: _openSpaceRoom,
+      onOpenSettings: _openSettings,
+    );
+  }
+
+  void _selectSection(int index) {
+    setState(() => _section = _RoomListSection.values[index]);
   }
 
   // ---------------------------------------------------------------------------
@@ -230,30 +280,58 @@ class _RoomListPageState extends State<RoomListPage> {
       backgroundColor: colorScheme.surfaceContainer,
       body: Row(
         children: [
+          NavigationRail(
+            backgroundColor: Colors.transparent,
+            selectedIndex: _section.index,
+            onDestinationSelected: _selectSection,
+            labelType: NavigationRailLabelType.all,
+            groupAlignment: -1,
+            destinations: [
+              const NavigationRailDestination(
+                icon: Icon(Icons.chat_bubble_outline),
+                selectedIcon: Icon(Icons.chat_bubble),
+                label: Text('Chats'),
+              ),
+              NavigationRailDestination(
+                icon: _SpacesIcon(inviteCount: _spaceInvites.length),
+                selectedIcon: _SpacesIcon(
+                  inviteCount: _spaceInvites.length,
+                  isSelected: true,
+                ),
+                label: const Text('Spaces'),
+              ),
+            ],
+          ),
           Expanded(
             flex: _leftPaneFlex,
-            child: Stack(
+            child: IndexedStack(
+              index: _section.index,
               children: [
-                Column(
+                Stack(
                   children: [
-                    // Lines the title up with the chat header inside the
-                    // inset detail pane.
-                    const SizedBox(height: 8),
-                    _RoomListHeader(onOpenSettings: _openSettings),
-                    RoomSearchBar(onChanged: _onSearchChanged),
-                    Expanded(child: _buildRoomListBody(isTwoPane: true)),
+                    Column(
+                      children: [
+                        // Lines the title up with the chat header inside the
+                        // inset detail pane.
+                        const SizedBox(height: 8),
+                        _RoomListHeader(onOpenSettings: _openSettings),
+                        RoomSearchBar(onChanged: _onSearchChanged),
+                        Expanded(child: _buildRoomListBody(isTwoPane: true)),
+                      ],
+                    ),
+                    PositionedDirectional(
+                      end: 16,
+                      bottom: 16,
+                      child: FloatingActionButton.extended(
+                        heroTag: null,
+                        onPressed: _openNewChatActions,
+                        icon: const Icon(Icons.add),
+                        label: const Text('New Chat'),
+                      ),
+                    ),
                   ],
                 ),
-                PositionedDirectional(
-                  end: 16,
-                  bottom: 16,
-                  child: FloatingActionButton.extended(
-                    heroTag: null,
-                    onPressed: _openNewChatActions,
-                    icon: const Icon(Icons.add),
-                    label: const Text('New Chat'),
-                  ),
-                ),
+                _buildSpacesPane(isTwoPane: true),
               ],
             ),
           ),
@@ -443,6 +521,30 @@ class _RoomListPageState extends State<RoomListPage> {
     _pushRoomRoute(room);
   }
 
+  /// Opens a room picked from a space. It may have been joined so recently
+  /// that the room list has not caught up yet, or that its name has not been
+  /// synced, so the hierarchy's name stands in.
+  Future<void> _openSpaceRoom(SpaceRoom spaceRoom) async {
+    final roomId = spaceRoom.roomId;
+    var room = _findRoom(roomId);
+    if (room == null) {
+      await _refreshRoomList();
+      if (!mounted) {
+        return;
+      }
+      room = _findRoom(roomId);
+    }
+    if (room == null || room.name == roomId) {
+      room = (room ?? RoomSummary(id: roomId, name: roomId)).copyWith(
+        name: spaceRoom.name,
+      );
+    }
+    _openRoom(
+      room,
+      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
+    );
+  }
+
   void _closeSinglePaneInlineRoom() {
     setState(() {
       _selectedRoomId = null;
@@ -571,12 +673,19 @@ class _RoomListPageState extends State<RoomListPage> {
     });
   }
 
+  /// Spaces are reached through the Spaces destination, so they never show up
+  /// among the chats.
   List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {
+    final chats = rooms.where((room) => !room.isSpace).toList(growable: false);
     return _markRoomAsReadLocally(
-      _applyDirectOverrides(_applyPinOverrides(rooms)),
+      _applyDirectOverrides(_applyPinOverrides(chats)),
       _selectedRoomId,
     );
   }
+
+  List<RoomSummary> get _spaceInvites => _serverRooms
+      .where((room) => room.isSpace && room.isInvited)
+      .toList(growable: false);
 
   List<RoomSummary> _applyPinOverrides(List<RoomSummary> rooms) {
     if (_pinOverrides.isEmpty) {
@@ -953,6 +1062,25 @@ class _RoomListPageState extends State<RoomListPage> {
 // =============================================================================
 
 enum _NewChatAction { discover, newDirectChat, newRoom }
+
+enum _RoomListSection { chats, spaces }
+
+/// Navigation icon of the Spaces destination, badged with pending invites.
+class _SpacesIcon extends StatelessWidget {
+  final int inviteCount;
+  final bool isSelected;
+
+  const _SpacesIcon({required this.inviteCount, this.isSelected = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Badge(
+      isLabelVisible: inviteCount > 0,
+      label: Text('$inviteCount'),
+      child: Icon(isSelected ? Icons.workspaces : Icons.workspaces_outline),
+    );
+  }
+}
 
 class _SelectableRoomTile extends StatelessWidget {
   final RoomSummary room;

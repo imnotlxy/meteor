@@ -4,6 +4,7 @@ use super::{
     describe_error,
     room_latest_message::build_last_message,
     session::current_client,
+    spaces::push_space_list_update_for_client,
     timeline::{cached_latest_event_id, ensure_room_timeline, remove_room_timeline},
 };
 use crate::dto::{
@@ -78,9 +79,10 @@ async fn build_room_list(client: &Client) -> Vec<RoomSummaryData> {
     rooms
 }
 
-pub(super) async fn push_room_list_update_for_client(client: &Client) {
+pub(super) async fn push_room_list_update_for_client(client: &Arc<Client>) {
     let rooms = build_room_list(client).await;
     crate::ffi::events::room_list(&rooms);
+    push_space_list_update_for_client(client).await;
 }
 
 pub async fn push_room_list_update() {
@@ -189,6 +191,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         is_encrypted,
         is_pinned,
         is_direct,
+        is_space: room.is_space(),
         active_members_count,
         last_message,
         unread_count,
