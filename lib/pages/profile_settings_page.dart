@@ -26,6 +26,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
   AccountProfile? _profile;
   Uint8List? _selectedAvatarBytes;
   String? _selectedAvatarContentType;
+  bool _isAvatarRemovalPending = false;
   bool _isLoading = true;
   bool _isSaving = false;
   bool _isPickingAvatar = false;
@@ -50,7 +51,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     super.dispose();
   }
 
-  bool get _hasAvatarChange => _selectedAvatarBytes != null;
+  bool get _hasAvatarChange =>
+      _selectedAvatarBytes != null || _isAvatarRemovalPending;
+
+  bool get _canRemoveAvatar =>
+      _selectedAvatarBytes != null ||
+      (_profile?.avatarUrl != null && !_isAvatarRemovalPending);
 
   bool get _hasDisplayNameChange {
     final displayName = _displayNameController.text.trim();
@@ -87,9 +93,13 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                 _ProfileHeroCard(
                   profile: _profile,
                   selectedAvatarBytes: _selectedAvatarBytes,
+                  isAvatarRemovalPending: _isAvatarRemovalPending,
                   isLoading: _isLoading,
                   isPickingAvatar: _isPickingAvatar,
                   onAvatarTap: _pickAvatarFromGallery,
+                  onRemoveAvatar: _canRemoveAvatar && !_isSaving
+                      ? _removeAvatar
+                      : null,
                 ),
                 const SizedBox(height: 24),
                 TextField(
@@ -161,7 +171,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     final loadedProfile = profile;
 
     final shouldUseServerDisplayName =
-        !_hasDisplayNameChange && _selectedAvatarBytes == null && !_isSaving;
+        !_hasDisplayNameChange && !_hasAvatarChange && !_isSaving;
     setState(() {
       _isLoading = false;
       _profile = loadedProfile;
@@ -214,6 +224,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       setState(() {
         _selectedAvatarBytes = bytes;
         _selectedAvatarContentType = contentType;
+        _isAvatarRemovalPending = false;
       });
       _showSnackBar('Avatar selected. Tap Save changes to upload it.');
     } catch (error) {
@@ -227,6 +238,18 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
           _isPickingAvatar = false;
         });
       }
+    }
+  }
+
+  void _removeAvatar() {
+    final hasServerAvatar = _profile?.avatarUrl != null;
+    setState(() {
+      _selectedAvatarBytes = null;
+      _selectedAvatarContentType = null;
+      _isAvatarRemovalPending = hasServerAvatar;
+    });
+    if (hasServerAvatar) {
+      _showSnackBar('Avatar will be removed when you tap Save changes.');
     }
   }
 
@@ -244,7 +267,8 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     try {
       updatedProfile = await AccountInfoStore.instance.update(
         displayName: _hasDisplayNameChange ? displayName : null,
-        updateAvatar: _hasAvatarChange,
+        updateAvatar: _selectedAvatarBytes != null,
+        removeAvatar: _isAvatarRemovalPending,
         avatarContentType: _selectedAvatarContentType,
         avatarBytes: _selectedAvatarBytes,
       );
@@ -356,16 +380,20 @@ class _ProfileHeroCard extends StatelessWidget {
   const _ProfileHeroCard({
     required this.profile,
     required this.selectedAvatarBytes,
+    required this.isAvatarRemovalPending,
     required this.isLoading,
     required this.isPickingAvatar,
     required this.onAvatarTap,
+    required this.onRemoveAvatar,
   });
 
   final AccountProfile? profile;
   final Uint8List? selectedAvatarBytes;
+  final bool isAvatarRemovalPending;
   final bool isLoading;
   final bool isPickingAvatar;
   final VoidCallback onAvatarTap;
+  final VoidCallback? onRemoveAvatar;
 
   @override
   Widget build(BuildContext context) {
@@ -402,7 +430,7 @@ class _ProfileHeroCard extends StatelessWidget {
           children: [
             _EditableAvatar(
               name: displayName,
-              avatarUrl: profile?.avatarUrl,
+              avatarUrl: isAvatarRemovalPending ? null : profile?.avatarUrl,
               selectedAvatarBytes: selectedAvatarBytes,
               isPickingAvatar: isPickingAvatar,
               onTap: onAvatarTap,
@@ -425,33 +453,54 @@ class _ProfileHeroCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 18),
-            OutlinedButton.icon(
-              onPressed: isPickingAvatar ? null : onAvatarTap,
-              icon: isPickingAvatar
-                  ? SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colorScheme.onPrimaryContainer,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: isPickingAvatar ? null : onAvatarTap,
+                  icon: isPickingAvatar
+                      ? SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colorScheme.onPrimaryContainer,
+                          ),
+                        )
+                      : const Icon(Icons.add_photo_alternate_outlined),
+                  label: Text(
+                    isPickingAvatar
+                        ? 'Opening picker...'
+                        : selectedAvatarBytes == null
+                        ? 'Change avatar'
+                        : 'Avatar selected',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colorScheme.onPrimaryContainer,
+                    side: BorderSide(
+                      color: colorScheme.onPrimaryContainer.withValues(
+                        alpha: 0.36,
                       ),
-                    )
-                  : const Icon(Icons.add_photo_alternate_outlined),
-              label: Text(
-                isPickingAvatar
-                    ? 'Opening picker...'
-                    : selectedAvatarBytes == null
-                    ? 'Change avatar'
-                    : 'Avatar selected',
-              ),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: colorScheme.onPrimaryContainer,
-                side: BorderSide(
-                  color: colorScheme.onPrimaryContainer.withValues(alpha: 0.36),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
                 ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-              ),
+                if (onRemoveAvatar != null)
+                  TextButton.icon(
+                    onPressed: onRemoveAvatar,
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Remove avatar'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: colorScheme.onPrimaryContainer,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
         ),

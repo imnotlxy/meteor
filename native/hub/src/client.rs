@@ -15,7 +15,10 @@ mod timeline_queries;
 pub mod timeline_snapshot;
 mod verification;
 
-pub use account::{current_account_info, ignored_users, set_user_ignored, update_account_profile};
+pub use account::{
+    change_password, current_account_info, deactivate_account, ignored_users, set_user_ignored,
+    update_account_profile,
+};
 pub use devices::{delete_device, list_devices, rename_device};
 pub use discovery::{discover_public_rooms, join_discovered_room, search_direct_chat_users};
 pub use media::{

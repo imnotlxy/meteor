@@ -568,6 +568,13 @@ pub async fn logout() -> LogoutResponse {
     LogoutResponse { success: logout_ok }
 }
 
+/// Drops the local session after the server has already invalidated it (e.g.
+/// the account was deactivated), so there is nothing left to log out remotely.
+pub(super) async fn discard_invalidated_session() {
+    clear_existing_session().await;
+    events::logged_out();
+}
+
 pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     clear_pending_oauth_state().await;
     clear_existing_session().await;

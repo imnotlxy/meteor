@@ -1,10 +1,17 @@
-//! Account profile reads and updates.
+//! Account profile reads and updates, password changes and deactivation.
 
-use super::session::current_client;
+use super::{
+    devices::{password_auth, supports_password_auth},
+    session::{current_client, discard_invalidated_session},
+};
 use crate::dto::AccountInfoData;
 use matrix_sdk::{
-    Client,
-    ruma::{UserId, events::ignored_user_list::IgnoredUserListEventContent},
+    AuthSession, Client,
+    ruma::{
+        UserId,
+        api::{client::uiaa::AuthData, error::ErrorKind},
+        events::ignored_user_list::IgnoredUserListEventContent,
+    },
 };
 
 pub async fn current_account_info() -> Option<AccountInfoData> {
@@ -60,6 +67,7 @@ pub async fn set_user_ignored(user_id: &str, ignored: bool) -> Result<(), String
 pub async fn update_account_profile(
     display_name: Option<String>,
     update_avatar: bool,
+    remove_avatar: bool,
     avatar_content_type: Option<String>,
     avatar_data: Vec<u8>,
 ) -> Result<AccountInfoData, String> {
@@ -87,6 +95,11 @@ pub async fn update_account_profile(
                 .upload_avatar(&avatar_content_type, avatar_data)
                 .await
                 .map_err(|error| format!("Failed to update avatar: {error}"))?;
+        } else if remove_avatar {
+            account
+                .set_avatar_url(None)
+                .await
+                .map_err(|error| format!("Failed to remove avatar: {error}"))?;
         }
 
         current_account_info_for_client(&client)
@@ -94,6 +107,78 @@ pub async fn update_account_profile(
             .ok_or_else(|| "Profile is unavailable after update".to_string())
     }
     .await
+}
+
+pub async fn change_password(current_password: String, new_password: String) -> Result<(), String> {
+    let client = current_client().await?;
+    let account = client.account();
+    run_with_password_auth(&client, current_password, "change your password", |auth| {
+        account.change_password(&new_password, auth)
+    })
+    .await
+}
+
+/// Permanently deactivates the account, then tears the local session down the
+/// same way a logout does since the server has revoked every access token.
+pub async fn deactivate_account(password: String) -> Result<(), String> {
+    let client = current_client().await?;
+    let account = client.account();
+    run_with_password_auth(&client, password, "deactivate your account", |auth| {
+        account.deactivate(None, auth, false)
+    })
+    .await?;
+    discard_invalidated_session().await;
+    Ok(())
+}
+
+/// Sends a UIAA-protected request, answering the server's challenge with the
+/// account password. The first unauthenticated attempt is what yields the UIAA
+/// session id the password stage must reference.
+async fn run_with_password_auth<T, F, Fut>(
+    client: &Client,
+    password: String,
+    action: &str,
+    send: F,
+) -> Result<(), String>
+where
+    F: Fn(Option<AuthData>) -> Fut,
+    Fut: Future<Output = matrix_sdk::Result<T>>,
+{
+    if matches!(client.session(), Some(AuthSession::OAuth(_))) {
+        return Err(format!(
+            "Your account is managed by your homeserver's identity provider; \
+             use its account page to {action}"
+        ));
+    }
+
+    let uiaa_info = match send(None).await {
+        Ok(_) => return Ok(()),
+        Err(error) => match error.as_uiaa_response() {
+            Some(info) => info.clone(),
+            None => return Err(describe_account_error(action, &error)),
+        },
+    };
+    if !supports_password_auth(&uiaa_info) {
+        return Err(format!(
+            "Your homeserver requires an authentication method Meteor does not support to {action}"
+        ));
+    }
+
+    let auth = password_auth(client, &uiaa_info, password)?;
+    match send(Some(auth)).await {
+        Ok(_) => Ok(()),
+        Err(error) if error.as_uiaa_response().is_some() => Err("Incorrect password".to_string()),
+        Err(error) => Err(describe_account_error(action, &error)),
+    }
+}
+
+fn describe_account_error(action: &str, error: &matrix_sdk::Error) -> String {
+    match error.client_api_error_kind() {
+        Some(ErrorKind::WeakPassword) => {
+            format!("The new password is too weak: {error}")
+        }
+        _ => format!("Failed to {action}: {error}"),
+    }
 }
 
 async fn current_account_info_for_client(client: &Client) -> Option<AccountInfoData> {

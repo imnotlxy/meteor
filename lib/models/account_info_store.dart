@@ -26,12 +26,14 @@ class AccountInfoStore {
   Future<AccountProfile> update({
     String? displayName,
     required bool updateAvatar,
+    bool removeAvatar = false,
     String? avatarContentType,
     Uint8List? avatarBytes,
   }) async {
     final profile = await Hub.updateAccountProfile(
       displayName: displayName,
       updateAvatar: updateAvatar,
+      removeAvatar: removeAvatar,
       avatarContentType: avatarContentType,
       avatarBytes: avatarBytes,
     );

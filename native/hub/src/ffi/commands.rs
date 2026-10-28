@@ -382,11 +382,24 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let profile = client::update_account_profile(
                 a.display_name,
                 a.update_avatar,
+                a.remove_avatar,
                 a.avatar_content_type,
                 payload,
             )
             .await?;
             CommandOutput::json(&profile)
+        }
+        "change_password" => {
+            let a: ChangePasswordArgs = parse(args)?;
+            client::change_password(a.current_password, a.new_password)
+                .await
+                .and_then(|()| unit())
+        }
+        "deactivate_account" => {
+            let a: DeactivateAccountArgs = parse(args)?;
+            client::deactivate_account(a.password)
+                .await
+                .and_then(|()| unit())
         }
 
         "set_pusher" => {
@@ -836,7 +849,22 @@ struct SetUserIgnoredArgs {
 struct UpdateAccountProfileArgs {
     display_name: Option<String>,
     update_avatar: bool,
+    #[serde(default)]
+    remove_avatar: bool,
     avatar_content_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangePasswordArgs {
+    current_password: String,
+    new_password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeactivateAccountArgs {
+    password: String,
 }
 
 #[derive(Deserialize)]

@@ -103,10 +103,7 @@ pub async fn delete_device(
         },
     };
 
-    let supports_password = uiaa_info
-        .flows
-        .iter()
-        .any(|flow| flow.stages.iter().all(|stage| *stage == AuthType::Password));
+    let supports_password = supports_password_auth(&uiaa_info);
 
     match password {
         Some(password) if supports_password => {
@@ -124,7 +121,19 @@ pub async fn delete_device(
     }
 }
 
-fn password_auth(client: &Client, info: &UiaaInfo, password: String) -> Result<AuthData, String> {
+/// Whether the server offers a UIAA flow that the account password alone can
+/// complete.
+pub(super) fn supports_password_auth(info: &UiaaInfo) -> bool {
+    info.flows
+        .iter()
+        .any(|flow| flow.stages.iter().all(|stage| *stage == AuthType::Password))
+}
+
+pub(super) fn password_auth(
+    client: &Client,
+    info: &UiaaInfo,
+    password: String,
+) -> Result<AuthData, String> {
     let user_id = client
         .user_id()
         .ok_or_else(|| "Missing user id".to_string())?;
@@ -144,4 +153,30 @@ async fn account_management_delete_url(client: &Client, device_id: &str) -> Opti
             DeviceDeleteData::new(parsed_device_id),
         ))
         .map(|url| url.to_string())
+}
+
+#[cfg(test)]
+mod password_auth_tests {
+    use super::supports_password_auth;
+    use matrix_sdk::ruma::api::client::uiaa::{AuthFlow, AuthType, UiaaInfo};
+
+    #[test]
+    fn accepts_a_password_only_flow() {
+        let info = UiaaInfo::new(vec![
+            AuthFlow::new(vec![AuthType::EmailIdentity]),
+            AuthFlow::new(vec![AuthType::Password]),
+        ]);
+
+        assert!(supports_password_auth(&info));
+    }
+
+    #[test]
+    fn rejects_flows_needing_more_than_a_password() {
+        let info = UiaaInfo::new(vec![AuthFlow::new(vec![
+            AuthType::Password,
+            AuthType::EmailIdentity,
+        ])]);
+
+        assert!(!supports_password_auth(&info));
+    }
 }

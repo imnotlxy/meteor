@@ -470,16 +470,31 @@ abstract final class Hub {
   static Future<AccountProfile> updateAccountProfile({
     String? displayName,
     required bool updateAvatar,
+    bool removeAvatar = false,
     String? avatarContentType,
     Uint8List? avatarBytes,
   }) async {
     final result = await _run('update_account_profile', {
       'displayName': displayName,
       'updateAvatar': updateAvatar,
+      'removeAvatar': removeAvatar,
       'avatarContentType': avatarContentType,
     }, avatarBytes);
     return AccountProfile.fromJson(result.value as JsonMap);
   }
+
+  static Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) => _call('change_password', {
+    'currentPassword': currentPassword,
+    'newPassword': newPassword,
+  });
+
+  /// Permanently deactivates the account. On success Rust drops the local
+  /// session and emits `HubEvents.loggedOut`, exactly like a logout.
+  static Future<void> deactivateAccount({required String password}) =>
+      _call('deactivate_account', {'password': password});
 
   // Push
 

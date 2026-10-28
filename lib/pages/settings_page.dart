@@ -6,6 +6,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/account_page.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
@@ -80,6 +81,15 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.person_outline,
           title: 'Profile',
           onTap: () => _openProfileSettings(context),
+        ),
+        _SettingsTile(
+          icon: Icons.manage_accounts_outlined,
+          title: 'Account',
+          onTap: () {
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const AccountPage()));
+          },
         ),
         _SettingsTile(
           icon: Icons.settings_outlined,
