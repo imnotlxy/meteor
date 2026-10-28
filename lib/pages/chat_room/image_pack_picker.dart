@@ -605,7 +605,7 @@ class _ImagePackHeader extends StatelessWidget {
 class _PackImageTile extends StatelessWidget {
   final ImagePackImage image;
   final double padding;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
   const _PackImageTile({
@@ -849,6 +849,188 @@ class _NewPackImageDialogState extends State<_NewPackImageDialog> {
           child: const Text('Add'),
         ),
       ],
+    );
+  }
+}
+
+/// The custom emoji tab of the reaction picker: emoticons of every available
+/// pack, grouped by pack and searchable by shortcode. Pops the picked
+/// [ImagePackImage].
+class _ReactionEmoticonPicker extends StatefulWidget {
+  final String roomId;
+  final bool Function(String key) isReactionPending;
+
+  const _ReactionEmoticonPicker({
+    required this.roomId,
+    required this.isReactionPending,
+  });
+
+  @override
+  State<_ReactionEmoticonPicker> createState() =>
+      _ReactionEmoticonPickerState();
+}
+
+class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
+  final TextEditingController _searchController = TextEditingController();
+  List<ImagePack>? _packs;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _packs = _ImagePackStore.instance.cached(widget.roomId);
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final packs = await Hub.imagePacks(roomId: widget.roomId);
+      _ImagePackStore.instance.store(widget.roomId, packs);
+      if (mounted) {
+        setState(() {
+          _packs = packs;
+          _error = null;
+        });
+      }
+    } on HubException catch (error) {
+      if (mounted) {
+        setState(() => _error = error.message);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final packs = _packs;
+    final query = _searchController.text;
+    final sections = [
+      for (final pack in packs ?? const <ImagePack>[])
+        if (pack.emoticonsMatching(query) case final images
+            when images.isNotEmpty)
+          (pack: pack, images: images),
+    ];
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+          child: TextField(
+            controller: _searchController,
+            decoration: const InputDecoration(
+              labelText: 'Search custom emoji',
+              hintText: ':shortcode:',
+              prefixIcon: Icon(Icons.search_rounded),
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        Expanded(
+          child: switch ((packs, sections.isEmpty)) {
+            (null, _) when _error == null => const Center(
+              child: CircularProgressIndicator(),
+            ),
+            (_, true) => _ReactionEmoticonEmptyState(
+              message:
+                  _error ??
+                  (query.trim().isEmpty
+                      ? 'No custom emoji yet. Image packs of this room, your '
+                            'own pack, and packs you enabled everywhere show '
+                            'up here.'
+                      : 'No custom emoji match "${query.trim()}".'),
+            ),
+            _ => CustomScrollView(
+              slivers: [
+                for (final section in sections) ...[
+                  SliverToBoxAdapter(
+                    child: _ReactionEmoticonPackHeader(pack: section.pack),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    sliver: SliverGrid.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 8,
+                            mainAxisSpacing: 6,
+                            crossAxisSpacing: 6,
+                          ),
+                      itemCount: section.images.length,
+                      itemBuilder: (context, index) {
+                        final image = section.images[index];
+                        final isPending = widget.isReactionPending(image.url);
+                        return Opacity(
+                          opacity: isPending ? 0.5 : 1,
+                          child: _PackImageTile(
+                            image: image,
+                            padding: 4,
+                            onTap: isPending
+                                ? null
+                                : () => Navigator.of(context).pop(image),
+                            onLongPress: null,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SliverToBoxAdapter(child: SizedBox(height: 12)),
+              ],
+            ),
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _ReactionEmoticonPackHeader extends StatelessWidget {
+  final ImagePack pack;
+
+  const _ReactionEmoticonPackHeader({required this.pack});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+      child: Text(
+        pack.displayName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.labelLarge?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+class _ReactionEmoticonEmptyState extends StatelessWidget {
+  final String message;
+
+  const _ReactionEmoticonEmptyState({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
     );
   }
 }

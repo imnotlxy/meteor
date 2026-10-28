@@ -6,18 +6,36 @@ import 'package:meteor/models/room_thread.dart';
 /// A grouped emoji reaction attached to a chat message.
 class ChatMessageReaction {
   final String key;
+
+  /// MSC4027 shortcode sent with a custom image reaction, e.g. `:party:`.
+  final String? shortcode;
   final int count;
   final bool isMe;
 
   const ChatMessageReaction({
     required this.key,
+    this.shortcode,
     required this.count,
     this.isMe = false,
   });
 
+  /// Whether [key] is an mxc URI of a custom image rather than an emoji.
+  bool get isImage => key.startsWith('mxc://');
+
+  /// How the reaction is named in text: the emoji itself, or the shortcode of
+  /// a custom image.
+  String get label {
+    if (!isImage) {
+      return key;
+    }
+    final name = shortcode?.trim().replaceAll(RegExp(r'^:+|:+$'), '');
+    return name == null || name.isEmpty ? 'Custom emoji' : ':$name:';
+  }
+
   factory ChatMessageReaction.fromJson(JsonMap json) {
     return ChatMessageReaction(
       key: json.string('key'),
+      shortcode: json.stringOrNull('shortcode'),
       count: json.integer('count'),
       isMe: json.boolean('isMe'),
     );

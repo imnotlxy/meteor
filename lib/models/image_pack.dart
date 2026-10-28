@@ -100,6 +100,22 @@ class ImagePack {
   List<ImagePackImage> get emoticons =>
       images.where((image) => image.isEmoticon).toList(growable: false);
 
+  /// Emoticons whose shortcode contains [query], ignoring case and the colons
+  /// around a typed `:shortcode:`.
+  List<ImagePackImage> emoticonsMatching(String query) {
+    final needle = query.trim().replaceAll(':', '').toLowerCase();
+    if (needle.isEmpty) {
+      return emoticons;
+    }
+    return images
+        .where(
+          (image) =>
+              image.isEmoticon &&
+              image.shortcode.toLowerCase().contains(needle),
+        )
+        .toList(growable: false);
+  }
+
   /// Decodes `ImagePackData` from `native/hub/src/dto/image_packs.rs`.
   factory ImagePack.fromJson(JsonMap json) {
     return ImagePack(

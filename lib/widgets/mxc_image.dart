@@ -20,6 +20,10 @@ class MxcImage extends StatefulWidget {
   final bool original;
   final String? semanticLabel;
 
+  /// Replaces the placeholder while loading and the broken-image icon, e.g.
+  /// with the emoticon's shortcode.
+  final Widget? fallback;
+
   const MxcImage({
     super.key,
     required this.url,
@@ -28,6 +32,7 @@ class MxcImage extends StatefulWidget {
     this.fit = BoxFit.contain,
     this.original = false,
     this.semanticLabel,
+    this.fallback,
   });
 
   @override
@@ -76,6 +81,10 @@ class _MxcImageState extends State<MxcImage> {
       ),
       builder: (context, snapshot) {
         final bytes = snapshot.data;
+        final fallback = widget.fallback;
+        if (bytes == null && fallback != null) {
+          return fallback;
+        }
         if (bytes == null) {
           final isLoading = snapshot.connectionState != ConnectionState.done;
           return SizedBox(
@@ -102,15 +111,17 @@ class _MxcImageState extends State<MxcImage> {
           fit: widget.fit,
           gaplessPlayback: true,
           semanticLabel: widget.semanticLabel,
-          errorBuilder: (context, error, stackTrace) => SizedBox(
-            width: placeholderWidth,
-            height: widget.height,
-            child: Icon(
-              Icons.broken_image_outlined,
-              size: widget.height * 0.6,
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
+          errorBuilder: (context, error, stackTrace) =>
+              widget.fallback ??
+              SizedBox(
+                width: placeholderWidth,
+                height: widget.height,
+                child: Icon(
+                  Icons.broken_image_outlined,
+                  size: widget.height * 0.6,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
         );
       },
     );
@@ -127,7 +138,19 @@ class MxcImageCache {
       LinkedHashMap<String, Uint8List>();
   final Map<String, Future<Uint8List?>> _pending = {};
 
+  /// Downloads an image; replaceable so widget tests can run without Rust.
+  @visibleForTesting
+  Future<Uint8List?> Function(String url, int extent, bool original) fetcher =
+      _fetchFromHub;
+
   MxcImageCache._();
+
+  static Future<Uint8List?> _fetchFromHub(
+    String url,
+    int extent,
+    bool original,
+  ) =>
+      Hub.mxcImage(url: url, width: extent, height: extent, original: original);
 
   String _key(String url, bool original) => '$original|$url';
 
@@ -160,12 +183,7 @@ class MxcImageCache {
     bool original,
   ) async {
     try {
-      final bytes = await Hub.mxcImage(
-        url: url,
-        width: extent,
-        height: extent,
-        original: original,
-      );
+      final bytes = await fetcher(url, extent, original);
       if (bytes != null) {
         _bytes[key] = bytes;
         while (_bytes.length > _maxEntries) {

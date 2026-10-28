@@ -3,6 +3,7 @@
 use super::{
     describe_error,
     pinned_messages::{self, pinned_event_id_set},
+    reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
     rooms::{push_room_list_update, push_room_summary_update},
     session::current_client,
     timeline_projection::{
@@ -129,6 +130,7 @@ pub(super) async fn clear_room_timelines() {
     drop(timelines);
     super::threads::clear_thread_lists().await;
     super::rooms::clear_locally_read_events().await;
+    clear_reaction_shortcodes();
     timeline_snapshot::clear();
 }
 
@@ -260,6 +262,7 @@ async fn create_room_timeline(
     let mut permissions = room_message_permissions(&room).await;
     let mut pinned_event_ids = pinned_event_id_set(&room);
     let own_user_id = room.own_user_id().to_owned();
+    resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref)).await;
     let initial_messages =
         timeline_items_to_chat_messages(&items, permissions, &own_user_id, &pinned_event_ids);
     let mut snapshot_items = SnapshotItems::from_messages(&initial_messages);
@@ -300,6 +303,7 @@ async fn create_room_timeline(
             if diffs.is_empty() && !needs_reprojection {
                 continue;
             }
+            resolve_reaction_shortcodes(&stream_room, timeline_diff_items(&diffs)).await;
             let message_diffs = {
                 let mut messages = stream_messages.write().await;
                 let mut message_diffs = apply_timeline_diffs(
@@ -374,6 +378,29 @@ async fn create_room_timeline(
         });
     }
     Some(room_timeline)
+}
+
+/// The items a diff batch adds or replaces.
+fn timeline_diff_items(
+    diffs: &[VectorDiff<Arc<TimelineItem>>],
+) -> impl Iterator<Item = &TimelineItem> {
+    diffs
+        .iter()
+        .flat_map(|diff| match diff {
+            VectorDiff::Append { values } | VectorDiff::Reset { values } => {
+                values.iter().collect::<Vec<_>>()
+            }
+            VectorDiff::PushFront { value }
+            | VectorDiff::PushBack { value }
+            | VectorDiff::Insert { value, .. }
+            | VectorDiff::Set { value, .. } => vec![value],
+            VectorDiff::Clear
+            | VectorDiff::PopFront
+            | VectorDiff::PopBack
+            | VectorDiff::Remove { .. }
+            | VectorDiff::Truncate { .. } => Vec::new(),
+        })
+        .map(AsRef::as_ref)
 }
 
 /// Applies timeline diffs to both the raw `items` and the visible `messages`

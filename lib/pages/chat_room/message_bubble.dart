@@ -335,7 +335,8 @@ class _MessageBubble extends StatelessWidget {
   final ValueChanged<ChatMessage> onSelectMessage;
   final ValueChanged<String> onOpenReplyTarget;
   final bool Function(String eventId, String key) isReactionTogglePending;
-  final void Function(String eventId, String key) onToggleReaction;
+  final void Function(String eventId, String key, {String? shortcode})
+  onToggleReaction;
   final void Function(String pollEventId, String answerId) onVotePoll;
   final ValueChanged<String> onEndPoll;
   final ValueChanged<String>? onOpenThread;
@@ -787,6 +788,10 @@ class _MessageBubble extends StatelessWidget {
       _toggleReaction(action);
       return;
     }
+    if (action is ImagePackImage) {
+      _toggleReaction(action.url, shortcode: action.shortcode);
+      return;
+    }
 
     switch (action) {
       case _MessageContextAction.reply:
@@ -1194,7 +1199,10 @@ class _MessageBubble extends StatelessWidget {
         _PlainPopupMenuEntry(
           height: 420,
           padding: EdgeInsets.zero,
-          child: _EmojiPickerMenu(isReactionPending: _isReactionPending),
+          child: _EmojiPickerMenu(
+            roomId: roomId,
+            isReactionPending: _isReactionPending,
+          ),
         ),
       ],
     );
@@ -1209,12 +1217,12 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
-  void _toggleReaction(String emoji) {
+  void _toggleReaction(String key, {String? shortcode}) {
     final eventId = message.eventId;
-    if (eventId == null || message.isSystem || _isReactionPending(emoji)) {
+    if (eventId == null || message.isSystem || _isReactionPending(key)) {
       return;
     }
-    onToggleReaction(eventId, emoji.trim());
+    onToggleReaction(eventId, key.trim(), shortcode: shortcode);
   }
 
   bool _isReactionPending(String emoji) {
@@ -1551,16 +1559,24 @@ class _QuickReactionMenuRow extends StatelessWidget {
   }
 }
 
+/// Reaction picker with the emoji categories and a tab of custom emoji from
+/// the available image packs. Pops the picked emoji or [ImagePackImage].
 class _EmojiPickerMenu extends StatelessWidget {
+  final String roomId;
   final bool Function(String emoji) isReactionPending;
 
-  const _EmojiPickerMenu({required this.isReactionPending});
+  const _EmojiPickerMenu({
+    required this.roomId,
+    required this.isReactionPending,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    // The custom tab comes first so it is visible, but emoji stay the default.
     return DefaultTabController(
-      length: _emojiCategories.length,
+      length: _emojiCategories.length + 1,
+      initialIndex: 1,
       child: SizedBox(
         width: 380,
         height: 420,
@@ -1591,6 +1607,7 @@ class _EmojiPickerMenu extends StatelessWidget {
               unselectedLabelColor: colorScheme.onSurfaceVariant,
               indicatorColor: colorScheme.primary,
               tabs: [
+                const Tab(text: 'Custom'),
                 for (final category in _emojiCategories)
                   Tab(text: category.label),
               ],
@@ -1598,6 +1615,10 @@ class _EmojiPickerMenu extends StatelessWidget {
             Expanded(
               child: TabBarView(
                 children: [
+                  _ReactionEmoticonPicker(
+                    roomId: roomId,
+                    isReactionPending: isReactionPending,
+                  ),
                   for (final category in _emojiCategories)
                     _EmojiGrid(
                       emojis: category.emojis,
@@ -1680,7 +1701,7 @@ class _MessageReactionChips extends StatelessWidget {
   final double chatFontScale;
   final WrapAlignment alignment;
   final bool Function(String emoji) isReactionPending;
-  final ValueChanged<String> onReact;
+  final void Function(String key, {String? shortcode}) onReact;
 
   const _MessageReactionChips({
     required this.reactions,
@@ -1712,10 +1733,13 @@ class _MessageReactionChips extends StatelessWidget {
 class _MessageReactionChip extends StatelessWidget {
   static const double _maxReactionKeyWidth = 96;
 
+  /// Matches the line height of a 14 pt emoji so mixed chips line up.
+  static const double _imageReactionHeight = 18;
+
   final ChatMessageReaction reaction;
   final double chatFontScale;
   final bool isPending;
-  final ValueChanged<String> onReact;
+  final void Function(String key, {String? shortcode}) onReact;
 
   const _MessageReactionChip({
     required this.reaction,
@@ -1733,6 +1757,10 @@ class _MessageReactionChip extends StatelessWidget {
     final foregroundColor = reaction.isMe
         ? colorScheme.onPrimaryContainer
         : colorScheme.onSurfaceVariant;
+    final keyStyle = _scaledChatTextStyle(
+      const TextStyle(fontSize: 14),
+      chatFontScale,
+    );
 
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 140),
@@ -1742,7 +1770,9 @@ class _MessageReactionChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
-          onTap: isPending ? null : () => onReact(reaction.key),
+          onTap: isPending
+              ? null
+              : () => onReact(reaction.key, shortcode: reaction.shortcode),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(
@@ -1752,15 +1782,18 @@ class _MessageReactionChip extends StatelessWidget {
                   constraints: const BoxConstraints(
                     maxWidth: _maxReactionKeyWidth,
                   ),
-                  child: Text(
-                    reaction.key,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _scaledChatTextStyle(
-                      const TextStyle(fontSize: 14),
-                      chatFontScale,
-                    ),
-                  ),
+                  child: reaction.isImage
+                      ? _ImageReactionKey(
+                          reaction: reaction,
+                          height: _imageReactionHeight * chatFontScale,
+                          fallbackStyle: keyStyle,
+                        )
+                      : Text(
+                          reaction.key,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: keyStyle,
+                        ),
                 ),
                 if (reaction.count > 1) ...[
                   const SizedBox(width: 4),
@@ -1782,6 +1815,57 @@ class _MessageReactionChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A custom image reaction (MSC4027), named by its shortcode in the tooltip
+/// and shown as that text until the image is available.
+class _ImageReactionKey extends StatelessWidget {
+  final ChatMessageReaction reaction;
+  final double height;
+  final TextStyle fallbackStyle;
+
+  const _ImageReactionKey({
+    required this.reaction,
+    required this.height,
+    required this.fallbackStyle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final label = reaction.label;
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: MxcImage(
+        url: reaction.key,
+        height: height,
+        original: true,
+        semanticLabel: label,
+        fallback: reaction.shortcode == null
+            ? null
+            : Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: fallbackStyle,
+              ),
+      ),
+    );
+  }
+}
+
+@visibleForTesting
+Widget messageReactionChipsForTesting({
+  required List<ChatMessageReaction> reactions,
+  required void Function(String key, {String? shortcode}) onReact,
+}) {
+  return _MessageReactionChips(
+    reactions: reactions,
+    chatFontScale: 1,
+    alignment: WrapAlignment.start,
+    isReactionPending: (_) => false,
+    onReact: onReact,
+  );
 }
 
 /// Sits to the left of an outgoing bubble while the message is a local echo:

@@ -3,6 +3,7 @@
 use super::{
     blurhash::{blurhash_from_raw_event, valid_blurhash},
     messages::{is_forwardable, message_type_supports_edit},
+    reaction_shortcodes::reaction_group_shortcode,
     room_latest_message::room_preview_from_msgtype,
     spoilers::{
         MediaSpoiler, forget_pending_media_spoiler, media_spoiler_from_event_json,
@@ -221,6 +222,7 @@ pub(super) fn timeline_item_to_chat_message(
                 .filter(|(_, by_sender)| !by_sender.is_empty())
                 .map(|(key, by_sender)| ChatMessageReactionData {
                     key: key.clone(),
+                    shortcode: reaction_group_shortcode(key, by_sender.values()),
                     count: by_sender.len() as u32,
                     is_me: by_sender.contains_key(own_user_id),
                 })

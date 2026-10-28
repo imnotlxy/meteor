@@ -1392,7 +1392,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     return _pendingReactionToggles[eventId]?.contains(key.trim()) ?? false;
   }
 
-  void _toggleMessageReaction(String eventId, String key) {
+  void _toggleMessageReaction(String eventId, String key, {String? shortcode}) {
     final reactionKey = key.trim();
     if (reactionKey.isEmpty || _isReactionTogglePending(eventId, reactionKey)) {
       return;
@@ -1404,10 +1404,14 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           .add(reactionKey);
       _messageInteractionRevision++;
     });
-    unawaited(_toggleReactionOnHub(eventId, reactionKey));
+    unawaited(_toggleReactionOnHub(eventId, reactionKey, shortcode));
   }
 
-  Future<void> _toggleReactionOnHub(String eventId, String reactionKey) async {
+  Future<void> _toggleReactionOnHub(
+    String eventId,
+    String reactionKey,
+    String? shortcode,
+  ) async {
     String? error;
     try {
       await Hub.toggleReaction(
@@ -1415,6 +1419,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         threadRootEventId: widget.threadRootEventId,
         eventId: eventId,
         key: reactionKey,
+        shortcode: shortcode,
       );
     } on HubException catch (exception) {
       error = exception.message;

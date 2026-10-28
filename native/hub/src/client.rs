@@ -10,6 +10,7 @@ mod messages;
 mod pinned_messages;
 mod presence;
 mod push;
+mod reaction_shortcodes;
 mod room_latest_message;
 mod rooms;
 mod session;

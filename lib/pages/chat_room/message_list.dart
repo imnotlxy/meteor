@@ -24,7 +24,8 @@ class _MessageList extends StatefulWidget {
   final ValueChanged<String> onOpenReplyTarget;
   final ValueChanged<Set<String>> onMissingReplyReferences;
   final bool Function(String eventId, String key) isReactionTogglePending;
-  final void Function(String eventId, String key) onToggleReaction;
+  final void Function(String eventId, String key, {String? shortcode})
+  onToggleReaction;
   final void Function(String pollEventId, String answerId) onVotePoll;
   final ValueChanged<String> onEndPoll;
 
@@ -2206,9 +2207,9 @@ class _HistoryExtentEstimator {
       final countWidth = reaction.count > 1
           ? 12.0 + reaction.count.toString().length * 7
           : 0.0;
-      final keyWidth = (reaction.key.runes.length * 14.0)
-          .clamp(18.0, 96.0)
-          .toDouble();
+      final keyWidth = reaction.isImage
+          ? 36.0
+          : (reaction.key.runes.length * 14.0).clamp(18.0, 96.0).toDouble();
       final chipWidth = 16 + keyWidth + countWidth;
       return chipWidth > width ? chipWidth : width;
     });

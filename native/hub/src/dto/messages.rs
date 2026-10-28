@@ -109,6 +109,8 @@ pub struct ChatPollAnswerData {
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessageReactionData {
     pub key: String,
+    /// MSC4027 shortcode of a custom image reaction, e.g. `:party:`.
+    pub shortcode: Option<String>,
     pub count: u32,
     pub is_me: bool,
 }

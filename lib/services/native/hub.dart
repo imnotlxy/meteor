@@ -499,17 +499,21 @@ abstract final class Hub {
   }, ForwardMessagesResult.fromJson);
 
   /// Returns whether the reaction was added (true) or removed (false).
+  /// [shortcode] names a custom image reaction whose [key] is an mxc URI
+  /// (MSC4027); it is sent when the reaction is added.
   static Future<bool> toggleReaction({
     required String roomId,
     String? threadRootEventId,
     required String eventId,
     required String key,
+    String? shortcode,
   }) async {
     final result = await _run('toggle_reaction', {
       'roomId': roomId,
       'threadRootEventId': threadRootEventId,
       'eventId': eventId,
       'key': key,
+      'shortcode': shortcode,
     });
     return result.value as bool;
   }

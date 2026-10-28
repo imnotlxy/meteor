@@ -2,6 +2,9 @@
 
 use super::{
     blurhash::compute_image_blurhash,
+    reaction_shortcodes::{
+        SHORTCODE_FIELD, is_image_reaction_key, remember_sent_shortcode, wire_shortcode,
+    },
     session::current_client,
     spoilers::{
         MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, MediaSpoiler,
@@ -16,9 +19,9 @@ use matrix_sdk::{
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
     room::edit::EditedContent,
     ruma::{
-        MilliSecondsSinceUnixEpoch, UInt,
+        EventId, MilliSecondsSinceUnixEpoch, UInt, UserId,
         events::{
-            AnyMessageLikeEventContent, Mentions,
+            AnyMessageLikeEventContent, Mentions, MessageLikeEventType,
             poll::{
                 start::PollKind,
                 unstable_end::UnstablePollEndEventContent,
@@ -38,7 +41,8 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, EventTimelineItem, TimelineEventItemId, TimelineItemContent,
+    AttachmentConfig, AttachmentSource, EventTimelineItem, Timeline, TimelineEventItemId,
+    TimelineItemContent,
 };
 use std::{path::PathBuf, time::Duration};
 
@@ -892,10 +896,17 @@ fn message_type_is_forwardable(msgtype: &MessageType) -> bool {
     !matches!(msgtype, MessageType::VerificationRequest(_))
 }
 
+/// Toggles the user's reaction `reaction_key` on an event.
+///
+/// `Timeline::toggle_reaction` can only send a bare annotation, so adding a
+/// custom image reaction with an MSC4027 shortcode queues the event content
+/// itself. It goes through the same send queue the SDK uses, so the local echo
+/// and removing the reaction again behave like for emoji.
 pub async fn toggle_room_message_reaction(
     target: TimelineTarget<'_>,
     event_id: &str,
     reaction_key: &str,
+    shortcode: Option<&str>,
 ) -> Result<bool, String> {
     let reaction_key = reaction_key.trim();
     if reaction_key.is_empty() {
@@ -908,10 +919,24 @@ pub async fn toggle_room_message_reaction(
 
     let event_id = matrix_sdk::ruma::EventId::parse(event_id)
         .map_err(|error| format!("Invalid event id: {error}"))?;
-    let item_id = room_timeline
-        .timeline
-        .item_by_event_id(&event_id)
-        .await
+    let item = room_timeline.timeline.item_by_event_id(&event_id).await;
+
+    let shortcode_to_send = shortcode
+        .filter(|_| is_image_reaction_key(reaction_key))
+        .and_then(wire_shortcode);
+    if let (Some(shortcode), Some(item)) = (shortcode_to_send, &item)
+        && item.is_remote_event()
+        && !has_own_reaction(
+            item,
+            room_timeline.timeline.room().own_user_id(),
+            reaction_key,
+        )
+    {
+        send_image_reaction(&room_timeline.timeline, &event_id, reaction_key, &shortcode).await?;
+        return Ok(true);
+    }
+
+    let item_id = item
         .map(|item| item.identifier())
         .unwrap_or_else(|| TimelineEventItemId::EventId(event_id));
 
@@ -920,6 +945,48 @@ pub async fn toggle_room_message_reaction(
         .toggle_reaction(&item_id, reaction_key)
         .await
         .map_err(|error| format!("Failed to update reaction: {error}"))
+}
+
+fn has_own_reaction(item: &EventTimelineItem, own_user_id: &UserId, key: &str) -> bool {
+    item.content()
+        .reactions()
+        .and_then(|reactions| reactions.get(key))
+        .is_some_and(|by_sender| by_sender.contains_key(own_user_id))
+}
+
+async fn send_image_reaction(
+    timeline: &Timeline,
+    target_event_id: &EventId,
+    key: &str,
+    shortcode: &str,
+) -> Result<(), String> {
+    let content = image_reaction_content(target_event_id, key, shortcode);
+    let content = Raw::new(&content)
+        .map_err(|error| format!("Failed to encode reaction: {error}"))?
+        .cast_unchecked();
+    remember_sent_shortcode(key, shortcode);
+    timeline
+        .room()
+        .send_queue()
+        .send_raw(content, MessageLikeEventType::Reaction.to_string())
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("Failed to update reaction: {error}"))
+}
+
+fn image_reaction_content(
+    target_event_id: &EventId,
+    key: &str,
+    shortcode: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "m.relates_to": {
+            "rel_type": "m.annotation",
+            "event_id": target_event_id,
+            "key": key,
+        },
+        SHORTCODE_FIELD: shortcode,
+    })
 }
 
 #[cfg(test)]

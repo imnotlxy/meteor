@@ -403,9 +403,13 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "toggle_reaction" => {
             let a: ToggleReactionArgs = parse(args)?;
-            let added =
-                client::toggle_room_message_reaction(a.timeline.target(), &a.event_id, &a.key)
-                    .await?;
+            let added = client::toggle_room_message_reaction(
+                a.timeline.target(),
+                &a.event_id,
+                &a.key,
+                a.shortcode.as_deref(),
+            )
+            .await?;
             CommandOutput::json(&added)
         }
         "image_packs" => {
@@ -1107,6 +1111,9 @@ struct ToggleReactionArgs {
     timeline: TimelineArgs,
     event_id: String,
     key: String,
+    /// Sent along when adding an image reaction (MSC4027).
+    #[serde(default)]
+    shortcode: Option<String>,
 }
 
 #[derive(Deserialize)]
