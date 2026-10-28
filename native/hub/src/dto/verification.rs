@@ -6,7 +6,7 @@ pub struct VerificationStatusResponse {
     pub own_device_status: OwnDeviceVerificationStatusData,
     pub recovery_state: RecoveryStateData,
     pub devices: Vec<VerificationDeviceData>,
-    pub pending_sas_request: Option<PendingSasVerificationRequestData>,
+    pub pending_sas_requests: Vec<PendingSasVerificationRequestData>,
     pub active_sas: Option<SasVerificationData>,
     pub error: Option<String>,
 }
@@ -60,6 +60,7 @@ pub enum UserVerificationStatusData {
 pub struct PendingSasVerificationRequestData {
     pub user_id: String,
     pub device_id: String,
+    pub flow_id: String,
     pub we_started: bool,
 }
 
@@ -68,6 +69,7 @@ pub struct PendingSasVerificationRequestData {
 pub struct SasVerificationData {
     pub user_id: String,
     pub device_id: String,
+    pub flow_id: String,
     pub state: SasVerificationStateData,
     pub emojis: Vec<VerificationEmojiData>,
     pub we_started: bool,
@@ -83,6 +85,39 @@ pub enum SasVerificationStateData {
     Confirmed,
     Done,
     Cancelled,
+}
+
+/// Why a verification request or emoji comparison ended without success.
+/// Pushed once per flow through the `verification_cancelled` event.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationCancellationData {
+    pub user_id: String,
+    pub flow_id: String,
+    pub is_self_verification: bool,
+    pub cancelled_by_us: bool,
+    pub code: VerificationCancelCodeData,
+    pub reason: String,
+}
+
+/// Mirrors the Matrix `m.key.verification.cancel` codes. `Failed` marks flows
+/// that stopped because of a local error rather than a cancel event.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VerificationCancelCodeData {
+    User,
+    Timeout,
+    UnknownTransaction,
+    UnknownMethod,
+    UnexpectedMessage,
+    KeyMismatch,
+    UserMismatch,
+    InvalidMessage,
+    Accepted,
+    MismatchedCommitment,
+    MismatchedSas,
+    Other,
+    Failed,
 }
 
 #[derive(Serialize)]

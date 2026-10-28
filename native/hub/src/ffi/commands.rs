@@ -476,14 +476,25 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .and_then(|()| unit())
         }
-        "accept_sas_verification" => client::accept_pending_sas_verification()
-            .await
-            .and_then(|()| unit()),
+        "accept_sas_verification" => {
+            let a: VerificationFlowArgs = parse(args)?;
+            client::accept_pending_sas_verification(a.user_id, a.flow_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "cancel_sas_verification_request" => {
+            let a: VerificationFlowArgs = parse(args)?;
+            client::cancel_pending_sas_verification(a.user_id, a.flow_id).await;
+            unit()
+        }
         "poll_sas_verification" => {
             client::poll_sas_verification().await;
             unit()
         }
         "confirm_sas_verification" => client::confirm_sas_verification()
+            .await
+            .and_then(|()| unit()),
+        "mismatch_sas_verification" => client::mismatch_sas_verification()
             .await
             .and_then(|()| unit()),
         "cancel_sas_verification" => {
@@ -565,6 +576,13 @@ struct UserArgs {
 #[serde(rename_all = "camelCase")]
 struct DeviceArgs {
     device_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VerificationFlowArgs {
+    user_id: String,
+    flow_id: String,
 }
 
 #[derive(Deserialize)]

@@ -5,7 +5,7 @@ class VerificationStatus {
   final OwnDeviceVerificationStatus ownDeviceStatus;
   final RecoveryState recoveryState;
   final List<VerificationDevice> devices;
-  final PendingSasVerificationRequest? pendingSasRequest;
+  final List<PendingSasVerificationRequest> pendingSasRequests;
   final SasVerification? activeSas;
   final String? error;
 
@@ -13,13 +13,12 @@ class VerificationStatus {
     required this.ownDeviceStatus,
     required this.recoveryState,
     required this.devices,
-    this.pendingSasRequest,
+    this.pendingSasRequests = const [],
     this.activeSas,
     this.error,
   });
 
   factory VerificationStatus.fromJson(JsonMap json) {
-    final pendingSasRequest = json.mapOrNull('pendingSasRequest');
     final activeSas = json.mapOrNull('activeSas');
     return VerificationStatus(
       ownDeviceStatus: enumFromJson(
@@ -31,9 +30,10 @@ class VerificationStatus {
         json.string('recoveryState'),
       ),
       devices: json.list('devices', VerificationDevice.fromJson),
-      pendingSasRequest: pendingSasRequest == null
-          ? null
-          : PendingSasVerificationRequest.fromJson(pendingSasRequest),
+      pendingSasRequests: json.list(
+        'pendingSasRequests',
+        PendingSasVerificationRequest.fromJson,
+      ),
       activeSas: activeSas == null ? null : SasVerification.fromJson(activeSas),
       error: json.stringOrNull('error'),
     );
@@ -70,14 +70,18 @@ class VerificationDevice {
   }
 }
 
+/// A verification request waiting for an answer, identified by
+/// ([userId], [flowId]). [weStarted] requests wait for the other side.
 class PendingSasVerificationRequest {
   final String userId;
   final String deviceId;
+  final String flowId;
   final bool weStarted;
 
   const PendingSasVerificationRequest({
     required this.userId,
     required this.deviceId,
+    required this.flowId,
     required this.weStarted,
   });
 
@@ -85,6 +89,7 @@ class PendingSasVerificationRequest {
     return PendingSasVerificationRequest(
       userId: json.string('userId'),
       deviceId: json.string('deviceId'),
+      flowId: json.string('flowId'),
       weStarted: json.boolean('weStarted'),
     );
   }
@@ -93,6 +98,7 @@ class PendingSasVerificationRequest {
 class SasVerification {
   final String userId;
   final String deviceId;
+  final String flowId;
   final SasVerificationState state;
   final List<VerificationEmoji> emojis;
   final bool weStarted;
@@ -101,6 +107,7 @@ class SasVerification {
   const SasVerification({
     required this.userId,
     required this.deviceId,
+    required this.flowId,
     required this.state,
     required this.emojis,
     required this.weStarted,
@@ -111,6 +118,7 @@ class SasVerification {
     return SasVerification(
       userId: json.string('userId'),
       deviceId: json.string('deviceId'),
+      flowId: json.string('flowId'),
       state: enumFromJson(SasVerificationState.values, json.string('state')),
       emojis: json.list('emojis', VerificationEmoji.fromJson),
       weStarted: json.boolean('weStarted'),
@@ -126,6 +134,107 @@ enum SasVerificationState {
   confirmed,
   done,
   cancelled,
+}
+
+/// Why a verification request or emoji comparison ended without success,
+/// pushed once per flow by the `verification_cancelled` event.
+class VerificationCancellation {
+  final String userId;
+  final String flowId;
+  final bool isSelfVerification;
+  final bool cancelledByUs;
+  final VerificationCancelCode code;
+
+  /// The SDK's English reason, or the error message for
+  /// [VerificationCancelCode.failed].
+  final String reason;
+
+  const VerificationCancellation({
+    required this.userId,
+    required this.flowId,
+    required this.isSelfVerification,
+    required this.cancelledByUs,
+    required this.code,
+    required this.reason,
+  });
+
+  factory VerificationCancellation.fromJson(JsonMap json) {
+    return VerificationCancellation(
+      userId: json.string('userId'),
+      flowId: json.string('flowId'),
+      isSelfVerification: json.boolean('isSelfVerification'),
+      cancelledByUs: json.boolean('cancelledByUs'),
+      code: enumFromJson(VerificationCancelCode.values, json.string('code')),
+      reason: json.string('reason'),
+    );
+  }
+
+  /// Whether the user needs to be told; a plain cancel of our own and a
+  /// request answered on another of our devices are expected outcomes.
+  bool get isWorthReporting =>
+      !(cancelledByUs && code == VerificationCancelCode.user) &&
+      code != VerificationCancelCode.accepted;
+
+  String get title => code == VerificationCancelCode.failed
+      ? 'Verification failed'
+      : 'Verification cancelled';
+
+  String get description {
+    final other = isSelfVerification ? 'Your other device' : userId;
+    return switch (code) {
+      VerificationCancelCode.user =>
+        cancelledByUs
+            ? 'You cancelled the verification.'
+            : '$other cancelled the verification.',
+      VerificationCancelCode.mismatchedSas =>
+        cancelledByUs
+            ? "You reported that the emoji didn't match. The session was not "
+                  'verified.'
+            : "$other reported that the emoji didn't match. The session was "
+                  'not verified.',
+      VerificationCancelCode.timeout => 'The verification timed out.',
+      VerificationCancelCode.accepted =>
+        'The request was answered on another device.',
+      VerificationCancelCode.keyMismatch ||
+      VerificationCancelCode.mismatchedCommitment =>
+        "The keys didn't match. Someone may be interfering with the "
+            'verification.',
+      VerificationCancelCode.userMismatch =>
+        'The verified user did not match the expected user.',
+      VerificationCancelCode.unknownMethod =>
+        cancelledByUs
+            ? '$other offered a verification method this app does not '
+                  'support.'
+            : "$other's app does not support emoji verification.",
+      VerificationCancelCode.unknownTransaction ||
+      VerificationCancelCode.unexpectedMessage ||
+      VerificationCancelCode.invalidMessage =>
+        cancelledByUs
+            ? 'This app received an unexpected message from $other. ($reason)'
+            : "$other's app received an unexpected message. ($reason)",
+      VerificationCancelCode.other =>
+        cancelledByUs ? reason : '$other cancelled: $reason',
+      VerificationCancelCode.failed => reason,
+    };
+  }
+}
+
+/// Matrix `m.key.verification.cancel` codes, plus [failed] for flows that
+/// stopped because of a local error.
+enum VerificationCancelCode {
+  user,
+  timeout,
+  unknownTransaction,
+  unknownMethod,
+  unexpectedMessage,
+  keyMismatch,
+  userMismatch,
+  invalidMessage,
+  accepted,
+  mismatchedCommitment,
+  mismatchedSas,
+  other,
+  failed,
 }
 
 class VerificationEmoji {

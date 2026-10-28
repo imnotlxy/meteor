@@ -18,6 +18,7 @@ import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/push/fcm_push_provider.dart';
 import 'package:meteor/services/push/push_manager.dart'
     show PushManager, PushManagerScope;
+import 'package:meteor/widgets/pending_verification_requests_dialog.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 
 const _notoColorEmojiFamily = 'Noto Color Emoji';
@@ -61,6 +62,7 @@ class _MainAppState extends State<MainApp> {
   late final StreamSubscription _loggedOutSubscription;
   late final StreamSubscription _sessionRestoreSubscription;
   late final StreamSubscription _verificationStatusSubscription;
+  late final StreamSubscription _verificationCancelledSubscription;
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late final PushManager _pushManager;
@@ -69,11 +71,12 @@ class _MainAppState extends State<MainApp> {
   late bool _themeUsePureBackground;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _pendingOpenRoomIdNotifier = ValueNotifier<String?>(null);
-  final _pendingSasRequestNotifier =
-      ValueNotifier<PendingSasVerificationRequest?>(null);
+  final _pendingSasRequestsNotifier =
+      ValueNotifier<List<PendingSasVerificationRequest>>(const []);
   final _incomingSasNotifier = ValueNotifier<SasVerification?>(null);
   bool _isIncomingSasRequestDialogOpen = false;
   bool _isIncomingSasDialogOpen = false;
+  int _openCancellationDialogCount = 0;
   AppAuthState _authState = AppAuthState.checking;
 
   @override
@@ -113,6 +116,9 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription = HubEvents.verificationStatus.listen(
       _handleVerificationStatus,
     );
+    _verificationCancelledSubscription = HubEvents.verificationCancelled.listen(
+      _handleVerificationCancelled,
+    );
     unawaited(Hub.configureStorage(widget.dataDir));
   }
 
@@ -123,10 +129,11 @@ class _MainAppState extends State<MainApp> {
     _loggedOutSubscription.cancel();
     _sessionRestoreSubscription.cancel();
     _verificationStatusSubscription.cancel();
+    _verificationCancelledSubscription.cancel();
     unawaited(_notificationCoordinator.stop());
     _pushManager.dispose();
     _pendingOpenRoomIdNotifier.dispose();
-    _pendingSasRequestNotifier.dispose();
+    _pendingSasRequestsNotifier.dispose();
     _incomingSasNotifier.dispose();
     _settings.removeListener(_handleThemeSettingsChanged);
     _settings.dispose();
@@ -173,7 +180,7 @@ class _MainAppState extends State<MainApp> {
       unawaited(_refreshVerificationStatus());
     } else {
       _pendingOpenRoomIdNotifier.value = null;
-      _pendingSasRequestNotifier.value = null;
+      _pendingSasRequestsNotifier.value = const [];
       _incomingSasNotifier.value = null;
       _notificationCoordinator.setActiveRoom(null);
     }
@@ -199,7 +206,7 @@ class _MainAppState extends State<MainApp> {
       return;
     }
 
-    _pendingSasRequestNotifier.value = status.pendingSasRequest;
+    _pendingSasRequestsNotifier.value = status.pendingSasRequests;
     final activeSas = status.activeSas;
     final visibleSas =
         activeSas != null &&
@@ -208,27 +215,59 @@ class _MainAppState extends State<MainApp> {
         : null;
     _incomingSasNotifier.value = visibleSas;
 
-    if (status.pendingSasRequest != null && !_isIncomingSasRequestDialogOpen) {
-      unawaited(_showIncomingSasRequestDialog());
+    // The emoji comparison takes over; the requests dialog closes itself and
+    // comes back for the remaining requests once the comparison is over.
+    if (visibleSas != null) {
+      if (!_isIncomingSasDialogOpen) {
+        unawaited(_showIncomingSasVerificationDialog());
+      }
       return;
     }
 
-    if (visibleSas != null &&
+    // Requests wait until the reason of a just-ended flow has been read.
+    if (status.pendingSasRequests.isNotEmpty &&
+        !_isIncomingSasRequestDialogOpen &&
         !_isIncomingSasDialogOpen &&
-        !_isIncomingSasRequestDialogOpen) {
-      unawaited(_showIncomingSasVerificationDialog());
+        _openCancellationDialogCount == 0) {
+      unawaited(_showIncomingSasRequestDialog());
+    }
+  }
+
+  Future<void> _handleVerificationCancelled(
+    VerificationCancellation cancellation,
+  ) async {
+    final dialogContext = _rootOverlayContext;
+    if (!mounted ||
+        _authState != AppAuthState.authenticated ||
+        dialogContext == null ||
+        !cancellation.isWorthReporting) {
+      return;
+    }
+
+    _openCancellationDialogCount++;
+    try {
+      await showDialog<void>(
+        context: dialogContext,
+        useRootNavigator: true,
+        builder: (context) => AlertDialog(
+          title: Text(cancellation.title),
+          content: Text(cancellation.description),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _openCancellationDialogCount--;
+      unawaited(_refreshVerificationStatus());
     }
   }
 
   BuildContext? get _rootOverlayContext =>
       _navigatorKey.currentState?.overlay?.context;
-
-  void _closeRootDialog(BuildContext context) {
-    final navigator = Navigator.of(context, rootNavigator: true);
-    if (navigator.canPop()) {
-      navigator.pop();
-    }
-  }
 
   Future<void> _showIncomingSasRequestDialog() async {
     final dialogContext = _rootOverlayContext;
@@ -243,100 +282,10 @@ class _MainAppState extends State<MainApp> {
         context: dialogContext,
         barrierDismissible: false,
         useRootNavigator: true,
-        builder: (context) {
-          var isAccepting = false;
-          String? error;
-
-          return StatefulBuilder(
-            builder: (context, setDialogState) => ValueListenableBuilder(
-              valueListenable: _pendingSasRequestNotifier,
-              builder: (context, pendingRequest, child) {
-                if (pendingRequest == null) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (context.mounted) {
-                      _closeRootDialog(context);
-                    }
-                  });
-                }
-
-                final isOutgoing = pendingRequest?.weStarted == true;
-
-                return AlertDialog(
-                  title: Text(
-                    isOutgoing
-                        ? 'Waiting for verification'
-                        : 'Verify this device?',
-                  ),
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        pendingRequest == null
-                            ? 'The verification request is no longer active.'
-                            : isOutgoing
-                            ? 'Waiting for ${pendingRequest.userId} to accept the emoji verification request.'
-                            : pendingRequest.userId == pendingRequest.deviceId
-                            ? 'Device ${pendingRequest.deviceId} wants to verify with emojis.'
-                            : '${pendingRequest.userId} wants to verify with emojis from device ${pendingRequest.deviceId}.',
-                      ),
-                      if (error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: isAccepting
-                          ? null
-                          : () {
-                              unawaited(Hub.cancelSasVerification());
-                              _closeRootDialog(context);
-                            },
-                      child: Text(isOutgoing ? 'Cancel' : 'Decline'),
-                    ),
-                    if (!isOutgoing)
-                      FilledButton(
-                        onPressed: pendingRequest != null && !isAccepting
-                            ? () async {
-                                setDialogState(() {
-                                  isAccepting = true;
-                                  error = null;
-                                });
-                                final acceptError = await _acceptIncomingSas();
-                                if (!context.mounted) return;
-                                if (acceptError == null) {
-                                  _closeRootDialog(context);
-                                  return;
-                                }
-                                setDialogState(() {
-                                  isAccepting = false;
-                                  error = acceptError;
-                                });
-                              }
-                            : null,
-                        child: isAccepting
-                            ? const SizedBox(
-                                height: 18,
-                                width: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('Accept'),
-                      ),
-                  ],
-                );
-              },
-            ),
-          );
-        },
+        builder: (context) => PendingVerificationRequestsDialog(
+          requests: _pendingSasRequestsNotifier,
+          activeSas: _incomingSasNotifier,
+        ),
       );
     } finally {
       _isIncomingSasRequestDialogOpen = false;
@@ -375,10 +324,15 @@ class _MainAppState extends State<MainApp> {
                 if (sas != null) {
                   didSeeActiveSas = true;
                 }
-                if (sas == null && didSeeActiveSas && !didFinishVerification) {
+                // The reason of a cancellation is shown by
+                // `_handleVerificationCancelled`.
+                if ((sas == null && didSeeActiveSas ||
+                        sas?.state == SasVerificationState.cancelled) &&
+                    !didFinishVerification) {
+                  didFinishVerification = true;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (!context.mounted) return;
-                    _closeRootDialog(context);
+                    closeDialogRoute(context);
                   });
                 }
                 if (sas?.state == SasVerificationState.done &&
@@ -386,24 +340,16 @@ class _MainAppState extends State<MainApp> {
                   didFinishVerification = true;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (!context.mounted) return;
-                    _closeRootDialog(context);
+                    closeDialogRoute(context);
                     _showRootSnackBar('Emoji verification confirmed');
                   });
                 }
-                if (sas?.state == SasVerificationState.cancelled &&
-                    !didFinishVerification) {
-                  didFinishVerification = true;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (!context.mounted) return;
-                    _closeRootDialog(context);
-                    _showRootSnackBar('Emoji verification cancelled');
-                  });
-                }
 
-                final canConfirm =
+                final canCompare =
                     sas?.state == SasVerificationState.readyToCompare &&
                     sas?.emojis.isNotEmpty == true &&
-                    !isWaitingForOtherDevice;
+                    !isWaitingForOtherDevice &&
+                    !isConfirming;
 
                 return AlertDialog(
                   title: const Text('Compare emojis'),
@@ -417,12 +363,24 @@ class _MainAppState extends State<MainApp> {
                     TextButton(
                       onPressed: () {
                         unawaited(Hub.cancelSasVerification());
-                        _closeRootDialog(context);
+                        closeDialogRoute(context);
                       },
                       child: const Text('Cancel'),
                     ),
+                    TextButton(
+                      onPressed: canCompare
+                          ? () async {
+                              final mismatchError = await _reportSasMismatch();
+                              if (!context.mounted || mismatchError == null) {
+                                return;
+                              }
+                              setDialogState(() => error = mismatchError);
+                            }
+                          : null,
+                      child: const Text("They Don't Match"),
+                    ),
                     FilledButton(
-                      onPressed: canConfirm && !isConfirming
+                      onPressed: canCompare
                           ? () async {
                               setDialogState(() {
                                 isConfirming = true;
@@ -473,9 +431,9 @@ class _MainAppState extends State<MainApp> {
   }
 
   /// Returns an error message, or `null` on success.
-  Future<String?> _acceptIncomingSas() async {
+  Future<String?> _reportSasMismatch() async {
     try {
-      await Hub.acceptSasVerification();
+      await Hub.mismatchSasVerification();
       return null;
     } on HubException catch (error) {
       return error.message;

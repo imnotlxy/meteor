@@ -578,13 +578,28 @@ abstract final class Hub {
   static Future<void> startUserVerification(String userId) =>
       _call('start_user_verification', {'userId': userId});
 
-  static Future<void> acceptSasVerification() =>
-      _call('accept_sas_verification');
+  static Future<void> acceptSasVerification({
+    required String userId,
+    required String flowId,
+  }) => _call('accept_sas_verification', {'userId': userId, 'flowId': flowId});
+
+  /// Declines an incoming request or withdraws one we sent.
+  static Future<void> cancelSasVerificationRequest({
+    required String userId,
+    required String flowId,
+  }) => _call('cancel_sas_verification_request', {
+    'userId': userId,
+    'flowId': flowId,
+  });
 
   static Future<void> pollSasVerification() => _call('poll_sas_verification');
 
   static Future<void> confirmSasVerification() =>
       _call('confirm_sas_verification');
+
+  /// Cancels the active emoji comparison with the mismatched-SAS code.
+  static Future<void> mismatchSasVerification() =>
+      _call('mismatch_sas_verification');
 
   static Future<void> cancelSasVerification() =>
       _call('cancel_sas_verification');
@@ -636,6 +651,11 @@ abstract final class HubEvents {
   static Stream<VerificationStatus> get verificationStatus => _on(
     'verification_status',
     (payload) => VerificationStatus.fromJson(payload as JsonMap),
+  );
+
+  static Stream<VerificationCancellation> get verificationCancelled => _on(
+    'verification_cancelled',
+    (payload) => VerificationCancellation.fromJson(payload as JsonMap),
   );
 
   static Stream<TimelineChanged> get timelineChanged =>

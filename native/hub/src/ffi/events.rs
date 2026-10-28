@@ -2,7 +2,10 @@
 //! are mirrored by `HubEvents` in `lib/services/native/hub.dart`.
 
 use super::runtime::post_event;
-use crate::dto::{LoginResponse, RoomSummaryData, SyncState, VerificationStatusResponse};
+use crate::dto::{
+    LoginResponse, RoomSummaryData, SyncState, VerificationCancellationData,
+    VerificationStatusResponse,
+};
 use serde::Serialize;
 
 fn emit<T: Serialize>(name: &str, payload: &T) {
@@ -56,6 +59,10 @@ pub fn ignored_users(user_ids: &[String]) {
 
 pub fn verification_status(status: &VerificationStatusResponse) {
     emit("verification_status", status);
+}
+
+pub fn verification_cancelled(cancellation: &VerificationCancellationData) {
+    emit("verification_cancelled", cancellation);
 }
 
 pub fn timeline_changed(room_id: &str, revision: u64) {

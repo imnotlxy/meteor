@@ -464,6 +464,7 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
   bool _isConfirming = false;
   bool _isWaitingForOtherDevice = false;
   bool _didFinish = false;
+  bool _didSeeSas = false;
   String? _error;
 
   @override
@@ -479,16 +480,30 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
   }
 
   void _handleSasChanged() {
-    if (widget.activeSas.value?.state != SasVerificationState.done ||
-        _didFinish) {
-      return;
-    }
+    final sas = widget.activeSas.value;
+    if (sas != null) _didSeeSas = true;
+    final isDone = sas?.state == SasVerificationState.done;
+    // main.dart shows the reason when the flow was cancelled.
+    final isOver =
+        isDone ||
+        sas?.state == SasVerificationState.cancelled ||
+        sas == null && _didSeeSas;
+    if (!isOver || _didFinish) return;
     _didFinish = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      Navigator.of(context).pop();
-      widget.onDone();
+      closeDialogRoute(context);
+      if (isDone) widget.onDone();
     });
+  }
+
+  Future<void> _reportMismatch() async {
+    try {
+      await Hub.mismatchSasVerification();
+    } on HubException catch (exception) {
+      if (!mounted) return;
+      setState(() => _error = exception.message);
+    }
   }
 
   Future<void> _confirm() async {
@@ -518,7 +533,7 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
       builder: (context, isStarting, _) => ValueListenableBuilder(
         valueListenable: widget.activeSas,
         builder: (context, sas, _) {
-          final canConfirm =
+          final canCompare =
               sas?.state == SasVerificationState.readyToCompare &&
               sas?.emojis.isNotEmpty == true &&
               !_isWaitingForOtherDevice &&
@@ -540,8 +555,12 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
                 },
                 child: const Text('Cancel'),
               ),
+              TextButton(
+                onPressed: canCompare ? _reportMismatch : null,
+                child: const Text("They Don't Match"),
+              ),
               FilledButton(
-                onPressed: canConfirm ? _confirm : null,
+                onPressed: canCompare ? _confirm : null,
                 child: _isConfirming
                     ? const SizedBox(
                         height: 18,

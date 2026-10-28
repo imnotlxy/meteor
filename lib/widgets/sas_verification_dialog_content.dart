@@ -1,6 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/verification.dart';
 
+/// Closes the dialog route that hosts [context], even when another dialog was
+/// pushed on top of it in the meantime (a plain `pop` would close that one).
+void closeDialogRoute(BuildContext context) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  final navigator = Navigator.of(context);
+  if (route.isCurrent) {
+    navigator.pop();
+  } else {
+    navigator.removeRoute(route);
+  }
+}
+
 /// Displays the emoji SAS state used by Matrix device verification dialogs.
 class SasVerificationDialogContent extends StatelessWidget {
   final SasVerification? sas;
