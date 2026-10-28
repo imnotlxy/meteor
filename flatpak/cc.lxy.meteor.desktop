@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Meteor
+Comment=Chat on Matrix
+Exec=meteor
+Icon=cc.lxy.meteor
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=Matrix;Chat;Messenger;
+StartupWMClass=cc.lxy.meteor

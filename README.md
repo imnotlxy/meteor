@@ -10,3 +10,19 @@ cp macos/Runner/Configs/Local.xcconfig.example macos/Runner/Configs/Local.xcconf
 ```
 
 `Local.xcconfig` is git-ignored.
+
+## Building the Flatpak
+
+The manifest in `flatpak/` targets the GNOME 51 runtime (freedesktop 26.08). The build needs network access, since Flutter, pub and cargo download their dependencies while building.
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --force-clean --install flatpak-build flatpak/cc.lxy.meteor.yml
+flatpak run cc.lxy.meteor
+```
+
+To produce a distributable bundle instead, export to a repo and run `flatpak build-bundle`:
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --force-clean --repo=flatpak-repo flatpak-build flatpak/cc.lxy.meteor.yml
+flatpak build-bundle flatpak-repo meteor.flatpak cc.lxy.meteor
+```

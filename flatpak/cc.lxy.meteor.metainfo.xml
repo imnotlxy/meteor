@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>cc.lxy.meteor</id>
+  <name>Meteor</name>
+  <summary>Chat on Matrix</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="cc.lxy">
+    <name>LIU Xinyu</name>
+  </developer>
+  <description>
+    <p>
+      Meteor is a fast, cross-platform client for the Matrix chat network,
+      built with Flutter and the Matrix Rust SDK. It talks to any Matrix
+      homeserver and keeps your conversations end-to-end encrypted.
+    </p>
+    <ul>
+      <li>Direct chats and rooms, with room discovery and invites</li>
+      <li>Messages with replies, reactions, media and voice messages</li>
+      <li>End-to-end encryption with device verification, key backup and recovery</li>
+      <li>Password and single sign-on login</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">cc.lxy.meteor.desktop</launchable>
+  <url type="homepage">https://github.com/imnotlxy/meteor</url>
+  <url type="vcs-browser">https://github.com/imnotlxy/meteor</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-10-28"/>
+  </releases>
+</component>

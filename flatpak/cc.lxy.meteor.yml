@@ -1,0 +1,103 @@
+id: cc.lxy.meteor
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+command: meteor
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  # media_kit loads libmpv at runtime; the GNOME runtime does not ship it.
+  - name: libass
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Ddemos=false
+      - -Dtests=false
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dmanpage-build=disabled
+      - -Dhtml-build=disabled
+      - -Dpdf-build=disabled
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.41.0
+        commit: 41f6a645068483470267271e1d09966ca3b9f413
+
+  - name: meteor
+    buildsystem: simple
+    build-options:
+      # Flutter fetches its engine artifacts and pub packages, and cargo its
+      # crates, during the build.
+      build-args:
+        - --share=network
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin:/run/build/meteor/flutter-sdk/bin:/run/build/meteor/flatpak
+      prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
+      env:
+        PUB_CACHE: /run/build/meteor/.pub-cache
+        CARGO_HOME: /run/build/meteor/.cargo
+    build-commands:
+      - flutter --suppress-analytics build linux --release
+      - cp -r build/linux/*/release/bundle /app/meteor
+      - install -d /app/bin
+      - ln -s ../meteor/meteor /app/bin/meteor
+      - install -Dm644 flatpak/cc.lxy.meteor.desktop -t /app/share/applications
+      - install -Dm644 flatpak/cc.lxy.meteor.metainfo.xml -t /app/share/metainfo
+      - |
+        for size in 128 256 512; do
+          install -Dm644 macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png \
+            /app/share/icons/hicolor/${size}x$size/apps/cc.lxy.meteor.png
+        done
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .dart_tool
+          - .flatpak-builder
+          - build
+          - flatpak-build
+          - flatpak-repo
+          - meteor.flatpak
+          - linux/flutter/ephemeral
+          - target
+      - type: git
+        url: https://github.com/flutter/flutter.git
+        tag: 3.47.8
+        commit: 737ba8f885dc774b53b442759999a312c9461e4e
+        dest: flutter-sdk
+        disable-shallow-clone: true

@@ -51,3 +51,9 @@ app.*.map.json
 # Rust related
 /.cargo/
 /target/
+
+# Flatpak
+/.flatpak-builder/
+/flatpak-build/
+/flatpak-repo/
+/meteor.flatpak
