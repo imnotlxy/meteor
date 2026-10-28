@@ -30,13 +30,6 @@ class _ChatHeader extends StatelessWidget {
         child: Container(
           height: kToolbarHeight,
           padding: const EdgeInsetsDirectional.only(end: 4),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.35),
-              ),
-            ),
-          ),
           child: Row(
             children: [
               _buildBackButton(),

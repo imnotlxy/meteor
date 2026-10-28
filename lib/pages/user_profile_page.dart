@@ -346,13 +346,6 @@ class _ProfileHero extends StatelessWidget {
             colorScheme.surfaceContainerHighest,
           ],
         ),
-        boxShadow: [
-          BoxShadow(
-            color: colorScheme.shadow.withValues(alpha: 0.10),
-            blurRadius: 28,
-            offset: const Offset(0, 16),
-          ),
-        ],
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 30, 24, 26),
@@ -412,13 +405,6 @@ class _ProfileAvatarFrame extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: colorScheme.surface.withValues(alpha: 0.72),
-        boxShadow: [
-          BoxShadow(
-            color: colorScheme.shadow.withValues(alpha: 0.14),
-            blurRadius: 24,
-            offset: const Offset(0, 12),
-          ),
-        ],
       ),
       child: Padding(
         padding: const EdgeInsets.all(6),

@@ -2464,7 +2464,6 @@ class _DaySeparator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final lineColor = colorScheme.outlineVariant.withValues(alpha: 0.6);
 
     return Padding(
       padding: const EdgeInsets.only(
@@ -2473,18 +2472,20 @@ class _DaySeparator extends StatelessWidget {
         left: 8,
         right: 8,
       ),
-      child: Row(
-        children: [
-          Expanded(child: Divider(height: 1, color: lineColor)),
-          Padding(
+      child: Center(
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: colorScheme.surfaceContainerHigh,
+            shape: const StadiumBorder(),
+          ),
+          child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: 12,
               vertical: labelVerticalPadding,
             ),
             child: Text(label, style: textStyle, maxLines: 1),
           ),
-          Expanded(child: Divider(height: 1, color: lineColor)),
-        ],
+        ),
       ),
     );
   }

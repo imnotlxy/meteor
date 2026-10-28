@@ -49,15 +49,8 @@ class _ComposeBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        border: Border(
-          top: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.35),
-          ),
-        ),
-      ),
+    return ColoredBox(
+      color: colorScheme.surface,
       child: SafeArea(
         top: false,
         child: Padding(
@@ -160,9 +153,6 @@ class _ComposeModePreview extends StatelessWidget {
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-        ),
       ),
       padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
       child: Row(
@@ -1054,9 +1044,6 @@ class _MentionSuggestionsList extends StatelessWidget {
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-        ),
       ),
       child: ListView.builder(
         shrinkWrap: true,

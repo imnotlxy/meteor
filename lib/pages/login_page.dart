@@ -38,14 +38,25 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Column(
       children: [
-        Icon(
-          Icons.chat_bubble_outline,
-          size: 64,
-          color: Theme.of(context).colorScheme.primary,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: colorScheme.primaryContainer,
+            borderRadius: const BorderRadius.all(Radius.circular(28)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Icon(
+              Icons.chat_bubble_outline,
+              size: 48,
+              color: colorScheme.onPrimaryContainer,
+            ),
+          ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 24),
         Text(
           'Meteor',
           style: Theme.of(context).textTheme.headlineLarge
@@ -55,7 +66,7 @@ class _Header extends StatelessWidget {
         Text(
           'Sign in to your Matrix account',
           style: Theme.of(context).textTheme.bodyLarge
-              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
       ],
     );

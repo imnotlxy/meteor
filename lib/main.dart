@@ -19,6 +19,7 @@ import 'package:meteor/services/push/fcm_push_provider.dart';
 import 'package:meteor/services/push/push_manager.dart'
     show PushManager, PushManagerScope;
 import 'package:meteor/widgets/pending_verification_requests_dialog.dart';
+import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 
 const _notoColorEmojiFamily = 'Noto Color Emoji';
@@ -476,23 +477,23 @@ class _MainAppState extends State<MainApp> {
         child: PushManagerScope(
           manager: _pushManager,
           child: MaterialApp(
-          navigatorKey: _navigatorKey,
-          home: _AppRoot(
-            authState: _authState,
-            pendingOpenRoomIdListenable: _pendingOpenRoomIdNotifier,
-          ),
-          theme: _buildAppTheme(
-            colorSchemeSeed: colorSchemeSeed,
-            brightness: Brightness.light,
-            usePureBackground: _themeUsePureBackground,
-          ),
-          darkTheme: _buildAppTheme(
-            colorSchemeSeed: colorSchemeSeed,
-            brightness: Brightness.dark,
-            usePureBackground: _themeUsePureBackground,
-          ),
-          themeMode: _themeMode,
-          debugShowCheckedModeBanner: false,
+            navigatorKey: _navigatorKey,
+            home: _AppRoot(
+              authState: _authState,
+              pendingOpenRoomIdListenable: _pendingOpenRoomIdNotifier,
+            ),
+            theme: _buildAppTheme(
+              colorSchemeSeed: colorSchemeSeed,
+              brightness: Brightness.light,
+              usePureBackground: _themeUsePureBackground,
+            ),
+            darkTheme: _buildAppTheme(
+              colorSchemeSeed: colorSchemeSeed,
+              brightness: Brightness.dark,
+              usePureBackground: _themeUsePureBackground,
+            ),
+            themeMode: _themeMode,
+            debugShowCheckedModeBanner: false,
           ),
         ),
       ),
@@ -505,74 +506,14 @@ ThemeData _buildAppTheme({
   required Brightness brightness,
   required bool usePureBackground,
 }) {
-  final colorScheme = usePureBackground
-      ? _neutralSurfaceColorScheme(
-          colorSchemeSeed: colorSchemeSeed,
-          brightness: brightness,
-        )
-      : ColorScheme.fromSeed(
-          seedColor: colorSchemeSeed,
-          brightness: brightness,
-        );
-
-  return ThemeData(
-    colorScheme: colorScheme,
+  return buildAppTheme(
+    colorScheme: buildAppColorScheme(
+      seedColor: colorSchemeSeed,
+      brightness: brightness,
+      usePureBackground: usePureBackground,
+    ),
     fontFamilyFallback: Platform.isLinux ? const [_notoColorEmojiFamily] : null,
-    scaffoldBackgroundColor: colorScheme.surface,
-    canvasColor: colorScheme.surface,
-    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
-    searchBarTheme: const SearchBarThemeData(
-      elevation: WidgetStatePropertyAll(0),
-    ),
-    inputDecorationTheme: const InputDecorationTheme(
-      border: OutlineInputBorder(),
-    ),
   );
-}
-
-ColorScheme _neutralSurfaceColorScheme({
-  required Color colorSchemeSeed,
-  required Brightness brightness,
-}) {
-  final colorScheme = ColorScheme.fromSeed(
-    seedColor: colorSchemeSeed,
-    brightness: brightness,
-  );
-
-  return switch (brightness) {
-    Brightness.light => colorScheme.copyWith(
-      surface: Colors.white,
-      onSurface: const Color(0xFF1A1A1A),
-      surfaceDim: const Color(0xFFE7E7E7),
-      surfaceBright: Colors.white,
-      surfaceContainerLowest: Colors.white,
-      surfaceContainerLow: const Color(0xFFFAFAFA),
-      surfaceContainer: const Color(0xFFF5F5F5),
-      surfaceContainerHigh: const Color(0xFFEFEFEF),
-      surfaceContainerHighest: const Color(0xFFE9E9E9),
-      onSurfaceVariant: const Color(0xFF555555),
-      outline: const Color(0xFF757575),
-      outlineVariant: const Color(0xFFC7C7C7),
-      inverseSurface: const Color(0xFF303030),
-      onInverseSurface: const Color(0xFFF5F5F5),
-    ),
-    Brightness.dark => colorScheme.copyWith(
-      surface: Colors.black,
-      onSurface: const Color(0xFFEDEDED),
-      surfaceDim: Colors.black,
-      surfaceBright: const Color(0xFF2A2A2A),
-      surfaceContainerLowest: Colors.black,
-      surfaceContainerLow: const Color(0xFF0A0A0A),
-      surfaceContainer: const Color(0xFF121212),
-      surfaceContainerHigh: const Color(0xFF1C1C1C),
-      surfaceContainerHighest: const Color(0xFF262626),
-      onSurfaceVariant: const Color(0xFFC4C4C4),
-      outline: const Color(0xFF9A9A9A),
-      outlineVariant: const Color(0xFF3D3D3D),
-      inverseSurface: const Color(0xFFEDEDED),
-      onInverseSurface: const Color(0xFF1A1A1A),
-    ),
-  };
 }
 
 class _AppRoot extends StatelessWidget {

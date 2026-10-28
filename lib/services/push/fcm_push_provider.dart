@@ -77,6 +77,10 @@ class FcmPushProvider implements PushProvider {
     }
     await messaging.requestPermission();
 
+    // The FID-based `register()` API replacing the token calls yields an
+    // installation ID, which Matrix push gateways cannot deliver to; they
+    // need the FCM registration token.
+    // ignore: deprecated_member_use
     _tokenSubscription = messaging.onTokenRefresh.listen((token) {
       _endpointChanges.add(_endpointForToken(token));
     });
@@ -97,6 +101,7 @@ class FcmPushProvider implements PushProvider {
     // out its token, which happens asynchronously after permission is granted.
     for (var attempt = 0; attempt < _tokenRetries; attempt++) {
       try {
+        // ignore: deprecated_member_use
         final token = await messaging.getToken();
         if (token != null && token.isNotEmpty) {
           return _endpointForToken(token);
@@ -121,6 +126,7 @@ class FcmPushProvider implements PushProvider {
       return;
     }
     try {
+      // ignore: deprecated_member_use
       await FirebaseMessaging.instance.deleteToken();
     } on FirebaseException {
       // The pusher is removed server-side regardless.

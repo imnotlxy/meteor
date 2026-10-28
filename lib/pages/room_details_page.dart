@@ -182,11 +182,20 @@ class _RoomDetailsHero extends StatelessWidget {
           children: [
             Row(
               children: [
-                Avatar(
-                  roomId: details.id,
-                  name: details.name,
-                  avatarUrl: details.avatarUrl,
-                  radius: 30,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colorScheme.surface.withValues(alpha: 0.68),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Avatar(
+                      roomId: details.id,
+                      name: details.name,
+                      avatarUrl: details.avatarUrl,
+                      radius: 30,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -398,7 +407,6 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
               decoration: InputDecoration(
                 isDense: true,
                 hintText: fallbackName ?? 'Your account name',
-                border: const OutlineInputBorder(),
                 suffixIcon: _buildSuffix(),
               ),
             ),
@@ -484,13 +492,8 @@ class _SettingsCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.34),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-          ),
-        ),
+        color: colorScheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         clipBehavior: Clip.antiAlias,
         child: child,
       ),

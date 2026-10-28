@@ -83,6 +83,7 @@ class _AvatarState extends State<Avatar> {
       PresenceState.unknown => null,
     };
     final avatarCircle = _AvatarCircle(
+      name: widget.name,
       fallbackInitial: _fallbackInitial,
       radius: widget.radius,
       image: _avatarImage,
@@ -392,11 +393,13 @@ class _AvatarKeySubscription {
 }
 
 class _AvatarCircle extends StatelessWidget {
+  final String name;
   final String fallbackInitial;
   final double radius;
   final _AvatarImageData? image;
 
   const _AvatarCircle({
+    required this.name,
     required this.fallbackInitial,
     required this.radius,
     required this.image,
@@ -440,34 +443,49 @@ class _AvatarCircle extends StatelessWidget {
   }
 
   Widget _buildFallback() {
-    return _AvatarFallback(initial: fallbackInitial, radius: radius);
+    return _AvatarFallback(
+      name: name,
+      initial: fallbackInitial,
+      radius: radius,
+    );
   }
 }
 
+/// Initial on a tonal container picked from the name, so neighbouring rooms
+/// and senders without an avatar are easier to tell apart.
 class _AvatarFallback extends StatelessWidget {
+  final String name;
   final String initial;
   final double radius;
 
-  const _AvatarFallback({required this.initial, required this.radius});
+  const _AvatarFallback({
+    required this.name,
+    required this.initial,
+    required this.radius,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final tones = [
+      (colorScheme.primaryContainer, colorScheme.onPrimaryContainer),
+      (colorScheme.secondaryContainer, colorScheme.onSecondaryContainer),
+      (colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer),
+    ];
+    final nameHash = name.codeUnits.fold(0, (hash, unit) => hash * 31 + unit);
+    final (background, foreground) = tones[nameHash.abs() % tones.length];
 
     return SizedBox.square(
       dimension: radius * 2,
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colorScheme.primary,
-          shape: BoxShape.circle,
-        ),
+        decoration: BoxDecoration(color: background, shape: BoxShape.circle),
         child: Center(
           child: Text(
             initial,
             style: TextStyle(
               fontSize: radius * 5 / 6,
-              fontWeight: FontWeight.bold,
-              color: colorScheme.onPrimary,
+              fontWeight: FontWeight.w600,
+              color: foreground,
             ),
           ),
         ),

@@ -227,6 +227,7 @@ class _RoomListPageState extends State<RoomListPage> {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
+      backgroundColor: colorScheme.surfaceContainer,
       body: Row(
         children: [
           Expanded(
@@ -235,6 +236,9 @@ class _RoomListPageState extends State<RoomListPage> {
               children: [
                 Column(
                   children: [
+                    // Lines the title up with the chat header inside the
+                    // inset detail pane.
+                    const SizedBox(height: 8),
                     _RoomListHeader(onOpenSettings: _openSettings),
                     RoomSearchBar(onChanged: _onSearchChanged),
                     Expanded(child: _buildRoomListBody(isTwoPane: true)),
@@ -253,12 +257,20 @@ class _RoomListPageState extends State<RoomListPage> {
               ],
             ),
           ),
-          VerticalDivider(
-            width: 1,
-            thickness: 1,
-            color: colorScheme.outlineVariant,
+          Expanded(
+            flex: _rightPaneFlex,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(0, 8, 8, 8),
+              child: Material(
+                color: colorScheme.surface,
+                clipBehavior: Clip.antiAlias,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(24)),
+                ),
+                child: _buildDetailPane(),
+              ),
+            ),
           ),
-          Expanded(flex: _rightPaneFlex, child: _buildDetailPane()),
         ],
       ),
     );
@@ -975,10 +987,7 @@ class _SelectableRoomTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final selectedColor = colorScheme.secondaryContainer.withValues(
-      alpha: 0.65,
-    );
-    final borderColor = colorScheme.outlineVariant.withValues(alpha: 0.45);
+    final isHighlighted = isSelected && !room.isInvited;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -986,15 +995,10 @@ class _SelectableRoomTile extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
-          color: isSelected && !room.isInvited
-              ? selectedColor
-              : Colors.transparent,
+          // The open room takes the detail pane's surface so it reads as
+          // connected to it; tonal containers would hide fallback avatars.
+          color: isHighlighted ? colorScheme.surface : Colors.transparent,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected && !room.isInvited
-                ? borderColor
-                : Colors.transparent,
-          ),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(16),
@@ -1024,32 +1028,21 @@ class _RoomListHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return Material(
-      color: colorScheme.surface,
-      surfaceTintColor: Colors.transparent,
+      type: MaterialType.transparency,
       child: SafeArea(
         bottom: false,
         child: Container(
           height: kToolbarHeight,
           padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.35),
-              ),
-            ),
-          ),
           child: Row(
             children: [
               Expanded(
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: SyncStatusTitle(
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -1080,8 +1073,21 @@ class _ChatPlaceholder extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.forum_outlined, size: 72, color: colorScheme.outline),
-              const SizedBox(height: 20),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colorScheme.secondaryContainer,
+                  shape: BoxShape.circle,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Icon(
+                    Icons.forum_outlined,
+                    size: 48,
+                    color: colorScheme.onSecondaryContainer,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
               Text(
                 'Select a room',
                 style: Theme.of(context).textTheme.headlineSmall

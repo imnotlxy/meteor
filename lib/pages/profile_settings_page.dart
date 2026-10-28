@@ -416,13 +416,6 @@ class _ProfileHeroCard extends StatelessWidget {
             colorScheme.tertiaryContainer,
           ],
         ),
-        boxShadow: [
-          BoxShadow(
-            color: colorScheme.shadow.withValues(alpha: 0.14),
-            blurRadius: 28,
-            offset: const Offset(0, 14),
-          ),
-        ],
       ),
       child: Padding(
         padding: const EdgeInsets.all(24),

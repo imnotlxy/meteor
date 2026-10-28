@@ -914,7 +914,6 @@ class _MessageBubble extends StatelessWidget {
                 decoration: const InputDecoration(
                   labelText: 'Reason (optional)',
                   hintText: 'Describe why this message is inappropriate',
-                  border: OutlineInputBorder(),
                 ),
               ),
             ],
@@ -1062,7 +1061,7 @@ class _MessageBubble extends StatelessWidget {
   }
 
   BorderRadius _bubbleRadius() {
-    const radius = Radius.circular(12);
+    const radius = Radius.circular(18);
     return const BorderRadius.all(radius);
   }
 }

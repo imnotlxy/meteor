@@ -15,6 +15,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/settings_group.dart';
 
 /// A full-screen settings page that displays user account information
 /// and various application settings.
@@ -59,93 +60,102 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
+      body: SettingsListView(
         children: [
           _AccountHeader(
             accountInfo: _accountInfo,
             isLoading: !_hasLoadedAccountInfo,
           ),
-          const Divider(),
-          _buildSettingsSection(context),
-          const Divider(),
-          _LogoutButton(isLoading: _isLoggingOut, onLogout: _performLogout),
+          ..._buildSettingsGroups(context),
+          SettingsGroup(
+            children: [
+              _LogoutButton(isLoading: _isLoggingOut, onLogout: _performLogout),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildSettingsSection(BuildContext context) {
-    return Column(
-      children: [
-        _SettingsTile(
-          icon: Icons.person_outline,
-          title: 'Profile',
-          onTap: () => _openProfileSettings(context),
-        ),
-        _SettingsTile(
-          icon: Icons.manage_accounts_outlined,
-          title: 'Account',
-          onTap: () {
-            Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const AccountPage()));
-          },
-        ),
-        _SettingsTile(
-          icon: Icons.settings_outlined,
-          title: 'General',
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const _GeneralSettingsPage()),
-            );
-          },
-        ),
-        _SettingsTile(
-          icon: Icons.block_outlined,
-          title: 'Blocked users',
-          onTap: () {
-            Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const IgnoredUsersPage()));
-          },
-        ),
-        _SettingsTile(
-          icon: Icons.notifications_outlined,
-          title: 'Notifications',
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const _NotificationSettingsPage(),
-              ),
-            );
-          },
-        ),
-        _SettingsTile(
-          icon: Icons.devices_outlined,
-          title: 'Devices',
-          onTap: () {
-            Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const DevicesPage()));
-          },
-        ),
-        _SettingsTile(
-          icon: Icons.lock_outline,
-          title: 'Encryption',
-          onTap: () {
-            Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const EncryptionPage()));
-          },
-        ),
-        _SettingsTile(
-          icon: Icons.info_outline,
-          title: 'About',
-          onTap: () {
-            // TODO: Implement About page
-          },
-        ),
-      ],
-    );
+  List<Widget> _buildSettingsGroups(BuildContext context) {
+    return [
+      SettingsGroup(
+        title: 'Account',
+        children: [
+          _SettingsTile(
+            icon: Icons.person_outline,
+            title: 'Profile',
+            onTap: () => _openProfileSettings(context),
+          ),
+          _SettingsTile(
+            icon: Icons.manage_accounts_outlined,
+            title: 'Account',
+            onTap: () {
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const AccountPage()));
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.devices_outlined,
+            title: 'Devices',
+            onTap: () {
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const DevicesPage()));
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.lock_outline,
+            title: 'Encryption',
+            onTap: () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const EncryptionPage()));
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.block_outlined,
+            title: 'Blocked users',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const IgnoredUsersPage()),
+              );
+            },
+          ),
+        ],
+      ),
+      SettingsGroup(
+        title: 'App',
+        children: [
+          _SettingsTile(
+            icon: Icons.settings_outlined,
+            title: 'General',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const _GeneralSettingsPage()),
+              );
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.notifications_outlined,
+            title: 'Notifications',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const _NotificationSettingsPage(),
+                ),
+              );
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.info_outline,
+            title: 'About',
+            onTap: () {
+              // TODO: Implement About page
+            },
+          ),
+        ],
+      ),
+    ];
   }
 
   Future<void> _openProfileSettings(BuildContext context) async {
@@ -291,47 +301,60 @@ class _NotificationSettingsPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Notifications')),
-      body: ListView(
+      body: SettingsListView(
         children: [
-          const SizedBox(height: 8),
-          SwitchListTile(
-            secondary: const Icon(Icons.notifications_outlined),
-            title: const Text('Enable notifications'),
-            subtitle: const Text(
-              'Show system notifications for new messages',
-            ),
-            value: settings.notificationsEnabled,
-            onChanged: (value) =>
-                _setNotificationsEnabled(context, settings, value),
+          SettingsGroup(
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.notifications_outlined),
+                title: const Text('Enable notifications'),
+                subtitle: const Text(
+                  'Show system notifications for new messages',
+                ),
+                value: settings.notificationsEnabled,
+                onChanged: (value) =>
+                    _setNotificationsEnabled(context, settings, value),
+              ),
+              _PushProviderSection(
+                selected: settings.pushProviderKind,
+                enabled: settings.notificationsEnabled,
+                onSelected: (kind) =>
+                    _setPushProviderKind(context, settings, kind),
+              ),
+            ],
           ),
-          _PushProviderSection(
-            selected: settings.pushProviderKind,
-            enabled: settings.notificationsEnabled,
-            onSelected: (kind) => _setPushProviderKind(context, settings, kind),
+          SettingsGroup(
+            title: 'When to notify',
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.phone_android_outlined),
+                title: const Text('Notify while using the app'),
+                subtitle: const Text(
+                  'Also notify for rooms you are not currently viewing',
+                ),
+                value: settings.notifyWhenAppInForeground,
+                onChanged: settings.notificationsEnabled
+                    ? (value) => _setNotifyWhenAppInForeground(
+                        context,
+                        settings,
+                        value,
+                      )
+                    : null,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.alternate_email),
+                title: const Text('Mentions only'),
+                subtitle: const Text(
+                  'Only notify for messages that mention you',
+                ),
+                value: settings.notifyMentionsOnly,
+                onChanged: settings.notificationsEnabled
+                    ? (value) =>
+                          _setNotifyMentionsOnly(context, settings, value)
+                    : null,
+              ),
+            ],
           ),
-          const Divider(),
-          SwitchListTile(
-            secondary: const Icon(Icons.phone_android_outlined),
-            title: const Text('Notify while using the app'),
-            subtitle: const Text(
-              'Also notify for rooms you are not currently viewing',
-            ),
-            value: settings.notifyWhenAppInForeground,
-            onChanged: settings.notificationsEnabled
-                ? (value) =>
-                      _setNotifyWhenAppInForeground(context, settings, value)
-                : null,
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.alternate_email),
-            title: const Text('Mentions only'),
-            subtitle: const Text('Only notify for messages that mention you'),
-            value: settings.notifyMentionsOnly,
-            onChanged: settings.notificationsEnabled
-                ? (value) => _setNotifyMentionsOnly(context, settings, value)
-                : null,
-          ),
-          const SizedBox(height: 24),
         ],
       ),
     );
@@ -353,8 +376,7 @@ class _PushProviderSection extends StatelessWidget {
 
   static String _description(PushProviderKind kind) {
     return switch (kind) {
-      PushProviderKind.disabled =>
-        'Notifications only while Meteor is running',
+      PushProviderKind.disabled => 'Notifications only while Meteor is running',
       PushProviderKind.fcm =>
         'Deliver notifications through Google/Apple push services while '
             'Meteor is closed',
@@ -373,9 +395,8 @@ class _PushProviderSection extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
           child: Text(
             'Push service',
-            style: Theme.of(
-              context,
-            ).textTheme.titleSmall?.copyWith(color: colorScheme.primary),
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(color: colorScheme.primary),
           ),
         ),
         RadioGroup<PushProviderKind>(
@@ -402,9 +423,8 @@ class _PushProviderSection extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Text(
               'Push delivery is not available on this platform yet.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ),
       ],
@@ -491,84 +511,84 @@ class _GeneralSettingsPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('General')),
-      body: ListView(
+      body: SettingsListView(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(
-              'Theme',
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(color: colorScheme.primary),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedButton<ThemeMode>(
-              segments: const [
-                ButtonSegment(
-                  value: ThemeMode.system,
-                  icon: Icon(Icons.brightness_auto_outlined),
-                  label: Text('System'),
+          SettingsGroup(
+            title: 'Theme',
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: SegmentedButton<ThemeMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: ThemeMode.system,
+                      icon: Icon(Icons.brightness_auto_outlined),
+                      label: Text('System'),
+                    ),
+                    ButtonSegment(
+                      value: ThemeMode.light,
+                      icon: Icon(Icons.light_mode_outlined),
+                      label: Text('Light'),
+                    ),
+                    ButtonSegment(
+                      value: ThemeMode.dark,
+                      icon: Icon(Icons.dark_mode_outlined),
+                      label: Text('Dark'),
+                    ),
+                  ],
+                  selected: {settings.themeMode},
+                  onSelectionChanged: (selection) =>
+                      _selectThemeMode(context, settings, selection.single),
                 ),
-                ButtonSegment(
-                  value: ThemeMode.light,
-                  icon: Icon(Icons.light_mode_outlined),
-                  label: Text('Light'),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.layers_outlined),
+                title: const Text('Pure background'),
+                subtitle: const Text(
+                  'Use white or black instead of a tinted background',
                 ),
-                ButtonSegment(
-                  value: ThemeMode.dark,
-                  icon: Icon(Icons.dark_mode_outlined),
-                  label: Text('Dark'),
+                value: settings.usePureBackground,
+                onChanged: (value) =>
+                    _setUsePureBackground(context, settings, value),
+              ),
+            ],
+          ),
+          SettingsGroup(
+            title: 'Accent color',
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    for (final accentColor in AppAccentColor.values)
+                      _AccentColorButton(
+                        accentColor: accentColor,
+                        isSelected: settings.accentColor == accentColor,
+                        onTap: () =>
+                            _selectAccentColor(context, settings, accentColor),
+                      ),
+                  ],
                 ),
-              ],
-              selected: {settings.themeMode},
-              onSelectionChanged: (selection) =>
-                  _selectThemeMode(context, settings, selection.single),
-            ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          const Divider(),
-          SwitchListTile(
-            secondary: const Icon(Icons.layers_outlined),
-            title: const Text('Pure background'),
-            subtitle: const Text('Use clean neutral surfaces behind chats'),
-            value: settings.usePureBackground,
-            onChanged: (value) =>
-                _setUsePureBackground(context, settings, value),
+          SettingsGroup(
+            title: 'Chat',
+            children: [
+              _ChatFontScaleCard(
+                value: settings.chatFontScale,
+                onChanged: (value) =>
+                    _setChatFontScale(context, settings, value),
+              ),
+            ],
           ),
-          const Divider(),
-          _ChatFontScaleCard(
-            value: settings.chatFontScale,
-            onChanged: (value) => _setChatFontScale(context, settings, value),
-          ),
-          const Divider(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(
-              'Accent color',
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(color: colorScheme.primary),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final accentColor in AppAccentColor.values)
-                  _AccentColorButton(
-                    accentColor: accentColor,
-                    isSelected: settings.accentColor == accentColor,
-                    onTap: () =>
-                        _selectAccentColor(context, settings, accentColor),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
           if (!settings.hasLoaded)
-            LinearProgressIndicator(color: colorScheme.primary),
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: LinearProgressIndicator(color: colorScheme.primary),
+            ),
         ],
       ),
     );
@@ -672,9 +692,6 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
             decoration: BoxDecoration(
               color: colorScheme.surface,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-              ),
             ),
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             child: Row(

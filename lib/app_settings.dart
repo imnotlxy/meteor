@@ -138,7 +138,7 @@ class AppSettingsController extends ChangeNotifier {
   final String dataDir;
   ThemeMode _themeMode = ThemeMode.system;
   AppAccentColor _accentColor = AppAccentColor.blue;
-  bool _usePureBackground = true;
+  bool _usePureBackground = false;
   double _chatFontScale = defaultChatFontScale;
   bool _notificationsEnabled = true;
   bool _notifyWhenAppInForeground = true;
@@ -180,7 +180,8 @@ class AppSettingsController extends ChangeNotifier {
         _accentColor = AppAccentColor.byId(
           settingsJson['accentColor'] as String?,
         );
-        _usePureBackground = settingsJson['usePureBackground'] as bool? ?? true;
+        _usePureBackground =
+            settingsJson['usePureBackground'] as bool? ?? false;
         _chatFontScale = _chatFontScaleFromJson(settingsJson['chatFontScale']);
         _notificationsEnabled =
             settingsJson['notificationsEnabled'] as bool? ?? true;
@@ -195,7 +196,7 @@ class AppSettingsController extends ChangeNotifier {
     } catch (_) {
       _themeMode = ThemeMode.system;
       _accentColor = AppAccentColor.blue;
-      _usePureBackground = true;
+      _usePureBackground = false;
       _chatFontScale = defaultChatFontScale;
       _notificationsEnabled = true;
       _notifyWhenAppInForeground = true;
