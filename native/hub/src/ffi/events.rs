@@ -3,7 +3,7 @@
 
 use super::runtime::post_event;
 use crate::dto::{
-    LoginResponse, RoomSummaryData, SyncState, VerificationCancellationData,
+    LoginResponse, RoomSummaryData, SyncStatusData, VerificationCancellationData,
     VerificationStatusResponse,
 };
 use serde::Serialize;
@@ -41,8 +41,8 @@ pub fn logged_out() {
     emit("logged_out", &());
 }
 
-pub fn sync_state(state: SyncState) {
-    emit("sync_state", &state);
+pub fn sync_state(status: &SyncStatusData) {
+    emit("sync_state", status);
 }
 
 pub fn room_list(rooms: &[RoomSummaryData]) {
@@ -73,4 +73,16 @@ pub fn timeline_changed(room_id: &str, revision: u64) {
         revision: u64,
     }
     emit("timeline_changed", &Payload { room_id, revision });
+}
+
+/// Result of downloading the keys of a room's undecryptable messages from key
+/// backup; `error` explains why some messages stay undecryptable.
+pub fn room_key_download(room_id: &str, error: Option<&str>) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload<'a> {
+        room_id: &'a str,
+        error: Option<&'a str>,
+    }
+    emit("room_key_download", &Payload { room_id, error });
 }

@@ -23,6 +23,29 @@ pub enum SyncState {
     Idle,
 }
 
+/// Sync loop state reported to Dart. While `Connecting`, `error` is a short
+/// cause for the header, `error_details` the full error chain, and
+/// `retry_at_millis` the Unix time of the next attempt.
+#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStatusData {
+    pub state: SyncState,
+    pub error: Option<String>,
+    pub error_details: Option<String>,
+    pub retry_at_millis: Option<u64>,
+}
+
+impl SyncStatusData {
+    pub const fn without_error(state: SyncState) -> Self {
+        Self {
+            state,
+            error: None,
+            error_details: None,
+            retry_at_millis: None,
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeLoginTypesResponse {

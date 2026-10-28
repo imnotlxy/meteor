@@ -189,8 +189,16 @@ abstract final class Hub {
   static Future<void> setMyRoomNickname(String roomId, String? nickname) =>
       _call('set_my_room_nickname', {'roomId': roomId, 'nickname': nickname});
 
+  /// Throws when the read receipt could not be sent; Rust then retries it
+  /// once sync recovers from a failure.
   static Future<void> markRoomAsRead(String roomId) =>
       _call('mark_room_as_read', {'roomId': roomId});
+
+  /// Downloads the keys of the room's undecryptable messages from key backup
+  /// and retries decrypting them. Throws with the reason when some keys could
+  /// not be obtained.
+  static Future<void> retryRoomDecryption(String roomId) =>
+      _call('retry_room_decryption', {'roomId': roomId});
 
   // Timeline
 
@@ -454,10 +462,11 @@ abstract final class Hub {
     return json == null ? null : AccountProfile.fromJson(json);
   }
 
-  static Future<SyncState> syncState() async {
-    final result = await _run('sync_state');
-    return SyncState.fromJson(result.value);
-  }
+  static Future<SyncStatus> syncState() =>
+      _decode('sync_state', const {}, SyncStatus.fromJson);
+
+  /// Skips the remaining backoff delay after a failed sync.
+  static Future<void> retrySyncNow() => _call('retry_sync_now');
 
   static Future<List<String>> ignoredUsers() async {
     final result = await _run('ignored_users');
@@ -630,8 +639,8 @@ abstract final class HubEvents {
 
   static Stream<void> get loggedOut => _on('logged_out', (_) {});
 
-  static Stream<SyncState> get syncState =>
-      _on('sync_state', SyncState.fromJson);
+  static Stream<SyncStatus> get syncState =>
+      _on('sync_state', (payload) => SyncStatus.fromJson(payload as JsonMap));
 
   static Stream<List<RoomSummary>> get roomList => _on(
     'room_list',
@@ -666,6 +675,15 @@ abstract final class HubEvents {
           revision: json.integer('revision'),
         );
       });
+
+  static Stream<RoomKeyDownload> get roomKeyDownload =>
+      _on('room_key_download', (payload) {
+        final json = payload as JsonMap;
+        return RoomKeyDownload(
+          roomId: json.string('roomId'),
+          error: json.stringOrNull('error'),
+        );
+      });
 }
 
 class LoginCompleted {
@@ -680,6 +698,15 @@ class TimelineChanged {
   final int revision;
 
   const TimelineChanged({required this.roomId, required this.revision});
+}
+
+/// Outcome of downloading a room's missing message keys from key backup;
+/// [error] explains why some messages remain undecryptable.
+class RoomKeyDownload {
+  final String roomId;
+  final String? error;
+
+  const RoomKeyDownload({required this.roomId, this.error});
 }
 
 class HubException implements Exception {

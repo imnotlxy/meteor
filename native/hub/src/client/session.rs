@@ -1,9 +1,12 @@
 //! Session persistence, authentication, and Matrix sync lifecycle.
 
 use super::{
+    describe_error,
     rooms::{
-        push_room_list_update_for_client, request_room_list_refresh, spawn_room_list_refresh_worker,
+        push_room_list_update_for_client, request_room_list_refresh, retry_failed_read_receipts,
+        spawn_room_list_refresh_worker,
     },
+    root_cause,
     timeline::clear_room_timelines,
     verification::{
         clear_verification_state, register_verification_handlers, spawn_recovery_state_listener,
@@ -11,7 +14,7 @@ use super::{
 };
 use crate::dto::{
     LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
-    SsoIdentityProvider, SyncState,
+    SsoIdentityProvider, SyncState, SyncStatusData,
 };
 use crate::ffi::events;
 use matrix_sdk::{
@@ -39,7 +42,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     spawn,
-    sync::RwLock,
+    sync::{Notify, RwLock},
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -51,23 +54,49 @@ static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| Rw
 static PENDING_OAUTH_STATE: Lazy<RwLock<Option<CsrfToken>>> = Lazy::new(|| RwLock::new(None));
 static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
     Lazy::new(|| RwLock::new(None));
-static SYNC_STATE: Mutex<SyncState> = Mutex::new(SyncState::Updating);
+static SYNC_STATUS: Mutex<SyncStatusData> =
+    Mutex::new(SyncStatusData::without_error(SyncState::Updating));
+static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
 
-fn set_sync_state(state: SyncState) {
-    let mut current = SYNC_STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if *current == state {
+fn set_sync_status(status: SyncStatusData) {
+    let mut current = SYNC_STATUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *current == status {
         return;
     }
-    *current = state;
-    events::sync_state(state);
+    *current = status.clone();
+    drop(current);
+    events::sync_state(&status);
 }
 
-pub fn current_sync_state() -> SyncState {
-    *SYNC_STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn set_sync_state(state: SyncState) {
+    set_sync_status(SyncStatusData::without_error(state));
+}
+
+pub fn current_sync_state() -> SyncStatusData {
+    SYNC_STATUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 fn emit_current_sync_state() {
-    events::sync_state(current_sync_state());
+    events::sync_state(&current_sync_state());
+}
+
+/// Cuts the current backoff wait short. A no-op while a sync request is in
+/// flight; `notify_waiters` stores no permit, so later backoffs are unaffected.
+pub fn retry_sync_now() {
+    SYNC_RETRY_NOW.notify_waiters();
+}
+
+fn unix_millis_after(delay: Duration) -> u64 {
+    (std::time::SystemTime::now() + delay)
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since_epoch| {
+            u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 const APP_NAME: &str = "meteor";
@@ -994,16 +1023,31 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
                             // A recoverable send failure pauses the room's send
                             // queue; a sync succeeding after failures means the
                             // network is back, so resume queued messages.
-                            if backoff_secs > 1 {
+                            let sync_recovered = backoff_secs > 1;
+                            if sync_recovered {
                                 sync_client.send_queue().set_enabled(true).await;
                             }
+                            retry_failed_read_receipts(sync_recovered);
                             backoff_secs = 1;
                             set_sync_state(SyncState::Idle);
                             request_room_list_refresh();
                         }
-                        Err(_) => {
-                            set_sync_state(SyncState::Connecting);
-                            tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+                        Err(error) => {
+                            let delay = Duration::from_secs(backoff_secs);
+                            set_sync_status(SyncStatusData {
+                                state: SyncState::Connecting,
+                                error: Some(error.as_client_api_error().map_or_else(
+                                    || root_cause(&error),
+                                    ToString::to_string,
+                                )),
+                                error_details: Some(describe_error(&error)),
+                                retry_at_millis: Some(unix_millis_after(delay)),
+                            });
+                            tokio::select! {
+                                _ = sync_cancel.cancelled() => break,
+                                _ = tokio::time::sleep(delay) => {}
+                                _ = SYNC_RETRY_NOW.notified() => {}
+                            }
                             backoff_secs = (backoff_secs * 2).min(60);
                         }
                     }

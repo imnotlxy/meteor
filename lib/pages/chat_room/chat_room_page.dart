@@ -153,6 +153,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const Duration _previousMessagesBacklogGrowthCooldown = Duration(
     seconds: 4,
   );
+  static const Duration _initialReadReceiptRetryDelay = Duration(seconds: 2);
+  static const Duration _maxReadReceiptRetryDelay = Duration(minutes: 1);
 
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -164,10 +166,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late final FocusNode _inputFocusNode;
   late NativeTimeline _timeline;
   late StreamSubscription _timelineChangesSubscription;
+  late final StreamSubscription<RoomKeyDownload> _keyDownloadSubscription;
   List<ChatMessage> _messages = [];
   // Typing indicators are not delivered through the snapshot channel yet.
   final List<String> _typingUsers = const [];
   String? _lastReadReceiptMessageId;
+  Timer? _readReceiptRetryTimer;
+  Duration _readReceiptRetryDelay = _initialReadReceiptRetryDelay;
+  bool _hasReportedReadReceiptFailure = false;
+  String? _keyDownloadError;
+  bool _isRetryingDecryption = false;
   String? _pendingSearchJumpMessageId;
   String? _pendingReplyJumpEventId;
   bool _isTracingPendingReplyPath = false;
@@ -216,6 +224,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _textController.addListener(_onTextChanged);
     _scrollController.addListener(_onScroll);
     _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+    _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
+      _onRoomKeyDownload,
+    );
     _attachTimeline();
   }
 
@@ -227,6 +238,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _pendingSearchJumpMessageId = null;
       _showJumpToBottomButton = false;
       _clearPendingReplyJump();
+      _resetReadReceiptRetry();
+      _keyDownloadError = null;
       _detachTimeline();
       _attachTimeline();
     }
@@ -236,6 +249,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   void dispose() {
     _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
     _detachTimeline();
+    _keyDownloadSubscription.cancel();
+    _readReceiptRetryTimer?.cancel();
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
@@ -2145,7 +2160,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _markLatestLoadedMessageAsRead() {
-    if (_messages.isEmpty) {
+    if (_messages.isEmpty || (_readReceiptRetryTimer?.isActive ?? false)) {
       return;
     }
 
@@ -2155,7 +2170,79 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
 
     _lastReadReceiptMessageId = latestMessageId;
-    unawaited(Hub.markRoomAsRead(widget.roomId));
+    unawaited(_sendReadReceipt(widget.roomId));
+  }
+
+  Future<void> _sendReadReceipt(String roomId) async {
+    try {
+      await Hub.markRoomAsRead(roomId);
+    } on HubException catch (error) {
+      if (mounted && roomId == widget.roomId) {
+        _scheduleReadReceiptRetry(error.message);
+      }
+      return;
+    }
+    if (mounted && roomId == widget.roomId) {
+      _readReceiptRetryDelay = _initialReadReceiptRetryDelay;
+      _hasReportedReadReceiptFailure = false;
+    }
+  }
+
+  /// Otherwise the room would silently stay unread on the server, and its
+  /// badge would come back as soon as the room is closed.
+  void _scheduleReadReceiptRetry(String error) {
+    _lastReadReceiptMessageId = null;
+    if (!_hasReportedReadReceiptFailure) {
+      _hasReportedReadReceiptFailure = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not mark chat as read, retrying. $error'),
+        ),
+      );
+    }
+    final delay = _readReceiptRetryDelay;
+    final nextDelay = delay * 2;
+    _readReceiptRetryDelay = nextDelay > _maxReadReceiptRetryDelay
+        ? _maxReadReceiptRetryDelay
+        : nextDelay;
+    _readReceiptRetryTimer = Timer(delay, _markLatestLoadedMessageAsRead);
+  }
+
+  void _resetReadReceiptRetry() {
+    _readReceiptRetryTimer?.cancel();
+    _readReceiptRetryTimer = null;
+    _readReceiptRetryDelay = _initialReadReceiptRetryDelay;
+    _hasReportedReadReceiptFailure = false;
+    _lastReadReceiptMessageId = null;
+  }
+
+  void _onRoomKeyDownload(RoomKeyDownload result) {
+    if (!mounted || result.roomId != widget.roomId) {
+      return;
+    }
+    setState(() {
+      _keyDownloadError = result.error;
+    });
+  }
+
+  Future<void> _retryDecryption() async {
+    final roomId = widget.roomId;
+    setState(() {
+      _isRetryingDecryption = true;
+    });
+    String? error;
+    try {
+      await Hub.retryRoomDecryption(roomId);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted || roomId != widget.roomId) {
+      return;
+    }
+    setState(() {
+      _isRetryingDecryption = false;
+      _keyDownloadError = error;
+    });
   }
 
   void _openRoomDetails() {
@@ -2293,6 +2380,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               onLeaveRoom: widget.onLeaveRoom,
               isLeaveRoomPending: widget.isLeaveRoomPending,
             ),
+            if (_keyDownloadError case final keyDownloadError?)
+              _KeyDownloadErrorBanner(
+                error: keyDownloadError,
+                isRetrying: _isRetryingDecryption,
+                onRetry: _retryDecryption,
+                onDismiss: () => setState(() {
+                  _keyDownloadError = null;
+                }),
+              ),
             Expanded(
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
@@ -2371,6 +2467,76 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               onCancelEdit: _cancelEdit,
               mentionSuggestions: _filteredMentionSuggestions,
               onSelectMention: _selectMention,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Explains why some messages in the room stay undecryptable after trying to
+/// fetch their keys from key backup.
+class _KeyDownloadErrorBanner extends StatelessWidget {
+  const _KeyDownloadErrorBanner({
+    required this.error,
+    required this.isRetrying,
+    required this.onRetry,
+    required this.onDismiss,
+  });
+
+  final String error;
+  final bool isRetrying;
+  final VoidCallback onRetry;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Material(
+      color: colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 4, 8),
+        child: Row(
+          children: [
+            Icon(Icons.key_off_outlined, color: colorScheme.onErrorContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Some messages cannot be decrypted',
+                    style: textTheme.titleSmall?.copyWith(
+                      color: colorScheme.onErrorContainer,
+                    ),
+                  ),
+                  Text(
+                    error,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: isRetrying ? null : onRetry,
+              child: isRetrying
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Retry'),
+            ),
+            IconButton(
+              tooltip: 'Dismiss',
+              icon: const Icon(Icons.close),
+              color: colorScheme.onErrorContainer,
+              onPressed: onDismiss,
             ),
           ],
         ),

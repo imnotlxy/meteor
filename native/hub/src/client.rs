@@ -38,9 +38,9 @@ pub use rooms::{
 };
 pub use session::{
     configure_app_data_dir, current_sync_state, login, logout, oauth_abort_login,
-    oauth_complete_from_redirect, oauth_login, probe_login_types,
+    oauth_complete_from_redirect, oauth_login, probe_login_types, retry_sync_now,
 };
-pub use timeline::{load_previous_room_messages, open_room_timeline};
+pub use timeline::{load_previous_room_messages, open_room_timeline, retry_room_decryption};
 pub use timeline_queries::{load_room_media_page, search_room_messages};
 pub use verification::{
     accept_pending_sas_verification, cancel_pending_sas_verification, cancel_sas_verification,
@@ -48,3 +48,90 @@ pub use verification::{
     mismatch_sas_verification, poll_sas_verification, recover_with_key, reset_backup,
     start_sas_verification, start_user_verification, user_verification_status,
 };
+
+/// Joins an error with its `source()` chain, skipping causes whose text the
+/// outer messages already include. SDK errors often only say "error sending
+/// request" at the top level while the actionable reason sits further down.
+fn describe_error(error: &dyn std::error::Error) -> String {
+    let mut description = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        if !description.contains(&cause_text) {
+            description.push_str(": ");
+            description.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    description
+}
+
+/// The innermost cause of an error, short enough for a one-line status.
+fn root_cause(error: &dyn std::error::Error) -> String {
+    let mut cause = error;
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    cause.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{describe_error, root_cause};
+    use std::{error::Error, fmt};
+
+    #[derive(Debug)]
+    struct Layer {
+        message: &'static str,
+        source: Option<Box<Layer>>,
+    }
+
+    impl fmt::Display for Layer {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str(self.message)
+        }
+    }
+
+    impl Error for Layer {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            self.source
+                .as_deref()
+                .map(|layer| layer as &(dyn Error + 'static))
+        }
+    }
+
+    fn chain(message: &'static str, causes: &[&'static str]) -> Layer {
+        Layer {
+            message,
+            source: causes
+                .split_first()
+                .map(|(cause, rest)| Box::new(chain(cause, rest))),
+        }
+    }
+
+    #[test]
+    fn describe_error_appends_causes_not_already_mentioned() {
+        let error = chain(
+            "error sending request",
+            &[
+                "client error (Connect)",
+                "Connect",
+                "Connection refused (os error 111)",
+            ],
+        );
+        assert_eq!(
+            describe_error(&error),
+            "error sending request: client error (Connect): Connection refused (os error 111)"
+        );
+    }
+
+    #[test]
+    fn root_cause_returns_innermost_error() {
+        let error = chain(
+            "error sending request",
+            &["Connection refused (os error 111)"],
+        );
+        assert_eq!(root_cause(&error), "Connection refused (os error 111)");
+        assert_eq!(root_cause(&chain("timed out", &[])), "timed out");
+    }
+}

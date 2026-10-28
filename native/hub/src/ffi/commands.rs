@@ -154,15 +154,24 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "mark_room_as_read" => {
             let a: RoomArgs = parse(args)?;
-            client::mark_room_as_read(&a.room_id).await;
-            unit()
+            client::mark_room_as_read(&a.room_id)
+                .await
+                .and_then(|()| unit())
         }
 
         "timeline_open" => {
             let a: RoomArgs = parse(args)?;
+            // Dart sends the read receipt itself once it has the first
+            // snapshot; doing it here as well would race that request and
+            // turn its error into the SDK's opaque "concurrent request failed".
             client::open_room_timeline(&a.room_id).await?;
-            client::mark_room_as_read(&a.room_id).await;
             unit()
+        }
+        "retry_room_decryption" => {
+            let a: RoomArgs = parse(args)?;
+            client::retry_room_decryption(&a.room_id)
+                .await
+                .and_then(|()| unit())
         }
         "timeline_load_previous" => {
             let a: LoadPreviousArgs = parse(args)?;
@@ -370,6 +379,10 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
 
         "account_info" => CommandOutput::json(&client::current_account_info().await),
         "sync_state" => CommandOutput::json(&client::current_sync_state()),
+        "retry_sync_now" => {
+            client::retry_sync_now();
+            unit()
+        }
         "ignored_users" => CommandOutput::json(&client::ignored_users().await?),
         "set_user_ignored" => {
             let a: SetUserIgnoredArgs = parse(args)?;
