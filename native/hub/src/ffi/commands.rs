@@ -130,6 +130,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .and_then(|()| unit())
         }
+        "unban_user_from_room" => {
+            let a: RoomUserArgs = parse(args)?;
+            client::unban_user_from_room(&a.room_id, &a.user_id)
+                .await
+                .and_then(|()| unit())
+        }
         "room_members" => {
             let a: RoomArgs = parse(args)?;
             let members = client::get_room_members(&a.room_id).await?;

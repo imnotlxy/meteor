@@ -37,6 +37,8 @@ pub struct RoomMemberData {
     pub membership: RoomMemberMembershipData,
     pub role: RoomMemberRoleData,
     pub is_current_user: bool,
+    /// Whether the current user's power level allows lifting this member's ban.
+    pub can_unban: bool,
 }
 
 /// Room-level metadata shown on the room details page.
@@ -61,6 +63,8 @@ pub struct RoomDetailsData {
 pub enum RoomMemberMembershipData {
     Joined,
     Invited,
+    Banned,
+    Left,
 }
 
 #[derive(Serialize)]

@@ -1,7 +1,7 @@
 import 'package:meteor/models/json.dart';
 
-/// Represents whether a member has joined the room or has a pending invite.
-enum RoomMemberMembership { joined, invited }
+/// Represents a member's current membership state in the room.
+enum RoomMemberMembership { joined, invited, banned, left }
 
 /// Represents a member's effective role derived from room power levels.
 enum RoomMemberRole { creator, administrator, moderator, user }
@@ -15,6 +15,9 @@ class RoomMember {
   final RoomMemberRole role;
   final bool isCurrentUser;
 
+  /// Whether the current user's power level allows lifting this member's ban.
+  final bool canUnban;
+
   const RoomMember({
     required this.userId,
     required this.displayName,
@@ -22,6 +25,7 @@ class RoomMember {
     required this.membership,
     required this.role,
     required this.isCurrentUser,
+    this.canUnban = false,
   });
 
   /// Decodes `RoomMemberData` from `native/hub/src/dto/rooms.rs`.
@@ -36,6 +40,7 @@ class RoomMember {
       ),
       role: enumFromJson(RoomMemberRole.values, json.string('role')),
       isCurrentUser: json.boolean('isCurrentUser'),
+      canUnban: json.boolean('canUnban'),
     );
   }
 }

@@ -6,7 +6,8 @@ import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
-/// Shows active members in a Matrix room and their room-level roles.
+/// Shows the members of a Matrix room grouped by membership (active, banned,
+/// left) along with their room-level roles, and lets moderators lift bans.
 class RoomMembersPage extends StatefulWidget {
   final String roomId;
   final String roomName;
@@ -27,6 +28,7 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
   String _query = '';
   String? _error;
   bool _isLoading = true;
+  final Set<String> _unbanningUserIds = {};
 
   @override
   void initState() {
@@ -54,6 +56,23 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
         .toList(growable: false);
   }
 
+  List<RoomMember> _membersWith(
+    List<RoomMember> members,
+    Set<RoomMemberMembership> memberships,
+  ) {
+    return members
+        .where((member) => memberships.contains(member.membership))
+        .toList(growable: false);
+  }
+
+  int get _activeCount => _membersWith(_members, const {
+    RoomMemberMembership.joined,
+    RoomMemberMembership.invited,
+  }).length;
+
+  int get _bannedCount =>
+      _membersWith(_members, const {RoomMemberMembership.banned}).length;
+
   int get _joinedCount => _members
       .where((member) => member.membership == RoomMemberMembership.joined)
       .length;
@@ -71,11 +90,13 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
       )
       .length;
 
-  Future<void> _requestMembers() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
+  Future<void> _requestMembers({bool showLoading = true}) async {
+    if (showLoading) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
     List<RoomMember> members = const [];
     String? error;
     try {
@@ -100,6 +121,34 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     );
     if (mounted) {
       _requestMembers();
+    }
+  }
+
+  Future<void> _unbanMember(RoomMember member) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => _UnbanConfirmationDialog(member: member),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _unbanningUserIds.add(member.userId);
+    });
+    String? error;
+    try {
+      await Hub.unbanUserFromRoom(widget.roomId, member.userId);
+    } on HubException catch (exception) {
+      error = exception.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      _unbanningUserIds.remove(member.userId);
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? 'Unbanned ${member.displayName}')),
+    );
+    if (error == null) {
+      await _requestMembers(showLoading: false);
     }
   }
 
@@ -155,9 +204,10 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
           child: _MembersHero(
             roomName: widget.roomName,
-            totalCount: _members.length,
+            activeCount: _activeCount,
             joinedCount: _joinedCount,
             invitedCount: _invitedCount,
+            bannedCount: _bannedCount,
             moderatorCount: _moderatorCount,
           ),
         ),
@@ -168,48 +218,67 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
             onChanged: _onSearchChanged,
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: _MembersSectionHeader(
-            label: _query.trim().isEmpty ? 'Room members' : 'Search results',
-            countLabel: _memberCountText(filteredMembers.length),
-          ),
-        ),
         Expanded(
           child: filteredMembers.isEmpty
               ? _NoMemberSearchResultsState(query: _query)
-              : _MemberList(roomId: widget.roomId, members: filteredMembers),
+              : _MemberList(
+                  roomId: widget.roomId,
+                  sections: _memberSections(filteredMembers),
+                  unbanningUserIds: _unbanningUserIds,
+                  onUnban: _unbanMember,
+                ),
         ),
       ],
     );
   }
 
-  String _memberCountText(int visibleCount) {
-    final totalCount = _members.length;
-    if (_query.trim().isEmpty) {
-      return _pluralize(totalCount, 'member');
-    }
-
-    return '$visibleCount of ${_pluralize(totalCount, 'member')}';
+  List<_MemberSection> _memberSections(List<RoomMember> filteredMembers) {
+    final isSearching = _query.trim().isNotEmpty;
+    return [
+      _MemberSection(
+        label: isSearching ? 'Search results' : 'Room members',
+        unit: 'member',
+        members: _membersWith(filteredMembers, const {
+          RoomMemberMembership.joined,
+          RoomMemberMembership.invited,
+        }),
+      ),
+      _MemberSection(
+        label: 'Banned',
+        unit: 'user',
+        members: _membersWith(filteredMembers, const {
+          RoomMemberMembership.banned,
+        }),
+      ),
+      _MemberSection(
+        label: 'Left',
+        unit: 'user',
+        members: _membersWith(filteredMembers, const {
+          RoomMemberMembership.left,
+        }),
+      ),
+    ].where((section) => section.members.isNotEmpty).toList(growable: false);
   }
+}
 
-  String _pluralize(int count, String label) {
-    return count == 1 ? '1 $label' : '$count ${label}s';
-  }
+String _pluralize(int count, String label) {
+  return count == 1 ? '1 $label' : '$count ${label}s';
 }
 
 class _MembersHero extends StatelessWidget {
   final String roomName;
-  final int totalCount;
+  final int activeCount;
   final int joinedCount;
   final int invitedCount;
+  final int bannedCount;
   final int moderatorCount;
 
   const _MembersHero({
     required this.roomName,
-    required this.totalCount,
+    required this.activeCount,
     required this.joinedCount,
     required this.invitedCount,
+    required this.bannedCount,
     required this.moderatorCount,
   });
 
@@ -274,7 +343,7 @@ class _MembersHero extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '$totalCount people in this room',
+                        '$activeCount people in this room',
                         style: textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onPrimaryContainer.withValues(
                             alpha: 0.76,
@@ -307,6 +376,12 @@ class _MembersHero extends StatelessWidget {
                     icon: Icons.shield_outlined,
                     label: 'Staff',
                     value: moderatorCount.toString(),
+                  ),
+                if (bannedCount > 0)
+                  _HeroStatChip(
+                    icon: Icons.block,
+                    label: 'Banned',
+                    value: bannedCount.toString(),
                   ),
               ],
             ),
@@ -418,21 +493,65 @@ class _MembersSectionHeader extends StatelessWidget {
   }
 }
 
-class _MemberList extends StatelessWidget {
-  final String roomId;
+/// A titled group of members sharing the same kind of membership.
+class _MemberSection {
+  final String label;
+  final String unit;
   final List<RoomMember> members;
 
-  const _MemberList({required this.roomId, required this.members});
+  const _MemberSection({
+    required this.label,
+    required this.unit,
+    required this.members,
+  });
+}
+
+class _MemberList extends StatelessWidget {
+  final String roomId;
+  final List<_MemberSection> sections;
+  final Set<String> unbanningUserIds;
+  final ValueChanged<RoomMember> onUnban;
+
+  const _MemberList({
+    required this.roomId,
+    required this.sections,
+    required this.unbanningUserIds,
+    required this.onUnban,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      itemCount: members.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        return _MemberCard(roomId: roomId, member: members[index]);
-      },
+    return CustomScrollView(
+      slivers: [
+        for (final (index, section) in sections.indexed) ...[
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, index == 0 ? 0 : 14, 16, 10),
+            sliver: SliverToBoxAdapter(
+              child: _MembersSectionHeader(
+                label: section.label,
+                countLabel: _pluralize(section.members.length, section.unit),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.separated(
+              itemCount: section.members.length,
+              separatorBuilder: (context, index) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final member = section.members[index];
+                return _MemberCard(
+                  roomId: roomId,
+                  member: member,
+                  isUnbanning: unbanningUserIds.contains(member.userId),
+                  onUnban: member.canUnban ? () => onUnban(member) : null,
+                );
+              },
+            ),
+          ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ],
     );
   }
 }
@@ -440,12 +559,20 @@ class _MemberList extends StatelessWidget {
 class _MemberCard extends StatelessWidget {
   final String roomId;
   final RoomMember member;
+  final bool isUnbanning;
+  final VoidCallback? onUnban;
 
-  const _MemberCard({required this.roomId, required this.member});
+  const _MemberCard({
+    required this.roomId,
+    required this.member,
+    this.isUnbanning = false,
+    this.onUnban,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final onUnban = this.onUnban;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -467,6 +594,19 @@ class _MemberCard extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             Expanded(child: _MemberDetails(member: member)),
+            if (onUnban != null) ...[
+              const SizedBox(width: 8),
+              isUnbanning
+                  ? const SizedBox.square(
+                      dimension: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: onUnban,
+                      icon: const Icon(Icons.lock_open_outlined),
+                      label: const Text('Unban'),
+                    ),
+            ],
           ],
         ),
       ),
@@ -523,17 +663,28 @@ class _MemberBadges extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final badges = <Widget>[
-      _MemberBadge(
-        label: member.membership == RoomMemberMembership.invited
-            ? 'Invited'
-            : 'Joined',
-        icon: member.membership == RoomMemberMembership.invited
-            ? Icons.mail_outline
-            : Icons.check_circle_outline,
-        tone: member.membership == RoomMemberMembership.invited
-            ? _BadgeTone.secondary
-            : _BadgeTone.neutral,
-      ),
+      switch (member.membership) {
+        RoomMemberMembership.joined => const _MemberBadge(
+          label: 'Joined',
+          icon: Icons.check_circle_outline,
+          tone: _BadgeTone.neutral,
+        ),
+        RoomMemberMembership.invited => const _MemberBadge(
+          label: 'Invited',
+          icon: Icons.mail_outline,
+          tone: _BadgeTone.secondary,
+        ),
+        RoomMemberMembership.banned => const _MemberBadge(
+          label: 'Banned',
+          icon: Icons.block,
+          tone: _BadgeTone.error,
+        ),
+        RoomMemberMembership.left => const _MemberBadge(
+          label: 'Left',
+          icon: Icons.logout,
+          tone: _BadgeTone.neutral,
+        ),
+      },
       if (member.role != RoomMemberRole.user)
         _MemberBadge(
           label: _roleLabel(member.role),
@@ -555,7 +706,7 @@ class _MemberBadges extends StatelessWidget {
   }
 }
 
-enum _BadgeTone { primary, secondary, tertiary, neutral }
+enum _BadgeTone { primary, secondary, tertiary, neutral, error }
 
 class _MemberBadge extends StatelessWidget {
   final String label;
@@ -624,6 +775,10 @@ class _BadgeColors {
       _BadgeTone.neutral => _BadgeColors(
         background: colorScheme.surface,
         foreground: colorScheme.onSurfaceVariant,
+      ),
+      _BadgeTone.error => _BadgeColors(
+        background: colorScheme.errorContainer,
+        foreground: colorScheme.onErrorContainer,
       ),
     };
   }
@@ -775,6 +930,33 @@ class _NoMemberSearchResultsState extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _UnbanConfirmationDialog extends StatelessWidget {
+  final RoomMember member;
+
+  const _UnbanConfirmationDialog({required this.member});
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Unban ${member.displayName}?'),
+      content: Text(
+        '${member.userId} will be able to join this room again '
+        'if invited or if the room is public.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Unban'),
+        ),
+      ],
     );
   }
 }

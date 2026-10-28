@@ -175,6 +175,9 @@ abstract final class Hub {
   static Future<void> inviteUserToRoom(String roomId, String userId) =>
       _call('invite_user_to_room', {'roomId': roomId, 'userId': userId});
 
+  static Future<void> unbanUserFromRoom(String roomId, String userId) =>
+      _call('unban_user_from_room', {'roomId': roomId, 'userId': userId});
+
   static Future<List<RoomMember>> roomMembers(String roomId) =>
       _decodeList('room_members', {'roomId': roomId}, RoomMember.fromJson);
 

@@ -36,13 +36,14 @@ use matrix_sdk::latest_events::LatestEventValue;
 use once_cell::sync::Lazy;
 use std::{collections::HashMap, sync::Arc};
 use tokio::{
-    sync::{Notify, RwLock},
+    sync::{Notify, RwLock, broadcast::error::RecvError},
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
 static ROOM_LIST_REFRESH: Lazy<Notify> = Lazy::new(Notify::new);
 const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
+const UNBAN_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Latest event id per room for which a read receipt was sent locally.
 ///
@@ -471,6 +472,38 @@ pub async fn invite_user_to_room(room_id: &str, user_id: &str) -> Result<(), Str
     Ok(())
 }
 
+pub async fn unban_user_from_room(room_id: &str, user_id: &str) -> Result<(), String> {
+    let client = current_client().await?;
+    let room = joined_room(&client, room_id, "unban users")?;
+    let user_id_parsed =
+        UserId::parse(user_id.trim()).map_err(|error| format!("Invalid user id: {error}"))?;
+
+    let mut room_updates = room.subscribe_to_updates();
+    room.unban_user(&user_id_parsed, None)
+        .await
+        .map_err(|error| format!("Failed to unban user: {error}"))?;
+
+    // The server accepted the unban, but the local member list only changes once
+    // sync delivers the new membership; wait briefly so a refresh reflects it.
+    let _ = tokio::time::timeout(UNBAN_SYNC_TIMEOUT, async {
+        while member_is_banned(&room, &user_id_parsed).await {
+            if let Err(RecvError::Closed) = room_updates.recv().await {
+                break;
+            }
+        }
+    })
+    .await;
+    Ok(())
+}
+
+async fn member_is_banned(room: &Room, user_id: &UserId) -> bool {
+    room.get_member_no_sync(user_id)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|member| matches!(member.membership(), MembershipState::Ban))
+}
+
 pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, String> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
@@ -484,8 +517,14 @@ pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, Stri
     }
 
     let current_user_id = client.user_id().map(|user_id| user_id.to_owned());
+    let power_levels = room.power_levels().await.ok();
     let mut members = room
-        .members(RoomMemberships::ACTIVE)
+        .members(
+            RoomMemberships::JOIN
+                | RoomMemberships::INVITE
+                | RoomMemberships::BAN
+                | RoomMemberships::LEAVE,
+        )
         .await
         .map_err(|error| format!("Failed to load room members: {error}"))?
         .into_iter()
@@ -493,11 +532,20 @@ pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, Stri
             let membership = match member.membership() {
                 MembershipState::Join => RoomMemberMembershipData::Joined,
                 MembershipState::Invite => RoomMemberMembershipData::Invited,
+                MembershipState::Ban => RoomMemberMembershipData::Banned,
+                MembershipState::Leave => RoomMemberMembershipData::Left,
                 _ => return None,
             };
             let is_current_user = current_user_id
                 .as_ref()
                 .is_some_and(|user_id| user_id == member.user_id());
+            let can_unban = matches!(membership, RoomMemberMembershipData::Banned)
+                && current_user_id
+                    .as_ref()
+                    .zip(power_levels.as_ref())
+                    .is_some_and(|(own_user_id, power_levels)| {
+                        power_levels.user_can_unban_user(own_user_id, member.user_id())
+                    });
 
             Some(RoomMemberData {
                 user_id: member.user_id().to_string(),
@@ -506,6 +554,7 @@ pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, Stri
                 membership,
                 role: room_member_role_data(member.suggested_role_for_power_level()),
                 is_current_user,
+                can_unban,
             })
         })
         .collect::<Vec<_>>();
@@ -663,6 +712,8 @@ fn room_member_membership_sort_order(membership: &RoomMemberMembershipData) -> u
     match membership {
         RoomMemberMembershipData::Joined => 0,
         RoomMemberMembershipData::Invited => 1,
+        RoomMemberMembershipData::Banned => 2,
+        RoomMemberMembershipData::Left => 3,
     }
 }
 
