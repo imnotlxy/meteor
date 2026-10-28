@@ -3,8 +3,8 @@
 
 use super::runtime::post_event;
 use crate::dto::{
-    LoginResponse, RoomSummaryData, SpaceRoomData, SpaceRoomListData, SyncStatusData,
-    UserPresenceData, VerificationCancellationData, VerificationStatusResponse,
+    LoginResponse, PinnedMessagesData, RoomSummaryData, SpaceRoomData, SpaceRoomListData,
+    SyncStatusData, UserPresenceData, VerificationCancellationData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -97,6 +97,10 @@ pub fn timeline_changed(timeline_key: &str, revision: u64) {
             revision,
         },
     );
+}
+
+pub fn pinned_messages(pinned_messages: &PinnedMessagesData) {
+    emit("pinned_messages", pinned_messages);
 }
 
 /// Result of downloading the keys of a room's undecryptable messages from key

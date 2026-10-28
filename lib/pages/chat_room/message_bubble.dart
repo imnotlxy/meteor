@@ -8,6 +8,8 @@ enum _MessageContextAction {
   copy,
   forward,
   select,
+  pin,
+  unpin,
   report,
   delete,
   transcribeAudio,
@@ -812,6 +814,10 @@ class _MessageBubble extends StatelessWidget {
         }
       case _MessageContextAction.select:
         onSelectMessage(message);
+      case _MessageContextAction.pin:
+        await _setPinned(context, isPinned: true);
+      case _MessageContextAction.unpin:
+        await _setPinned(context, isPinned: false);
       case _MessageContextAction.report:
         await _confirmAndReportMessage(context);
       case _MessageContextAction.delete:
@@ -874,6 +880,28 @@ class _MessageBubble extends StatelessWidget {
       );
     } on HubException catch (error) {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+
+  Future<void> _setPinned(
+    BuildContext context, {
+    required bool isPinned,
+  }) async {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return;
+    }
+    try {
+      if (isPinned) {
+        await Hub.pinMessage(roomId, eventId);
+      } else {
+        await Hub.unpinMessage(roomId, eventId);
+      }
+    } on HubException catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
     }
   }
 
@@ -968,6 +996,20 @@ class _MessageBubble extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.check_circle_outline),
               title: Text('Select'),
+            ),
+          ),
+        if (message.canPin && message.eventId != null)
+          PopupMenuItem(
+            value: message.isPinned
+                ? _MessageContextAction.unpin
+                : _MessageContextAction.pin,
+            child: ListTile(
+              leading: Icon(
+                message.isPinned
+                    ? Icons.push_pin_outlined
+                    : Icons.push_pin_rounded,
+              ),
+              title: Text(message.isPinned ? 'Unpin' : 'Pin'),
             ),
           ),
         if (message.hasAudio &&
@@ -1998,7 +2040,7 @@ class _MessageBubbleFooter extends StatelessWidget {
   /// Horizontal gap between the last character of the body and the footer
   /// when they share a line.
   static const double inlineGap = 10;
-  static const double _editedIconGap = 3;
+  static const double _iconGap = 3;
 
   final ChatMessage message;
   final bool isMe;
@@ -2038,10 +2080,9 @@ class _MessageBubbleFooter extends StatelessWidget {
     )..layout();
     final timeWidth = painter.width;
     painter.dispose();
-    final editedWidth = message.isEdited
-        ? textScaler.scale(_iconSize(style)) + _editedIconGap
-        : 0.0;
-    return timeWidth + editedWidth;
+    final iconCount = (message.isEdited ? 1 : 0) + (message.isPinned ? 1 : 0);
+    return timeWidth +
+        iconCount * (textScaler.scale(_iconSize(style)) + _iconGap);
   }
 
   @override
@@ -2056,12 +2097,19 @@ class _MessageBubbleFooter extends StatelessWidget {
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (message.isPinned) ...[
+          Tooltip(
+            message: 'Pinned',
+            child: Icon(Icons.push_pin, size: iconSize, color: foreground),
+          ),
+          const SizedBox(width: _iconGap),
+        ],
         if (message.isEdited) ...[
           Tooltip(
             message: 'Edited',
             child: Icon(Icons.edit_rounded, size: iconSize, color: foreground),
           ),
-          const SizedBox(width: _editedIconGap),
+          const SizedBox(width: _iconGap),
         ],
         Text(
           formatMessageTime(message.timestamp),

@@ -13,7 +13,7 @@ use matrix_sdk::{
     ruma::{
         UserId,
         events::{
-            MessageLikeEventType,
+            MessageLikeEventType, StateEventType,
             poll::start::PollKind,
             room::{
                 MediaSource,
@@ -24,20 +24,21 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    EmbeddedEvent, EventSendState, Message, Profile, ThreadSummary, TimelineDetails,
-    TimelineEventItemId, TimelineItem, TimelineItemContent,
+    EmbeddedEvent, EventSendState, Message, Profile, RoomPinnedEventsChange, ThreadSummary,
+    TimelineDetails, TimelineEventItemId, TimelineItem, TimelineItemContent,
 };
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
     time::Duration,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct RoomMessagePermissions {
     can_redact_own: bool,
     can_redact_others: bool,
     can_send_room_message: bool,
+    pub(super) can_pin: bool,
 }
 
 struct MessageImagePreviewData {
@@ -91,12 +92,15 @@ pub(super) async fn room_message_permissions(room: &Room) -> RoomMessagePermissi
                 can_redact_others: power_levels.user_can_redact_event_of_other(own_user_id),
                 can_send_room_message: power_levels
                     .user_can_send_message(own_user_id, MessageLikeEventType::RoomMessage),
+                can_pin: power_levels
+                    .user_can_send_state(own_user_id, StateEventType::RoomPinnedEvents),
             }
         }
         Err(_) => RoomMessagePermissions {
             can_redact_own: true,
             can_redact_others: false,
             can_send_room_message: true,
+            can_pin: false,
         },
     }
 }
@@ -140,6 +144,7 @@ pub(super) fn timeline_item_to_chat_message(
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
     poll_results: &HashMap<String, PollResultData>,
+    pinned_event_ids: &HashSet<String>,
 ) -> Option<ChatMessageData> {
     let event = item.as_event()?;
     let content = event.content();
@@ -236,6 +241,10 @@ pub(super) fn timeline_item_to_chat_message(
         // `Timeline::edit` both allow to be replaced.
         && event.is_own();
     let can_forward = event_id.is_some() && is_forwardable(content);
+    let is_pinned = event_id
+        .as_ref()
+        .is_some_and(|event_id| pinned_event_ids.contains(event_id));
+    let can_pin = event_id.is_some() && !is_system && !content.is_redacted() && permissions.can_pin;
     let read_receipt_user_ids = event
         .read_receipts()
         .keys()
@@ -296,6 +305,8 @@ pub(super) fn timeline_item_to_chat_message(
         can_delete,
         can_edit,
         can_forward,
+        is_pinned,
+        can_pin,
         is_edited,
         reactions,
         read_receipt_user_ids,
@@ -877,7 +888,9 @@ fn timeline_item_to_system_message(
     content: &matrix_sdk_ui::timeline::TimelineItemContent,
     sender_name: &str,
 ) -> Option<String> {
-    use matrix_sdk_ui::timeline::{MembershipChange, TimelineItemContent};
+    use matrix_sdk_ui::timeline::{
+        AnyOtherStateEventContentChange, MembershipChange, TimelineItemContent,
+    };
 
     match content {
         TimelineItemContent::MembershipChange(change) => {
@@ -919,6 +932,12 @@ fn timeline_item_to_system_message(
             };
             Some(text)
         }
+        TimelineItemContent::OtherState(state) => match state.content() {
+            AnyOtherStateEventContentChange::RoomPinnedEvents(change) => Some(
+                pinned_events_change_text(sender_name, &RoomPinnedEventsChange::from(change)),
+            ),
+            _ => None,
+        },
         TimelineItemContent::ProfileChange(change) => {
             change.displayname_change().and_then(|delta| {
                 delta.new.as_ref().map(|new_name| {
@@ -931,10 +950,94 @@ fn timeline_item_to_system_message(
     }
 }
 
+/// Shared with the room list preview so both describe the change the same way.
+pub(super) fn pinned_events_change_text(
+    sender_name: &str,
+    change: &RoomPinnedEventsChange,
+) -> String {
+    match change {
+        RoomPinnedEventsChange::Added => format!("{sender_name} pinned a message"),
+        RoomPinnedEventsChange::Removed => format!("{sender_name} unpinned a message"),
+        RoomPinnedEventsChange::Changed => format!("{sender_name} changed the pinned messages"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::reply_to_event_id_from_event_json;
+    use super::{pinned_events_change_text, reply_to_event_id_from_event_json};
+    use matrix_sdk::ruma::{
+        OwnedEventId,
+        events::{
+            StateEventContentChange,
+            room::pinned_events::{
+                PossiblyRedactedRoomPinnedEventsEventContent, RoomPinnedEventsEventContent,
+            },
+        },
+    };
+    use matrix_sdk_ui::timeline::RoomPinnedEventsChange;
     use serde_json::json;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn event_ids(ids: Vec<&str>) -> Result<Vec<OwnedEventId>, Box<dyn std::error::Error>> {
+        Ok(ids
+            .into_iter()
+            .map(OwnedEventId::try_from)
+            .collect::<Result<_, _>>()?)
+    }
+
+    fn describe(
+        previous: Option<Vec<&str>>,
+        current: Vec<&str>,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let prev_content = match previous {
+            Some(ids) => Some(serde_json::from_value::<
+                PossiblyRedactedRoomPinnedEventsEventContent,
+            >(serde_json::json!({ "pinned": ids }))?),
+            None => None,
+        };
+        let change = StateEventContentChange::Original {
+            content: RoomPinnedEventsEventContent::new(event_ids(current)?),
+            prev_content,
+        };
+        Ok(pinned_events_change_text(
+            "Alice",
+            &RoomPinnedEventsChange::from(&change),
+        ))
+    }
+
+    #[test]
+    fn first_pin_reads_as_pinning() -> TestResult {
+        assert_eq!(describe(None, vec!["$a"])?, "Alice pinned a message");
+        Ok(())
+    }
+
+    #[test]
+    fn appended_pin_reads_as_pinning() -> TestResult {
+        assert_eq!(
+            describe(Some(vec!["$a"]), vec!["$a", "$b"])?,
+            "Alice pinned a message"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn removed_pin_reads_as_unpinning() -> TestResult {
+        assert_eq!(
+            describe(Some(vec!["$a", "$b"]), vec!["$b"])?,
+            "Alice unpinned a message"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn replaced_pin_reads_as_a_generic_change() -> TestResult {
+        assert_eq!(
+            describe(Some(vec!["$a"]), vec!["$b"])?,
+            "Alice changed the pinned messages"
+        );
+        Ok(())
+    }
 
     #[test]
     fn plain_reply_is_kept() {

@@ -8,6 +8,7 @@ import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
+import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
@@ -438,6 +439,18 @@ abstract final class Hub {
     'threadRootEventId': threadRootEventId,
     'eventId': eventId,
   });
+
+  /// Fails with a readable reason when the user may not change the pins.
+  static Future<void> pinMessage(String roomId, String eventId) =>
+      _call('pin_message', {'roomId': roomId, 'eventId': eventId});
+
+  static Future<void> unpinMessage(String roomId, String eventId) =>
+      _call('unpin_message', {'roomId': roomId, 'eventId': eventId});
+
+  /// Updates arrive through [HubEvents.pinnedMessages] while the room's
+  /// timeline is open.
+  static Future<PinnedMessages> pinnedMessages(String roomId) =>
+      _decode('pinned_messages', {'roomId': roomId}, PinnedMessages.fromJson);
 
   static Future<void> retryMessage(
     String roomId,
@@ -920,6 +933,11 @@ abstract final class HubEvents {
           revision: json.integer('revision'),
         );
       });
+
+  static Stream<PinnedMessages> get pinnedMessages => _on(
+    'pinned_messages',
+    (payload) => PinnedMessages.fromJson(payload as JsonMap),
+  );
 
   static Stream<RoomKeyDownload> get roomKeyDownload =>
       _on('room_key_download', (payload) {

@@ -1,0 +1,220 @@
+part of 'chat_room_page.dart';
+
+/// Lists every pinned message of a room, most recent pin first, and pops with
+/// the event id of the message to jump to in the timeline.
+class _PinnedMessagesPage extends StatefulWidget {
+  final String roomId;
+  final PinnedMessages initialPinnedMessages;
+
+  const _PinnedMessagesPage({
+    required this.roomId,
+    required this.initialPinnedMessages,
+  });
+
+  @override
+  State<_PinnedMessagesPage> createState() => _PinnedMessagesPageState();
+}
+
+class _PinnedMessagesPageState extends State<_PinnedMessagesPage> {
+  late PinnedMessages _pinnedMessages = widget.initialPinnedMessages;
+  late final StreamSubscription<PinnedMessages> _subscription;
+  final Set<String> _unpinningEventIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = HubEvents.pinnedMessages
+        .where((pinned) => pinned.roomId == widget.roomId)
+        .listen((pinned) => setState(() => _pinnedMessages = pinned));
+  }
+
+  @override
+  void dispose() {
+    _subscription.cancel();
+    super.dispose();
+  }
+
+  Future<void> _unpin(String eventId) async {
+    setState(() => _unpinningEventIds.add(eventId));
+    try {
+      await Hub.unpinMessage(widget.roomId, eventId);
+    } on HubException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _unpinningEventIds.remove(eventId));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pins = _pinnedMessages.newestFirst;
+    final title = pins.isEmpty
+        ? 'Pinned messages'
+        : '${pins.length} pinned ${pins.length == 1 ? 'message' : 'messages'}';
+
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: pins.isEmpty
+          ? const _PinnedMessagesEmptyState()
+          : ListView.separated(
+              itemCount: pins.length,
+              separatorBuilder: (context, index) =>
+                  const Divider(height: 1, indent: 72),
+              itemBuilder: (context, index) {
+                final pinned = pins[index];
+                return _PinnedMessageTile(
+                  roomId: widget.roomId,
+                  pinned: pinned,
+                  preview: _pinnedMessages.previewTextOf(pinned),
+                  canUnpin: _pinnedMessages.canPin,
+                  isUnpinning: _unpinningEventIds.contains(pinned.eventId),
+                  onTap: pinned.message == null
+                      ? null
+                      : () => Navigator.of(context).pop(pinned.eventId),
+                  onUnpin: () => _unpin(pinned.eventId),
+                );
+              },
+            ),
+    );
+  }
+}
+
+class _PinnedMessagesEmptyState extends StatelessWidget {
+  const _PinnedMessagesEmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.push_pin_outlined,
+              size: 48,
+              color: colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 16),
+            Text('No pinned messages', style: textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              'Pin important messages from their menu so everyone in the '
+              'room can find them here.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PinnedMessageTile extends StatelessWidget {
+  final String roomId;
+  final PinnedMessage pinned;
+  final String preview;
+  final bool canUnpin;
+  final bool isUnpinning;
+  final VoidCallback? onTap;
+  final VoidCallback onUnpin;
+
+  const _PinnedMessageTile({
+    required this.roomId,
+    required this.pinned,
+    required this.preview,
+    required this.canUnpin,
+    required this.isUnpinning,
+    required this.onTap,
+    required this.onUnpin,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final message = pinned.message;
+    final imageSource = message?.imageSource;
+
+    return ListTile(
+      onTap: onTap,
+      leading: message == null
+          ? CircleAvatar(
+              backgroundColor: colorScheme.surfaceContainerHighest,
+              foregroundColor: colorScheme.onSurfaceVariant,
+              child: Icon(
+                pinned.isRedacted
+                    ? Icons.delete_outline
+                    : Icons.help_outline_rounded,
+              ),
+            )
+          : Avatar(
+              name: message.senderName,
+              avatarUrl: message.senderAvatarUrl,
+              roomId: roomId,
+              radius: 20,
+            ),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(
+              message?.senderName ?? 'Pinned message',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (message != null)
+            Text(
+              '${formatDaySeparatorLabel(message.timestamp, DateTime.now())} '
+              '${formatMessageTime(message.timestamp)}',
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+        ],
+      ),
+      subtitle: Row(
+        children: [
+          if (message != null && imageSource != null) ...[
+            _MessageImagePreview(
+              roomId: roomId,
+              imageSource: imageSource,
+              imageThumbnailSource: message.imageThumbnailSource,
+              width: 40,
+              height: 40,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
+          ),
+        ],
+      ),
+      trailing: !canUnpin
+          ? null
+          : isUnpinning
+          ? const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          : TextButton.icon(
+              onPressed: onUnpin,
+              icon: const Icon(Icons.push_pin_outlined, size: 18),
+              label: const Text('Unpin'),
+            ),
+    );
+  }
+}

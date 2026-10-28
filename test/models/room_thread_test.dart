@@ -31,6 +31,8 @@ void main() {
       'canDelete': false,
       'canEdit': false,
       'canForward': false,
+      'isPinned': false,
+      'canPin': false,
       'isEdited': false,
       'isVoiceMessage': false,
       'reactions': <Object>[],

@@ -6,6 +6,7 @@ mod discovery;
 mod image_packs;
 mod media;
 mod messages;
+mod pinned_messages;
 mod presence;
 mod push;
 mod room_latest_message;
@@ -39,6 +40,7 @@ pub use messages::{
     send_room_file, send_room_image, send_room_message, send_room_poll, send_room_poll_vote,
     toggle_room_message_reaction,
 };
+pub use pinned_messages::{pin_room_message, room_pinned_messages, unpin_room_message};
 pub use presence::{set_own_presence, user_presence, user_presences};
 pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};
 pub use rooms::{

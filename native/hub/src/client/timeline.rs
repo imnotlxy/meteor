@@ -2,6 +2,7 @@
 
 use super::{
     describe_error,
+    pinned_messages::{self, pinned_event_id_set},
     rooms::{push_room_list_update, push_room_summary_update},
     session::current_client,
     timeline_projection::{
@@ -21,7 +22,7 @@ use matrix_sdk::ruma::{OwnedEventId, UserId, api::error::ErrorKind};
 use matrix_sdk_ui::timeline::{Timeline, TimelineFocus, TimelineItem, TimelineReadReceiptTracking};
 use once_cell::sync::Lazy;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -69,12 +70,24 @@ pub(super) struct RoomTimelineState {
     is_downloading_room_keys: AtomicBool,
     pub(super) reached_start: AtomicBool,
     pub(super) is_paginating_backwards: AtomicBool,
+    pub(super) pinned_messages: pinned_messages::PinnedMessagesCache,
     subscription: JoinHandle<()>,
+    /// Only the main timeline tracks the pins; they belong to the room.
+    pinned_messages_subscription: Option<JoinHandle<()>>,
+}
+
+impl RoomTimelineState {
+    fn abort_subscriptions(&self) {
+        self.subscription.abort();
+        if let Some(pinned_messages_subscription) = &self.pinned_messages_subscription {
+            pinned_messages_subscription.abort();
+        }
+    }
 }
 
 impl Drop for RoomTimelineState {
     fn drop(&mut self) {
-        self.subscription.abort();
+        self.abort_subscriptions();
     }
 }
 
@@ -111,7 +124,7 @@ pub(super) async fn clear_room_timelines() {
         RoomTimelineEntry::Ready(timeline) => Some(timeline),
         RoomTimelineEntry::Creating(_) => None,
     }) {
-        timeline.subscription.abort();
+        timeline.abort_subscriptions();
     }
     drop(timelines);
     super::threads::clear_thread_lists().await;
@@ -151,7 +164,7 @@ pub async fn close_thread_timeline(room_id: &str, thread_root_event_id: &str) {
     .key();
     let entry = ROOM_TIMELINES.write().await.remove(&key);
     if let Some(RoomTimelineEntry::Ready(timeline)) = entry {
-        timeline.subscription.abort();
+        timeline.abort_subscriptions();
     }
     timeline_snapshot::remove(&key);
 }
@@ -242,10 +255,13 @@ async fn create_room_timeline(
             .ok()?,
     );
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
+    let mut room_info_stream = room.subscribe_info();
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
-    let permissions = room_message_permissions(&room).await;
+    let mut permissions = room_message_permissions(&room).await;
+    let mut pinned_event_ids = pinned_event_id_set(&room);
     let own_user_id = room.own_user_id().to_owned();
-    let initial_messages = timeline_items_to_chat_messages(&items, permissions, &own_user_id);
+    let initial_messages =
+        timeline_items_to_chat_messages(&items, permissions, &own_user_id, &pinned_event_ids);
     let mut snapshot_items = SnapshotItems::from_messages(&initial_messages);
     snapshot_items.publish(&key);
     let messages = Arc::new(RwLock::new(initial_messages));
@@ -260,17 +276,53 @@ async fn create_room_timeline(
     let stream_own_user_id = own_user_id.clone();
 
     let subscription = spawn(async move {
-        while let Some(diffs) = timeline_stream.next().await {
-            let permissions = room_message_permissions(&stream_room).await;
+        loop {
+            let diffs = tokio::select! {
+                diffs = timeline_stream.next() => match diffs {
+                    Some(diffs) => diffs,
+                    None => break,
+                },
+                room_info = room_info_stream.next() => {
+                    if room_info.is_none() {
+                        break;
+                    }
+                    Vec::new()
+                }
+            };
+            // Pins and power levels change flags on messages the diffs don't
+            // touch, so those are re-projected as a whole.
+            let next_permissions = room_message_permissions(&stream_room).await;
+            let next_pinned_event_ids = pinned_event_id_set(&stream_room);
+            let needs_reprojection =
+                next_permissions != permissions || next_pinned_event_ids != pinned_event_ids;
+            permissions = next_permissions;
+            pinned_event_ids = next_pinned_event_ids;
+            if diffs.is_empty() && !needs_reprojection {
+                continue;
+            }
             let message_diffs = {
                 let mut messages = stream_messages.write().await;
-                apply_timeline_diffs(
+                let mut message_diffs = apply_timeline_diffs(
                     &mut items,
                     &mut messages,
                     diffs,
                     permissions,
                     &stream_own_user_id,
-                )
+                    &pinned_event_ids,
+                );
+                if needs_reprojection {
+                    let reprojected = timeline_items_to_chat_messages(
+                        &items,
+                        permissions,
+                        &stream_own_user_id,
+                        &pinned_event_ids,
+                    );
+                    if reprojected != *messages {
+                        *messages = reprojected.clone();
+                        message_diffs = vec![MessageListDiff::Reset(reprojected)];
+                    }
+                }
+                message_diffs
             };
             {
                 let mut unable_to_decrypt_session_ids =
@@ -293,6 +345,14 @@ async fn create_room_timeline(
     });
 
     let has_unable_to_decrypt_messages = !unable_to_decrypt_session_ids.read().await.is_empty();
+    let pinned_messages = pinned_messages::PinnedMessagesCache::default();
+    let pinned_messages_subscription = (!is_thread).then(|| {
+        pinned_messages::spawn_pinned_messages_task(
+            room.clone(),
+            messages.clone(),
+            pinned_messages.clone(),
+        )
+    });
     let room_timeline = Arc::new(RoomTimelineState {
         timeline,
         messages,
@@ -300,7 +360,9 @@ async fn create_room_timeline(
         is_downloading_room_keys: AtomicBool::new(false),
         reached_start: AtomicBool::new(false),
         is_paginating_backwards: AtomicBool::new(false),
+        pinned_messages,
         subscription,
+        pinned_messages_subscription,
     });
     // The SDK also downloads missing keys from backup on its own, but only
     // logs failures; doing it here lets the chat explain why messages stay
@@ -329,11 +391,18 @@ fn apply_timeline_diffs(
     diffs: Vec<VectorDiff<Arc<TimelineItem>>>,
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
+    pinned_event_ids: &HashSet<String>,
 ) -> Vec<MessageListDiff> {
     let mut message_diffs = Vec::new();
     let mut should_rebuild_for_poll_update = false;
     let to_message = |item: &Arc<TimelineItem>| {
-        timeline_item_to_chat_message(item, permissions, own_user_id, &HashMap::new())
+        timeline_item_to_chat_message(
+            item,
+            permissions,
+            own_user_id,
+            &HashMap::new(),
+            pinned_event_ids,
+        )
     };
 
     for diff in diffs {
@@ -482,14 +551,20 @@ fn apply_timeline_diffs(
             }
             VectorDiff::Reset { values } => {
                 *items = values.into_iter().collect();
-                *messages = timeline_items_to_chat_messages(items, permissions, own_user_id);
+                *messages = timeline_items_to_chat_messages(
+                    items,
+                    permissions,
+                    own_user_id,
+                    pinned_event_ids,
+                );
                 message_diffs.push(MessageListDiff::Reset(messages.clone()));
             }
         }
     }
 
     if should_rebuild_for_poll_update {
-        let rebuilt_messages = timeline_items_to_chat_messages(items, permissions, own_user_id);
+        let rebuilt_messages =
+            timeline_items_to_chat_messages(items, permissions, own_user_id, pinned_event_ids);
         if rebuilt_messages != *messages {
             *messages = rebuilt_messages.clone();
             return vec![MessageListDiff::Reset(rebuilt_messages)];
@@ -499,16 +574,23 @@ fn apply_timeline_diffs(
     message_diffs
 }
 
-fn timeline_items_to_chat_messages(
+pub(super) fn timeline_items_to_chat_messages(
     items: &[Arc<TimelineItem>],
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
+    pinned_event_ids: &HashSet<String>,
 ) -> Vec<ChatMessageData> {
     let poll_results = poll_results_from_timeline_items(items);
     items
         .iter()
         .filter_map(|item| {
-            timeline_item_to_chat_message(item, permissions, own_user_id, &poll_results)
+            timeline_item_to_chat_message(
+                item,
+                permissions,
+                own_user_id,
+                &poll_results,
+                pinned_event_ids,
+            )
         })
         .collect()
 }

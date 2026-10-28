@@ -54,6 +54,10 @@ pub struct ChatMessageData {
     pub can_delete: bool,
     pub can_edit: bool,
     pub can_forward: bool,
+    pub is_pinned: bool,
+    /// Combines the power level for `m.room.pinned_events` with whether the
+    /// event itself can be pinned (a remote, non-state, unredacted event).
+    pub can_pin: bool,
     pub is_edited: bool,
     pub reactions: Vec<ChatMessageReactionData>,
     pub read_receipt_user_ids: Vec<String>,
@@ -152,4 +156,26 @@ pub struct ForwardTargetResultData {
     pub forwarded_count: u32,
     /// Set when not every message could be queued for this room.
     pub error: Option<String>,
+}
+
+/// The room's pinned messages in `m.room.pinned_events` order (oldest pin
+/// first), pushed through the `pinned_messages` event whenever it changes.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedMessagesData {
+    pub room_id: String,
+    pub can_pin: bool,
+    /// Set until the pinned events have been fetched for the first time.
+    pub is_loading: bool,
+    pub messages: Vec<PinnedMessageData>,
+}
+
+/// `message` is `None` while the event is still being fetched, or for good
+/// when it could not be fetched or was redacted.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedMessageData {
+    pub event_id: String,
+    pub message: Option<ChatMessageData>,
+    pub is_redacted: bool,
 }

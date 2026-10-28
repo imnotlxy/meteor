@@ -124,6 +124,10 @@ class ChatMessage {
   final bool canDelete;
   final bool canEdit;
   final bool canForward;
+  final bool isPinned;
+
+  /// The user may change the pins and this event can be pinned.
+  final bool canPin;
   final bool isEdited;
   final List<ChatMessageReaction> reactions;
   final List<String> readReceiptUserIds;
@@ -221,6 +225,8 @@ class ChatMessage {
     this.canDelete = false,
     this.canEdit = false,
     this.canForward = false,
+    this.isPinned = false,
+    this.canPin = false,
     this.isEdited = false,
     this.reactions = const [],
     this.readReceiptUserIds = const [],
@@ -266,6 +272,8 @@ class ChatMessage {
       canDelete: json.boolean('canDelete'),
       canEdit: json.boolean('canEdit'),
       canForward: json.boolean('canForward'),
+      isPinned: json.boolean('isPinned'),
+      canPin: json.boolean('canPin'),
       isEdited: json.boolean('isEdited'),
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
       readReceiptUserIds: json.stringList('readReceiptUserIds'),

@@ -366,6 +366,22 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             .await?;
             CommandOutput::json(&result)
         }
+        "pin_message" => {
+            let a: RoomEventArgs = parse(args)?;
+            client::pin_room_message(&a.timeline.room_id, &a.event_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "unpin_message" => {
+            let a: RoomEventArgs = parse(args)?;
+            client::unpin_room_message(&a.timeline.room_id, &a.event_id)
+                .await
+                .and_then(|()| unit())
+        }
+        "pinned_messages" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::room_pinned_messages(&a.room_id).await?)
+        }
         "toggle_reaction" => {
             let a: ToggleReactionArgs = parse(args)?;
             let added =

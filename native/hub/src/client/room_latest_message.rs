@@ -8,7 +8,7 @@
 //! and the SDK `latest_event` is only a fallback for rooms without cached events.
 
 use super::timeline::cached_last_message;
-use super::timeline_projection::poll_question_from_event_json;
+use super::timeline_projection::{pinned_events_change_text, poll_question_from_event_json};
 use crate::dto::{ChatMessageData, RoomMessageBriefData};
 use matrix_sdk::{
     Room,
@@ -17,8 +17,8 @@ use matrix_sdk::{
     ruma::{
         OwnedEventId, UserId,
         events::{
-            AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
-            SyncStateEvent,
+            AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent,
+            StateEventContentChange, SyncMessageLikeEvent, SyncStateEvent,
             room::{
                 member::{MembershipChange, OriginalSyncRoomMemberEvent},
                 message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
@@ -27,6 +27,7 @@ use matrix_sdk::{
         },
     },
 };
+use matrix_sdk_ui::timeline::RoomPinnedEventsChange;
 use std::collections::{HashMap, HashSet};
 
 const STICKER_PREVIEW: &str = "Sticker";
@@ -36,6 +37,8 @@ struct LatestVisibleEvent {
     sender_id: String,
     timestamp_millis: i64,
     is_system: bool,
+    /// Its text names the sender, whose display name is only resolved later.
+    pinned_events_change: Option<RoomPinnedEventsChange>,
 }
 
 /// Reverse-scan state mirroring how the timeline folds edits and redactions
@@ -142,6 +145,7 @@ fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleE
         sender_id: event.sender()?.to_string(),
         timestamp_millis: event_timestamp_millis(event),
         is_system: false,
+        pinned_events_change: None,
     })
 }
 
@@ -149,8 +153,12 @@ async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> Roo
     let sender_name = get_sender_display_name(room, &event.sender_id)
         .await
         .unwrap_or_else(|| event.sender_id.clone());
+    let content = match &event.pinned_events_change {
+        Some(change) => pinned_events_change_text(&sender_name, change),
+        None => event.content,
+    };
     RoomMessageBriefData {
-        content: event.content,
+        content,
         timestamp_millis: event.timestamp_millis,
         is_own_message: event.sender_id == room.own_user_id().as_str(),
         sender_id: event.sender_id,
@@ -174,9 +182,11 @@ fn latest_visible_event(
             sender_id,
             timestamp_millis,
             is_system: false,
+            pinned_events_change: None,
         });
     }
 
+    let mut pinned_events_change = None;
     let (content, is_system) = match event.raw().deserialize().ok()? {
         AnySyncTimelineEvent::MessageLike(message_like) => (
             visible_message_like_content(event, message_like, scan_state)?,
@@ -185,6 +195,18 @@ fn latest_visible_event(
         AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(SyncStateEvent::Original(
             member,
         ))) => (member_event_content(&member)?, true),
+        AnySyncTimelineEvent::State(AnySyncStateEvent::RoomPinnedEvents(pinned)) => {
+            pinned_events_change = Some(match pinned {
+                SyncStateEvent::Original(pinned) => {
+                    RoomPinnedEventsChange::from(&StateEventContentChange::Original {
+                        content: pinned.content,
+                        prev_content: pinned.unsigned.prev_content,
+                    })
+                }
+                SyncStateEvent::Redacted(_) => RoomPinnedEventsChange::Changed,
+            });
+            (String::new(), true)
+        }
         AnySyncTimelineEvent::State(_) => return None,
     };
 
@@ -193,6 +215,7 @@ fn latest_visible_event(
         sender_id,
         timestamp_millis,
         is_system,
+        pinned_events_change,
     })
 }
 

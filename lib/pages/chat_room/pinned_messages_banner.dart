@@ -1,0 +1,200 @@
+part of 'chat_room_page.dart';
+
+/// Which pinned message the chat banner shows, as an index into the pins
+/// ordered newest first.
+///
+/// Survives pinned-list updates from sync: a newly pinned message is selected
+/// so the user sees it, otherwise the selected pin stays selected wherever it
+/// moved, and when it was unpinned the selection keeps its position.
+@immutable
+class PinnedBannerSelection {
+  static const PinnedBannerSelection empty = PinnedBannerSelection._([], 0);
+
+  /// Newest pin first.
+  final List<String> eventIds;
+  final int index;
+
+  const PinnedBannerSelection._(this.eventIds, this.index);
+
+  factory PinnedBannerSelection.initial(List<String> newestFirstEventIds) =>
+      PinnedBannerSelection._(List.unmodifiable(newestFirstEventIds), 0);
+
+  bool get isEmpty => eventIds.isEmpty;
+
+  String? get selectedEventId => isEmpty ? null : eventIds[index];
+
+  /// 1-based, e.g. "1 of 3" for the newest of three pins.
+  String get positionLabel => '${index + 1} of ${eventIds.length}';
+
+  PinnedBannerSelection select(int index) => isEmpty
+      ? this
+      : PinnedBannerSelection._(eventIds, index.clamp(0, eventIds.length - 1));
+
+  /// Cycles towards older pins and wraps around to the newest.
+  PinnedBannerSelection next() => isEmpty
+      ? this
+      : PinnedBannerSelection._(eventIds, (index + 1) % eventIds.length);
+
+  PinnedBannerSelection update(List<String> newestFirstEventIds) {
+    final eventIds = List<String>.unmodifiable(newestFirstEventIds);
+    if (eventIds.isEmpty) {
+      return empty;
+    }
+    final previous = this.eventIds.toSet();
+    final addedIndex = eventIds.indexWhere((id) => !previous.contains(id));
+    if (addedIndex >= 0 && previous.isNotEmpty) {
+      return PinnedBannerSelection._(eventIds, addedIndex);
+    }
+    final selectedIndex = eventIds.indexOf(selectedEventId ?? '');
+    if (selectedIndex >= 0) {
+      return PinnedBannerSelection._(eventIds, selectedIndex);
+    }
+    return PinnedBannerSelection._(
+      eventIds,
+      index.clamp(0, eventIds.length - 1),
+    );
+  }
+}
+
+/// Element-style strip under the chat header with the selected pin, its
+/// position among all pins, and an entry to the pinned messages page.
+class _PinnedMessagesBanner extends StatelessWidget {
+  final String roomId;
+  final PinnedMessages pinnedMessages;
+  final PinnedBannerSelection selection;
+  final VoidCallback onTap;
+  final VoidCallback onViewAll;
+
+  const _PinnedMessagesBanner({
+    required this.roomId,
+    required this.pinnedMessages,
+    required this.selection,
+    required this.onTap,
+    required this.onViewAll,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final selectedEventId = selection.selectedEventId;
+    final pinned = pinnedMessages.messages
+        .where((pinned) => pinned.eventId == selectedEventId)
+        .firstOrNull;
+    if (pinned == null) {
+      return const SizedBox.shrink();
+    }
+    final message = pinned.message;
+    final imageSource = message?.imageSource;
+
+    return Material(
+      color: colorScheme.surfaceContainerLow,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 4, 6),
+          child: Row(
+            children: [
+              _PinnedBannerIndicator(
+                count: selection.eventIds.length,
+                selectedIndex: selection.index,
+              ),
+              const SizedBox(width: 10),
+              Icon(
+                Icons.push_pin_outlined,
+                size: 20,
+                color: colorScheme.primary,
+              ),
+              const SizedBox(width: 10),
+              if (message != null && imageSource != null) ...[
+                _MessageImagePreview(
+                  roomId: roomId,
+                  imageSource: imageSource,
+                  imageThumbnailSource: message.imageThumbnailSource,
+                  width: 32,
+                  height: 32,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pinned message ${selection.positionLabel}',
+                      style: textTheme.labelMedium?.copyWith(
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                    Text(
+                      _bannerPreview(pinned),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(onPressed: onViewAll, child: const Text('View all')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _bannerPreview(PinnedMessage pinned) {
+    final preview = pinnedMessages.previewTextOf(pinned);
+    final message = pinned.message;
+    return message == null ? preview : '${message.senderName}: $preview';
+  }
+}
+
+/// Vertical segments, one per pin (at most a few), highlighting the selected
+/// one like Element's banner.
+class _PinnedBannerIndicator extends StatelessWidget {
+  static const int _maxSegments = 3;
+  static const double _height = 32;
+
+  final int count;
+  final int selectedIndex;
+
+  const _PinnedBannerIndicator({
+    required this.count,
+    required this.selectedIndex,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final segmentCount = math.min(count, _maxSegments);
+    final selectedSegment = count <= _maxSegments
+        ? selectedIndex
+        : selectedIndex % _maxSegments;
+    const gap = 2.0;
+    final segmentHeight =
+        (_height - gap * (segmentCount - 1)) / math.max(segmentCount, 1);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var segment = 0; segment < segmentCount; segment++)
+          Container(
+            width: 2,
+            height: segmentHeight,
+            margin: EdgeInsets.only(top: segment == 0 ? 0 : gap),
+            decoration: BoxDecoration(
+              color: segment == selectedSegment
+                  ? colorScheme.primary
+                  : colorScheme.outlineVariant,
+              borderRadius: BorderRadius.circular(1),
+            ),
+          ),
+      ],
+    );
+  }
+}

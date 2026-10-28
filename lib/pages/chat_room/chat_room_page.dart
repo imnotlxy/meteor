@@ -22,6 +22,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/image_pack.dart';
+import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_thread.dart';
@@ -59,6 +60,8 @@ part 'message_selection.dart';
 part 'compose_bar.dart';
 part 'image_pack_picker.dart';
 part 'thread_summary.dart';
+part 'pinned_messages_banner.dart';
+part 'pinned_messages_page.dart';
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
   final fontSize = style.fontSize;
@@ -179,6 +182,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const double _previousMessagesHighWatermarkMultiplier = 1.5;
   static const double _historyBoundaryViewportFraction = 0.25;
   static const double _jumpToBottomButtonViewportThreshold = 1;
+  static const String _replyTargetUnavailableText =
+      'Original message is unavailable';
   static const Duration _previousMessagesBacklogGrowthCooldown = Duration(
     seconds: 4,
   );
@@ -199,6 +204,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late NativeTimeline _timeline;
   late StreamSubscription _timelineChangesSubscription;
   late final StreamSubscription<RoomKeyDownload> _keyDownloadSubscription;
+  late final StreamSubscription<PinnedMessages> _pinnedMessagesSubscription;
+  PinnedMessages? _pinnedMessages;
+  PinnedBannerSelection _pinnedBannerSelection = PinnedBannerSelection.empty;
   List<ChatMessage> _messages = [];
   // Typing indicators are not delivered through the snapshot channel yet.
   final List<String> _typingUsers = const [];
@@ -210,6 +218,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isRetryingDecryption = false;
   String? _pendingSearchJumpMessageId;
   String? _pendingReplyJumpEventId;
+  String _pendingReplyJumpUnavailableText = _replyTargetUnavailableText;
   bool _isTracingPendingReplyPath = false;
   bool _canSend = false;
   bool _hasHandledTwoPaneTransition = false;
@@ -269,6 +278,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
       _onRoomKeyDownload,
     );
+    _pinnedMessagesSubscription = HubEvents.pinnedMessages.listen((pinned) {
+      if (mounted && !_isThread && pinned.roomId == widget.roomId) {
+        _applyPinnedMessages(pinned);
+      }
+    });
     _attachTimeline();
     if (widget.focusComposerOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -293,6 +307,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _resetReadReceiptRetry();
       _keyDownloadError = null;
       _selection.clear();
+      _pinnedMessages = null;
+      _pinnedBannerSelection = PinnedBannerSelection.empty;
       _detachTimeline();
       _attachTimeline();
     }
@@ -305,6 +321,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
     _selection.dispose();
     _keyDownloadSubscription.cancel();
+    _pinnedMessagesSubscription.cancel();
     _readReceiptRetryTimer?.cancel();
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
@@ -639,6 +656,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _jumpToReplyTarget(String eventId) {
+    _jumpToEvent(eventId, unavailableText: _replyTargetUnavailableText);
+  }
+
+  /// Scrolls to the message, paginating back through history when it has not
+  /// been loaded yet.
+  void _jumpToEvent(String eventId, {required String unavailableText}) {
+    _pendingReplyJumpUnavailableText = unavailableText;
     _pendingReplyJumpEventId = eventId;
     _pendingReplyJumpBackfillPagesLoaded = 0;
     _scrollToPendingReplyTarget();
@@ -758,9 +782,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Original message is unavailable')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(_pendingReplyJumpUnavailableText)));
   }
 
   bool _recordPendingReplyJumpBackfillResult({required bool reachedStart}) {
@@ -820,6 +844,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       });
     }
 
+    // The pinned banner belongs to the room; a thread view could not jump to
+    // most of its messages.
+    if (!_isThread) {
+      unawaited(_loadPinnedMessages());
+    }
     unawaited(
       timeline.open().then(
         (_) {
@@ -835,6 +864,66 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         },
       ),
     );
+  }
+
+  Future<void> _loadPinnedMessages() async {
+    final roomId = widget.roomId;
+    try {
+      final pinned = await Hub.pinnedMessages(roomId);
+      // A live update may already have delivered a newer list.
+      if (mounted && roomId == widget.roomId && _pinnedMessages == null) {
+        _applyPinnedMessages(pinned);
+      }
+    } on HubException {
+      // The banner appears with the next `pinned_messages` event instead.
+    }
+  }
+
+  void _applyPinnedMessages(PinnedMessages pinned) {
+    setState(() {
+      _pinnedMessages = pinned;
+      _pinnedBannerSelection = _pinnedBannerSelection.update(
+        pinned.newestFirst.map((pinned) => pinned.eventId).toList(),
+      );
+    });
+  }
+
+  void _showNextPinnedMessage() {
+    final selection = _pinnedBannerSelection.next();
+    setState(() => _pinnedBannerSelection = selection);
+    final eventId = selection.selectedEventId;
+    if (eventId != null) {
+      _jumpToPinnedMessage(eventId);
+    }
+  }
+
+  void _jumpToPinnedMessage(String eventId) {
+    _jumpToEvent(eventId, unavailableText: 'Pinned message is unavailable');
+  }
+
+  Future<void> _openPinnedMessages() async {
+    final pinned = _pinnedMessages;
+    if (pinned == null) {
+      return;
+    }
+    final eventId = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (context) => _PinnedMessagesPage(
+          roomId: widget.roomId,
+          initialPinnedMessages: pinned,
+        ),
+      ),
+    );
+    if (!mounted || eventId == null) {
+      return;
+    }
+    final index = _pinnedBannerSelection.eventIds.indexOf(eventId);
+    if (index >= 0) {
+      setState(() {
+        _pinnedBannerSelection = _pinnedBannerSelection.select(index);
+      });
+    }
+    _jumpToPinnedMessage(eventId);
   }
 
   void _detachTimeline() {
@@ -2744,6 +2833,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 onDismiss: () => setState(() {
                   _keyDownloadError = null;
                 }),
+              ),
+            if (_pinnedMessages case final pinnedMessages?
+                when !_pinnedBannerSelection.isEmpty)
+              _PinnedMessagesBanner(
+                roomId: widget.roomId,
+                pinnedMessages: pinnedMessages,
+                selection: _pinnedBannerSelection,
+                onTap: _showNextPinnedMessage,
+                onViewAll: () => unawaited(_openPinnedMessages()),
               ),
             Expanded(
               child: _isLoading
