@@ -2,6 +2,7 @@ part of 'chat_room_page.dart';
 
 enum _MessageContextAction {
   reply,
+  replyInThread,
   edit,
   selectText,
   copy,
@@ -311,6 +312,7 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
 
 class _MessageBubble extends StatelessWidget {
   final String roomId;
+  final String? threadRootEventId;
   final ChatMessage message;
   final double maxBubbleWidth;
   final _MessageTextStyles textStyles;
@@ -332,9 +334,12 @@ class _MessageBubble extends StatelessWidget {
   final void Function(String eventId, String key) onToggleReaction;
   final void Function(String pollEventId, String answerId) onVotePoll;
   final ValueChanged<String> onEndPoll;
+  final ValueChanged<String>? onOpenThread;
+  final ValueChanged<String>? onReplyInThread;
 
   const _MessageBubble({
     required this.roomId,
+    required this.threadRootEventId,
     required this.message,
     required this.maxBubbleWidth,
     required this.textStyles,
@@ -356,12 +361,17 @@ class _MessageBubble extends StatelessWidget {
     required this.onToggleReaction,
     required this.onVotePoll,
     required this.onEndPoll,
+    required this.onOpenThread,
+    required this.onReplyInThread,
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final isMe = message.isMe;
+    final threadSummary = message.threadSummary;
+    final onOpenThread = this.onOpenThread;
+    final eventId = message.eventId;
 
     final bubbleColor = isMe
         ? colorScheme.primary
@@ -622,6 +632,24 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (threadSummary != null &&
+                    onOpenThread != null &&
+                    eventId != null)
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      top: _ThreadSummaryCard.topGap,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                      child: _ThreadSummaryCard(
+                        roomId: roomId,
+                        rootEventId: eventId,
+                        summary: threadSummary,
+                        chatFontScale: chatFontScale,
+                        onTap: () => onOpenThread(eventId),
+                      ),
+                    ),
+                  ),
                 if (readReceipts.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -657,9 +685,17 @@ class _MessageBubble extends StatelessWidget {
     try {
       switch (action) {
         case _UnsentMessageAction.retry:
-          await Hub.retryMessage(roomId, transactionId);
+          await Hub.retryMessage(
+            roomId,
+            transactionId,
+            threadRootEventId: threadRootEventId,
+          );
         case _UnsentMessageAction.discard:
-          await Hub.discardUnsentMessage(roomId, transactionId);
+          await Hub.discardUnsentMessage(
+            roomId,
+            transactionId,
+            threadRootEventId: threadRootEventId,
+          );
       }
     } on HubException catch (error) {
       if (context.mounted) {
@@ -744,6 +780,11 @@ class _MessageBubble extends StatelessWidget {
     switch (action) {
       case _MessageContextAction.reply:
         onReplyToMessage(message);
+      case _MessageContextAction.replyInThread:
+        final eventId = message.eventId;
+        if (eventId != null) {
+          onReplyInThread?.call(eventId);
+        }
       case _MessageContextAction.edit:
         onEditMessage(message);
       case _MessageContextAction.selectText:
@@ -753,8 +794,11 @@ class _MessageBubble extends StatelessWidget {
       case _MessageContextAction.forward:
         final destinationName = await Navigator.of(context).push<String>(
           MaterialPageRoute(
-            builder: (context) =>
-                ForwardMessagePage(sourceRoomId: roomId, message: message),
+            builder: (context) => ForwardMessagePage(
+              sourceRoomId: roomId,
+              sourceThreadRootEventId: threadRootEventId,
+              message: message,
+            ),
           ),
         );
         if (context.mounted && destinationName != null) {
@@ -777,7 +821,11 @@ class _MessageBubble extends StatelessWidget {
           return;
         }
         try {
-          await Hub.deleteMessage(roomId, eventId);
+          await Hub.deleteMessage(
+            roomId,
+            eventId,
+            threadRootEventId: threadRootEventId,
+          );
         } on HubException catch (error) {
           if (context.mounted) {
             ScaffoldMessenger.of(context)
@@ -856,6 +904,16 @@ class _MessageBubble extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.reply_rounded),
               title: Text('Reply'),
+            ),
+          ),
+        if (onReplyInThread != null &&
+            message.eventId != null &&
+            message.sendState == null)
+          const PopupMenuItem(
+            value: _MessageContextAction.replyInThread,
+            child: ListTile(
+              leading: Icon(Icons.forum_outlined),
+              title: Text('Reply in thread'),
             ),
           ),
         if (message.canEdit && message.eventId != null)

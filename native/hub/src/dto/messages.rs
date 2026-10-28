@@ -57,6 +57,8 @@ pub struct ChatMessageData {
     pub reactions: Vec<ChatMessageReactionData>,
     pub read_receipt_user_ids: Vec<String>,
     pub reply_to_event_id: Option<String>,
+    /// Set on thread roots in the room's main timeline.
+    pub thread_summary: Option<ChatThreadSummaryData>,
     /// `None` once the server has acknowledged the event.
     pub send_state: Option<ChatMessageSendState>,
     /// Identifies a local echo for retry/discard until the remote echo arrives.
@@ -96,4 +98,40 @@ pub struct ChatMessageReactionData {
     pub key: String,
     pub count: u32,
     pub is_me: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatThreadSummaryData {
+    pub num_replies: u32,
+    /// `None` while the latest reply has not been loaded, e.g. when the
+    /// homeserver only bundles the reply count.
+    pub latest_reply: Option<ThreadEventPreviewData>,
+}
+
+/// One-line preview of a thread root or thread reply.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadEventPreviewData {
+    pub event_id: Option<String>,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub sender_avatar_url: Option<String>,
+    pub body: String,
+    pub timestamp_millis: i64,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomThreadData {
+    pub root: ThreadEventPreviewData,
+    pub num_replies: u32,
+    pub latest_reply: Option<ThreadEventPreviewData>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomThreadsPageData {
+    pub threads: Vec<RoomThreadData>,
+    pub end_reached: bool,
 }

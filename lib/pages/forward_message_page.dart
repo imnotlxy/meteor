@@ -11,10 +11,14 @@ class ForwardMessagePage extends StatefulWidget {
   const ForwardMessagePage({
     super.key,
     required this.sourceRoomId,
+    this.sourceThreadRootEventId,
     required this.message,
   });
 
   final String sourceRoomId;
+
+  /// Set when forwarding from a thread view.
+  final String? sourceThreadRootEventId;
   final ChatMessage message;
 
   @override
@@ -117,6 +121,7 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
     try {
       await Hub.forwardMessage(
         sourceRoomId: widget.sourceRoomId,
+        sourceThreadRootEventId: widget.sourceThreadRootEventId,
         sourceEventId: eventId,
         targetRoomId: room.id,
       );

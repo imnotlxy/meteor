@@ -10,6 +10,7 @@ mod push;
 mod room_latest_message;
 mod rooms;
 mod session;
+mod threads;
 mod timeline;
 mod timeline_projection;
 mod timeline_queries;
@@ -47,7 +48,11 @@ pub use session::{
     configure_app_data_dir, current_sync_state, login, logout, oauth_abort_login,
     oauth_complete_from_redirect, oauth_login, probe_login_types, retry_sync_now,
 };
-pub use timeline::{load_previous_room_messages, open_room_timeline, retry_room_decryption};
+pub use threads::{room_threads, thread_latest_reply};
+pub use timeline::{
+    TimelineTarget, close_thread_timeline, load_previous_room_messages, open_room_timeline,
+    retry_room_decryption,
+};
 pub use timeline_queries::{load_room_media_page, search_room_messages};
 pub use verification::{
     accept_pending_sas_verification, cancel_pending_sas_verification, cancel_sas_verification,

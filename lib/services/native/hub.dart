@@ -11,6 +11,7 @@ import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -203,16 +204,61 @@ abstract final class Hub {
 
   // Timeline
 
-  static Future<void> timelineOpen(String roomId) =>
-      _call('timeline_open', {'roomId': roomId});
+  // Timeline commands accept an optional `threadRootEventId`; when set they
+  // act on that thread's timeline instead of the room's main timeline.
 
-  /// Returns whether the start of the room history has been reached.
-  static Future<bool> timelineLoadPrevious(String roomId, int limit) async {
+  static Future<void> timelineOpen(
+    String roomId, {
+    String? threadRootEventId,
+  }) => _call('timeline_open', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+  });
+
+  /// Returns whether the start of the room (or thread) history has been
+  /// reached.
+  static Future<bool> timelineLoadPrevious(
+    String roomId,
+    int limit, {
+    String? threadRootEventId,
+  }) async {
     final result = await _run('timeline_load_previous', {
       'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
       'limit': limit,
     });
     return result.value as bool;
+  }
+
+  /// Releases a thread timeline opened with [timelineOpen].
+  static Future<void> threadTimelineClose(
+    String roomId,
+    String threadRootEventId,
+  ) => _call('thread_timeline_close', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+  });
+
+  /// Without [loadMore] the list is reloaded from the first page.
+  static Future<RoomThreadsPage> roomThreads(
+    String roomId, {
+    bool loadMore = false,
+  }) => _decode('room_threads', {
+    'roomId': roomId,
+    'loadMore': loadMore,
+  }, RoomThreadsPage.fromJson);
+
+  /// Fetches the latest reply of a thread whose summary arrived without one.
+  static Future<ThreadEventPreview?> threadLatestReply(
+    String roomId,
+    String threadRootEventId,
+  ) async {
+    final result = await _run('thread_latest_reply', {
+      'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
+    });
+    final json = result.value;
+    return json == null ? null : ThreadEventPreview.fromJson(json as JsonMap);
   }
 
   static Future<MessageSearchPage> searchMessages({
@@ -296,12 +342,14 @@ abstract final class Hub {
 
   static Future<void> sendMessage({
     required String roomId,
+    String? threadRootEventId,
     required String body,
     String? formattedBody,
     List<String> mentions = const [],
     String? replyToEventId,
   }) => _call('send_message', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'body': body,
     'formattedBody': formattedBody,
     'mentions': mentions,
@@ -310,6 +358,7 @@ abstract final class Hub {
 
   static Future<void> sendImage({
     required String roomId,
+    String? threadRootEventId,
     required String fileName,
     required String mimeType,
     required Uint8List bytes,
@@ -318,6 +367,7 @@ abstract final class Hub {
     String? replyToEventId,
   }) => _call('send_image', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'fileName': fileName,
     'mimeType': mimeType,
     'width': width,
@@ -327,6 +377,7 @@ abstract final class Hub {
 
   static Future<void> sendAudio({
     required String roomId,
+    String? threadRootEventId,
     required String fileName,
     required String mimeType,
     required Uint8List bytes,
@@ -334,6 +385,7 @@ abstract final class Hub {
     String? replyToEventId,
   }) => _call('send_audio', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'fileName': fileName,
     'mimeType': mimeType,
     'durationMillis': durationMillis,
@@ -342,6 +394,7 @@ abstract final class Hub {
 
   static Future<void> sendFile({
     required String roomId,
+    String? threadRootEventId,
     required String fileName,
     required String mimeType,
     required String sourcePath,
@@ -349,6 +402,7 @@ abstract final class Hub {
     String? replyToEventId,
   }) => _call('send_file', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'fileName': fileName,
     'mimeType': mimeType,
     'sourcePath': sourcePath,
@@ -358,32 +412,47 @@ abstract final class Hub {
 
   static Future<void> editMessage({
     required String roomId,
+    String? threadRootEventId,
     required String eventId,
     required String body,
     String? formattedBody,
     List<String> mentions = const [],
   }) => _call('edit_message', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'eventId': eventId,
     'body': body,
     'formattedBody': formattedBody,
     'mentions': mentions,
   });
 
-  static Future<void> deleteMessage(String roomId, String eventId) =>
-      _call('delete_message', {'roomId': roomId, 'eventId': eventId});
+  static Future<void> deleteMessage(
+    String roomId,
+    String eventId, {
+    String? threadRootEventId,
+  }) => _call('delete_message', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'eventId': eventId,
+  });
 
-  static Future<void> retryMessage(String roomId, String transactionId) =>
-      _call('retry_message', {
-        'roomId': roomId,
-        'transactionId': transactionId,
-      });
+  static Future<void> retryMessage(
+    String roomId,
+    String transactionId, {
+    String? threadRootEventId,
+  }) => _call('retry_message', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'transactionId': transactionId,
+  });
 
   static Future<void> discardUnsentMessage(
     String roomId,
-    String transactionId,
-  ) => _call('discard_unsent_message', {
+    String transactionId, {
+    String? threadRootEventId,
+  }) => _call('discard_unsent_message', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'transactionId': transactionId,
   });
 
@@ -399,10 +468,12 @@ abstract final class Hub {
 
   static Future<void> forwardMessage({
     required String sourceRoomId,
+    String? sourceThreadRootEventId,
     required String sourceEventId,
     required String targetRoomId,
   }) => _call('forward_message', {
     'sourceRoomId': sourceRoomId,
+    'sourceThreadRootEventId': sourceThreadRootEventId,
     'sourceEventId': sourceEventId,
     'targetRoomId': targetRoomId,
   });
@@ -410,11 +481,13 @@ abstract final class Hub {
   /// Returns whether the reaction was added (true) or removed (false).
   static Future<bool> toggleReaction({
     required String roomId,
+    String? threadRootEventId,
     required String eventId,
     required String key,
   }) async {
     final result = await _run('toggle_reaction', {
       'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
       'eventId': eventId,
       'key': key,
     });
@@ -485,25 +558,36 @@ abstract final class Hub {
 
   static Future<void> sendPoll({
     required String roomId,
+    String? threadRootEventId,
     required String question,
     required List<String> answers,
     required bool hideResultsUntilClosed,
   }) => _call('send_poll', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'question': question,
     'answers': answers,
     'hideResultsUntilClosed': hideResultsUntilClosed,
   });
 
-  static Future<void> endPoll(String roomId, String pollEventId) =>
-      _call('end_poll', {'roomId': roomId, 'pollEventId': pollEventId});
+  static Future<void> endPoll(
+    String roomId,
+    String pollEventId, {
+    String? threadRootEventId,
+  }) => _call('end_poll', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'pollEventId': pollEventId,
+  });
 
   static Future<void> sendPollVote({
     required String roomId,
+    String? threadRootEventId,
     required String pollEventId,
     required String answerId,
   }) => _call('send_poll_vote', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'pollEventId': pollEventId,
     'answerId': answerId,
   });
@@ -750,7 +834,7 @@ abstract final class HubEvents {
       _on('timeline_changed', (payload) {
         final json = payload as JsonMap;
         return TimelineChanged(
-          roomId: json.string('roomId'),
+          timelineKey: json.string('timelineKey'),
           revision: json.integer('revision'),
         );
       });
@@ -773,10 +857,12 @@ class LoginCompleted {
 }
 
 class TimelineChanged {
-  final String roomId;
+  /// The room id for a room's main timeline, or a thread timeline key (see
+  /// `NativeTimeline`).
+  final String timelineKey;
   final int revision;
 
-  const TimelineChanged({required this.roomId, required this.revision});
+  const TimelineChanged({required this.timelineKey, required this.revision});
 }
 
 /// Outcome of downloading a room's missing message keys from key backup;

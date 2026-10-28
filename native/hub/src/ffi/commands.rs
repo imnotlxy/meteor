@@ -160,12 +160,27 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
 
         "timeline_open" => {
-            let a: RoomArgs = parse(args)?;
+            let a: TimelineArgs = parse(args)?;
             // Dart sends the read receipt itself once it has the first
             // snapshot; doing it here as well would race that request and
             // turn its error into the SDK's opaque "concurrent request failed".
-            client::open_room_timeline(&a.room_id).await?;
+            client::open_room_timeline(a.target()).await?;
             unit()
+        }
+        "thread_timeline_close" => {
+            let a: ThreadArgs = parse(args)?;
+            client::close_thread_timeline(&a.room_id, &a.thread_root_event_id).await;
+            unit()
+        }
+        "room_threads" => {
+            let a: RoomThreadsArgs = parse(args)?;
+            CommandOutput::json(&client::room_threads(&a.room_id, a.load_more).await?)
+        }
+        "thread_latest_reply" => {
+            let a: ThreadArgs = parse(args)?;
+            CommandOutput::json(
+                &client::thread_latest_reply(&a.room_id, &a.thread_root_event_id).await?,
+            )
         }
         "retry_room_decryption" => {
             let a: RoomArgs = parse(args)?;
@@ -175,7 +190,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "timeline_load_previous" => {
             let a: LoadPreviousArgs = parse(args)?;
-            let reached_start = client::load_previous_room_messages(&a.room_id, a.limit).await?;
+            let reached_start =
+                client::load_previous_room_messages(a.timeline.target(), a.limit).await?;
             CommandOutput::json(&reached_start)
         }
         "message_search" => {
@@ -249,7 +265,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "send_message" => {
             let a: SendMessageArgs = parse(args)?;
             let sent = client::send_room_message(
-                &a.room_id,
+                a.timeline.target(),
                 a.body,
                 a.formatted_body,
                 a.mentions,
@@ -261,7 +277,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "send_image" => {
             let a: SendImageArgs = parse(args)?;
             let sent = client::send_room_image(
-                &a.room_id,
+                a.timeline.target(),
                 a.file_name,
                 a.mime_type,
                 payload,
@@ -275,7 +291,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "send_audio" => {
             let a: SendAudioArgs = parse(args)?;
             let sent = client::send_room_audio(
-                &a.room_id,
+                a.timeline.target(),
                 a.file_name,
                 a.mime_type,
                 payload,
@@ -288,7 +304,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "send_file" => {
             let a: SendFileArgs = parse(args)?;
             client::send_room_file(
-                &a.room_id,
+                a.timeline.target(),
                 a.file_name,
                 a.mime_type,
                 a.source_path,
@@ -301,7 +317,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "edit_message" => {
             let a: EditMessageArgs = parse(args)?;
             client::edit_room_message(
-                &a.room_id,
+                a.timeline.target(),
                 &a.event_id,
                 a.body,
                 a.formatted_body,
@@ -312,19 +328,19 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "delete_message" => {
             let a: RoomEventArgs = parse(args)?;
-            client::delete_room_message(&a.room_id, &a.event_id)
+            client::delete_room_message(a.timeline.target(), &a.event_id)
                 .await
                 .and_then(|()| unit())
         }
         "retry_message" => {
             let a: RoomTransactionArgs = parse(args)?;
-            client::retry_room_message(&a.room_id, &a.transaction_id)
+            client::retry_room_message(a.timeline.target(), &a.transaction_id)
                 .await
                 .and_then(|()| unit())
         }
         "discard_unsent_message" => {
             let a: RoomTransactionArgs = parse(args)?;
-            client::discard_unsent_room_message(&a.room_id, &a.transaction_id)
+            client::discard_unsent_room_message(a.timeline.target(), &a.transaction_id)
                 .await
                 .and_then(|()| unit())
         }
@@ -336,14 +352,22 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "forward_message" => {
             let a: ForwardMessageArgs = parse(args)?;
-            client::forward_room_message(&a.source_room_id, &a.source_event_id, &a.target_room_id)
-                .await
-                .and_then(|()| unit())
+            client::forward_room_message(
+                client::TimelineTarget {
+                    room_id: &a.source_room_id,
+                    thread_root_event_id: a.source_thread_root_event_id.as_deref(),
+                },
+                &a.source_event_id,
+                &a.target_room_id,
+            )
+            .await
+            .and_then(|()| unit())
         }
         "toggle_reaction" => {
             let a: ToggleReactionArgs = parse(args)?;
             let added =
-                client::toggle_room_message_reaction(&a.room_id, &a.event_id, &a.key).await?;
+                client::toggle_room_message_reaction(a.timeline.target(), &a.event_id, &a.key)
+                    .await?;
             CommandOutput::json(&added)
         }
         "image_packs" => {
@@ -387,7 +411,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "send_poll" => {
             let a: SendPollArgs = parse(args)?;
             client::send_room_poll(
-                &a.room_id,
+                a.timeline.target(),
                 a.question,
                 a.answers,
                 a.hide_results_until_closed,
@@ -397,13 +421,13 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "end_poll" => {
             let a: PollArgs = parse(args)?;
-            client::end_room_poll(&a.room_id, &a.poll_event_id)
+            client::end_room_poll(a.timeline.target(), &a.poll_event_id)
                 .await
                 .and_then(|()| unit())
         }
         "send_poll_vote" => {
             let a: PollVoteArgs = parse(args)?;
-            client::send_room_poll_vote(&a.room_id, &a.poll_event_id, a.answer_id)
+            client::send_room_poll_vote(a.timeline.target(), &a.poll_event_id, a.answer_id)
                 .await
                 .and_then(|()| unit())
         }
@@ -715,17 +739,52 @@ struct SetMyRoomNicknameArgs {
     nickname: Option<String>,
 }
 
+/// A room's main timeline, or one of its thread timelines when
+/// `threadRootEventId` is set.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TimelineArgs {
+    room_id: String,
+    #[serde(default)]
+    thread_root_event_id: Option<String>,
+}
+
+impl TimelineArgs {
+    fn target(&self) -> client::TimelineTarget<'_> {
+        client::TimelineTarget {
+            room_id: &self.room_id,
+            thread_root_event_id: self.thread_root_event_id.as_deref(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadArgs {
+    room_id: String,
+    thread_root_event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomThreadsArgs {
+    room_id: String,
+    load_more: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RoomEventArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     event_id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RoomTransactionArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     transaction_id: String,
 }
 
@@ -774,7 +833,8 @@ struct CreateRoomArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LoadPreviousArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     limit: u32,
 }
 
@@ -853,7 +913,8 @@ struct MessageFileSaveArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendMessageArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     body: String,
     formatted_body: Option<String>,
     mentions: Vec<String>,
@@ -863,7 +924,8 @@ struct SendMessageArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendImageArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     file_name: String,
     mime_type: String,
     width: u32,
@@ -874,7 +936,8 @@ struct SendImageArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendAudioArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     file_name: String,
     mime_type: String,
     duration_millis: u32,
@@ -884,7 +947,8 @@ struct SendAudioArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendFileArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     file_name: String,
     mime_type: String,
     source_path: String,
@@ -895,7 +959,8 @@ struct SendFileArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EditMessageArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     event_id: String,
     body: String,
     formatted_body: Option<String>,
@@ -914,6 +979,7 @@ struct ReportMessageArgs {
 #[serde(rename_all = "camelCase")]
 struct ForwardMessageArgs {
     source_room_id: String,
+    source_thread_root_event_id: Option<String>,
     source_event_id: String,
     target_room_id: String,
 }
@@ -921,7 +987,8 @@ struct ForwardMessageArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ToggleReactionArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     event_id: String,
     key: String,
 }
@@ -929,7 +996,8 @@ struct ToggleReactionArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendPollArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     question: String,
     answers: Vec<String>,
     hide_results_until_closed: bool,
@@ -938,14 +1006,16 @@ struct SendPollArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PollArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     poll_event_id: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PollVoteArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     poll_event_id: String,
     answer_id: String,
 }

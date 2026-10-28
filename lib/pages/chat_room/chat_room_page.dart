@@ -24,9 +24,11 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
+import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -47,6 +49,7 @@ part 'message_audio_transcription.dart';
 part 'message_text.dart';
 part 'compose_bar.dart';
 part 'image_pack_picker.dart';
+part 'thread_summary.dart';
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
   final fontSize = style.fontSize;
@@ -113,22 +116,32 @@ class _VoiceRecordingFormat {
 /// route on narrow screens. When used as a standalone route, the parent can
 /// provide [onBack] and [onEnterTwoPane] callbacks to coordinate responsive
 /// navigation.
+///
+/// With [threadRootEventId] set it shows that thread instead of the room's
+/// main timeline. The room page opens threads in a side pane when it is wide
+/// enough, and as a pushed page otherwise.
 class ChatRoomPage extends StatefulWidget {
   final String roomId;
   final String roomName;
+  final String? threadRootEventId;
   final VoidCallback? onBack;
+  final IconData backIcon;
   final VoidCallback? onEnterTwoPane;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
+  final bool focusComposerOnOpen;
 
   const ChatRoomPage({
     super.key,
     required this.roomId,
     required this.roomName,
+    this.threadRootEventId,
     this.onBack,
+    this.backIcon = Icons.arrow_back,
     this.onEnterTwoPane,
     this.onLeaveRoom,
     this.isLeaveRoomPending = false,
+    this.focusComposerOnOpen = false,
   });
 
   @override
@@ -157,6 +170,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     seconds: 4,
   );
   static const Duration _initialReadReceiptRetryDelay = Duration(seconds: 2);
+  static const double _threadSidePaneMinRoomWidth = 820;
   static const Duration _maxReadReceiptRetryDelay = Duration(minutes: 1);
 
   final TextEditingController _textController = TextEditingController();
@@ -201,6 +215,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   _PendingVoiceRecording? _pendingVoiceRecording;
   ChatMessage? _replyingToMessage;
   ChatMessage? _editingMessage;
+  String? _sidePaneThreadRootEventId;
+  GlobalKey? _sidePaneThreadKey;
+  bool _focusSidePaneThreadComposer = false;
+  final GlobalKey _roomContentKey = GlobalKey();
+
+  bool get _isThread => widget.threadRootEventId != null;
   DateTime? _lastPreviousMessagesBacklogGrowthAt;
   int _messageExtentRevision = 0;
   int _messageDataRevision = 0;
@@ -232,13 +252,23 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _onRoomKeyDownload,
     );
     _attachTimeline();
+    if (widget.focusComposerOnOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _inputFocusNode.requestFocus();
+        }
+      });
+    }
   }
 
   @override
   void didUpdateWidget(covariant ChatRoomPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.roomId != widget.roomId) {
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.threadRootEventId != widget.threadRootEventId) {
       _MessageAudioPlaybackController.instance.stopForRoom(oldWidget.roomId);
+      _sidePaneThreadRootEventId = null;
+      _sidePaneThreadKey = null;
       _pendingSearchJumpMessageId = null;
       _showJumpToBottomButton = false;
       _clearPendingReplyJump();
@@ -716,7 +746,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _attachTimeline() {
-    final timeline = NativeTimeline(widget.roomId);
+    final timeline = NativeTimeline(
+      widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    );
     _timeline = timeline;
     _timelineChangesSubscription = timeline.changes.listen((_) {
       if (mounted && identical(timeline, _timeline)) {
@@ -1161,6 +1194,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     try {
       await Hub.toggleReaction(
         roomId: widget.roomId,
+        threadRootEventId: widget.threadRootEventId,
         eventId: eventId,
         key: reactionKey,
       );
@@ -1197,6 +1231,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _runRoomCommand(
         () => Hub.sendPollVote(
           roomId: widget.roomId,
+          threadRootEventId: widget.threadRootEventId,
           pollEventId: pollEventId,
           answerId: answerId,
         ),
@@ -1231,7 +1266,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
     unawaited(
       _runRoomCommand(
-        () => Hub.endPoll(widget.roomId, pollEventId),
+        () => Hub.endPoll(
+          widget.roomId,
+          pollEventId,
+          threadRootEventId: widget.threadRootEventId,
+        ),
         'Failed to end poll',
       ),
     );
@@ -1376,6 +1415,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _runRoomCommand(
         () => Hub.sendPoll(
           roomId: widget.roomId,
+          threadRootEventId: widget.threadRootEventId,
           question: poll.question,
           answers: poll.answers,
           hideResultsUntilClosed: poll.hideResultsUntilClosed,
@@ -1579,6 +1619,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _runRoomCommand(
           () => Hub.sendAudio(
             roomId: widget.roomId,
+            threadRootEventId: widget.threadRootEventId,
             fileName: pending.fileName,
             mimeType: pending.mimeType,
             bytes: bytes,
@@ -1617,6 +1658,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _runRoomCommand(
         () => Hub.sendMessage(
           roomId: widget.roomId,
+          threadRootEventId: widget.threadRootEventId,
           body: processed.body,
           formattedBody: processed.formattedBody,
           mentions: processed.mentionUserIds,
@@ -1652,6 +1694,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _runRoomCommand(
           () => Hub.editMessage(
             roomId: widget.roomId,
+            threadRootEventId: widget.threadRootEventId,
             eventId: eventId,
             body: processed.body,
             formattedBody: processed.formattedBody,
@@ -2072,6 +2115,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           _runRoomCommand(
             () => Hub.sendImage(
               roomId: widget.roomId,
+              threadRootEventId: widget.threadRootEventId,
               fileName: _editedImageFileName(image),
               mimeType: 'image/png',
               bytes: result.bytes,
@@ -2096,6 +2140,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _runRoomCommand(
         () => Hub.sendImage(
           roomId: widget.roomId,
+          threadRootEventId: widget.threadRootEventId,
           fileName: _imageFileName(image),
           mimeType: _imageMimeType(image),
           bytes: bytes,
@@ -2267,7 +2312,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _markLatestLoadedMessageAsRead() {
-    if (_messages.isEmpty || (_readReceiptRetryTimer?.isActive ?? false)) {
+    // Read receipts are only tracked for the main timeline; in-thread
+    // replies do not count towards the room's unread state.
+    if (_isThread ||
+        _messages.isEmpty ||
+        (_readReceiptRetryTimer?.isActive ?? false)) {
       return;
     }
 
@@ -2359,6 +2408,56 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             RoomDetailsPage(roomId: widget.roomId, roomName: widget.roomName),
       ),
     );
+  }
+
+  void _openThread(String rootEventId, {bool focusComposer = false}) {
+    final roomWidth = context.size?.width ?? 0;
+    if (roomWidth >= _threadSidePaneMinRoomWidth) {
+      setState(() {
+        if (_sidePaneThreadRootEventId != rootEventId) {
+          _sidePaneThreadRootEventId = rootEventId;
+          _sidePaneThreadKey = GlobalKey();
+        }
+        _focusSidePaneThreadComposer = focusComposer;
+      });
+      return;
+    }
+    _closeSidePaneThread();
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (routeContext) => ChatRoomPage(
+            roomId: widget.roomId,
+            roomName: widget.roomName,
+            threadRootEventId: rootEventId,
+            focusComposerOnOpen: focusComposer,
+            onBack: () => Navigator.of(routeContext).pop(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _closeSidePaneThread() {
+    if (_sidePaneThreadRootEventId == null) {
+      return;
+    }
+    setState(() {
+      _sidePaneThreadRootEventId = null;
+      _sidePaneThreadKey = null;
+    });
+  }
+
+  Future<void> _openThreadsList() async {
+    final rootEventId = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (context) =>
+            ThreadListPage(roomId: widget.roomId, roomName: widget.roomName),
+      ),
+    );
+    if (mounted && rootEventId != null) {
+      _openThread(rootEventId);
+    }
   }
 
   void _openUserProfile(ChatMessage message) {
@@ -2466,10 +2565,59 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   @override
   Widget build(BuildContext context) {
+    _handleTwoPaneTransition();
+    final roomContent = KeyedSubtree(
+      key: _roomContentKey,
+      child: _buildTimelineContent(context),
+    );
+    final threadRootEventId = _sidePaneThreadRootEventId;
+    if (threadRootEventId == null) {
+      return roomContent;
+    }
+
+    final threadPane = ChatRoomPage(
+      key: _sidePaneThreadKey,
+      roomId: widget.roomId,
+      roomName: widget.roomName,
+      threadRootEventId: threadRootEventId,
+      focusComposerOnOpen: _focusSidePaneThreadComposer,
+      backIcon: Icons.close,
+      onBack: _closeSidePaneThread,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Shrinking the window below the side-pane width lets the thread take
+        // over the whole room area until it is closed.
+        if (constraints.maxWidth < _threadSidePaneMinRoomWidth) {
+          return Stack(
+            children: [
+              Offstage(child: roomContent),
+              threadPane,
+            ],
+          );
+        }
+        final threadPaneWidth = (constraints.maxWidth * 0.4)
+            .clamp(360.0, 480.0)
+            .toDouble();
+        return Row(
+          children: [
+            Expanded(child: roomContent),
+            VerticalDivider(
+              width: 1,
+              thickness: 1,
+              color: Theme.of(context).colorScheme.outlineVariant,
+            ),
+            SizedBox(width: threadPaneWidth, child: threadPane),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTimelineContent(BuildContext context) {
     final settings = AppSettingsScope.of(context);
     final colorScheme = Theme.of(context).colorScheme;
     final chatFontScale = settings.chatFontScale;
-    _handleTwoPaneTransition();
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
@@ -2478,15 +2626,24 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         color: colorScheme.surface,
         child: Column(
           children: [
-            _ChatHeader(
-              roomName: widget.roomName,
-              chatFontScale: chatFontScale,
-              onBack: widget.onBack,
-              onSearch: () => unawaited(_openMessageSearch()),
-              onOpenRoomDetails: _openRoomDetails,
-              onLeaveRoom: widget.onLeaveRoom,
-              isLeaveRoomPending: widget.isLeaveRoomPending,
-            ),
+            if (_isThread)
+              _ThreadHeader(
+                roomName: widget.roomName,
+                chatFontScale: chatFontScale,
+                onBack: widget.onBack,
+                backIcon: widget.backIcon,
+              )
+            else
+              _ChatHeader(
+                roomName: widget.roomName,
+                chatFontScale: chatFontScale,
+                onBack: widget.onBack,
+                onSearch: () => unawaited(_openMessageSearch()),
+                onOpenRoomDetails: _openRoomDetails,
+                onOpenThreads: () => unawaited(_openThreadsList()),
+                onLeaveRoom: widget.onLeaveRoom,
+                isLeaveRoomPending: widget.isLeaveRoomPending,
+              ),
             if (_keyDownloadError case final keyDownloadError?)
               _KeyDownloadErrorBanner(
                 error: keyDownloadError,
@@ -2504,6 +2661,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                         _MessageList(
                           key: _messageListKey,
                           roomId: widget.roomId,
+                          threadRootEventId: widget.threadRootEventId,
                           messages: _messages,
                           extentRevision: _messageExtentRevision,
                           messageRevision: _messageDataRevision,
@@ -2527,6 +2685,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           onToggleReaction: _toggleMessageReaction,
                           onVotePoll: _votePoll,
                           onEndPoll: _confirmEndPoll,
+                          onOpenThread: _isThread ? null : _openThread,
+                          onReplyInThread: _isThread
+                              ? null
+                              : (rootEventId) => _openThread(
+                                  rootEventId,
+                                  focusComposer: true,
+                                ),
                         ),
                         PositionedDirectional(
                           end: 16,
@@ -2542,7 +2707,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                               child: IgnorePointer(
                                 ignoring: !_showJumpToBottomButton,
                                 child: FloatingActionButton.small(
-                                  heroTag: 'jump-to-bottom-${widget.roomId}',
+                                  heroTag:
+                                      'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
                                   onPressed: _animateToBottom,
                                   child: const Icon(Icons.arrow_downward),
                                 ),
@@ -2562,6 +2728,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               pendingVoiceRecording: _pendingVoiceRecording,
               replyingToMessage: _replyingToMessage,
               editingMessage: _editingMessage,
+              hintText: _isThread ? 'Reply in thread' : 'Write a message',
               chatFontScale: chatFontScale,
               onSend: _submitComposeAction,
               onPickImages: _pickAndSendImages,

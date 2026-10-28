@@ -77,17 +77,20 @@ pub unsafe extern "C" fn meteor_command(
 /// Acquires the current snapshot for a room, or null if none is published.
 /// The caller owns one reference and must call `meteor_snapshot_release`.
 ///
+/// `timeline_key` is a room id, or a thread timeline key (see
+/// `client::TimelineTarget::key`).
+///
 /// # Safety
-/// `room_id` must point to `room_id_len` valid UTF-8 bytes.
+/// `timeline_key` must point to `timeline_key_len` valid UTF-8 bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_timeline_snapshot(
-    room_id: *const u8,
-    room_id_len: usize,
+    timeline_key: *const u8,
+    timeline_key_len: usize,
 ) -> *const TimelineSnapshot {
-    let Some(room_id) = (unsafe { utf8_arg(room_id, room_id_len) }) else {
+    let Some(timeline_key) = (unsafe { utf8_arg(timeline_key, timeline_key_len) }) else {
         return std::ptr::null();
     };
-    match timeline_snapshot::current(&room_id) {
+    match timeline_snapshot::current(&timeline_key) {
         Some(snapshot) => Arc::into_raw(snapshot),
         None => std::ptr::null(),
     }

@@ -9,6 +9,7 @@ class _ComposeBar extends StatelessWidget {
   final _PendingVoiceRecording? pendingVoiceRecording;
   final ChatMessage? replyingToMessage;
   final ChatMessage? editingMessage;
+  final String hintText;
   final double chatFontScale;
   final List<RoomMember> mentionSuggestions;
   final ValueChanged<RoomMember> onSelectMention;
@@ -32,6 +33,7 @@ class _ComposeBar extends StatelessWidget {
     required this.pendingVoiceRecording,
     required this.replyingToMessage,
     required this.editingMessage,
+    required this.hintText,
     required this.chatFontScale,
     required this.mentionSuggestions,
     required this.onSelectMention,
@@ -105,6 +107,7 @@ class _ComposeBar extends StatelessWidget {
                       isRecordingVoice: isRecordingVoice,
                       pendingVoiceRecording: pendingVoiceRecording,
                       isEditing: editingMessage != null,
+                      hintText: hintText,
                       chatFontScale: chatFontScale,
                       onSend: onSend,
                       onStartVoiceRecording: onStartVoiceRecording,
@@ -326,6 +329,7 @@ class _ComposeInputField extends StatelessWidget {
   final bool isRecordingVoice;
   final _PendingVoiceRecording? pendingVoiceRecording;
   final bool isEditing;
+  final String hintText;
   final double chatFontScale;
   final VoidCallback onSend;
   final Future<void> Function() onStartVoiceRecording;
@@ -340,6 +344,7 @@ class _ComposeInputField extends StatelessWidget {
     required this.isRecordingVoice,
     required this.pendingVoiceRecording,
     required this.isEditing,
+    required this.hintText,
     required this.chatFontScale,
     required this.onSend,
     required this.onStartVoiceRecording,
@@ -386,6 +391,7 @@ class _ComposeInputField extends StatelessWidget {
                       textController: textController,
                       focusNode: focusNode,
                       isEditing: isEditing,
+                      hintText: hintText,
                       chatFontScale: chatFontScale,
                     ),
             ),
@@ -417,6 +423,7 @@ class _MessageTextField extends StatelessWidget {
   final TextEditingController textController;
   final FocusNode focusNode;
   final bool isEditing;
+  final String hintText;
   final double chatFontScale;
 
   const _MessageTextField({
@@ -424,6 +431,7 @@ class _MessageTextField extends StatelessWidget {
     required this.textController,
     required this.focusNode,
     required this.isEditing,
+    required this.hintText,
     required this.chatFontScale,
   });
 
@@ -439,7 +447,7 @@ class _MessageTextField extends StatelessWidget {
       keyboardType: TextInputType.multiline,
       textInputAction: TextInputAction.newline,
       decoration: InputDecoration(
-        hintText: isEditing ? 'Edit message' : 'Write a message',
+        hintText: isEditing ? 'Edit message' : hintText,
         border: InputBorder.none,
         isCollapsed: true,
         contentPadding: const EdgeInsets.symmetric(

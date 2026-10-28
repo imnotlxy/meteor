@@ -229,12 +229,17 @@ fn visible_room_message_content(
     if scan_state.redacted_event_ids.contains(&message.event_id) {
         return None;
     }
-    if let Some(Relation::Replacement(replacement)) = message.content.relates_to {
-        scan_state
-            .latest_edit_for_event
-            .entry(replacement.event_id)
-            .or_insert(replacement.new_content.msgtype);
-        return None;
+    match message.content.relates_to {
+        Some(Relation::Replacement(replacement)) => {
+            scan_state
+                .latest_edit_for_event
+                .entry(replacement.event_id)
+                .or_insert(replacement.new_content.msgtype);
+            return None;
+        }
+        // Hidden from the main timeline, which only shows the thread root.
+        Some(Relation::Thread(_)) => return None,
+        _ => {}
     }
     if matches!(message.content.msgtype, MessageType::VerificationRequest(_)) {
         return None;

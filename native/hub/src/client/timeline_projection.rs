@@ -1,9 +1,9 @@
 //! Projection of Matrix timeline events into Dart-facing message models.
 
-use super::messages::message_type_supports_edit;
+use super::{messages::message_type_supports_edit, room_latest_message::room_preview_from_msgtype};
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
-    ChatPollData,
+    ChatPollData, ChatThreadSummaryData, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -20,7 +20,10 @@ use matrix_sdk::{
         },
     },
 };
-use matrix_sdk_ui::timeline::{EventSendState, Message, TimelineDetails, TimelineItem};
+use matrix_sdk_ui::timeline::{
+    EmbeddedEvent, EventSendState, Message, Profile, ThreadSummary, TimelineDetails,
+    TimelineEventItemId, TimelineItem, TimelineItemContent,
+};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -138,16 +141,8 @@ pub(super) fn timeline_item_to_chat_message(
     let event = item.as_event()?;
     let content = event.content();
     let sender_id = event.sender().to_string();
-    let (sender_name, sender_avatar_url) = match event.sender_profile() {
-        TimelineDetails::Ready(profile) => (
-            profile
-                .display_name
-                .clone()
-                .unwrap_or_else(|| sender_id.clone()),
-            profile.avatar_url.as_ref().map(ToString::to_string),
-        ),
-        _ => (sender_id.clone(), None),
-    };
+    let (sender_name, sender_avatar_url) =
+        sender_name_and_avatar(&sender_id, event.sender_profile());
     let poll_state = content.as_poll();
     let poll_preview = poll_preview_from_event(event);
     let (body, formatted_body, image_preview, audio_preview, file_preview, is_edited) =
@@ -300,6 +295,7 @@ pub(super) fn timeline_item_to_chat_message(
         reactions,
         read_receipt_user_ids,
         reply_to_event_id,
+        thread_summary: content.thread_summary().map(chat_thread_summary_data),
         send_state: event.send_state().and_then(|state| match state {
             EventSendState::NotSentYet { .. } => Some(ChatMessageSendState::Sending),
             EventSendState::SendingFailed { .. } => Some(ChatMessageSendState::Failed),
@@ -307,6 +303,83 @@ pub(super) fn timeline_item_to_chat_message(
         }),
         transaction_id: event.transaction_id().map(ToString::to_string),
     })
+}
+
+pub(super) fn sender_name_and_avatar(
+    sender_id: &str,
+    profile: &TimelineDetails<Profile>,
+) -> (String, Option<String>) {
+    match profile {
+        TimelineDetails::Ready(profile) => (
+            profile
+                .display_name
+                .clone()
+                .unwrap_or_else(|| sender_id.to_owned()),
+            profile.avatar_url.as_ref().map(ToString::to_string),
+        ),
+        _ => (sender_id.to_owned(), None),
+    }
+}
+
+fn chat_thread_summary_data(summary: ThreadSummary) -> ChatThreadSummaryData {
+    let latest_reply = match summary.latest_event {
+        TimelineDetails::Ready(event) => Some(embedded_event_preview(&event)),
+        _ => None,
+    };
+    ChatThreadSummaryData {
+        num_replies: summary.num_replies,
+        latest_reply,
+    }
+}
+
+fn embedded_event_preview(event: &EmbeddedEvent) -> ThreadEventPreviewData {
+    let event_id = match &event.identifier {
+        TimelineEventItemId::EventId(event_id) => Some(event_id.to_string()),
+        TimelineEventItemId::TransactionId(_) => None,
+    };
+    thread_event_preview(
+        event_id,
+        event.sender.as_str(),
+        &event.sender_profile,
+        Some(&event.content),
+        event.timestamp.get().into(),
+    )
+}
+
+pub(super) fn thread_event_preview(
+    event_id: Option<String>,
+    sender_id: &str,
+    sender_profile: &TimelineDetails<Profile>,
+    content: Option<&TimelineItemContent>,
+    timestamp_millis: i64,
+) -> ThreadEventPreviewData {
+    let (sender_name, sender_avatar_url) = sender_name_and_avatar(sender_id, sender_profile);
+    ThreadEventPreviewData {
+        event_id,
+        sender_id: sender_id.to_owned(),
+        sender_name,
+        sender_avatar_url,
+        body: content.map_or_else(|| "Message".to_owned(), content_preview_text),
+        timestamp_millis,
+    }
+}
+
+/// Single-line text for an event shown outside the timeline, worded like the
+/// room list preview.
+fn content_preview_text(content: &TimelineItemContent) -> String {
+    if let Some(message) = content.as_message() {
+        room_preview_from_msgtype(message.msgtype(), message.is_edited())
+    } else if let Some(poll) = content.as_poll() {
+        format!("Poll: {}", poll.results().question)
+    } else if content.is_unable_to_decrypt() {
+        "Unable to decrypt message".to_owned()
+    } else if content.is_redacted() {
+        "Message deleted".to_owned()
+    } else if content.as_sticker().is_some() {
+        "Sticker".to_owned()
+    } else {
+        "Message".to_owned()
+    }
 }
 
 fn chat_poll_data_from_state(
@@ -571,8 +644,24 @@ fn reply_to_event_id(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Opti
     }
     let raw_json_str = event.original_json()?.json().get();
     let json: serde_json::Value = serde_json::from_str(raw_json_str).ok()?;
-    json.get("content")?
-        .get("m.relates_to")?
+    reply_to_event_id_from_event_json(&json)
+}
+
+/// Thread replies carry an `m.in_reply_to` to the previous thread event only
+/// as a fallback for clients without thread support (`is_falling_back`); that
+/// is not a reply the user chose to make.
+fn reply_to_event_id_from_event_json(json: &serde_json::Value) -> Option<String> {
+    let relates_to = json.get("content")?.get("m.relates_to")?;
+    let is_thread_fallback = relates_to.get("rel_type").and_then(|value| value.as_str())
+        == Some("m.thread")
+        && relates_to
+            .get("is_falling_back")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+    if is_thread_fallback {
+        return None;
+    }
+    relates_to
         .get("m.in_reply_to")?
         .get("event_id")?
         .as_str()
@@ -834,5 +923,45 @@ fn timeline_item_to_system_message(
             })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reply_to_event_id_from_event_json;
+    use serde_json::json;
+
+    #[test]
+    fn plain_reply_is_kept() {
+        let event = json!({"content": {"m.relates_to": {"m.in_reply_to": {"event_id": "$a"}}}});
+        assert_eq!(
+            reply_to_event_id_from_event_json(&event).as_deref(),
+            Some("$a")
+        );
+    }
+
+    #[test]
+    fn thread_fallback_reply_is_ignored() {
+        let event = json!({"content": {"m.relates_to": {
+            "rel_type": "m.thread",
+            "event_id": "$root",
+            "is_falling_back": true,
+            "m.in_reply_to": {"event_id": "$previous"},
+        }}});
+        assert_eq!(reply_to_event_id_from_event_json(&event), None);
+    }
+
+    #[test]
+    fn explicit_reply_within_thread_is_kept() {
+        let event = json!({"content": {"m.relates_to": {
+            "rel_type": "m.thread",
+            "event_id": "$root",
+            "is_falling_back": false,
+            "m.in_reply_to": {"event_id": "$quoted"},
+        }}});
+        assert_eq!(
+            reply_to_event_id_from_event_json(&event).as_deref(),
+            Some("$quoted")
+        );
     }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 
@@ -6,7 +7,7 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
-/// Per-room facade over the synchronous timeline snapshot FFI.
+/// Per-room (or per-thread) facade over the synchronous timeline snapshot FFI.
 ///
 /// - [readMessages] is a synchronous pull of the current Rust-side snapshot.
 ///   Decoded [ChatMessage] objects are cached by item revision, so unchanged
@@ -16,31 +17,45 @@ import 'package:meteor/services/native/meteor_native.dart';
 /// - [changes] emits the snapshot revision whenever Rust publishes a new one;
 ///   the payload is deliberately not included, callers pull it instead.
 class NativeTimeline {
-  NativeTimeline(this.roomId) : _roomIdUtf8 = NativeUtf8(roomId);
+  NativeTimeline(this.roomId, {this.threadRootEventId})
+    : _keyUtf8 = NativeUtf8(_key(roomId, threadRootEventId));
 
   static final _jsonUtf8 = const Utf8Decoder().fuse(const JsonDecoder());
 
   final String roomId;
-  final NativeUtf8 _roomIdUtf8;
+
+  /// Set when this is the timeline of a thread rather than the room's main
+  /// timeline.
+  final String? threadRootEventId;
+  final NativeUtf8 _keyUtf8;
   Map<int, ChatMessage> _decodedByRevision = {};
 
-  Stream<int> get changes => HubEvents.timelineChanged
-      .where((event) => event.roomId == roomId)
-      .map((event) => event.revision);
+  /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline.rs`.
+  static String _key(String roomId, String? threadRootEventId) =>
+      threadRootEventId == null ? roomId : '$roomId|thread|$threadRootEventId';
 
-  Future<void> open() => Hub.timelineOpen(roomId);
+  Stream<int> get changes {
+    final key = _key(roomId, threadRootEventId);
+    return HubEvents.timelineChanged
+        .where((event) => event.timelineKey == key)
+        .map((event) => event.revision);
+  }
 
-  /// Returns whether the start of the room history has been reached.
-  Future<bool> loadPrevious(int limit) =>
-      Hub.timelineLoadPrevious(roomId, limit);
+  Future<void> open() =>
+      Hub.timelineOpen(roomId, threadRootEventId: threadRootEventId);
+
+  /// Returns whether the start of the room (or thread) history has been
+  /// reached.
+  Future<bool> loadPrevious(int limit) => Hub.timelineLoadPrevious(
+    roomId,
+    limit,
+    threadRootEventId: threadRootEventId,
+  );
 
   /// Returns `null` until Rust has published a snapshot for this room.
   List<ChatMessage>? readMessages() {
     final native = MeteorNative.instance;
-    final snapshot = native.timelineSnapshot(
-      _roomIdUtf8.pointer,
-      _roomIdUtf8.length,
-    );
+    final snapshot = native.timelineSnapshot(_keyUtf8.pointer, _keyUtf8.length);
     if (snapshot == nullptr) {
       return null;
     }
@@ -72,6 +87,10 @@ class NativeTimeline {
   }
 
   void dispose() {
-    _roomIdUtf8.dispose();
+    _keyUtf8.dispose();
+    final threadRootEventId = this.threadRootEventId;
+    if (threadRootEventId != null) {
+      unawaited(Hub.threadTimelineClose(roomId, threadRootEventId));
+    }
   }
 }

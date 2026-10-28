@@ -1,6 +1,7 @@
 //! Immutable, pre-encoded message-list snapshots that Dart reads synchronously.
 //!
-//! Each room has at most one published [`TimelineSnapshot`]. The timeline task
+//! Each timeline (a room's main timeline or an open thread, see
+//! `TimelineTarget::key`) has at most one published [`TimelineSnapshot`]. The timeline task
 //! keeps a mutable [`SnapshotItems`] working copy, applies message diffs to it,
 //! and publishes a fresh `Arc` snapshot after every batch. Readers (the Dart UI
 //! thread via FFI) only take a brief `std::sync::RwLock` read to clone the
@@ -55,12 +56,12 @@ pub(super) enum MessageListDiff {
     },
 }
 
-pub fn current(room_id: &str) -> Option<Arc<TimelineSnapshot>> {
-    read_snapshots().get(room_id).cloned()
+pub fn current(timeline_key: &str) -> Option<Arc<TimelineSnapshot>> {
+    read_snapshots().get(timeline_key).cloned()
 }
 
-pub(super) fn remove(room_id: &str) {
-    write_snapshots().remove(room_id);
+pub(super) fn remove(timeline_key: &str) {
+    write_snapshots().remove(timeline_key);
 }
 
 pub(super) fn clear() {
@@ -102,15 +103,15 @@ impl SnapshotItems {
         }
     }
 
-    /// Stores the current items as the room's snapshot and notifies Dart.
-    pub(super) fn publish(&self, room_id: &str) {
+    /// Stores the current items as the timeline's snapshot and notifies Dart.
+    pub(super) fn publish(&self, timeline_key: &str) {
         let snapshot = Arc::new(TimelineSnapshot {
             revision: next_revision(),
             items: self.items.clone(),
         });
         let revision = snapshot.revision;
-        write_snapshots().insert(room_id.to_owned(), snapshot);
-        crate::ffi::events::timeline_changed(room_id, revision);
+        write_snapshots().insert(timeline_key.to_owned(), snapshot);
+        crate::ffi::events::timeline_changed(timeline_key, revision);
     }
 
     /// Rebuilds from scratch while keeping stamps of byte-identical items, so a

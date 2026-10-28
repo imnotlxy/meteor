@@ -45,6 +45,7 @@ extension _ChatRoomFileSending on _ChatRoomPageState {
   }) async {
     final content = _FileSendConfirmation(
       roomId: widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
       file: file,
       size: size,
       replyToEventId: replyToEventId,
@@ -73,6 +74,7 @@ extension _ChatRoomFileSending on _ChatRoomPageState {
 
 class _FileSendConfirmation extends StatefulWidget {
   final String roomId;
+  final String? threadRootEventId;
   final file_selector.XFile file;
   final int size;
   final String? replyToEventId;
@@ -80,6 +82,7 @@ class _FileSendConfirmation extends StatefulWidget {
 
   const _FileSendConfirmation({
     required this.roomId,
+    required this.threadRootEventId,
     required this.file,
     required this.size,
     required this.replyToEventId,
@@ -109,6 +112,7 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
     try {
       await Hub.sendFile(
         roomId: widget.roomId,
+        threadRootEventId: widget.threadRootEventId,
         fileName: _fileName,
         mimeType: _mimeType,
         sourcePath: widget.file.path,

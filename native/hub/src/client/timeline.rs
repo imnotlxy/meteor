@@ -18,7 +18,7 @@ use futures_util::{
     future::{BoxFuture, FutureExt, Shared},
 };
 use matrix_sdk::ruma::{OwnedEventId, UserId, api::error::ErrorKind};
-use matrix_sdk_ui::timeline::{Timeline, TimelineItem, TimelineReadReceiptTracking};
+use matrix_sdk_ui::timeline::{Timeline, TimelineFocus, TimelineItem, TimelineReadReceiptTracking};
 use once_cell::sync::Lazy;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -29,8 +29,37 @@ use std::{
 };
 use tokio::{spawn, sync::RwLock, task::JoinHandle};
 
+/// Keyed by [`TimelineTarget::key`], so a room's main timeline and its open
+/// thread timelines live side by side.
 static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
+const THREAD_KEY_SEPARATOR: &str = "|thread|";
+
+/// Selects a room's main timeline, or the timeline of one of its threads.
+#[derive(Clone, Copy)]
+pub struct TimelineTarget<'a> {
+    pub room_id: &'a str,
+    pub thread_root_event_id: Option<&'a str>,
+}
+
+impl<'a> TimelineTarget<'a> {
+    pub fn room(room_id: &'a str) -> Self {
+        Self {
+            room_id,
+            thread_root_event_id: None,
+        }
+    }
+
+    /// Also identifies the published snapshot and the `timeline_changed`
+    /// events, which is how Dart tells the timelines apart. Mirrored by
+    /// `NativeTimeline` on the Dart side.
+    pub(super) fn key(&self) -> String {
+        match self.thread_root_event_id {
+            Some(root) => format!("{}{THREAD_KEY_SEPARATOR}{root}", self.room_id),
+            None => self.room_id.to_owned(),
+        }
+    }
+}
 static IS_RETRYING_TIMELINE_DECRYPTION: AtomicBool = AtomicBool::new(false);
 
 pub(super) struct RoomTimelineState {
@@ -85,44 +114,77 @@ pub(super) async fn clear_room_timelines() {
         timeline.subscription.abort();
     }
     drop(timelines);
+    super::threads::clear_thread_lists().await;
     super::rooms::clear_locally_read_events().await;
     timeline_snapshot::clear();
 }
 
 pub(super) async fn remove_room_timeline(room_id: &str) {
-    let entry = {
+    let thread_key_prefix = format!("{room_id}{THREAD_KEY_SEPARATOR}");
+    let removed_keys = {
         let mut timelines = ROOM_TIMELINES.write().await;
-        timelines.remove(room_id)
+        let keys = timelines
+            .keys()
+            .filter(|key| *key == room_id || key.starts_with(&thread_key_prefix))
+            .cloned()
+            .collect::<Vec<_>>();
+        for key in &keys {
+            if let Some(RoomTimelineEntry::Ready(timeline)) = timelines.remove(key) {
+                timeline.subscription.abort();
+            }
+        }
+        keys
     };
+    timeline_snapshot::remove(room_id);
+    for key in removed_keys {
+        timeline_snapshot::remove(&key);
+    }
+}
 
+/// Drops a thread timeline once its view is closed; the room's main timeline
+/// is kept alive for the room list and is unaffected.
+pub async fn close_thread_timeline(room_id: &str, thread_root_event_id: &str) {
+    let key = TimelineTarget {
+        room_id,
+        thread_root_event_id: Some(thread_root_event_id),
+    }
+    .key();
+    let entry = ROOM_TIMELINES.write().await.remove(&key);
     if let Some(RoomTimelineEntry::Ready(timeline)) = entry {
         timeline.subscription.abort();
     }
-    timeline_snapshot::remove(room_id);
+    timeline_snapshot::remove(&key);
 }
 
 /// Creates the room timeline if needed so that a snapshot is published for
 /// synchronous reads from Dart.
-pub async fn open_room_timeline(room_id: &str) -> Result<(), String> {
-    match ensure_room_timeline(room_id).await {
+pub async fn open_room_timeline(target: TimelineTarget<'_>) -> Result<(), String> {
+    match ensure_timeline(target).await {
         Some(_) => Ok(()),
         None => Err("Room timeline is not available".to_owned()),
     }
 }
 
 pub(super) async fn ensure_room_timeline(room_id: &str) -> Option<Arc<RoomTimelineState>> {
-    let room_id = room_id.to_owned();
+    ensure_timeline(TimelineTarget::room(room_id)).await
+}
+
+pub(super) async fn ensure_timeline(target: TimelineTarget<'_>) -> Option<Arc<RoomTimelineState>> {
+    let key = target.key();
     let creation = {
         let mut timelines = ROOM_TIMELINES.write().await;
-        match timelines.get(&room_id) {
+        match timelines.get(&key) {
             Some(RoomTimelineEntry::Ready(timeline)) => return Some(timeline.clone()),
             Some(RoomTimelineEntry::Creating(creation)) => creation.clone(),
             None => {
-                let creation = create_room_timeline(room_id.clone()).boxed().shared();
-                timelines.insert(
-                    room_id.clone(),
-                    RoomTimelineEntry::Creating(creation.clone()),
-                );
+                let creation = create_room_timeline(
+                    target.room_id.to_owned(),
+                    target.thread_root_event_id.map(str::to_owned),
+                    key.clone(),
+                )
+                .boxed()
+                .shared();
+                timelines.insert(key.clone(), RoomTimelineEntry::Creating(creation.clone()));
                 creation
             }
         }
@@ -131,14 +193,14 @@ pub(super) async fn ensure_room_timeline(room_id: &str) -> Option<Arc<RoomTimeli
     let timeline = creation.await;
 
     let mut timelines = ROOM_TIMELINES.write().await;
-    match timelines.get(&room_id) {
+    match timelines.get(&key) {
         Some(RoomTimelineEntry::Ready(existing)) => Some(existing.clone()),
         Some(RoomTimelineEntry::Creating(_)) => {
             if let Some(timeline) = timeline {
-                timelines.insert(room_id, RoomTimelineEntry::Ready(timeline.clone()));
+                timelines.insert(key, RoomTimelineEntry::Ready(timeline.clone()));
                 Some(timeline)
             } else {
-                timelines.remove(&room_id);
+                timelines.remove(&key);
                 None
             }
         }
@@ -146,7 +208,11 @@ pub(super) async fn ensure_room_timeline(room_id: &str) -> Option<Arc<RoomTimeli
     }
 }
 
-async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>> {
+async fn create_room_timeline(
+    room_id: String,
+    thread_root_event_id: Option<String>,
+    key: String,
+) -> Option<Arc<RoomTimelineState>> {
     let client = current_client().await.ok()?;
 
     let room_id_parsed = match matrix_sdk::ruma::RoomId::parse(&room_id) {
@@ -155,9 +221,21 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     };
 
     let room = client.get_room(&room_id_parsed)?;
+    let is_thread = thread_root_event_id.is_some();
+    // In-thread replies are only shown in their thread's own timeline, with a
+    // summary on the root in the main one, as in Element.
+    let focus = match thread_root_event_id {
+        Some(root) => TimelineFocus::Thread {
+            root_event_id: OwnedEventId::try_from(root).ok()?,
+        },
+        None => TimelineFocus::Live {
+            hide_threaded_events: true,
+        },
+    };
 
     let timeline = Arc::new(
         matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
+            .with_focus(focus)
             .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
             .build()
             .await
@@ -169,7 +247,7 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     let own_user_id = room.own_user_id().to_owned();
     let initial_messages = timeline_items_to_chat_messages(&items, permissions, &own_user_id);
     let mut snapshot_items = SnapshotItems::from_messages(&initial_messages);
-    snapshot_items.publish(&room_id);
+    snapshot_items.publish(&key);
     let messages = Arc::new(RwLock::new(initial_messages));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
         timeline_items_to_unable_to_decrypt_session_ids(&items),
@@ -178,6 +256,7 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
     let stream_unable_to_decrypt_session_ids = unable_to_decrypt_session_ids.clone();
     let stream_room = room.clone();
     let stream_room_id = room_id.clone();
+    let stream_key = key.clone();
     let stream_own_user_id = own_user_id.clone();
 
     let subscription = spawn(async move {
@@ -204,10 +283,12 @@ async fn create_room_timeline(room_id: String) -> Option<Arc<RoomTimelineState>>
                 for diff in &message_diffs {
                     snapshot_items.apply(diff);
                 }
-                snapshot_items.publish(&stream_room_id);
+                snapshot_items.publish(&stream_key);
             }
 
-            push_room_summary_update(&stream_room_id).await;
+            if !is_thread {
+                push_room_summary_update(&stream_room_id).await;
+            }
         }
     });
 
@@ -574,8 +655,11 @@ fn describe_key_download_error(error: &matrix_sdk::Error) -> String {
     }
 }
 
-pub async fn load_previous_room_messages(room_id: &str, limit: u32) -> Result<bool, String> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+pub async fn load_previous_room_messages(
+    target: TimelineTarget<'_>,
+    limit: u32,
+) -> Result<bool, String> {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
 

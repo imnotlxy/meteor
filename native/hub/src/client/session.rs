@@ -18,7 +18,7 @@ use crate::dto::{
 };
 use crate::ffi::events;
 use matrix_sdk::{
-    Client, SessionChange, SessionTokens,
+    Client, SessionChange, SessionTokens, ThreadingSupport,
     authentication::{
         AuthSession,
         matrix::MatrixSession,
@@ -183,6 +183,13 @@ fn encryption_settings() -> EncryptionSettings {
     }
 }
 
+/// Lets the event cache keep thread summaries and open thread timelines live
+/// as replies arrive through sync. Subscriptions (MSC4306) stay off because
+/// thread notifications are not supported yet.
+const MAIN_APP_THREADING_SUPPORT: ThreadingSupport = ThreadingSupport::Enabled {
+    with_subscriptions: false,
+};
+
 /// Without a cross-signing identity other users cannot verify this account,
 /// so the main app creates one when it is missing. Password logins answer the
 /// upload's user-interactive auth with the login password; other logins and
@@ -341,6 +348,7 @@ pub async fn try_restore_session() {
     let client = match Client::builder()
         .homeserver_url(&stored.homeserver_url)
         .with_encryption_settings(main_app_encryption_settings())
+        .with_threading_support(MAIN_APP_THREADING_SUPPORT)
         .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()
@@ -527,6 +535,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
     let client = match Client::builder()
         .homeserver_url(&homeserver_url)
         .with_encryption_settings(main_app_encryption_settings())
+        .with_threading_support(MAIN_APP_THREADING_SUPPORT)
         .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()
@@ -635,6 +644,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     let client = match Client::builder()
         .server_name_or_homeserver_url(&server_name_or_url)
         .with_encryption_settings(main_app_encryption_settings())
+        .with_threading_support(MAIN_APP_THREADING_SUPPORT)
         .handle_refresh_tokens()
         .sqlite_store(data_path, None)
         .build()

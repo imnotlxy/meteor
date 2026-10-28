@@ -6,6 +6,7 @@ class _ChatHeader extends StatelessWidget {
   final VoidCallback? onBack;
   final VoidCallback onSearch;
   final VoidCallback onOpenRoomDetails;
+  final VoidCallback onOpenThreads;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
@@ -14,6 +15,7 @@ class _ChatHeader extends StatelessWidget {
     required this.chatFontScale,
     required this.onSearch,
     required this.onOpenRoomDetails,
+    required this.onOpenThreads,
     this.onBack,
     this.onLeaveRoom,
     required this.isLeaveRoomPending,
@@ -42,6 +44,7 @@ class _ChatHeader extends StatelessWidget {
               _ChatHeaderMenu(
                 chatFontScale: chatFontScale,
                 onOpenRoomDetails: onOpenRoomDetails,
+                onOpenThreads: onOpenThreads,
                 onLeaveRoom: onLeaveRoom,
                 isLeaveRoomPending: isLeaveRoomPending,
               ),
@@ -88,12 +91,14 @@ class _ChatHeader extends StatelessWidget {
 class _ChatHeaderMenu extends StatelessWidget {
   final double chatFontScale;
   final VoidCallback onOpenRoomDetails;
+  final VoidCallback onOpenThreads;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
   const _ChatHeaderMenu({
     required this.chatFontScale,
     required this.onOpenRoomDetails,
+    required this.onOpenThreads,
     required this.onLeaveRoom,
     required this.isLeaveRoomPending,
   });
@@ -111,6 +116,8 @@ class _ChatHeaderMenu extends StatelessWidget {
     switch (action) {
       case _ChatRoomAction.roomDetails:
         onOpenRoomDetails();
+      case _ChatRoomAction.threads:
+        onOpenThreads();
       case _ChatRoomAction.leaveRoom:
         onLeaveRoom?.call();
     }
@@ -123,6 +130,12 @@ class _ChatHeaderMenu extends StatelessWidget {
         value: _ChatRoomAction.roomDetails,
         icon: Icons.info_outline,
         label: 'Room details',
+      ),
+      _buildMenuItem(
+        context: context,
+        value: _ChatRoomAction.threads,
+        icon: Icons.forum_outlined,
+        label: 'Threads',
       ),
       if (onLeaveRoom != null) ...[
         const PopupMenuDivider(),
@@ -172,4 +185,76 @@ class _ChatHeaderMenu extends StatelessWidget {
   }
 }
 
-enum _ChatRoomAction { roomDetails, leaveRoom }
+enum _ChatRoomAction { roomDetails, threads, leaveRoom }
+
+/// Header of a thread view: names the thread's room under the title.
+class _ThreadHeader extends StatelessWidget {
+  final String roomName;
+  final double chatFontScale;
+  final VoidCallback? onBack;
+  final IconData backIcon;
+
+  const _ThreadHeader({
+    required this.roomName,
+    required this.chatFontScale,
+    required this.onBack,
+    required this.backIcon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onBack = this.onBack;
+
+    return Material(
+      color: theme.colorScheme.surface,
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: kToolbarHeight,
+          child: Row(
+            children: [
+              if (onBack == null)
+                const SizedBox(width: 16)
+              else
+                IconButton(
+                  icon: Icon(backIcon),
+                  tooltip: 'Close thread',
+                  onPressed: onBack,
+                ),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Thread',
+                      style: _scaledChatTextStyleOrNull(
+                        theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                        chatFontScale,
+                      ),
+                    ),
+                    Text(
+                      roomName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _scaledChatTextStyleOrNull(
+                        theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        chatFontScale,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

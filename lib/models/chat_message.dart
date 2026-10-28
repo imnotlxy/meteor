@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/room_thread.dart';
 
 /// A grouped emoji reaction attached to a chat message.
 class ChatMessageReaction {
@@ -126,6 +127,9 @@ class ChatMessage {
   final List<ChatMessageReaction> reactions;
   final List<String> readReceiptUserIds;
   final String? replyToEventId;
+
+  /// Set on thread roots in the room's main timeline.
+  final ChatThreadSummary? threadSummary;
   final ChatMessageSendState? sendState;
   final String? transactionId;
 
@@ -219,6 +223,7 @@ class ChatMessage {
     this.reactions = const [],
     this.readReceiptUserIds = const [],
     this.replyToEventId,
+    this.threadSummary,
     this.sendState,
     this.transactionId,
   });
@@ -226,6 +231,7 @@ class ChatMessage {
   /// Decodes `ChatMessageData` from `native/hub/src/dto/messages.rs`.
   factory ChatMessage.fromJson(JsonMap json) {
     final poll = json.mapOrNull('poll');
+    final threadSummary = json.mapOrNull('threadSummary');
     return ChatMessage(
       id: json.string('id'),
       eventId: json.stringOrNull('eventId'),
@@ -261,6 +267,9 @@ class ChatMessage {
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
       readReceiptUserIds: json.stringList('readReceiptUserIds'),
       replyToEventId: json.stringOrNull('replyToEventId'),
+      threadSummary: threadSummary == null
+          ? null
+          : ChatThreadSummary.fromJson(threadSummary),
       sendState: ChatMessageSendState.fromJson(json.stringOrNull('sendState')),
       transactionId: json.stringOrNull('transactionId'),
     );

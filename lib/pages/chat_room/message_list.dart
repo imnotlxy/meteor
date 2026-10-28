@@ -2,6 +2,7 @@ part of 'chat_room_page.dart';
 
 class _MessageList extends StatefulWidget {
   final String roomId;
+  final String? threadRootEventId;
   final List<ChatMessage> messages;
   final int extentRevision;
   final int messageRevision;
@@ -25,9 +26,14 @@ class _MessageList extends StatefulWidget {
   final void Function(String pollEventId, String answerId) onVotePoll;
   final ValueChanged<String> onEndPoll;
 
+  /// Both `null` inside a thread view, which cannot nest threads.
+  final ValueChanged<String>? onOpenThread;
+  final ValueChanged<String>? onReplyInThread;
+
   const _MessageList({
     super.key,
     required this.roomId,
+    required this.threadRootEventId,
     required this.messages,
     required this.extentRevision,
     required this.messageRevision,
@@ -50,6 +56,8 @@ class _MessageList extends StatefulWidget {
     required this.onToggleReaction,
     required this.onVotePoll,
     required this.onEndPoll,
+    required this.onOpenThread,
+    required this.onReplyInThread,
   });
 
   @override
@@ -921,6 +929,9 @@ class _MessageListState extends State<_MessageList> {
                   .readReceiptsByMessageId[messageMetrics.message.id]
                   ?.isNotEmpty ??
               false,
+          hasThreadSummary:
+              widget.onOpenThread != null &&
+              messageMetrics.message.threadSummary != null,
         );
   }
 
@@ -1008,6 +1019,7 @@ class _MessageListState extends State<_MessageList> {
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
         child: _HistoryPaginationIndicator(
           isLoading: widget.isLoadingPreviousMessages,
+          isThread: widget.threadRootEventId != null,
           chatFontScale: widget.chatFontScale,
         ),
       );
@@ -1037,6 +1049,7 @@ class _MessageListState extends State<_MessageList> {
             onReply: () => widget.onReplyToMessage(message),
             child: _MessageBubble(
               roomId: widget.roomId,
+              threadRootEventId: widget.threadRootEventId,
               message: message,
               maxBubbleWidth: maxBubbleWidth,
               textStyles: messageTextStyles,
@@ -1059,6 +1072,8 @@ class _MessageListState extends State<_MessageList> {
               onToggleReaction: widget.onToggleReaction,
               onVotePoll: widget.onVotePoll,
               onEndPoll: widget.onEndPoll,
+              onOpenThread: widget.onOpenThread,
+              onReplyInThread: widget.onReplyInThread,
             ),
           );
     return Padding(
@@ -2072,6 +2087,7 @@ class _HistoryExtentEstimator {
     required bool showSenderName,
     required bool showAvatar,
     required bool hasReadReceipts,
+    required bool hasThreadSummary,
   }) {
     final outerTopSpacing = showSenderName ? 12.0 : 2.0;
     final bodyStyle = _messageBodyStyleForMessage(
@@ -2153,8 +2169,15 @@ class _HistoryExtentEstimator {
     final avatarHeight = showAvatar ? 30.0 : 0.0;
     final reactionsHeight = _reactionChipsHeight(message);
     final readReceiptHeight = hasReadReceipts ? _readReceiptExtent : 0.0;
+    final threadSummaryHeight = hasThreadSummary
+        ? _ThreadSummaryCard.topGap + _ThreadSummaryCard.height
+        : 0.0;
     final contentHeight =
-        senderHeight + bubbleHeight + reactionsHeight + readReceiptHeight;
+        senderHeight +
+        bubbleHeight +
+        reactionsHeight +
+        threadSummaryHeight +
+        readReceiptHeight;
     return outerTopSpacing +
         (contentHeight > avatarHeight ? contentHeight : avatarHeight);
   }
@@ -2356,10 +2379,12 @@ class _HistoryExtentEstimator {
 
 class _HistoryPaginationIndicator extends StatelessWidget {
   final bool isLoading;
+  final bool isThread;
   final double chatFontScale;
 
   const _HistoryPaginationIndicator({
     required this.isLoading,
+    required this.isThread,
     required this.chatFontScale,
   });
 
@@ -2379,7 +2404,7 @@ class _HistoryPaginationIndicator extends StatelessWidget {
                 ),
               )
             : Text(
-                'Beginning of room',
+                isThread ? 'Beginning of thread' : 'Beginning of room',
                 style: _scaledChatTextStyleOrNull(
                   Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,

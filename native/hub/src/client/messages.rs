@@ -1,6 +1,9 @@
 //! Message, attachment, poll, edit, redaction, forwarding, and reaction actions.
 
-use super::{session::current_client, timeline::ensure_room_timeline};
+use super::{
+    session::current_client,
+    timeline::{TimelineTarget, ensure_room_timeline, ensure_timeline},
+};
 use matrix_sdk::{
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
     room::edit::EditedContent,
@@ -31,13 +34,13 @@ use matrix_sdk_ui::timeline::{
 use std::{path::PathBuf, time::Duration};
 
 pub async fn send_room_message(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     body: String,
     formatted_body: Option<String>,
     mentions: Vec<String>,
     reply_to_event_id: Option<String>,
 ) -> bool {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return false;
     };
     let content = build_message_content(&body, formatted_body, &mentions);
@@ -78,7 +81,7 @@ fn build_message_content(
 }
 
 pub async fn send_room_image(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     file_name: String,
     mime_type: String,
     bytes: Vec<u8>,
@@ -86,7 +89,7 @@ pub async fn send_room_image(
     height: u32,
     reply_to_event_id: Option<String>,
 ) -> bool {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return false;
     };
 
@@ -119,7 +122,7 @@ pub async fn send_room_image(
 }
 
 pub async fn send_room_file(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     file_name: String,
     mime_type: String,
     source_path: String,
@@ -150,7 +153,7 @@ pub async fn send_room_file(
         ));
     }
 
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is unavailable".to_string());
     };
     let parsed_mime_type = mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
@@ -193,14 +196,14 @@ fn format_file_size(bytes: u64) -> String {
 }
 
 pub async fn send_room_audio(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     file_name: String,
     mime_type: String,
     bytes: Vec<u8>,
     duration_millis: u32,
     reply_to_event_id: Option<String>,
 ) -> bool {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return false;
     };
 
@@ -243,13 +246,13 @@ fn parse_optional_reply_to_event_id(
 }
 
 pub async fn edit_room_message(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     event_id: &str,
     body: String,
     formatted_body: Option<String>,
     mentions: Vec<String>,
 ) -> Result<(), String> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
 
@@ -361,8 +364,8 @@ fn positive_uint(value: u32) -> Option<UInt> {
     Some(UInt::from(value))
 }
 
-pub async fn delete_room_message(room_id: &str, event_id: &str) -> Result<(), String> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+pub async fn delete_room_message(target: TimelineTarget<'_>, event_id: &str) -> Result<(), String> {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
 
@@ -385,8 +388,11 @@ pub async fn delete_room_message(room_id: &str, event_id: &str) -> Result<(), St
 /// Resends a local echo that failed to send. Recoverable failures (network)
 /// pause the room's send queue, unrecoverable ones wedge the single request;
 /// both are cleared here so a retry is meaningful in either case.
-pub async fn retry_room_message(room_id: &str, transaction_id: &str) -> Result<(), String> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+pub async fn retry_room_message(
+    target: TimelineTarget<'_>,
+    transaction_id: &str,
+) -> Result<(), String> {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
     let timeline = &room_timeline.timeline;
@@ -406,10 +412,10 @@ pub async fn retry_room_message(room_id: &str, transaction_id: &str) -> Result<(
 
 /// Drops a local echo that has not reached the server.
 pub async fn discard_unsent_room_message(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     transaction_id: &str,
 ) -> Result<(), String> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
     let item_id = TimelineEventItemId::TransactionId(transaction_id.into());
@@ -455,7 +461,7 @@ pub async fn report_room_message(
 }
 
 pub async fn send_room_poll(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     question: String,
     answers: Vec<String>,
     hide_results_until_closed: bool,
@@ -477,7 +483,7 @@ pub async fn send_room_poll(
         return Err("A poll needs at least two answers".to_string());
     }
 
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
     let fallback = poll_fallback_text(question, &answers);
@@ -509,8 +515,8 @@ fn poll_fallback_text(question: &str, answers: &[UnstablePollAnswer]) -> String 
     text
 }
 
-pub async fn end_room_poll(room_id: &str, poll_event_id: &str) -> Result<(), String> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+pub async fn end_room_poll(target: TimelineTarget<'_>, poll_event_id: &str) -> Result<(), String> {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
     let poll_event_id = matrix_sdk::ruma::EventId::parse(poll_event_id)
@@ -526,7 +532,7 @@ pub async fn end_room_poll(room_id: &str, poll_event_id: &str) -> Result<(), Str
 }
 
 pub async fn send_room_poll_vote(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     poll_event_id: &str,
     answer_id: String,
 ) -> Result<(), String> {
@@ -535,7 +541,7 @@ pub async fn send_room_poll_vote(
         return Err("Poll answer cannot be empty".to_string());
     }
 
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
     let poll_event_id = matrix_sdk::ruma::EventId::parse(poll_event_id)
@@ -551,13 +557,13 @@ pub async fn send_room_poll_vote(
 }
 
 pub async fn forward_room_message(
-    source_room_id: &str,
+    source: TimelineTarget<'_>,
     source_event_id: &str,
     target_room_id: &str,
 ) -> Result<(), String> {
     let source_event_id = matrix_sdk::ruma::EventId::parse(source_event_id)
         .map_err(|error| format!("Invalid source event id: {error}"))?;
-    let Some(source_timeline) = ensure_room_timeline(source_room_id).await else {
+    let Some(source_timeline) = ensure_timeline(source).await else {
         return Err("Source room timeline is not available".to_string());
     };
     let source_item = source_timeline
@@ -611,7 +617,7 @@ pub async fn forward_room_message(
 }
 
 pub async fn toggle_room_message_reaction(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     event_id: &str,
     reaction_key: &str,
 ) -> Result<bool, String> {
@@ -620,7 +626,7 @@ pub async fn toggle_room_message_reaction(
         return Err("Reaction cannot be empty".to_string());
     }
 
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
+    let Some(room_timeline) = ensure_timeline(target).await else {
         return Err("Room timeline is not available".to_string());
     };
 

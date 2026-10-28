@@ -1,6 +1,6 @@
 //! Timeline snapshots, local message search, and room media paging.
 
-use super::timeline::{ensure_room_timeline, load_previous_room_messages};
+use super::timeline::{TimelineTarget, ensure_room_timeline, load_previous_room_messages};
 use crate::dto::{ChatMessageData, RoomMediaItemData, RoomMediaPageDirection};
 use std::sync::atomic::Ordering;
 
@@ -57,7 +57,8 @@ pub async fn search_room_messages(
         let backfill_limit = remaining_search_messages
             .min(MESSAGE_SEARCH_BACKFILL_BATCH_SIZE as usize)
             .max(1) as u32;
-        let reached_start = load_previous_room_messages(room_id, backfill_limit).await?;
+        let reached_start =
+            load_previous_room_messages(TimelineTarget::room(room_id), backfill_limit).await?;
         tokio::task::yield_now().await;
         if reached_start {
             let messages = room_timeline.messages.read().await.clone();
@@ -224,9 +225,11 @@ pub async fn load_room_media_page(
                     });
                 }
 
-                let reached_start =
-                    load_previous_room_messages(room_id, ROOM_MEDIA_PAGE_BACKFILL_BATCH_SIZE)
-                        .await?;
+                let reached_start = load_previous_room_messages(
+                    TimelineTarget::room(room_id),
+                    ROOM_MEDIA_PAGE_BACKFILL_BATCH_SIZE,
+                )
+                .await?;
                 tokio::task::yield_now().await;
                 if reached_start {
                     let messages = room_timeline.messages.read().await.clone();

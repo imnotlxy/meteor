@@ -65,14 +65,22 @@ pub fn verification_cancelled(cancellation: &VerificationCancellationData) {
     emit("verification_cancelled", cancellation);
 }
 
-pub fn timeline_changed(room_id: &str, revision: u64) {
+/// `timeline_key` is the room id for a room's main timeline, or the key of a
+/// thread timeline (see `client::TimelineTarget::key`).
+pub fn timeline_changed(timeline_key: &str, revision: u64) {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Payload<'a> {
-        room_id: &'a str,
+        timeline_key: &'a str,
         revision: u64,
     }
-    emit("timeline_changed", &Payload { room_id, revision });
+    emit(
+        "timeline_changed",
+        &Payload {
+            timeline_key,
+            revision,
+        },
+    );
 }
 
 /// Result of downloading the keys of a room's undecryptable messages from key
