@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
@@ -467,17 +468,17 @@ abstract final class Hub {
     'reason': reason,
   });
 
-  static Future<void> forwardMessage({
+  static Future<ForwardMessagesResult> forwardMessages({
     required String sourceRoomId,
     String? sourceThreadRootEventId,
-    required String sourceEventId,
-    required String targetRoomId,
-  }) => _call('forward_message', {
+    required List<String> sourceEventIds,
+    required List<String> targetRoomIds,
+  }) => _decode('forward_messages', {
     'sourceRoomId': sourceRoomId,
     'sourceThreadRootEventId': sourceThreadRootEventId,
-    'sourceEventId': sourceEventId,
-    'targetRoomId': targetRoomId,
-  });
+    'sourceEventIds': sourceEventIds,
+    'targetRoomIds': targetRoomIds,
+  }, ForwardMessagesResult.fromJson);
 
   /// Returns whether the reaction was added (true) or removed (false).
   static Future<bool> toggleReaction({

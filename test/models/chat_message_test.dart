@@ -36,6 +36,7 @@ void main() {
       'isMe': true,
       'canDelete': false,
       'canEdit': false,
+      'canForward': false,
       'isEdited': false,
       'isVoiceMessage': false,
       'isSticker': false,

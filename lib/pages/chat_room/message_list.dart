@@ -19,6 +19,8 @@ class _MessageList extends StatefulWidget {
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<ChatMessage> onEditMessage;
+  final MessageSelectionController selection;
+  final ValueChanged<ChatMessage> onSelectMessage;
   final ValueChanged<String> onOpenReplyTarget;
   final ValueChanged<Set<String>> onMissingReplyReferences;
   final bool Function(String eventId, String key) isReactionTogglePending;
@@ -50,6 +52,8 @@ class _MessageList extends StatefulWidget {
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onEditMessage,
+    required this.selection,
+    required this.onSelectMessage,
     required this.onOpenReplyTarget,
     required this.onMissingReplyReferences,
     required this.isReactionTogglePending,
@@ -237,6 +241,8 @@ class _MessageListState extends State<_MessageList> {
         old.onOpenImage != widget.onOpenImage ||
         old.onReplyToMessage != widget.onReplyToMessage ||
         old.onEditMessage != widget.onEditMessage ||
+        old.selection != widget.selection ||
+        old.onSelectMessage != widget.onSelectMessage ||
         old.onOpenReplyTarget != widget.onOpenReplyTarget ||
         old.onMissingReplyReferences != widget.onMissingReplyReferences ||
         old.isReactionTogglePending != widget.isReactionTogglePending ||
@@ -1043,37 +1049,43 @@ class _MessageListState extends State<_MessageList> {
             message: message,
             textStyle: messageTextStyles.systemStyle,
           )
-        : _SwipeToReply(
-            key: ValueKey('swipe-to-reply-${message.id}'),
-            enabled: message.eventId != null,
-            onReply: () => widget.onReplyToMessage(message),
-            child: _MessageBubble(
-              roomId: widget.roomId,
-              threadRootEventId: widget.threadRootEventId,
-              message: message,
-              maxBubbleWidth: maxBubbleWidth,
-              textStyles: messageTextStyles,
-              chatFontScale: widget.chatFontScale,
-              showSenderName: messageMetrics.isFirstInGroup,
-              showAvatar: !message.isMe && messageMetrics.isFirstInGroup,
-              isFirstInGroup: messageMetrics.isFirstInGroup,
-              isLastInGroup: messageMetrics.isLastInGroup,
-              repliedToMessage: repliedToMessage,
-              readReceipts:
-                  widget.readReceiptsByMessageId[message.id] ?? const [],
-              onOpenUserProfile: widget.onOpenUserProfile,
-              onOpenUserProfileByUserId: widget.onOpenUserProfileByUserId,
-              onMention: widget.onMention,
-              onOpenImage: widget.onOpenImage,
-              onReplyToMessage: widget.onReplyToMessage,
-              onEditMessage: widget.onEditMessage,
-              onOpenReplyTarget: widget.onOpenReplyTarget,
-              isReactionTogglePending: widget.isReactionTogglePending,
-              onToggleReaction: widget.onToggleReaction,
-              onVotePoll: widget.onVotePoll,
-              onEndPoll: widget.onEndPoll,
-              onOpenThread: widget.onOpenThread,
-              onReplyInThread: widget.onReplyInThread,
+        : _SelectableMessageRow(
+            key: ValueKey('selectable-${message.id}'),
+            message: message,
+            selection: widget.selection,
+            child: _SwipeToReply(
+              key: ValueKey('swipe-to-reply-${message.id}'),
+              enabled: message.eventId != null,
+              onReply: () => widget.onReplyToMessage(message),
+              child: _MessageBubble(
+                roomId: widget.roomId,
+                threadRootEventId: widget.threadRootEventId,
+                message: message,
+                maxBubbleWidth: maxBubbleWidth,
+                textStyles: messageTextStyles,
+                chatFontScale: widget.chatFontScale,
+                showSenderName: messageMetrics.isFirstInGroup,
+                showAvatar: !message.isMe && messageMetrics.isFirstInGroup,
+                isFirstInGroup: messageMetrics.isFirstInGroup,
+                isLastInGroup: messageMetrics.isLastInGroup,
+                repliedToMessage: repliedToMessage,
+                readReceipts:
+                    widget.readReceiptsByMessageId[message.id] ?? const [],
+                onOpenUserProfile: widget.onOpenUserProfile,
+                onOpenUserProfileByUserId: widget.onOpenUserProfileByUserId,
+                onMention: widget.onMention,
+                onOpenImage: widget.onOpenImage,
+                onReplyToMessage: widget.onReplyToMessage,
+                onEditMessage: widget.onEditMessage,
+                onSelectMessage: widget.onSelectMessage,
+                onOpenReplyTarget: widget.onOpenReplyTarget,
+                isReactionTogglePending: widget.isReactionTogglePending,
+                onToggleReaction: widget.onToggleReaction,
+                onVotePoll: widget.onVotePoll,
+                onEndPoll: widget.onEndPoll,
+                onOpenThread: widget.onOpenThread,
+                onReplyInThread: widget.onReplyInThread,
+              ),
             ),
           );
     return Padding(

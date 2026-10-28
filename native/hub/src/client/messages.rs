@@ -2,13 +2,15 @@
 
 use super::{
     session::current_client,
-    timeline::{TimelineTarget, ensure_room_timeline, ensure_timeline},
+    timeline::{TimelineTarget, ensure_timeline},
 };
+use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
 use matrix_sdk::{
+    Room, RoomState,
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
     room::edit::EditedContent,
     ruma::{
-        UInt,
+        MilliSecondsSinceUnixEpoch, UInt,
         events::{
             AnyMessageLikeEventContent, Mentions,
             poll::{
@@ -29,7 +31,7 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, EventTimelineItem, TimelineEventItemId,
+    AttachmentConfig, AttachmentSource, EventTimelineItem, TimelineEventItemId, TimelineItemContent,
 };
 use std::{path::PathBuf, time::Duration};
 
@@ -556,64 +558,135 @@ pub async fn send_room_poll_vote(
     Ok(())
 }
 
-pub async fn forward_room_message(
+/// Forwards the selected events of one room or thread timeline to each target
+/// room, in chronological order. Targets are independent: a failure in one
+/// room is reported in its result and does not stop the others.
+pub async fn forward_room_messages(
     source: TimelineTarget<'_>,
-    source_event_id: &str,
-    target_room_id: &str,
-) -> Result<(), String> {
-    let source_event_id = matrix_sdk::ruma::EventId::parse(source_event_id)
-        .map_err(|error| format!("Invalid source event id: {error}"))?;
+    source_event_ids: &[String],
+    target_room_ids: &[String],
+) -> Result<ForwardMessagesResultData, String> {
     let Some(source_timeline) = ensure_timeline(source).await else {
         return Err("Source room timeline is not available".to_string());
     };
-    let source_item = source_timeline
-        .timeline
-        .item_by_event_id(&source_event_id)
-        .await
-        .ok_or_else(|| "The message is no longer available".to_string())?;
 
-    let Some(target_timeline) = ensure_room_timeline(target_room_id).await else {
-        return Err("Destination room timeline is not available".to_string());
-    };
+    let mut forwardable = Vec::with_capacity(source_event_ids.len());
+    let mut skipped_event_ids = Vec::new();
+    for source_event_id in source_event_ids {
+        let item = match matrix_sdk::ruma::EventId::parse(source_event_id) {
+            Ok(event_id) => source_timeline.timeline.item_by_event_id(&event_id).await,
+            Err(_) => None,
+        };
+        match item.as_ref().and_then(|item| {
+            forwardable_content(item.content()).map(|content| (item.timestamp(), content))
+        }) {
+            Some(entry) => forwardable.push(entry),
+            None => skipped_event_ids.push(source_event_id.clone()),
+        }
+    }
+    if forwardable.is_empty() {
+        return Err("None of the selected messages can be forwarded".to_string());
+    }
+    let contents = in_chronological_order(forwardable);
 
-    if let Some(message) = source_item.content().as_message() {
-        let content = RoomMessageEventContent::new(message.msgtype().clone());
-        target_timeline
-            .timeline
-            .send(content.into())
-            .await
-            .map_err(|error| format!("Failed to forward message: {error}"))?;
-        return Ok(());
+    let client = current_client().await?;
+    let mut targets = Vec::with_capacity(target_room_ids.len());
+    for target_room_id in target_room_ids {
+        let (forwarded_count, error) = match joined_room(&client, target_room_id) {
+            Ok(room) => enqueue_forwarded_contents(&room, &contents).await,
+            Err(error) => (0, Some(error)),
+        };
+        targets.push(ForwardTargetResultData {
+            room_id: target_room_id.clone(),
+            forwarded_count,
+            error,
+        });
     }
 
-    if let Some(sticker) = source_item.content().as_sticker() {
+    Ok(ForwardMessagesResultData {
+        targets,
+        skipped_event_ids,
+    })
+}
+
+fn joined_room(client: &matrix_sdk::Client, room_id: &str) -> Result<Room, String> {
+    let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| format!("Invalid room id: {error}"))?;
+    client
+        .get_room(&room_id)
+        .filter(|room| room.state() == RoomState::Joined)
+        .ok_or_else(|| "You are not a member of this room".to_string())
+}
+
+/// Uses the room's send queue rather than a timeline so that forwarding to
+/// many rooms does not build and subscribe a timeline for each of them; an
+/// open timeline of the target room still shows the local echoes.
+async fn enqueue_forwarded_contents(
+    room: &Room,
+    contents: &[AnyMessageLikeEventContent],
+) -> (u32, Option<String>) {
+    let send_queue = room.send_queue();
+    let mut forwarded_count = 0;
+    for content in contents {
+        if let Err(error) = send_queue.send(content.clone()).await {
+            return (
+                forwarded_count,
+                Some(format!("Failed to forward message: {error}")),
+            );
+        }
+        forwarded_count += 1;
+    }
+    (forwarded_count, None)
+}
+
+fn in_chronological_order<T>(mut entries: Vec<(MilliSecondsSinceUnixEpoch, T)>) -> Vec<T> {
+    entries.sort_by_key(|(timestamp, _)| *timestamp);
+    entries.into_iter().map(|(_, content)| content).collect()
+}
+
+/// Whether [`forwardable_content`] would produce content, without cloning it.
+pub(super) fn is_forwardable(content: &TimelineItemContent) -> bool {
+    !content.is_redacted()
+        && (content
+            .as_message()
+            .is_some_and(|message| message_type_is_forwardable(message.msgtype()))
+            || content.as_sticker().is_some()
+            || content.as_poll().is_some())
+}
+
+/// The content of a timeline item as a fresh event: the latest edit, without
+/// reply/thread relations or mentions, so the copy stands on its own and
+/// does not ping anyone again. Media keep their (possibly encrypted) source,
+/// so nothing is re-uploaded.
+fn forwardable_content(content: &TimelineItemContent) -> Option<AnyMessageLikeEventContent> {
+    if content.is_redacted() {
+        return None;
+    }
+    if let Some(message) = content.as_message() {
+        return forwarded_message_content(message.msgtype()).map(Into::into);
+    }
+    if let Some(sticker) = content.as_sticker() {
         let original = sticker.content();
-        let content = StickerEventContent::with_source(
-            original.body.clone(),
-            original.info.clone(),
-            original.source.clone(),
-        );
-        target_timeline
-            .timeline
-            .send(AnyMessageLikeEventContent::Sticker(content))
-            .await
-            .map_err(|error| format!("Failed to forward sticker: {error}"))?;
-        return Ok(());
+        return Some(AnyMessageLikeEventContent::Sticker(
+            StickerEventContent::with_source(
+                original.body.clone(),
+                original.info.clone(),
+                original.source.clone(),
+            ),
+        ));
     }
-
-    if let Some(poll) = source_item.content().as_poll() {
+    content.as_poll().map(|poll| {
         let content: NewUnstablePollStartEventContent = poll.clone().into();
-        target_timeline
-            .timeline
-            .send(AnyMessageLikeEventContent::UnstablePollStart(
-                content.into(),
-            ))
-            .await
-            .map_err(|error| format!("Failed to forward poll: {error}"))?;
-        return Ok(());
-    }
+        AnyMessageLikeEventContent::UnstablePollStart(content.into())
+    })
+}
 
-    Err("This message type cannot be forwarded".to_string())
+fn forwarded_message_content(msgtype: &MessageType) -> Option<RoomMessageEventContent> {
+    message_type_is_forwardable(msgtype).then(|| RoomMessageEventContent::new(msgtype.clone()))
+}
+
+fn message_type_is_forwardable(msgtype: &MessageType) -> bool {
+    !matches!(msgtype, MessageType::VerificationRequest(_))
 }
 
 pub async fn toggle_room_message_reaction(
@@ -650,9 +723,12 @@ pub async fn toggle_room_message_reaction(
 mod tests {
     use super::*;
     use matrix_sdk::ruma::{
-        events::room::message::{
-            AudioMessageEventContent, FileMessageEventContent, NoticeMessageEventContent,
-            UnstableVoiceContentBlock,
+        events::room::{
+            MediaSource,
+            message::{
+                AudioMessageEventContent, FileMessageEventContent, NoticeMessageEventContent,
+                UnstableVoiceContentBlock,
+            },
         },
         owned_mxc_uri,
     };
@@ -703,6 +779,56 @@ mod tests {
     fn empty_text_edit_is_rejected() {
         let msgtype = MessageType::text_plain("old");
         assert!(edited_content_for_message_type(&msgtype, "", None, &[]).is_err());
+    }
+
+    #[test]
+    fn forwarded_text_drops_mentions_and_relations() {
+        let mut original = RoomMessageEventContent::text_html("hi @bob", "<b>hi</b> @bob");
+        original.mentions = Some(Mentions::with_user_ids([matrix_sdk::ruma::owned_user_id!(
+            "@bob:localhost"
+        )]));
+        let Some(forwarded) = forwarded_message_content(&original.msgtype) else {
+            panic!("expected text to be forwardable");
+        };
+        assert!(forwarded.mentions.is_none());
+        assert!(forwarded.relates_to.is_none());
+        assert!(matches!(
+            forwarded.msgtype,
+            MessageType::Text(text)
+                if text.formatted.as_ref().is_some_and(|f| f.body == "<b>hi</b> @bob")
+        ));
+    }
+
+    #[test]
+    fn forwarded_media_keeps_its_source() {
+        let Some(forwarded) = forwarded_message_content(&file_message()) else {
+            panic!("expected a file to be forwardable");
+        };
+        assert!(matches!(
+            forwarded.msgtype,
+            MessageType::File(file)
+                if matches!(&file.source, MediaSource::Plain(uri) if uri == "mxc://localhost/file")
+        ));
+    }
+
+    #[test]
+    fn verification_requests_are_not_forwardable() {
+        let request = MessageType::VerificationRequest(
+            matrix_sdk::ruma::events::room::message::KeyVerificationRequestEventContent::new(
+                "verify".to_owned(),
+                vec![],
+                matrix_sdk::ruma::owned_device_id!("DEVICE"),
+                matrix_sdk::ruma::owned_user_id!("@bob:localhost"),
+            ),
+        );
+        assert!(forwarded_message_content(&request).is_none());
+    }
+
+    #[test]
+    fn forwarded_messages_are_sorted_by_timestamp() {
+        let at = |millis: u32| MilliSecondsSinceUnixEpoch(UInt::from(millis));
+        let ordered = in_chronological_order(vec![(at(30), "c"), (at(10), "a"), (at(20), "b")]);
+        assert_eq!(ordered, ["a", "b", "c"]);
     }
 
     #[test]

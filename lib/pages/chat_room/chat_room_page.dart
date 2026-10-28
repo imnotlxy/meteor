@@ -26,6 +26,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
+import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
@@ -47,6 +48,7 @@ part 'message_audio_repository.dart';
 part 'message_file.dart';
 part 'message_audio_transcription.dart';
 part 'message_text.dart';
+part 'message_selection.dart';
 part 'compose_bar.dart';
 part 'image_pack_picker.dart';
 part 'thread_summary.dart';
@@ -181,6 +183,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   final AudioRecorder _audioRecorder = AudioRecorder();
 
   late final FocusNode _inputFocusNode;
+  final MessageSelectionController _selection = MessageSelectionController();
   late NativeTimeline _timeline;
   late StreamSubscription _timelineChangesSubscription;
   late final StreamSubscription<RoomKeyDownload> _keyDownloadSubscription;
@@ -248,6 +251,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _textController.addListener(_onTextChanged);
     _scrollController.addListener(_onScroll);
     _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+    _selection.addListener(_handleSelectionChanged);
+    HardwareKeyboard.instance.addHandler(_handleSelectionEscape);
     _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
       _onRoomKeyDownload,
     );
@@ -274,6 +279,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _clearPendingReplyJump();
       _resetReadReceiptRetry();
       _keyDownloadError = null;
+      _selection.clear();
       _detachTimeline();
       _attachTimeline();
     }
@@ -283,6 +289,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   void dispose() {
     _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
     _detachTimeline();
+    HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
+    _selection.dispose();
     _keyDownloadSubscription.cancel();
     _readReceiptRetryTimer?.cancel();
     _audioRecorder.dispose();
@@ -819,6 +827,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       }
       _isLoading = false;
     });
+    _selection.syncWith(messages);
     _resolveMissingReplyBackfillTargets();
     _requestRoomMembersForReadReceipts();
     _markLatestLoadedMessageAsRead();
@@ -1731,6 +1740,106 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _inputFocusNode.requestFocus();
   }
 
+  void _handleSelectionChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _startSelection(ChatMessage message) {
+    _inputFocusNode.unfocus();
+    _selection.start(message);
+  }
+
+  /// A global handler rather than a shortcut on a focus node: closing the
+  /// context menu that started selection mode restores focus elsewhere, and
+  /// Escape must work no matter what is focused.
+  bool _handleSelectionEscape(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !_selection.isActive ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    _selection.clear();
+    return true;
+  }
+
+  Future<void> _copySelectedMessages() async {
+    final messages = _selection.selectedIn(_messages);
+    await Clipboard.setData(
+      ClipboardData(text: selectionClipboardText(messages)),
+    );
+    _selection.clear();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            messages.length == 1 ? 'Message copied' : 'Messages copied',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _forwardSelectedMessages() async {
+    final messages = _selection.selectedIn(_messages);
+    if (messages.isEmpty || !_selection.canForwardAll) {
+      return;
+    }
+    final summary = await showForwardMessagePage(
+      context,
+      sourceRoomId: widget.roomId,
+      sourceThreadRootEventId: widget.threadRootEventId,
+      messages: messages,
+    );
+    if (!mounted || summary == null) {
+      return;
+    }
+    _selection.clear();
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(summary)));
+  }
+
+  Future<void> _deleteSelectedMessages() async {
+    final messages = _selection.selectedIn(_messages);
+    if (messages.isEmpty || !_selection.canDeleteAll) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _DeleteMessageDialog(count: messages.length),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    _selection.clear();
+    final roomId = widget.roomId;
+    final threadRootEventId = widget.threadRootEventId;
+    final failures = await countFailures(
+      messages.map((message) => message.eventId!),
+      (eventId) => Hub.deleteMessage(
+        roomId,
+        eventId,
+        threadRootEventId: threadRootEventId,
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    final total = messages.length;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          failures == 0
+              ? (total == 1 ? 'Message deleted' : '$total messages deleted')
+              : "Couldn't delete $failures of $total messages",
+        ),
+      ),
+    );
+  }
+
   void _editMessage(ChatMessage message) {
     if (message.eventId == null || !message.canEdit) {
       return;
@@ -2619,6 +2728,26 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     final colorScheme = Theme.of(context).colorScheme;
     final chatFontScale = settings.chatFontScale;
 
+    final isSelecting = _selection.isActive;
+
+    return PopScope(
+      canPop: !isSelecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _selection.clear();
+        }
+      },
+      child: _buildScaffold(context, colorScheme, chatFontScale),
+    );
+  }
+
+  Widget _buildScaffold(
+    BuildContext context,
+    ColorScheme colorScheme,
+    double chatFontScale,
+  ) {
+    final isSelecting = _selection.isActive;
+
     return Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: colorScheme.surface,
@@ -2626,24 +2755,37 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         color: colorScheme.surface,
         child: Column(
           children: [
-            if (_isThread)
-              _ThreadHeader(
-                roomName: widget.roomName,
-                chatFontScale: chatFontScale,
-                onBack: widget.onBack,
-                backIcon: widget.backIcon,
-              )
-            else
-              _ChatHeader(
-                roomName: widget.roomName,
-                chatFontScale: chatFontScale,
-                onBack: widget.onBack,
-                onSearch: () => unawaited(_openMessageSearch()),
-                onOpenRoomDetails: _openRoomDetails,
-                onOpenThreads: () => unawaited(_openThreadsList()),
-                onLeaveRoom: widget.onLeaveRoom,
-                isLeaveRoomPending: widget.isLeaveRoomPending,
-              ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: isSelecting
+                  ? _SelectionHeader(
+                      key: const ValueKey('selection-header'),
+                      selection: _selection,
+                      onClose: _selection.clear,
+                      onCopy: () => unawaited(_copySelectedMessages()),
+                      onForward: () => unawaited(_forwardSelectedMessages()),
+                      onDelete: () => unawaited(_deleteSelectedMessages()),
+                    )
+                  : _isThread
+                  ? _ThreadHeader(
+                      key: const ValueKey('thread-header'),
+                      roomName: widget.roomName,
+                      chatFontScale: chatFontScale,
+                      onBack: widget.onBack,
+                      backIcon: widget.backIcon,
+                    )
+                  : _ChatHeader(
+                      key: const ValueKey('room-header'),
+                      roomName: widget.roomName,
+                      chatFontScale: chatFontScale,
+                      onBack: widget.onBack,
+                      onSearch: () => unawaited(_openMessageSearch()),
+                      onOpenRoomDetails: _openRoomDetails,
+                      onOpenThreads: () => unawaited(_openThreadsList()),
+                      onLeaveRoom: widget.onLeaveRoom,
+                      isLeaveRoomPending: widget.isLeaveRoomPending,
+                    ),
+            ),
             if (_keyDownloadError case final keyDownloadError?)
               _KeyDownloadErrorBanner(
                 error: keyDownloadError,
@@ -2678,6 +2820,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           onOpenImage: _openImageGallery,
                           onReplyToMessage: _replyToMessage,
                           onEditMessage: _editMessage,
+                          selection: _selection,
+                          onSelectMessage: _startSelection,
                           onOpenReplyTarget: _jumpToReplyTarget,
                           onMissingReplyReferences:
                               _requestMissingReplyMessages,
@@ -2719,29 +2863,35 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       ],
                     ),
             ),
-            _ComposeBar(
-              textController: _textController,
-              focusNode: _inputFocusNode,
-              canSend: _canSend,
-              isPickingImages: _isPickingImages || _isPickingFile,
-              isRecordingVoice: _isRecordingVoice,
-              pendingVoiceRecording: _pendingVoiceRecording,
-              replyingToMessage: _replyingToMessage,
-              editingMessage: _editingMessage,
-              hintText: _isThread ? 'Reply in thread' : 'Write a message',
-              chatFontScale: chatFontScale,
-              onSend: _submitComposeAction,
-              onPickImages: _pickAndSendImages,
-              onPickFile: _pickAndSendFile,
-              onStartVoiceRecording: _startVoiceRecording,
-              onFinishVoiceRecording: _finishVoiceRecording,
-              onClearPendingVoiceRecording: _clearPendingVoiceRecording,
-              onCreatePoll: _showCreatePollDialog,
-              onOpenImagePacks: _openImagePackPicker,
-              onCancelReply: _cancelReply,
-              onCancelEdit: _cancelEdit,
-              mentionSuggestions: _filteredMentionSuggestions,
-              onSelectMention: _selectMention,
+            // Kept mounted while hidden so a half-written draft, reply or
+            // voice recording survives a round trip through selection mode.
+            Visibility(
+              visible: !isSelecting,
+              maintainState: true,
+              child: _ComposeBar(
+                textController: _textController,
+                focusNode: _inputFocusNode,
+                canSend: _canSend,
+                isPickingImages: _isPickingImages || _isPickingFile,
+                isRecordingVoice: _isRecordingVoice,
+                pendingVoiceRecording: _pendingVoiceRecording,
+                replyingToMessage: _replyingToMessage,
+                editingMessage: _editingMessage,
+                hintText: _isThread ? 'Reply in thread' : 'Write a message',
+                chatFontScale: chatFontScale,
+                onSend: _submitComposeAction,
+                onPickImages: _pickAndSendImages,
+                onPickFile: _pickAndSendFile,
+                onStartVoiceRecording: _startVoiceRecording,
+                onFinishVoiceRecording: _finishVoiceRecording,
+                onClearPendingVoiceRecording: _clearPendingVoiceRecording,
+                onCreatePoll: _showCreatePollDialog,
+                onOpenImagePacks: _openImagePackPicker,
+                onCancelReply: _cancelReply,
+                onCancelEdit: _cancelEdit,
+                mentionSuggestions: _filteredMentionSuggestions,
+                onSelectMention: _selectMention,
+              ),
             ),
           ],
         ),

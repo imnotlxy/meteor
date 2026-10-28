@@ -1,6 +1,9 @@
 //! Projection of Matrix timeline events into Dart-facing message models.
 
-use super::{messages::message_type_supports_edit, room_latest_message::room_preview_from_msgtype};
+use super::{
+    messages::{is_forwardable, message_type_supports_edit},
+    room_latest_message::room_preview_from_msgtype,
+};
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
     ChatPollData, ChatThreadSummaryData, ThreadEventPreviewData,
@@ -232,6 +235,7 @@ pub(super) fn timeline_item_to_chat_message(
         // Not `event.is_editable()`: it leaves out notices, which the spec and
         // `Timeline::edit` both allow to be replaced.
         && event.is_own();
+    let can_forward = event_id.is_some() && is_forwardable(content);
     let read_receipt_user_ids = event
         .read_receipts()
         .keys()
@@ -291,6 +295,7 @@ pub(super) fn timeline_item_to_chat_message(
         is_me: event.is_own(),
         can_delete,
         can_edit,
+        can_forward,
         is_edited,
         reactions,
         read_receipt_user_ids,

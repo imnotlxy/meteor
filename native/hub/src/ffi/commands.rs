@@ -353,18 +353,18 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .and_then(|()| unit())
         }
-        "forward_message" => {
-            let a: ForwardMessageArgs = parse(args)?;
-            client::forward_room_message(
+        "forward_messages" => {
+            let a: ForwardMessagesArgs = parse(args)?;
+            let result = client::forward_room_messages(
                 client::TimelineTarget {
                     room_id: &a.source_room_id,
                     thread_root_event_id: a.source_thread_root_event_id.as_deref(),
                 },
-                &a.source_event_id,
-                &a.target_room_id,
+                &a.source_event_ids,
+                &a.target_room_ids,
             )
-            .await
-            .and_then(|()| unit())
+            .await?;
+            CommandOutput::json(&result)
         }
         "toggle_reaction" => {
             let a: ToggleReactionArgs = parse(args)?;
@@ -1041,11 +1041,11 @@ struct ReportMessageArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ForwardMessageArgs {
+struct ForwardMessagesArgs {
     source_room_id: String,
     source_thread_root_event_id: Option<String>,
-    source_event_id: String,
-    target_room_id: String,
+    source_event_ids: Vec<String>,
+    target_room_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]

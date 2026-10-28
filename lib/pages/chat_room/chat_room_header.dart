@@ -11,6 +11,7 @@ class _ChatHeader extends StatelessWidget {
   final bool isLeaveRoomPending;
 
   const _ChatHeader({
+    super.key,
     required this.roomName,
     required this.chatFontScale,
     required this.onSearch,
@@ -195,6 +196,7 @@ class _ThreadHeader extends StatelessWidget {
   final IconData backIcon;
 
   const _ThreadHeader({
+    super.key,
     required this.roomName,
     required this.chatFontScale,
     required this.onBack,

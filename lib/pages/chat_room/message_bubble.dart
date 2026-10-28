@@ -7,6 +7,7 @@ enum _MessageContextAction {
   selectText,
   copy,
   forward,
+  select,
   report,
   delete,
   transcribeAudio,
@@ -329,6 +330,7 @@ class _MessageBubble extends StatelessWidget {
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<ChatMessage> onReplyToMessage;
   final ValueChanged<ChatMessage> onEditMessage;
+  final ValueChanged<ChatMessage> onSelectMessage;
   final ValueChanged<String> onOpenReplyTarget;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key) onToggleReaction;
@@ -356,6 +358,7 @@ class _MessageBubble extends StatelessWidget {
     required this.onOpenImage,
     required this.onReplyToMessage,
     required this.onEditMessage,
+    required this.onSelectMessage,
     required this.onOpenReplyTarget,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
@@ -792,20 +795,18 @@ class _MessageBubble extends StatelessWidget {
       case _MessageContextAction.copy:
         await _copyMessageBody(context);
       case _MessageContextAction.forward:
-        final destinationName = await Navigator.of(context).push<String>(
-          MaterialPageRoute(
-            builder: (context) => ForwardMessagePage(
-              sourceRoomId: roomId,
-              sourceThreadRootEventId: threadRootEventId,
-              message: message,
-            ),
-          ),
+        final summary = await showForwardMessagePage(
+          context,
+          sourceRoomId: roomId,
+          sourceThreadRootEventId: threadRootEventId,
+          messages: [message],
         );
-        if (context.mounted && destinationName != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Message forwarded to $destinationName')),
-          );
+        if (context.mounted && summary != null) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(summary)));
         }
+      case _MessageContextAction.select:
+        onSelectMessage(message);
       case _MessageContextAction.report:
         await _confirmAndReportMessage(context);
       case _MessageContextAction.delete:
@@ -948,12 +949,20 @@ class _MessageBubble extends StatelessWidget {
             ),
           ),
         ],
-        if (message.eventId != null && !message.isSystem)
+        if (message.canForward)
           const PopupMenuItem(
             value: _MessageContextAction.forward,
             child: ListTile(
               leading: Icon(Icons.forward_outlined),
               title: Text('Forward'),
+            ),
+          ),
+        if (MessageSelectionController.isSelectable(message))
+          const PopupMenuItem(
+            value: _MessageContextAction.select,
+            child: ListTile(
+              leading: Icon(Icons.check_circle_outline),
+              title: Text('Select'),
             ),
           ),
         if (message.hasAudio &&
@@ -1807,16 +1816,18 @@ class _SendFailedCaption extends StatelessWidget {
 }
 
 class _DeleteMessageDialog extends StatelessWidget {
-  const _DeleteMessageDialog();
+  final int count;
+
+  const _DeleteMessageDialog({this.count = 1});
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: const Text('Delete message?'),
-      content: const Text(
-        'The message will be removed for everyone in this room. '
-        'This cannot be undone.',
+      title: Text(count == 1 ? 'Delete message?' : 'Delete $count messages?'),
+      content: Text(
+        '${count == 1 ? 'The message' : 'These messages'} will be removed for '
+        'everyone in this room. This cannot be undone.',
       ),
       actions: [
         TextButton(

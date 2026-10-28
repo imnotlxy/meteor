@@ -123,6 +123,7 @@ class ChatMessage {
   final bool isMe;
   final bool canDelete;
   final bool canEdit;
+  final bool canForward;
   final bool isEdited;
   final List<ChatMessageReaction> reactions;
   final List<String> readReceiptUserIds;
@@ -219,6 +220,7 @@ class ChatMessage {
     this.isMe = false,
     this.canDelete = false,
     this.canEdit = false,
+    this.canForward = false,
     this.isEdited = false,
     this.reactions = const [],
     this.readReceiptUserIds = const [],
@@ -263,6 +265,7 @@ class ChatMessage {
       isMe: json.boolean('isMe'),
       canDelete: json.boolean('canDelete'),
       canEdit: json.boolean('canEdit'),
+      canForward: json.boolean('canForward'),
       isEdited: json.boolean('isEdited'),
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
       readReceiptUserIds: json.stringList('readReceiptUserIds'),

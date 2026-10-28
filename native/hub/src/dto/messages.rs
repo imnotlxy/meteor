@@ -53,6 +53,7 @@ pub struct ChatMessageData {
     pub is_me: bool,
     pub can_delete: bool,
     pub can_edit: bool,
+    pub can_forward: bool,
     pub is_edited: bool,
     pub reactions: Vec<ChatMessageReactionData>,
     pub read_receipt_user_ids: Vec<String>,
@@ -134,4 +135,21 @@ pub struct RoomThreadData {
 pub struct RoomThreadsPageData {
     pub threads: Vec<RoomThreadData>,
     pub end_reached: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardMessagesResultData {
+    pub targets: Vec<ForwardTargetResultData>,
+    /// Selected events that were no longer loaded or cannot be forwarded.
+    pub skipped_event_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardTargetResultData {
+    pub room_id: String,
+    pub forwarded_count: u32,
+    /// Set when not every message could be queued for this room.
+    pub error: Option<String>,
 }
