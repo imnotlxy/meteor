@@ -151,7 +151,7 @@ class _ComposeModePreview extends StatelessWidget {
     final accentColor = isEditing ? colorScheme.tertiary : colorScheme.primary;
     final icon = isEditing ? Icons.edit_rounded : Icons.reply_rounded;
     final title = isEditing
-        ? 'Editing message'
+        ? (message.hasAttachment ? 'Editing caption' : 'Editing message')
         : 'Replying to ${message.senderName}';
     final tooltip = isEditing ? 'Cancel edit' : 'Cancel reply';
 

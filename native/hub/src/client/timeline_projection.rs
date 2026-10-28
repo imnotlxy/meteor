@@ -1,5 +1,6 @@
 //! Projection of Matrix timeline events into Dart-facing message models.
 
+use super::messages::message_type_supports_edit;
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
     ChatPollData,
@@ -206,18 +207,17 @@ pub(super) fn timeline_item_to_chat_message(
         } else {
             permissions.can_redact_others
         };
-    let is_supported_edit_type = content.as_message().is_some_and(|message| {
-        matches!(
-            message.msgtype(),
-            MessageType::Text(_) | MessageType::Emote(_) | MessageType::Image(_)
-        )
-    });
+    let is_supported_edit_type = content
+        .as_message()
+        .is_some_and(|message| message_type_supports_edit(message.msgtype()));
     let can_edit = event_id.is_some()
         && !is_system
         && !content.is_redacted()
         && permissions.can_send_room_message
         && is_supported_edit_type
-        && event.is_editable();
+        // Not `event.is_editable()`: it leaves out notices, which the spec and
+        // `Timeline::edit` both allow to be replaced.
+        && event.is_own();
     let read_receipt_user_ids = event
         .read_receipts()
         .keys()
@@ -542,7 +542,13 @@ fn text_block_plain_text(value: &serde_json::Value) -> Option<String> {
     })
 }
 
+/// Local echoes have no original JSON, so the SDK's parsed reply details are
+/// preferred; the raw JSON still covers events whose content could not be
+/// parsed as a message, e.g. ones that failed to decrypt.
 fn reply_to_event_id(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> Option<String> {
+    if let Some(in_reply_to) = event.content().in_reply_to() {
+        return Some(in_reply_to.event_id.to_string());
+    }
     let raw_json_str = event.original_json()?.json().get();
     let json: serde_json::Value = serde_json::from_str(raw_json_str).ok()?;
     json.get("content")?
@@ -594,6 +600,14 @@ fn message_body_and_media_previews(
             None,
             None,
             file_preview_data(file),
+            message.is_edited(),
+        ),
+        MessageType::Video(video) => (
+            video.caption().unwrap_or("").to_owned(),
+            video.formatted_caption().and_then(html_formatted_body),
+            None,
+            None,
+            video_file_preview_data(video),
             message.is_edited(),
         ),
         MessageType::Text(text) => (
@@ -705,6 +719,20 @@ fn file_preview_data(
     Some(MessageFilePreviewData {
         source: serde_json::to_string(&file.source).ok()?,
         name: file.filename().to_owned(),
+        mime_type: info.and_then(|info| info.mimetype.clone()),
+        size: info.and_then(|info| info.size).map(u64::from),
+    })
+}
+
+/// Videos have no inline player yet, so they are offered as a downloadable
+/// file alongside their caption.
+fn video_file_preview_data(
+    video: &matrix_sdk::ruma::events::room::message::VideoMessageEventContent,
+) -> Option<MessageFilePreviewData> {
+    let info = video.info.as_deref();
+    Some(MessageFilePreviewData {
+        source: serde_json::to_string(&video.source).ok()?,
+        name: video.filename().to_owned(),
         mime_type: info.and_then(|info| info.mimetype.clone()),
         size: info.and_then(|info| info.size).map(u64::from),
     })

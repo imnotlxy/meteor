@@ -272,7 +272,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   void _onTextChanged() {
     final canSend =
         _textController.text.trim().isNotEmpty ||
-        _pendingVoiceRecording != null;
+        _pendingVoiceRecording != null ||
+        (_editingMessage?.hasAttachment ?? false);
     if (canSend != _canSend) {
       setState(() {
         _canSend = canSend;
@@ -1619,7 +1620,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     final message = _editingMessage;
     final eventId = message?.eventId;
     final rawText = _textController.text.trim();
-    if (message == null || eventId == null || rawText.isEmpty) {
+    if (message == null ||
+        eventId == null ||
+        (rawText.isEmpty && !message.hasAttachment)) {
       return;
     }
 
@@ -1678,7 +1681,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       offset: _textController.text.length,
     );
     setState(() {
-      _canSend = _textController.text.trim().isNotEmpty;
+      _canSend =
+          _textController.text.trim().isNotEmpty || message.hasAttachment;
       _pendingVoiceRecording = null;
       _replyingToMessage = null;
       _editingMessage = message;

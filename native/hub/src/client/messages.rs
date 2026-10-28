@@ -7,7 +7,7 @@ use matrix_sdk::{
     ruma::{
         UInt,
         events::{
-            AnyMessageLikeEventContent,
+            AnyMessageLikeEventContent, Mentions,
             poll::{
                 start::PollKind,
                 unstable_end::UnstablePollEndEventContent,
@@ -18,7 +18,8 @@ use matrix_sdk::{
                 },
             },
             room::message::{
-                MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+                FormattedBody, MessageType, RoomMessageEventContent,
+                RoomMessageEventContentWithoutRelation,
             },
         },
     },
@@ -247,11 +248,6 @@ pub async fn edit_room_message(
     formatted_body: Option<String>,
     mentions: Vec<String>,
 ) -> Result<(), String> {
-    let body = body.trim();
-    if body.is_empty() {
-        return Err("Edited message cannot be empty".to_string());
-    }
-
     let Some(room_timeline) = ensure_room_timeline(room_id).await else {
         return Err("Room timeline is not available".to_string());
     };
@@ -263,50 +259,97 @@ pub async fn edit_room_message(
         .item_by_event_id(&event_id)
         .await
         .ok_or_else(|| "Message is not available in the timeline".to_string())?;
-    let item_id = item.identifier();
-    let edited_content = edit_content_for_timeline_item(&item, body, formatted_body, &mentions);
+    let msgtype = item
+        .content()
+        .as_message()
+        .map(|message| message.msgtype())
+        .ok_or_else(|| "Only messages can be edited".to_string())?;
+    let edited_content =
+        edited_content_for_message_type(msgtype, body.trim(), formatted_body, &mentions)?;
 
     room_timeline
         .timeline
-        .edit(&item_id, edited_content)
+        .edit(&item.identifier(), edited_content)
         .await
         .map_err(|error| format!("Failed to edit message: {error}"))
 }
 
-fn edit_content_for_timeline_item(
-    item: &EventTimelineItem,
+/// Whether the body (text-like messages) or caption (media messages) of a
+/// message of this type can be replaced by an edit.
+///
+/// Voice messages are excluded: they are sent without a caption and no client
+/// shows one, so an edit would only ever add invisible text.
+pub(super) fn message_type_supports_edit(msgtype: &MessageType) -> bool {
+    match msgtype {
+        MessageType::Text(_)
+        | MessageType::Emote(_)
+        | MessageType::Notice(_)
+        | MessageType::Image(_)
+        | MessageType::File(_)
+        | MessageType::Video(_) => true,
+        MessageType::Audio(audio) => audio.voice.is_none(),
+        _ => false,
+    }
+}
+
+/// Builds the replacement content, keeping the original msgtype: text-like
+/// messages get a new body, while media messages only get a new caption so the
+/// attachment itself is preserved. An empty caption removes it.
+fn edited_content_for_message_type(
+    msgtype: &MessageType,
     body: &str,
     formatted_body: Option<String>,
     mentions: &[String],
-) -> EditedContent {
-    let is_image_message = item
-        .content()
-        .as_message()
-        .is_some_and(|message| matches!(message.msgtype(), MessageType::Image(_)));
-
-    if is_image_message {
-        return EditedContent::MediaCaption {
-            caption: Some(body.to_string()),
-            formatted_caption: None,
-            mentions: None,
-        };
+) -> Result<EditedContent, String> {
+    if !message_type_supports_edit(msgtype) {
+        return Err("This message type cannot be edited".to_string());
     }
 
-    let mut content = match formatted_body {
-        Some(html) => RoomMessageEventContentWithoutRelation::text_html(body, html),
-        None => RoomMessageEventContentWithoutRelation::text_plain(body),
-    };
-    if !mentions.is_empty() {
-        let user_ids = mentions
-            .iter()
-            .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
-            .collect::<Vec<_>>();
-        if !user_ids.is_empty() {
-            content =
-                content.add_mentions(matrix_sdk::ruma::events::Mentions::with_user_ids(user_ids));
+    let mentions = mentions_from_user_ids(mentions);
+    let content = match (msgtype, formatted_body) {
+        (MessageType::Text(_), Some(html)) => {
+            RoomMessageEventContentWithoutRelation::text_html(body, html)
         }
+        (MessageType::Text(_), None) => RoomMessageEventContentWithoutRelation::text_plain(body),
+        (MessageType::Emote(_), Some(html)) => {
+            RoomMessageEventContentWithoutRelation::emote_html(body, html)
+        }
+        (MessageType::Emote(_), None) => RoomMessageEventContentWithoutRelation::emote_plain(body),
+        (MessageType::Notice(_), Some(html)) => {
+            RoomMessageEventContentWithoutRelation::notice_html(body, html)
+        }
+        (MessageType::Notice(_), None) => {
+            RoomMessageEventContentWithoutRelation::notice_plain(body)
+        }
+        (_, formatted_body) => {
+            let caption = (!body.is_empty()).then(|| body.to_owned());
+            let formatted_caption = caption
+                .as_ref()
+                .and(formatted_body)
+                .map(FormattedBody::html);
+            return Ok(EditedContent::MediaCaption {
+                caption,
+                formatted_caption,
+                mentions,
+            });
+        }
+    };
+
+    if body.is_empty() {
+        return Err("Edited message cannot be empty".to_string());
     }
-    EditedContent::RoomMessage(content)
+    Ok(EditedContent::RoomMessage(match mentions {
+        Some(mentions) => content.add_mentions(mentions),
+        None => content,
+    }))
+}
+
+fn mentions_from_user_ids(user_ids: &[String]) -> Option<Mentions> {
+    let user_ids = user_ids
+        .iter()
+        .filter_map(|id| matrix_sdk::ruma::UserId::parse(id.as_str()).ok())
+        .collect::<Vec<_>>();
+    (!user_ids.is_empty()).then(|| Mentions::with_user_ids(user_ids))
 }
 
 fn positive_uint(value: u32) -> Option<UInt> {
@@ -579,4 +622,74 @@ pub async fn toggle_room_message_reaction(
         .toggle_reaction(&item_id, reaction_key)
         .await
         .map_err(|error| format!("Failed to update reaction: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_sdk::ruma::{
+        events::room::message::{
+            AudioMessageEventContent, FileMessageEventContent, NoticeMessageEventContent,
+            UnstableVoiceContentBlock,
+        },
+        owned_mxc_uri,
+    };
+
+    fn file_message() -> MessageType {
+        MessageType::File(FileMessageEventContent::plain(
+            "report.pdf".to_owned(),
+            owned_mxc_uri!("mxc://localhost/file"),
+        ))
+    }
+
+    #[test]
+    fn notice_edit_keeps_notice_msgtype() {
+        let msgtype = MessageType::Notice(NoticeMessageEventContent::plain("old"));
+        let Ok(EditedContent::RoomMessage(content)) =
+            edited_content_for_message_type(&msgtype, "new", None, &[])
+        else {
+            panic!("expected a room message edit");
+        };
+        assert!(matches!(content.msgtype, MessageType::Notice(notice) if notice.body == "new"));
+    }
+
+    #[test]
+    fn file_edit_replaces_only_the_caption() {
+        let Ok(EditedContent::MediaCaption { caption, .. }) =
+            edited_content_for_message_type(&file_message(), "Q3 numbers", None, &[])
+        else {
+            panic!("expected a caption edit");
+        };
+        assert_eq!(caption.as_deref(), Some("Q3 numbers"));
+    }
+
+    #[test]
+    fn empty_media_caption_removes_it() {
+        let Ok(EditedContent::MediaCaption {
+            caption,
+            formatted_caption,
+            ..
+        }) = edited_content_for_message_type(&file_message(), "", Some("<b>x</b>".into()), &[])
+        else {
+            panic!("expected a caption edit");
+        };
+        assert!(caption.is_none());
+        assert!(formatted_caption.is_none());
+    }
+
+    #[test]
+    fn empty_text_edit_is_rejected() {
+        let msgtype = MessageType::text_plain("old");
+        assert!(edited_content_for_message_type(&msgtype, "", None, &[]).is_err());
+    }
+
+    #[test]
+    fn voice_messages_are_not_editable() {
+        let mut voice = AudioMessageEventContent::plain(
+            "voice.ogg".to_owned(),
+            owned_mxc_uri!("mxc://localhost/voice"),
+        );
+        voice.voice = Some(UnstableVoiceContentBlock::new());
+        assert!(!message_type_supports_edit(&MessageType::Audio(voice)));
+    }
 }

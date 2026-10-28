@@ -136,6 +136,10 @@ class ChatMessage {
 
   bool get hasPoll => poll != null;
 
+  /// Media messages keep their attachment when edited; only the caption, which
+  /// may be empty, is replaced.
+  bool get hasAttachment => hasImage || hasAudio || hasFile;
+
   Duration? get audioDuration => audioDurationMillis == null
       ? null
       : Duration(milliseconds: audioDurationMillis!);
