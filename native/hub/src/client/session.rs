@@ -2,6 +2,9 @@
 
 use super::{
     describe_error,
+    presence::{
+        clear_presence_state, register_presence_handler, spawn_presence_batch_worker, sync_presence,
+    },
     rooms::{
         push_room_list_update_for_client, request_room_list_refresh, retry_failed_read_receipts,
         spawn_room_list_refresh_worker,
@@ -613,6 +616,7 @@ pub async fn logout() -> LogoutResponse {
 
     clear_room_timelines().await;
     clear_space_state();
+    clear_presence_state();
     remove_stored_session();
 
     if logout_ok {
@@ -1004,6 +1008,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     clear_room_timelines().await;
     clear_space_state();
     clear_verification_state().await;
+    clear_presence_state();
 
     let mut client_guard = CLIENT.write().await;
     *client_guard = Some(client.clone());
@@ -1016,6 +1021,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
 
     let _ = client.event_cache().subscribe();
     register_verification_handlers(&client);
+    register_presence_handler(&client);
 
     set_sync_state(SyncState::Updating);
     // Send the locally cached room list before any network work so the UI is
@@ -1023,6 +1029,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     push_room_list_update_for_client(&client).await;
 
     spawn_room_list_refresh_worker(client.clone(), cancel.clone());
+    spawn_presence_batch_worker(cancel.clone());
 
     let sync_client = client.clone();
     let sync_cancel = cancel.clone();
@@ -1036,7 +1043,9 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
         let mut next_batch: Option<String> = None;
         let mut backoff_secs = 1u64;
         loop {
-            let mut settings = SyncSettings::default().timeout(Duration::from_secs(2));
+            let mut settings = SyncSettings::default()
+                .timeout(Duration::from_secs(2))
+                .set_presence(sync_presence());
             if let Some(token) = &next_batch {
                 settings = settings.token(token.clone());
             }

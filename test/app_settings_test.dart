@@ -59,4 +59,18 @@ void main() {
     await restored.load();
     expect(restored.treatMessagesAsMarkdown, isTrue);
   });
+
+  test('online status is shared by default and the choice persists', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.shareOnlineStatus, isTrue);
+
+    await settings.setShareOnlineStatus(false);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['shareOnlineStatus'], false);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.shareOnlineStatus, isFalse);
+  });
 }

@@ -15,6 +15,8 @@ import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/own_presence_reporter.dart';
+import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/push/fcm_push_provider.dart';
 import 'package:meteor/services/push/push_manager.dart'
     show PushManager, PushManagerScope;
@@ -67,6 +69,7 @@ class _MainAppState extends State<MainApp> {
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late final PushManager _pushManager;
+  late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
   late AppAccentColor _themeAccentColor;
   late bool _themeUsePureBackground;
@@ -88,6 +91,8 @@ class _MainAppState extends State<MainApp> {
     _notificationCoordinator.onOpenRoom = _handleNotificationOpenRoom;
     _pushManager = PushManager(settings: _settings, dataDir: widget.dataDir);
     _pushManager.onOpenRoom = _handleNotificationOpenRoom;
+    _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
+    PresenceStore.instance.start();
     _themeMode = _settings.themeMode;
     _themeAccentColor = _settings.accentColor;
     _themeUsePureBackground = _settings.usePureBackground;
@@ -97,7 +102,10 @@ class _MainAppState extends State<MainApp> {
     unawaited(_settings.load().then((_) => _pushManager.start()));
     unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
-      onStateChange: _notificationCoordinator.setLifecycle,
+      onStateChange: (state) {
+        _notificationCoordinator.setLifecycle(state);
+        _ownPresenceReporter.setLifecycle(state);
+      },
       onExitRequested: () async {
         await _notificationCoordinator.stop();
         return AppExitResponse.exit;
@@ -105,10 +113,12 @@ class _MainAppState extends State<MainApp> {
     );
     _loginCompletedSubscription = HubEvents.loginCompleted.listen((result) {
       if (result.success) {
+        _handleSessionStarted();
         _showRootScreen(AppAuthState.authenticated);
       }
     });
     _loggedOutSubscription = HubEvents.loggedOut.listen((_) {
+      PresenceStore.instance.clear();
       _showRootScreen(AppAuthState.unauthenticated);
     });
     _sessionRestoreSubscription = HubEvents.sessionRestored.listen(
@@ -133,6 +143,7 @@ class _MainAppState extends State<MainApp> {
     _verificationCancelledSubscription.cancel();
     unawaited(_notificationCoordinator.stop());
     _pushManager.dispose();
+    _ownPresenceReporter.dispose();
     _pendingOpenRoomIdNotifier.dispose();
     _pendingSasRequestsNotifier.dispose();
     _incomingSasNotifier.dispose();
@@ -458,8 +469,14 @@ class _MainAppState extends State<MainApp> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _handleSessionStarted() {
+    _ownPresenceReporter.sessionStarted();
+    PresenceStore.instance.reload();
+  }
+
   void _handleSessionRestore(bool restored) {
     if (restored) {
+      _handleSessionStarted();
       _showRootScreen(AppAuthState.authenticated);
       return;
     }

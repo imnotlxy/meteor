@@ -473,7 +473,7 @@ class _SelectableAvatar extends StatelessWidget {
             name: room.name,
             avatarUrl: room.avatarUrl,
             roomId: room.id,
-            presenceState: room.presenceState,
+            presenceUserId: room.directUserId,
             radius: 22,
           ),
           PositionedDirectional(

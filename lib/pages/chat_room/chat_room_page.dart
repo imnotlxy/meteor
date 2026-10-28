@@ -37,10 +37,12 @@ import 'package:meteor/services/formatting/message_composer.dart';
 import 'package:meteor/services/formatting/message_html.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
+import 'package:meteor/widgets/user_presence.dart';
 
 part 'chat_room_header.dart';
 part 'message_list.dart';
@@ -131,6 +133,9 @@ class ChatRoomPage extends StatefulWidget {
   final String roomId;
   final String roomName;
   final String? threadRootEventId;
+
+  /// The other member of a direct chat; the header shows their presence.
+  final String? directUserId;
   final VoidCallback? onBack;
   final IconData backIcon;
   final VoidCallback? onEnterTwoPane;
@@ -143,6 +148,7 @@ class ChatRoomPage extends StatefulWidget {
     required this.roomId,
     required this.roomName,
     this.threadRootEventId,
+    this.directUserId,
     this.onBack,
     this.backIcon = Icons.arrow_back,
     this.onEnterTwoPane,
@@ -2720,6 +2726,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                   : _ChatHeader(
                       key: const ValueKey('room-header'),
                       roomName: widget.roomName,
+                      directUserId: widget.directUserId,
                       chatFontScale: chatFontScale,
                       onBack: widget.onBack,
                       onSearch: () => unawaited(_openMessageSearch()),

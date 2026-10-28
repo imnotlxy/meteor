@@ -35,6 +35,53 @@ ColorScheme buildAppColorScheme({
   };
 }
 
+/// Presence indicator colors. Green and amber are the conventional "online"
+/// and "idle" signals across chat apps, which no [ColorScheme] role carries.
+@immutable
+class PresenceColors extends ThemeExtension<PresenceColors> {
+  const PresenceColors({required this.online, required this.idle});
+
+  static const light = PresenceColors(
+    online: Color(0xFF2E9D4A),
+    idle: Color(0xFFE09B00),
+  );
+  static const dark = PresenceColors(
+    online: Color(0xFF5BD27A),
+    idle: Color(0xFFFFC23D),
+  );
+
+  final Color online;
+  final Color idle;
+
+  static PresenceColors of(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.extension<PresenceColors>() ??
+        switch (theme.brightness) {
+          Brightness.light => light,
+          Brightness.dark => dark,
+        };
+  }
+
+  @override
+  PresenceColors copyWith({Color? online, Color? idle}) {
+    return PresenceColors(
+      online: online ?? this.online,
+      idle: idle ?? this.idle,
+    );
+  }
+
+  @override
+  PresenceColors lerp(PresenceColors? other, double t) {
+    if (other == null) {
+      return this;
+    }
+    return PresenceColors(
+      online: Color.lerp(online, other.online, t)!,
+      idle: Color.lerp(idle, other.idle, t)!,
+    );
+  }
+}
+
 ThemeData buildAppTheme({
   required ColorScheme colorScheme,
   List<String>? fontFamilyFallback,
@@ -43,6 +90,12 @@ ThemeData buildAppTheme({
 
   return ThemeData(
     colorScheme: colorScheme,
+    extensions: [
+      switch (colorScheme.brightness) {
+        Brightness.light => PresenceColors.light,
+        Brightness.dark => PresenceColors.dark,
+      },
+    ],
     fontFamilyFallback: fontFamilyFallback,
     scaffoldBackgroundColor: colorScheme.surface,
     canvasColor: colorScheme.surface,

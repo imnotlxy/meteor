@@ -4,7 +4,7 @@
 use super::runtime::post_event;
 use crate::dto::{
     LoginResponse, RoomSummaryData, SpaceRoomData, SpaceRoomListData, SyncStatusData,
-    VerificationCancellationData, VerificationStatusResponse,
+    UserPresenceData, VerificationCancellationData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -61,6 +61,12 @@ pub fn space_list(spaces: &[SpaceRoomData]) {
 /// Full snapshot of a space room list opened with `open_space_room_list`.
 pub fn space_room_list(list: &SpaceRoomListData) {
     emit("space_room_list", list);
+}
+
+/// A batch of users whose presence changed, coalesced so a sync carrying many
+/// presence updates reaches Dart as one event.
+pub fn presence_changed(presences: &[UserPresenceData]) {
+    emit("presence_changed", &presences);
 }
 
 pub fn ignored_users(user_ids: &[String]) {

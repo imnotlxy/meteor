@@ -2,6 +2,7 @@ part of 'chat_room_page.dart';
 
 class _ChatHeader extends StatelessWidget {
   final String roomName;
+  final String? directUserId;
   final double chatFontScale;
   final VoidCallback? onBack;
   final VoidCallback onSearch;
@@ -13,6 +14,7 @@ class _ChatHeader extends StatelessWidget {
   const _ChatHeader({
     super.key,
     required this.roomName,
+    this.directUserId,
     required this.chatFontScale,
     required this.onSearch,
     required this.onOpenRoomDetails,
@@ -66,25 +68,95 @@ class _ChatHeader extends StatelessWidget {
   }
 
   Widget _buildRoomTitle(BuildContext context) {
+    final directUserId = this.directUserId;
+    final title = Text(
+      roomName,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: _scaledChatTextStyleOrNull(
+        Theme.of(context).textTheme.titleMedium
+            ?.copyWith(fontWeight: FontWeight.w600),
+        chatFontScale,
+      ),
+    );
+
     return InkWell(
       onTap: onOpenRoomDetails,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Align(
           alignment: AlignmentDirectional.centerStart,
-          child: Text(
-            roomName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _scaledChatTextStyleOrNull(
-              Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w600),
-              chatFontScale,
-            ),
-          ),
+          child: directUserId == null
+              ? title
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    title,
+                    _ChatHeaderPresence(userId: directUserId),
+                  ],
+                ),
         ),
       ),
+    );
+  }
+}
+
+/// The direct chat partner's presence under the room name; collapses to
+/// nothing when presence is unknown, e.g. on servers that disable it.
+class _ChatHeaderPresence extends StatefulWidget {
+  final String userId;
+
+  const _ChatHeaderPresence({required this.userId});
+
+  @override
+  State<_ChatHeaderPresence> createState() => _ChatHeaderPresenceState();
+}
+
+class _ChatHeaderPresenceState extends State<_ChatHeaderPresence> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(PresenceStore.instance.refresh(widget.userId));
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChatHeaderPresence oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.userId != widget.userId) {
+      unawaited(PresenceStore.instance.refresh(widget.userId));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return UserPresenceBuilder(
+      userId: widget.userId,
+      builder: (context, presence) {
+        if (!presence.isKnown) {
+          return const SizedBox.shrink();
+        }
+        return Row(
+          children: [
+            if (PresenceDot.isShownFor(presence.state)) ...[
+              PresenceDot(state: presence.state, size: 8),
+              const SizedBox(width: 6),
+            ],
+            Expanded(
+              child: PresenceStatusText(
+                presence: presence,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

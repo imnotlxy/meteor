@@ -494,6 +494,20 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             unit()
         }
         "ignored_users" => CommandOutput::json(&client::ignored_users().await?),
+        "user_presence" => {
+            let a: UserArgs = parse(args)?;
+            CommandOutput::json(&client::user_presence(a.user_id).await?)
+        }
+        "user_presences" => {
+            let a: UserPresencesArgs = parse(args)?;
+            CommandOutput::json(&client::user_presences(a.user_ids).await?)
+        }
+        "set_own_presence" => {
+            let a: SetOwnPresenceArgs = parse(args)?;
+            client::set_own_presence(a.presence)
+                .await
+                .and_then(|()| unit())
+        }
         "set_user_ignored" => {
             let a: SetUserIgnoredArgs = parse(args)?;
             client::set_user_ignored(&a.user_id, a.ignored)
@@ -1102,6 +1116,18 @@ struct JoinRoomArgs {
 struct SetUserIgnoredArgs {
     user_id: String,
     ignored: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UserPresencesArgs {
+    user_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetOwnPresenceArgs {
+    presence: String,
 }
 
 #[derive(Deserialize)]

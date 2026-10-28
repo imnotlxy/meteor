@@ -1,12 +1,9 @@
 import 'package:meteor/models/json.dart';
 
-/// Represents whether a room or DM participant presence is available.
-enum PresenceState { online, offline, unknown }
-
 /// A summary of a Matrix room's current state.
 ///
 /// Contains information needed to display the room in a list, such as
-/// name, avatar, last message, unread counts, and presence state.
+/// name, avatar, last message, unread counts, and the direct chat partner.
 class RoomSummary {
   final String id;
   final String name;
@@ -20,7 +17,9 @@ class RoomSummary {
   final RoomMessageBrief? lastMessage;
   final int unreadCount;
   final int unreadMentionsCount;
-  final PresenceState presenceState;
+
+  /// The other member of a direct chat, whose presence the room list shows.
+  final String? directUserId;
 
   const RoomSummary({
     required this.id,
@@ -35,7 +34,7 @@ class RoomSummary {
     this.lastMessage,
     this.unreadCount = 0,
     this.unreadMentionsCount = 0,
-    this.presenceState = PresenceState.unknown,
+    this.directUserId,
   });
 
   /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
@@ -56,10 +55,7 @@ class RoomSummary {
           : RoomMessageBrief.fromJson(lastMessage),
       unreadCount: json.integer('unreadCount'),
       unreadMentionsCount: json.integer('unreadMentionsCount'),
-      presenceState: enumFromJson(
-        PresenceState.values,
-        json.string('presenceState'),
-      ),
+      directUserId: json.stringOrNull('directUserId'),
     );
   }
 
@@ -79,7 +75,7 @@ class RoomSummary {
     RoomMessageBrief? lastMessage,
     int? unreadCount,
     int? unreadMentionsCount,
-    PresenceState? presenceState,
+    String? directUserId,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -94,7 +90,7 @@ class RoomSummary {
       lastMessage: lastMessage ?? this.lastMessage,
       unreadCount: unreadCount ?? this.unreadCount,
       unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,
-      presenceState: presenceState ?? this.presenceState,
+      directUserId: directUserId ?? this.directUserId,
     );
   }
 }

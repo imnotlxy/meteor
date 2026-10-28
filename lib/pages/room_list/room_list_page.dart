@@ -185,6 +185,7 @@ class _RoomListPageState extends State<RoomListPage> {
         key: _responsiveChatRoomKeyFor(selectedRoom.id),
         roomId: selectedRoom.id,
         roomName: selectedRoom.name,
+        directUserId: selectedRoom.directUserId,
         onBack: _closeSinglePaneInlineRoom,
         onLeaveRoom: () => _leaveRoom(selectedRoom),
         isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
@@ -364,6 +365,7 @@ class _RoomListPageState extends State<RoomListPage> {
       key: _responsiveChatRoomKeyFor(selectedRoom.id),
       roomId: selectedRoom.id,
       roomName: selectedRoom.name,
+      directUserId: selectedRoom.directUserId,
       onLeaveRoom: () => _leaveRoom(selectedRoom),
       isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
     );
@@ -596,6 +598,7 @@ class _RoomListPageState extends State<RoomListPage> {
               builder: (routeContext) => ChatRoomPage(
                 roomId: room.id,
                 roomName: room.name,
+                directUserId: room.directUserId,
                 onBack: () => Navigator.of(routeContext).pop(),
                 onEnterTwoPane: () =>
                     _moveRoomRouteToTwoPane(room.id, routeContext),

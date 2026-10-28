@@ -15,6 +15,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
@@ -682,6 +683,24 @@ abstract final class Hub {
   static Future<void> setUserIgnored(String userId, bool ignored) =>
       _call('set_user_ignored', {'userId': userId, 'ignored': ignored});
 
+  // Presence
+
+  /// Asks the server when sync has not delivered this user's presence yet.
+  static Future<UserPresence> userPresence(String userId) =>
+      _decode('user_presence', {'userId': userId}, UserPresence.fromJson);
+
+  /// Locally known presence only; never touches the network.
+  static Future<List<UserPresence>> userPresences(List<String> userIds) =>
+      _decodeList('user_presences', {
+        'userIds': userIds,
+      }, UserPresence.fromJson);
+
+  /// Sets our presence on the server and announces it with every sync.
+  static Future<void> setOwnPresence(PresenceState presence) {
+    assert(presence != PresenceState.unknown);
+    return _call('set_own_presence', {'presence': presence.name});
+  }
+
   static Future<AccountProfile> updateAccountProfile({
     String? displayName,
     required bool updateAvatar,
@@ -870,6 +889,14 @@ abstract final class HubEvents {
   static Stream<SpaceRoomListSnapshot> get spaceRoomList => _on(
     'space_room_list',
     (payload) => SpaceRoomListSnapshot.fromJson(payload as JsonMap),
+  );
+
+  /// Batches of presence changes; Rust coalesces bursts from one sync.
+  static Stream<List<UserPresence>> get presenceChanged => _on(
+    'presence_changed',
+    (payload) => (payload as List<Object?>)
+        .map((item) => UserPresence.fromJson(item as JsonMap))
+        .toList(),
   );
 
   static Stream<List<String>> get ignoredUsers =>

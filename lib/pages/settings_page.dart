@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
-import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/account_page.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
@@ -487,6 +486,23 @@ class _GeneralSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setShareOnlineStatus(
+    BuildContext context,
+    AppSettingsController settings,
+    bool shareOnlineStatus,
+  ) async {
+    try {
+      await settings.setShareOnlineStatus(shareOnlineStatus);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save online status setting')),
+      );
+    }
+  }
+
   Future<void> _setChatFontScale(
     BuildContext context,
     AppSettingsController settings,
@@ -608,6 +624,22 @@ class _GeneralSettingsPage extends StatelessWidget {
                 value: settings.treatMessagesAsMarkdown,
                 onChanged: (value) =>
                     _setTreatMessagesAsMarkdown(context, settings, value),
+              ),
+            ],
+          ),
+          SettingsGroup(
+            title: 'Privacy',
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.visibility_outlined),
+                title: const Text('Share online status'),
+                subtitle: const Text(
+                  'Let people see when you are online or idle. '
+                  'When off, you appear offline',
+                ),
+                value: settings.shareOnlineStatus,
+                onChanged: (value) =>
+                    _setShareOnlineStatus(context, settings, value),
               ),
             ],
           ),
@@ -984,7 +1016,7 @@ class _AccountHeader extends StatelessWidget {
           Avatar(
             name: displayName,
             avatarUrl: accountInfo?.avatarUrl,
-            presenceState: PresenceState.online,
+            presenceUserId: accountInfo?.matrixId,
             radius: 32,
           ),
           const SizedBox(width: 16),

@@ -5,6 +5,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/user_presence.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
 /// left) along with their room-level roles, and lets moderators lift bans.
@@ -580,6 +581,9 @@ class _MemberCard extends StatelessWidget {
               roomId: roomId,
               name: member.displayName,
               avatarUrl: member.avatarUrl,
+              presenceUserId: member.membership == RoomMemberMembership.joined
+                  ? member.userId
+                  : null,
               radius: 24,
             ),
             const SizedBox(width: 14),
@@ -638,9 +642,39 @@ class _MemberDetails extends StatelessWidget {
           style: Theme.of(context).textTheme.bodySmall
               ?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
+        if (member.membership == RoomMemberMembership.joined)
+          _MemberPresence(userId: member.userId),
         const SizedBox(height: 9),
         _MemberBadges(member: member),
       ],
+    );
+  }
+}
+
+class _MemberPresence extends StatelessWidget {
+  final String userId;
+
+  const _MemberPresence({required this.userId});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return UserPresenceBuilder(
+      userId: userId,
+      builder: (context, presence) {
+        if (!presence.isKnown) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: PresenceStatusText(
+            presence: presence,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
+          ),
+        );
+      },
     );
   }
 }

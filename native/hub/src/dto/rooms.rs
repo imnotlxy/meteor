@@ -15,7 +15,8 @@ pub struct RoomSummaryData {
     pub last_message: Option<RoomMessageBriefData>,
     pub unread_count: u32,
     pub unread_mentions_count: u32,
-    pub presence_state: PresenceStateData,
+    /// The other member of a direct chat, whose presence the room list shows.
+    pub direct_user_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -75,13 +76,4 @@ pub enum RoomMemberRoleData {
     Administrator,
     Moderator,
     User,
-}
-
-#[allow(dead_code)]
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PresenceStateData {
-    Online,
-    Offline,
-    Unknown,
 }

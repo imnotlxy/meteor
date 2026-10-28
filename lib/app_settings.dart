@@ -144,6 +144,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _notifyWhenAppInForeground = true;
   bool _notifyMentionsOnly = false;
   bool _treatMessagesAsMarkdown = false;
+  bool _shareOnlineStatus = true;
   PushProviderKind _pushProviderKind = PushProviderKind.platformDefault;
   bool _hasLoaded = false;
   bool _isDisposed = false;
@@ -156,6 +157,7 @@ class AppSettingsController extends ChangeNotifier {
   bool get notifyWhenAppInForeground => _notifyWhenAppInForeground;
   bool get notifyMentionsOnly => _notifyMentionsOnly;
   bool get treatMessagesAsMarkdown => _treatMessagesAsMarkdown;
+  bool get shareOnlineStatus => _shareOnlineStatus;
   PushProviderKind get pushProviderKind => _pushProviderKind;
   bool get hasLoaded => _hasLoaded;
 
@@ -193,6 +195,7 @@ class AppSettingsController extends ChangeNotifier {
             settingsJson['notifyMentionsOnly'] as bool? ?? false;
         _treatMessagesAsMarkdown =
             settingsJson['treatMessagesAsMarkdown'] as bool? ?? false;
+        _shareOnlineStatus = settingsJson['shareOnlineStatus'] as bool? ?? true;
         _pushProviderKind = PushProviderKind.byId(
           settingsJson['pushProviderId'] as String?,
         );
@@ -206,6 +209,7 @@ class AppSettingsController extends ChangeNotifier {
       _notifyWhenAppInForeground = true;
       _notifyMentionsOnly = false;
       _treatMessagesAsMarkdown = false;
+      _shareOnlineStatus = true;
       _pushProviderKind = PushProviderKind.platformDefault;
     } finally {
       _hasLoaded = true;
@@ -360,6 +364,24 @@ class AppSettingsController extends ChangeNotifier {
     }
   }
 
+  Future<void> setShareOnlineStatus(bool shareOnlineStatus) async {
+    if (_shareOnlineStatus == shareOnlineStatus) {
+      return;
+    }
+
+    final previousShareOnlineStatus = _shareOnlineStatus;
+    _shareOnlineStatus = shareOnlineStatus;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _shareOnlineStatus = previousShareOnlineStatus;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
   Future<void> setPushProviderKind(PushProviderKind pushProviderKind) async {
     if (_pushProviderKind == pushProviderKind) {
       return;
@@ -415,6 +437,7 @@ class AppSettingsController extends ChangeNotifier {
         'notifyWhenAppInForeground': _notifyWhenAppInForeground,
         'notifyMentionsOnly': _notifyMentionsOnly,
         'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
+        'shareOnlineStatus': _shareOnlineStatus,
         'pushProviderId': _pushProviderKind.id,
       }),
     );

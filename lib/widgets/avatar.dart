@@ -3,19 +3,20 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/user_presence.dart';
 
 /// Displays a Matrix room or user avatar with a themed initial fallback.
 ///
 /// When a Matrix room avatar URL is provided, the widget asks Rust to fetch a
 /// cached thumbnail through the Matrix SDK so authenticated media works without
-/// exposing access tokens to Flutter image providers.
+/// exposing access tokens to Flutter image providers. With [presenceUserId]
+/// it overlays that user's presence dot and follows its changes.
 class Avatar extends StatefulWidget {
   final String name;
   final String? avatarUrl;
   final String? roomId;
-  final PresenceState presenceState;
+  final String? presenceUserId;
   final double radius;
 
   /// Spaces are drawn as rounded squares so they stand apart from rooms, as in
@@ -27,7 +28,7 @@ class Avatar extends StatefulWidget {
     required this.name,
     this.avatarUrl,
     this.roomId,
-    this.presenceState = PresenceState.unknown,
+    this.presenceUserId,
     this.radius = 24,
     this.isSpace = false,
   });
@@ -82,11 +83,6 @@ class _AvatarState extends State<Avatar> {
 
   @override
   Widget build(BuildContext context) {
-    final indicatorColor = switch (widget.presenceState) {
-      PresenceState.online => Colors.green,
-      PresenceState.offline => Colors.grey,
-      PresenceState.unknown => null,
-    };
     final avatarCircle = _AvatarCircle(
       name: widget.name,
       fallbackInitial: _fallbackInitial,
@@ -95,32 +91,33 @@ class _AvatarState extends State<Avatar> {
       isSpace: widget.isSpace,
     );
 
-    if (indicatorColor == null) {
+    final presenceUserId = widget.presenceUserId;
+    if (presenceUserId == null) {
       return avatarCircle;
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        avatarCircle,
-        Positioned(
-          right: 0,
-          bottom: 0,
-          child: Container(
-            width: widget.radius / 2,
-            height: widget.radius / 2,
-            decoration: BoxDecoration(
-              color: indicatorColor,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: colorScheme.surface,
-                width: widget.radius / 12,
+    return UserPresenceBuilder(
+      userId: presenceUserId,
+      builder: (context, presence) {
+        if (!PresenceDot.isShownFor(presence.state)) {
+          return avatarCircle;
+        }
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            avatarCircle,
+            PositionedDirectional(
+              end: 0,
+              bottom: 0,
+              child: PresenceDot(
+                state: presence.state,
+                size: widget.radius / 2,
+                borderColor: Theme.of(context).colorScheme.surface,
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 

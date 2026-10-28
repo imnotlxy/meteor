@@ -8,8 +8,7 @@ use super::{
     timeline::{cached_latest_event_id, ensure_room_timeline, remove_room_timeline},
 };
 use crate::dto::{
-    PresenceStateData, RoomDetailsData, RoomMemberData, RoomMemberMembershipData,
-    RoomMemberRoleData, RoomSummaryData,
+    RoomDetailsData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData, RoomSummaryData,
 };
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
@@ -162,14 +161,16 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         .unwrap_or_else(|| id.clone());
 
     let is_direct = room.is_direct().await.unwrap_or(false);
-    let direct_member_avatar_url = if is_direct {
-        direct_chat_member(room)
-            .await
-            .and_then(|member| member.avatar_url().map(|url| url.to_string()))
+    let direct_member = if is_direct {
+        direct_chat_member(room).await
     } else {
         None
     };
+    let direct_member_avatar_url = direct_member
+        .as_ref()
+        .and_then(|member| member.avatar_url().map(|url| url.to_string()));
     let avatar_url = direct_member_avatar_url.or_else(|| room.avatar_url().map(|u| u.to_string()));
+    let direct_user_id = direct_member.map(|member| member.user_id().to_string());
 
     let is_encrypted = matches!(
         room.encryption_state(),
@@ -196,7 +197,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         last_message,
         unread_count,
         unread_mentions_count,
-        presence_state: PresenceStateData::Unknown,
+        direct_user_id,
     })
 }
 

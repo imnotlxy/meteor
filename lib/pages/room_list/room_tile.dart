@@ -56,7 +56,7 @@ class RoomTile extends StatelessWidget {
                   name: room.name,
                   avatarUrl: room.avatarUrl,
                   roomId: room.id,
-                  presenceState: room.presenceState,
+                  presenceUserId: room.directUserId,
                 ),
                 const SizedBox(width: 12),
                 Expanded(child: _Content(room: room)),
@@ -108,7 +108,7 @@ class _InviteContent extends StatelessWidget {
           name: room.name,
           avatarUrl: room.avatarUrl,
           roomId: room.id,
-          presenceState: room.presenceState,
+          presenceUserId: room.directUserId,
         ),
         const SizedBox(width: 12),
         Expanded(

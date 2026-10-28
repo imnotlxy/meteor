@@ -7,7 +7,9 @@ import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/user_presence.dart';
 
 /// Displays a Matrix user's public profile with quick actions from a room.
 class UserProfilePage extends StatefulWidget {
@@ -58,6 +60,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     );
     _refreshVerificationStatus();
     _loadIgnoredState();
+    unawaited(PresenceStore.instance.refresh(widget.userId));
     if (_ownUserId == null) {
       _loadOwnUserId();
     }
@@ -144,6 +147,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
         builder: (context) => ChatRoomPage(
           roomId: roomId,
           roomName: _profileName,
+          directUserId: widget.userId,
           onBack: () => Navigator.of(context).pop(),
         ),
       ),
@@ -353,6 +357,7 @@ class _ProfileHero extends StatelessWidget {
           children: [
             _ProfileAvatarFrame(
               name: name,
+              matrixId: matrixId,
               avatarUrl: avatarUrl,
               sourceRoomId: sourceRoomId,
             ),
@@ -374,6 +379,7 @@ class _ProfileHero extends StatelessWidget {
                 _VerifiedUserMark(verified: verified),
               ],
             ),
+            _ProfilePresence(userId: matrixId),
             const SizedBox(height: 12),
             _CopyableMatrixIdPill(
               matrixId: matrixId,
@@ -388,11 +394,13 @@ class _ProfileHero extends StatelessWidget {
 
 class _ProfileAvatarFrame extends StatelessWidget {
   final String name;
+  final String matrixId;
   final String? avatarUrl;
   final String? sourceRoomId;
 
   const _ProfileAvatarFrame({
     required this.name,
+    required this.matrixId,
     required this.avatarUrl,
     required this.sourceRoomId,
   });
@@ -412,9 +420,72 @@ class _ProfileAvatarFrame extends StatelessWidget {
           name: name,
           avatarUrl: avatarUrl,
           roomId: sourceRoomId,
+          presenceUserId: matrixId,
           radius: 56,
         ),
       ),
+    );
+  }
+}
+
+/// Presence under the profile name, with the status message on its own line
+/// since it can be a full sentence. Nothing when presence is unknown.
+class _ProfilePresence extends StatelessWidget {
+  final String userId;
+
+  const _ProfilePresence({required this.userId});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return UserPresenceBuilder(
+      userId: userId,
+      builder: (context, presence) {
+        if (!presence.isKnown) {
+          return const SizedBox.shrink();
+        }
+        final statusMessage = presence.statusMessage;
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Column(
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (PresenceDot.isShownFor(presence.state)) ...[
+                    PresenceDot(state: presence.state, size: 10),
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: PresenceStatusText(
+                      presence: presence,
+                      withStatusMessage: false,
+                      style: textTheme.titleSmall?.copyWith(
+                        color: colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (statusMessage != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  statusMessage,
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onPrimaryContainer,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
