@@ -736,7 +736,7 @@ class _MessageBubble extends StatelessWidget {
       case _MessageContextAction.selectText:
         await _showTextSelectionSheet(context);
       case _MessageContextAction.copy:
-        await Clipboard.setData(ClipboardData(text: message.body));
+        await _copyMessageBody(context);
       case _MessageContextAction.forward:
         final destinationName = await Navigator.of(context).push<String>(
           MaterialPageRoute(
@@ -756,6 +756,13 @@ class _MessageBubble extends StatelessWidget {
         if (eventId == null) {
           return;
         }
+        final shouldDelete = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => const _DeleteMessageDialog(),
+        );
+        if (shouldDelete != true || !context.mounted) {
+          return;
+        }
         try {
           await Hub.deleteMessage(roomId, eventId);
         } on HubException catch (error) {
@@ -771,6 +778,14 @@ class _MessageBubble extends StatelessWidget {
         );
       case _MessageContextAction.moreEmoji:
         break;
+    }
+  }
+
+  Future<void> _copyMessageBody(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: message.body));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Message copied')));
     }
   }
 
@@ -974,12 +989,8 @@ class _MessageBubble extends StatelessWidget {
                     IconButton(
                       tooltip: 'Copy entire message',
                       onPressed: () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: message.body),
-                        );
-                        if (sheetContext.mounted) {
-                          Navigator.pop(sheetContext);
-                        }
+                        Navigator.pop(sheetContext);
+                        await _copyMessageBody(context);
                       },
                       icon: const Icon(Icons.copy_all_outlined),
                     ),
@@ -1684,6 +1695,36 @@ class _SendFailedCaption extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DeleteMessageDialog extends StatelessWidget {
+  const _DeleteMessageDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('Delete message?'),
+      content: const Text(
+        'The message will be removed for everyone in this room. '
+        'This cannot be undone.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: colorScheme.error,
+            foregroundColor: colorScheme.onError,
+          ),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Delete'),
+        ),
+      ],
     );
   }
 }
