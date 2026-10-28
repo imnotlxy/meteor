@@ -3,6 +3,11 @@
 use super::{
     blurhash::compute_image_blurhash,
     session::current_client,
+    spoilers::{
+        MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, MediaSpoiler,
+        forget_pending_media_spoiler, media_spoiler_from_event_json,
+        remember_pending_media_spoiler,
+    },
     timeline::{TimelineTarget, ensure_timeline},
 };
 use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
@@ -29,6 +34,7 @@ use matrix_sdk::{
             },
             sticker::StickerEventContent,
         },
+        serde::Raw,
     },
 };
 use matrix_sdk_ui::timeline::{
@@ -122,6 +128,154 @@ pub async fn send_room_image(
         .send_attachment(source, parsed_mime_type, config)
         .await
         .is_ok()
+}
+
+pub struct SpoilerImage {
+    pub file_name: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub spoiler: MediaSpoiler,
+}
+
+/// `AttachmentConfig` cannot carry the MSC4193 keys and the send queue stores
+/// media events as typed ruma content, which drops unknown keys. So the image
+/// is uploaded (encrypted in encrypted rooms) up front and the event goes
+/// through the send queue as raw JSON. The timeline still shows a local echo,
+/// but only once the upload has finished, and an interrupted upload is not
+/// retried by the queue.
+pub async fn send_room_spoiler_image(
+    target: TimelineTarget<'_>,
+    mut image: SpoilerImage,
+    reply_to_event_id: Option<String>,
+) -> Result<(), String> {
+    let room_timeline = ensure_timeline(target)
+        .await
+        .ok_or_else(|| "Room timeline is not available".to_string())?;
+    let room = room_timeline.timeline.room();
+    let mime_type = image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
+    let client = room.client();
+    let is_encrypted = room
+        .latest_encryption_state()
+        .await
+        .map_err(|error| format!("Could not read the room encryption state: {error}"))?
+        .is_encrypted();
+    let size = image.bytes.len();
+    let bytes = std::mem::take(&mut image.bytes);
+    let (media_key, media_value, media_uri) = if is_encrypted {
+        let mut reader = std::io::Cursor::new(bytes);
+        let file = client
+            .upload_encrypted_file(&mut reader)
+            .await
+            .map_err(|error| format!("Upload failed: {error}"))?;
+        let uri = file.url.to_string();
+        let value = serde_json::to_value(&file).map_err(|error| error.to_string())?;
+        ("file", value, uri)
+    } else {
+        let response = client
+            .media()
+            .upload(&mime_type, bytes, None)
+            .await
+            .map_err(|error| format!("Upload failed: {error}"))?;
+        let uri = response.content_uri.to_string();
+        ("url", serde_json::Value::String(uri.clone()), uri)
+    };
+
+    let relates_to = match target.thread_root_event_id {
+        Some(thread_root_event_id) => {
+            let latest_event_id = room_timeline
+                .timeline
+                .latest_event_id()
+                .await
+                .map(|event_id| event_id.to_string());
+            Some(thread_relation(
+                thread_root_event_id,
+                reply_to_event_id.as_deref(),
+                latest_event_id.as_deref(),
+            ))
+        }
+        None => reply_to_event_id.as_deref().map(reply_relation),
+    };
+    let content = spoiler_image_content(
+        &image,
+        mime_type.essence_str(),
+        size,
+        media_key,
+        media_value,
+        relates_to,
+    );
+    let raw = serde_json::value::to_raw_value(&content)
+        .map(Raw::from_json)
+        .map_err(|error| error.to_string())?;
+    remember_pending_media_spoiler(media_uri.clone(), image.spoiler);
+    if let Err(error) = room
+        .send_queue()
+        .send_raw(raw, "m.room.message".to_owned())
+        .await
+    {
+        forget_pending_media_spoiler(&media_uri);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+fn spoiler_image_content(
+    image: &SpoilerImage,
+    mime_type: &str,
+    size: usize,
+    media_key: &str,
+    media_value: serde_json::Value,
+    relates_to: Option<serde_json::Value>,
+) -> serde_json::Value {
+    let mut info = serde_json::Map::new();
+    info.insert("mimetype".into(), mime_type.into());
+    info.insert("size".into(), size.into());
+    if image.width > 0 && image.height > 0 {
+        info.insert("w".into(), image.width.into());
+        info.insert("h".into(), image.height.into());
+    }
+    let mut content = serde_json::json!({
+        "msgtype": "m.image",
+        "body": image.file_name,
+        "filename": image.file_name,
+        "info": info,
+        "m.mentions": {},
+        MSC4193_SPOILER_KEY: true,
+    });
+    content[media_key] = media_value;
+    if let Some(reason) = image.spoiler.reason.as_deref() {
+        content[MSC4193_SPOILER_REASON_KEY] = reason.into();
+    }
+    if let Some(relates_to) = relates_to {
+        content["m.relates_to"] = relates_to;
+    }
+    content
+}
+
+fn reply_relation(reply_to_event_id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "m.in_reply_to": { "event_id": reply_to_event_id },
+    })
+}
+
+/// The relation `Timeline::send` would add in a thread timeline: an explicit
+/// in-thread reply, or otherwise a reply fallback to the thread's latest event
+/// for clients without thread support.
+fn thread_relation(
+    thread_root_event_id: &str,
+    reply_to_event_id: Option<&str>,
+    latest_event_id: Option<&str>,
+) -> serde_json::Value {
+    let in_reply_to = reply_to_event_id
+        .or(latest_event_id)
+        .unwrap_or(thread_root_event_id);
+    serde_json::json!({
+        "rel_type": "m.thread",
+        "event_id": thread_root_event_id,
+        "is_falling_back": reply_to_event_id.is_none(),
+        "m.in_reply_to": { "event_id": in_reply_to },
+    })
 }
 
 pub async fn send_room_file(
@@ -578,9 +732,10 @@ pub async fn forward_room_messages(
             Ok(event_id) => source_timeline.timeline.item_by_event_id(&event_id).await,
             Err(_) => None,
         };
-        match item.as_ref().and_then(|item| {
-            forwardable_content(item.content()).map(|content| (item.timestamp(), content))
-        }) {
+        match item
+            .as_ref()
+            .and_then(|item| forwarded_content(item).map(|content| (item.timestamp(), content)))
+        {
             Some(entry) => forwardable.push(entry),
             None => skipped_event_ids.push(source_event_id.clone()),
         }
@@ -624,12 +779,20 @@ fn joined_room(client: &matrix_sdk::Client, room_id: &str) -> Result<Room, Strin
 /// open timeline of the target room still shows the local echoes.
 async fn enqueue_forwarded_contents(
     room: &Room,
-    contents: &[AnyMessageLikeEventContent],
+    contents: &[ForwardedContent],
 ) -> (u32, Option<String>) {
     let send_queue = room.send_queue();
     let mut forwarded_count = 0;
     for content in contents {
-        if let Err(error) = send_queue.send(content.clone()).await {
+        let sent = match content {
+            ForwardedContent::Typed(content) => send_queue.send((**content).clone()).await,
+            ForwardedContent::SpoilerMedia(content) => {
+                send_queue
+                    .send_raw(content.clone(), "m.room.message".to_owned())
+                    .await
+            }
+        };
+        if let Err(error) = sent {
             return (
                 forwarded_count,
                 Some(format!("Failed to forward message: {error}")),
@@ -643,6 +806,45 @@ async fn enqueue_forwarded_contents(
 fn in_chronological_order<T>(mut entries: Vec<(MilliSecondsSinceUnixEpoch, T)>) -> Vec<T> {
     entries.sort_by_key(|(timestamp, _)| *timestamp);
     entries.into_iter().map(|(_, content)| content).collect()
+}
+
+/// Typed ruma content drops the unknown MSC4193 keys, so spoiler media is
+/// forwarded as raw JSON to stay hidden in the target room.
+enum ForwardedContent {
+    Typed(Box<AnyMessageLikeEventContent>),
+    SpoilerMedia(Raw<AnyMessageLikeEventContent>),
+}
+
+fn forwarded_content(item: &EventTimelineItem) -> Option<ForwardedContent> {
+    let content = forwardable_content(item.content())?;
+    let spoiler = item
+        .original_json()
+        .and_then(|json| media_spoiler_from_event_json(json.json().get()));
+    match (&content, spoiler) {
+        (AnyMessageLikeEventContent::RoomMessage(message), Some(spoiler))
+            if matches!(
+                message.msgtype,
+                MessageType::Image(_) | MessageType::Video(_)
+            ) =>
+        {
+            with_media_spoiler(message, spoiler).map(ForwardedContent::SpoilerMedia)
+        }
+        _ => Some(ForwardedContent::Typed(Box::new(content))),
+    }
+}
+
+fn with_media_spoiler(
+    message: &RoomMessageEventContent,
+    spoiler: MediaSpoiler,
+) -> Option<Raw<AnyMessageLikeEventContent>> {
+    let mut json = serde_json::to_value(message).ok()?;
+    json[MSC4193_SPOILER_KEY] = true.into();
+    if let Some(reason) = spoiler.reason {
+        json[MSC4193_SPOILER_REASON_KEY] = reason.into();
+    }
+    serde_json::value::to_raw_value(&json)
+        .ok()
+        .map(Raw::from_json)
 }
 
 /// Whether [`forwardable_content`] would produce content, without cloning it.
@@ -733,6 +935,102 @@ mod tests {
         },
         owned_mxc_uri,
     };
+
+    #[test]
+    fn spoiler_image_content_carries_msc4193_keys() {
+        let image = SpoilerImage {
+            file_name: "cat.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            bytes: Vec::new(),
+            width: 40,
+            height: 30,
+            spoiler: MediaSpoiler {
+                reason: Some("ending".to_owned()),
+            },
+        };
+        let content = spoiler_image_content(
+            &image,
+            "image/png",
+            1234,
+            "url",
+            "mxc://localhost/abc".into(),
+            Some(reply_relation("$reply")),
+        );
+        assert_eq!(content["msgtype"], "m.image");
+        assert_eq!(content["url"], "mxc://localhost/abc");
+        assert_eq!(content["body"], "cat.png");
+        assert_eq!(content["info"]["mimetype"], "image/png");
+        assert_eq!(content["info"]["size"], 1234);
+        assert_eq!(content["info"]["w"], 40);
+        assert_eq!(content[MSC4193_SPOILER_KEY], true);
+        assert_eq!(content[MSC4193_SPOILER_REASON_KEY], "ending");
+        assert_eq!(
+            content["m.relates_to"]["m.in_reply_to"]["event_id"],
+            "$reply"
+        );
+        let parsed = serde_json::from_value::<RoomMessageEventContent>(content);
+        assert!(matches!(
+            parsed.map(|content| content.msgtype),
+            Ok(MessageType::Image(_))
+        ));
+    }
+
+    #[test]
+    fn spoiler_image_content_without_reason_or_size() {
+        let image = SpoilerImage {
+            file_name: "x.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            bytes: Vec::new(),
+            width: 0,
+            height: 0,
+            spoiler: MediaSpoiler::default(),
+        };
+        let content =
+            spoiler_image_content(&image, "image/png", 1, "url", "mxc://a/b".into(), None);
+        assert!(content.get(MSC4193_SPOILER_REASON_KEY).is_none());
+        assert!(content["info"].get("w").is_none());
+        assert!(content.get("m.relates_to").is_none());
+    }
+
+    #[test]
+    fn forwarded_spoiler_media_keeps_msc4193_keys() -> Result<(), serde_json::Error> {
+        let message = RoomMessageEventContent::new(MessageType::Image(
+            matrix_sdk::ruma::events::room::message::ImageMessageEventContent::plain(
+                "cat.png".to_owned(),
+                owned_mxc_uri!("mxc://localhost/cat"),
+            ),
+        ));
+        let spoiler = MediaSpoiler {
+            reason: Some("ending".to_owned()),
+        };
+        let raw = with_media_spoiler(&message, spoiler.clone());
+        let content = serde_json::from_str::<serde_json::Value>(
+            raw.as_ref().map_or("null", |raw| raw.json().get()),
+        )?;
+        assert_eq!(content["msgtype"], "m.image");
+        assert_eq!(content["url"], "mxc://localhost/cat");
+        assert_eq!(
+            crate::client::spoilers::media_spoiler_from_content(&content),
+            Some(spoiler)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn thread_relation_falls_back_to_the_latest_thread_event() {
+        let relation = thread_relation("$root", None, Some("$latest"));
+        assert_eq!(relation["rel_type"], "m.thread");
+        assert_eq!(relation["event_id"], "$root");
+        assert_eq!(relation["is_falling_back"], true);
+        assert_eq!(relation["m.in_reply_to"]["event_id"], "$latest");
+    }
+
+    #[test]
+    fn thread_relation_keeps_an_explicit_reply() {
+        let relation = thread_relation("$root", Some("$quoted"), Some("$latest"));
+        assert_eq!(relation["is_falling_back"], false);
+        assert_eq!(relation["m.in_reply_to"]["event_id"], "$quoted");
+    }
 
     fn file_message() -> MessageType {
         MessageType::File(FileMessageEventContent::plain(

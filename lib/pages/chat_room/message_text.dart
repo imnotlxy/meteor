@@ -22,6 +22,11 @@ class _MessageText extends StatelessWidget {
   /// Ignored when the content contains tables.
   final double? trailingInset;
 
+  /// Identifies the message in [_SpoilerReveals] so revealed spoilers stay
+  /// revealed when the bubble is rebuilt; without it they reset with the
+  /// widget.
+  final String? spoilerScope;
+
   const _MessageText({
     required this.text,
     this.formattedText,
@@ -32,6 +37,7 @@ class _MessageText extends StatelessWidget {
     this.linkColor,
     this.selectable = false,
     this.trailingInset,
+    this.spoilerScope,
   });
 
   @override
@@ -50,6 +56,7 @@ class _MessageText extends StatelessWidget {
             mentionColor: mentionColor,
             linkColor: linkColor,
             trailingInset: trailingInset,
+            spoilerScope: spoilerScope,
           )
         : _MessageDocumentView(
             document: document,
@@ -58,6 +65,7 @@ class _MessageText extends StatelessWidget {
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
             linkColor: linkColor,
+            spoilerScope: spoilerScope,
           );
 
     if (!selectable || !_supportsInlineMessageSelection) {
@@ -103,6 +111,7 @@ class _MessageParagraph extends StatefulWidget {
   final Color? mentionColor;
   final Color? linkColor;
   final double? trailingInset;
+  final String? spoilerScope;
 
   const _MessageParagraph({
     required this.text,
@@ -113,6 +122,7 @@ class _MessageParagraph extends StatefulWidget {
     this.mentionColor,
     this.linkColor,
     this.trailingInset,
+    this.spoilerScope,
   });
 
   @override
@@ -122,12 +132,15 @@ class _MessageParagraph extends StatefulWidget {
 class _MessageParagraphState extends State<_MessageParagraph> {
   final GlobalKey _paragraphKey = GlobalKey();
   final List<TapGestureRecognizer> _recognizers = [];
+  final Set<int> _locallyRevealedSpoilers = {};
   late _MessageParagraphContent _content;
   late TextSpan _span;
+  Set<int> _revealedSpoilers = const {};
 
   @override
   void initState() {
     super.initState();
+    _SpoilerReveals.instance.addListener(_handleSpoilerRevealsChanged);
     _rebuild();
   }
 
@@ -139,15 +152,53 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         oldWidget.style != widget.style ||
         oldWidget.onMentionTap != widget.onMentionTap ||
         oldWidget.linkColor != widget.linkColor ||
-        oldWidget.trailingInset != widget.trailingInset) {
+        oldWidget.trailingInset != widget.trailingInset ||
+        oldWidget.spoilerScope != widget.spoilerScope) {
       _rebuild();
     }
   }
 
   @override
   void dispose() {
+    _SpoilerReveals.instance.removeListener(_handleSpoilerRevealsChanged);
     _disposeRecognizers();
     super.dispose();
+  }
+
+  String? _spoilerKey(int index) {
+    final scope = widget.spoilerScope;
+    return scope == null ? null : '$scope#$index';
+  }
+
+  Set<int> _resolveRevealedSpoilers() {
+    return {
+      for (final spoiler in _content.spoilerRanges)
+        if (_locallyRevealedSpoilers.contains(spoiler.index) ||
+            _SpoilerReveals.instance.isRevealed(_spoilerKey(spoiler.index)))
+          spoiler.index,
+    };
+  }
+
+  void _handleSpoilerRevealsChanged() {
+    if (_content.spoilerRanges.isEmpty) {
+      return;
+    }
+    final revealed = _resolveRevealedSpoilers();
+    if (setEquals(revealed, _revealedSpoilers)) {
+      return;
+    }
+    setState(_rebuild);
+  }
+
+  void _revealSpoiler(int index) {
+    _locallyRevealedSpoilers.add(index);
+    final key = _spoilerKey(index);
+    if (key != null) {
+      _SpoilerReveals.instance.reveal(key);
+    }
+    if (mounted && !_revealedSpoilers.contains(index)) {
+      setState(_rebuild);
+    }
   }
 
   void _disposeRecognizers() {
@@ -163,6 +214,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       text: widget.text,
       formattedText: widget.formattedText,
     );
+    _revealedSpoilers = _resolveRevealedSpoilers();
     _span = _buildSpan(_content);
   }
 
@@ -182,25 +234,46 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     final verticalInset = content.codeBlockRanges.isNotEmpty
         ? _MessageParagraphContent.codeBlockVerticalInset
         : 0.0;
-    final paragraph = Text.rich(
+    final text = Text.rich(
       _span,
       key: _paragraphKey,
       textAlign: widget.textAlign,
     );
+    final hiddenSpoilers = [
+      for (final spoiler in content.spoilerRanges)
+        if (!_revealedSpoilers.contains(spoiler.index)) spoiler,
+    ];
+    // Hidden spoiler text is still laid out (transparent) so revealing it
+    // doesn't reflow the bubble; excluding the paragraph from selection
+    // keeps it from being selected or copied meanwhile.
+    final paragraph = hiddenSpoilers.isEmpty
+        ? text
+        : SelectionContainer.disabled(child: text);
     if (content.quoteRanges.isEmpty &&
         content.codeBlockRanges.isEmpty &&
-        content.mentionRanges.isEmpty) {
+        content.mentionRanges.isEmpty &&
+        hiddenSpoilers.isEmpty) {
       return paragraph;
     }
 
+    final paragraphOffset = Offset(leftInset, verticalInset);
     return CustomPaint(
       painter: _MessageParagraphDecorationPainter(
         paragraphKey: _paragraphKey,
-        paragraphOffset: Offset(leftInset, verticalInset),
+        paragraphOffset: paragraphOffset,
         content: content,
         style: widget.style,
         mentionColor: widget.mentionColor,
       ),
+      foregroundPainter: hiddenSpoilers.isEmpty
+          ? null
+          : _SpoilerMaskPainter(
+              paragraphKey: _paragraphKey,
+              paragraphOffset: paragraphOffset,
+              spoilers: hiddenSpoilers,
+              color:
+                  widget.style.color ?? Theme.of(context).colorScheme.onSurface,
+            ),
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           leftInset,
@@ -223,6 +296,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
             alignment: PlaceholderAlignment.middle,
             child: SizedBox(width: trailingInset, height: 1),
           );
+    final spoilerLabels = <int>{};
     if (content.runs.isEmpty &&
         content.linkRanges.isEmpty &&
         content.inlineImages.isEmpty) {
@@ -252,6 +326,32 @@ class _MessageParagraphState extends State<_MessageParagraph> {
           runStyle = runStyle.copyWith(
             backgroundColor: (style.color ?? Colors.black).withValues(
               alpha: 0.15,
+            ),
+          );
+        }
+        final spoilerIndex = run.spoilerIndex;
+        if (spoilerIndex != null && !_revealedSpoilers.contains(spoilerIndex)) {
+          final spoiler = content.spoilerRanges.firstWhere(
+            (range) => range.index == spoilerIndex,
+          );
+          children.add(
+            TextSpan(
+              text: text.substring(run.start, run.end),
+              style: _hiddenSpoilerStyle(runStyle),
+              mouseCursor: SystemMouseCursors.click,
+              recognizer: _spoilerRecognizer(spoilerIndex),
+              semanticsLabel: spoilerLabels.add(spoilerIndex)
+                  ? spoiler.semanticsLabel
+                  : '',
+            ),
+          );
+          cursor = run.end;
+          continue;
+        }
+        if (spoilerIndex != null) {
+          runStyle = runStyle.copyWith(
+            backgroundColor: (style.color ?? Colors.black).withValues(
+              alpha: 0.1,
             ),
           );
         }
@@ -309,13 +409,21 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       if (image.offset > cursor) {
         children.add(TextSpan(text: text.substring(cursor, image.offset)));
       }
+      final inlineImage = _InlineMessageImage(
+        image: image,
+        fontSize: widget.style.fontSize ?? 14,
+      );
+      final spoilerIndex = image.spoilerIndex;
       children.add(
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
-          child: _InlineMessageImage(
-            image: image,
-            fontSize: widget.style.fontSize ?? 14,
-          ),
+          child:
+              spoilerIndex == null || _revealedSpoilers.contains(spoilerIndex)
+              ? inlineImage
+              : GestureDetector(
+                  onTap: () => _revealSpoiler(spoilerIndex),
+                  child: Opacity(opacity: 0, child: inlineImage),
+                ),
         ),
       );
       cursor = image.offset + 1;
@@ -336,6 +444,13 @@ class _MessageParagraphState extends State<_MessageParagraph> {
           );
         }
       };
+    _recognizers.add(recognizer);
+    return recognizer;
+  }
+
+  TapGestureRecognizer _spoilerRecognizer(int index) {
+    final recognizer = TapGestureRecognizer()
+      ..onTap = () => _revealSpoiler(index);
     _recognizers.add(recognizer);
     return recognizer;
   }
@@ -393,6 +508,7 @@ class _MessageParagraphContent {
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
   final List<_MessageInlineImage> inlineImages;
+  final List<_MessageSpoilerRange> spoilerRanges;
 
   const _MessageParagraphContent({
     required this.text,
@@ -402,6 +518,7 @@ class _MessageParagraphContent {
     required this.linkRanges,
     required this.mentionRanges,
     required this.inlineImages,
+    required this.spoilerRanges,
   });
 
   static _MessageParagraphContent resolve({
@@ -442,6 +559,7 @@ class _MessageParagraphContent {
       linkRanges: linkRanges,
       mentionRanges: markup?.mentionRanges ?? const <_MessageMentionRange>[],
       inlineImages: markup?.inlineImages ?? const <_MessageInlineImage>[],
+      spoilerRanges: markup?.spoilerRanges ?? const <_MessageSpoilerRange>[],
     );
   }
 
@@ -656,17 +774,35 @@ TextStyle _styleForMarkupRun(
     if (run.link || run.underline) TextDecoration.underline,
   ];
 
+  final textColor = run.link ? linkColor ?? baseStyle.color : baseStyle.color;
   final style = baseStyle.copyWith(
-    color: run.link ? linkColor ?? baseStyle.color : baseStyle.color,
+    color: run.spoilerLabel ? textColor?.withValues(alpha: 0.7) : textColor,
     fontFamily: run.code ? 'monospace' : baseStyle.fontFamily,
-    fontSize: baseFontSize * headingScale * (run.code ? 0.95 : 1.0),
+    fontSize:
+        baseFontSize *
+        headingScale *
+        (run.code ? 0.95 : 1.0) *
+        (run.spoilerLabel ? 0.85 : 1.0),
     fontWeight: run.bold || run.headingLevel != null || run.mention
         ? FontWeight.w700
         : baseStyle.fontWeight,
-    fontStyle: run.italic ? FontStyle.italic : baseStyle.fontStyle,
+    fontStyle: run.italic || run.spoilerLabel
+        ? FontStyle.italic
+        : baseStyle.fontStyle,
     height: run.headingLevel != null ? 1.2 : baseStyle.height,
   );
   return decoration.isEmpty ? style : _decoratedStyle(style, decoration);
+}
+
+/// Keeps the hidden text's metrics so the line layout doesn't change when it
+/// is revealed; [_SpoilerMaskPainter] paints over it.
+TextStyle _hiddenSpoilerStyle(TextStyle style) {
+  final hidden = style.color?.withValues(alpha: 0);
+  return style.copyWith(
+    color: hidden,
+    decorationColor: hidden,
+    backgroundColor: hidden,
+  );
 }
 
 class _MessageLinkRange {
@@ -730,6 +866,7 @@ class _MessageDocumentView extends StatelessWidget {
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
   final Color? linkColor;
+  final String? spoilerScope;
 
   const _MessageDocumentView({
     required this.document,
@@ -738,6 +875,7 @@ class _MessageDocumentView extends StatelessWidget {
     this.onMentionTap,
     this.mentionColor,
     this.linkColor,
+    this.spoilerScope,
   });
 
   @override
@@ -748,6 +886,7 @@ class _MessageDocumentView extends StatelessWidget {
         children.add(const SizedBox(height: 8));
       }
       final block = document.blocks[index];
+      final blockScope = spoilerScope == null ? null : '$spoilerScope/$index';
       if (block.table case final table?) {
         children.add(
           _MessageTable(
@@ -756,6 +895,7 @@ class _MessageDocumentView extends StatelessWidget {
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
             linkColor: linkColor,
+            spoilerScope: blockScope,
           ),
         );
       } else {
@@ -769,6 +909,7 @@ class _MessageDocumentView extends StatelessWidget {
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
             linkColor: linkColor,
+            spoilerScope: blockScope,
           ),
         );
       }
@@ -792,6 +933,7 @@ class _MessageTable extends StatelessWidget {
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
   final Color? linkColor;
+  final String? spoilerScope;
 
   const _MessageTable({
     required this.table,
@@ -799,6 +941,7 @@ class _MessageTable extends StatelessWidget {
     this.onMentionTap,
     this.mentionColor,
     this.linkColor,
+    this.spoilerScope,
   });
 
   @override
@@ -913,6 +1056,7 @@ class _MessageTable extends StatelessWidget {
       onMentionTap: onMentionTap,
       mentionColor: mentionColor,
       linkColor: linkColor,
+      spoilerScope: spoilerScope == null ? null : '$spoilerScope/$row.$column',
     );
   }
 }
@@ -1129,6 +1273,7 @@ class _MessageMarkup {
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
   final List<_MessageInlineImage> inlineImages;
+  final List<_MessageSpoilerRange> spoilerRanges;
 
   const _MessageMarkup({
     required this.text,
@@ -1138,6 +1283,7 @@ class _MessageMarkup {
     required this.linkRanges,
     required this.mentionRanges,
     required this.inlineImages,
+    required this.spoilerRanges,
   });
 
   /// Whether the markup is nothing but one to three custom emoticons,
@@ -1169,12 +1315,14 @@ class _MessageInlineImage {
   final String url;
   final String alt;
   final bool isEmoticon;
+  final int? spoilerIndex;
 
   const _MessageInlineImage({
     required this.offset,
     required this.url,
     required this.alt,
     required this.isEmoticon,
+    this.spoilerIndex,
   });
 }
 
@@ -1300,6 +1448,12 @@ class _MessageMarkupRun {
   final bool quote;
   final int? headingLevel;
 
+  /// Index of the `data-mx-spoiler` span this run belongs to.
+  final int? spoilerIndex;
+
+  /// Whether this run is the "(reason)" preface shown before a spoiler.
+  final bool spoilerLabel;
+
   const _MessageMarkupRun({
     required this.start,
     required this.end,
@@ -1314,6 +1468,8 @@ class _MessageMarkupRun {
     this.mentionUserId,
     required this.quote,
     required this.headingLevel,
+    this.spoilerIndex,
+    this.spoilerLabel = false,
   });
 }
 
@@ -1352,13 +1508,30 @@ Widget messageTextForTesting({
   String? formattedText,
   required TextStyle style,
   Color? linkColor,
+  String? spoilerScope,
 }) {
   return _MessageText(
     text: text,
     formattedText: formattedText,
     style: style,
     linkColor: linkColor,
+    spoilerScope: spoilerScope,
   );
+}
+
+/// The spoilers of [html] as `(text, reason)` pairs, in document order.
+@visibleForTesting
+List<({String text, String reason})> parseMessageSpoilersForTesting(
+  String html,
+) {
+  final markup = _MessageHtmlParser(html).parse();
+  return [
+    for (final spoiler in markup.spoilerRanges)
+      (
+        text: markup.text.substring(spoiler.start, spoiler.end),
+        reason: spoiler.reason,
+      ),
+  ];
 }
 
 @visibleForTesting
@@ -1396,6 +1569,7 @@ class _MessageHtmlParser {
   final List<int> _quoteStartStack = [];
   final List<int> _codeBlockStartStack = [];
   final List<_MessageListContext> _listStack = [];
+  final List<String> _spoilerReasons = [];
 
   _MessageHtmlParser(this.html);
 
@@ -1444,6 +1618,8 @@ class _MessageHtmlParser {
             mentionUserId: run.mentionUserId,
             quote: run.quote,
             headingLevel: run.headingLevel,
+            spoilerIndex: run.spoilerIndex,
+            spoilerLabel: run.spoilerLabel,
           );
         })
         .where((run) => run.start < run.end)
@@ -1491,6 +1667,26 @@ class _MessageHtmlParser {
     final inlineImages = _inlineImages
         .where((image) => image.offset < text.length)
         .toList(growable: false);
+    final spoilerRanges = <_MessageSpoilerRange>[];
+    for (var index = 0; index < _spoilerReasons.length; index++) {
+      final extents = [
+        for (final run in runs)
+          if (run.spoilerIndex == index) (run.start, run.end),
+        for (final image in inlineImages)
+          if (image.spoilerIndex == index) (image.offset, image.offset + 1),
+      ];
+      if (extents.isEmpty) {
+        continue;
+      }
+      spoilerRanges.add(
+        _MessageSpoilerRange(
+          index: index,
+          start: extents.map((extent) => extent.$1).reduce(math.min),
+          end: extents.map((extent) => extent.$2).reduce(math.max),
+          reason: _spoilerReasons[index],
+        ),
+      );
+    }
     return _MessageMarkup(
       text: text,
       runs: runs,
@@ -1499,6 +1695,7 @@ class _MessageHtmlParser {
       linkRanges: linkRanges,
       mentionRanges: mentionRanges,
       inlineImages: inlineImages,
+      spoilerRanges: List.unmodifiable(spoilerRanges),
     );
   }
 
@@ -1572,6 +1769,16 @@ class _MessageHtmlParser {
         } else {
           _pushStyle(_style.copyWith(link: true, linkUrl: href));
         }
+      case 'span' when _spoilerReason(rawBody) != null:
+        final reason = _spoilerReason(rawBody)!;
+        if (reason.isNotEmpty) {
+          // Shown in front of the masked text, as Element does.
+          _pushStyle(_style.copyWith(spoilerLabel: true));
+          _appendText('($reason) ');
+          _popStyle();
+        }
+        _pushStyle(_style.copyWith(spoilerIndex: _spoilerReasons.length));
+        _spoilerReasons.add(reason);
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
         _appendBlockBreak();
         _pushStyle(
@@ -1692,6 +1899,8 @@ class _MessageHtmlParser {
           mentionUserId: style.mentionUserId,
           quote: style.quote,
           headingLevel: style.headingLevel,
+          spoilerIndex: style.spoilerIndex,
+          spoilerLabel: style.spoilerLabel,
         ),
       );
     }
@@ -1717,6 +1926,7 @@ class _MessageHtmlParser {
         url: src,
         alt: alt,
         isEmoticon: _isEmoticonImage(rawBody, alt),
+        spoilerIndex: _style.spoilerIndex,
       ),
     );
     _buffer.write(_MessageInlineImage.placeholder);
@@ -1791,6 +2001,22 @@ class _MessageHtmlParser {
     ).hasMatch(body);
   }
 
+  static final RegExp _spoilerAttribute = RegExp(
+    r'''(?:^|\s)data-mx-spoiler(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?''',
+    caseSensitive: false,
+  );
+
+  /// The spoiler reason of a tag body, empty when the spoiler has none, or
+  /// null when the tag is not a spoiler.
+  String? _spoilerReason(String body) {
+    final match = _spoilerAttribute.firstMatch(body);
+    if (match == null) {
+      return null;
+    }
+    final reason = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
+    return _decodeEntities(reason).trim();
+  }
+
   String _trimTrailingNewlines(String text) {
     var end = text.length;
     while (end > 0 && text.codeUnitAt(end - 1) == 0x0a) {
@@ -1857,6 +2083,8 @@ class _MessageMarkupStyle {
   final bool quote;
   final bool preserveWhitespace;
   final int? headingLevel;
+  final int? spoilerIndex;
+  final bool spoilerLabel;
 
   const _MessageMarkupStyle({
     this.bold = false,
@@ -1871,6 +2099,8 @@ class _MessageMarkupStyle {
     this.quote = false,
     this.preserveWhitespace = false,
     this.headingLevel,
+    this.spoilerIndex,
+    this.spoilerLabel = false,
   });
 
   bool get hasFormatting =>
@@ -1882,7 +2112,9 @@ class _MessageMarkupStyle {
       link ||
       mention ||
       quote ||
-      headingLevel != null;
+      headingLevel != null ||
+      spoilerIndex != null ||
+      spoilerLabel;
 
   _MessageMarkupStyle copyWith({
     bool? bold,
@@ -1897,6 +2129,8 @@ class _MessageMarkupStyle {
     bool? quote,
     bool? preserveWhitespace,
     int? headingLevel,
+    int? spoilerIndex,
+    bool? spoilerLabel,
   }) {
     return _MessageMarkupStyle(
       bold: bold ?? this.bold,
@@ -1911,6 +2145,8 @@ class _MessageMarkupStyle {
       quote: quote ?? this.quote,
       preserveWhitespace: preserveWhitespace ?? this.preserveWhitespace,
       headingLevel: headingLevel ?? this.headingLevel,
+      spoilerIndex: spoilerIndex ?? this.spoilerIndex,
+      spoilerLabel: spoilerLabel ?? this.spoilerLabel,
     );
   }
 }

@@ -12,6 +12,7 @@ enum TextFormat {
   italic,
   underline,
   strikethrough,
+  spoiler,
   code,
   link,
   quote;
@@ -25,7 +26,7 @@ enum TextFormat {
 
 @immutable
 class FormatSpan {
-  const FormatSpan(this.format, this.start, this.end, {this.url})
+  const FormatSpan(this.format, this.start, this.end, {this.url, this.reason})
     : assert(start <= end);
 
   final TextFormat format;
@@ -35,13 +36,21 @@ class FormatSpan {
   /// Link target, only set for [TextFormat.link].
   final String? url;
 
+  /// Optional spoiler reason, only set for [TextFormat.spoiler].
+  final String? reason;
+
   bool get isEmpty => start >= end;
 
   bool hasSameStyle(FormatSpan other) =>
-      format == other.format && url == other.url;
+      format == other.format && url == other.url && reason == other.reason;
 
-  FormatSpan copyWith({int? start, int? end}) =>
-      FormatSpan(format, start ?? this.start, end ?? this.end, url: url);
+  FormatSpan copyWith({int? start, int? end}) => FormatSpan(
+    format,
+    start ?? this.start,
+    end ?? this.end,
+    url: url,
+    reason: reason,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -49,14 +58,16 @@ class FormatSpan {
       other.format == format &&
       other.start == start &&
       other.end == end &&
-      other.url == url;
+      other.url == url &&
+      other.reason == reason;
 
   @override
-  int get hashCode => Object.hash(format, start, end, url);
+  int get hashCode => Object.hash(format, start, end, url, reason);
 
   @override
   String toString() =>
-      'FormatSpan(${format.name}, $start, $end${url == null ? '' : ', $url'})';
+      'FormatSpan(${format.name}, $start, $end'
+      '${url == null ? '' : ', $url'}${reason == null ? '' : ', $reason'})';
 }
 
 /// An immutable piece of text with its formatting spans.

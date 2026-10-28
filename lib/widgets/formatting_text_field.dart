@@ -162,6 +162,9 @@ class FormattingTextEditingController extends TextEditingController {
     ];
     final isCode = formats.contains(TextFormat.code);
     final isQuote = formats.contains(TextFormat.quote);
+    // Spoilers stay readable while composing, but on a distinct tint so it is
+    // clear which part will be masked.
+    final isSpoiler = formats.contains(TextFormat.spoiler);
     return TextStyle(
       fontWeight: formats.contains(TextFormat.bold) ? FontWeight.w700 : null,
       fontStyle: formats.contains(TextFormat.italic) ? FontStyle.italic : null,
@@ -169,12 +172,16 @@ class FormattingTextEditingController extends TextEditingController {
       decoration: decorations.isEmpty
           ? null
           : TextDecoration.combine(decorations),
-      color: formats.contains(TextFormat.link)
+      color: isSpoiler
+          ? colorScheme.onTertiaryContainer
+          : formats.contains(TextFormat.link)
           ? colorScheme.primary
           : isQuote
           ? colorScheme.onSecondaryContainer
           : null,
-      backgroundColor: isCode
+      backgroundColor: isSpoiler
+          ? colorScheme.tertiaryContainer
+          : isCode
           ? colorScheme.surfaceContainerHighest
           : isQuote
           ? colorScheme.secondaryContainer
@@ -195,6 +202,7 @@ enum FormatAction {
     TextFormat.strikethrough,
   ),
   code('Monospace', Icons.code_rounded, TextFormat.code),
+  spoiler('Spoiler', Icons.visibility_off_rounded, TextFormat.spoiler),
   link('Link', Icons.link_rounded, TextFormat.link),
   quote('Quote', Icons.format_quote_rounded, TextFormat.quote),
   clear('Clear formatting', Icons.format_clear_rounded, null);
@@ -216,6 +224,7 @@ enum FormatAction {
       underline => '${primary}U',
       strikethrough => '$primary${shift}X',
       code => '$primary${shift}M',
+      spoiler => '$primary${shift}P',
       link => '${primary}K',
       quote => '$primary$shift.',
       clear => '$primary${shift}N',
@@ -245,6 +254,7 @@ FormatAction? formatActionForKeyEvent(KeyEvent event) {
   }
   if (key == LogicalKeyboardKey.keyX) return FormatAction.strikethrough;
   if (key == LogicalKeyboardKey.keyM) return FormatAction.code;
+  if (key == LogicalKeyboardKey.keyP) return FormatAction.spoiler;
   if (key == LogicalKeyboardKey.keyN) return FormatAction.clear;
   if (key == LogicalKeyboardKey.period || key == LogicalKeyboardKey.greater) {
     return FormatAction.quote;

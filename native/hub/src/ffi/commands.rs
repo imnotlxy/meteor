@@ -279,6 +279,25 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "send_image" => {
             let a: SendImageArgs = parse(args)?;
+            if a.is_spoiler {
+                let image = client::SpoilerImage {
+                    file_name: a.file_name,
+                    mime_type: a.mime_type,
+                    bytes: payload,
+                    width: a.width,
+                    height: a.height,
+                    spoiler: client::MediaSpoiler {
+                        reason: a.spoiler_reason.filter(|reason| !reason.trim().is_empty()),
+                    },
+                };
+                return client::send_room_spoiler_image(
+                    a.timeline.target(),
+                    image,
+                    a.reply_to_event_id,
+                )
+                .await
+                .and_then(|()| unit());
+            }
             let sent = client::send_room_image(
                 a.timeline.target(),
                 a.file_name,
@@ -1025,6 +1044,9 @@ struct SendImageArgs {
     width: u32,
     height: u32,
     reply_to_event_id: Option<String>,
+    #[serde(default)]
+    is_spoiler: bool,
+    spoiler_reason: Option<String>,
 }
 
 #[derive(Deserialize)]

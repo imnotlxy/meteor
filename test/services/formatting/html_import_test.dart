@@ -62,10 +62,23 @@ void main() {
     expect(imported.text.spans, isEmpty);
   });
 
+  test('spoilers come back with their reasons', () {
+    final imported = importFormattedBody(
+      'a <span data-mx-spoiler>b <strong>c</strong></span> '
+      "<span data-mx-spoiler='the end'>d</span>",
+    )!;
+    expect(imported.text.text, 'a b c d');
+    expect(imported.text.spans, [
+      const FormatSpan(TextFormat.spoiler, 2, 5),
+      const FormatSpan(TextFormat.bold, 4, 5),
+      const FormatSpan(TextFormat.spoiler, 6, 7, reason: 'the end'),
+    ]);
+  });
+
   test('unsupported markup falls back', () {
     expect(importFormattedBody('<ul><li>x</li></ul>'), isNull);
     expect(importFormattedBody('<h1>x</h1>'), isNull);
-    expect(importFormattedBody('<span data-mx-spoiler>x</span>'), isNull);
+    expect(importFormattedBody('<span data-mx-color="#f00">x</span>'), isNull);
     expect(importFormattedBody('<img src="mxc://a/b">'), isNull);
     expect(importFormattedBody(null), isNull);
   });

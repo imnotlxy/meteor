@@ -17,6 +17,7 @@ pub struct RoomMediaItemData {
     pub image_blurhash: Option<String>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
+    pub is_spoiler: bool,
     pub timestamp_millis: i64,
 }
 
@@ -42,6 +43,9 @@ pub struct ChatMessageData {
     pub image_height: Option<u32>,
     /// `m.sticker` events reuse the image fields but render without a bubble.
     pub is_sticker: bool,
+    /// MSC4193: the image or video must stay hidden until the user reveals it.
+    pub is_spoiler: bool,
+    pub spoiler_reason: Option<String>,
     pub audio_source: Option<String>,
     pub audio_mime_type: Option<String>,
     pub audio_duration_millis: Option<u32>,

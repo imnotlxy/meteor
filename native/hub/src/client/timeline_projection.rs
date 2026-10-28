@@ -4,6 +4,10 @@ use super::{
     blurhash::{blurhash_from_raw_event, valid_blurhash},
     messages::{is_forwardable, message_type_supports_edit},
     room_latest_message::room_preview_from_msgtype,
+    spoilers::{
+        MediaSpoiler, forget_pending_media_spoiler, media_spoiler_from_event_json,
+        pending_media_spoiler, spoiler_safe_body,
+    },
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
@@ -198,6 +202,11 @@ pub(super) fn timeline_item_to_chat_message(
             return None;
         };
 
+    let body = spoiler_safe_body(&body, formatted_body.as_deref());
+    let media_spoiler = content
+        .as_message()
+        .and_then(|message| media_spoiler_for_event(event, message));
+
     // The SDK recycles the unique id when a local echo is replaced by its
     // remote echo, so the Dart list keeps the same keyed element instead of
     // remounting the bubble when the event id becomes known.
@@ -291,6 +300,8 @@ pub(super) fn timeline_item_to_chat_message(
         image_width: image_preview.as_ref().and_then(|image| image.width),
         image_height: image_preview.and_then(|image| image.height),
         is_sticker,
+        is_spoiler: media_spoiler.is_some(),
+        spoiler_reason: media_spoiler.and_then(|spoiler| spoiler.reason),
         audio_source: audio_preview.as_ref().map(|audio| audio.source.clone()),
         audio_mime_type: audio_preview
             .as_ref()
@@ -695,6 +706,30 @@ fn reply_to_event_id_from_event_json(json: &serde_json::Value) -> Option<String>
         .get("event_id")?
         .as_str()
         .map(String::from)
+}
+
+/// The spoiler flag belongs to the media, so it is read from the original
+/// event: caption edits (ours included) rebuild the content without it.
+fn media_spoiler_for_event(
+    event: &matrix_sdk_ui::timeline::EventTimelineItem,
+    message: &Message,
+) -> Option<MediaSpoiler> {
+    let source = match message.msgtype() {
+        MessageType::Image(image) => &image.source,
+        MessageType::Video(video) => &video.source,
+        _ => return None,
+    };
+    let media_uri = match source {
+        MediaSource::Plain(uri) => uri.to_string(),
+        MediaSource::Encrypted(file) => file.url.to_string(),
+    };
+    match event.original_json() {
+        Some(json) => {
+            forget_pending_media_spoiler(&media_uri);
+            media_spoiler_from_event_json(json.json().get())
+        }
+        None => pending_media_spoiler(&media_uri),
+    }
 }
 
 fn message_body_and_media_previews(

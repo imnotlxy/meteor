@@ -303,6 +303,7 @@ fn chat_message_to_room_media_item(message: &ChatMessageData) -> Option<RoomMedi
         image_blurhash: message.image_blurhash.clone(),
         image_width: message.image_width,
         image_height: message.image_height,
+        is_spoiler: message.is_spoiler,
         timestamp_millis: message.timestamp_millis,
     })
 }

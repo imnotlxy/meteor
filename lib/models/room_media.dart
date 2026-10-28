@@ -13,6 +13,9 @@ class RoomMediaItem {
   final int? imageHeight;
   final DateTime timestamp;
 
+  /// MSC4193 spoiler; such images stay out of the gallery until revealed.
+  final bool isSpoiler;
+
   const RoomMediaItem({
     required this.messageId,
     required this.imageSource,
@@ -21,6 +24,7 @@ class RoomMediaItem {
     this.imageWidth,
     this.imageHeight,
     required this.timestamp,
+    this.isSpoiler = false,
   });
 
   factory RoomMediaItem.fromJson(JsonMap json) {
@@ -34,6 +38,7 @@ class RoomMediaItem {
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
       ),
+      isSpoiler: json.boolean('isSpoiler'),
     );
   }
 }

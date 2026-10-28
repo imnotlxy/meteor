@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -215,6 +216,183 @@ void main() {
         TextDecoration.underline,
       );
       expect(styles['https://matrix.org']!.decorationColor, onPrimary);
+    });
+  });
+
+  group('Spoilers', () {
+    test('parses spoilers with nested formatting and reasons', () {
+      const html =
+          'Alice <span data-mx-spoiler>lived <strong>happily</strong></span> '
+          "and <span data-mx-spoiler='ending of the book'>died</span>.";
+
+      expect(
+        parseMessageHtmlForTesting(html),
+        'Alice lived happily and (ending of the book) died.',
+      );
+      expect(parseMessageSpoilersForTesting(html), [
+        (text: 'lived happily', reason: ''),
+        (text: 'died', reason: 'ending of the book'),
+      ]);
+    });
+
+    test('accepts unquoted and empty spoiler attributes', () {
+      expect(
+        parseMessageSpoilersForTesting(
+          '<span data-mx-spoiler="">a</span><span data-mx-spoiler=why>b</span>'
+          '<span class="x">c</span>',
+        ),
+        [(text: 'a', reason: ''), (text: 'b', reason: 'why')],
+      );
+    });
+
+    Future<void> pumpMessage(
+      WidgetTester tester, {
+      required String html,
+      required String scope,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => messageTextForTesting(
+                text: 'fallback',
+                formattedText: html,
+                style: Theme.of(context).textTheme.bodyMedium!,
+                spoilerScope: scope,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Map<String, TextSpan> spansByText(WidgetTester tester) {
+      final richText = tester.widget<RichText>(find.byType(RichText).first);
+      final spans = <String, TextSpan>{};
+      richText.text.visitChildren((span) {
+        if (span is TextSpan && span.text != null) spans[span.text!] = span;
+        return true;
+      });
+      return spans;
+    }
+
+    bool isHidden(TextSpan span) => span.style?.color?.a == 0;
+
+    testWidgets('masks spoilers and reveals them one tap at a time', (
+      tester,
+    ) async {
+      await pumpMessage(
+        tester,
+        html:
+            'one <span data-mx-spoiler>first <b>bold</b></span> two '
+            '<span data-mx-spoiler="why">second</span>',
+        scope: 'reveal-test',
+      );
+
+      var spans = spansByText(tester);
+      expect(isHidden(spans['first ']!), isTrue);
+      expect(isHidden(spans['bold']!), isTrue);
+      expect(isHidden(spans['second']!), isTrue);
+      expect(isHidden(spans['(why) ']!), isFalse);
+      expect(find.byType(SelectionContainer), findsOneWidget);
+
+      (spans['bold']!.recognizer! as TapGestureRecognizer).onTap!();
+      await tester.pump();
+
+      spans = spansByText(tester);
+      expect(isHidden(spans['first ']!), isFalse);
+      expect(isHidden(spans['bold']!), isFalse);
+      expect(spans['bold']!.style!.fontWeight, FontWeight.w700);
+      expect(isHidden(spans['second']!), isTrue);
+
+      (spans['second']!.recognizer! as TapGestureRecognizer).onTap!();
+      await tester.pump();
+      expect(isHidden(spansByText(tester)['second']!), isFalse);
+      expect(find.byType(SelectionContainer), findsNothing);
+    });
+
+    testWidgets('keeps the revealed state when the message is rebuilt', (
+      tester,
+    ) async {
+      const html = '<span data-mx-spoiler>kept</span>';
+      await pumpMessage(tester, html: html, scope: 'rebuild-test');
+      (spansByText(tester)['kept']!.recognizer! as TapGestureRecognizer)
+          .onTap!();
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox());
+      await pumpMessage(tester, html: html, scope: 'rebuild-test');
+      expect(isHidden(spansByText(tester)['kept']!), isFalse);
+
+      await tester.pumpWidget(const SizedBox());
+      await pumpMessage(tester, html: html, scope: 'other-message');
+      expect(isHidden(spansByText(tester)['kept']!), isTrue);
+    });
+
+    testWidgets('hidden spoilers expose a reveal label to screen readers', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await pumpMessage(
+        tester,
+        html: 'x <span data-mx-spoiler="ending of the book">secret</span>',
+        scope: 'semantics-test',
+      );
+
+      final tree = tester
+          .getSemantics(find.byType(RichText).first)
+          .toStringDeep();
+      expect(tree, contains('Spoiler: ending of the book, tap to reveal'));
+      expect(tree, isNot(contains('secret')));
+      semantics.dispose();
+    });
+
+    testWidgets('spoiler media is blurred and swallows taps until revealed', (
+      tester,
+    ) async {
+      var opened = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: mediaSpoilerCoverForTesting(
+                messageId: 'media-test',
+                isSpoiler: true,
+                reason: 'ending of the book',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => opened++,
+                  child: const SizedBox(width: 200, height: 120),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(ImageFiltered), findsOneWidget);
+      expect(find.text('Spoiler: ending of the book'), findsOneWidget);
+      await tester.tap(find.byType(SizedBox).last, warnIfMissed: false);
+      await tester.pump();
+      expect(opened, 0);
+      expect(find.byType(ImageFiltered), findsNothing);
+
+      await tester.tap(find.byType(SizedBox).last);
+      expect(opened, 1);
+    });
+
+    testWidgets('non-spoiler media is shown as is', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: mediaSpoilerCoverForTesting(
+            messageId: 'plain-media',
+            isSpoiler: false,
+            child: const SizedBox(width: 10, height: 10),
+          ),
+        ),
+      );
+      expect(find.byType(ImageFiltered), findsNothing);
+      expect(find.byType(Chip), findsNothing);
     });
   });
 }

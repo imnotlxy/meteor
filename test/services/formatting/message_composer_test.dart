@@ -296,4 +296,87 @@ void main() {
       );
     });
   });
+
+  group('spoilers', () {
+    test('rich spoilers become data-mx-spoiler spans with a safe body', () {
+      final message = composeMessage(
+        FormattedText('Alice lived happily ever after in the movie', [
+          const FormatSpan(TextFormat.spoiler, 6, 30),
+          const FormatSpan(TextFormat.bold, 12, 19),
+        ]),
+      );
+      expect(message.body, 'Alice [Spoiler] in the movie');
+      expect(
+        message.formattedBody,
+        'Alice <span data-mx-spoiler>lived <strong>happily</strong> '
+        'ever after</span> in the movie',
+      );
+    });
+
+    test('spoiler reasons go into the attribute and the fallback', () {
+      final message = composeMessage(
+        FormattedText('x secret y other', [
+          const FormatSpan(TextFormat.spoiler, 2, 8, reason: 'a "book"'),
+          const FormatSpan(TextFormat.spoiler, 11, 16),
+        ]),
+      );
+      expect(message.body, 'x [Spoiler for a "book"] y [Spoiler]');
+      expect(
+        message.formattedBody,
+        'x <span data-mx-spoiler="a &quot;book&quot;">secret</span> y '
+        '<span data-mx-spoiler>other</span>',
+      );
+    });
+
+    test('mentions inside a spoiler are hidden from the body', () {
+      final message = composeMessage(
+        FormattedText('ask @Bob now', [
+          const FormatSpan(TextFormat.spoiler, 4, 8),
+        ]),
+        mentions: [bob],
+      );
+      expect(message.body, 'ask [Spoiler] now');
+      expect(
+        message.formattedBody,
+        'ask <span data-mx-spoiler>'
+        '<a href="https://matrix.to/#/@bob:localhost">Bob</a></span> now',
+      );
+    });
+
+    test('Markdown ||spoilers|| are rendered and stripped from the body', () {
+      final message = composeMessage(
+        FormattedText('the **end** is ||Bob did it|| ok'),
+        markdown: true,
+      );
+      expect(
+        message.formattedBody,
+        'the <strong>end</strong> is '
+        '<span data-mx-spoiler="">Bob did it</span> ok',
+      );
+      expect(message.body, 'the **end** is [Spoiler] ok');
+    });
+
+    test('rich spoilers survive Markdown mode', () {
+      final message = composeMessage(
+        FormattedText('*hi* secret', [
+          const FormatSpan(TextFormat.spoiler, 5, 11),
+        ]),
+        markdown: true,
+      );
+      expect(
+        message.formattedBody,
+        '<em>hi</em> <span data-mx-spoiler>secret</span>',
+      );
+      expect(message.body, '*hi* [Spoiler]');
+    });
+
+    test('lone pipes are not spoilers', () {
+      final message = composeMessage(
+        FormattedText('a || b | c'),
+        markdown: true,
+      );
+      expect(message.formattedBody, isNull);
+      expect(message.body, 'a || b | c');
+    });
+  });
 }

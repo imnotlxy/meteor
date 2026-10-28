@@ -475,6 +475,7 @@ class _MessageBubble extends StatelessWidget {
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
+            spoilerScope: _textSpoilerScope(message),
           );
 
     final mainContent = hasReplyPreview
@@ -2405,17 +2406,25 @@ class _ImageMessageContent extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _MessageImagePreview(
-          roomId: roomId,
-          imageSource: message.imageSource!,
-          imageThumbnailSource: message.imageThumbnailSource,
-          blurhash: message.imageBlurhash,
-          width: imageSize.width,
-          height: imageSize.height,
+        ClipRRect(
           borderRadius: imageBorderRadius,
-          isSticker: message.isSticker,
-          semanticLabel: message.isSticker ? message.body : null,
-          onTap: message.isSticker ? null : () => onOpenImage(message),
+          child: _MediaSpoilerCover(
+            messageId: message.id,
+            isSpoiler: message.isSpoiler,
+            reason: message.spoilerReason,
+            child: _MessageImagePreview(
+              roomId: roomId,
+              imageSource: message.imageSource!,
+              imageThumbnailSource: message.imageThumbnailSource,
+              blurhash: message.imageBlurhash,
+              width: imageSize.width,
+              height: imageSize.height,
+              borderRadius: imageBorderRadius,
+              isSticker: message.isSticker,
+              semanticLabel: message.isSticker ? message.body : null,
+              onTap: message.isSticker ? null : () => onOpenImage(message),
+            ),
+          ),
         ),
         if (message.body.isNotEmpty && !message.isSticker) ...[
           const SizedBox(height: 8),
@@ -2428,6 +2437,7 @@ class _ImageMessageContent extends StatelessWidget {
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
+            spoilerScope: _textSpoilerScope(message),
           ),
         ],
       ],
@@ -2473,6 +2483,7 @@ class _AudioMessageContent extends StatelessWidget {
             linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
+            spoilerScope: _textSpoilerScope(message),
           ),
         ],
       ],

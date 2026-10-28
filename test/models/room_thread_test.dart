@@ -35,6 +35,7 @@ void main() {
       'canPin': false,
       'isEdited': false,
       'isVoiceMessage': false,
+      'isSpoiler': false,
       'reactions': <Object>[],
       'readReceiptUserIds': <Object>[],
       'audioWaveform': <Object>[],

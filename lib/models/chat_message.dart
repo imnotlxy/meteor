@@ -109,6 +109,10 @@ class ChatMessage {
 
   /// An `m.sticker` event: [body] is its alt text, not a caption.
   final bool isSticker;
+
+  /// MSC4193: the media is blurred until the user reveals it.
+  final bool isSpoiler;
+  final String? spoilerReason;
   final String? audioSource;
   final String? audioMimeType;
   final int? audioDurationMillis;
@@ -211,6 +215,8 @@ class ChatMessage {
     this.imageWidth,
     this.imageHeight,
     this.isSticker = false,
+    this.isSpoiler = false,
+    this.spoilerReason,
     this.audioSource,
     this.audioMimeType,
     this.audioDurationMillis,
@@ -257,6 +263,8 @@ class ChatMessage {
       imageWidth: json.integerOrNull('imageWidth'),
       imageHeight: json.integerOrNull('imageHeight'),
       isSticker: json.boolean('isSticker'),
+      isSpoiler: json.boolean('isSpoiler'),
+      spoilerReason: json.stringOrNull('spoilerReason'),
       audioSource: json.stringOrNull('audioSource'),
       audioMimeType: json.stringOrNull('audioMimeType'),
       audioDurationMillis: json.integerOrNull('audioDurationMillis'),

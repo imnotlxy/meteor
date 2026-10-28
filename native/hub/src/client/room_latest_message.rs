@@ -7,6 +7,7 @@
 //! cache is scanned with the same visibility rules as the timeline projection,
 //! and the SDK `latest_event` is only a fallback for rooms without cached events.
 
+use super::spoilers::spoiler_safe_body;
 use super::timeline::cached_last_message;
 use super::timeline_projection::{pinned_events_change_text, poll_question_from_event_json};
 use crate::dto::{ChatMessageData, RoomMessageBriefData};
@@ -318,13 +319,20 @@ pub(super) fn member_event_content(member: &OriginalSyncRoomMemberEvent) -> Opti
 /// Mirrors `room_preview_from_chat_message` for a message that has not been
 /// projected into a `ChatMessageData`.
 pub(super) fn room_preview_from_msgtype(msgtype: &MessageType, is_edited: bool) -> String {
-    let body = match msgtype {
-        MessageType::Image(image) => image.caption().unwrap_or(""),
-        MessageType::Audio(audio) => audio.caption().unwrap_or(""),
-        MessageType::File(file) => file.caption().unwrap_or(""),
-        other => other.body(),
-    }
-    .trim();
+    let (body, formatted) = match msgtype {
+        MessageType::Image(image) => (image.caption().unwrap_or(""), image.formatted_caption()),
+        MessageType::Audio(audio) => (audio.caption().unwrap_or(""), audio.formatted_caption()),
+        MessageType::File(file) => (file.caption().unwrap_or(""), file.formatted_caption()),
+        MessageType::Text(text) => (text.body.as_str(), text.formatted.as_ref()),
+        MessageType::Notice(notice) => (notice.body.as_str(), notice.formatted.as_ref()),
+        MessageType::Emote(emote) => (emote.body.as_str(), emote.formatted.as_ref()),
+        other => (other.body(), None),
+    };
+    let html = formatted
+        .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
+        .map(|formatted| formatted.body.as_str());
+    let body = spoiler_safe_body(body, html);
+    let body = body.trim();
     if !body.is_empty() {
         return collapse_whitespace(room_preview_body(body, is_edited));
     }

@@ -58,6 +58,7 @@ part 'message_file.dart';
 part 'message_audio_transcription.dart';
 part 'message_text.dart';
 part 'message_selection.dart';
+part 'message_spoiler.dart';
 part 'compose_bar.dart';
 part 'image_pack_picker.dart';
 part 'thread_summary.dart';
@@ -80,6 +81,81 @@ TextStyle? _scaledChatTextStyleOrNull(TextStyle? style, double fontScale) {
 }
 
 enum _SingleImageSendAction { edit, send }
+
+typedef _SingleImageSendChoice = ({
+  _SingleImageSendAction action,
+  bool isSpoiler,
+});
+
+/// Previews a picked image before sending, with a toggle that sends it as an
+/// MSC4193 spoiler.
+class _SingleImageSendDialog extends StatefulWidget {
+  final Uint8List bytes;
+
+  const _SingleImageSendDialog({required this.bytes});
+
+  @override
+  State<_SingleImageSendDialog> createState() => _SingleImageSendDialogState();
+}
+
+class _SingleImageSendDialogState extends State<_SingleImageSendDialog> {
+  bool _isSpoiler = false;
+
+  void _close(_SingleImageSendAction action) {
+    Navigator.of(context).pop((action: action, isSpoiler: _isSpoiler));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = Image.memory(widget.bytes, fit: BoxFit.contain);
+    return AlertDialog(
+      clipBehavior: Clip.antiAlias,
+      contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420, maxHeight: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: ClipRect(
+                child: _isSpoiler
+                    ? ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: 24,
+                          sigmaY: 24,
+                          tileMode: TileMode.decal,
+                        ),
+                        child: preview,
+                      )
+                    : preview,
+              ),
+            ),
+            SwitchListTile(
+              value: _isSpoiler,
+              onChanged: (value) => setState(() => _isSpoiler = value),
+              secondary: const Icon(Icons.visibility_off_outlined),
+              title: const Text('Mark as spoiler'),
+              subtitle: const Text('Blurred until tapped'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('Edit'),
+          onPressed: () => _close(_SingleImageSendAction.edit),
+        ),
+        FilledButton.icon(
+          icon: const Icon(Icons.send_outlined),
+          label: const Text('Send'),
+          onPressed: () => _close(_SingleImageSendAction.send),
+        ),
+      ],
+    );
+  }
+}
 
 class _PendingVoiceRecording {
   final String path;
@@ -2206,42 +2282,22 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return false;
     }
 
-    final action = await showDialog<_SingleImageSendAction>(
+    final choice = await showDialog<_SingleImageSendChoice>(
       context: context,
-      builder: (context) => AlertDialog(
-        clipBehavior: Clip.antiAlias,
-        contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420, maxHeight: 360),
-          child: Image.memory(bytes, fit: BoxFit.contain),
-        ),
-        actions: [
-          TextButton.icon(
-            icon: const Icon(Icons.edit_outlined),
-            label: const Text('Edit'),
-            onPressed: () =>
-                Navigator.of(context).pop(_SingleImageSendAction.edit),
-          ),
-          FilledButton.icon(
-            icon: const Icon(Icons.send_outlined),
-            label: const Text('Send'),
-            onPressed: () =>
-                Navigator.of(context).pop(_SingleImageSendAction.send),
-          ),
-        ],
-      ),
+      builder: (context) => _SingleImageSendDialog(bytes: bytes),
     );
 
-    if (!mounted || action == null) {
+    if (!mounted || choice == null) {
       return false;
     }
 
-    switch (action) {
+    switch (choice.action) {
       case _SingleImageSendAction.send:
         await _sendPickedImage(
           image,
           bytes: bytes,
           replyToEventId: replyToEventId,
+          isSpoiler: choice.isSpoiler,
         );
         return true;
       case _SingleImageSendAction.edit:
@@ -2270,6 +2326,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               width: result.width,
               height: result.height,
               replyToEventId: replyToEventId,
+              isSpoiler: choice.isSpoiler,
             ),
             'Failed to send image',
           ),
@@ -2282,6 +2339,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     XFile image, {
     required Uint8List bytes,
     required String? replyToEventId,
+    bool isSpoiler = false,
   }) async {
     final imageSize = await _decodeImageSize(bytes);
     unawaited(
@@ -2295,6 +2353,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           width: imageSize?.width.round() ?? 0,
           height: imageSize?.height.round() ?? 0,
           replyToEventId: replyToEventId,
+          isSpoiler: isSpoiler,
         ),
         'Failed to send image',
       ),
@@ -2637,7 +2696,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   void _openImageGallery(ChatMessage message) {
     final images = _messages
-        .where((message) => message.hasImage && !message.isSticker)
+        .where(
+          (message) =>
+              message.hasImage &&
+              !message.isSticker &&
+              !_isMediaSpoilerHidden(
+                messageId: message.id,
+                isSpoiler: message.isSpoiler,
+              ),
+        )
         .map(_GalleryImageItem.fromMessage)
         .toList(growable: false);
     if (images.isEmpty) {

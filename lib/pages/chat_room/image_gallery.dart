@@ -10,6 +10,7 @@ class _GalleryImageItem {
   final int? imageWidth;
   final int? imageHeight;
   final DateTime timestamp;
+  final bool isSpoiler;
 
   const _GalleryImageItem({
     required this.messageId,
@@ -19,6 +20,7 @@ class _GalleryImageItem {
     required this.imageWidth,
     required this.imageHeight,
     required this.timestamp,
+    this.isSpoiler = false,
   });
 
   factory _GalleryImageItem.fromMessage(ChatMessage message) {
@@ -30,6 +32,7 @@ class _GalleryImageItem {
       imageWidth: message.imageWidth,
       imageHeight: message.imageHeight,
       timestamp: message.timestamp,
+      isSpoiler: message.isSpoiler,
     );
   }
 
@@ -42,6 +45,7 @@ class _GalleryImageItem {
       imageWidth: data.imageWidth,
       imageHeight: data.imageHeight,
       timestamp: data.timestamp,
+      isSpoiler: data.isSpoiler,
     );
   }
 }
@@ -293,7 +297,14 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     Iterable<_GalleryImageItem> items,
   ) {
     final existingIds = _images.map((image) => image.messageId).toSet();
-    return items.where((image) => existingIds.add(image.messageId));
+    return items.where(
+      (image) =>
+          !_isMediaSpoilerHidden(
+            messageId: image.messageId,
+            isSpoiler: image.isSpoiler,
+          ) &&
+          existingIds.add(image.messageId),
+    );
   }
 
   void _jumpGalleryToIndex(int index) {

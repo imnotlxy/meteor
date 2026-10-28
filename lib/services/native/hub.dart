@@ -369,6 +369,8 @@ abstract final class Hub {
     required int width,
     required int height,
     String? replyToEventId,
+    bool isSpoiler = false,
+    String? spoilerReason,
   }) => _call('send_image', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
@@ -377,6 +379,8 @@ abstract final class Hub {
     'width': width,
     'height': height,
     'replyToEventId': replyToEventId,
+    'isSpoiler': isSpoiler,
+    'spoilerReason': spoilerReason,
   }, bytes);
 
   static Future<void> sendAudio({

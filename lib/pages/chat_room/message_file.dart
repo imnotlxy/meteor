@@ -485,6 +485,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
             linkColor: widget.linkColor,
             selectable: true,
             trailingInset: widget.bodyTrailingInset,
+            spoilerScope: _textSpoilerScope(widget.message),
           ),
         ],
       ],

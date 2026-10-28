@@ -38,6 +38,7 @@ class _OpenElement {
     this.start, {
     this.format,
     this.url,
+    this.reason,
     this.mentionUserId,
   });
 
@@ -45,6 +46,7 @@ class _OpenElement {
   final int start;
   final TextFormat? format;
   final String? url;
+  final String? reason;
   final String? mentionUserId;
 }
 
@@ -164,6 +166,17 @@ class _HtmlImporter {
         }
         _appendText(alt);
         return true;
+      case 'span':
+        final reason = _spoilerReason(body);
+        if (reason == null) return false;
+        _stack.add(
+          _OpenElement(
+            name,
+            _text.length,
+            format: TextFormat.spoiler,
+            reason: reason.isEmpty ? null : reason,
+          ),
+        );
       case 'a':
         final href = _attribute(body, 'href');
         if (href == null) return false;
@@ -229,7 +242,15 @@ class _HtmlImporter {
     }
     final format = element.format;
     if (format != null && element.start < end) {
-      _spans.add(FormatSpan(format, element.start, end, url: element.url));
+      _spans.add(
+        FormatSpan(
+          format,
+          element.start,
+          end,
+          url: element.url,
+          reason: element.reason,
+        ),
+      );
     }
   }
 
@@ -266,6 +287,18 @@ class _HtmlImporter {
     if (identifier == null) return null;
     final decoded = Uri.decodeComponent(identifier);
     return decoded.startsWith('@') ? decoded : null;
+  }
+
+  /// The `data-mx-spoiler` value, empty for a spoiler without reason, or null
+  /// when [body] is not a spoiler.
+  String? _spoilerReason(String body) {
+    final match = RegExp(
+      r'''(?:^|\s)data-mx-spoiler(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?''',
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (match == null) return null;
+    final value = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
+    return _decodeEntities(value).trim();
   }
 
   String? _attribute(String body, String attribute) {

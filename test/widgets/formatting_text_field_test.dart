@@ -198,6 +198,7 @@ void main() {
     await press(LogicalKeyboardKey.keyU);
     await press(LogicalKeyboardKey.keyX, shift: true);
     await press(LogicalKeyboardKey.keyM, shift: true);
+    await press(LogicalKeyboardKey.keyP, shift: true);
     expect(controller.text, 'shortcut text');
     expect(controller.formattedText.spans.map((span) => span.format).toSet(), {
       TextFormat.bold,
@@ -205,6 +206,7 @@ void main() {
       TextFormat.underline,
       TextFormat.strikethrough,
       TextFormat.code,
+      TextFormat.spoiler,
     });
 
     await press(LogicalKeyboardKey.keyN, shift: true);
@@ -243,6 +245,34 @@ void main() {
     expect(controller.formattedText.spansOf(TextFormat.quote), [
       const FormatSpan(TextFormat.quote, 0, 12),
     ]);
+  });
+
+  testWidgets('spoiler toolbar button wraps the selection in a spoiler', (
+    tester,
+  ) async {
+    final controller = await _pumpComposer(tester, 'the butler did it');
+    controller.selection = const TextSelection(baseOffset: 4, extentOffset: 10);
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.visibility_off_rounded));
+    await tester.pump();
+    expect(controller.formattedText.spans, [
+      const FormatSpan(TextFormat.spoiler, 4, 10),
+    ]);
+
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    final painted = editable.controller.buildTextSpan(
+      context: tester.element(find.byType(EditableText)),
+      withComposing: false,
+    );
+    TextStyle? spoilerStyle;
+    painted.visitChildren((span) {
+      if (span is TextSpan && span.text == 'butler') spoilerStyle = span.style;
+      return true;
+    });
+    final colorScheme = Theme.of(tester.element(find.byType(EditableText)))
+        .colorScheme;
+    expect(spoilerStyle?.backgroundColor, colorScheme.tertiaryContainer);
   });
 
   test('normalizeLinkUrl adds a scheme and rejects junk', () {

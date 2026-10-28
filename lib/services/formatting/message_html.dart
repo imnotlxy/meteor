@@ -231,19 +231,51 @@ String renderInlineHtml(
   return writer.toString();
 }
 
-/// Renders [document] as the plain-text `body`: tokens use their plain text
-/// and quoted lines are prefixed with `> `.
+/// The plain-text stand-in for a spoiler, following the spec example
+/// without the optional link to the spoiler text uploaded as a file, which
+/// would put the text unencrypted on the media repository.
+String spoilerFallback(String? reason) {
+  final trimmed = reason?.trim() ?? '';
+  return trimmed.isEmpty ? '[Spoiler]' : '[Spoiler for $trimmed]';
+}
+
+/// Renders [document] as the plain-text `body`: tokens use their plain text,
+/// spoilers are replaced by [spoilerFallback] so the hidden text never shows
+/// up in notifications or text-only clients, and quoted lines are prefixed
+/// with `> `.
 String renderPlainText(FormattedText document, List<InlineToken> tokens) {
+  final spoilers = document.spansOf(TextFormat.spoiler).toList();
+
   String inline(int start, int end) {
     final buffer = StringBuffer();
     var position = start;
-    for (final token in tokens) {
-      if (token.start < position || token.end > end) continue;
-      buffer.write(document.text.substring(position, token.start));
-      buffer.write(token.plainText);
-      position = token.end;
+    while (position < end) {
+      final spoiler = spoilers
+          .where((span) => span.start <= position && span.end > position)
+          .firstOrNull;
+      if (spoiler != null) {
+        buffer.write(spoilerFallback(spoiler.reason));
+        position = spoiler.end < end ? spoiler.end : end;
+        continue;
+      }
+      final token = tokens
+          .where((token) => token.start == position && token.end <= end)
+          .firstOrNull;
+      if (token != null) {
+        buffer.write(token.plainText);
+        position = token.end;
+        continue;
+      }
+      var next = end;
+      for (final span in spoilers) {
+        if (span.start > position && span.start < next) next = span.start;
+      }
+      for (final token in tokens) {
+        if (token.start > position && token.start < next) next = token.start;
+      }
+      buffer.write(document.text.substring(position, next));
+      position = next;
     }
-    buffer.write(document.text.substring(position, end));
     return buffer.toString();
   }
 
@@ -258,9 +290,8 @@ String renderPlainText(FormattedText document, List<InlineToken> tokens) {
                 .map((line) => '> $line')
                 .join('\n'),
           );
-        case CodeBlock(:final start, :final end):
-          buffer.write(document.text.substring(start, end));
-        case InlineBlock(:final start, :final end):
+        case CodeBlock(:final start, :final end) ||
+            InlineBlock(:final start, :final end):
           buffer.write(inline(start, end));
       }
     }
@@ -271,6 +302,7 @@ String renderPlainText(FormattedText document, List<InlineToken> tokens) {
 }
 
 const List<TextFormat> _inlineTagOrder = [
+  TextFormat.spoiler,
   TextFormat.link,
   TextFormat.bold,
   TextFormat.italic,
@@ -413,6 +445,10 @@ class _HtmlWriter {
     TextFormat.strikethrough => '<del>',
     TextFormat.code => '<code>',
     TextFormat.link => '<a href="${escapeHtml(span.url ?? '')}">',
+    TextFormat.spoiler =>
+      span.reason == null || span.reason!.trim().isEmpty
+          ? '<span data-mx-spoiler>'
+          : '<span data-mx-spoiler="${escapeHtml(span.reason!.trim())}">',
     TextFormat.quote => '',
   };
 
@@ -423,6 +459,7 @@ class _HtmlWriter {
     TextFormat.strikethrough => '</del>',
     TextFormat.code => '</code>',
     TextFormat.link => '</a>',
+    TextFormat.spoiler => '</span>',
     TextFormat.quote => '',
   };
 

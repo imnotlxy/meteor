@@ -5,7 +5,8 @@
 /// applied first and their text is taken literally; Markdown is interpreted
 /// only in the remaining, unformatted text. Rich quotes and code blocks keep
 /// their block structure around the Markdown. The plain `body` keeps the
-/// Markdown source, like other Matrix clients do.
+/// Markdown source, like other Matrix clients do, except for `||spoilers||`,
+/// which are replaced by their fallback so the body doesn't reveal them.
 library;
 
 import 'package:markdown/markdown.dart' as md;
@@ -65,8 +66,15 @@ ComposedMessage composeMessage(
     formattedBody = null;
   }
 
+  var body = renderPlainText(document, tokens);
+  if (markdown &&
+      formattedBody != null &&
+      formattedBody.contains(_spoilerTag)) {
+    body = body.replaceAll(_markdownSpoilerPattern, spoilerFallback(null));
+  }
+
   return ComposedMessage(
-    body: renderPlainText(document, tokens),
+    body: body,
     formattedBody: formattedBody,
     mentionUserIds: {for (final match in mentionMatches) match.target.userId}
         .toList(),
@@ -80,6 +88,15 @@ String? markdownToHtml(String source) {
   if (_isPlainText(nodes, source)) return null;
   return _renderMarkdownNodes(nodes);
 }
+
+const String _spoilerTag = '<span data-mx-spoiler';
+
+/// Matches what [_SpoilerSyntax] turns into a spoiler, closely enough to
+/// strip it from the plain body; a `||…||` inside inline code may be replaced
+/// too, which only hides more than needed.
+final RegExp _markdownSpoilerPattern = RegExp(
+  r'\|\|(?!\s)(?:[^|\n]|\|(?!\|))+?\|\|',
+);
 
 const int _placeholderBase = 0xE000;
 const int _placeholderLimit = 0xF8FF;
@@ -220,7 +237,11 @@ List<md.Node> _parseMarkdown(String source) {
       md.OrderedListSyntax(),
       md.ParagraphSyntax(),
     ],
-    inlineSyntaxes: [_StrikethroughSyntax(), _HardLineBreakSyntax()],
+    inlineSyntaxes: [
+      _StrikethroughSyntax(),
+      _SpoilerSyntax(),
+      _HardLineBreakSyntax(),
+    ],
   );
   final nodes = document.parseLines(
     source.replaceAll('\r\n', '\n').split('\n'),
@@ -238,6 +259,29 @@ class _StrikethroughSyntax extends md.DelimiterSyntax {
         startCharacter: 0x7e,
         tags: [md.DelimiterTag('del', 2)],
       );
+}
+
+/// Discord/Element style `||spoiler||`.
+class _SpoilerSyntax extends md.DelimiterSyntax {
+  _SpoilerSyntax()
+    : super(
+        r'\|+',
+        requiresDelimiterRun: true,
+        allowIntraWord: true,
+        startCharacter: 0x7c,
+        tags: [md.DelimiterTag('span', 2)],
+      );
+
+  @override
+  Iterable<md.Node>? close(
+    md.InlineParser parser,
+    md.Delimiter opener,
+    md.Delimiter closer, {
+    required String tag,
+    required List<md.Node> Function() getChildren,
+  }) {
+    return [md.Element(tag, getChildren())..attributes['data-mx-spoiler'] = ''];
+  }
 }
 
 class _HardLineBreakSyntax extends md.InlineSyntax {

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/room_media.dart';
 
 ChatMessage _message({String body = '', String? fileSource}) => ChatMessage(
   id: 'id',
@@ -42,6 +43,7 @@ void main() {
       'isEdited': false,
       'isVoiceMessage': false,
       'isSticker': false,
+      'isSpoiler': false,
       'reactions': <Object>[],
       'readReceiptUserIds': <Object>[],
       'audioWaveform': <Object>[],
@@ -89,6 +91,7 @@ void main() {
       'canPin': false,
       'isEdited': false,
       'isVoiceMessage': false,
+      'isSpoiler': false,
       'reactions': <Object>[],
       'readReceiptUserIds': <Object>[],
       'audioWaveform': <Object>[],
@@ -96,5 +99,45 @@ void main() {
 
     expect(message.imageBlurhash, 'LEHV6nWB2yk8pyo0adR*.7kCMdnj');
     expect(message.hasImage, isTrue);
+  });
+
+  test('decodes MSC4193 media spoiler fields', () {
+    final message = ChatMessage.fromJson({
+      'id': 'img',
+      'isSystem': false,
+      'senderId': '@bob:localhost',
+      'senderName': 'bob',
+      'body': '',
+      'imageSource': '{"url":"mxc://localhost/i"}',
+      'isSticker': false,
+      'timestampMillis': 0,
+      'isMe': false,
+      'canDelete': false,
+      'canEdit': false,
+      'canForward': false,
+      'isPinned': false,
+      'canPin': false,
+      'isEdited': false,
+      'isVoiceMessage': false,
+      'isSpoiler': true,
+      'spoilerReason': 'ending of the book',
+      'reactions': <Object>[],
+      'readReceiptUserIds': <Object>[],
+      'audioWaveform': <Object>[],
+    });
+
+    expect(message.isSpoiler, isTrue);
+    expect(message.spoilerReason, 'ending of the book');
+    expect(message.previewText, 'Image');
+  });
+
+  test('decodes media spoiler flags of gallery items', () {
+    final item = RoomMediaItem.fromJson({
+      'messageId': 'img',
+      'imageSource': '{"url":"mxc://localhost/i"}',
+      'timestampMillis': 0,
+      'isSpoiler': true,
+    });
+    expect(item.isSpoiler, isTrue);
   });
 }

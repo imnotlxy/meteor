@@ -272,6 +272,8 @@ mod tests {
             image_width: None,
             image_height: None,
             is_sticker: false,
+            is_spoiler: false,
+            spoiler_reason: None,
             audio_source: None,
             audio_mime_type: None,
             audio_duration_millis: None,

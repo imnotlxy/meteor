@@ -14,6 +14,7 @@ mod room_latest_message;
 mod rooms;
 mod session;
 mod spaces;
+mod spoilers;
 mod threads;
 mod timeline;
 mod timeline_projection;
@@ -36,10 +37,10 @@ pub use media::{
     save_message_file,
 };
 pub use messages::{
-    delete_room_message, discard_unsent_room_message, edit_room_message, end_room_poll,
-    forward_room_messages, report_room_message, retry_room_message, send_room_audio,
+    SpoilerImage, delete_room_message, discard_unsent_room_message, edit_room_message,
+    end_room_poll, forward_room_messages, report_room_message, retry_room_message, send_room_audio,
     send_room_file, send_room_image, send_room_message, send_room_poll, send_room_poll_vote,
-    toggle_room_message_reaction,
+    send_room_spoiler_image, toggle_room_message_reaction,
 };
 pub use pinned_messages::{pin_room_message, room_pinned_messages, unpin_room_message};
 pub use presence::{set_own_presence, user_presence, user_presences};
@@ -58,6 +59,7 @@ pub use spaces::{
     close_space_room_list, current_space_list, join_space_room, leave_space, leave_space_preview,
     open_space_room_list, paginate_space_room_list, reload_space_room_list,
 };
+pub use spoilers::MediaSpoiler;
 pub use threads::{room_threads, thread_latest_reply};
 pub use timeline::{
     TimelineTarget, close_thread_timeline, load_previous_room_messages, open_room_timeline,
