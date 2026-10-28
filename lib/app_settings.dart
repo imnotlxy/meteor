@@ -136,6 +136,7 @@ class AppSettingsController extends ChangeNotifier {
   static const maxChatFontScale = 1.35;
 
   final String dataDir;
+  ThemeMode _themeMode = ThemeMode.system;
   AppAccentColor _accentColor = AppAccentColor.blue;
   bool _usePureBackground = true;
   double _chatFontScale = defaultChatFontScale;
@@ -146,6 +147,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _hasLoaded = false;
   bool _isDisposed = false;
 
+  ThemeMode get themeMode => _themeMode;
   AppAccentColor get accentColor => _accentColor;
   bool get usePureBackground => _usePureBackground;
   double get chatFontScale => _chatFontScale;
@@ -174,6 +176,7 @@ class AppSettingsController extends ChangeNotifier {
       final content = await settingsFile.readAsString();
       final settingsJson = jsonDecode(content);
       if (settingsJson is Map<String, Object?>) {
+        _themeMode = _themeModeFromJson(settingsJson['themeMode']);
         _accentColor = AppAccentColor.byId(
           settingsJson['accentColor'] as String?,
         );
@@ -190,6 +193,7 @@ class AppSettingsController extends ChangeNotifier {
         );
       }
     } catch (_) {
+      _themeMode = ThemeMode.system;
       _accentColor = AppAccentColor.blue;
       _usePureBackground = true;
       _chatFontScale = defaultChatFontScale;
@@ -200,6 +204,24 @@ class AppSettingsController extends ChangeNotifier {
     } finally {
       _hasLoaded = true;
       _notifySettingsChanged();
+    }
+  }
+
+  Future<void> setThemeMode(ThemeMode themeMode) async {
+    if (_themeMode == themeMode) {
+      return;
+    }
+
+    final previousThemeMode = _themeMode;
+    _themeMode = themeMode;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _themeMode = previousThemeMode;
+      _notifySettingsChanged();
+      rethrow;
     }
   }
 
@@ -341,6 +363,15 @@ class AppSettingsController extends ChangeNotifier {
   File get _settingsFile =>
       File('$dataDir${Platform.pathSeparator}$_settingsFileName');
 
+  static ThemeMode _themeModeFromJson(Object? value) {
+    for (final themeMode in ThemeMode.values) {
+      if (themeMode.name == value) {
+        return themeMode;
+      }
+    }
+    return ThemeMode.system;
+  }
+
   static double _chatFontScaleFromJson(Object? value) {
     if (value is num) {
       return normalizeChatFontScale(value.toDouble());
@@ -352,6 +383,7 @@ class AppSettingsController extends ChangeNotifier {
     await Directory(dataDir).create(recursive: true);
     await _settingsFile.writeAsString(
       jsonEncode(<String, Object?>{
+        'themeMode': _themeMode.name,
         'accentColor': _accentColor.id,
         'usePureBackground': _usePureBackground,
         'chatFontScale': _chatFontScale,

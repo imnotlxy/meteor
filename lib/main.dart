@@ -64,6 +64,7 @@ class _MainAppState extends State<MainApp> {
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late final PushManager _pushManager;
+  late ThemeMode _themeMode;
   late AppAccentColor _themeAccentColor;
   late bool _themeUsePureBackground;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -83,6 +84,7 @@ class _MainAppState extends State<MainApp> {
     _notificationCoordinator.onOpenRoom = _handleNotificationOpenRoom;
     _pushManager = PushManager(settings: _settings, dataDir: widget.dataDir);
     _pushManager.onOpenRoom = _handleNotificationOpenRoom;
+    _themeMode = _settings.themeMode;
     _themeAccentColor = _settings.accentColor;
     _themeUsePureBackground = _settings.usePureBackground;
     _settings.addListener(_handleThemeSettingsChanged);
@@ -141,9 +143,11 @@ class _MainAppState extends State<MainApp> {
   }
 
   void _handleThemeSettingsChanged() {
+    final themeMode = _settings.themeMode;
     final accentColor = _settings.accentColor;
     final usePureBackground = _settings.usePureBackground;
-    if (_themeAccentColor == accentColor &&
+    if (_themeMode == themeMode &&
+        _themeAccentColor == accentColor &&
         _themeUsePureBackground == usePureBackground) {
       return;
     }
@@ -152,6 +156,7 @@ class _MainAppState extends State<MainApp> {
       return;
     }
     setState(() {
+      _themeMode = themeMode;
       _themeAccentColor = accentColor;
       _themeUsePureBackground = usePureBackground;
     });
@@ -528,6 +533,7 @@ class _MainAppState extends State<MainApp> {
             brightness: Brightness.dark,
             usePureBackground: _themeUsePureBackground,
           ),
+          themeMode: _themeMode,
           debugShowCheckedModeBanner: false,
           ),
         ),

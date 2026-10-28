@@ -406,6 +406,23 @@ class _PushProviderSection extends StatelessWidget {
 class _GeneralSettingsPage extends StatelessWidget {
   const _GeneralSettingsPage();
 
+  Future<void> _selectThemeMode(
+    BuildContext context,
+    AppSettingsController settings,
+    ThemeMode themeMode,
+  ) async {
+    try {
+      await settings.setThemeMode(themeMode);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save theme setting')),
+      );
+    }
+  }
+
   Future<void> _selectAccentColor(
     BuildContext context,
     AppSettingsController settings,
@@ -466,7 +483,41 @@ class _GeneralSettingsPage extends StatelessWidget {
       appBar: AppBar(title: const Text('General')),
       body: ListView(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(
+              'Theme',
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(color: colorScheme.primary),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SegmentedButton<ThemeMode>(
+              segments: const [
+                ButtonSegment(
+                  value: ThemeMode.system,
+                  icon: Icon(Icons.brightness_auto_outlined),
+                  label: Text('System'),
+                ),
+                ButtonSegment(
+                  value: ThemeMode.light,
+                  icon: Icon(Icons.light_mode_outlined),
+                  label: Text('Light'),
+                ),
+                ButtonSegment(
+                  value: ThemeMode.dark,
+                  icon: Icon(Icons.dark_mode_outlined),
+                  label: Text('Dark'),
+                ),
+              ],
+              selected: {settings.themeMode},
+              onSelectionChanged: (selection) =>
+                  _selectThemeMode(context, settings, selection.single),
+            ),
+          ),
           const SizedBox(height: 8),
+          const Divider(),
           SwitchListTile(
             secondary: const Icon(Icons.layers_outlined),
             title: const Text('Pure background'),
