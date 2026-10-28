@@ -1,7 +1,7 @@
 part of 'chat_room_page.dart';
 
 class _ComposeBar extends StatelessWidget {
-  final TextEditingController textController;
+  final FormattingTextEditingController textController;
   final FocusNode focusNode;
   final bool canSend;
   final bool isPickingImages;
@@ -13,6 +13,7 @@ class _ComposeBar extends StatelessWidget {
   final double chatFontScale;
   final List<RoomMember> mentionSuggestions;
   final ValueChanged<RoomMember> onSelectMention;
+  final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
   final Future<void> Function() onPickFile;
@@ -37,6 +38,7 @@ class _ComposeBar extends StatelessWidget {
     required this.chatFontScale,
     required this.mentionSuggestions,
     required this.onSelectMention,
+    required this.onFormatAction,
     required this.onSend,
     required this.onPickImages,
     required this.onPickFile,
@@ -86,6 +88,11 @@ class _ComposeBar extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
               ],
+              _ComposeFormattingToolbar(
+                textController: textController,
+                focusNode: focusNode,
+                onFormatAction: onFormatAction,
+              ),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -109,6 +116,7 @@ class _ComposeBar extends StatelessWidget {
                       isEditing: editingMessage != null,
                       hintText: hintText,
                       chatFontScale: chatFontScale,
+                      onFormatAction: onFormatAction,
                       onSend: onSend,
                       onStartVoiceRecording: onStartVoiceRecording,
                       onFinishVoiceRecording: onFinishVoiceRecording,
@@ -123,6 +131,60 @@ class _ComposeBar extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Desktop-only formatting toggles that slide in above the composer while
+/// text in it is selected; touch platforms use the selection menu instead.
+class _ComposeFormattingToolbar extends StatelessWidget {
+  final FormattingTextEditingController textController;
+  final FocusNode focusNode;
+  final ValueChanged<FormatAction> onFormatAction;
+
+  const _ComposeFormattingToolbar({
+    required this.textController,
+    required this.focusNode,
+    required this.onFormatAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDesktop = switch (Theme.of(context).platform) {
+      TargetPlatform.linux ||
+      TargetPlatform.macOS ||
+      TargetPlatform.windows => true,
+      TargetPlatform.android ||
+      TargetPlatform.fuchsia ||
+      TargetPlatform.iOS => false,
+    };
+    if (!isDesktop) {
+      return const SizedBox.shrink();
+    }
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([textController, focusNode]),
+      builder: (context, _) {
+        final isVisible =
+            focusNode.hasFocus && textController.hasFormattableSelection;
+        return AnimatedSize(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.bottomCenter,
+          child: isVisible
+              ? Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FormattingToolbar(
+                      controller: textController,
+                      onAction: onFormatAction,
+                    ),
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        );
+      },
     );
   }
 }
@@ -323,7 +385,7 @@ class _AttachmentButton extends StatelessWidget {
 }
 
 class _ComposeInputField extends StatelessWidget {
-  final TextEditingController textController;
+  final FormattingTextEditingController textController;
   final FocusNode focusNode;
   final bool canSend;
   final bool isRecordingVoice;
@@ -331,6 +393,7 @@ class _ComposeInputField extends StatelessWidget {
   final bool isEditing;
   final String hintText;
   final double chatFontScale;
+  final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
   final Future<void> Function() onStartVoiceRecording;
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
@@ -346,6 +409,7 @@ class _ComposeInputField extends StatelessWidget {
     required this.isEditing,
     required this.hintText,
     required this.chatFontScale,
+    required this.onFormatAction,
     required this.onSend,
     required this.onStartVoiceRecording,
     required this.onFinishVoiceRecording,
@@ -393,6 +457,7 @@ class _ComposeInputField extends StatelessWidget {
                       isEditing: isEditing,
                       hintText: hintText,
                       chatFontScale: chatFontScale,
+                      onFormatAction: onFormatAction,
                     ),
             ),
           ),
@@ -420,11 +485,12 @@ class _ComposeInputField extends StatelessWidget {
 }
 
 class _MessageTextField extends StatelessWidget {
-  final TextEditingController textController;
+  final FormattingTextEditingController textController;
   final FocusNode focusNode;
   final bool isEditing;
   final String hintText;
   final double chatFontScale;
+  final ValueChanged<FormatAction> onFormatAction;
 
   const _MessageTextField({
     super.key,
@@ -433,6 +499,7 @@ class _MessageTextField extends StatelessWidget {
     required this.isEditing,
     required this.hintText,
     required this.chatFontScale,
+    required this.onFormatAction,
   });
 
   @override
@@ -446,6 +513,10 @@ class _MessageTextField extends StatelessWidget {
       maxLines: 3,
       keyboardType: TextInputType.multiline,
       textInputAction: TextInputAction.newline,
+      contextMenuBuilder: (context, editableTextState) => FormattingContextMenu(
+        editableTextState: editableTextState,
+        onAction: onFormatAction,
+      ),
       decoration: InputDecoration(
         hintText: isEditing ? 'Edit message' : hintText,
         border: InputBorder.none,

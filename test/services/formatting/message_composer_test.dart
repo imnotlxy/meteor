@@ -1,0 +1,299 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/services/formatting/formatted_text.dart';
+import 'package:meteor/services/formatting/message_composer.dart';
+import 'package:meteor/services/formatting/message_html.dart';
+
+const bob = MentionTarget(userId: '@bob:localhost', displayName: 'Bob');
+
+void main() {
+  group('rich text', () {
+    test('unformatted text is sent as plain text only', () {
+      final message = composeMessage(FormattedText('  just text \n'));
+      expect(message.body, 'just text');
+      expect(message.formattedBody, isNull);
+      expect(message.mentionUserIds, isEmpty);
+    });
+
+    test('inline formats map to Matrix HTML tags', () {
+      final message = composeMessage(
+        FormattedText('b i u s c l', [
+          const FormatSpan(TextFormat.bold, 0, 1),
+          const FormatSpan(TextFormat.italic, 2, 3),
+          const FormatSpan(TextFormat.underline, 4, 5),
+          const FormatSpan(TextFormat.strikethrough, 6, 7),
+          const FormatSpan(TextFormat.code, 8, 9),
+          const FormatSpan(TextFormat.link, 10, 11, url: 'https://x.example'),
+        ]),
+      );
+      expect(message.body, 'b i u s c l');
+      expect(
+        message.formattedBody,
+        '<strong>b</strong> <em>i</em> <u>u</u> <del>s</del> '
+        '<code>c</code> <a href="https://x.example">l</a>',
+      );
+    });
+
+    test('text and link targets are escaped', () {
+      final message = composeMessage(
+        FormattedText('<b>&"\'', [
+          const FormatSpan(TextFormat.link, 0, 7, url: 'https://x/?a=1&b="2"'),
+        ]),
+      );
+      expect(
+        message.formattedBody,
+        '<a href="https://x/?a=1&amp;b=&quot;2&quot;">'
+        '&lt;b&gt;&amp;&quot;&#39;</a>',
+      );
+    });
+
+    test('overlapping spans nest without closing still-active tags', () {
+      final message = composeMessage(
+        FormattedText('abcdef', [
+          const FormatSpan(TextFormat.bold, 0, 4),
+          const FormatSpan(TextFormat.italic, 2, 6),
+        ]),
+      );
+      expect(
+        message.formattedBody,
+        '<strong>ab<em>cd</em></strong><em>ef</em>',
+      );
+    });
+
+    test('line breaks become <br> and stay inside spanning tags', () {
+      final message = composeMessage(
+        FormattedText('one\ntwo\nthree', [
+          const FormatSpan(TextFormat.bold, 0, 7),
+        ]),
+      );
+      expect(message.formattedBody, '<strong>one<br>two</strong><br>three');
+    });
+
+    test('monospace across lines becomes a code block', () {
+      final message = composeMessage(
+        FormattedText('run:\nfoo <x>\nbar\ndone', [
+          const FormatSpan(TextFormat.code, 5, 16),
+        ]),
+      );
+      expect(message.body, 'run:\nfoo <x>\nbar\ndone');
+      expect(
+        message.formattedBody,
+        'run:<pre><code>foo &lt;x&gt;\nbar</code></pre>done',
+      );
+    });
+
+    test('whitespace-only monospace never becomes a code block', () {
+      final message = composeMessage(
+        FormattedText('a \n b', [const FormatSpan(TextFormat.code, 1, 4)]),
+      );
+      expect(message.formattedBody, 'a<code> <br> </code>b');
+    });
+
+    test('quotes become blockquotes and "> " lines in the body', () {
+      final message = composeMessage(
+        FormattedText('intro\nfirst\nsecond\nreply', [
+          const FormatSpan(TextFormat.quote, 6, 18),
+          const FormatSpan(TextFormat.bold, 6, 11),
+        ]),
+      );
+      expect(message.body, 'intro\n> first\n> second\nreply');
+      expect(
+        message.formattedBody,
+        'intro<blockquote><strong>first</strong><br>second</blockquote>reply',
+      );
+    });
+  });
+
+  group('mentions', () {
+    test('mentions alone produce pills', () {
+      final message = composeMessage(
+        FormattedText('hi @Bob!'),
+        mentions: [bob],
+      );
+      expect(message.body, 'hi Bob!');
+      expect(
+        message.formattedBody,
+        'hi <a href="https://matrix.to/#/@bob:localhost">Bob</a>!',
+      );
+      expect(message.mentionUserIds, ['@bob:localhost']);
+    });
+
+    test('mentions stay atomic inside formatting', () {
+      final message = composeMessage(
+        FormattedText('hey @Bob you', [
+          // Bold starts in the middle of the mention.
+          const FormatSpan(TextFormat.bold, 6, 12),
+        ]),
+        mentions: [bob],
+      );
+      expect(
+        message.formattedBody,
+        'hey <a href="https://matrix.to/#/@bob:localhost">Bob</a>'
+        '<strong> you</strong>',
+      );
+    });
+
+    test('mentions are not nested inside links', () {
+      final message = composeMessage(
+        FormattedText('see @Bob', [
+          const FormatSpan(TextFormat.link, 0, 8, url: 'https://x.example'),
+          const FormatSpan(TextFormat.italic, 0, 8),
+        ]),
+        mentions: [bob],
+      );
+      expect(
+        message.formattedBody,
+        '<a href="https://x.example"><em>see </em></a><em>'
+        '<a href="https://matrix.to/#/@bob:localhost">Bob</a></em>',
+      );
+    });
+
+    test('mentions inside code stay literal', () {
+      final message = composeMessage(
+        FormattedText('@Bob', [const FormatSpan(TextFormat.code, 0, 4)]),
+        mentions: [bob],
+      );
+      expect(message.formattedBody, '<code>@Bob</code>');
+      expect(message.mentionUserIds, isEmpty);
+    });
+
+    test('the longest matching display name wins', () {
+      final matches = findMentionTokens('@Ann Lee and @Ann', const [
+        MentionTarget(userId: '@ann:x', displayName: 'Ann'),
+        MentionTarget(userId: '@annlee:x', displayName: 'Ann Lee'),
+      ]);
+      expect(
+        [for (final m in matches) (m.token.start, m.target.userId)],
+        [(0, '@annlee:x'), (13, '@ann:x')],
+      );
+    });
+  });
+
+  group('emoticons', () {
+    const emoticons = {'cat': 'mxc://localhost/cat'};
+
+    test('become inline images next to mentions and formatting', () {
+      final message = composeMessage(
+        FormattedText('hi @Bob :cat:', [
+          const FormatSpan(TextFormat.bold, 8, 13),
+        ]),
+        mentions: [bob],
+        emoticonUrlsByShortcode: emoticons,
+      );
+      expect(message.body, 'hi Bob :cat:');
+      expect(
+        message.formattedBody,
+        'hi <a href="https://matrix.to/#/@bob:localhost">Bob</a> '
+        '<strong><img data-mx-emoticon src="mxc://localhost/cat" '
+        'alt=":cat:" title=":cat:" height="32" /></strong>',
+      );
+      expect(message.mentionUserIds, ['@bob:localhost']);
+    });
+
+    test('stay literal inside code', () {
+      final message = composeMessage(
+        FormattedText(':cat:', [const FormatSpan(TextFormat.code, 0, 5)]),
+        emoticonUrlsByShortcode: emoticons,
+      );
+      expect(message.formattedBody, '<code>:cat:</code>');
+    });
+  });
+
+  group('markdown', () {
+    test('converts emphasis, strong, code and strikethrough', () {
+      final message = composeMessage(
+        FormattedText('**bold** _it_ `code` ~~gone~~'),
+        markdown: true,
+      );
+      expect(message.body, '**bold** _it_ `code` ~~gone~~');
+      expect(
+        message.formattedBody,
+        '<strong>bold</strong> <em>it</em> <code>code</code> <del>gone</del>',
+      );
+    });
+
+    test('is ignored when the setting is off', () {
+      final message = composeMessage(FormattedText('**bold**'));
+      expect(message.formattedBody, isNull);
+    });
+
+    test('plain text stays plain', () {
+      expect(markdownToHtml('hello there\nsecond line'), isNull);
+      expect(markdownToHtml('a < b & c > d'), isNull);
+      expect(markdownToHtml('~approx 5~ minutes'), isNull);
+    });
+
+    test('keeps every line break', () {
+      expect(markdownToHtml('*a*\nb'), '<em>a</em><br />\nb');
+    });
+
+    test('supports links, quotes, lists and fenced code', () {
+      expect(
+        markdownToHtml('[site](https://x.example)'),
+        '<a href="https://x.example">site</a>',
+      );
+      expect(
+        markdownToHtml('> quoted'),
+        '<blockquote>\n<p>quoted</p>\n</blockquote>',
+      );
+      expect(markdownToHtml('- a\n- b'), '<ul>\n<li>a</li>\n<li>b</li>\n</ul>');
+      expect(
+        markdownToHtml('```\nx < y\n```'),
+        '<pre><code>x &lt; y\n</code></pre>',
+      );
+    });
+
+    test('raw HTML is escaped instead of passed through', () {
+      expect(
+        markdownToHtml('**<img src=x>**'),
+        '<strong>&lt;img src=x&gt;</strong>',
+      );
+    });
+
+    test('images become links', () {
+      expect(
+        markdownToHtml('![cat](https://x.example/cat.png)'),
+        '<a href="https://x.example/cat.png">cat</a>',
+      );
+    });
+
+    test('rich spans are literal while the rest is Markdown', () {
+      final message = composeMessage(
+        FormattedText('**md** and *literal*', [
+          const FormatSpan(TextFormat.underline, 11, 20),
+        ]),
+        markdown: true,
+      );
+      expect(message.formattedBody, '<strong>md</strong> and <u>*literal*</u>');
+    });
+
+    test('mentions survive Markdown processing', () {
+      final message = composeMessage(
+        FormattedText('**hi @Bob**'),
+        mentions: [bob],
+        markdown: true,
+      );
+      expect(message.body, '**hi Bob**');
+      expect(
+        message.formattedBody,
+        '<strong>hi <a href="https://matrix.to/#/@bob:localhost">Bob</a>'
+        '</strong>',
+      );
+      expect(message.mentionUserIds, ['@bob:localhost']);
+    });
+
+    test('rich quotes and code blocks keep their structure', () {
+      final message = composeMessage(
+        FormattedText('quoted *q*\n**after**\nx\ny', [
+          const FormatSpan(TextFormat.quote, 0, 10),
+          const FormatSpan(TextFormat.code, 21, 24),
+        ]),
+        markdown: true,
+      );
+      expect(
+        message.formattedBody,
+        '<blockquote>\n<p>quoted <em>q</em></p>\n</blockquote>\n'
+        '<p><strong>after</strong></p>\n<pre><code>x\ny\n</code></pre>',
+      );
+    });
+  });
+}

@@ -11,6 +11,10 @@ class _MessageText extends StatelessWidget {
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+
+  /// Foreground for links; defaults to the text color, which keeps links on
+  /// tinted bubbles readable while the underline still marks them.
+  final Color? linkColor;
   final bool selectable;
 
   /// Width reserved after the last character so a caller can overlay a
@@ -25,6 +29,7 @@ class _MessageText extends StatelessWidget {
     this.textAlign = TextAlign.start,
     this.onMentionTap,
     this.mentionColor,
+    this.linkColor,
     this.selectable = false,
     this.trailingInset,
   });
@@ -43,6 +48,7 @@ class _MessageText extends StatelessWidget {
             textAlign: textAlign,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            linkColor: linkColor,
             trailingInset: trailingInset,
           )
         : _MessageDocumentView(
@@ -51,6 +57,7 @@ class _MessageText extends StatelessWidget {
             textAlign: textAlign,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            linkColor: linkColor,
           );
 
     if (!selectable || !_supportsInlineMessageSelection) {
@@ -94,6 +101,7 @@ class _MessageParagraph extends StatefulWidget {
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final Color? linkColor;
   final double? trailingInset;
 
   const _MessageParagraph({
@@ -103,6 +111,7 @@ class _MessageParagraph extends StatefulWidget {
     this.textAlign = TextAlign.start,
     this.onMentionTap,
     this.mentionColor,
+    this.linkColor,
     this.trailingInset,
   });
 
@@ -129,6 +138,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         oldWidget.formattedText != widget.formattedText ||
         oldWidget.style != widget.style ||
         oldWidget.onMentionTap != widget.onMentionTap ||
+        oldWidget.linkColor != widget.linkColor ||
         oldWidget.trailingInset != widget.trailingInset) {
       _rebuild();
     }
@@ -233,7 +243,11 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     if (content.runs.isNotEmpty) {
       for (final run in content.runs) {
         _addTextWithInlineImages(children, content, cursor, run.start);
-        var runStyle = _styleForMarkupRun(style, run);
+        var runStyle = _styleForMarkupRun(
+          style,
+          run,
+          linkColor: widget.linkColor,
+        );
         if (run.code && !content.isInsideCodeBlock(run.start)) {
           runStyle = runStyle.copyWith(
             backgroundColor: (style.color ?? Colors.black).withValues(
@@ -263,7 +277,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         children.add(
           TextSpan(
             text: text.substring(link.start, link.end),
-            style: const TextStyle(decoration: TextDecoration.underline),
+            style: _linkStyle(style, widget.linkColor),
             mouseCursor: SystemMouseCursors.click,
             recognizer: _linkRecognizer(link.url),
           ),
@@ -604,7 +618,29 @@ List<_MessageLinkRange> _detectPlainTextLinks(String text) {
       .toList(growable: false);
 }
 
-TextStyle _styleForMarkupRun(TextStyle baseStyle, _MessageMarkupRun run) {
+/// Material's typography pins `decorationColor` to `onSurface`, so callers
+/// that recolor the text (e.g. `onPrimary` bubbles) would otherwise get
+/// near-invisible dark strike/underline strokes.
+TextStyle _decoratedStyle(TextStyle style, List<TextDecoration> decorations) {
+  return style.copyWith(
+    decoration: TextDecoration.combine(decorations),
+    decorationColor: style.color,
+    decorationThickness: 1.6,
+  );
+}
+
+TextStyle _linkStyle(TextStyle baseStyle, Color? linkColor) {
+  return _decoratedStyle(
+    baseStyle.copyWith(color: linkColor ?? baseStyle.color),
+    const [TextDecoration.underline],
+  );
+}
+
+TextStyle _styleForMarkupRun(
+  TextStyle baseStyle,
+  _MessageMarkupRun run, {
+  Color? linkColor,
+}) {
   final baseFontSize = baseStyle.fontSize ?? 14;
   final headingScale = switch (run.headingLevel) {
     1 => 1.6,
@@ -617,21 +653,20 @@ TextStyle _styleForMarkupRun(TextStyle baseStyle, _MessageMarkupRun run) {
   };
   final decoration = <TextDecoration>[
     if (run.strike) TextDecoration.lineThrough,
-    if (run.link) TextDecoration.underline,
+    if (run.link || run.underline) TextDecoration.underline,
   ];
 
-  return baseStyle.copyWith(
+  final style = baseStyle.copyWith(
+    color: run.link ? linkColor ?? baseStyle.color : baseStyle.color,
     fontFamily: run.code ? 'monospace' : baseStyle.fontFamily,
     fontSize: baseFontSize * headingScale * (run.code ? 0.95 : 1.0),
     fontWeight: run.bold || run.headingLevel != null || run.mention
         ? FontWeight.w700
         : baseStyle.fontWeight,
     fontStyle: run.italic ? FontStyle.italic : baseStyle.fontStyle,
-    decoration: decoration.isEmpty
-        ? baseStyle.decoration
-        : TextDecoration.combine(decoration),
     height: run.headingLevel != null ? 1.2 : baseStyle.height,
   );
+  return decoration.isEmpty ? style : _decoratedStyle(style, decoration);
 }
 
 class _MessageLinkRange {
@@ -694,6 +729,7 @@ class _MessageDocumentView extends StatelessWidget {
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final Color? linkColor;
 
   const _MessageDocumentView({
     required this.document,
@@ -701,6 +737,7 @@ class _MessageDocumentView extends StatelessWidget {
     required this.textAlign,
     this.onMentionTap,
     this.mentionColor,
+    this.linkColor,
   });
 
   @override
@@ -718,6 +755,7 @@ class _MessageDocumentView extends StatelessWidget {
             style: style,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            linkColor: linkColor,
           ),
         );
       } else {
@@ -730,6 +768,7 @@ class _MessageDocumentView extends StatelessWidget {
             textAlign: textAlign,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            linkColor: linkColor,
           ),
         );
       }
@@ -752,12 +791,14 @@ class _MessageTable extends StatelessWidget {
   final TextStyle style;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final Color? linkColor;
 
   const _MessageTable({
     required this.table,
     required this.style,
     this.onMentionTap,
     this.mentionColor,
+    this.linkColor,
   });
 
   @override
@@ -871,6 +912,7 @@ class _MessageTable extends StatelessWidget {
           : style,
       onMentionTap: onMentionTap,
       mentionColor: mentionColor,
+      linkColor: linkColor,
     );
   }
 }
@@ -1248,6 +1290,7 @@ class _MessageMarkupRun {
   final int end;
   final bool bold;
   final bool italic;
+  final bool underline;
   final bool strike;
   final bool code;
   final bool link;
@@ -1262,6 +1305,7 @@ class _MessageMarkupRun {
     required this.end,
     required this.bold,
     required this.italic,
+    this.underline = false,
     required this.strike,
     required this.code,
     required this.link,
@@ -1300,6 +1344,21 @@ class _MessageMarkupCache {
   String plainText(String html) {
     return obtain(html).text;
   }
+}
+
+@visibleForTesting
+Widget messageTextForTesting({
+  required String text,
+  String? formattedText,
+  required TextStyle style,
+  Color? linkColor,
+}) {
+  return _MessageText(
+    text: text,
+    formattedText: formattedText,
+    style: style,
+    linkColor: linkColor,
+  );
 }
 
 @visibleForTesting
@@ -1376,6 +1435,7 @@ class _MessageHtmlParser {
             end: run.end.clamp(0, text.length).toInt(),
             bold: run.bold,
             italic: run.italic,
+            underline: run.underline,
             strike: run.strike,
             code: run.code,
             link: linkUrl != null,
@@ -1498,6 +1558,8 @@ class _MessageHtmlParser {
         _pushStyle(_style.copyWith(bold: true));
       case 'i' || 'em':
         _pushStyle(_style.copyWith(italic: true));
+      case 'u' || 'ins':
+        _pushStyle(_style.copyWith(underline: true));
       case 'del' || 's' || 'strike':
         _pushStyle(_style.copyWith(strike: true));
       case 'a':
@@ -1621,6 +1683,7 @@ class _MessageHtmlParser {
           end: end,
           bold: style.bold,
           italic: style.italic,
+          underline: style.underline,
           strike: style.strike,
           code: style.code,
           link: style.link,
@@ -1784,6 +1847,7 @@ class _MessageListContext {
 class _MessageMarkupStyle {
   final bool bold;
   final bool italic;
+  final bool underline;
   final bool strike;
   final bool code;
   final bool link;
@@ -1797,6 +1861,7 @@ class _MessageMarkupStyle {
   const _MessageMarkupStyle({
     this.bold = false,
     this.italic = false,
+    this.underline = false,
     this.strike = false,
     this.code = false,
     this.link = false,
@@ -1811,6 +1876,7 @@ class _MessageMarkupStyle {
   bool get hasFormatting =>
       bold ||
       italic ||
+      underline ||
       strike ||
       code ||
       link ||
@@ -1821,6 +1887,7 @@ class _MessageMarkupStyle {
   _MessageMarkupStyle copyWith({
     bool? bold,
     bool? italic,
+    bool? underline,
     bool? strike,
     bool? code,
     bool? link,
@@ -1834,6 +1901,7 @@ class _MessageMarkupStyle {
     return _MessageMarkupStyle(
       bold: bold ?? this.bold,
       italic: italic ?? this.italic,
+      underline: underline ?? this.underline,
       strike: strike ?? this.strike,
       code: code ?? this.code,
       link: link ?? this.link,

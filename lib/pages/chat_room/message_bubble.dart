@@ -382,6 +382,7 @@ class _MessageBubble extends StatelessWidget {
     final mentionColor = isMe
         ? Color.lerp(colorScheme.primary, colorScheme.shadow, 0.28)!
         : Color.lerp(colorScheme.primary, colorScheme.surface, 0.72)!;
+    final linkColor = isMe ? null : colorScheme.primary;
     final bodyStyle = _messageBodyStyleForMessage(
       message,
       isMe ? textStyles.outgoingBodyStyle : textStyles.incomingBodyStyle,
@@ -423,6 +424,7 @@ class _MessageBubble extends StatelessWidget {
             onOpenImage: onOpenImage,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
         : message.hasAudio
@@ -432,6 +434,7 @@ class _MessageBubble extends StatelessWidget {
             bodyStyle: bodyStyle,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
         : message.hasFile
@@ -441,6 +444,7 @@ class _MessageBubble extends StatelessWidget {
             bodyStyle: bodyStyle,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
         : message.hasPoll
@@ -466,6 +470,7 @@ class _MessageBubble extends StatelessWidget {
             style: bodyStyle,
             onMentionTap: onOpenUserProfileByUserId,
             mentionColor: mentionColor,
+            linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
           );
@@ -2330,6 +2335,7 @@ class _ImageMessageContent extends StatelessWidget {
   final ValueChanged<ChatMessage> onOpenImage;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final Color? linkColor;
   final double? bodyTrailingInset;
 
   const _ImageMessageContent({
@@ -2341,6 +2347,7 @@ class _ImageMessageContent extends StatelessWidget {
     required this.onOpenImage,
     this.onMentionTap,
     this.mentionColor,
+    this.linkColor,
     this.bodyTrailingInset,
   });
 
@@ -2369,6 +2376,7 @@ class _ImageMessageContent extends StatelessWidget {
             style: bodyStyle,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
           ),
@@ -2384,6 +2392,7 @@ class _AudioMessageContent extends StatelessWidget {
   final TextStyle bodyStyle;
   final ValueChanged<String>? onMentionTap;
   final Color? mentionColor;
+  final Color? linkColor;
   final double? bodyTrailingInset;
 
   const _AudioMessageContent({
@@ -2392,6 +2401,7 @@ class _AudioMessageContent extends StatelessWidget {
     required this.bodyStyle,
     this.onMentionTap,
     this.mentionColor,
+    this.linkColor,
     this.bodyTrailingInset,
   });
 
@@ -2411,6 +2421,7 @@ class _AudioMessageContent extends StatelessWidget {
             style: bodyStyle,
             onMentionTap: onMentionTap,
             mentionColor: mentionColor,
+            linkColor: linkColor,
             selectable: true,
             trailingInset: bodyTrailingInset,
           ),

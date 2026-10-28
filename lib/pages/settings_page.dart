@@ -504,6 +504,23 @@ class _GeneralSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setTreatMessagesAsMarkdown(
+    BuildContext context,
+    AppSettingsController settings,
+    bool treatMessagesAsMarkdown,
+  ) async {
+    try {
+      await settings.setTreatMessagesAsMarkdown(treatMessagesAsMarkdown);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save Markdown setting')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.of(context);
@@ -581,6 +598,16 @@ class _GeneralSettingsPage extends StatelessWidget {
                 value: settings.chatFontScale,
                 onChanged: (value) =>
                     _setChatFontScale(context, settings, value),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.code_rounded),
+                title: const Text('Treat messages as Markdown'),
+                subtitle: const Text(
+                  'Format **bold**, _italic_, `code` and more when sending',
+                ),
+                value: settings.treatMessagesAsMarkdown,
+                onChanged: (value) =>
+                    _setTreatMessagesAsMarkdown(context, settings, value),
               ),
             ],
           ),

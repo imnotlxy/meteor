@@ -46,4 +46,17 @@ void main() {
 
     expect(settings.themeMode, ThemeMode.system);
   });
+  test('treat messages as Markdown defaults off and is persisted', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.treatMessagesAsMarkdown, isFalse);
+
+    await settings.setTreatMessagesAsMarkdown(true);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['treatMessagesAsMarkdown'], isTrue);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.treatMessagesAsMarkdown, isTrue);
+  });
 }
