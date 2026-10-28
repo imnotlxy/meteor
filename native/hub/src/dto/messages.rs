@@ -13,6 +13,8 @@ pub struct RoomMediaItemData {
     pub message_id: String,
     pub image_source: String,
     pub image_thumbnail_source: Option<String>,
+    /// Already validated, so Dart can decode it without further checks.
+    pub image_blurhash: Option<String>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
     pub timestamp_millis: i64,
@@ -34,6 +36,8 @@ pub struct ChatMessageData {
     pub formatted_body: Option<String>,
     pub image_source: Option<String>,
     pub image_thumbnail_source: Option<String>,
+    /// Already validated, so Dart can decode it without further checks.
+    pub image_blurhash: Option<String>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
     /// `m.sticker` events reuse the image fields but render without a bubble.

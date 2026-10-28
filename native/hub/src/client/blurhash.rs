@@ -1,0 +1,213 @@
+//! BlurHash placeholders for image messages (MSC2448): computing a hash for
+//! outgoing images and reading one from incoming events.
+
+use matrix_sdk::ruma::{events::AnySyncTimelineEvent, serde::Raw};
+use serde::Deserialize;
+
+/// Bounds the encoder's work: the hash only captures a handful of low
+/// frequency components, so a tiny downscaled copy yields the same result as
+/// the full-size image.
+const ENCODE_MAX_SIDE: u32 = 64;
+const LONG_SIDE_COMPONENTS: u32 = 4;
+const SHORT_SIDE_COMPONENTS: u32 = 3;
+const BASE83_ALPHABET: &[u8] =
+    b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
+
+/// Computes the hash on a blocking thread because decoding a camera photo
+/// takes long enough to stall the async executor.
+pub(super) async fn compute_image_blurhash(bytes: Vec<u8>) -> Option<String> {
+    tokio::task::spawn_blocking(move || encode_image_blurhash(&bytes))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn encode_image_blurhash(bytes: &[u8]) -> Option<String> {
+    let image = image::load_from_memory(bytes).ok()?;
+    let thumbnail = image.thumbnail(ENCODE_MAX_SIDE, ENCODE_MAX_SIDE).to_rgba8();
+    let (width, height) = thumbnail.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let (components_x, components_y) = if width >= height {
+        (LONG_SIDE_COMPONENTS, SHORT_SIDE_COMPONENTS)
+    } else {
+        (SHORT_SIDE_COMPONENTS, LONG_SIDE_COMPONENTS)
+    };
+    blurhash::encode(
+        components_x,
+        components_y,
+        width,
+        height,
+        thumbnail.as_raw(),
+    )
+    .ok()
+}
+
+/// Checks the structure without decoding: every character is base83 and the
+/// length matches the component counts encoded in the first character.
+pub(super) fn is_valid_blurhash(hash: &str) -> bool {
+    let bytes = hash.as_bytes();
+    if bytes.len() < 6 || !bytes.iter().all(|byte| BASE83_ALPHABET.contains(byte)) {
+        return false;
+    }
+    let Some(size_flag) = BASE83_ALPHABET.iter().position(|byte| *byte == bytes[0]) else {
+        return false;
+    };
+    let components_x = size_flag % 9 + 1;
+    let components_y = size_flag / 9 + 1;
+    components_y <= 9 && bytes.len() == 4 + 2 * components_x * components_y
+}
+
+pub(super) fn valid_blurhash(hash: Option<&str>) -> Option<String> {
+    hash.filter(|hash| is_valid_blurhash(hash))
+        .map(str::to_owned)
+}
+
+#[derive(Deserialize)]
+struct RawMediaContent {
+    info: Option<RawMediaInfo>,
+    #[serde(rename = "m.new_content")]
+    new_content: Option<Box<RawMediaContent>>,
+}
+
+/// Ruma only knows the unstable field name; the stable one from MSC2448 is
+/// read from the event JSON instead.
+#[derive(Deserialize)]
+struct RawMediaInfo {
+    #[serde(rename = "xyz.amorgan.blurhash")]
+    unstable_blurhash: Option<String>,
+    blurhash: Option<String>,
+}
+
+impl RawMediaContent {
+    fn blurhash(&self) -> Option<String> {
+        let from_info = self.info.as_ref().and_then(|info| {
+            valid_blurhash(info.unstable_blurhash.as_deref())
+                .or_else(|| valid_blurhash(info.blurhash.as_deref()))
+        });
+        self.new_content
+            .as_ref()
+            .and_then(|content| content.blurhash())
+            .or(from_info)
+    }
+}
+
+pub(super) fn blurhash_from_raw_event(raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
+    raw.get_field::<RawMediaContent>("content")
+        .ok()
+        .flatten()?
+        .blurhash()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{blurhash_from_raw_event, encode_image_blurhash, is_valid_blurhash};
+    use matrix_sdk::ruma::serde::Raw;
+
+    const SAMPLE_HASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+
+    fn raw_event(
+        content: serde_json::Value,
+    ) -> Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent> {
+        Raw::new(&serde_json::json!({
+            "type": "m.room.message",
+            "event_id": "$event",
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1,
+            "content": content,
+        }))
+        .map(Raw::cast_unchecked)
+        .unwrap_or_else(|_| unreachable!("static JSON serializes"))
+    }
+
+    #[test]
+    fn validates_known_hash_and_rejects_malformed_ones() {
+        assert!(is_valid_blurhash(SAMPLE_HASH));
+        assert!(!is_valid_blurhash(""));
+        assert!(!is_valid_blurhash("LEHV6"));
+        assert!(!is_valid_blurhash(&SAMPLE_HASH[..SAMPLE_HASH.len() - 1]));
+        assert!(!is_valid_blurhash("LEHV6nWB2yk8pyo0adR*.7kCMdn\""));
+        assert!(!is_valid_blurhash("LEHV6nWB2yk8pyo0adR*.7kCMdné"));
+    }
+
+    #[test]
+    fn reads_unstable_and_stable_field_names() {
+        let unstable = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "a.png",
+            "info": { "xyz.amorgan.blurhash": SAMPLE_HASH },
+        }));
+        let stable = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "a.png",
+            "info": { "blurhash": SAMPLE_HASH },
+        }));
+        let malformed = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "a.png",
+            "info": { "blurhash": "not a hash", "xyz.amorgan.blurhash": 42 },
+        }));
+        let missing = raw_event(serde_json::json!({ "msgtype": "m.image", "body": "a.png" }));
+
+        assert_eq!(
+            blurhash_from_raw_event(&unstable).as_deref(),
+            Some(SAMPLE_HASH)
+        );
+        assert_eq!(
+            blurhash_from_raw_event(&stable).as_deref(),
+            Some(SAMPLE_HASH)
+        );
+        assert_eq!(blurhash_from_raw_event(&malformed), None);
+        assert_eq!(blurhash_from_raw_event(&missing), None);
+    }
+
+    #[test]
+    fn prefers_the_replacement_content_of_an_edit() {
+        let edited = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "* a.png",
+            "info": { "blurhash": SAMPLE_HASH },
+            "m.new_content": {
+                "msgtype": "m.image",
+                "body": "a.png",
+                "info": { "blurhash": "00TI:j" },
+            },
+        }));
+
+        assert_eq!(blurhash_from_raw_event(&edited).as_deref(), Some("00TI:j"));
+    }
+
+    #[test]
+    fn encodes_a_decodable_hash_that_follows_the_aspect_ratio() {
+        let (width, height) = (300, 120);
+        let image = image::RgbImage::from_fn(width, height, |x, _| {
+            if x < width / 2 {
+                image::Rgb([220, 40, 40])
+            } else {
+                image::Rgb([40, 40, 220])
+            }
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        image
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap_or_else(|error| unreachable!("in-memory PNG encoding failed: {error}"));
+
+        let hash = encode_image_blurhash(png.get_ref())
+            .unwrap_or_else(|| unreachable!("a valid PNG produces a hash"));
+
+        assert!(is_valid_blurhash(&hash));
+        assert_eq!(hash.len(), 4 + 2 * 4 * 3);
+        let pixels = blurhash::decode(&hash, 4, 1, 1.0)
+            .unwrap_or_else(|error| unreachable!("encoded hash decodes: {error}"));
+        let (left_red, left_blue) = (pixels[0], pixels[2]);
+        let (right_red, right_blue) = (pixels[12], pixels[14]);
+        assert!(left_red > left_blue, "left side stays red");
+        assert!(right_blue > right_red, "right side stays blue");
+    }
+
+    #[test]
+    fn rejects_undecodable_bytes() {
+        assert_eq!(encode_image_blurhash(b"not an image"), None);
+    }
+}

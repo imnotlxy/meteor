@@ -189,6 +189,7 @@ class _PinnedMessageTile extends StatelessWidget {
               roomId: roomId,
               imageSource: imageSource,
               imageThumbnailSource: message.imageThumbnailSource,
+              blurhash: message.imageBlurhash,
               width: 40,
               height: 40,
               borderRadius: BorderRadius.circular(4),

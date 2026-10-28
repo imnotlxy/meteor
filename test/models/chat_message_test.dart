@@ -67,4 +67,34 @@ void main() {
     expect(message.previewText, 'Sticker');
     expect(message.plainImageUrl, 'mxc://localhost/cat');
   });
+
+  test('decodes the image blurhash', () {
+    final message = ChatMessage.fromJson({
+      'id': 'image',
+      'isSystem': false,
+      'senderId': '@bob:localhost',
+      'senderName': 'bob',
+      'body': '',
+      'imageSource': '{"url":"mxc://localhost/i"}',
+      'imageBlurhash': 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
+      'imageWidth': 640,
+      'imageHeight': 480,
+      'isSticker': false,
+      'timestampMillis': 0,
+      'isMe': false,
+      'canDelete': false,
+      'canEdit': false,
+      'canForward': false,
+      'isPinned': false,
+      'canPin': false,
+      'isEdited': false,
+      'isVoiceMessage': false,
+      'reactions': <Object>[],
+      'readReceiptUserIds': <Object>[],
+      'audioWaveform': <Object>[],
+    });
+
+    expect(message.imageBlurhash, 'LEHV6nWB2yk8pyo0adR*.7kCMdnj');
+    expect(message.hasImage, isTrue);
+  });
 }

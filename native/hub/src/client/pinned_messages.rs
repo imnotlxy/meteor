@@ -268,6 +268,7 @@ mod tests {
             formatted_body: None,
             image_source: None,
             image_thumbnail_source: None,
+            image_blurhash: None,
             image_width: None,
             image_height: None,
             is_sticker: false,

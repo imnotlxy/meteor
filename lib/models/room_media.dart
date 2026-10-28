@@ -8,6 +8,7 @@ class RoomMediaItem {
   final String messageId;
   final String imageSource;
   final String? imageThumbnailSource;
+  final String? imageBlurhash;
   final int? imageWidth;
   final int? imageHeight;
   final DateTime timestamp;
@@ -16,6 +17,7 @@ class RoomMediaItem {
     required this.messageId,
     required this.imageSource,
     this.imageThumbnailSource,
+    this.imageBlurhash,
     this.imageWidth,
     this.imageHeight,
     required this.timestamp,
@@ -26,6 +28,7 @@ class RoomMediaItem {
       messageId: json.string('messageId'),
       imageSource: json.string('imageSource'),
       imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),
+      imageBlurhash: json.stringOrNull('imageBlurhash'),
       imageWidth: json.integerOrNull('imageWidth'),
       imageHeight: json.integerOrNull('imageHeight'),
       timestamp: DateTime.fromMillisecondsSinceEpoch(

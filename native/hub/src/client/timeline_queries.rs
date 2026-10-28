@@ -300,6 +300,7 @@ fn chat_message_to_room_media_item(message: &ChatMessageData) -> Option<RoomMedi
         message_id: message.id.clone(),
         image_source: message.image_source.clone()?,
         image_thumbnail_source: message.image_thumbnail_source.clone(),
+        image_blurhash: message.image_blurhash.clone(),
         image_width: message.image_width,
         image_height: message.image_height,
         timestamp_millis: message.timestamp_millis,

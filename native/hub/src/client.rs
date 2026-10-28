@@ -1,6 +1,7 @@
 //! Matrix client facade grouped by domain-specific modules.
 
 mod account;
+mod blurhash;
 mod devices;
 mod discovery;
 mod image_packs;

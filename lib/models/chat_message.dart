@@ -103,6 +103,7 @@ class ChatMessage {
   final String? formattedBody;
   final String? imageSource;
   final String? imageThumbnailSource;
+  final String? imageBlurhash;
   final int? imageWidth;
   final int? imageHeight;
 
@@ -206,6 +207,7 @@ class ChatMessage {
     this.formattedBody,
     this.imageSource,
     this.imageThumbnailSource,
+    this.imageBlurhash,
     this.imageWidth,
     this.imageHeight,
     this.isSticker = false,
@@ -251,6 +253,7 @@ class ChatMessage {
       formattedBody: json.stringOrNull('formattedBody'),
       imageSource: json.stringOrNull('imageSource'),
       imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),
+      imageBlurhash: json.stringOrNull('imageBlurhash'),
       imageWidth: json.integerOrNull('imageWidth'),
       imageHeight: json.integerOrNull('imageHeight'),
       isSticker: json.boolean('isSticker'),

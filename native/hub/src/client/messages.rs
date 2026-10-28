@@ -1,6 +1,7 @@
 //! Message, attachment, poll, edit, redaction, forwarding, and reaction actions.
 
 use super::{
+    blurhash::compute_image_blurhash,
     session::current_client,
     timeline::{TimelineTarget, ensure_timeline},
 };
@@ -100,7 +101,7 @@ pub async fn send_room_image(
         width: positive_uint(width),
         height: positive_uint(height),
         size: UInt::new(bytes.len() as u64),
-        blurhash: None,
+        blurhash: compute_image_blurhash(bytes.clone()).await,
         is_animated: None,
     };
     let Some(in_reply_to) = parse_optional_reply_to_event_id(reply_to_event_id) else {

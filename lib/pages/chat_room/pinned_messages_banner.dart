@@ -111,6 +111,7 @@ class _PinnedMessagesBanner extends StatelessWidget {
                   roomId: roomId,
                   imageSource: imageSource,
                   imageThumbnailSource: message.imageThumbnailSource,
+                  blurhash: message.imageBlurhash,
                   width: 32,
                   height: 32,
                   borderRadius: BorderRadius.circular(4),

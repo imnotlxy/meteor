@@ -40,6 +40,7 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/blurhash_placeholder.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';

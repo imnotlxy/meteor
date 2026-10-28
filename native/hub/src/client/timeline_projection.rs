@@ -1,6 +1,7 @@
 //! Projection of Matrix timeline events into Dart-facing message models.
 
 use super::{
+    blurhash::{blurhash_from_raw_event, valid_blurhash},
     messages::{is_forwardable, message_type_supports_edit},
     room_latest_message::room_preview_from_msgtype,
 };
@@ -44,6 +45,7 @@ pub(super) struct RoomMessagePermissions {
 struct MessageImagePreviewData {
     source: String,
     thumbnail_source: Option<String>,
+    blurhash: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
 }
@@ -261,6 +263,16 @@ pub(super) fn timeline_item_to_chat_message(
                 })
             })
         });
+    // Ruma only parses the unstable field, so the stable one needs the raw
+    // event; it is consulted only for images that lack the unstable field.
+    let image_blurhash = image_preview.as_ref().and_then(|image| {
+        image.blurhash.clone().or_else(|| {
+            event
+                .latest_edit_json()
+                .and_then(blurhash_from_raw_event)
+                .or_else(|| event.original_json().and_then(blurhash_from_raw_event))
+        })
+    });
 
     Some(ChatMessageData {
         id,
@@ -275,6 +287,7 @@ pub(super) fn timeline_item_to_chat_message(
         image_thumbnail_source: image_preview
             .as_ref()
             .and_then(|image| image.thumbnail_source.clone()),
+        image_blurhash,
         image_width: image_preview.as_ref().and_then(|image| image.width),
         image_height: image_preview.and_then(|image| image.height),
         is_sticker,
@@ -786,6 +799,7 @@ fn image_preview_data(
     let thumbnail_source = info
         .and_then(|info| info.thumbnail_source.as_ref())
         .and_then(|source| serde_json::to_string(source).ok());
+    let blurhash = valid_blurhash(info.and_then(|info| info.blurhash.as_deref()));
     let width = info
         .and_then(|info| info.width)
         .and_then(|width| u32::try_from(width).ok());
@@ -796,6 +810,7 @@ fn image_preview_data(
     Some(MessageImagePreviewData {
         source,
         thumbnail_source,
+        blurhash,
         width,
         height,
     })
@@ -807,6 +822,7 @@ fn sticker_preview_data(sticker: &StickerEventContent) -> Option<MessageImagePre
     Some(MessageImagePreviewData {
         source: serde_json::to_string(&source).ok()?,
         thumbnail_source: None,
+        blurhash: valid_blurhash(sticker.info.blurhash.as_deref()),
         width: sticker
             .info
             .width

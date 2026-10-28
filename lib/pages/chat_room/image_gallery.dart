@@ -6,6 +6,7 @@ class _GalleryImageItem {
   final String messageId;
   final String imageSource;
   final String? imageThumbnailSource;
+  final String? imageBlurhash;
   final int? imageWidth;
   final int? imageHeight;
   final DateTime timestamp;
@@ -14,6 +15,7 @@ class _GalleryImageItem {
     required this.messageId,
     required this.imageSource,
     required this.imageThumbnailSource,
+    required this.imageBlurhash,
     required this.imageWidth,
     required this.imageHeight,
     required this.timestamp,
@@ -24,6 +26,7 @@ class _GalleryImageItem {
       messageId: message.id,
       imageSource: message.imageSource!,
       imageThumbnailSource: message.imageThumbnailSource,
+      imageBlurhash: message.imageBlurhash,
       imageWidth: message.imageWidth,
       imageHeight: message.imageHeight,
       timestamp: message.timestamp,
@@ -35,6 +38,7 @@ class _GalleryImageItem {
       messageId: data.messageId,
       imageSource: data.imageSource,
       imageThumbnailSource: data.imageThumbnailSource,
+      imageBlurhash: data.imageBlurhash,
       imageWidth: data.imageWidth,
       imageHeight: data.imageHeight,
       timestamp: data.timestamp,
@@ -740,6 +744,34 @@ class _GalleryImageViewState extends State<_GalleryImageView> {
     _transformationController.value = Matrix4.identity();
   }
 
+  Widget _buildPlaceholder(Color foregroundColor) {
+    final statusIcon = Icon(
+      _isUnavailable ? Icons.broken_image_outlined : Icons.image_outlined,
+      size: 48,
+      color: foregroundColor,
+    );
+    final blurhash = widget.image.imageBlurhash;
+    final width = widget.image.imageWidth;
+    final height = widget.image.imageHeight;
+    if (blurhash == null ||
+        width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0) {
+      return statusIcon;
+    }
+    return AspectRatio(
+      aspectRatio: width / height,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          BlurhashPlaceholder(blurhash: blurhash, fallback: statusIcon),
+          if (_isUnavailable) Center(child: statusIcon),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -760,13 +792,7 @@ class _GalleryImageViewState extends State<_GalleryImageView> {
       },
       child: Center(
         child: bytes == null
-            ? Icon(
-                _isUnavailable
-                    ? Icons.broken_image_outlined
-                    : Icons.image_outlined,
-                size: 48,
-                color: foregroundColor,
-              )
+            ? _buildPlaceholder(foregroundColor)
             : InteractiveViewer(
                 transformationController: _transformationController,
                 minScale: 1,

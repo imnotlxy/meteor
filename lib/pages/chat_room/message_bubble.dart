@@ -2409,6 +2409,7 @@ class _ImageMessageContent extends StatelessWidget {
           roomId: roomId,
           imageSource: message.imageSource!,
           imageThumbnailSource: message.imageThumbnailSource,
+          blurhash: message.imageBlurhash,
           width: imageSize.width,
           height: imageSize.height,
           borderRadius: imageBorderRadius,
@@ -3174,10 +3175,13 @@ String _formatDuration(Duration duration) {
   return '$minutes:${seconds.toString().padLeft(2, '0')}';
 }
 
+/// An image bubble's picture. While the bytes load it shows the event's
+/// blurhash, if any, and crossfades to the image once it is decoded.
 class _MessageImagePreview extends StatefulWidget {
   final String roomId;
   final String imageSource;
   final String? imageThumbnailSource;
+  final String? blurhash;
   final double width;
   final double height;
   final BorderRadius borderRadius;
@@ -3193,6 +3197,7 @@ class _MessageImagePreview extends StatefulWidget {
     required this.roomId,
     required this.imageSource,
     required this.imageThumbnailSource,
+    required this.blurhash,
     required this.width,
     required this.height,
     required this.borderRadius,
@@ -3206,6 +3211,7 @@ class _MessageImagePreview extends StatefulWidget {
 }
 
 class _MessageImagePreviewState extends State<_MessageImagePreview> {
+  static const Duration _revealDuration = Duration(milliseconds: 200);
   static final _MessageImageRepository _repository =
       _MessageImageRepository.instance;
 
@@ -3215,10 +3221,15 @@ class _MessageImagePreviewState extends State<_MessageImagePreview> {
   Uint8List? _bytes;
   bool _isUnavailable = false;
 
+  /// Only images that were not in memory when the bubble appeared fade in,
+  /// so scrolling back to already loaded images never flashes the blurhash.
+  bool _revealsOnLoad = false;
+
   @override
   void initState() {
     super.initState();
     _syncImageRequest();
+    _revealsOnLoad = _bytes == null;
   }
 
   @override
@@ -3296,10 +3307,40 @@ class _MessageImagePreviewState extends State<_MessageImagePreview> {
     return ColoredBox(color: colorScheme.surfaceContainerHighest, child: image);
   }
 
+  void _handleRevealed() {
+    if (mounted && _revealsOnLoad) {
+      setState(() => _revealsOnLoad = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final bytes = _bytes;
+    final blurhash = widget.blurhash;
+    final statusIcon = Icon(
+      _isUnavailable
+          ? Icons.broken_image_outlined
+          : widget.isSticker
+          ? Icons.emoji_emotions_outlined
+          : Icons.image_outlined,
+      color: colorScheme.onSurfaceVariant,
+    );
+    final Widget placeholder = ColoredBox(
+      color: colorScheme.surfaceContainerHighest,
+      child: blurhash == null
+          ? Center(child: statusIcon)
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                BlurhashPlaceholder(
+                  blurhash: blurhash,
+                  fallback: Center(child: statusIcon),
+                ),
+                if (_isUnavailable) Center(child: statusIcon),
+              ],
+            ),
+    );
 
     return GestureDetector(
       onTap: widget.onTap,
@@ -3309,33 +3350,48 @@ class _MessageImagePreviewState extends State<_MessageImagePreview> {
         child: SizedBox(
           width: widget.width,
           height: widget.height,
-          child: bytes == null
-              ? ColoredBox(
-                  color: colorScheme.surfaceContainerHighest,
-                  child: Icon(
-                    _isUnavailable
-                        ? Icons.broken_image_outlined
-                        : widget.isSticker
-                        ? Icons.emoji_emotions_outlined
-                        : Icons.image_outlined,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                )
-              : _decoratedImage(
-                  colorScheme,
+          child: _decoratedImage(
+            colorScheme,
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                if (bytes == null || _revealsOnLoad) placeholder,
+                if (bytes != null)
                   Image.memory(
                     bytes,
                     fit: BoxFit.contain,
                     gaplessPlayback: true,
                     semanticLabel: widget.semanticLabel,
+                    frameBuilder: _revealsOnLoad ? _buildRevealingFrame : null,
                     errorBuilder: (context, error, stackTrace) => Icon(
                       Icons.broken_image_outlined,
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
-                ),
+              ],
+            ),
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildRevealingFrame(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    if (wasSynchronouslyLoaded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _handleRevealed());
+      return child;
+    }
+    return AnimatedOpacity(
+      opacity: frame == null ? 0 : 1,
+      duration: _revealDuration,
+      curve: Curves.easeOut,
+      onEnd: _handleRevealed,
+      child: child,
     );
   }
 }
