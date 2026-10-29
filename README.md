@@ -15,12 +15,18 @@ cp macos/Runner/Configs/Local.xcconfig.example macos/Runner/Configs/Local.xcconf
 
 The manifest in `flatpak/` targets the GNOME 51 runtime (freedesktop 26.08). The build needs network access, since Flutter, pub and cargo download their dependencies while building.
 
+Build and install for the current user with [just](https://github.com/casey/just), then run it:
+
 ```sh
-just flatpak
+just flatpak-install
 flatpak run cc.lxy.meteor
 ```
 
-`just flatpak` runs `flatpak-builder --user --install-deps-from=flathub --force-clean --install flatpak-build flatpak/cc.lxy.meteor.yml`; you can run that directly if you don't have [just](https://github.com/casey/just) installed.
+`just flatpak` builds into `flatpak-build` without installing. Without just, run the `flatpak-builder` commands from the `justfile` directly, e.g.:
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --force-clean --install flatpak-build flatpak/cc.lxy.meteor.yml
+```
 
 To produce a distributable bundle instead, export to a repo and run `flatpak build-bundle`:
 
