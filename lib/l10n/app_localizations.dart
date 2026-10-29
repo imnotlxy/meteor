@@ -4779,6 +4779,18 @@ abstract class AppLocalizations {
   /// **'Doodle color'**
   String get imageEditorDoodleColor;
 
+  /// No description provided for @imageEditorMosaic.
+  ///
+  /// In en, this message translates to:
+  /// **'Mosaic'**
+  String get imageEditorMosaic;
+
+  /// No description provided for @imageEditorMosaicBrushSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Brush size'**
+  String get imageEditorMosaicBrushSize;
+
   /// No description provided for @imagePackUnsupportedFormat.
   ///
   /// In en, this message translates to:

@@ -2858,6 +2858,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get imageEditorDoodleColor => 'Doodle color';
 
   @override
+  String get imageEditorMosaic => 'Mosaic';
+
+  @override
+  String get imageEditorMosaicBrushSize => 'Brush size';
+
+  @override
   String get imagePackUnsupportedFormat => 'This image format is not supported';
 
   @override

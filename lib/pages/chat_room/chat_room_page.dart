@@ -30,6 +30,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';

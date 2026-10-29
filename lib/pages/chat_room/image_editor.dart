@@ -2,7 +2,7 @@ part of 'chat_room_page.dart';
 
 enum _ImageEditorEntryPoint { send, gallery }
 
-enum _ImageEditorTool { pan, doodle, crop }
+enum _ImageEditorTool { pan, doodle, mosaic, crop }
 
 enum _ImageEditorAction { send, save }
 
@@ -37,7 +37,7 @@ class _ImageEditorSnapshot {
   final int id;
   final int baseImageRevision;
   final Uint8List bytes;
-  final List<_DoodleStroke> strokes;
+  final List<_EditorStroke> strokes;
 
   const _ImageEditorSnapshot({
     required this.id,
@@ -47,19 +47,33 @@ class _ImageEditorSnapshot {
   });
 }
 
-class _DoodleStroke {
+enum _EditorStrokeKind { doodle, mosaic }
+
+/// A freehand stroke in image pixel coordinates. Doodle strokes paint their
+/// color; mosaic strokes reveal the pixelated image underneath their path.
+class _EditorStroke {
+  final _EditorStrokeKind kind;
   final List<Offset> points;
   final Color color;
   final double width;
 
-  const _DoodleStroke({
+  const _EditorStroke({
+    this.kind = _EditorStrokeKind.doodle,
     required this.points,
     required this.color,
     required this.width,
   });
 
-  _DoodleStroke copyWithPoints(List<Offset> points) {
-    return _DoodleStroke(color: color, width: width, points: points);
+  bool get isCommittable =>
+      kind == _EditorStrokeKind.mosaic ? points.isNotEmpty : points.length > 1;
+
+  _EditorStroke copyWithPoints(List<Offset> points) {
+    return _EditorStroke(
+      kind: kind,
+      color: color,
+      width: width,
+      points: points,
+    );
   }
 }
 
@@ -82,21 +96,60 @@ Path _buildDoodlePath(List<Offset> points) {
   return path..lineTo(points.last.dx, points.last.dy);
 }
 
-void _paintDoodleStrokes(Canvas canvas, List<_DoodleStroke> strokes) {
-  for (final stroke in strokes) {
-    if (stroke.points.length < 2) {
+void _paintStrokeShape(Canvas canvas, _EditorStroke stroke, Color color) {
+  if (stroke.points.length == 1) {
+    canvas.drawCircle(
+      stroke.points.first,
+      stroke.width / 2,
+      Paint()..color = color,
+    );
+    return;
+  }
+
+  canvas.drawPath(
+    _buildDoodlePath(stroke.points),
+    Paint()
+      ..color = color
+      ..strokeWidth = stroke.width
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round,
+  );
+}
+
+/// Paints strokes in order, so a mosaic covers earlier doodles and later
+/// doodles stay on top of the mosaic. Mosaic strokes are skipped while
+/// [mosaicLayer] is still being generated.
+void _paintEditorStrokes(
+  Canvas canvas,
+  List<_EditorStroke> strokes,
+  MosaicLayer? mosaicLayer,
+) {
+  var index = 0;
+  while (index < strokes.length) {
+    final stroke = strokes[index];
+    if (stroke.kind == _EditorStrokeKind.doodle) {
+      if (stroke.points.length > 1) {
+        _paintStrokeShape(canvas, stroke, stroke.color);
+      }
+      index++;
       continue;
     }
 
-    canvas.drawPath(
-      _buildDoodlePath(stroke.points),
-      Paint()
-        ..color = stroke.color
-        ..strokeWidth = stroke.width
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
+    var end = index;
+    while (end < strokes.length &&
+        strokes[end].kind == _EditorStrokeKind.mosaic) {
+      end++;
+    }
+    final mosaicStrokes = strokes.sublist(index, end);
+    mosaicLayer?.paintThrough(canvas, (maskCanvas) {
+      for (final mosaicStroke in mosaicStrokes) {
+        if (mosaicStroke.points.isNotEmpty) {
+          _paintStrokeShape(maskCanvas, mosaicStroke, Colors.black);
+        }
+      }
+    });
+    index = end;
   }
 }
 
@@ -125,6 +178,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     Colors.blue,
     Colors.purple,
   ];
+  static const List<double> _mosaicBrushScreenWidths = <double>[16, 32, 56];
   static const MethodChannel _imageSaverChannel = MethodChannel(
     'meteor/image_saver',
   );
@@ -136,10 +190,14 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   final List<_ImageEditorSnapshot> _history = <_ImageEditorSnapshot>[];
   ui.Image? _baseImage;
   Uint8List? _baseBytes;
-  List<_DoodleStroke> _strokes = const <_DoodleStroke>[];
-  _DoodleStroke? _activeStroke;
+  List<_EditorStroke> _strokes = const <_EditorStroke>[];
+  _EditorStroke? _activeStroke;
   _ImageEditorTool _tool = _ImageEditorTool.pan;
   Color? _selectedDoodleColor;
+  int _mosaicBrushIndex = 1;
+  ui.Image? _mosaicSource;
+  Future<MosaicLayer>? _mosaicLayerFuture;
+  MosaicLayer? _mosaicLayer;
   Rect? _cropRect;
   _CropDragTarget _cropDragTarget = _CropDragTarget.none;
   Offset? _lastCropPoint;
@@ -166,6 +224,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   void dispose() {
     _transformationController.dispose();
     _baseImage?.dispose();
+    _mosaicLayer?.dispose();
     super.dispose();
   }
 
@@ -179,7 +238,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     _baseImage = image;
     _baseBytes = widget.bytes;
     _cropRect = _fullImageRect(image);
-    _pushSnapshot(widget.bytes, const <_DoodleStroke>[]);
+    _pushSnapshot(widget.bytes, const <_EditorStroke>[]);
     setState(() {
       _isBusy = false;
       _viewportNeedsFit = true;
@@ -335,6 +394,12 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         _replaceBaseImage(decodedImage, snapshot.bytes);
         decodedImage = null;
       }
+      if (_containsMosaic(snapshot.strokes)) {
+        await _ensureMosaicLayer();
+        if (!mounted) {
+          return;
+        }
+      }
       setState(() {
         _baseImageRevision = snapshot.baseImageRevision;
         _historyIndex = index;
@@ -421,9 +486,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       _replaceBaseImage(transformedImage, transformedBytes);
       transformedImage = null;
       _baseImageRevision = _nextBaseImageRevision++;
-      _pushSnapshot(transformedBytes, const <_DoodleStroke>[]);
+      _pushSnapshot(transformedBytes, const <_EditorStroke>[]);
       setState(() {
-        _strokes = const <_DoodleStroke>[];
+        _strokes = const <_EditorStroke>[];
         _activeStroke = null;
         _cropRect = _fullImageRect(_baseImage!);
         _isBusy = false;
@@ -476,9 +541,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
 
       _replaceBaseImage(croppedImage, cropped.bytes);
       _baseImageRevision = _nextBaseImageRevision++;
-      _pushSnapshot(cropped.bytes, const <_DoodleStroke>[]);
+      _pushSnapshot(cropped.bytes, const <_EditorStroke>[]);
       setState(() {
-        _strokes = const <_DoodleStroke>[];
+        _strokes = const <_EditorStroke>[];
         _activeStroke = null;
         _cropRect = _fullImageRect(croppedImage);
         _isBusy = false;
@@ -499,7 +564,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     }
   }
 
-  void _pushSnapshot(Uint8List bytes, List<_DoodleStroke> strokes) {
+  void _pushSnapshot(Uint8List bytes, List<_EditorStroke> strokes) {
     if (_historyIndex < _history.length - 1) {
       _history.removeRange(_historyIndex + 1, _history.length);
     }
@@ -524,7 +589,61 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     _baseBytes = bytes;
     if (previousImage != null && previousImage != image) {
       previousImage.dispose();
+      _discardMosaicLayer();
+      if (_tool == _ImageEditorTool.mosaic) {
+        _ensureMosaicLayer();
+      }
     }
+  }
+
+  bool _containsMosaic(List<_EditorStroke> strokes) {
+    return strokes.any((stroke) => stroke.kind == _EditorStrokeKind.mosaic);
+  }
+
+  /// The pixelated layer is derived from the current base image, so it is
+  /// rebuilt whenever a crop, rotation, flip, or undo replaces that image.
+  Future<MosaicLayer> _ensureMosaicLayer() {
+    final source = _baseImage!;
+    final pending = _mosaicLayerFuture;
+    if (pending != null && _mosaicSource == source) {
+      return pending;
+    }
+
+    _discardMosaicLayer();
+    final future = MosaicLayer.fromImage(source);
+    _mosaicSource = source;
+    _mosaicLayerFuture = future;
+    future.then(
+      (layer) {
+        if (!mounted || _mosaicLayerFuture != future) {
+          layer.dispose();
+          return;
+        }
+        setState(() {
+          _mosaicLayer = layer;
+        });
+      },
+      onError: (Object _) {
+        if (_mosaicLayerFuture == future) {
+          _mosaicLayerFuture = null;
+          _mosaicSource = null;
+        }
+      },
+    );
+    return future;
+  }
+
+  void _discardMosaicLayer() {
+    _mosaicLayer?.dispose();
+    _mosaicLayer = null;
+    _mosaicLayerFuture = null;
+    _mosaicSource = null;
+  }
+
+  double get _mosaicBrushWidth {
+    final scale = _transformationController.value.getMaxScaleOnAxis();
+    final screenWidth = _mosaicBrushScreenWidths[_mosaicBrushIndex];
+    return scale <= 0 ? screenWidth : screenWidth / scale;
   }
 
   void _setTool(_ImageEditorTool tool) {
@@ -536,6 +655,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         _ensureEditableCropRect();
       }
     });
+    if (tool == _ImageEditorTool.mosaic && _baseImage != null) {
+      _ensureMosaicLayer();
+    }
   }
 
   void _ensureEditableCropRect() {
@@ -586,7 +708,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     switch (_tool) {
       case _ImageEditorTool.pan:
         return;
-      case _ImageEditorTool.doodle:
+      case _ImageEditorTool.doodle || _ImageEditorTool.mosaic:
         if (_activePointerCount > 1) {
           setState(() {
             _activeStroke = null;
@@ -599,11 +721,20 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
           return;
         }
         _activeDoodlePointer = event.pointer;
-        _activeStroke = _DoodleStroke(
-          color: _selectedDoodleColor ?? Theme.of(context).colorScheme.primary,
-          width: 7,
-          points: <Offset>[point],
-        );
+        _activeStroke = _tool == _ImageEditorTool.mosaic
+            ? _EditorStroke(
+                kind: _EditorStrokeKind.mosaic,
+                color: Colors.transparent,
+                width: _mosaicBrushWidth,
+                points: <Offset>[point],
+              )
+            : _EditorStroke(
+                color:
+                    _selectedDoodleColor ??
+                    Theme.of(context).colorScheme.primary,
+                width: 7,
+                points: <Offset>[point],
+              );
         setState(() {});
       case _ImageEditorTool.crop:
         _cropDragTarget = _hitTestCropTarget(point);
@@ -620,7 +751,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     switch (_tool) {
       case _ImageEditorTool.pan:
         return;
-      case _ImageEditorTool.doodle:
+      case _ImageEditorTool.doodle || _ImageEditorTool.mosaic:
         if (_activeDoodlePointer != event.pointer) {
           return;
         }
@@ -650,7 +781,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     switch (_tool) {
       case _ImageEditorTool.pan:
         return;
-      case _ImageEditorTool.doodle:
+      case _ImageEditorTool.doodle || _ImageEditorTool.mosaic:
         if (_activeDoodlePointer != pointer) {
           return;
         }
@@ -659,14 +790,20 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         if (activeStroke == null) {
           return;
         }
+        if (!activeStroke.isCommittable) {
+          setState(() {
+            _activeStroke = null;
+          });
+          return;
+        }
 
-        final nextStrokes = <_DoodleStroke>[..._strokes, activeStroke];
+        final nextStrokes = <_EditorStroke>[..._strokes, activeStroke];
         setState(() {
           _strokes = nextStrokes;
           _activeStroke = null;
         });
         final bytes = _baseBytes;
-        if (bytes != null && activeStroke.points.length > 1) {
+        if (bytes != null) {
           _pushSnapshot(bytes, nextStrokes);
         }
       case _ImageEditorTool.crop:
@@ -991,6 +1128,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       throw StateError('No image loaded');
     }
 
+    final mosaicLayer = _containsMosaic(_strokes)
+        ? await _ensureMosaicLayer()
+        : null;
     final sourceRect = cropRect ?? _fullImageRect(image);
     final outputWidth = sourceRect.width.round().clamp(1, 16384);
     final outputHeight = sourceRect.height.round().clamp(1, 16384);
@@ -1007,7 +1147,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     canvas.save();
     canvas.clipRect(outputRect);
     canvas.translate(-sourceRect.left, -sourceRect.top);
-    _paintStrokes(canvas, _strokes);
+    _paintEditorStrokes(canvas, _strokes, mosaicLayer);
     canvas.restore();
 
     final renderedImage = await recorder.endRecording().toImage(
@@ -1024,10 +1164,6 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     } finally {
       renderedImage.dispose();
     }
-  }
-
-  void _paintStrokes(Canvas canvas, List<_DoodleStroke> strokes) {
-    _paintDoodleStrokes(canvas, strokes);
   }
 
   Rect _fullImageRect(ui.Image image) {
@@ -1062,15 +1198,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     return byteData.buffer.asUint8List();
   }
 
-  List<_DoodleStroke> _copyStrokes(List<_DoodleStroke> strokes) {
+  List<_EditorStroke> _copyStrokes(List<_EditorStroke> strokes) {
     return strokes
-        .map(
-          (stroke) => _DoodleStroke(
-            color: stroke.color,
-            width: stroke.width,
-            points: List<Offset>.of(stroke.points),
-          ),
-        )
+        .map((stroke) => stroke.copyWithPoints(List<Offset>.of(stroke.points)))
         .toList(growable: false);
   }
 
@@ -1133,6 +1263,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
                                   .getMaxScaleOnAxis(),
                               strokes: _strokes,
                               activeStroke: _activeStroke,
+                              mosaicLayer: _mosaicLayer,
                               cropRect: _tool == _ImageEditorTool.crop
                                   ? _cropRect
                                   : null,
@@ -1186,6 +1317,11 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
                   _selectedDoodleColor = color;
                   _tool = _ImageEditorTool.doodle;
                 }),
+                mosaicBrushWidths: _mosaicBrushScreenWidths,
+                mosaicBrushIndex: _mosaicBrushIndex,
+                onMosaicBrushChanged: (index) => setState(() {
+                  _mosaicBrushIndex = index;
+                }),
                 onZoomIn: () => _zoomBy(1.25),
                 onZoomOut: () => _zoomBy(0.8),
                 onFitToViewport: _zoomToFit,
@@ -1222,8 +1358,9 @@ class _RenderedImage {
 class _ImageEditorCanvas extends StatelessWidget {
   final ui.Image image;
   final double viewportScale;
-  final List<_DoodleStroke> strokes;
-  final _DoodleStroke? activeStroke;
+  final List<_EditorStroke> strokes;
+  final _EditorStroke? activeStroke;
+  final MosaicLayer? mosaicLayer;
   final Rect? cropRect;
   final PointerDownEventListener onPointerDown;
   final PointerMoveEventListener onPointerMove;
@@ -1236,6 +1373,7 @@ class _ImageEditorCanvas extends StatelessWidget {
     required this.viewportScale,
     required this.strokes,
     required this.activeStroke,
+    required this.mosaicLayer,
     required this.cropRect,
     required this.onPointerDown,
     required this.onPointerMove,
@@ -1260,6 +1398,7 @@ class _ImageEditorCanvas extends StatelessWidget {
             viewportScale: viewportScale,
             strokes: strokes,
             activeStroke: activeStroke,
+            mosaicLayer: mosaicLayer,
             cropRect: cropRect,
           ),
         ),
@@ -1271,8 +1410,9 @@ class _ImageEditorCanvas extends StatelessWidget {
 class _ImageEditorCanvasPainter extends CustomPainter {
   final ui.Image image;
   final double viewportScale;
-  final List<_DoodleStroke> strokes;
-  final _DoodleStroke? activeStroke;
+  final List<_EditorStroke> strokes;
+  final _EditorStroke? activeStroke;
+  final MosaicLayer? mosaicLayer;
   final Rect? cropRect;
 
   const _ImageEditorCanvasPainter({
@@ -1280,6 +1420,7 @@ class _ImageEditorCanvasPainter extends CustomPainter {
     required this.viewportScale,
     required this.strokes,
     required this.activeStroke,
+    required this.mosaicLayer,
     required this.cropRect,
   });
 
@@ -1292,20 +1433,19 @@ class _ImageEditorCanvasPainter extends CustomPainter {
       imageRect,
       Paint(),
     );
-    _paintStrokes(canvas, strokes);
     final activeStroke = this.activeStroke;
-    if (activeStroke != null) {
-      _paintStrokes(canvas, <_DoodleStroke>[activeStroke]);
-    }
+    _paintEditorStrokes(
+      canvas,
+      activeStroke == null
+          ? strokes
+          : <_EditorStroke>[...strokes, activeStroke],
+      mosaicLayer,
+    );
 
     final cropRect = this.cropRect;
     if (cropRect != null) {
       _paintCropOverlay(canvas, size, cropRect);
     }
-  }
-
-  void _paintStrokes(Canvas canvas, List<_DoodleStroke> strokes) {
-    _paintDoodleStrokes(canvas, strokes);
   }
 
   void _paintCropOverlay(Canvas canvas, Size size, Rect cropRect) {
@@ -1346,6 +1486,7 @@ class _ImageEditorCanvasPainter extends CustomPainter {
         oldDelegate.viewportScale != viewportScale ||
         oldDelegate.strokes != strokes ||
         oldDelegate.activeStroke != activeStroke ||
+        oldDelegate.mosaicLayer != mosaicLayer ||
         oldDelegate.cropRect != cropRect;
   }
 }
@@ -1420,6 +1561,9 @@ class _ImageEditorBottomBar extends StatelessWidget {
   final Color doodleColor;
   final List<Color> doodleColors;
   final ValueChanged<Color> onDoodleColorChanged;
+  final List<double> mosaicBrushWidths;
+  final int mosaicBrushIndex;
+  final ValueChanged<int> onMosaicBrushChanged;
   final VoidCallback onZoomIn;
   final VoidCallback onZoomOut;
   final VoidCallback onFitToViewport;
@@ -1439,6 +1583,9 @@ class _ImageEditorBottomBar extends StatelessWidget {
     required this.doodleColor,
     required this.doodleColors,
     required this.onDoodleColorChanged,
+    required this.mosaicBrushWidths,
+    required this.mosaicBrushIndex,
+    required this.onMosaicBrushChanged,
     required this.onZoomIn,
     required this.onZoomOut,
     required this.onFitToViewport,
@@ -1486,6 +1633,14 @@ class _ImageEditorBottomBar extends StatelessWidget {
                       : () => onToolChanged(_ImageEditorTool.doodle),
                 ),
                 _EditorToolButton(
+                  tooltip: l10n.imageEditorMosaic,
+                  icon: Icons.grid_on,
+                  selected: tool == _ImageEditorTool.mosaic,
+                  onPressed: isBusy
+                      ? null
+                      : () => onToolChanged(_ImageEditorTool.mosaic),
+                ),
+                _EditorToolButton(
                   tooltip: l10n.imageEditorCrop,
                   icon: Icons.crop_outlined,
                   selected: tool == _ImageEditorTool.crop,
@@ -1501,13 +1656,22 @@ class _ImageEditorBottomBar extends StatelessWidget {
                       : onApplyCrop,
                 ),
                 const SizedBox(width: 6),
-                for (final color in doodleColors)
-                  _DoodleColorButton(
-                    color: color,
-                    selected: color.toARGB32() == doodleColor.toARGB32(),
-                    enabled: !isBusy,
-                    onPressed: () => onDoodleColorChanged(color),
-                  ),
+                if (tool == _ImageEditorTool.mosaic)
+                  for (var index = 0; index < mosaicBrushWidths.length; index++)
+                    _MosaicBrushButton(
+                      diameter: 8 + index * 7,
+                      selected: index == mosaicBrushIndex,
+                      enabled: !isBusy,
+                      onPressed: () => onMosaicBrushChanged(index),
+                    )
+                else
+                  for (final color in doodleColors)
+                    _DoodleColorButton(
+                      color: color,
+                      selected: color.toARGB32() == doodleColor.toARGB32(),
+                      enabled: !isBusy,
+                      onPressed: () => onDoodleColorChanged(color),
+                    ),
                 const SizedBox(width: 6),
                 IconButton(
                   tooltip: l10n.imageEditorUndo,
@@ -1612,6 +1776,54 @@ class _DoodleColorButton extends StatelessWidget {
                       : Colors.white,
                 )
               : null,
+        ),
+      ),
+    );
+  }
+}
+
+class _MosaicBrushButton extends StatelessWidget {
+  final double diameter;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  const _MosaicBrushButton({
+    required this.diameter,
+    required this.selected,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Tooltip(
+      message: context.l10n.imageEditorMosaicBrushSize,
+      child: InkResponse(
+        radius: 20,
+        onTap: enabled ? onPressed : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: 32,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected ? colorScheme.primary : colorScheme.outline,
+              width: selected ? 3 : 1,
+            ),
+          ),
+          child: Container(
+            width: diameter,
+            height: diameter,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: selected ? colorScheme.primary : colorScheme.onSurface,
+            ),
+          ),
         ),
       ),
     );

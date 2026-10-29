@@ -1782,6 +1782,8 @@
   "imageEditorFitToViewport": "Fit to viewport",
   "imageEditorZoomIn": "Zoom in",
   "imageEditorDoodleColor": "Doodle color",
+  "imageEditorMosaic": "Mosaic",
+  "imageEditorMosaicBrushSize": "Brush size",
   "imagePackUnsupportedFormat": "This image format is not supported",
   "imagePackLoadFailed": "Couldn't load stickers and emoji",
   "imagePackUpdateFailed": "Couldn't update your pack",

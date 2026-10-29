@@ -2858,6 +2858,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get imageEditorDoodleColor => 'Doodle color';
 
   @override
+  String get imageEditorMosaic => 'Mosaic';
+
+  @override
+  String get imageEditorMosaicBrushSize => 'Brush size';
+
+  @override
   String get imagePackUnsupportedFormat => 'This image format is not supported';
 
   @override
@@ -5810,6 +5816,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get imageEditorDoodleColor => '画笔颜色';
+
+  @override
+  String get imageEditorMosaic => '马赛克';
+
+  @override
+  String get imageEditorMosaicBrushSize => '笔刷粗细';
 
   @override
   String get imagePackUnsupportedFormat => '不支持此图片格式';
