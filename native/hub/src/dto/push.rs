@@ -1,3 +1,4 @@
+use super::MessagePreviewData;
 use serde::Serialize;
 
 /// Resolved content of a push notification received as `event_id_only`.
@@ -20,7 +21,7 @@ pub struct PushNotificationData {
     pub is_direct: bool,
     pub sender_id: Option<String>,
     pub sender_name: Option<String>,
-    pub body: Option<String>,
+    pub preview: Option<MessagePreviewData>,
     pub is_mention: bool,
     pub is_noisy: bool,
     pub error: Option<String>,
@@ -57,7 +58,7 @@ impl PushNotificationData {
             is_direct: false,
             sender_id: None,
             sender_name: None,
-            body: None,
+            preview: None,
             is_mention: false,
             is_noisy: false,
             error: None,

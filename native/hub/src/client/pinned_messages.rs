@@ -266,6 +266,8 @@ mod tests {
             sender_name: "Alice".to_owned(),
             sender_avatar_url: None,
             body: body.to_owned(),
+            room_event: None,
+            is_unable_to_decrypt: false,
             formatted_body: None,
             image_source: None,
             image_thumbnail_source: None,

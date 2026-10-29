@@ -4,7 +4,7 @@ use super::{
     room_latest_message::room_preview_from_msgtype, session::current_client,
     timeline_projection::thread_event_preview,
 };
-use crate::dto::{RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
+use crate::dto::{MessagePreviewData, RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
 use crate::error::{HubError, HubResult};
 use futures_util::future::join_all;
 use matrix_sdk::{
@@ -159,12 +159,12 @@ async fn fetch_latest_reply(
         timestamp_millis,
     );
     if event.kind.is_utd() {
-        preview.body = "Unable to decrypt message".to_owned();
+        preview.preview = MessagePreviewData::UnableToDecrypt;
     } else if let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(message),
     ))) = event.raw().deserialize()
     {
-        preview.body = room_preview_from_msgtype(&message.content.msgtype, false);
+        preview.preview = room_preview_from_msgtype(&message.content.msgtype, false);
     }
     Some(preview)
 }

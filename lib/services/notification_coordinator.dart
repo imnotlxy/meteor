@@ -210,7 +210,7 @@ class NotificationCoordinator {
         room.unreadMentionsCount > previous.unreadMentionsCount;
     final messageChanged =
         lastMessage.timestamp != previous.lastMessageTimestamp ||
-        lastMessage.content != previous.lastMessageContent;
+        lastMessage.preview.describe(_l10n) != previous.lastMessageContent;
     final newerOrChangedUnreadMessage =
         messageChanged &&
         (previous.lastMessageTimestamp == null ||
@@ -261,7 +261,7 @@ class NotificationCoordinator {
     return _RoomNotificationSnapshot(
       unreadCount: room.unreadCount,
       unreadMentionsCount: room.unreadMentionsCount,
-      lastMessageContent: room.lastMessage?.content,
+      lastMessageContent: room.lastMessage?.preview.describe(_l10n),
       lastMessageTimestamp: room.lastMessage?.timestamp,
       lastMessageIsOwn: room.lastMessage?.isOwnMessage ?? false,
     );
@@ -273,13 +273,15 @@ class NotificationCoordinator {
     required bool isMention,
   }) {
     final l10n = _l10n;
-    final content = lastMessage.content.trim();
+    final content = lastMessage.preview.describe(l10n).trim();
     final preview = content.isEmpty ? l10n.notificationNewMessage : content;
     final sender = lastMessage.senderName.trim();
 
     // `System` and `You` are sender names the native layer uses for events
-    // without a human sender, not UI text.
-    if (sender.isEmpty ||
+    // without a human sender, not UI text. Room events already name whoever
+    // caused them.
+    if (lastMessage.preview.isRoomEvent ||
+        sender.isEmpty ||
         sender == roomName ||
         sender == 'System' ||
         sender == 'You') {

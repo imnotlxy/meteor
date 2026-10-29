@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 
 /// A grouped emoji reaction attached to a chat message.
@@ -123,7 +124,13 @@ class ChatMessage {
   final String senderId;
   final String senderName;
   final String? senderAvatarUrl;
+
+  /// Empty for [roomEvent]s and undecryptable messages; see [displayBody].
   final String body;
+
+  /// Set on system messages ([isSystem]).
+  final RoomEvent? roomEvent;
+  final bool isUnableToDecrypt;
   final String? formattedBody;
   final String? imageSource;
   final String? imageThumbnailSource;
@@ -206,7 +213,22 @@ class ChatMessage {
       ? null
       : Duration(milliseconds: audioDurationMillis!);
 
+  /// Text shown in the timeline for this message.
+  String displayBody(AppLocalizations l10n) {
+    final event = roomEvent;
+    if (event != null) {
+      return event.describe(l10n);
+    }
+    if (isUnableToDecrypt) {
+      return l10n.messagePreviewUnableToDecrypt;
+    }
+    return body;
+  }
+
   String previewText(AppLocalizations l10n) {
+    if (roomEvent != null || isUnableToDecrypt) {
+      return displayBody(l10n);
+    }
     if (isSticker) {
       return l10n.messagePreviewSticker;
     }
@@ -238,6 +260,8 @@ class ChatMessage {
     required this.senderName,
     this.senderAvatarUrl,
     required this.body,
+    this.roomEvent,
+    this.isUnableToDecrypt = false,
     this.formattedBody,
     this.imageSource,
     this.imageThumbnailSource,
@@ -278,6 +302,7 @@ class ChatMessage {
   factory ChatMessage.fromJson(JsonMap json) {
     final poll = json.mapOrNull('poll');
     final threadSummary = json.mapOrNull('threadSummary');
+    final roomEvent = json.mapOrNull('roomEvent');
     return ChatMessage(
       id: json.string('id'),
       eventId: json.stringOrNull('eventId'),
@@ -286,6 +311,8 @@ class ChatMessage {
       senderName: json.string('senderName'),
       senderAvatarUrl: json.stringOrNull('senderAvatarUrl'),
       body: json.string('body'),
+      roomEvent: roomEvent == null ? null : RoomEvent.fromJson(roomEvent),
+      isUnableToDecrypt: json.boolean('isUnableToDecrypt'),
       formattedBody: json.stringOrNull('formattedBody'),
       imageSource: json.stringOrNull('imageSource'),
       imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),

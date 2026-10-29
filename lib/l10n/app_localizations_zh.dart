@@ -3071,6 +3071,339 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messagePreviewGeneric => 'Message';
+
+  @override
+  String get messagePreviewUnableToDecrypt => 'Unable to decrypt message';
+
+  @override
+  String get messagePreviewEncrypted => 'Encrypted message';
+
+  @override
+  String get messagePreviewDeleted => 'Message deleted';
+
+  @override
+  String get messagePreviewIncomingCall => 'Incoming call';
+
+  @override
+  String get messagePreviewSending => 'Sending…';
+
+  @override
+  String roomEventMemberJoined(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You joined the room',
+      'other': '$name joined the room',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberLeft(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You left the room',
+      'other': '$name left the room',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberInvited(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You invited $target',
+      'target': '$sender invited you',
+      'other': '$sender invited $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventInvitationAccepted(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You accepted the invitation',
+      'other': '$name accepted the invitation',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventInvitationRejected(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You declined the invitation',
+      'other': '$name declined the invitation',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventInvitationRevoked(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You revoked the invitation for $target',
+      'target': '$sender revoked your invitation',
+      'other': '$sender revoked the invitation for $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberKicked(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You removed $target from the room',
+      'target': '$sender removed you from the room',
+      'other': '$sender removed $target from the room',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberBanned(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You banned $target',
+      'target': '$sender banned you',
+      'other': '$sender banned $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberUnbanned(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You unbanned $target',
+      'target': '$sender unbanned you',
+      'other': '$sender unbanned $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberKickedAndBanned(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You removed and banned $target',
+      'target': '$sender removed and banned you',
+      'other': '$sender removed and banned $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockRequested(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You requested to join the room',
+      'other': '$name requested to join the room',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockAccepted(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You accepted the join request from $target',
+      'target': '$sender accepted your join request',
+      'other': '$sender accepted the join request from $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockRetracted(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You withdrew the join request',
+      'other': '$name withdrew the join request',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockDenied(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': 'You denied the join request from $target',
+      'target': '$sender denied your join request',
+      'other': '$sender denied the join request from $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventDisplayNameChanged(
+    String perspective,
+    String name,
+    String newName,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You changed your display name to $newName',
+      'other': '$name changed their display name to $newName',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventDisplayNameRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You removed your display name',
+      'other': '$name removed their display name',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventAvatarChanged(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You changed your avatar',
+      'other': '$name changed their avatar',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventAvatarRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You removed your avatar',
+      'other': '$name removed their avatar',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomCreated(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You created the room',
+      'other': '$name created the room',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomNameChanged(
+    String perspective,
+    String name,
+    String roomName,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You changed the room name to $roomName',
+      'other': '$name changed the room name to $roomName',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomNameRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You removed the room name',
+      'other': '$name removed the room name',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventTopicChanged(String perspective, String name, String topic) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You changed the topic to $topic',
+      'other': '$name changed the topic to $topic',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventTopicRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You removed the topic',
+      'other': '$name removed the topic',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomAvatarChanged(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You changed the room avatar',
+      'other': '$name changed the room avatar',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomAvatarRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You removed the room avatar',
+      'other': '$name removed the room avatar',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventEncryptionEnabled(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You enabled end-to-end encryption',
+      'other': '$name enabled end-to-end encryption',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMessagePinned(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You pinned a message',
+      'other': '$name pinned a message',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMessageUnpinned(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You unpinned a message',
+      'other': '$name unpinned a message',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventPinnedMessagesChanged(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You changed the pinned messages',
+      'other': '$name changed the pinned messages',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventGeneric(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': 'You updated the room',
+      'other': '$name updated the room',
+    });
+    return '$_temp0';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -6014,4 +6347,337 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messagePreviewGeneric => '消息';
+
+  @override
+  String get messagePreviewUnableToDecrypt => '无法解密消息';
+
+  @override
+  String get messagePreviewEncrypted => '加密消息';
+
+  @override
+  String get messagePreviewDeleted => '消息已删除';
+
+  @override
+  String get messagePreviewIncomingCall => '来电';
+
+  @override
+  String get messagePreviewSending => '正在发送…';
+
+  @override
+  String roomEventMemberJoined(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你加入了房间',
+      'other': '$name 加入了房间',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberLeft(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你离开了房间',
+      'other': '$name 离开了房间',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberInvited(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你邀请了 $target',
+      'target': '$sender 邀请了你',
+      'other': '$sender 邀请了 $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventInvitationAccepted(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你接受了邀请',
+      'other': '$name 接受了邀请',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventInvitationRejected(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你拒绝了邀请',
+      'other': '$name 拒绝了邀请',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventInvitationRevoked(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你撤回了对 $target 的邀请',
+      'target': '$sender 撤回了对你的邀请',
+      'other': '$sender 撤回了对 $target 的邀请',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberKicked(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你将 $target 移出了房间',
+      'target': '$sender 将你移出了房间',
+      'other': '$sender 将 $target 移出了房间',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberBanned(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你封禁了 $target',
+      'target': '$sender 封禁了你',
+      'other': '$sender 封禁了 $target',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberUnbanned(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你解除了对 $target 的封禁',
+      'target': '$sender 解除了对你的封禁',
+      'other': '$sender 解除了对 $target 的封禁',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMemberKickedAndBanned(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你将 $target 移出并封禁',
+      'target': '$sender 将你移出并封禁',
+      'other': '$sender 将 $target 移出并封禁',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockRequested(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你请求加入房间',
+      'other': '$name 请求加入房间',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockAccepted(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你同意了 $target 的加入请求',
+      'target': '$sender 同意了你的加入请求',
+      'other': '$sender 同意了 $target 的加入请求',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockRetracted(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你撤回了加入请求',
+      'other': '$name 撤回了加入请求',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventKnockDenied(
+    String perspective,
+    String sender,
+    String target,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'sender': '你拒绝了 $target 的加入请求',
+      'target': '$sender 拒绝了你的加入请求',
+      'other': '$sender 拒绝了 $target 的加入请求',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventDisplayNameChanged(
+    String perspective,
+    String name,
+    String newName,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你将昵称改为 $newName',
+      'other': '$name 将昵称改为 $newName',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventDisplayNameRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你移除了昵称',
+      'other': '$name 移除了昵称',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventAvatarChanged(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你更换了头像',
+      'other': '$name 更换了头像',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventAvatarRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你移除了头像',
+      'other': '$name 移除了头像',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomCreated(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你创建了房间',
+      'other': '$name 创建了房间',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomNameChanged(
+    String perspective,
+    String name,
+    String roomName,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你将房间名称改为 $roomName',
+      'other': '$name 将房间名称改为 $roomName',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomNameRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你移除了房间名称',
+      'other': '$name 移除了房间名称',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventTopicChanged(String perspective, String name, String topic) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你将房间话题改为 $topic',
+      'other': '$name 将房间话题改为 $topic',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventTopicRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你移除了房间话题',
+      'other': '$name 移除了房间话题',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomAvatarChanged(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你更换了房间头像',
+      'other': '$name 更换了房间头像',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventRoomAvatarRemoved(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你移除了房间头像',
+      'other': '$name 移除了房间头像',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventEncryptionEnabled(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你启用了端到端加密',
+      'other': '$name 启用了端到端加密',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMessagePinned(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你置顶了一条消息',
+      'other': '$name 置顶了一条消息',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventMessageUnpinned(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你取消置顶了一条消息',
+      'other': '$name 取消置顶了一条消息',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventPinnedMessagesChanged(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你更改了置顶消息',
+      'other': '$name 更改了置顶消息',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String roomEventGeneric(String perspective, String name) {
+    String _temp0 = intl.Intl.selectLogic(perspective, {
+      'you': '你更新了房间',
+      'other': '$name 更新了房间',
+    });
+    return '$_temp0';
+  }
 }

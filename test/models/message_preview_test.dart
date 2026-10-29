@@ -1,0 +1,220 @@
+import 'dart:ui' show Locale;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_preview.dart';
+import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/services/push/push_notification_content.dart';
+
+final en = lookupAppLocalizations(const Locale('en'));
+final zh = lookupAppLocalizations(
+  const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+);
+
+Map<String, Object?> _eventJson(
+  String kind, {
+  String senderName = 'Alice',
+  bool senderIsMe = false,
+  String? targetName,
+  bool targetIsMe = false,
+  String? value,
+  String? previousValue,
+}) => {
+  'kind': kind,
+  'senderName': senderName,
+  'senderIsMe': senderIsMe,
+  'targetName': targetName,
+  'targetIsMe': targetIsMe,
+  'value': value,
+  'previousValue': previousValue,
+};
+
+RoomEvent _event(
+  String kind, {
+  String senderName = 'Alice',
+  bool senderIsMe = false,
+  String? targetName,
+  bool targetIsMe = false,
+  String? value,
+  String? previousValue,
+}) => RoomEvent.fromJson(
+  _eventJson(
+    kind,
+    senderName: senderName,
+    senderIsMe: senderIsMe,
+    targetName: targetName,
+    targetIsMe: targetIsMe,
+    value: value,
+    previousValue: previousValue,
+  ),
+);
+
+void main() {
+  group('RoomEvent.describe', () {
+    test('words membership changes after the member', () {
+      final left = _event('memberLeft', targetName: 'Alice');
+      expect(left.describe(en), 'Alice left the room');
+      expect(left.describe(zh), 'Alice 离开了房间');
+
+      final youJoined = _event(
+        'memberJoined',
+        senderIsMe: true,
+        targetName: 'Me',
+        targetIsMe: true,
+      );
+      expect(youJoined.describe(en), 'You joined the room');
+      expect(youJoined.describe(zh), '你加入了房间');
+    });
+
+    test('names both sides of a kick from the reader perspective', () {
+      final kicked = _event('memberKicked', targetName: 'Bob');
+      expect(kicked.describe(en), 'Alice removed Bob from the room');
+      expect(kicked.describe(zh), 'Alice 将 Bob 移出了房间');
+
+      final kickedYou = _event(
+        'memberKicked',
+        targetName: 'Me',
+        targetIsMe: true,
+      );
+      expect(kickedYou.describe(en), 'Alice removed you from the room');
+      expect(kickedYou.describe(zh), 'Alice 将你移出了房间');
+
+      final youInvited = _event(
+        'memberInvited',
+        senderIsMe: true,
+        targetName: 'Bob',
+      );
+      expect(youInvited.describe(en), 'You invited Bob');
+      expect(youInvited.describe(zh), '你邀请了 Bob');
+    });
+
+    test('uses the previous display name as the subject of a rename', () {
+      final renamed = _event(
+        'displayNameChanged',
+        senderName: 'Alicia',
+        value: 'Alicia',
+        previousValue: 'Alice',
+      );
+      expect(
+        renamed.describe(en),
+        'Alice changed their display name to Alicia',
+      );
+      expect(renamed.describe(zh), 'Alice 将昵称改为 Alicia');
+
+      final youRenamed = _event(
+        'displayNameChanged',
+        senderIsMe: true,
+        value: 'Me',
+      );
+      expect(youRenamed.describe(en), 'You changed your display name to Me');
+      expect(youRenamed.describe(zh), '你将昵称改为 Me');
+    });
+
+    test('words room state changes', () {
+      expect(
+        _event('roomNameChanged', value: 'Lobby').describe(zh),
+        'Alice 将房间名称改为 Lobby',
+      );
+      expect(_event('messagePinned').describe(en), 'Alice pinned a message');
+      expect(
+        _event('encryptionEnabled', senderIsMe: true).describe(zh),
+        '你启用了端到端加密',
+      );
+    });
+
+    test('falls back to a generic line for kinds it does not know', () {
+      final event = _event('roomServerAclChanged');
+      expect(event.kind, RoomEventKind.unknown);
+      expect(event.describe(en), 'Alice updated the room');
+      expect(event.describe(zh), 'Alice 更新了房间');
+    });
+  });
+
+  group('MessagePreview', () {
+    test('words attachment and status previews in the current locale', () {
+      MessagePreview decode(Map<String, Object?> json) =>
+          MessagePreview.fromJson(json);
+
+      expect(decode({'type': 'text', 'body': 'hi'}).describe(zh), 'hi');
+      expect(decode({'type': 'voiceMessage'}).describe(zh), '语音消息');
+      expect(
+        decode({'type': 'file', 'name': 'a.pdf'}).describe(en),
+        'File: a.pdf',
+      );
+      expect(decode({'type': 'unableToDecrypt'}).describe(zh), '无法解密消息');
+      expect(decode({'type': 'sending'}).describe(en), 'Sending…');
+      expect(decode({'type': 'somethingNew'}).describe(en), 'Message');
+    });
+
+    test('decodes a room list preview of a room event', () {
+      final brief = RoomMessageBrief.fromJson({
+        'preview': {
+          'type': 'roomEvent',
+          'event': _eventJson('memberLeft', targetName: 'Bob'),
+        },
+        'timestampMillis': 0,
+        'senderId': '@bob:localhost',
+        'senderName': 'Bob',
+        'isOwnMessage': false,
+        'isSystem': true,
+      });
+
+      expect(brief.preview.isRoomEvent, isTrue);
+      expect(brief.preview.describe(zh), 'Bob 离开了房间');
+      expect(brief.senderLabel(zh), isNull);
+    });
+  });
+
+  test('timeline messages word room events and decryption failures', () {
+    final system = ChatMessage(
+      id: 'system',
+      isSystem: true,
+      senderId: '@alice:localhost',
+      senderName: 'Alice',
+      body: '',
+      roomEvent: _event('memberJoined', targetName: 'Alice'),
+      timestamp: DateTime(2026),
+    );
+    expect(system.displayBody(zh), 'Alice 加入了房间');
+    expect(system.previewText(en), 'Alice joined the room');
+
+    final undecryptable = ChatMessage(
+      id: 'utd',
+      senderId: '@alice:localhost',
+      senderName: 'Alice',
+      body: '',
+      isUnableToDecrypt: true,
+      timestamp: DateTime(2026),
+    );
+    expect(undecryptable.displayBody(zh), '无法解密消息');
+  });
+
+  test('push notifications do not prefix room events with the sender', () {
+    PushNotificationContent content(Map<String, Object?> preview) =>
+        PushNotificationContent.fromJson({
+          'status': 'event',
+          'roomId': '!room:localhost',
+          'eventId': r'$event',
+          'roomName': 'Lobby',
+          'isDirect': false,
+          'senderId': '@alice:localhost',
+          'senderName': 'Alice',
+          'preview': preview,
+          'isMention': false,
+          'isNoisy': true,
+        });
+
+    expect(
+      content({
+        'type': 'roomEvent',
+        'event': _eventJson('memberInvited', targetName: 'Bob'),
+      }).displayBody(zh),
+      'Alice 邀请了 Bob',
+    );
+    expect(
+      content({'type': 'image'}).displayBody(en),
+      en.notificationSenderBody('Alice', 'Image'),
+    );
+  });
+}

@@ -5114,6 +5114,252 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Message'**
   String get messagePreviewGeneric;
+
+  /// Preview of a message that could not be decrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to decrypt message'**
+  String get messagePreviewUnableToDecrypt;
+
+  /// Notification preview of a message that is still encrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted message'**
+  String get messagePreviewEncrypted;
+
+  /// Preview of a deleted message.
+  ///
+  /// In en, this message translates to:
+  /// **'Message deleted'**
+  String get messagePreviewDeleted;
+
+  /// Notification preview of a call invitation.
+  ///
+  /// In en, this message translates to:
+  /// **'Incoming call'**
+  String get messagePreviewIncomingCall;
+
+  /// Room list preview while the user's own message is being sent.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get messagePreviewSending;
+
+  /// A member joined the room.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You joined the room} other{{name} joined the room}}'**
+  String roomEventMemberJoined(String perspective, String name);
+
+  /// A member left the room.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You left the room} other{{name} left the room}}'**
+  String roomEventMemberLeft(String perspective, String name);
+
+  /// A member invited someone.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You invited {target}} target{{sender} invited you} other{{sender} invited {target}}}'**
+  String roomEventMemberInvited(
+    String perspective,
+    String sender,
+    String target,
+  );
+
+  /// A member accepted their invitation.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You accepted the invitation} other{{name} accepted the invitation}}'**
+  String roomEventInvitationAccepted(String perspective, String name);
+
+  /// A member declined their invitation.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You declined the invitation} other{{name} declined the invitation}}'**
+  String roomEventInvitationRejected(String perspective, String name);
+
+  /// A member revoked someone's invitation.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You revoked the invitation for {target}} target{{sender} revoked your invitation} other{{sender} revoked the invitation for {target}}}'**
+  String roomEventInvitationRevoked(
+    String perspective,
+    String sender,
+    String target,
+  );
+
+  /// A member kicked someone.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You removed {target} from the room} target{{sender} removed you from the room} other{{sender} removed {target} from the room}}'**
+  String roomEventMemberKicked(
+    String perspective,
+    String sender,
+    String target,
+  );
+
+  /// A member banned someone.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You banned {target}} target{{sender} banned you} other{{sender} banned {target}}}'**
+  String roomEventMemberBanned(
+    String perspective,
+    String sender,
+    String target,
+  );
+
+  /// A member lifted someone's ban.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You unbanned {target}} target{{sender} unbanned you} other{{sender} unbanned {target}}}'**
+  String roomEventMemberUnbanned(
+    String perspective,
+    String sender,
+    String target,
+  );
+
+  /// A member kicked and banned someone.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You removed and banned {target}} target{{sender} removed and banned you} other{{sender} removed and banned {target}}}'**
+  String roomEventMemberKickedAndBanned(
+    String perspective,
+    String sender,
+    String target,
+  );
+
+  /// A user asked to join the room.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You requested to join the room} other{{name} requested to join the room}}'**
+  String roomEventKnockRequested(String perspective, String name);
+
+  /// A member accepted someone's join request.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You accepted the join request from {target}} target{{sender} accepted your join request} other{{sender} accepted the join request from {target}}}'**
+  String roomEventKnockAccepted(
+    String perspective,
+    String sender,
+    String target,
+  );
+
+  /// A user withdrew their join request.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You withdrew the join request} other{{name} withdrew the join request}}'**
+  String roomEventKnockRetracted(String perspective, String name);
+
+  /// A member denied someone's join request.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, sender{You denied the join request from {target}} target{{sender} denied your join request} other{{sender} denied the join request from {target}}}'**
+  String roomEventKnockDenied(String perspective, String sender, String target);
+
+  /// A member changed their display name; name is the previous one.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You changed your display name to {newName}} other{{name} changed their display name to {newName}}}'**
+  String roomEventDisplayNameChanged(
+    String perspective,
+    String name,
+    String newName,
+  );
+
+  /// A member removed their display name.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You removed your display name} other{{name} removed their display name}}'**
+  String roomEventDisplayNameRemoved(String perspective, String name);
+
+  /// A member changed their avatar.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You changed your avatar} other{{name} changed their avatar}}'**
+  String roomEventAvatarChanged(String perspective, String name);
+
+  /// A member removed their avatar.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You removed your avatar} other{{name} removed their avatar}}'**
+  String roomEventAvatarRemoved(String perspective, String name);
+
+  /// A member created the room.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You created the room} other{{name} created the room}}'**
+  String roomEventRoomCreated(String perspective, String name);
+
+  /// A member renamed the room.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You changed the room name to {roomName}} other{{name} changed the room name to {roomName}}}'**
+  String roomEventRoomNameChanged(
+    String perspective,
+    String name,
+    String roomName,
+  );
+
+  /// A member removed the room name.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You removed the room name} other{{name} removed the room name}}'**
+  String roomEventRoomNameRemoved(String perspective, String name);
+
+  /// A member changed the room topic.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You changed the topic to {topic}} other{{name} changed the topic to {topic}}}'**
+  String roomEventTopicChanged(String perspective, String name, String topic);
+
+  /// A member removed the room topic.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You removed the topic} other{{name} removed the topic}}'**
+  String roomEventTopicRemoved(String perspective, String name);
+
+  /// A member changed the room avatar.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You changed the room avatar} other{{name} changed the room avatar}}'**
+  String roomEventRoomAvatarChanged(String perspective, String name);
+
+  /// A member removed the room avatar.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You removed the room avatar} other{{name} removed the room avatar}}'**
+  String roomEventRoomAvatarRemoved(String perspective, String name);
+
+  /// A member enabled encryption in the room.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You enabled end-to-end encryption} other{{name} enabled end-to-end encryption}}'**
+  String roomEventEncryptionEnabled(String perspective, String name);
+
+  /// A member pinned a message.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You pinned a message} other{{name} pinned a message}}'**
+  String roomEventMessagePinned(String perspective, String name);
+
+  /// A member unpinned a message.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You unpinned a message} other{{name} unpinned a message}}'**
+  String roomEventMessageUnpinned(String perspective, String name);
+
+  /// A member changed the pinned messages.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You changed the pinned messages} other{{name} changed the pinned messages}}'**
+  String roomEventPinnedMessagesChanged(String perspective, String name);
+
+  /// Fallback for a room event this version cannot describe.
+  ///
+  /// In en, this message translates to:
+  /// **'{perspective, select, you{You updated the room} other{{name} updated the room}}'**
+  String roomEventGeneric(String perspective, String name);
 }
 
 class _AppLocalizationsDelegate

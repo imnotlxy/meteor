@@ -11,6 +11,7 @@ mod pinned_messages;
 mod presence;
 mod push;
 mod reaction_shortcodes;
+mod room_events;
 mod room_latest_message;
 mod rooms;
 mod send_queue;

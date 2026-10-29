@@ -9,7 +9,7 @@ Map<String, Object?> _preview(String eventId, String body, int millis) => {
   'senderId': '@thr:localhost',
   'senderName': 'Thr',
   'senderAvatarUrl': null,
-  'body': body,
+  'preview': {'type': 'text', 'body': body},
   'timestampMillis': millis,
 };
 
@@ -45,6 +45,7 @@ void main() {
       'canPin': false,
       'isEdited': false,
       'isVoiceMessage': false,
+      'isUnableToDecrypt': false,
       'isSpoiler': false,
       'reactions': <Object>[],
       'readReceiptUserIds': <Object>[],
@@ -56,7 +57,10 @@ void main() {
     });
 
     expect(message.threadSummary?.replyCount, 2);
-    expect(message.threadSummary?.latestReply?.body, 'latest');
+    expect(
+      message.threadSummary?.latestReply?.preview.describe(l10n),
+      'latest',
+    );
   });
 
   test('decodes a thread list page and its latest activity', () {

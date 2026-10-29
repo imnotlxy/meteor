@@ -468,7 +468,7 @@ class _MessageBubble extends StatelessWidget {
             },
           )
         : _MessageText(
-            text: message.body,
+            text: message.displayBody(context.l10n),
             formattedText: message.formattedBody,
             style: bodyStyle,
             onMentionTap: onOpenUserProfileByUserId,

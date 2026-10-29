@@ -20,6 +20,7 @@ Map<String, Object?> _messageJson(String eventId, String body) => {
   'canPin': true,
   'isEdited': false,
   'isVoiceMessage': false,
+  'isUnableToDecrypt': false,
   'isSpoiler': false,
   'reactions': <Object>[],
   'readReceiptUserIds': <Object>[],

@@ -1,5 +1,6 @@
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/message_preview.dart';
 
 /// One-line preview of a thread root or thread reply.
 class ThreadEventPreview {
@@ -7,7 +8,7 @@ class ThreadEventPreview {
   final String senderId;
   final String senderName;
   final String? senderAvatarUrl;
-  final String body;
+  final MessagePreview preview;
   final DateTime timestamp;
 
   const ThreadEventPreview({
@@ -15,7 +16,7 @@ class ThreadEventPreview {
     required this.senderId,
     required this.senderName,
     this.senderAvatarUrl,
-    required this.body,
+    required this.preview,
     required this.timestamp,
   });
 
@@ -26,7 +27,7 @@ class ThreadEventPreview {
       senderId: json.string('senderId'),
       senderName: json.string('senderName'),
       senderAvatarUrl: json.stringOrNull('senderAvatarUrl'),
-      body: json.string('body'),
+      preview: MessagePreview.fromJson(json.mapOrNull('preview')!),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
       ),

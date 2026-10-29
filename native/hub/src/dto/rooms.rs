@@ -1,3 +1,4 @@
+use super::MessagePreviewData;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -22,7 +23,7 @@ pub struct RoomSummaryData {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomMessageBriefData {
-    pub content: String,
+    pub preview: MessagePreviewData,
     pub timestamp_millis: i64,
     pub sender_id: String,
     pub sender_name: String,

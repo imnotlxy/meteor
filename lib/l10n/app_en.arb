@@ -1940,5 +1940,418 @@
   "messagePreviewGeneric": "Message",
   "@messagePreviewGeneric": {
     "description": "One-line preview of a message without text or attachment."
+  },
+  "messagePreviewUnableToDecrypt": "Unable to decrypt message",
+  "@messagePreviewUnableToDecrypt": {
+    "description": "Preview of a message that could not be decrypted."
+  },
+  "messagePreviewEncrypted": "Encrypted message",
+  "@messagePreviewEncrypted": {
+    "description": "Notification preview of a message that is still encrypted."
+  },
+  "messagePreviewDeleted": "Message deleted",
+  "@messagePreviewDeleted": {
+    "description": "Preview of a deleted message."
+  },
+  "messagePreviewIncomingCall": "Incoming call",
+  "@messagePreviewIncomingCall": {
+    "description": "Notification preview of a call invitation."
+  },
+  "messagePreviewSending": "Sending…",
+  "@messagePreviewSending": {
+    "description": "Room list preview while the user's own message is being sent."
+  },
+  "roomEventMemberJoined": "{perspective, select, you{You joined the room} other{{name} joined the room}}",
+  "@roomEventMemberJoined": {
+    "description": "A member joined the room.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMemberLeft": "{perspective, select, you{You left the room} other{{name} left the room}}",
+  "@roomEventMemberLeft": {
+    "description": "A member left the room.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMemberInvited": "{perspective, select, sender{You invited {target}} target{{sender} invited you} other{{sender} invited {target}}}",
+  "@roomEventMemberInvited": {
+    "description": "A member invited someone.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventInvitationAccepted": "{perspective, select, you{You accepted the invitation} other{{name} accepted the invitation}}",
+  "@roomEventInvitationAccepted": {
+    "description": "A member accepted their invitation.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventInvitationRejected": "{perspective, select, you{You declined the invitation} other{{name} declined the invitation}}",
+  "@roomEventInvitationRejected": {
+    "description": "A member declined their invitation.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventInvitationRevoked": "{perspective, select, sender{You revoked the invitation for {target}} target{{sender} revoked your invitation} other{{sender} revoked the invitation for {target}}}",
+  "@roomEventInvitationRevoked": {
+    "description": "A member revoked someone's invitation.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMemberKicked": "{perspective, select, sender{You removed {target} from the room} target{{sender} removed you from the room} other{{sender} removed {target} from the room}}",
+  "@roomEventMemberKicked": {
+    "description": "A member kicked someone.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMemberBanned": "{perspective, select, sender{You banned {target}} target{{sender} banned you} other{{sender} banned {target}}}",
+  "@roomEventMemberBanned": {
+    "description": "A member banned someone.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMemberUnbanned": "{perspective, select, sender{You unbanned {target}} target{{sender} unbanned you} other{{sender} unbanned {target}}}",
+  "@roomEventMemberUnbanned": {
+    "description": "A member lifted someone's ban.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMemberKickedAndBanned": "{perspective, select, sender{You removed and banned {target}} target{{sender} removed and banned you} other{{sender} removed and banned {target}}}",
+  "@roomEventMemberKickedAndBanned": {
+    "description": "A member kicked and banned someone.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventKnockRequested": "{perspective, select, you{You requested to join the room} other{{name} requested to join the room}}",
+  "@roomEventKnockRequested": {
+    "description": "A user asked to join the room.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventKnockAccepted": "{perspective, select, sender{You accepted the join request from {target}} target{{sender} accepted your join request} other{{sender} accepted the join request from {target}}}",
+  "@roomEventKnockAccepted": {
+    "description": "A member accepted someone's join request.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventKnockRetracted": "{perspective, select, you{You withdrew the join request} other{{name} withdrew the join request}}",
+  "@roomEventKnockRetracted": {
+    "description": "A user withdrew their join request.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventKnockDenied": "{perspective, select, sender{You denied the join request from {target}} target{{sender} denied your join request} other{{sender} denied the join request from {target}}}",
+  "@roomEventKnockDenied": {
+    "description": "A member denied someone's join request.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventDisplayNameChanged": "{perspective, select, you{You changed your display name to {newName}} other{{name} changed their display name to {newName}}}",
+  "@roomEventDisplayNameChanged": {
+    "description": "A member changed their display name; name is the previous one.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      },
+      "newName": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventDisplayNameRemoved": "{perspective, select, you{You removed your display name} other{{name} removed their display name}}",
+  "@roomEventDisplayNameRemoved": {
+    "description": "A member removed their display name.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventAvatarChanged": "{perspective, select, you{You changed your avatar} other{{name} changed their avatar}}",
+  "@roomEventAvatarChanged": {
+    "description": "A member changed their avatar.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventAvatarRemoved": "{perspective, select, you{You removed your avatar} other{{name} removed their avatar}}",
+  "@roomEventAvatarRemoved": {
+    "description": "A member removed their avatar.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventRoomCreated": "{perspective, select, you{You created the room} other{{name} created the room}}",
+  "@roomEventRoomCreated": {
+    "description": "A member created the room.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventRoomNameChanged": "{perspective, select, you{You changed the room name to {roomName}} other{{name} changed the room name to {roomName}}}",
+  "@roomEventRoomNameChanged": {
+    "description": "A member renamed the room.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      },
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventRoomNameRemoved": "{perspective, select, you{You removed the room name} other{{name} removed the room name}}",
+  "@roomEventRoomNameRemoved": {
+    "description": "A member removed the room name.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventTopicChanged": "{perspective, select, you{You changed the topic to {topic}} other{{name} changed the topic to {topic}}}",
+  "@roomEventTopicChanged": {
+    "description": "A member changed the room topic.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      },
+      "topic": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventTopicRemoved": "{perspective, select, you{You removed the topic} other{{name} removed the topic}}",
+  "@roomEventTopicRemoved": {
+    "description": "A member removed the room topic.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventRoomAvatarChanged": "{perspective, select, you{You changed the room avatar} other{{name} changed the room avatar}}",
+  "@roomEventRoomAvatarChanged": {
+    "description": "A member changed the room avatar.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventRoomAvatarRemoved": "{perspective, select, you{You removed the room avatar} other{{name} removed the room avatar}}",
+  "@roomEventRoomAvatarRemoved": {
+    "description": "A member removed the room avatar.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventEncryptionEnabled": "{perspective, select, you{You enabled end-to-end encryption} other{{name} enabled end-to-end encryption}}",
+  "@roomEventEncryptionEnabled": {
+    "description": "A member enabled encryption in the room.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMessagePinned": "{perspective, select, you{You pinned a message} other{{name} pinned a message}}",
+  "@roomEventMessagePinned": {
+    "description": "A member pinned a message.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventMessageUnpinned": "{perspective, select, you{You unpinned a message} other{{name} unpinned a message}}",
+  "@roomEventMessageUnpinned": {
+    "description": "A member unpinned a message.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventPinnedMessagesChanged": "{perspective, select, you{You changed the pinned messages} other{{name} changed the pinned messages}}",
+  "@roomEventPinnedMessagesChanged": {
+    "description": "A member changed the pinned messages.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEventGeneric": "{perspective, select, you{You updated the room} other{{name} updated the room}}",
+  "@roomEventGeneric": {
+    "description": "Fallback for a room event this version cannot describe.",
+    "placeholders": {
+      "perspective": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
   }
 }

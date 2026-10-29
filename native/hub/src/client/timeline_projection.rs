@@ -4,6 +4,7 @@ use super::{
     blurhash::{blurhash_from_raw_event, valid_blurhash},
     messages::{is_forwardable, message_type_supports_edit},
     reaction_shortcodes::reaction_group_shortcode,
+    room_events::{RoomEventDraft, membership_event, other_state_event, profile_event},
     room_latest_message::room_preview_from_msgtype,
     spoilers::{
         MediaSpoiler, forget_pending_media_spoiler, media_spoiler_from_event_json,
@@ -12,7 +13,7 @@ use super::{
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
-    ChatPollData, ChatThreadSummaryData, ThreadEventPreviewData,
+    ChatPollData, ChatThreadSummaryData, MessagePreviewData, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -30,8 +31,8 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    EmbeddedEvent, EventSendState, Message, Profile, RoomPinnedEventsChange, ThreadSummary,
-    TimelineDetails, TimelineEventItemId, TimelineItem, TimelineItemContent,
+    EmbeddedEvent, EventSendState, Message, Profile, ThreadSummary, TimelineDetails,
+    TimelineEventItemId, TimelineItem, TimelineItemContent,
 };
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -128,8 +129,7 @@ pub(super) fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
         return true;
     }
 
-    let sender_id = event.sender().to_string();
-    timeline_item_to_system_message(content, &sender_id).is_some()
+    timeline_room_event(content).is_some()
 }
 
 fn timeline_message_is_visible(message: &Message) -> bool {
@@ -161,6 +161,7 @@ pub(super) fn timeline_item_to_chat_message(
         sender_name_and_avatar(&sender_id, event.sender_profile());
     let poll_state = content.as_poll();
     let poll_preview = poll_preview_from_event(event);
+    let mut room_event = None;
     let (body, formatted_body, image_preview, audio_preview, file_preview, is_edited) =
         if let Some(message) = content.as_message() {
             if !timeline_message_is_visible(message) {
@@ -189,19 +190,12 @@ pub(super) fn timeline_item_to_chat_message(
         } else if let Some(poll_preview) = poll_preview.as_ref() {
             (poll_preview.question.clone(), None, None, None, None, false)
         } else if content.is_unable_to_decrypt() {
-            (
-                "Unable to decrypt message".to_string(),
-                None,
-                None,
-                None,
-                None,
-                false,
-            )
-        } else if let Some(system_message) = timeline_item_to_system_message(content, &sender_name)
-        {
-            (system_message, None, None, None, None, false)
+            (String::new(), None, None, None, None, false)
         } else {
-            return None;
+            let draft = timeline_room_event(content)?;
+            room_event =
+                Some(draft.into_data(&sender_id, sender_name.clone(), own_user_id.as_str()));
+            (String::new(), None, None, None, None, false)
         };
 
     let body = spoiler_safe_body(&body, formatted_body.as_deref());
@@ -294,6 +288,8 @@ pub(super) fn timeline_item_to_chat_message(
         sender_name,
         sender_avatar_url,
         body,
+        room_event,
+        is_unable_to_decrypt: content.is_unable_to_decrypt(),
         formatted_body,
         image_source: image_preview.as_ref().map(|image| image.source.clone()),
         image_thumbnail_source: image_preview
@@ -422,26 +418,27 @@ pub(super) fn thread_event_preview(
         sender_id: sender_id.to_owned(),
         sender_name,
         sender_avatar_url,
-        body: content.map_or_else(|| "Message".to_owned(), content_preview_text),
+        preview: content.map_or(MessagePreviewData::Message, content_preview),
         timestamp_millis,
     }
 }
 
-/// Single-line text for an event shown outside the timeline, worded like the
-/// room list preview.
-fn content_preview_text(content: &TimelineItemContent) -> String {
+/// Preview of an event shown outside the timeline, like the room list preview.
+fn content_preview(content: &TimelineItemContent) -> MessagePreviewData {
     if let Some(message) = content.as_message() {
         room_preview_from_msgtype(message.msgtype(), message.is_edited())
     } else if let Some(poll) = content.as_poll() {
-        format!("Poll: {}", poll.results().question)
+        MessagePreviewData::Poll {
+            question: poll.results().question,
+        }
     } else if content.is_unable_to_decrypt() {
-        "Unable to decrypt message".to_owned()
+        MessagePreviewData::UnableToDecrypt
     } else if content.is_redacted() {
-        "Message deleted".to_owned()
+        MessagePreviewData::Deleted
     } else if content.as_sticker().is_some() {
-        "Sticker".to_owned()
+        MessagePreviewData::Sticker
     } else {
-        "Message".to_owned()
+        MessagePreviewData::Message
     }
 }
 
@@ -958,164 +955,25 @@ fn duration_millis_u32(duration: Duration) -> Option<u32> {
     u32::try_from(duration.as_millis()).ok()
 }
 
-fn timeline_item_to_system_message(
-    content: &matrix_sdk_ui::timeline::TimelineItemContent,
-    sender_name: &str,
-) -> Option<String> {
-    use matrix_sdk_ui::timeline::{
-        AnyOtherStateEventContentChange, MembershipChange, TimelineItemContent,
-    };
-
+fn timeline_room_event(content: &TimelineItemContent) -> Option<RoomEventDraft> {
     match content {
-        TimelineItemContent::MembershipChange(change) => {
-            let member_name = change
-                .display_name()
-                .unwrap_or_else(|| change.user_id().to_string());
-            let text = match change.change() {
-                Some(MembershipChange::Joined) => format!("{member_name} joined the room"),
-                Some(MembershipChange::Invited) => format!("{member_name} was invited"),
-                Some(MembershipChange::Left) => format!("{member_name} left the room"),
-                Some(MembershipChange::InvitationAccepted) => {
-                    format!("{member_name} accepted the invitation")
-                }
-                Some(MembershipChange::InvitationRejected) => {
-                    format!("{member_name} declined the invitation")
-                }
-                Some(MembershipChange::InvitationRevoked) => {
-                    format!("{member_name}'s invitation was revoked")
-                }
-                Some(MembershipChange::Kicked) => format!("{member_name} was kicked"),
-                Some(MembershipChange::Banned) => format!("{member_name} was banned"),
-                Some(MembershipChange::Unbanned) => format!("{member_name} was unbanned"),
-                Some(MembershipChange::KickedAndBanned) => {
-                    format!("{member_name} was kicked and banned")
-                }
-                Some(MembershipChange::Knocked) => {
-                    format!("{member_name} requested to join the room")
-                }
-                Some(MembershipChange::KnockAccepted) => {
-                    format!("{member_name}'s join request was accepted")
-                }
-                Some(MembershipChange::KnockRetracted) => {
-                    format!("{member_name} withdrew the join request")
-                }
-                Some(MembershipChange::KnockDenied) => {
-                    format!("{member_name}'s join request was denied")
-                }
-                _ => return None,
-            };
-            Some(text)
-        }
-        TimelineItemContent::OtherState(state) => match state.content() {
-            AnyOtherStateEventContentChange::RoomPinnedEvents(change) => Some(
-                pinned_events_change_text(sender_name, &RoomPinnedEventsChange::from(change)),
-            ),
-            _ => None,
-        },
-        TimelineItemContent::ProfileChange(change) => {
-            change.displayname_change().and_then(|delta| {
-                delta.new.as_ref().map(|new_name| {
-                    let previous_name = delta.old.as_deref().unwrap_or(sender_name);
-                    format!("{previous_name} changed their display name to {new_name}")
-                })
-            })
-        }
+        TimelineItemContent::MembershipChange(change) => membership_event(change),
+        TimelineItemContent::ProfileChange(change) => profile_event(change),
+        TimelineItemContent::OtherState(state) => other_state_event(state.content()),
         _ => None,
-    }
-}
-
-/// Shared with the room list preview so both describe the change the same way.
-pub(super) fn pinned_events_change_text(
-    sender_name: &str,
-    change: &RoomPinnedEventsChange,
-) -> String {
-    match change {
-        RoomPinnedEventsChange::Added => format!("{sender_name} pinned a message"),
-        RoomPinnedEventsChange::Removed => format!("{sender_name} unpinned a message"),
-        RoomPinnedEventsChange::Changed => format!("{sender_name} changed the pinned messages"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        chat_message_send_state, pinned_events_change_text, reply_to_event_id_from_event_json,
-    };
+    use super::{chat_message_send_state, reply_to_event_id_from_event_json};
     use crate::dto::ChatMessageSendState;
-    use matrix_sdk::ruma::{
-        OwnedEventId,
-        events::{
-            StateEventContentChange,
-            room::pinned_events::{
-                PossiblyRedactedRoomPinnedEventsEventContent, RoomPinnedEventsEventContent,
-            },
-        },
-    };
-    use matrix_sdk_ui::timeline::{EventSendState, RoomPinnedEventsChange};
+    use matrix_sdk::ruma::OwnedEventId;
+    use matrix_sdk_ui::timeline::EventSendState;
     use serde_json::json;
     use std::sync::Arc;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    fn event_ids(ids: Vec<&str>) -> Result<Vec<OwnedEventId>, Box<dyn std::error::Error>> {
-        Ok(ids
-            .into_iter()
-            .map(OwnedEventId::try_from)
-            .collect::<Result<_, _>>()?)
-    }
-
-    fn describe(
-        previous: Option<Vec<&str>>,
-        current: Vec<&str>,
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        let prev_content = match previous {
-            Some(ids) => Some(serde_json::from_value::<
-                PossiblyRedactedRoomPinnedEventsEventContent,
-            >(serde_json::json!({ "pinned": ids }))?),
-            None => None,
-        };
-        let change = StateEventContentChange::Original {
-            content: RoomPinnedEventsEventContent::new(event_ids(current)?),
-            prev_content,
-        };
-        Ok(pinned_events_change_text(
-            "Alice",
-            &RoomPinnedEventsChange::from(&change),
-        ))
-    }
-
-    #[test]
-    fn first_pin_reads_as_pinning() -> TestResult {
-        assert_eq!(describe(None, vec!["$a"])?, "Alice pinned a message");
-        Ok(())
-    }
-
-    #[test]
-    fn appended_pin_reads_as_pinning() -> TestResult {
-        assert_eq!(
-            describe(Some(vec!["$a"]), vec!["$a", "$b"])?,
-            "Alice pinned a message"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn removed_pin_reads_as_unpinning() -> TestResult {
-        assert_eq!(
-            describe(Some(vec!["$a", "$b"]), vec!["$b"])?,
-            "Alice unpinned a message"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn replaced_pin_reads_as_a_generic_change() -> TestResult {
-        assert_eq!(
-            describe(Some(vec!["$a"]), vec!["$b"])?,
-            "Alice changed the pinned messages"
-        );
-        Ok(())
-    }
 
     #[test]
     fn plain_reply_is_kept() {

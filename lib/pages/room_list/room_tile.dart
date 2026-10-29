@@ -151,7 +151,8 @@ class _InviteContent extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                room.lastMessage?.content ?? l10n.roomTileInvitedYou,
+                room.lastMessage?.preview.describe(l10n) ??
+                    l10n.roomTileInvitedYou,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodyMedium
@@ -362,7 +363,7 @@ class _LastMessageText extends StatelessWidget {
               text: l10n.roomTileSenderPrefix(senderLabel),
               style: TextStyle(color: colorScheme.onSurface),
             ),
-          TextSpan(text: message?.content ?? ''),
+          TextSpan(text: message?.preview.describe(l10n) ?? ''),
         ],
       ),
       maxLines: 1,

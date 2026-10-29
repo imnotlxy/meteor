@@ -1,5 +1,6 @@
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/message_preview.dart';
 
 /// A summary of a Matrix room's current state.
 ///
@@ -99,7 +100,7 @@ class RoomSummary {
 
 /// A brief summary of a message in a room.
 class RoomMessageBrief {
-  final String content;
+  final MessagePreview preview;
   final DateTime timestamp;
   final String senderId;
   final String senderName;
@@ -107,7 +108,7 @@ class RoomMessageBrief {
   final bool isSystem;
 
   const RoomMessageBrief({
-    required this.content,
+    required this.preview,
     required this.timestamp,
     required this.senderId,
     required this.senderName,
@@ -124,7 +125,7 @@ class RoomMessageBrief {
 
   factory RoomMessageBrief.fromJson(JsonMap json) {
     return RoomMessageBrief(
-      content: json.string('content'),
+      preview: MessagePreview.fromJson(json.mapOrNull('preview')!),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
       ),

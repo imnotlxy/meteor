@@ -245,7 +245,7 @@ class _ThreadListTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    root.body,
+                    root.preview.describe(context.l10n),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium,
@@ -271,7 +271,7 @@ class _ThreadListTile extends StatelessWidget {
                           child: Text(
                             context.l10n.chatRoomSenderPreview(
                               latestReply.senderName,
-                              latestReply.body,
+                              latestReply.preview.describe(context.l10n),
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

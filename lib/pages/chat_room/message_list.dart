@@ -2308,7 +2308,7 @@ class _HistoryExtentEstimator {
   String _messageTextForEstimate(ChatMessage message) {
     final formattedBody = message.formattedBody;
     if (formattedBody == null) {
-      return _PlainTextQuoteParser(message.body).parse().text;
+      return _PlainTextQuoteParser(message.displayBody(_l10n)).parse().text;
     }
     final markup = _MessageMarkupCache.instance.obtain(formattedBody);
     if (markup.quoteRanges.isEmpty &&
@@ -2573,7 +2573,7 @@ class _SystemTimelineEvent extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
       child: Center(
         child: _MessageText(
-          text: message.body,
+          text: message.displayBody(context.l10n),
           style: textStyle,
           textAlign: TextAlign.center,
         ),

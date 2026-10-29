@@ -1,3 +1,4 @@
+use super::{MessagePreviewData, RoomEventData};
 use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +35,11 @@ pub struct ChatMessageData {
     pub sender_id: String,
     pub sender_name: String,
     pub sender_avatar_url: Option<String>,
+    /// Empty for system events and undecryptable messages, which Dart words
+    /// from `room_event` / `is_unable_to_decrypt` in the current locale.
     pub body: String,
+    pub room_event: Option<RoomEventData>,
+    pub is_unable_to_decrypt: bool,
     pub formatted_body: Option<String>,
     pub image_source: Option<String>,
     pub image_thumbnail_source: Option<String>,
@@ -136,7 +141,7 @@ pub struct ThreadEventPreviewData {
     pub sender_id: String,
     pub sender_name: String,
     pub sender_avatar_url: Option<String>,
-    pub body: String,
+    pub preview: MessagePreviewData,
     pub timestamp_millis: i64,
 }
 

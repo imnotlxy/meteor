@@ -189,7 +189,7 @@ class _ThreadReplyPreviewText extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-          TextSpan(text: '  ${reply.body}'),
+          TextSpan(text: '  ${reply.preview.describe(context.l10n)}'),
         ],
       ),
       maxLines: 1,

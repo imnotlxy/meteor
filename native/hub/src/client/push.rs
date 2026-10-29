@@ -8,10 +8,11 @@
 //! short-lived standalone client is restored from the shared session store and
 //! `NotificationClient` takes care of fetching missing room keys.
 
-use super::room_latest_message::{member_event_content, room_preview_from_msgtype};
+use super::room_events::{RoomEventDraft, sync_state_event};
+use super::room_latest_message::room_preview_from_msgtype;
 use super::session::{build_standalone_client, current_client, running_client};
 use super::timeline_projection::poll_question_from_event_json;
-use crate::dto::{PushNotificationData, PushNotificationStatus};
+use crate::dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use crate::ffi::runtime;
 use matrix_sdk::{
     Client, Room,
@@ -23,11 +24,11 @@ use matrix_sdk::{
             client::push::{Pusher, PusherIds, PusherInit, PusherKind},
             error::ErrorKind,
         },
+        events::room::MediaSource,
         events::{
-            AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncStateEvent,
+            AnySyncMessageLikeEvent, AnySyncTimelineEvent,
             room::{encrypted::OriginalSyncRoomEncryptedEvent, message::SyncRoomMessageEvent},
         },
-        events::room::MediaSource,
         push::{Action, HttpPusherData, PushFormat},
         serde::Raw,
     },
@@ -202,7 +203,10 @@ async fn fetch_with_standalone_client(
             .await
             .map_err(|e| format!("Failed to create notification client: {e}"))?;
 
-    let status = match notification_client.get_notification(room_id, event_id).await {
+    let status = match notification_client
+        .get_notification(room_id, event_id)
+        .await
+    {
         Ok(status) => status,
         // Homeservers without sliding sync fail the first strategy outright;
         // `/context` only needs the room to be in the state store.
@@ -214,7 +218,11 @@ async fn fetch_with_standalone_client(
 
     Ok(match status {
         NotificationStatus::Event(item) => {
-            let mut data = notification_item_to_data(*item, room_id, event_id);
+            let own_user_id = client
+                .user_id()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let mut data = notification_item_to_data(*item, room_id, event_id, &own_user_id);
             attach_room_avatar(&client, data_dir, &mut data).await;
             data
         }
@@ -234,24 +242,31 @@ fn notification_item_to_data(
     item: NotificationItem,
     room_id: &RoomId,
     event_id: &EventId,
+    own_user_id: &str,
 ) -> PushNotificationData {
     let raw_json = match &item.raw_event {
         RawNotificationEvent::Timeline(raw) => raw.json().get().to_owned(),
         RawNotificationEvent::Invite(raw) => raw.json().get().to_owned(),
     };
-    let (sender_id, body) = match &item.event {
+    let (sender_id, preview) = match &item.event {
         NotificationEvent::Timeline(event) => (
             event.sender().to_string(),
             describe_timeline_event(event, &raw_json),
         ),
         NotificationEvent::Invite(event) => (
             event.sender.to_string(),
-            Some("Invited you to this room".to_owned()),
+            Some(PreviewDraft::Ready(MessagePreviewData::Invitation)),
         ),
     };
-    let Some(body) = body else {
+    let Some(preview) = preview else {
         return PushNotificationData::empty(PushNotificationStatus::FilteredOut, room_id, event_id);
     };
+    let sender_name = item.sender_display_name;
+    let preview = preview.resolve(
+        &sender_id,
+        sender_name.clone().unwrap_or_else(|| sender_id.clone()),
+        own_user_id,
+    );
 
     let is_mention = item.has_mention.unwrap_or(false)
         || item
@@ -268,8 +283,8 @@ fn notification_item_to_data(
         room_avatar_path: None,
         is_direct: item.is_direct_message_room || item.room_is_dm,
         sender_id: Some(sender_id),
-        sender_name: item.sender_display_name,
-        body: Some(body),
+        sender_name,
+        preview: Some(preview),
         is_mention,
         is_noisy: item.is_noisy.unwrap_or(true),
         error: None,
@@ -344,10 +359,10 @@ async fn fetch_with_client(
         ));
     }
 
-    let (sender_id, body) = if event.kind.is_utd() {
+    let (sender_id, preview) = if event.kind.is_utd() {
         (
             event.sender().map(|sender| sender.to_string()),
-            Some("Encrypted message".to_owned()),
+            Some(PreviewDraft::Ready(MessagePreviewData::Encrypted)),
         )
     } else {
         let parsed: AnySyncTimelineEvent = event
@@ -360,7 +375,7 @@ async fn fetch_with_client(
             describe_timeline_event(&parsed, raw_json),
         )
     };
-    let Some(body) = body else {
+    let Some(preview) = preview else {
         return Ok(PushNotificationData::empty(
             PushNotificationStatus::FilteredOut,
             room_id,
@@ -372,6 +387,14 @@ async fn fetch_with_client(
         Some(sender_id) => sender_display_name(&room, sender_id).await,
         None => None,
     };
+    let preview_sender_id = sender_id.as_deref().unwrap_or_default();
+    let preview = preview.resolve(
+        preview_sender_id,
+        sender_name
+            .clone()
+            .unwrap_or_else(|| preview_sender_id.to_owned()),
+        room.own_user_id().as_str(),
+    );
     let room_name = room
         .cached_display_name()
         .map(|name| name.to_string())
@@ -388,7 +411,7 @@ async fn fetch_with_client(
         is_direct: room.is_direct().await.unwrap_or(false),
         sender_id,
         sender_name,
-        body: Some(body),
+        preview: Some(preview),
         is_mention: actions
             .as_deref()
             .is_some_and(|actions| actions.iter().any(Action::is_highlight)),
@@ -408,7 +431,11 @@ async fn attach_room_avatar(client: &Client, data_dir: &Path, data: &mut PushNot
     if data.status != PushNotificationStatus::Event {
         return;
     }
-    let Some(avatar_url) = data.room_avatar_url.as_deref().filter(|url| !url.is_empty()) else {
+    let Some(avatar_url) = data
+        .room_avatar_url
+        .as_deref()
+        .filter(|url| !url.is_empty())
+    else {
         return;
     };
 
@@ -487,28 +514,51 @@ async fn sender_display_name(room: &Room, sender_id: &str) -> Option<String> {
         .and_then(|member| member.display_name().map(|name| name.to_owned()))
 }
 
-/// Human-readable preview for a notification event, mirroring the room list
-/// preview so the notification and the room list agree. `None` means the
-/// event has no user-visible representation and should not be shown.
-fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Option<String> {
-    match event {
+enum PreviewDraft {
+    Ready(MessagePreviewData),
+    RoomEvent(RoomEventDraft),
+}
+
+impl PreviewDraft {
+    fn resolve(
+        self,
+        sender_id: &str,
+        sender_name: String,
+        own_user_id: &str,
+    ) -> MessagePreviewData {
+        match self {
+            Self::Ready(preview) => preview,
+            Self::RoomEvent(draft) => MessagePreviewData::RoomEvent {
+                event: draft.into_data(sender_id, sender_name, own_user_id),
+            },
+        }
+    }
+}
+
+/// Preview for a notification event, mirroring the room list preview so the
+/// notification and the room list agree. `None` means the event has no
+/// user-visible representation and should not be shown.
+fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Option<PreviewDraft> {
+    let preview = match event {
         AnySyncTimelineEvent::MessageLike(message_like) => match message_like {
             AnySyncMessageLikeEvent::RoomMessage(SyncRoomMessageEvent::Original(message)) => {
-                Some(room_preview_from_msgtype(&message.content.msgtype, false))
+                room_preview_from_msgtype(&message.content.msgtype, false)
             }
-            AnySyncMessageLikeEvent::RoomEncrypted(_) => Some("Encrypted message".to_owned()),
-            AnySyncMessageLikeEvent::Sticker(_) => Some("Sticker".to_owned()),
+            AnySyncMessageLikeEvent::RoomEncrypted(_) => MessagePreviewData::Encrypted,
+            AnySyncMessageLikeEvent::Sticker(_) => MessagePreviewData::Sticker,
             AnySyncMessageLikeEvent::CallInvite(_) | AnySyncMessageLikeEvent::CallNotify(_) => {
-                Some("Incoming call".to_owned())
+                MessagePreviewData::IncomingCall
             }
             _ => {
                 let json = serde_json::from_str(raw_json).ok()?;
-                poll_question_from_event_json(&json)
+                MessagePreviewData::Poll {
+                    question: poll_question_from_event_json(&json)?,
+                }
             }
         },
-        AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(SyncStateEvent::Original(
-            member,
-        ))) => member_event_content(member),
-        AnySyncTimelineEvent::State(_) => None,
-    }
+        AnySyncTimelineEvent::State(state) => {
+            return sync_state_event(state.clone()).map(PreviewDraft::RoomEvent);
+        }
+    };
+    Some(PreviewDraft::Ready(preview))
 }

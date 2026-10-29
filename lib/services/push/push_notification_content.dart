@@ -1,5 +1,6 @@
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/message_preview.dart';
 
 /// Mirrors `PushNotificationStatus` in `native/hub/src/dto/push.rs`.
 enum PushNotificationStatus { event, notFound, filteredOut, redacted, failed }
@@ -17,7 +18,7 @@ class PushNotificationContent {
     this.isDirect = false,
     this.senderId,
     this.senderName,
-    this.body,
+    this.preview,
     this.isMention = false,
     this.isNoisy = true,
     this.error,
@@ -34,12 +35,13 @@ class PushNotificationContent {
   final bool isDirect;
   final String? senderId;
   final String? senderName;
-  final String? body;
+  final MessagePreview? preview;
   final bool isMention;
   final bool isNoisy;
   final String? error;
 
   factory PushNotificationContent.fromJson(JsonMap json) {
+    final preview = json.mapOrNull('preview');
     return PushNotificationContent(
       status: enumFromJson(
         PushNotificationStatus.values,
@@ -53,7 +55,7 @@ class PushNotificationContent {
       isDirect: json.boolean('isDirect'),
       senderId: json.stringOrNull('senderId'),
       senderName: json.stringOrNull('senderName'),
-      body: json.stringOrNull('body'),
+      preview: preview == null ? null : MessagePreview.fromJson(preview),
       isMention: json.boolean('isMention'),
       isNoisy: json.boolean('isNoisy'),
       error: json.stringOrNull('error'),
@@ -92,12 +94,17 @@ class PushNotificationContent {
     if (status != PushNotificationStatus.event) {
       return l10n.notificationGenericBody;
     }
-    final text = (body ?? '').trim();
-    final preview = text.isEmpty ? l10n.notificationNewMessage : text;
+    final text = (preview?.describe(l10n) ?? '').trim();
+    final previewText = text.isEmpty ? l10n.notificationNewMessage : text;
     final sender = (senderName ?? senderId ?? '').trim();
-    final withSender = isDirect || sender.isEmpty || sender == roomName?.trim()
-        ? preview
-        : l10n.notificationSenderBody(sender, preview);
+    // Room events already name whoever caused them.
+    final withSender =
+        isDirect ||
+            sender.isEmpty ||
+            sender == roomName?.trim() ||
+            (preview?.isRoomEvent ?? false)
+        ? previewText
+        : l10n.notificationSenderBody(sender, previewText);
     return isMention ? l10n.notificationMentionBody(withSender) : withSender;
   }
 }

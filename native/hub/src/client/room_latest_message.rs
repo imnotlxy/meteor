@@ -1,16 +1,17 @@
 //! Derives the room list preview (latest message) for a room.
 //!
-//! The preview text and its timestamp double as the room list sort key, so they
+//! The preview and its timestamp double as the room list sort key, so they
 //! must match what the chat room timeline shows as its last message. Otherwise
 //! opening a room swaps the preview and reorders the list. When a timeline is
 //! open its last visible message is used directly; otherwise the room event
 //! cache is scanned with the same visibility rules as the timeline projection,
 //! and the SDK `latest_event` is only a fallback for rooms without cached events.
 
+use super::room_events::{RoomEventDraft, sync_state_event};
 use super::spoilers::spoiler_safe_body;
 use super::timeline::cached_last_message;
-use super::timeline_projection::{pinned_events_change_text, poll_question_from_event_json};
-use crate::dto::{ChatMessageData, RoomMessageBriefData};
+use super::timeline_projection::poll_question_from_event_json;
+use crate::dto::{ChatMessageData, MessagePreviewData, RoomMessageBriefData};
 use matrix_sdk::{
     Room,
     deserialized_responses::TimelineEvent,
@@ -18,28 +19,27 @@ use matrix_sdk::{
     ruma::{
         OwnedEventId, UserId,
         events::{
-            AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent,
-            StateEventContentChange, SyncMessageLikeEvent, SyncStateEvent,
+            AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
             room::{
-                member::{MembershipChange, OriginalSyncRoomMemberEvent},
                 message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
                 redaction::SyncRoomRedactionEvent,
             },
         },
     },
 };
-use matrix_sdk_ui::timeline::RoomPinnedEventsChange;
 use std::collections::{HashMap, HashSet};
 
-const STICKER_PREVIEW: &str = "Sticker";
-
 struct LatestVisibleEvent {
-    content: String,
+    preview: LatestPreview,
     sender_id: String,
     timestamp_millis: i64,
-    is_system: bool,
-    /// Its text names the sender, whose display name is only resolved later.
-    pinned_events_change: Option<RoomPinnedEventsChange>,
+}
+
+enum LatestPreview {
+    Message(MessagePreviewData),
+    /// Names the sender, whose display name is only resolved for the event
+    /// that ends up shown.
+    RoomEvent(RoomEventDraft),
 }
 
 /// Reverse-scan state mirroring how the timeline folds edits and redactions
@@ -80,7 +80,7 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
                 .map(|user_id| user_id.to_string())
                 .unwrap_or_else(|| "System".to_string());
             Some(RoomMessageBriefData {
-                content: "Invited you to this room".to_string(),
+                preview: MessagePreviewData::Invitation,
                 timestamp_millis: timestamp.get().into(),
                 sender_id: sender_id.clone(),
                 sender_name: sender_id,
@@ -101,7 +101,7 @@ fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
         .map(|t| t.get().into())
         .unwrap_or(0);
     RoomMessageBriefData {
-        content: "Sending...".to_string(),
+        preview: MessagePreviewData::Sending,
         timestamp_millis,
         sender_id: room.own_user_id().to_string(),
         sender_name: "You".to_string(),
@@ -113,7 +113,7 @@ fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
 async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMessageBriefData> {
     let latest_message = cached_last_message(room_id).await?;
     Some(RoomMessageBriefData {
-        content: room_preview_from_chat_message(&latest_message),
+        preview: room_preview_from_chat_message(&latest_message),
         timestamp_millis: latest_message.timestamp_millis,
         sender_id: latest_message.sender_id.clone(),
         sender_name: latest_message.sender_name.clone(),
@@ -142,11 +142,9 @@ fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleE
     }
     let (_, edited_msgtype) = scan_state.latest_edit_for_event.into_iter().next()?;
     Some(LatestVisibleEvent {
-        content: room_preview_from_msgtype(&edited_msgtype, true),
+        preview: LatestPreview::Message(room_preview_from_msgtype(&edited_msgtype, true)),
         sender_id: event.sender()?.to_string(),
         timestamp_millis: event_timestamp_millis(event),
-        is_system: false,
-        pinned_events_change: None,
     })
 }
 
@@ -154,17 +152,23 @@ async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> Roo
     let sender_name = get_sender_display_name(room, &event.sender_id)
         .await
         .unwrap_or_else(|| event.sender_id.clone());
-    let content = match &event.pinned_events_change {
-        Some(change) => pinned_events_change_text(&sender_name, change),
-        None => event.content,
+    let own_user_id = room.own_user_id().as_str();
+    let (preview, is_system) = match event.preview {
+        LatestPreview::Message(preview) => (preview, false),
+        LatestPreview::RoomEvent(draft) => (
+            MessagePreviewData::RoomEvent {
+                event: draft.into_data(&event.sender_id, sender_name.clone(), own_user_id),
+            },
+            true,
+        ),
     };
     RoomMessageBriefData {
-        content,
+        preview,
         timestamp_millis: event.timestamp_millis,
-        is_own_message: event.sender_id == room.own_user_id().as_str(),
+        is_own_message: event.sender_id == own_user_id,
         sender_id: event.sender_id,
         sender_name,
-        is_system: event.is_system,
+        is_system,
     }
 }
 
@@ -177,46 +181,23 @@ fn latest_visible_event(
     let sender_id = event.sender()?.to_string();
     let timestamp_millis = event_timestamp_millis(event);
 
-    if event.kind.is_utd() {
-        return Some(LatestVisibleEvent {
-            content: "Unable to decrypt message".to_string(),
-            sender_id,
-            timestamp_millis,
-            is_system: false,
-            pinned_events_change: None,
-        });
-    }
-
-    let mut pinned_events_change = None;
-    let (content, is_system) = match event.raw().deserialize().ok()? {
-        AnySyncTimelineEvent::MessageLike(message_like) => (
-            visible_message_like_content(event, message_like, scan_state)?,
-            false,
-        ),
-        AnySyncTimelineEvent::State(AnySyncStateEvent::RoomMember(SyncStateEvent::Original(
-            member,
-        ))) => (member_event_content(&member)?, true),
-        AnySyncTimelineEvent::State(AnySyncStateEvent::RoomPinnedEvents(pinned)) => {
-            pinned_events_change = Some(match pinned {
-                SyncStateEvent::Original(pinned) => {
-                    RoomPinnedEventsChange::from(&StateEventContentChange::Original {
-                        content: pinned.content,
-                        prev_content: pinned.unsigned.prev_content,
-                    })
-                }
-                SyncStateEvent::Redacted(_) => RoomPinnedEventsChange::Changed,
-            });
-            (String::new(), true)
+    let preview = if event.kind.is_utd() {
+        LatestPreview::Message(MessagePreviewData::UnableToDecrypt)
+    } else {
+        match event.raw().deserialize().ok()? {
+            AnySyncTimelineEvent::MessageLike(message_like) => LatestPreview::Message(
+                visible_message_like_content(event, message_like, scan_state)?,
+            ),
+            AnySyncTimelineEvent::State(state) => {
+                LatestPreview::RoomEvent(sync_state_event(state)?)
+            }
         }
-        AnySyncTimelineEvent::State(_) => return None,
     };
 
     Some(LatestVisibleEvent {
-        content,
+        preview,
         sender_id,
         timestamp_millis,
-        is_system,
-        pinned_events_change,
     })
 }
 
@@ -224,14 +205,14 @@ fn visible_message_like_content(
     event: &TimelineEvent,
     message_like: AnySyncMessageLikeEvent,
     scan_state: &mut ScanState,
-) -> Option<String> {
+) -> Option<MessagePreviewData> {
     match message_like {
         AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
             visible_room_message_content(message, scan_state)
         }
         AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
             (!scan_state.redacted_event_ids.contains(&sticker.event_id))
-                .then(|| STICKER_PREVIEW.to_string())
+                .then_some(MessagePreviewData::Sticker)
         }
         AnySyncMessageLikeEvent::RoomRedaction(SyncRoomRedactionEvent::Original(redaction)) => {
             if let Some(redacts) = redaction.redacts.or(redaction.content.redacts) {
@@ -242,6 +223,7 @@ fn visible_message_like_content(
         _ => {
             let json = serde_json::from_str(event.raw().json().get()).ok()?;
             poll_question_from_event_json(&json)
+                .map(|question| MessagePreviewData::Poll { question })
         }
     }
 }
@@ -249,7 +231,7 @@ fn visible_message_like_content(
 fn visible_room_message_content(
     message: OriginalSyncRoomMessageEvent,
     scan_state: &mut ScanState,
-) -> Option<String> {
+) -> Option<MessagePreviewData> {
     if scan_state.redacted_event_ids.contains(&message.event_id) {
         return None;
     }
@@ -275,50 +257,12 @@ fn visible_room_message_content(
     Some(room_preview_from_msgtype(&msgtype, is_edited))
 }
 
-pub(super) fn member_event_content(member: &OriginalSyncRoomMemberEvent) -> Option<String> {
-    let member_name = member
-        .content
-        .displayname
-        .clone()
-        .or_else(|| {
-            member
-                .unsigned
-                .prev_content
-                .as_ref()
-                .and_then(|previous| previous.displayname.clone())
-        })
-        .unwrap_or_else(|| member.state_key.to_string());
-    let text = match member.membership_change() {
-        MembershipChange::Joined => format!("{member_name} joined the room"),
-        MembershipChange::Invited => format!("{member_name} was invited"),
-        MembershipChange::Left => format!("{member_name} left the room"),
-        MembershipChange::InvitationAccepted => format!("{member_name} accepted the invitation"),
-        MembershipChange::InvitationRejected => format!("{member_name} declined the invitation"),
-        MembershipChange::InvitationRevoked => format!("{member_name}'s invitation was revoked"),
-        MembershipChange::Kicked => format!("{member_name} was kicked"),
-        MembershipChange::Banned => format!("{member_name} was banned"),
-        MembershipChange::Unbanned => format!("{member_name} was unbanned"),
-        MembershipChange::KickedAndBanned => format!("{member_name} was kicked and banned"),
-        MembershipChange::Knocked => format!("{member_name} requested to join the room"),
-        MembershipChange::KnockAccepted => format!("{member_name}'s join request was accepted"),
-        MembershipChange::KnockRetracted => format!("{member_name} withdrew the join request"),
-        MembershipChange::KnockDenied => format!("{member_name}'s join request was denied"),
-        MembershipChange::ProfileChanged {
-            displayname_change, ..
-        } => {
-            let change = displayname_change?;
-            let new_name = change.new?;
-            let previous_name = change.old.unwrap_or(member.sender.as_str());
-            format!("{previous_name} changed their display name to {new_name}")
-        }
-        _ => return None,
-    };
-    Some(text)
-}
-
 /// Mirrors `room_preview_from_chat_message` for a message that has not been
 /// projected into a `ChatMessageData`.
-pub(super) fn room_preview_from_msgtype(msgtype: &MessageType, is_edited: bool) -> String {
+pub(super) fn room_preview_from_msgtype(
+    msgtype: &MessageType,
+    is_edited: bool,
+) -> MessagePreviewData {
     let (body, formatted) = match msgtype {
         MessageType::Image(image) => (image.caption().unwrap_or(""), image.formatted_caption()),
         MessageType::Audio(audio) => (audio.caption().unwrap_or(""), audio.formatted_caption()),
@@ -334,38 +278,58 @@ pub(super) fn room_preview_from_msgtype(msgtype: &MessageType, is_edited: bool) 
     let body = spoiler_safe_body(body, html);
     let body = body.trim();
     if !body.is_empty() {
-        return collapse_whitespace(room_preview_body(body, is_edited));
+        return text_preview(body, is_edited);
     }
     match msgtype {
-        MessageType::Image(_) => "Image".to_string(),
-        MessageType::Audio(audio) => audio_preview_label(audio.voice.is_some()),
-        MessageType::File(file) => format!("File: {}", file.filename()),
-        _ => "New message".to_string(),
+        MessageType::Image(_) => MessagePreviewData::Image,
+        MessageType::Audio(audio) => audio_preview(audio.voice.is_some()),
+        MessageType::File(file) => MessagePreviewData::File {
+            name: file.filename().to_owned(),
+        },
+        _ => MessagePreviewData::Message,
     }
 }
 
-fn room_preview_from_chat_message(message: &ChatMessageData) -> String {
+fn room_preview_from_chat_message(message: &ChatMessageData) -> MessagePreviewData {
+    if let Some(event) = &message.room_event {
+        return MessagePreviewData::RoomEvent {
+            event: event.clone(),
+        };
+    }
+    if message.is_unable_to_decrypt {
+        return MessagePreviewData::UnableToDecrypt;
+    }
     if message.is_sticker {
-        return STICKER_PREVIEW.to_string();
+        return MessagePreviewData::Sticker;
     }
     let body = message.body.trim();
     if !body.is_empty() {
-        return collapse_whitespace(room_preview_body(body, message.is_edited));
+        return text_preview(body, message.is_edited);
     }
     if message.image_source.is_some() {
-        return "Image".to_string();
+        return MessagePreviewData::Image;
     }
     if message.audio_source.is_some() {
-        return audio_preview_label(message.is_voice_message);
+        return audio_preview(message.is_voice_message);
     }
     if let Some(file_name) = message.file_name.as_deref() {
-        return format!("File: {file_name}");
+        return MessagePreviewData::File {
+            name: file_name.to_owned(),
+        };
     }
     if let Some(poll) = message.poll.as_ref() {
-        return poll.question.clone();
+        return MessagePreviewData::Poll {
+            question: poll.question.clone(),
+        };
     }
 
-    "New message".to_string()
+    MessagePreviewData::Message
+}
+
+fn text_preview(body: &str, is_edited: bool) -> MessagePreviewData {
+    MessagePreviewData::Text {
+        body: collapse_whitespace(room_preview_body(body, is_edited)),
+    }
 }
 
 fn room_preview_body(body: &str, is_edited: bool) -> &str {
@@ -380,11 +344,11 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn audio_preview_label(is_voice_message: bool) -> String {
+fn audio_preview(is_voice_message: bool) -> MessagePreviewData {
     if is_voice_message {
-        "Voice message".to_string()
+        MessagePreviewData::VoiceMessage
     } else {
-        "Audio".to_string()
+        MessagePreviewData::Audio
     }
 }
 
