@@ -3426,4 +3426,134 @@ class AppLocalizationsEn extends AppLocalizations {
     });
     return '$_temp0';
   }
+
+  @override
+  String get spacesAddTooltip => 'Add Space';
+
+  @override
+  String get spacesCreate => 'Create a space';
+
+  @override
+  String get spacesCreateSubtitle => 'Group rooms and people together';
+
+  @override
+  String get spacesJoin => 'Join a space';
+
+  @override
+  String get spacesJoinSubtitle => 'Browse public spaces or enter an address';
+
+  @override
+  String get newSpaceTitle => 'New Space';
+
+  @override
+  String get newSpaceName => 'Space name';
+
+  @override
+  String get newSpaceTopic => 'Topic (optional)';
+
+  @override
+  String get newSpaceVisibility => 'Who can join';
+
+  @override
+  String get newSpacePrivate => 'Private';
+
+  @override
+  String get newSpacePublic => 'Public';
+
+  @override
+  String get newSpacePrivateDescription =>
+      'Only people you invite can join this space.';
+
+  @override
+  String get newSpacePublicDescription =>
+      'Anyone can find this space in the directory and join it.';
+
+  @override
+  String get newSpaceAddress => 'Space address';
+
+  @override
+  String get newSpaceAddressHint => 'my-space';
+
+  @override
+  String get newSpaceCreate => 'Create Space';
+
+  @override
+  String get newSpaceNameRequired => 'Space name is required';
+
+  @override
+  String get newSpaceCreateFailed => 'Could not create space';
+
+  @override
+  String get newSpaceChooseAvatar => 'Choose space avatar';
+
+  @override
+  String get newSpaceRemoveAvatar => 'Remove avatar';
+
+  @override
+  String get spaceAddRoomsTooltip => 'Add Rooms';
+
+  @override
+  String spaceAddToSpaceTitle(String spaceName) {
+    return 'Add to $spaceName';
+  }
+
+  @override
+  String get spaceAddExistingRooms => 'Add existing rooms';
+
+  @override
+  String get spaceAddExistingRoomsSubtitle =>
+      'Rooms and spaces you have joined';
+
+  @override
+  String get spaceCreateRoomInSpace => 'Create a new room';
+
+  @override
+  String get spaceCreateRoomInSpaceSubtitle =>
+      'The new room is added to this space';
+
+  @override
+  String spaceAddRoomsAction(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Add $count',
+      zero: 'Add',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get spaceAddRoomsEmpty =>
+      'No other rooms to add. Join or create a room first.';
+
+  @override
+  String get spaceAddRoomsFailed => 'Could not add the rooms to the space';
+
+  @override
+  String get discoverSpacesTitle => 'Join a Space';
+
+  @override
+  String get discoverSpacesHint => 'Search spaces, or enter #address or !id';
+
+  @override
+  String get discoverRoomsHint => 'Search, or enter #address or !id';
+
+  @override
+  String discoverSpaceSubtitle(String address) {
+    return 'Space · $address';
+  }
+
+  @override
+  String get discoverJoinSpaceFailed => 'Could not join space';
+
+  @override
+  String get discoverOpen => 'Open';
+
+  @override
+  String get discoverJoined => 'Joined';
+
+  @override
+  String newRoomInSpaceTitle(String spaceName) {
+    return 'New Room in $spaceName';
+  }
 }

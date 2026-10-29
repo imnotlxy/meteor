@@ -1,0 +1,262 @@
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/space.dart';
+import 'package:meteor/services/avatar_image_picker.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
+
+/// Form for creating a space: name, optional topic and avatar, and whether
+/// it is public (listed in the directory, with an address) or invite-only.
+///
+/// Pops with the created [SpaceRoom] so the caller can open it right away,
+/// before sync has delivered the space.
+class NewSpacePage extends StatefulWidget {
+  const NewSpacePage({super.key});
+
+  @override
+  State<NewSpacePage> createState() => _NewSpacePageState();
+}
+
+class _NewSpacePageState extends State<NewSpacePage> {
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _topicController = TextEditingController();
+  final TextEditingController _aliasController = TextEditingController();
+  final ImagePicker _avatarPicker = ImagePicker();
+  PickedAvatar? _avatar;
+  bool _isPublic = false;
+  bool _isPickingAvatar = false;
+  bool _isCreating = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _topicController.dispose();
+    _aliasController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickAvatar() async {
+    setState(() => _isPickingAvatar = true);
+    try {
+      final avatar = await pickAvatarImage(context, _avatarPicker);
+      if (mounted && avatar != null) {
+        setState(() => _avatar = avatar);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isPickingAvatar = false);
+      }
+    }
+  }
+
+  Future<void> _createSpace() async {
+    final l10n = context.l10n;
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      showErrorSnackBar(
+        context,
+        l10n.newSpaceNameRequired,
+        kind: ErrorVisibility.essential,
+      );
+      return;
+    }
+
+    setState(() => _isCreating = true);
+    final topic = _optionalText(_topicController);
+    try {
+      final avatar = _avatar;
+      final spaceId = await Hub.createSpace(
+        name: name,
+        topic: topic,
+        aliasLocalpart: _isPublic ? _optionalText(_aliasController) : null,
+        isPublic: _isPublic,
+        avatarContentType: avatar?.contentType,
+        avatarBytes: avatar?.bytes,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        SpaceRoom(
+          roomId: spaceId,
+          name: name,
+          topic: topic,
+          isSpace: true,
+          joinedMembersCount: 1,
+          membership: SpaceRoomMembership.joined,
+          joinRule: _isPublic ? SpaceJoinRule.public : SpaceJoinRule.invite,
+        ),
+      );
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() => _isCreating = false);
+      showHubErrorSnackBar(
+        context,
+        l10n.newSpaceCreateFailed,
+        error,
+        kind: ErrorVisibility.essential,
+      );
+    }
+  }
+
+  String? _optionalText(TextEditingController controller) {
+    final text = controller.text.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final textTheme = Theme.of(context).textTheme;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.newSpaceTitle)),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: _SpaceAvatarPicker(
+                avatarBytes: _avatar?.bytes,
+                isPicking: _isPickingAvatar,
+                onPick: _isCreating ? null : _pickAvatar,
+                onRemove: _avatar == null || _isCreating
+                    ? null
+                    : () => setState(() => _avatar = null),
+              ),
+            ),
+            const SizedBox(height: 20),
+            TextField(
+              controller: _nameController,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(labelText: l10n.newSpaceName),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _topicController,
+              minLines: 2,
+              maxLines: 4,
+              decoration: InputDecoration(
+                labelText: l10n.newSpaceTopic,
+                alignLabelWithHint: true,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(l10n.newSpaceVisibility, style: textTheme.titleSmall),
+            const SizedBox(height: 8),
+            SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  icon: const Icon(Icons.lock_outline),
+                  label: Text(l10n.newSpacePrivate),
+                ),
+                ButtonSegment(
+                  value: true,
+                  icon: const Icon(Icons.public),
+                  label: Text(l10n.newSpacePublic),
+                ),
+              ],
+              selected: {_isPublic},
+              onSelectionChanged: _isCreating
+                  ? null
+                  : (selection) => setState(() => _isPublic = selection.first),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _isPublic
+                  ? l10n.newSpacePublicDescription
+                  : l10n.newSpacePrivateDescription,
+              style: textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (_isPublic) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _aliasController,
+                decoration: InputDecoration(
+                  labelText: l10n.newSpaceAddress,
+                  hintText: l10n.newSpaceAddressHint,
+                  prefixText: '#',
+                ),
+              ),
+            ],
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _isCreating ? null : _createSpace,
+              icon: _isCreating
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.add),
+              label: Text(
+                _isCreating ? l10n.newRoomCreating : l10n.newSpaceCreate,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpaceAvatarPicker extends StatelessWidget {
+  final Uint8List? avatarBytes;
+  final bool isPicking;
+  final VoidCallback? onPick;
+  final VoidCallback? onRemove;
+
+  const _SpaceAvatarPicker({
+    required this.avatarBytes,
+    required this.isPicking,
+    required this.onPick,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    final avatarBytes = this.avatarBytes;
+    final borderRadius = BorderRadius.circular(32);
+
+    return Column(
+      children: [
+        Semantics(
+          button: true,
+          label: l10n.newSpaceChooseAvatar,
+          child: Material(
+            color: colorScheme.primaryContainer,
+            borderRadius: borderRadius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: isPicking ? null : onPick,
+              child: SizedBox.square(
+                dimension: 112,
+                child: avatarBytes != null
+                    ? Image.memory(avatarBytes, fit: BoxFit.cover)
+                    : Icon(
+                        isPicking
+                            ? Icons.hourglass_empty
+                            : Icons.add_photo_alternate_outlined,
+                        size: 48,
+                        color: colorScheme.onPrimaryContainer,
+                      ),
+              ),
+            ),
+          ),
+        ),
+        if (onRemove != null)
+          TextButton(
+            onPressed: onRemove,
+            child: Text(l10n.newSpaceRemoveAvatar),
+          ),
+      ],
+    );
+  }
+}

@@ -61,8 +61,9 @@ pub use session::{
     oauth_login, probe_login_types,
 };
 pub use spaces::{
-    close_space_room_list, current_space_list, join_space_room, leave_space, leave_space_preview,
-    open_space_room_list, paginate_space_room_list, reload_space_room_list,
+    add_rooms_to_space, close_space_room_list, create_space, current_space_list, join_space_room,
+    leave_space, leave_space_preview, open_space_room_list, paginate_space_room_list,
+    reload_space_room_list,
 };
 pub use spoilers::MediaSpoiler;
 pub use sync::{current_sync_state, retry_sync_now};

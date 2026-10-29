@@ -160,6 +160,7 @@ abstract final class Hub {
     required List<String> inviteUserIds,
     required bool isPublic,
     required bool isEncrypted,
+    String? parentSpaceId,
   }) async {
     final result = await _run('create_room', {
       'name': name,
@@ -168,6 +169,7 @@ abstract final class Hub {
       'inviteUserIds': inviteUserIds,
       'isPublic': isPublic,
       'isEncrypted': isEncrypted,
+      'parentSpaceId': parentSpaceId,
     });
     return result.value as String;
   }
@@ -621,9 +623,11 @@ abstract final class Hub {
   static Future<List<DiscoverRoomEntry>> discoverRooms({
     required String homeserver,
     required String query,
+    bool spacesOnly = false,
   }) => _decodeList('discover_rooms', {
     'homeserver': homeserver,
     'query': query,
+    'spacesOnly': spacesOnly,
   }, DiscoverRoomEntry.fromJson);
 
   /// Returns the joined room id.
@@ -670,6 +674,30 @@ abstract final class Hub {
     });
     return enumFromJson(JoinSpaceRoomOutcome.values, result.value as String);
   }
+
+  /// Returns the new space's room id. [aliasLocalpart] is only used for
+  /// public spaces.
+  static Future<String> createSpace({
+    required String name,
+    String? topic,
+    String? aliasLocalpart,
+    required bool isPublic,
+    String? avatarContentType,
+    Uint8List? avatarBytes,
+  }) async {
+    final result = await _run('create_space', {
+      'name': name,
+      'topic': topic,
+      'aliasLocalpart': aliasLocalpart,
+      'isPublic': isPublic,
+      'avatarContentType': avatarContentType,
+    }, avatarBytes);
+    return result.value as String;
+  }
+
+  /// Adds joined rooms or subspaces to a space as its children.
+  static Future<void> addRoomsToSpace(String spaceId, List<String> roomIds) =>
+      _call('add_rooms_to_space', {'spaceId': spaceId, 'roomIds': roomIds});
 
   /// The space itself and the joined rooms below it that leaving can include.
   static Future<List<LeaveSpaceRoom>> leaveSpacePreview(String spaceId) =>

@@ -3,7 +3,9 @@
 use super::{
     room_latest_message::build_last_message,
     session::current_client,
-    spaces::push_space_list_update_for_client,
+    spaces::{
+        add_created_room_to_space, push_space_list_update_for_client, space_parent_initial_state,
+    },
     timeline::{cached_latest_event_id, ensure_room_timeline, remove_room_timeline},
 };
 use crate::dto::{
@@ -460,11 +462,18 @@ pub async fn create_group_room(
     invite_user_ids: Vec<String>,
     is_public: bool,
     is_encrypted: bool,
+    parent_space_id: Option<String>,
 ) -> HubResult<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Room name cannot be empty".into());
     }
+    let parent_space_id = parent_space_id
+        .map(|space_id| {
+            matrix_sdk::ruma::RoomId::parse(space_id)
+                .map_err(|error| HubError::invalid(format!("Invalid space id: {error}")))
+        })
+        .transpose()?;
 
     let client = current_client().await?;
     let mut request = MatrixCreateRoomRequest::new();
@@ -497,11 +506,19 @@ pub async fn create_group_room(
             .to_raw_any(),
         );
     }
+    if let Some(space_id) = &parent_space_id {
+        request
+            .initial_state
+            .push(space_parent_initial_state(&client, space_id)?);
+    }
 
     let room = client
         .create_room(request)
         .await
         .map_err(|error| HubError::sdk("Failed to create room", &error))?;
+    if let Some(space_id) = &parent_space_id {
+        add_created_room_to_space(&client, space_id, room.room_id()).await?;
+    }
     push_room_list_update_for_client(&client).await;
     Ok(room.room_id().to_string())
 }

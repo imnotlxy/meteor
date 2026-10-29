@@ -3,13 +3,21 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/space.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
-/// Discover page for finding public rooms from Matrix room directories.
+/// Discover page for finding public rooms and spaces from Matrix room
+/// directories, or joining one by its address or ID.
+///
+/// Joining a space pops the page with the joined [SpaceRoom], so the caller
+/// can show it in the spaces pane; joined rooms keep the page open.
 class DiscoverPage extends StatefulWidget {
-  const DiscoverPage({super.key});
+  /// Lists only spaces, for joining a space from the spaces pane.
+  final bool spacesOnly;
+
+  const DiscoverPage({super.key, this.spacesOnly = false});
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
@@ -22,6 +30,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   late final FocusNode _homeserverFocusNode;
   List<DiscoverRoomEntry> _results = const [];
   final Set<String> _pendingJoinIdentifiers = <String>{};
+  final Set<String> _joinedRoomIds = <String>{};
   bool _isLoading = true;
   bool _homeserverExpanded = false;
 
@@ -67,7 +76,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
     final query = _queryController.text.trim();
     final List<DiscoverRoomEntry> results;
     try {
-      results = await Hub.discoverRooms(homeserver: homeserver, query: query);
+      results = await Hub.discoverRooms(
+        homeserver: homeserver,
+        query: query,
+        spacesOnly: widget.spacesOnly,
+      );
     } on HubException {
       return;
     }
@@ -93,8 +106,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _pendingJoinIdentifiers.add(identifier);
     });
     HubException? error;
+    String? joinedRoomId;
     try {
-      await Hub.joinDiscoveredRoom(identifier);
+      joinedRoomId = await Hub.joinDiscoveredRoom(identifier);
     } on HubException catch (exception) {
       error = exception;
     }
@@ -107,14 +121,34 @@ class _DiscoverPageState extends State<DiscoverPage> {
     if (error != null) {
       showHubErrorSnackBar(
         context,
-        context.l10n.discoverJoinFailed,
+        room.isSpace
+            ? context.l10n.discoverJoinSpaceFailed
+            : context.l10n.discoverJoinFailed,
         error,
         kind: ErrorVisibility.essential,
       );
       return;
     }
+    if (room.isSpace && joinedRoomId != null) {
+      _openSpace(room, joinedRoomId);
+      return;
+    }
+    setState(() => _joinedRoomIds.add(room.roomId));
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(context.l10n.discoverJoinedRoom)));
+  }
+
+  void _openSpace(DiscoverRoomEntry space, String roomId) {
+    Navigator.of(context).pop(
+      SpaceRoom(
+        roomId: roomId,
+        name: space.name,
+        canonicalAlias: space.alias.startsWith('#') ? space.alias : null,
+        avatarUrl: space.avatarUrl,
+        isSpace: true,
+        membership: SpaceRoomMembership.joined,
+      ),
+    );
   }
 
   String _joinIdentifier(DiscoverRoomEntry room) {
@@ -129,14 +163,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
     final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.discoverTitle)),
+      appBar: AppBar(
+        title: Text(
+          widget.spacesOnly ? l10n.discoverSpacesTitle : l10n.discoverTitle,
+        ),
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
             SearchBar(
               controller: _queryController,
-              hintText: l10n.roomSearchHint,
+              hintText: widget.spacesOnly
+                  ? l10n.discoverSpacesHint
+                  : l10n.discoverRoomsHint,
               leading: const Icon(Icons.search),
               trailing: [
                 IconButton(
@@ -213,19 +253,22 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           leading: Avatar(
                             name: item.name,
                             avatarUrl: item.avatarUrl,
+                            isSpace: item.isSpace,
                           ),
                           title: Text(item.name),
-                          subtitle: Text(item.alias),
-                          trailing: FilledButton(
-                            onPressed: isJoining ? null : () => _joinRoom(item),
-                            child: isJoining
-                                ? const SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : Text(l10n.discoverJoin),
+                          subtitle: Text(
+                            item.isSpace
+                                ? l10n.discoverSpaceSubtitle(item.alias)
+                                : item.alias,
+                          ),
+                          trailing: _JoinButton(
+                            isJoining: isJoining,
+                            isJoined:
+                                item.isJoined ||
+                                _joinedRoomIds.contains(item.roomId),
+                            isSpace: item.isSpace,
+                            onJoin: () => _joinRoom(item),
+                            onOpen: () => _openSpace(item, item.roomId),
                           ),
                         );
                       },
@@ -234,6 +277,42 @@ class _DiscoverPageState extends State<DiscoverPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Joins a directory entry; an already joined space can be opened instead.
+class _JoinButton extends StatelessWidget {
+  final bool isJoining;
+  final bool isJoined;
+  final bool isSpace;
+  final VoidCallback onJoin;
+  final VoidCallback onOpen;
+
+  const _JoinButton({
+    required this.isJoining,
+    required this.isJoined,
+    required this.isSpace,
+    required this.onJoin,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    if (isJoined) {
+      return isSpace
+          ? OutlinedButton(onPressed: onOpen, child: Text(l10n.discoverOpen))
+          : FilledButton(onPressed: null, child: Text(l10n.discoverJoined));
+    }
+    return FilledButton(
+      onPressed: isJoining ? null : onJoin,
+      child: isJoining
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Text(l10n.discoverJoin),
     );
   }
 }

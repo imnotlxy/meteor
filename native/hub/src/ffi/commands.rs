@@ -113,6 +113,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.invite_user_ids,
                 a.is_public,
                 a.is_encrypted,
+                a.parent_space_id,
             )
             .await?;
             CommandOutput::json(&room_id)
@@ -467,7 +468,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
 
         "discover_rooms" => {
             let a: DiscoverRoomsArgs = parse(args)?;
-            CommandOutput::json(&client::discover_public_rooms(&a.homeserver, &a.query).await)
+            CommandOutput::json(
+                &client::discover_public_rooms(&a.homeserver, &a.query, a.spaces_only).await,
+            )
         }
         "join_discovered_room" => {
             let a: JoinRoomArgs = parse(args)?;
@@ -501,6 +504,25 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: JoinSpaceRoomArgs = parse(args)?;
             let outcome = client::join_space_room(&a.room_id, a.via, a.join_action).await?;
             CommandOutput::json(&outcome)
+        }
+        "create_space" => {
+            let a: CreateSpaceArgs = parse(args)?;
+            let space_id = client::create_space(
+                a.name,
+                a.topic,
+                a.alias_localpart,
+                a.is_public,
+                a.avatar_content_type,
+                payload,
+            )
+            .await?;
+            CommandOutput::json(&space_id)
+        }
+        "add_rooms_to_space" => {
+            let a: AddRoomsToSpaceArgs = parse(args)?;
+            client::add_rooms_to_space(&a.space_id, a.room_ids)
+                .await
+                .unit()
         }
         "leave_space_preview" => {
             let a: SpaceArgs = parse(args)?;
@@ -919,6 +941,24 @@ struct CreateRoomArgs {
     invite_user_ids: Vec<String>,
     is_public: bool,
     is_encrypted: bool,
+    parent_space_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateSpaceArgs {
+    name: String,
+    topic: Option<String>,
+    alias_localpart: Option<String>,
+    is_public: bool,
+    avatar_content_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddRoomsToSpaceArgs {
+    space_id: String,
+    room_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -1122,6 +1162,8 @@ struct PollVoteArgs {
 struct DiscoverRoomsArgs {
     homeserver: String,
     query: String,
+    #[serde(default)]
+    spaces_only: bool,
 }
 
 #[derive(Deserialize)]

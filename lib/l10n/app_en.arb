@@ -2373,5 +2373,70 @@
         "type": "String"
       }
     }
+  },
+  "spacesAddTooltip": "Add Space",
+  "spacesCreate": "Create a space",
+  "spacesCreateSubtitle": "Group rooms and people together",
+  "spacesJoin": "Join a space",
+  "spacesJoinSubtitle": "Browse public spaces or enter an address",
+  "newSpaceTitle": "New Space",
+  "newSpaceName": "Space name",
+  "newSpaceTopic": "Topic (optional)",
+  "newSpaceVisibility": "Who can join",
+  "newSpacePrivate": "Private",
+  "newSpacePublic": "Public",
+  "newSpacePrivateDescription": "Only people you invite can join this space.",
+  "newSpacePublicDescription": "Anyone can find this space in the directory and join it.",
+  "newSpaceAddress": "Space address",
+  "newSpaceAddressHint": "my-space",
+  "newSpaceCreate": "Create Space",
+  "newSpaceNameRequired": "Space name is required",
+  "newSpaceCreateFailed": "Could not create space",
+  "newSpaceChooseAvatar": "Choose space avatar",
+  "newSpaceRemoveAvatar": "Remove avatar",
+  "spaceAddRoomsTooltip": "Add Rooms",
+  "spaceAddToSpaceTitle": "Add to {spaceName}",
+  "@spaceAddToSpaceTitle": {
+    "placeholders": {
+      "spaceName": {
+        "type": "String"
+      }
+    }
+  },
+  "spaceAddExistingRooms": "Add existing rooms",
+  "spaceAddExistingRoomsSubtitle": "Rooms and spaces you have joined",
+  "spaceCreateRoomInSpace": "Create a new room",
+  "spaceCreateRoomInSpaceSubtitle": "The new room is added to this space",
+  "spaceAddRoomsAction": "{count, plural, =0{Add} other{Add {count}}}",
+  "@spaceAddRoomsAction": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "spaceAddRoomsEmpty": "No other rooms to add. Join or create a room first.",
+  "spaceAddRoomsFailed": "Could not add the rooms to the space",
+  "discoverSpacesTitle": "Join a Space",
+  "discoverSpacesHint": "Search spaces, or enter #address or !id",
+  "discoverRoomsHint": "Search, or enter #address or !id",
+  "discoverSpaceSubtitle": "Space · {address}",
+  "@discoverSpaceSubtitle": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "discoverJoinSpaceFailed": "Could not join space",
+  "discoverOpen": "Open",
+  "discoverJoined": "Joined",
+  "newRoomInSpaceTitle": "New Room in {spaceName}",
+  "@newRoomInSpaceTitle": {
+    "placeholders": {
+      "spaceName": {
+        "type": "String"
+      }
+    }
   }
 }

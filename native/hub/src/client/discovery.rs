@@ -2,18 +2,31 @@
 
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
-    Client,
-    room_directory_search::{RoomDescription, RoomDirectorySearch},
+    Client, RoomState,
     ruma::{
-        RoomOrAliasId, ServerName, UserId,
-        api::client::profile::{AvatarUrl, DisplayName},
+        RoomId, RoomOrAliasId, ServerName, UInt, UserId,
+        api::client::{
+            directory::get_public_rooms_filtered::v3::Request as PublicRoomsRequest,
+            profile::{AvatarUrl, DisplayName},
+        },
+        directory::{Filter, PublicRoomsChunk, RoomTypeFilter},
+        room::RoomType,
     },
 };
 
 use super::{rooms::push_room_list_update_for_client, session::current_client};
 use crate::dto::{DirectChatUserData, DiscoverRoomData};
 
-pub async fn discover_public_rooms(homeserver: &str, query: &str) -> Vec<DiscoverRoomData> {
+const DIRECTORY_PAGE_SIZE: u32 = 20;
+
+/// Searches the room directory. A query that is a room address or ID is also
+/// previewed directly, so rooms and spaces missing from the directory can be
+/// joined too. With `spaces_only`, directory entries are limited to spaces.
+pub async fn discover_public_rooms(
+    homeserver: &str,
+    query: &str,
+    spaces_only: bool,
+) -> Vec<DiscoverRoomData> {
     let Ok(client) = current_client().await else {
         return Vec::new();
     };
@@ -21,28 +34,38 @@ pub async fn discover_public_rooms(homeserver: &str, query: &str) -> Vec<Discove
     let trimmed_query = query.trim();
     let mut rooms = Vec::new();
 
-    if trimmed_query.starts_with('#')
-        && let Some(room) = preview_room_alias(&client, trimmed_query).await
-    {
+    if let Some(room) = preview_room_address(&client, trimmed_query).await {
         rooms.push(room);
     }
 
-    let via_server = parse_directory_server(homeserver);
-    let mut search = RoomDirectorySearch::new(client.as_ref().clone());
-    if search
-        .search(search_filter(trimmed_query), 20, via_server)
-        .await
-        .is_err()
-    {
-        return rooms;
+    let mut request = PublicRoomsRequest::new();
+    request.server = parse_directory_server(homeserver);
+    request.limit = Some(UInt::from(DIRECTORY_PAGE_SIZE));
+    request.filter = directory_filter(trimmed_query, spaces_only);
+    // A failed directory search still leaves the previewed address to join.
+    if let Ok(response) = client.public_rooms_filtered(request).await {
+        // Not every server honours `room_types`, so the filter is applied here too.
+        for room in response
+            .chunk
+            .iter()
+            .map(public_room_data)
+            .filter(|room| room.is_space || !spaces_only)
+        {
+            push_unique_room(&mut rooms, room);
+        }
     }
 
-    let (results, _) = search.results();
-    for room in results.iter() {
-        push_unique_room(&mut rooms, room_description_data(room));
-    }
-
+    mark_joined_rooms(&client, &mut rooms);
     rooms
+}
+
+fn mark_joined_rooms(client: &Client, rooms: &mut [DiscoverRoomData]) {
+    for room in rooms {
+        room.is_joined = RoomId::parse(&room.room_id)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+            .is_some_and(|joined| joined.state() == RoomState::Joined);
+    }
 }
 
 pub async fn join_discovered_room(room_id_or_alias: &str) -> HubResult<String> {
@@ -133,16 +156,18 @@ fn parse_directory_server(homeserver: &str) -> Option<matrix_sdk::ruma::OwnedSer
     ServerName::parse(server).ok()
 }
 
-fn search_filter(query: &str) -> Option<String> {
-    let query = query.trim();
-    if query.is_empty() {
-        None
-    } else {
-        Some(query.to_owned())
+fn directory_filter(query: &str, spaces_only: bool) -> Filter {
+    let mut filter = Filter::new();
+    filter.generic_search_term = Some(query.trim())
+        .filter(|query| !query.is_empty())
+        .map(ToOwned::to_owned);
+    if spaces_only {
+        filter.room_types = vec![RoomTypeFilter::Space];
     }
+    filter
 }
 
-async fn preview_room_alias(client: &Client, query: &str) -> Option<DiscoverRoomData> {
+async fn preview_room_address(client: &Client, query: &str) -> Option<DiscoverRoomData> {
     let room_or_alias = RoomOrAliasId::parse(query).ok()?;
     let via = room_or_alias
         .server_name()
@@ -166,12 +191,14 @@ async fn preview_room_alias(client: &Client, query: &str) -> Option<DiscoverRoom
         name,
         alias,
         avatar_url,
+        is_space: preview.room_type == Some(RoomType::Space),
+        is_joined: false,
     })
 }
 
-fn room_description_data(room: &RoomDescription) -> DiscoverRoomData {
+fn public_room_data(room: &PublicRoomsChunk) -> DiscoverRoomData {
     let alias = room
-        .alias
+        .canonical_alias
         .as_ref()
         .map(ToString::to_string)
         .unwrap_or_else(|| room.room_id.to_string());
@@ -184,12 +211,34 @@ fn room_description_data(room: &RoomDescription) -> DiscoverRoomData {
         name,
         alias,
         avatar_url,
+        is_space: room.room_type == Some(RoomType::Space),
+        is_joined: false,
     }
 }
 
 fn push_unique_room(rooms: &mut Vec<DiscoverRoomData>, room: DiscoverRoomData) {
-    if rooms.iter().any(|existing| existing.alias == room.alias) {
+    if rooms
+        .iter()
+        .any(|existing| existing.room_id == room.room_id || existing.alias == room.alias)
+    {
         return;
     }
     rooms.push(room);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::directory_filter;
+    use matrix_sdk::ruma::directory::RoomTypeFilter;
+
+    #[test]
+    fn directory_filter_limits_to_spaces_on_request() {
+        let filter = directory_filter("  ", true);
+        assert_eq!(filter.generic_search_term, None);
+        assert_eq!(filter.room_types, vec![RoomTypeFilter::Space]);
+
+        let filter = directory_filter(" book ", false);
+        assert_eq!(filter.generic_search_term.as_deref(), Some("book"));
+        assert!(filter.room_types.is_empty());
+    }
 }

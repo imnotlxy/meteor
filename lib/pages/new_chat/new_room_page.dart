@@ -3,12 +3,16 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/space.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Form for creating non-DM Matrix rooms with optional initial invitees.
 class NewRoomPage extends StatefulWidget {
-  const NewRoomPage({super.key});
+  /// The space the new room is created in, if any.
+  final SpaceRoom? parentSpace;
+
+  const NewRoomPage({super.key, this.parentSpace});
 
   @override
   State<NewRoomPage> createState() => _NewRoomPageState();
@@ -116,6 +120,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
         inviteUserIds: _invitees.map((invitee) => invitee.mxid).toList(),
         isPublic: _isPublic,
         isEncrypted: _isEncrypted,
+        parentSpaceId: widget.parentSpace?.roomId,
       );
     } on HubException catch (error) {
       if (!mounted) return;
@@ -148,7 +153,12 @@ class _NewRoomPageState extends State<NewRoomPage> {
     final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.newRoomTitle)),
+      appBar: AppBar(
+        title: Text(switch (widget.parentSpace) {
+          final space? => l10n.newRoomInSpaceTitle(space.name),
+          null => l10n.newRoomTitle,
+        }),
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(

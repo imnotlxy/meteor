@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/services/avatar_image_picker.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -21,8 +22,6 @@ class ProfileSettingsPage extends StatefulWidget {
 }
 
 class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
-  static const int _maxAvatarBytes = 10 * 1024 * 1024;
-
   final ImagePicker _avatarPicker = ImagePicker();
   late final TextEditingController _displayNameController;
   AccountProfile? _profile;
@@ -203,58 +202,22 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       return;
     }
 
-    final l10n = context.l10n;
     setState(() {
       _isPickingAvatar = true;
     });
 
     try {
-      final image = await _avatarPicker.pickImage(
-        source: ImageSource.gallery,
-        requestFullMetadata: false,
-      );
-      if (!mounted || image == null) {
-        return;
-      }
-
-      final imageSize = await image.length();
-      if (imageSize > _maxAvatarBytes) {
-        _showValidationError(l10n.profileImageTooLarge);
-        return;
-      }
-
-      final bytes = await image.readAsBytes();
-      if (bytes.isEmpty) {
-        _showValidationError(l10n.profileImageUnreadable);
-        return;
-      }
-      if (bytes.length > _maxAvatarBytes) {
-        _showValidationError(l10n.profileImageTooLarge);
-        return;
-      }
-
-      final contentType = _contentTypeForImage(image, bytes);
-      if (contentType == null) {
-        _showValidationError(l10n.profileImageUnsupported);
+      final avatar = await pickAvatarImage(context, _avatarPicker);
+      if (!mounted || avatar == null) {
         return;
       }
 
       setState(() {
-        _selectedAvatarBytes = bytes;
-        _selectedAvatarContentType = contentType;
+        _selectedAvatarBytes = avatar.bytes;
+        _selectedAvatarContentType = avatar.contentType;
         _isAvatarRemovalPending = false;
       });
-      _showSnackBar(l10n.profileAvatarSelectedHint);
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        l10n.profileImagePickerFailed,
-        details: '$error',
-        kind: ErrorVisibility.essential,
-      );
+      _showSnackBar(context.l10n.profileAvatarSelectedHint);
     } finally {
       if (mounted) {
         setState(() {
@@ -310,95 +273,6 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     }
     if (!mounted) return;
     Navigator.of(context).pop(updatedProfile);
-  }
-
-  String? _contentTypeForImage(XFile image, Uint8List bytes) {
-    final mimeType = image.mimeType?.toLowerCase();
-    if (mimeType == 'image/jpeg') {
-      return 'image/jpeg';
-    }
-    if (mimeType == 'image/png') {
-      return 'image/png';
-    }
-    if (mimeType == 'image/gif') {
-      return 'image/gif';
-    }
-    if (mimeType == 'image/webp') {
-      return 'image/webp';
-    }
-
-    final fileName = image.name.toLowerCase();
-    if (fileName.endsWith('.jpg') || fileName.endsWith('.jpeg')) {
-      return 'image/jpeg';
-    }
-    if (fileName.endsWith('.png')) {
-      return 'image/png';
-    }
-    if (fileName.endsWith('.gif')) {
-      return 'image/gif';
-    }
-    if (fileName.endsWith('.webp')) {
-      return 'image/webp';
-    }
-
-    if (_hasJpegSignature(bytes)) {
-      return 'image/jpeg';
-    }
-    if (_hasPngSignature(bytes)) {
-      return 'image/png';
-    }
-    if (_hasGifSignature(bytes)) {
-      return 'image/gif';
-    }
-    if (_hasWebpSignature(bytes)) {
-      return 'image/webp';
-    }
-    return null;
-  }
-
-  bool _hasJpegSignature(Uint8List bytes) {
-    return bytes.length >= 3 &&
-        bytes[0] == 0xFF &&
-        bytes[1] == 0xD8 &&
-        bytes[2] == 0xFF;
-  }
-
-  bool _hasPngSignature(Uint8List bytes) {
-    return bytes.length >= 8 &&
-        bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47 &&
-        bytes[4] == 0x0D &&
-        bytes[5] == 0x0A &&
-        bytes[6] == 0x1A &&
-        bytes[7] == 0x0A;
-  }
-
-  bool _hasGifSignature(Uint8List bytes) {
-    return bytes.length >= 6 &&
-        bytes[0] == 0x47 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x38 &&
-        (bytes[4] == 0x37 || bytes[4] == 0x39) &&
-        bytes[5] == 0x61;
-  }
-
-  bool _hasWebpSignature(Uint8List bytes) {
-    return bytes.length >= 12 &&
-        bytes[0] == 0x52 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x46 &&
-        bytes[8] == 0x57 &&
-        bytes[9] == 0x45 &&
-        bytes[10] == 0x42 &&
-        bytes[11] == 0x50;
-  }
-
-  void _showValidationError(String message) {
-    showErrorSnackBar(context, message, kind: ErrorVisibility.essential);
   }
 
   void _showSnackBar(String message) {

@@ -5396,6 +5396,228 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{perspective, select, you{You updated the room} other{{name} updated the room}}'**
   String roomEventGeneric(String perspective, String name);
+
+  /// No description provided for @spacesAddTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Space'**
+  String get spacesAddTooltip;
+
+  /// No description provided for @spacesCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Create a space'**
+  String get spacesCreate;
+
+  /// No description provided for @spacesCreateSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Group rooms and people together'**
+  String get spacesCreateSubtitle;
+
+  /// No description provided for @spacesJoin.
+  ///
+  /// In en, this message translates to:
+  /// **'Join a space'**
+  String get spacesJoin;
+
+  /// No description provided for @spacesJoinSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse public spaces or enter an address'**
+  String get spacesJoinSubtitle;
+
+  /// No description provided for @newSpaceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New Space'**
+  String get newSpaceTitle;
+
+  /// No description provided for @newSpaceName.
+  ///
+  /// In en, this message translates to:
+  /// **'Space name'**
+  String get newSpaceName;
+
+  /// No description provided for @newSpaceTopic.
+  ///
+  /// In en, this message translates to:
+  /// **'Topic (optional)'**
+  String get newSpaceTopic;
+
+  /// No description provided for @newSpaceVisibility.
+  ///
+  /// In en, this message translates to:
+  /// **'Who can join'**
+  String get newSpaceVisibility;
+
+  /// No description provided for @newSpacePrivate.
+  ///
+  /// In en, this message translates to:
+  /// **'Private'**
+  String get newSpacePrivate;
+
+  /// No description provided for @newSpacePublic.
+  ///
+  /// In en, this message translates to:
+  /// **'Public'**
+  String get newSpacePublic;
+
+  /// No description provided for @newSpacePrivateDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Only people you invite can join this space.'**
+  String get newSpacePrivateDescription;
+
+  /// No description provided for @newSpacePublicDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone can find this space in the directory and join it.'**
+  String get newSpacePublicDescription;
+
+  /// No description provided for @newSpaceAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Space address'**
+  String get newSpaceAddress;
+
+  /// No description provided for @newSpaceAddressHint.
+  ///
+  /// In en, this message translates to:
+  /// **'my-space'**
+  String get newSpaceAddressHint;
+
+  /// No description provided for @newSpaceCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Create Space'**
+  String get newSpaceCreate;
+
+  /// No description provided for @newSpaceNameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Space name is required'**
+  String get newSpaceNameRequired;
+
+  /// No description provided for @newSpaceCreateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not create space'**
+  String get newSpaceCreateFailed;
+
+  /// No description provided for @newSpaceChooseAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose space avatar'**
+  String get newSpaceChooseAvatar;
+
+  /// No description provided for @newSpaceRemoveAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove avatar'**
+  String get newSpaceRemoveAvatar;
+
+  /// No description provided for @spaceAddRoomsTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Rooms'**
+  String get spaceAddRoomsTooltip;
+
+  /// No description provided for @spaceAddToSpaceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to {spaceName}'**
+  String spaceAddToSpaceTitle(String spaceName);
+
+  /// No description provided for @spaceAddExistingRooms.
+  ///
+  /// In en, this message translates to:
+  /// **'Add existing rooms'**
+  String get spaceAddExistingRooms;
+
+  /// No description provided for @spaceAddExistingRoomsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Rooms and spaces you have joined'**
+  String get spaceAddExistingRoomsSubtitle;
+
+  /// No description provided for @spaceCreateRoomInSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'Create a new room'**
+  String get spaceCreateRoomInSpace;
+
+  /// No description provided for @spaceCreateRoomInSpaceSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'The new room is added to this space'**
+  String get spaceCreateRoomInSpaceSubtitle;
+
+  /// No description provided for @spaceAddRoomsAction.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Add} other{Add {count}}}'**
+  String spaceAddRoomsAction(int count);
+
+  /// No description provided for @spaceAddRoomsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No other rooms to add. Join or create a room first.'**
+  String get spaceAddRoomsEmpty;
+
+  /// No description provided for @spaceAddRoomsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not add the rooms to the space'**
+  String get spaceAddRoomsFailed;
+
+  /// No description provided for @discoverSpacesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Join a Space'**
+  String get discoverSpacesTitle;
+
+  /// No description provided for @discoverSpacesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search spaces, or enter #address or !id'**
+  String get discoverSpacesHint;
+
+  /// No description provided for @discoverRoomsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search, or enter #address or !id'**
+  String get discoverRoomsHint;
+
+  /// No description provided for @discoverSpaceSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Space · {address}'**
+  String discoverSpaceSubtitle(String address);
+
+  /// No description provided for @discoverJoinSpaceFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not join space'**
+  String get discoverJoinSpaceFailed;
+
+  /// No description provided for @discoverOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get discoverOpen;
+
+  /// No description provided for @discoverJoined.
+  ///
+  /// In en, this message translates to:
+  /// **'Joined'**
+  String get discoverJoined;
+
+  /// No description provided for @newRoomInSpaceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New Room in {spaceName}'**
+  String newRoomInSpaceTitle(String spaceName);
 }
 
 class _AppLocalizationsDelegate

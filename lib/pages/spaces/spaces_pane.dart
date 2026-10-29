@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/new_chat/discover_page.dart';
+import 'package:meteor/pages/spaces/new_space_page.dart';
 import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -12,7 +14,8 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// The Spaces destination of the room list page, modelled on Element X's
 /// Spaces tab: the joined top-level spaces and pending space invites, from
-/// which spaces and their subspaces are opened in place.
+/// which spaces and their subspaces are opened in place, and where spaces are
+/// created or joined.
 ///
 /// The opened spaces form a stack inside this pane instead of routes, so the
 /// two-pane layout keeps the hierarchy on the left while chats open on the
@@ -36,10 +39,10 @@ class SpacesPane extends StatefulWidget {
   });
 
   @override
-  State<SpacesPane> createState() => _SpacesPaneState();
+  State<SpacesPane> createState() => SpacesPaneState();
 }
 
-class _SpacesPaneState extends State<SpacesPane> {
+class SpacesPaneState extends State<SpacesPane> {
   late final StreamSubscription<List<SpaceRoom>> _spaceListSubscription;
   List<SpaceRoom>? _spaces;
   final List<SpaceRoom> _openSpaces = <SpaceRoom>[];
@@ -74,6 +77,42 @@ class _SpacesPaneState extends State<SpacesPane> {
 
   void _openSpace(SpaceRoom space) {
     setState(() => _openSpaces.add(space));
+  }
+
+  /// Shows [space] as the only open space, e.g. right after creating or
+  /// joining it. Sync may not have delivered it yet, so the caller passes
+  /// what it already knows.
+  void showSpace(SpaceRoom space) {
+    setState(() {
+      _openSpaces
+        ..clear()
+        ..add(space);
+    });
+  }
+
+  Future<void> _showAddSpaceMenu() async {
+    final action = await showModalBottomSheet<_AddSpaceAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => const _AddSpaceSheet(),
+    );
+    if (!mounted || action == null) {
+      return;
+    }
+    switch (action) {
+      case _AddSpaceAction.create:
+        await _openSpaceFrom(const NewSpacePage());
+      case _AddSpaceAction.join:
+        await _openSpaceFrom(const DiscoverPage(spacesOnly: true));
+    }
+  }
+
+  Future<void> _openSpaceFrom(Widget page) async {
+    final space = await Navigator.of(context)
+        .push<SpaceRoom>(MaterialPageRoute(builder: (context) => page));
+    if (mounted && space != null) {
+      showSpace(space);
+    }
   }
 
   void _closeSpace() {
@@ -152,6 +191,7 @@ class _SpacesPaneState extends State<SpacesPane> {
                 isTwoPane: widget.isTwoPane,
                 onOpenSpace: _openSpace,
                 onOpenSettings: widget.onOpenSettings,
+                onAddSpace: _showAddSpaceMenu,
                 onAcceptInvite: (invite) =>
                     _respondToInvite(invite, accept: true),
                 onDeclineInvite: (invite) =>
@@ -179,6 +219,7 @@ class _SpaceListView extends StatelessWidget {
   final bool isTwoPane;
   final ValueChanged<SpaceRoom> onOpenSpace;
   final VoidCallback onOpenSettings;
+  final VoidCallback onAddSpace;
   final ValueChanged<RoomSummary> onAcceptInvite;
   final ValueChanged<RoomSummary> onDeclineInvite;
 
@@ -190,6 +231,7 @@ class _SpaceListView extends StatelessWidget {
     required this.isTwoPane,
     required this.onOpenSpace,
     required this.onOpenSettings,
+    required this.onAddSpace,
     required this.onAcceptInvite,
     required this.onDeclineInvite,
   });
@@ -198,20 +240,34 @@ class _SpaceListView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
 
-    return Column(
+    return Stack(
       children: [
-        if (isTwoPane) const SizedBox(height: 8),
-        SpacesPaneHeader(
-          title: l10n.roomListSpaces,
-          actions: [
-            IconButton(
-              tooltip: l10n.spacesSettingsTooltip,
-              icon: const Icon(Icons.settings),
-              onPressed: onOpenSettings,
+        Column(
+          children: [
+            if (isTwoPane) const SizedBox(height: 8),
+            SpacesPaneHeader(
+              title: l10n.roomListSpaces,
+              actions: [
+                IconButton(
+                  tooltip: l10n.spacesSettingsTooltip,
+                  icon: const Icon(Icons.settings),
+                  onPressed: onOpenSettings,
+                ),
+              ],
             ),
+            Expanded(child: _buildBody(l10n)),
           ],
         ),
-        Expanded(child: _buildBody(l10n)),
+        PositionedDirectional(
+          end: 16,
+          bottom: 16,
+          child: FloatingActionButton.extended(
+            heroTag: null,
+            onPressed: onAddSpace,
+            icon: const Icon(Icons.add),
+            label: Text(l10n.spacesAddTooltip),
+          ),
+        ),
       ],
     );
   }
@@ -222,11 +278,11 @@ class _SpaceListView extends StatelessWidget {
       return const Center(child: CircularProgressIndicator());
     }
     if (spaces.isEmpty && invites.isEmpty) {
-      return const _NoSpacesState();
+      return _NoSpacesState(onAddSpace: onAddSpace);
     }
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: spacesPaneFabClearance),
       children: [
         if (invites.isNotEmpty) ...[
           _SectionLabel(l10n.spacesInvites),
@@ -451,7 +507,9 @@ class _SpaceInviteTile extends StatelessWidget {
 }
 
 class _NoSpacesState extends StatelessWidget {
-  const _NoSpacesState();
+  final VoidCallback onAddSpace;
+
+  const _NoSpacesState({required this.onAddSpace});
 
   @override
   Widget build(BuildContext context) {
@@ -481,6 +539,58 @@ class _NoSpacesState extends StatelessWidget {
               context.l10n.spacesEmptyMessage,
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.tonalIcon(
+              onPressed: onAddSpace,
+              icon: const Icon(Icons.add),
+              label: Text(context.l10n.spacesAddTooltip),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _AddSpaceAction { create, join }
+
+class _AddSpaceSheet extends StatelessWidget {
+  const _AddSpaceSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.spacesAddTooltip,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.add_circle_outline),
+              title: Text(l10n.spacesCreate),
+              subtitle: Text(l10n.spacesCreateSubtitle),
+              onTap: () => Navigator.of(context).pop(_AddSpaceAction.create),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.travel_explore),
+              title: Text(l10n.spacesJoin),
+              subtitle: Text(l10n.spacesJoinSubtitle),
+              onTap: () => Navigator.of(context).pop(_AddSpaceAction.join),
             ),
           ],
         ),

@@ -1,6 +1,6 @@
 //! Matrix spaces, built on matrix-sdk-ui's `SpaceService`: the top-level space
-//! list, per-space `/hierarchy` room lists, joining children and leaving a
-//! space together with its rooms.
+//! list, per-space `/hierarchy` room lists, creating spaces, adding rooms to
+//! them, joining children and leaving a space together with its rooms.
 
 use super::{
     rooms::push_room_list_update_for_client, session::current_client,
@@ -13,10 +13,26 @@ use crate::dto::{
 use crate::error::{HubError, HubResult};
 use futures_util::StreamExt;
 use matrix_sdk::{
-    Client, RoomState,
+    Client, Room, RoomState,
     ruma::{
-        OwnedRoomOrAliasId, OwnedServerName, RoomId,
+        Int, OwnedRoomOrAliasId, OwnedServerName, RoomId,
+        api::client::room::{
+            Visibility,
+            create_room::{
+                RoomPowerLevelsContentOverride,
+                v3::{CreationContent, Request as CreateRoomRequest, RoomPreset},
+            },
+        },
+        events::{
+            AnyInitialStateEvent, InitialStateEvent, StateEventType,
+            room::{
+                avatar::RoomAvatarEventContent,
+                history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
+            },
+            space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
+        },
         room::{JoinRuleSummary, RoomType},
+        serde::Raw,
     },
 };
 use matrix_sdk_ui::spaces::{
@@ -108,7 +124,7 @@ pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData
     let parsed_space_id = parse_room_id(space_id)?;
 
     if let Some(list) = retain_open_list(space_id) {
-        return Ok(space_room_list_data(space_id, &list).await);
+        return Ok(space_room_list_data(&client, space_id, &list).await);
     }
 
     let list = Arc::new(
@@ -132,7 +148,12 @@ pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData
                     open_count: 1,
                 },
             );
-            spawn_space_room_list_watcher(space_id.to_owned(), list.clone(), watcher);
+            spawn_space_room_list_watcher(
+                client.clone(),
+                space_id.to_owned(),
+                list.clone(),
+                watcher,
+            );
             tokio::spawn({
                 let list = list.clone();
                 async move {
@@ -143,7 +164,7 @@ pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData
         }
     };
 
-    Ok(space_room_list_data(space_id, &list).await)
+    Ok(space_room_list_data(&client, space_id, &list).await)
 }
 
 fn retain_open_list(space_id: &str) -> Option<Arc<SpaceRoomList>> {
@@ -188,6 +209,7 @@ pub async fn reload_space_room_list(space_id: &str) -> HubResult<()> {
 }
 
 fn spawn_space_room_list_watcher(
+    client: Arc<Client>,
     space_id: String,
     list: Arc<SpaceRoomList>,
     cancel: CancellationToken,
@@ -206,12 +228,18 @@ fn spawn_space_room_list_watcher(
             if !has_update {
                 break;
             }
-            crate::ffi::events::space_room_list(&space_room_list_data(&space_id, &list).await);
+            crate::ffi::events::space_room_list(
+                &space_room_list_data(&client, &space_id, &list).await,
+            );
         }
     });
 }
 
-async fn space_room_list_data(space_id: &str, list: &SpaceRoomList) -> SpaceRoomListData {
+async fn space_room_list_data(
+    client: &Client,
+    space_id: &str,
+    list: &SpaceRoomList,
+) -> SpaceRoomListData {
     let (is_loading, end_reached) = match list.pagination_state() {
         SpaceRoomListPaginationState::Loading => (true, false),
         SpaceRoomListPaginationState::Idle { end_reached } => (false, end_reached),
@@ -222,7 +250,235 @@ async fn space_room_list_data(space_id: &str, list: &SpaceRoomList) -> SpaceRoom
         rooms: list.rooms().await.iter().map(space_room_data).collect(),
         is_loading,
         end_reached,
+        can_manage_children: can_manage_children(client, space_id).await,
     }
+}
+
+/// A space created moments ago has no synced power levels yet; its creator
+/// may manage it, and otherwise the server rejects the change anyway.
+async fn can_manage_children(client: &Client, space_id: &str) -> bool {
+    let (Ok(space_id), Some(user_id)) = (RoomId::parse(space_id), client.user_id()) else {
+        return false;
+    };
+    let Some(space) = client.get_room(&space_id) else {
+        return false;
+    };
+    if space.state() != RoomState::Joined {
+        return false;
+    }
+    match space.power_levels().await {
+        Ok(power_levels) => power_levels.user_can_send_state(user_id, StateEventType::SpaceChild),
+        Err(_) => true,
+    }
+}
+
+/// Creates a space. Its timeline is read-only for everyone but admins, as
+/// spaces carry no conversation, and public spaces are world-readable so
+/// their rooms can be browsed before joining.
+pub async fn create_space(
+    name: String,
+    topic: Option<String>,
+    alias_localpart: Option<String>,
+    is_public: bool,
+    avatar_content_type: Option<String>,
+    avatar_data: Vec<u8>,
+) -> HubResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(HubError::invalid("Space name cannot be empty"));
+    }
+    let client = current_client().await?;
+
+    let mut request = CreateRoomRequest::new();
+    request.name = Some(name.to_owned());
+    request.topic = topic
+        .map(|topic| topic.trim().to_owned())
+        .filter(|topic| !topic.is_empty());
+    request.room_alias_name = alias_localpart
+        .filter(|_| is_public)
+        .and_then(normalize_alias_localpart);
+    request.preset = Some(if is_public {
+        RoomPreset::PublicChat
+    } else {
+        RoomPreset::PrivateChat
+    });
+    request.visibility = if is_public {
+        Visibility::Public
+    } else {
+        Visibility::Private
+    };
+    let mut creation_content = CreationContent::new();
+    creation_content.room_type = Some(RoomType::Space);
+    request.creation_content = Some(raw(&creation_content)?);
+    request.power_level_content_override = Some(space_power_levels(is_public)?);
+    if is_public {
+        request.initial_state.push(
+            InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(
+                HistoryVisibility::WorldReadable,
+            ))
+            .to_raw_any(),
+        );
+    }
+    if !avatar_data.is_empty() {
+        let content_type = avatar_content_type
+            .as_deref()
+            .unwrap_or("image/jpeg")
+            .parse::<mime::Mime>()
+            .map_err(|error| HubError::invalid(format!("Invalid avatar content type: {error}")))?;
+        let upload = client
+            .media()
+            .upload(&content_type, avatar_data, None)
+            .await
+            .map_err(|error| HubError::sdk("Failed to upload the space avatar", &error))?;
+        let mut avatar = RoomAvatarEventContent::new();
+        avatar.url = Some(upload.content_uri);
+        request
+            .initial_state
+            .push(InitialStateEvent::with_empty_state_key(avatar).to_raw_any());
+    }
+
+    let space = client
+        .create_room(request)
+        .await
+        .map_err(|error| HubError::sdk("Failed to create space", &error))?;
+    push_room_list_update_for_client(&client).await;
+    Ok(space.room_id().to_string())
+}
+
+fn space_power_levels(is_public: bool) -> HubResult<Raw<RoomPowerLevelsContentOverride>> {
+    let mut power_levels = RoomPowerLevelsContentOverride::new();
+    power_levels.events_default = Some(Int::from(100));
+    power_levels.invite = Some(Int::from(if is_public { 0 } else { 50 }));
+    raw(&power_levels)
+}
+
+fn raw<T: serde::Serialize>(value: &T) -> HubResult<Raw<T>> {
+    Raw::new(value).map_err(|error| HubError::invalid(format!("Invalid request: {error}")))
+}
+
+fn normalize_alias_localpart(alias: String) -> Option<String> {
+    let localpart = alias
+        .trim()
+        .trim_start_matches('#')
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    (!localpart.is_empty()).then(|| localpart.to_owned())
+}
+
+/// Adds joined rooms (or subspaces) to a space as `m.space.child`, and points
+/// each child back with `m.space.parent` where the user may set it.
+pub async fn add_rooms_to_space(space_id: &str, room_ids: Vec<String>) -> HubResult<()> {
+    let client = current_client().await?;
+    let space = client
+        .get_room(&parse_room_id(space_id)?)
+        .ok_or_else(|| HubError::not_found("Space not found"))?;
+
+    let mut first_error = None;
+    for room_id in room_ids {
+        let child_id = parse_room_id(&room_id)?;
+        if let Err(error) = add_existing_child(&client, &space, &child_id).await {
+            first_error.get_or_insert(error);
+        }
+    }
+
+    refresh_space_after_change(&client, space_id).await;
+    first_error.map_or(Ok(()), Err)
+}
+
+async fn add_existing_child(client: &Client, space: &Room, child_id: &RoomId) -> HubResult<()> {
+    let child = client
+        .get_room(child_id)
+        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    space
+        .send_state_event_for_key(
+            child_id,
+            SpaceChildEventContent::new(routing_servers(client, &child).await?),
+        )
+        .await
+        .map_err(|error| HubError::sdk("Failed to add the room to the space", &error))?;
+
+    // The parent link is optional in the spec and the child is already listed
+    // in the space, so failing to set it is not worth failing the whole add.
+    if can_send_state(client, &child, StateEventType::SpaceParent).await {
+        let parent = SpaceParentEventContent::new(routing_servers(client, space).await?);
+        let _ = child
+            .send_state_event_for_key(space.room_id(), parent)
+            .await;
+    }
+    Ok(())
+}
+
+/// Servers to route through to `room`. The own server always leads: the SDK's
+/// route comes up empty while members are lazy-loaded, and a child without
+/// `via` is ignored by `/hierarchy`.
+async fn routing_servers(client: &Client, room: &Room) -> HubResult<Vec<OwnedServerName>> {
+    let mut via = own_server(client)?;
+    for server in room.route().await.unwrap_or_default() {
+        if !via.contains(&server) {
+            via.push(server);
+        }
+    }
+    Ok(via)
+}
+
+async fn can_send_state(client: &Client, room: &Room, event_type: StateEventType) -> bool {
+    let Some(user_id) = client.user_id() else {
+        return false;
+    };
+    room.power_levels()
+        .await
+        .is_ok_and(|power_levels| power_levels.user_can_send_state(user_id, event_type))
+}
+
+/// The `m.space.parent` of a room created inside a space. It goes into the
+/// creation request, since the new room's power levels are not synced yet.
+pub(super) fn space_parent_initial_state(
+    client: &Client,
+    space_id: &RoomId,
+) -> HubResult<Raw<AnyInitialStateEvent>> {
+    let mut parent = SpaceParentEventContent::new(own_server(client)?);
+    parent.canonical = true;
+    Ok(InitialStateEvent::new(space_id.to_owned(), parent).to_raw_any())
+}
+
+pub(super) async fn add_created_room_to_space(
+    client: &Arc<Client>,
+    space_id: &RoomId,
+    child_id: &RoomId,
+) -> HubResult<()> {
+    let space = client
+        .get_room(space_id)
+        .ok_or_else(|| HubError::not_found("Space not found"))?;
+    space
+        .send_state_event_for_key(child_id, SpaceChildEventContent::new(own_server(client)?))
+        .await
+        .map_err(|error| HubError::sdk("Failed to add the room to the space", &error))?;
+    refresh_space_after_change(client, space_id.as_str()).await;
+    Ok(())
+}
+
+fn own_server(client: &Client) -> HubResult<Vec<OwnedServerName>> {
+    client
+        .user_id()
+        .map(|user_id| vec![user_id.server_name().to_owned()])
+        .ok_or_else(|| "Not logged in".into())
+}
+
+/// `/hierarchy` is not part of sync, so an open space reloads to show its new
+/// children.
+async fn refresh_space_after_change(client: &Arc<Client>, space_id: &str) {
+    if let Some(list) = lock(&SPACE_ROOM_LISTS)
+        .get(space_id)
+        .map(|open_list| open_list.list.clone())
+    {
+        tokio::spawn(async move {
+            list.reset().await;
+            let _ = list.paginate().await;
+        });
+    }
+    push_room_list_update_for_client(client).await;
 }
 
 /// Joins a room or space found in a space hierarchy, knocking instead when its
@@ -381,7 +637,10 @@ fn join_action(join_rule: SpaceJoinRuleData) -> SpaceJoinActionData {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_action, join_rule_data, membership_data, rooms_to_leave, space_room_data};
+    use super::{
+        join_action, join_rule_data, membership_data, normalize_alias_localpart, rooms_to_leave,
+        space_power_levels, space_room_data,
+    };
     use crate::dto::{SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomMembershipData};
     use matrix_sdk::{
         RoomState,
@@ -471,5 +730,34 @@ mod tests {
         assert!(rooms.contains("!space:localhost"));
         assert!(rooms.contains("!room:localhost"));
         assert_eq!(rooms.len(), 2);
+    }
+
+    #[test]
+    fn alias_localpart_accepts_full_addresses() {
+        assert_eq!(
+            normalize_alias_localpart("#book-club:localhost".to_owned()),
+            Some("book-club".to_owned())
+        );
+        assert_eq!(
+            normalize_alias_localpart(" book-club ".to_owned()),
+            Some("book-club".to_owned())
+        );
+        assert_eq!(normalize_alias_localpart("#".to_owned()), None);
+    }
+
+    fn power_levels_json(is_public: bool) -> serde_json::Value {
+        space_power_levels(is_public)
+            .ok()
+            .and_then(|raw| raw.deserialize_as_unchecked().ok())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn space_timeline_is_read_only() {
+        let private = power_levels_json(false);
+        assert_eq!(private["events_default"], 100);
+        assert_eq!(private["invite"], 50);
+
+        assert_eq!(power_levels_json(true)["invite"], 0);
     }
 }

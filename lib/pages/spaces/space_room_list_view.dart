@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/new_chat/new_room_page.dart';
+import 'package:meteor/pages/spaces/add_space_rooms_page.dart';
 import 'package:meteor/pages/spaces/space_info_sheet.dart';
 import 'package:meteor/pages/spaces/space_room_tile.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
@@ -223,6 +225,40 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     widget.onLeftSpace();
   }
 
+  bool get _canAddRooms =>
+      _space.isJoined && (_snapshot?.canManageChildren ?? false);
+
+  Future<void> _showAddRoomsMenu() async {
+    final action = await showModalBottomSheet<_AddToSpaceAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => _AddToSpaceSheet(spaceName: _space.name),
+    );
+    if (!mounted || action == null) {
+      return;
+    }
+    switch (action) {
+      case _AddToSpaceAction.existingRooms:
+        await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (context) => AddSpaceRoomsPage(
+              space: _space,
+              existingChildIds: {
+                for (final room in _snapshot?.rooms ?? const <SpaceRoom>[])
+                  room.roomId,
+              },
+            ),
+          ),
+        );
+      case _AddToSpaceAction.newRoom:
+        await Navigator.of(context).push<String>(
+          MaterialPageRoute(
+            builder: (context) => NewRoomPage(parentSpace: _space),
+          ),
+        );
+    }
+  }
+
   void _showMessage(String message) {
     if (!mounted) {
       return;
@@ -245,23 +281,41 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   Widget build(BuildContext context) {
     final space = _space;
 
-    return Column(
+    return Stack(
       children: [
-        if (widget.isTwoPane) const SizedBox(height: 8),
-        SpacesPaneHeader(
-          title: space.name,
-          onBack: widget.onBack,
-          actions: [
-            IconButton(
-              tooltip: context.l10n.spaceInfo,
-              icon: const Icon(Icons.info_outline),
-              onPressed: _showInfo,
+        Column(
+          children: [
+            if (widget.isTwoPane) const SizedBox(height: 8),
+            SpacesPaneHeader(
+              title: space.name,
+              onBack: widget.onBack,
+              actions: [
+                IconButton(
+                  tooltip: context.l10n.spaceInfo,
+                  icon: const Icon(Icons.info_outline),
+                  onPressed: _showInfo,
+                ),
+              ],
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: _reload,
+                child: _buildList(space),
+              ),
             ),
           ],
         ),
-        Expanded(
-          child: RefreshIndicator(onRefresh: _reload, child: _buildList(space)),
-        ),
+        if (_canAddRooms)
+          PositionedDirectional(
+            end: 16,
+            bottom: 16,
+            child: FloatingActionButton.extended(
+              heroTag: null,
+              onPressed: _showAddRoomsMenu,
+              icon: const Icon(Icons.add),
+              label: Text(context.l10n.spaceAddRoomsTooltip),
+            ),
+          ),
       ],
     );
   }
@@ -273,7 +327,9 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
 
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: EdgeInsets.only(
+        bottom: _canAddRooms ? spacesPaneFabClearance : 16,
+      ),
       itemCount: rooms.length + 2,
       itemBuilder: (context, index) {
         if (index == 0) {
@@ -341,6 +397,16 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       return _ListMessage(
         icon: Icons.meeting_room_outlined,
         text: context.l10n.spaceNoRooms,
+        action: _canAddRooms
+            ? Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: FilledButton.tonalIcon(
+                  onPressed: _showAddRoomsMenu,
+                  icon: const Icon(Icons.add),
+                  label: Text(context.l10n.spaceAddRoomsTooltip),
+                ),
+              )
+            : null,
       );
     }
     return const SizedBox.shrink();
@@ -500,6 +566,57 @@ class _ListMessage extends StatelessWidget {
           ),
           ?action,
         ],
+      ),
+    );
+  }
+}
+
+enum _AddToSpaceAction { existingRooms, newRoom }
+
+class _AddToSpaceSheet extends StatelessWidget {
+  final String spaceName;
+
+  const _AddToSpaceSheet({required this.spaceName});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.spaceAddToSpaceTitle(spaceName),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.playlist_add),
+              title: Text(l10n.spaceAddExistingRooms),
+              subtitle: Text(l10n.spaceAddExistingRoomsSubtitle),
+              onTap: () =>
+                  Navigator.of(context).pop(_AddToSpaceAction.existingRooms),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.group_add_outlined),
+              title: Text(l10n.spaceCreateRoomInSpace),
+              subtitle: Text(l10n.spaceCreateRoomInSpaceSubtitle),
+              onTap: () => Navigator.of(context).pop(_AddToSpaceAction.newRoom),
+            ),
+          ],
+        ),
       ),
     );
   }

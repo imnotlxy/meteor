@@ -44,10 +44,12 @@ void main() {
       'rooms': <Object?>[],
       'isLoading': true,
       'endReached': false,
+      'canManageChildren': true,
     });
 
     expect(snapshot.space, isNull);
     expect(snapshot.rooms, isEmpty);
     expect(snapshot.isLoading, isTrue);
+    expect(snapshot.canManageChildren, isTrue);
   });
 }

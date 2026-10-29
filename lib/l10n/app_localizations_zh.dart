@@ -3426,6 +3426,136 @@ class AppLocalizationsZh extends AppLocalizations {
     });
     return '$_temp0';
   }
+
+  @override
+  String get spacesAddTooltip => 'Add Space';
+
+  @override
+  String get spacesCreate => 'Create a space';
+
+  @override
+  String get spacesCreateSubtitle => 'Group rooms and people together';
+
+  @override
+  String get spacesJoin => 'Join a space';
+
+  @override
+  String get spacesJoinSubtitle => 'Browse public spaces or enter an address';
+
+  @override
+  String get newSpaceTitle => 'New Space';
+
+  @override
+  String get newSpaceName => 'Space name';
+
+  @override
+  String get newSpaceTopic => 'Topic (optional)';
+
+  @override
+  String get newSpaceVisibility => 'Who can join';
+
+  @override
+  String get newSpacePrivate => 'Private';
+
+  @override
+  String get newSpacePublic => 'Public';
+
+  @override
+  String get newSpacePrivateDescription =>
+      'Only people you invite can join this space.';
+
+  @override
+  String get newSpacePublicDescription =>
+      'Anyone can find this space in the directory and join it.';
+
+  @override
+  String get newSpaceAddress => 'Space address';
+
+  @override
+  String get newSpaceAddressHint => 'my-space';
+
+  @override
+  String get newSpaceCreate => 'Create Space';
+
+  @override
+  String get newSpaceNameRequired => 'Space name is required';
+
+  @override
+  String get newSpaceCreateFailed => 'Could not create space';
+
+  @override
+  String get newSpaceChooseAvatar => 'Choose space avatar';
+
+  @override
+  String get newSpaceRemoveAvatar => 'Remove avatar';
+
+  @override
+  String get spaceAddRoomsTooltip => 'Add Rooms';
+
+  @override
+  String spaceAddToSpaceTitle(String spaceName) {
+    return 'Add to $spaceName';
+  }
+
+  @override
+  String get spaceAddExistingRooms => 'Add existing rooms';
+
+  @override
+  String get spaceAddExistingRoomsSubtitle =>
+      'Rooms and spaces you have joined';
+
+  @override
+  String get spaceCreateRoomInSpace => 'Create a new room';
+
+  @override
+  String get spaceCreateRoomInSpaceSubtitle =>
+      'The new room is added to this space';
+
+  @override
+  String spaceAddRoomsAction(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Add $count',
+      zero: 'Add',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get spaceAddRoomsEmpty =>
+      'No other rooms to add. Join or create a room first.';
+
+  @override
+  String get spaceAddRoomsFailed => 'Could not add the rooms to the space';
+
+  @override
+  String get discoverSpacesTitle => 'Join a Space';
+
+  @override
+  String get discoverSpacesHint => 'Search spaces, or enter #address or !id';
+
+  @override
+  String get discoverRoomsHint => 'Search, or enter #address or !id';
+
+  @override
+  String discoverSpaceSubtitle(String address) {
+    return 'Space · $address';
+  }
+
+  @override
+  String get discoverJoinSpaceFailed => 'Could not join space';
+
+  @override
+  String get discoverOpen => 'Open';
+
+  @override
+  String get discoverJoined => 'Joined';
+
+  @override
+  String newRoomInSpaceTitle(String spaceName) {
+    return 'New Room in $spaceName';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -6721,5 +6851,130 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       'other': '$name 更新了房间',
     });
     return '$_temp0';
+  }
+
+  @override
+  String get spacesAddTooltip => '添加空间';
+
+  @override
+  String get spacesCreate => '创建空间';
+
+  @override
+  String get spacesCreateSubtitle => '把房间和成员组织在一起';
+
+  @override
+  String get spacesJoin => '加入空间';
+
+  @override
+  String get spacesJoinSubtitle => '浏览公开空间或输入地址';
+
+  @override
+  String get newSpaceTitle => '新建空间';
+
+  @override
+  String get newSpaceName => '空间名称';
+
+  @override
+  String get newSpaceTopic => '主题（可选）';
+
+  @override
+  String get newSpaceVisibility => '谁可以加入';
+
+  @override
+  String get newSpacePrivate => '私有';
+
+  @override
+  String get newSpacePublic => '公开';
+
+  @override
+  String get newSpacePrivateDescription => '只有你邀请的人可以加入此空间。';
+
+  @override
+  String get newSpacePublicDescription => '任何人都可以在目录中找到并加入此空间。';
+
+  @override
+  String get newSpaceAddress => '空间地址';
+
+  @override
+  String get newSpaceAddressHint => 'my-space';
+
+  @override
+  String get newSpaceCreate => '创建空间';
+
+  @override
+  String get newSpaceNameRequired => '空间名称不能为空';
+
+  @override
+  String get newSpaceCreateFailed => '无法创建空间';
+
+  @override
+  String get newSpaceChooseAvatar => '选择空间头像';
+
+  @override
+  String get newSpaceRemoveAvatar => '移除头像';
+
+  @override
+  String get spaceAddRoomsTooltip => '添加房间';
+
+  @override
+  String spaceAddToSpaceTitle(String spaceName) {
+    return '添加到 $spaceName';
+  }
+
+  @override
+  String get spaceAddExistingRooms => '添加已有房间';
+
+  @override
+  String get spaceAddExistingRoomsSubtitle => '你已加入的房间和空间';
+
+  @override
+  String get spaceCreateRoomInSpace => '新建房间';
+
+  @override
+  String get spaceCreateRoomInSpaceSubtitle => '新房间会添加到此空间';
+
+  @override
+  String spaceAddRoomsAction(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '添加 $count 个',
+      zero: '添加',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get spaceAddRoomsEmpty => '没有其他可添加的房间。请先加入或创建房间。';
+
+  @override
+  String get spaceAddRoomsFailed => '无法把房间添加到空间';
+
+  @override
+  String get discoverSpacesTitle => '加入空间';
+
+  @override
+  String get discoverSpacesHint => '搜索空间，或输入 #地址 或 !ID';
+
+  @override
+  String get discoverRoomsHint => '搜索，或输入 #地址 或 !ID';
+
+  @override
+  String discoverSpaceSubtitle(String address) {
+    return '空间 · $address';
+  }
+
+  @override
+  String get discoverJoinSpaceFailed => '无法加入空间';
+
+  @override
+  String get discoverOpen => '打开';
+
+  @override
+  String get discoverJoined => '已加入';
+
+  @override
+  String newRoomInSpaceTitle(String spaceName) {
+    return '在 $spaceName 中新建房间';
   }
 }

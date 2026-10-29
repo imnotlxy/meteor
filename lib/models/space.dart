@@ -117,12 +117,16 @@ class SpaceRoomListSnapshot {
   final bool isLoading;
   final bool endReached;
 
+  /// Whether the user may add rooms to the space.
+  final bool canManageChildren;
+
   const SpaceRoomListSnapshot({
     required this.spaceId,
     this.space,
     this.rooms = const [],
     this.isLoading = false,
     this.endReached = false,
+    this.canManageChildren = false,
   });
 
   factory SpaceRoomListSnapshot.fromJson(JsonMap json) {
@@ -133,6 +137,7 @@ class SpaceRoomListSnapshot {
       rooms: json.list('rooms', SpaceRoom.fromJson),
       isLoading: json.boolean('isLoading'),
       endReached: json.boolean('endReached'),
+      canManageChildren: json.boolean('canManageChildren'),
     );
   }
 }

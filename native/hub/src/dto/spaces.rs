@@ -67,6 +67,7 @@ pub struct SpaceRoomListData {
     pub rooms: Vec<SpaceRoomData>,
     pub is_loading: bool,
     pub end_reached: bool,
+    pub can_manage_children: bool,
 }
 
 /// A joined room that would be left together with a space.

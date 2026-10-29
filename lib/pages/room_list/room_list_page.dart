@@ -40,7 +40,7 @@ class _RoomListPageState extends State<RoomListPage> {
     parent: AlwaysScrollableScrollPhysics(),
   );
 
-  final GlobalKey _spacesPaneKey = GlobalKey();
+  final GlobalKey<SpacesPaneState> _spacesPaneKey = GlobalKey();
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
   late final StreamSubscription _roomSummaryUpdateSubscription;
@@ -784,9 +784,13 @@ class _RoomListPageState extends State<RoomListPage> {
 
     switch (action) {
       case _NewChatAction.discover:
-        Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (context) => const DiscoverPage()));
+        final joinedSpace = await Navigator.of(context).push<SpaceRoom>(
+          MaterialPageRoute(builder: (context) => const DiscoverPage()),
+        );
+        if (mounted && joinedSpace != null) {
+          setState(() => _section = _RoomListSection.spaces);
+          _spacesPaneKey.currentState?.showSpace(joinedSpace);
+        }
       case _NewChatAction.newDirectChat:
         await _openRoomCreationPage(
           builder: (context) => const NewDirectChatPage(),
