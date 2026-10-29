@@ -1,0 +1,122 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/pages/chat_room/message_menu_actions.dart';
+
+ChatMessage _message({
+  String body = 'hello',
+  String? eventId = r'$event',
+  bool isMe = false,
+  bool isSystem = false,
+  bool canEdit = false,
+  bool canDelete = false,
+  bool canForward = true,
+  bool canPin = false,
+  bool isPinned = false,
+  bool isSticker = false,
+  String? imageSource,
+  String? audioSource,
+  ChatMessageSendState? sendState,
+}) => ChatMessage(
+  id: 'id',
+  eventId: eventId,
+  senderId: '@l62_b:localhost',
+  senderName: 'l62_b',
+  body: body,
+  timestamp: DateTime(2026),
+  isMe: isMe,
+  isSystem: isSystem,
+  canEdit: canEdit,
+  canDelete: canDelete,
+  canForward: canForward,
+  canPin: canPin,
+  isPinned: isPinned,
+  isSticker: isSticker,
+  imageSource: imageSource,
+  audioSource: audioSource,
+  sendState: sendState,
+);
+
+MessageMenuActions _actionsFor(
+  ChatMessage message, {
+  bool canReplyInThread = true,
+  bool canTranscribe = false,
+}) => MessageMenuActions.forMessage(
+  message,
+  canReplyInThread: canReplyInThread,
+  canTranscribe: canTranscribe,
+);
+
+void main() {
+  test('own text message keeps frequent actions at the top level', () {
+    final actions = _actionsFor(
+      _message(isMe: true, canEdit: true, canDelete: true, canPin: true),
+    );
+
+    expect(actions.primary, [
+      MessageMenuAction.reply,
+      MessageMenuAction.replyInThread,
+      MessageMenuAction.edit,
+      MessageMenuAction.copy,
+      MessageMenuAction.forward,
+      MessageMenuAction.delete,
+    ]);
+    expect(actions.more, [
+      MessageMenuAction.selectText,
+      MessageMenuAction.select,
+      MessageMenuAction.pin,
+    ]);
+  });
+
+  test("someone else's message can be reported, pinned one unpinned", () {
+    final actions = _actionsFor(
+      _message(canPin: true, isPinned: true),
+      canReplyInThread: false,
+    );
+
+    expect(actions.primary, [
+      MessageMenuAction.reply,
+      MessageMenuAction.copy,
+      MessageMenuAction.forward,
+    ]);
+    expect(actions.more, [
+      MessageMenuAction.selectText,
+      MessageMenuAction.select,
+      MessageMenuAction.unpin,
+      MessageMenuAction.report,
+    ]);
+  });
+
+  test('stickers and voice messages surface their own action', () {
+    final sticker = _actionsFor(
+      _message(
+        body: 'cat',
+        isSticker: true,
+        imageSource: '{"url":"mxc://localhost/cat"}',
+      ),
+    );
+    expect(sticker.primary, contains(MessageMenuAction.addToMyStickers));
+    expect(sticker.primary, isNot(contains(MessageMenuAction.copy)));
+    expect(sticker.more, isNot(contains(MessageMenuAction.selectText)));
+
+    final voice = _actionsFor(
+      _message(body: '', audioSource: '{"url":"mxc://localhost/a"}'),
+      canTranscribe: true,
+    );
+    expect(voice.primary, contains(MessageMenuAction.transcribeAudio));
+    expect(voice.primary, isNot(contains(MessageMenuAction.copy)));
+  });
+
+  test('a local echo offers no event-based actions', () {
+    final actions = _actionsFor(
+      _message(
+        eventId: null,
+        isMe: true,
+        canForward: false,
+        sendState: ChatMessageSendState.sending,
+      ),
+    );
+
+    expect(actions.primary, [MessageMenuAction.copy]);
+    expect(actions.more, [MessageMenuAction.selectText]);
+  });
+}

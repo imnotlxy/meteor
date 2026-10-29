@@ -1572,7 +1572,7 @@
   "messageCopied": "Message copied",
   "messageActionReply": "Reply",
   "messageActionReplyInThread": "Reply in thread",
-  "messageActionCopy": "Copy message",
+  "messageActionCopy": "Copy",
   "messageActionSelectText": "Select text",
   "messageActionForward": "Forward",
   "messageActionSelect": "Select",
@@ -1583,8 +1583,12 @@
   "messageActionUnpin": "Unpin",
   "messageActionAddToStickers": "Add to my stickers",
   "messageActionTranscribe": "Transcribe audio",
-  "messageActionReport": "Report message",
-  "messageActionDelete": "Delete message",
+  "messageActionMore": "More",
+  "@messageActionMore": {
+    "description": "Message context menu row that reveals the less frequent actions."
+  },
+  "messageActionReport": "Report",
+  "messageActionDelete": "Delete",
   "messageReportTitle": "Report message?",
   "messageReportExplanation": "This sends the message and your reason to your homeserver administrators.",
   "messageReportReasonLabel": "Reason (optional)",

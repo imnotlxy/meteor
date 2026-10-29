@@ -4194,7 +4194,7 @@ abstract class AppLocalizations {
   /// No description provided for @messageActionCopy.
   ///
   /// In en, this message translates to:
-  /// **'Copy message'**
+  /// **'Copy'**
   String get messageActionCopy;
 
   /// No description provided for @messageActionSelectText.
@@ -4239,16 +4239,22 @@ abstract class AppLocalizations {
   /// **'Transcribe audio'**
   String get messageActionTranscribe;
 
+  /// Message context menu row that reveals the less frequent actions.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get messageActionMore;
+
   /// No description provided for @messageActionReport.
   ///
   /// In en, this message translates to:
-  /// **'Report message'**
+  /// **'Report'**
   String get messageActionReport;
 
   /// No description provided for @messageActionDelete.
   ///
   /// In en, this message translates to:
-  /// **'Delete message'**
+  /// **'Delete'**
   String get messageActionDelete;
 
   /// No description provided for @messageReportTitle.

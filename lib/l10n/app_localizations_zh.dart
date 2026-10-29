@@ -2514,7 +2514,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageActionReplyInThread => 'Reply in thread';
 
   @override
-  String get messageActionCopy => 'Copy message';
+  String get messageActionCopy => 'Copy';
 
   @override
   String get messageActionSelectText => 'Select text';
@@ -2538,10 +2538,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageActionTranscribe => 'Transcribe audio';
 
   @override
-  String get messageActionReport => 'Report message';
+  String get messageActionMore => 'More';
 
   @override
-  String get messageActionDelete => 'Delete message';
+  String get messageActionReport => 'Report';
+
+  @override
+  String get messageActionDelete => 'Delete';
 
   @override
   String get messageReportTitle => 'Report message?';
@@ -5834,7 +5837,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageActionReplyInThread => '在讨论串中回复';
 
   @override
-  String get messageActionCopy => '复制消息';
+  String get messageActionCopy => '复制';
 
   @override
   String get messageActionSelectText => '选择文本';
@@ -5858,10 +5861,13 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageActionTranscribe => '语音转文字';
 
   @override
-  String get messageActionReport => '举报消息';
+  String get messageActionMore => '更多';
 
   @override
-  String get messageActionDelete => '删除消息';
+  String get messageActionReport => '举报';
+
+  @override
+  String get messageActionDelete => '删除';
 
   @override
   String get messageReportTitle => '要举报此消息吗？';

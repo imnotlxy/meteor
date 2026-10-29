@@ -1,21 +1,7 @@
 part of 'chat_room_page.dart';
 
-enum _MessageContextAction {
-  reply,
-  replyInThread,
-  edit,
-  selectText,
-  copy,
-  forward,
-  select,
-  pin,
-  unpin,
-  report,
-  delete,
-  transcribeAudio,
-  addToMyStickers,
-  moreEmoji,
-}
+/// Popped by the quick reaction bar to open the full emoji picker.
+enum _ReactionBarAction { moreEmoji }
 
 TextStyle _messageBodyStyleForMessage(
   ChatMessage message,
@@ -593,28 +579,38 @@ class _MessageBubble extends StatelessWidget {
                         onTapUnsent: () => _showUnsentMessageActions(context),
                       ),
                     Flexible(
-                      child: GestureDetector(
-                        onTap: message.hasUnsentActions
-                            ? () => _showUnsentMessageActions(context)
-                            : null,
-                        onLongPressStart: (details) =>
-                            _showContextMenu(context, details.globalPosition),
-                        onSecondaryTapDown: (details) =>
-                            _showContextMenu(context, details.globalPosition),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-                          child: Container(
-                            padding: bubblePadding,
-                            decoration: isBareSticker
-                                ? null
-                                : BoxDecoration(
-                                    color: bubbleColor,
-                                    borderRadius: _bubbleRadius(),
-                                  ),
-                            clipBehavior: isBareSticker
-                                ? Clip.none
-                                : Clip.antiAlias,
-                            child: bubbleContent,
+                      child: Builder(
+                        builder: (bubbleContext) => GestureDetector(
+                          onTap: message.hasUnsentActions
+                              ? () => _showUnsentMessageActions(context)
+                              : null,
+                          onLongPressStart: (details) => _showContextMenu(
+                            bubbleContext,
+                            details.globalPosition,
+                            fromPointer: false,
+                          ),
+                          onSecondaryTapDown: (details) => _showContextMenu(
+                            bubbleContext,
+                            details.globalPosition,
+                            fromPointer: true,
+                          ),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: maxBubbleWidth,
+                            ),
+                            child: Container(
+                              padding: bubblePadding,
+                              decoration: isBareSticker
+                                  ? null
+                                  : BoxDecoration(
+                                      color: bubbleColor,
+                                      borderRadius: _bubbleRadius(),
+                                    ),
+                              clipBehavior: isBareSticker
+                                  ? Clip.none
+                                  : Clip.antiAlias,
+                              child: bubbleContent,
+                            ),
                           ),
                         ),
                       ),
@@ -772,14 +768,22 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
-  Future<void> _showContextMenu(BuildContext context, Offset position) async {
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset position, {
+    required bool fromPointer,
+  }) async {
     unawaited(HapticFeedback.mediumImpact());
-    Object? action = await _showCompactContextMenu(context, position);
+    Object? action = await _showCompactContextMenu(
+      context,
+      position,
+      fromPointer: fromPointer,
+    );
     if (!context.mounted || action == null) {
       return;
     }
 
-    if (action == _MessageContextAction.moreEmoji) {
+    if (action == _ReactionBarAction.moreEmoji) {
       action = await _showEmojiPickerContextMenu(context, position);
       if (!context.mounted || action == null) {
         return;
@@ -795,21 +799,24 @@ class _MessageBubble extends StatelessWidget {
       return;
     }
 
+    if (action is! MessageMenuAction) {
+      return;
+    }
     switch (action) {
-      case _MessageContextAction.reply:
+      case MessageMenuAction.reply:
         onReplyToMessage(message);
-      case _MessageContextAction.replyInThread:
+      case MessageMenuAction.replyInThread:
         final eventId = message.eventId;
         if (eventId != null) {
           onReplyInThread?.call(eventId);
         }
-      case _MessageContextAction.edit:
+      case MessageMenuAction.edit:
         onEditMessage(message);
-      case _MessageContextAction.selectText:
+      case MessageMenuAction.selectText:
         await _showTextSelectionSheet(context);
-      case _MessageContextAction.copy:
+      case MessageMenuAction.copy:
         await _copyMessageBody(context);
-      case _MessageContextAction.forward:
+      case MessageMenuAction.forward:
         final summary = await showForwardMessagePage(
           context,
           sourceRoomId: roomId,
@@ -820,15 +827,15 @@ class _MessageBubble extends StatelessWidget {
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text(summary)));
         }
-      case _MessageContextAction.select:
+      case MessageMenuAction.select:
         onSelectMessage(message);
-      case _MessageContextAction.pin:
+      case MessageMenuAction.pin:
         await _setPinned(context, isPinned: true);
-      case _MessageContextAction.unpin:
+      case MessageMenuAction.unpin:
         await _setPinned(context, isPinned: false);
-      case _MessageContextAction.report:
+      case MessageMenuAction.report:
         await _confirmAndReportMessage(context);
-      case _MessageContextAction.delete:
+      case MessageMenuAction.delete:
         final eventId = message.eventId;
         if (eventId == null) {
           return;
@@ -855,15 +862,13 @@ class _MessageBubble extends StatelessWidget {
             );
           }
         }
-      case _MessageContextAction.transcribeAudio:
+      case MessageMenuAction.transcribeAudio:
         await _MessageAudioTranscriptionRepository.instance.transcribe(
           roomId: roomId,
           message: message,
         );
-      case _MessageContextAction.addToMyStickers:
+      case MessageMenuAction.addToMyStickers:
         await _addStickerToUserPack(context);
-      case _MessageContextAction.moreEmoji:
-        break;
     }
   }
 
@@ -935,116 +940,104 @@ class _MessageBubble extends StatelessWidget {
     }
   }
 
+  /// The visible part of the bubble, kept clear of the scrim while the menu
+  /// is open. Clipping to the timeline keeps a bubble scrolled half under the
+  /// app bar from punching a hole through the bar.
+  Rect _bubbleRect(BuildContext context, Offset position) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) {
+      return Rect.fromLTWH(position.dx, position.dy, 0, 0);
+    }
+    final bubble = box.localToGlobal(Offset.zero) & box.size;
+    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+    if (viewport is! RenderBox || !viewport.hasSize) {
+      return bubble;
+    }
+    final visible = viewport.localToGlobal(Offset.zero) & viewport.size;
+    return visible.overlaps(bubble) ? bubble.intersect(visible) : bubble;
+  }
+
   Future<Object?> _showCompactContextMenu(
     BuildContext context,
-    Offset position,
-  ) {
+    Offset position, {
+    required bool fromPointer,
+  }) {
     final l10n = context.l10n;
-    return showPopDialogMenu<Object>(
+    final actions = MessageMenuActions.forMessage(
+      message,
+      canReplyInThread: onReplyInThread != null,
+      canTranscribe: _MessageAudioTranscriptionRepository.isSupported,
+    );
+    AnchoredMenuAction<Object> entry(MessageMenuAction action) {
+      final (icon, label) = switch (action) {
+        MessageMenuAction.reply => (
+          Icons.reply_rounded,
+          l10n.messageActionReply,
+        ),
+        MessageMenuAction.replyInThread => (
+          Icons.forum_outlined,
+          l10n.messageActionReplyInThread,
+        ),
+        MessageMenuAction.edit => (Icons.edit_outlined, l10n.edit),
+        MessageMenuAction.copy => (Icons.copy_outlined, l10n.messageActionCopy),
+        MessageMenuAction.forward => (
+          Icons.forward_outlined,
+          l10n.messageActionForward,
+        ),
+        MessageMenuAction.addToMyStickers => (
+          Icons.bookmark_add_outlined,
+          l10n.messageActionAddToStickers,
+        ),
+        MessageMenuAction.transcribeAudio => (
+          Icons.record_voice_over_outlined,
+          l10n.messageActionTranscribe,
+        ),
+        MessageMenuAction.delete => (
+          Icons.delete_outline,
+          l10n.messageActionDelete,
+        ),
+        MessageMenuAction.selectText => (
+          Icons.text_fields_rounded,
+          l10n.messageActionSelectText,
+        ),
+        MessageMenuAction.select => (
+          Icons.check_circle_outline,
+          l10n.messageActionSelect,
+        ),
+        MessageMenuAction.pin => (
+          Icons.push_pin_outlined,
+          l10n.messageActionPin,
+        ),
+        MessageMenuAction.unpin => (
+          Icons.push_pin_rounded,
+          l10n.messageActionUnpin,
+        ),
+        MessageMenuAction.report => (
+          Icons.flag_outlined,
+          l10n.messageActionReport,
+        ),
+      };
+      return AnchoredMenuAction<Object>(
+        value: action,
+        icon: icon,
+        label: label,
+        destructive:
+            action == MessageMenuAction.delete ||
+            action == MessageMenuAction.report,
+      );
+    }
+
+    return showAnchoredContextMenu<Object>(
       context: context,
-      position: _menuPosition(position),
-      constraints: const BoxConstraints(minWidth: 112, maxWidth: 360),
-      items: popDialogMenuGroups([
-        [
-          _PlainPopupMenuEntry(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: _QuickReactionMenuRow(
-              canReact: message.eventId != null && !message.isSystem,
-              isReactionPending: _isReactionPending,
-            ),
-          ),
-        ],
-        [
-          if (message.eventId != null)
-            PopDialogMenuItem(
-              value: _MessageContextAction.reply,
-              icon: Icons.reply_rounded,
-              label: l10n.messageActionReply,
-            ),
-          if (onReplyInThread != null &&
-              message.eventId != null &&
-              message.sendState == null)
-            PopDialogMenuItem(
-              value: _MessageContextAction.replyInThread,
-              icon: Icons.forum_outlined,
-              label: l10n.messageActionReplyInThread,
-            ),
-          if (message.canEdit && message.eventId != null)
-            PopDialogMenuItem(
-              value: _MessageContextAction.edit,
-              icon: Icons.edit_rounded,
-              label: l10n.edit,
-            ),
-        ],
-        [
-          if (message.body.isNotEmpty && !message.isSticker) ...[
-            PopDialogMenuItem(
-              value: _MessageContextAction.copy,
-              icon: Icons.copy_outlined,
-              label: l10n.messageActionCopy,
-            ),
-            PopDialogMenuItem(
-              value: _MessageContextAction.selectText,
-              icon: Icons.text_fields_rounded,
-              label: l10n.messageActionSelectText,
-            ),
-          ],
-          if (message.canForward)
-            PopDialogMenuItem(
-              value: _MessageContextAction.forward,
-              icon: Icons.forward_outlined,
-              label: l10n.messageActionForward,
-            ),
-          if (MessageSelectionController.isSelectable(message))
-            PopDialogMenuItem(
-              value: _MessageContextAction.select,
-              icon: Icons.check_circle_outline,
-              label: l10n.messageActionSelect,
-            ),
-          if (message.canPin && message.eventId != null)
-            PopDialogMenuItem(
-              value: message.isPinned
-                  ? _MessageContextAction.unpin
-                  : _MessageContextAction.pin,
-              icon: message.isPinned
-                  ? Icons.push_pin_outlined
-                  : Icons.push_pin_rounded,
-              label: message.isPinned
-                  ? l10n.messageActionUnpin
-                  : l10n.messageActionPin,
-            ),
-          if (message.isSticker && message.plainImageUrl != null)
-            PopDialogMenuItem(
-              value: _MessageContextAction.addToMyStickers,
-              icon: Icons.bookmark_add_outlined,
-              label: l10n.messageActionAddToStickers,
-            ),
-          if (message.hasAudio &&
-              _MessageAudioTranscriptionRepository.isSupported)
-            PopDialogMenuItem(
-              value: _MessageContextAction.transcribeAudio,
-              icon: Icons.record_voice_over_outlined,
-              label: l10n.messageActionTranscribe,
-            ),
-        ],
-        [
-          if (!message.isMe && !message.isSystem && message.eventId != null)
-            PopDialogMenuItem(
-              value: _MessageContextAction.report,
-              icon: Icons.flag_outlined,
-              label: l10n.messageActionReport,
-              destructive: true,
-            ),
-          if (message.canDelete && message.eventId != null)
-            PopDialogMenuItem(
-              value: _MessageContextAction.delete,
-              icon: Icons.delete_outline,
-              label: l10n.messageActionDelete,
-              destructive: true,
-            ),
-        ],
-      ]),
+      anchorRect: _bubbleRect(context, position),
+      pointerPosition: fromPointer ? position : null,
+      alignEnd: message.isMe,
+      reactionBar: message.eventId != null && !message.isSystem
+          ? _QuickReactionMenuRow(isReactionPending: _isReactionPending)
+          : null,
+      actions: actions.primary.map(entry).toList(),
+      moreActions: actions.more.map(entry).toList(),
+      moreLabel: l10n.messageActionMore,
     );
   }
 
@@ -1512,16 +1505,14 @@ class _PlainPopupMenuEntryState extends State<_PlainPopupMenuEntry> {
   }
 }
 
+/// The quick reaction pill of the message context menu. Pops the picked
+/// emoji, or [_ReactionBarAction.moreEmoji] to open the full picker.
 class _QuickReactionMenuRow extends StatelessWidget {
-  final bool canReact;
   final bool Function(String emoji) isReactionPending;
 
   static const _buttonSize = 36.0;
 
-  const _QuickReactionMenuRow({
-    required this.canReact,
-    required this.isReactionPending,
-  });
+  const _QuickReactionMenuRow({required this.isReactionPending});
 
   @override
   Widget build(BuildContext context) {
@@ -1533,7 +1524,7 @@ class _QuickReactionMenuRow extends StatelessWidget {
           _EmojiMenuButton(
             emoji: emoji,
             size: _buttonSize,
-            enabled: canReact && !isReactionPending(emoji),
+            enabled: !isReactionPending(emoji),
             onSelected: (emoji) => Navigator.of(context).pop(emoji),
           ),
         IconButton(
@@ -1548,9 +1539,8 @@ class _QuickReactionMenuRow extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           icon: const Icon(Icons.add_reaction_outlined),
-          onPressed: canReact
-              ? () => Navigator.of(context).pop(_MessageContextAction.moreEmoji)
-              : null,
+          onPressed: () =>
+              Navigator.of(context).pop(_ReactionBarAction.moreEmoji),
         ),
       ],
     );

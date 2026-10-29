@@ -2514,7 +2514,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageActionReplyInThread => 'Reply in thread';
 
   @override
-  String get messageActionCopy => 'Copy message';
+  String get messageActionCopy => 'Copy';
 
   @override
   String get messageActionSelectText => 'Select text';
@@ -2538,10 +2538,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageActionTranscribe => 'Transcribe audio';
 
   @override
-  String get messageActionReport => 'Report message';
+  String get messageActionMore => 'More';
 
   @override
-  String get messageActionDelete => 'Delete message';
+  String get messageActionReport => 'Report';
+
+  @override
+  String get messageActionDelete => 'Delete';
 
   @override
   String get messageReportTitle => 'Report message?';
