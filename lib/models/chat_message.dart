@@ -99,12 +99,17 @@ class ChatPoll {
 
 /// Delivery state of an outgoing local echo; `null` on [ChatMessage] means the
 /// server has acknowledged the event.
+///
+/// [waiting] means the room's send queue is paused, e.g. after a transient
+/// failure; it resumes on its own, so it is not shown as an error.
 enum ChatMessageSendState {
   sending,
+  waiting,
   failed;
 
   static ChatMessageSendState? fromJson(String? value) => switch (value) {
     'sending' => ChatMessageSendState.sending,
+    'waiting' => ChatMessageSendState.waiting,
     'failed' => ChatMessageSendState.failed,
     _ => null,
   };
@@ -165,6 +170,10 @@ class ChatMessage {
   bool get isSending => sendState == ChatMessageSendState.sending;
 
   bool get isSendFailed => sendState == ChatMessageSendState.failed;
+
+  /// Waiting and failed local echoes can be retried or discarded.
+  bool get hasUnsentActions =>
+      sendState == ChatMessageSendState.waiting || isSendFailed;
 
   bool get hasImage => imageSource != null;
 

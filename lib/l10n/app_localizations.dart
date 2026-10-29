@@ -4371,6 +4371,12 @@ abstract class AppLocalizations {
   /// **'Not delivered. Show options.'**
   String get messageNotDeliveredShowOptions;
 
+  /// No description provided for @messageWaitingToSendShowOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to send. Show options.'**
+  String get messageWaitingToSendShowOptions;
+
   /// No description provided for @messageNotDeliveredTapToRetry.
   ///
   /// In en, this message translates to:

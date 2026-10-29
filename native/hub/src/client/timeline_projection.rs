@@ -152,6 +152,7 @@ pub(super) fn timeline_item_to_chat_message(
     own_user_id: &UserId,
     poll_results: &HashMap<String, PollResultData>,
     pinned_event_ids: &HashSet<String>,
+    send_queue_paused: bool,
 ) -> Option<ChatMessageData> {
     let event = item.as_event()?;
     let content = event.content();
@@ -338,13 +339,33 @@ pub(super) fn timeline_item_to_chat_message(
         read_receipt_user_ids,
         reply_to_event_id,
         thread_summary: content.thread_summary().map(chat_thread_summary_data),
-        send_state: event.send_state().and_then(|state| match state {
-            EventSendState::NotSentYet { .. } => Some(ChatMessageSendState::Sending),
-            EventSendState::SendingFailed { .. } => Some(ChatMessageSendState::Failed),
-            EventSendState::Sent { .. } => None,
-        }),
+        send_state: event
+            .send_state()
+            .and_then(|state| chat_message_send_state(state, send_queue_paused)),
         transaction_id: event.transaction_id().map(ToString::to_string),
     })
+}
+
+/// A recoverable failure keeps the request queued and the room's send queue
+/// resumes on its own, so only a wedged request is shown as failed.
+fn chat_message_send_state(
+    state: &EventSendState,
+    send_queue_paused: bool,
+) -> Option<ChatMessageSendState> {
+    match state {
+        EventSendState::Sent { .. } => None,
+        EventSendState::SendingFailed {
+            is_recoverable: false,
+            ..
+        } => Some(ChatMessageSendState::Failed),
+        EventSendState::NotSentYet { .. } | EventSendState::SendingFailed { .. } => {
+            Some(if send_queue_paused {
+                ChatMessageSendState::Waiting
+            } else {
+                ChatMessageSendState::Sending
+            })
+        }
+    }
 }
 
 pub(super) fn sender_name_and_avatar(
@@ -1017,7 +1038,10 @@ pub(super) fn pinned_events_change_text(
 
 #[cfg(test)]
 mod tests {
-    use super::{pinned_events_change_text, reply_to_event_id_from_event_json};
+    use super::{
+        chat_message_send_state, pinned_events_change_text, reply_to_event_id_from_event_json,
+    };
+    use crate::dto::ChatMessageSendState;
     use matrix_sdk::ruma::{
         OwnedEventId,
         events::{
@@ -1027,8 +1051,9 @@ mod tests {
             },
         },
     };
-    use matrix_sdk_ui::timeline::RoomPinnedEventsChange;
+    use matrix_sdk_ui::timeline::{EventSendState, RoomPinnedEventsChange};
     use serde_json::json;
+    use std::sync::Arc;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -1124,5 +1149,52 @@ mod tests {
             reply_to_event_id_from_event_json(&event).as_deref(),
             Some("$quoted")
         );
+    }
+
+    fn sending_failed(is_recoverable: bool) -> EventSendState {
+        EventSendState::SendingFailed {
+            error: Arc::new(matrix_sdk::Error::ConcurrentRequestFailed),
+            is_recoverable,
+        }
+    }
+
+    #[test]
+    fn local_echoes_in_a_paused_queue_are_waiting() {
+        let not_sent_yet = EventSendState::NotSentYet { progress: None };
+        assert_eq!(
+            chat_message_send_state(&not_sent_yet, false),
+            Some(ChatMessageSendState::Sending)
+        );
+        assert_eq!(
+            chat_message_send_state(&not_sent_yet, true),
+            Some(ChatMessageSendState::Waiting)
+        );
+    }
+
+    #[test]
+    fn only_wedged_requests_read_as_failed() {
+        assert_eq!(
+            chat_message_send_state(&sending_failed(true), true),
+            Some(ChatMessageSendState::Waiting)
+        );
+        assert_eq!(
+            chat_message_send_state(&sending_failed(true), false),
+            Some(ChatMessageSendState::Sending)
+        );
+        for paused in [false, true] {
+            assert_eq!(
+                chat_message_send_state(&sending_failed(false), paused),
+                Some(ChatMessageSendState::Failed)
+            );
+        }
+    }
+
+    #[test]
+    fn sent_events_have_no_send_state() -> TestResult {
+        let sent = EventSendState::Sent {
+            event_id: OwnedEventId::try_from("$sent:localhost")?,
+        };
+        assert_eq!(chat_message_send_state(&sent, true), None);
+        Ok(())
     }
 }

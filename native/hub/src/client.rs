@@ -13,6 +13,7 @@ mod push;
 mod reaction_shortcodes;
 mod room_latest_message;
 mod rooms;
+mod send_queue;
 mod session;
 mod spaces;
 mod spoilers;

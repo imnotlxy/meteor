@@ -590,11 +590,11 @@ class _MessageBubble extends StatelessWidget {
                     if (message.sendState != null)
                       _SendStatusSlot(
                         state: message.sendState!,
-                        onTapFailed: () => _showUnsentMessageActions(context),
+                        onTapUnsent: () => _showUnsentMessageActions(context),
                       ),
                     Flexible(
                       child: GestureDetector(
-                        onTap: message.isSendFailed
+                        onTap: message.hasUnsentActions
                             ? () => _showUnsentMessageActions(context)
                             : null,
                         onLongPressStart: (details) =>
@@ -1868,17 +1868,24 @@ Widget messageReactionChipsForTesting({
   );
 }
 
+@visibleForTesting
+Widget sendStatusSlotForTesting({
+  required ChatMessageSendState state,
+  required VoidCallback onTapUnsent,
+}) => _SendStatusSlot(state: state, onTapUnsent: onTapUnsent);
+
 /// Sits to the left of an outgoing bubble while the message is a local echo:
-/// a spinner while sending, an error icon after failure. Nothing is rendered
-/// once the server acknowledges the event.
+/// a spinner while sending, a quiet clock while the room's send queue is
+/// paused, an error icon after failure. Nothing is rendered once the server
+/// acknowledges the event.
 class _SendStatusSlot extends StatelessWidget {
   static const double _width = 20;
   static const double _gap = 6;
 
   final ChatMessageSendState state;
-  final VoidCallback onTapFailed;
+  final VoidCallback onTapUnsent;
 
-  const _SendStatusSlot({required this.state, required this.onTapFailed});
+  const _SendStatusSlot({required this.state, required this.onTapUnsent});
 
   @override
   Widget build(BuildContext context) {
@@ -1896,12 +1903,25 @@ class _SendStatusSlot extends StatelessWidget {
           ),
         ),
       ),
+      ChatMessageSendState.waiting => Semantics(
+        key: const ValueKey(ChatMessageSendState.waiting),
+        button: true,
+        label: context.l10n.messageWaitingToSendShowOptions,
+        child: GestureDetector(
+          onTap: onTapUnsent,
+          child: Icon(
+            Icons.schedule_rounded,
+            size: 16,
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
       ChatMessageSendState.failed => Semantics(
         key: const ValueKey(ChatMessageSendState.failed),
         button: true,
         label: context.l10n.messageNotDeliveredShowOptions,
         child: GestureDetector(
-          onTap: onTapFailed,
+          onTap: onTapUnsent,
           child: Icon(Icons.error_rounded, size: 20, color: colorScheme.error),
         ),
       ),

@@ -2615,6 +2615,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageNotDeliveredShowOptions => 'Not delivered. Show options.';
 
   @override
+  String get messageWaitingToSendShowOptions =>
+      'Waiting to send. Show options.';
+
+  @override
   String get messageNotDeliveredTapToRetry => 'Not delivered · Tap to retry';
 
   @override
@@ -5569,6 +5573,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageNotDeliveredShowOptions => '发送失败。显示选项。';
+
+  @override
+  String get messageWaitingToSendShowOptions => '等待发送。显示选项。';
 
   @override
   String get messageNotDeliveredTapToRetry => '发送失败 · 点按重试';

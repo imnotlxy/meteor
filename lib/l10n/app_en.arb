@@ -1623,6 +1623,7 @@
   },
   "messageSending": "Sending",
   "messageNotDeliveredShowOptions": "Not delivered. Show options.",
+  "messageWaitingToSendShowOptions": "Waiting to send. Show options.",
   "messageNotDeliveredTapToRetry": "Not delivered · Tap to retry",
   "messageDeleteTitle": "{count, plural, =1{Delete message?} other{Delete {count} messages?}}",
   "@messageDeleteTitle": {

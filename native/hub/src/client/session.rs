@@ -3,6 +3,7 @@
 use super::{
     presence::{clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker},
     rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
+    send_queue::spawn_send_queue_resumer,
     spaces::clear_space_state,
     sync::{
         emit_current_sync_state, ensure_sliding_sync_supported, start_sync_service,
@@ -1011,6 +1012,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     spawn_room_list_refresh_worker(client.clone(), cancel.clone());
     spawn_presence_batch_worker(cancel.clone());
     spawn_own_presence_heartbeat(client.clone(), cancel.clone());
+    spawn_send_queue_resumer(client.clone(), cancel.clone());
     start_sync_service(client.clone(), cancel.clone()).await?;
 
     spawn_recovery_state_listener(client.clone(), cancel.clone());

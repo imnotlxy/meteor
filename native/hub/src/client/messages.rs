@@ -5,6 +5,7 @@ use super::{
     reaction_shortcodes::{
         SHORTCODE_FIELD, is_image_reaction_key, remember_sent_shortcode, wire_shortcode,
     },
+    send_queue::resume_room_send_queue,
     session::current_client,
     spoilers::{
         MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, MediaSpoiler,
@@ -569,7 +570,7 @@ pub async fn retry_room_message(
             .await
             .map_err(|error| format!("Failed to retry message: {error}"))?;
     }
-    timeline.room().send_queue().set_enabled(true);
+    resume_room_send_queue(timeline.room());
     Ok(())
 }
 
@@ -582,11 +583,15 @@ pub async fn discard_unsent_room_message(
         return Err("Room timeline is not available".to_string());
     };
     let item_id = TimelineEventItemId::TransactionId(transaction_id.into());
-    room_timeline
-        .timeline
+    let timeline = &room_timeline.timeline;
+    timeline
         .redact(&item_id, None)
         .await
-        .map_err(|error| format!("Failed to discard message: {error}"))
+        .map_err(|error| format!("Failed to discard message: {error}"))?;
+    // Discarding the message that paused the queue is how the user unblocks
+    // the ones waiting behind it.
+    resume_room_send_queue(timeline.room());
+    Ok(())
 }
 
 async fn local_echo_by_transaction_id(

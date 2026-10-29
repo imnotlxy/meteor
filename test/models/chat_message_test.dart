@@ -58,6 +58,31 @@ void main() {
 
     expect(message.replyToEventId, r'$original');
     expect(message.isSending, isTrue);
+    expect(message.hasUnsentActions, isFalse);
+  });
+
+  test('waiting and failed local echoes offer retry and discard', () {
+    expect(
+      ChatMessageSendState.fromJson('waiting'),
+      ChatMessageSendState.waiting,
+    );
+    for (final (state, hasActions) in const [
+      (ChatMessageSendState.sending, false),
+      (ChatMessageSendState.waiting, true),
+      (ChatMessageSendState.failed, true),
+      (null, false),
+    ]) {
+      final message = ChatMessage(
+        id: 'id',
+        senderId: '@me:localhost',
+        senderName: 'me',
+        body: 'hello',
+        timestamp: DateTime(2026),
+        isMe: true,
+        sendState: state,
+      );
+      expect(message.hasUnsentActions, hasActions, reason: '$state');
+    }
   });
 
   test('stickers preview as stickers and expose their mxc URI', () {

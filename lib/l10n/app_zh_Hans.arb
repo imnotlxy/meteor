@@ -710,6 +710,7 @@
   "messageCustomEmojiTab": "自定义",
   "messageSending": "发送中",
   "messageNotDeliveredShowOptions": "发送失败。显示选项。",
+  "messageWaitingToSendShowOptions": "等待发送。显示选项。",
   "messageNotDeliveredTapToRetry": "发送失败 · 点按重试",
   "messageDeleteTitle": "{count, plural, other{要删除 {count} 条消息吗？}}",
   "messageDeleteExplanation": "{count, plural, other{将为此房间内的所有人删除，且无法撤销。}}",

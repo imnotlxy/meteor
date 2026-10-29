@@ -2615,6 +2615,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageNotDeliveredShowOptions => 'Not delivered. Show options.';
 
   @override
+  String get messageWaitingToSendShowOptions =>
+      'Waiting to send. Show options.';
+
+  @override
   String get messageNotDeliveredTapToRetry => 'Not delivered · Tap to retry';
 
   @override

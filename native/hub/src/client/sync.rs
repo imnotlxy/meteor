@@ -11,6 +11,7 @@ use super::{
     describe_error,
     rooms::{request_room_list_refresh, retry_failed_read_receipts},
     root_cause,
+    send_queue::resume_all_send_queues,
 };
 use crate::dto::{SyncState, SyncStatusData};
 use crate::error::{ErrorCode, HubError, HubResult};
@@ -351,7 +352,7 @@ impl SyncSupervisor {
     fn on_recovered(&self) {
         let client = self.client.clone();
         tokio::spawn(async move {
-            client.send_queue().set_enabled(true).await;
+            resume_all_send_queues(&client).await;
         });
         retry_failed_read_receipts(true);
     }

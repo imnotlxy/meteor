@@ -4,6 +4,7 @@ use super::{
     pinned_messages::{self, pinned_event_id_set},
     reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
     rooms::{push_room_list_update, push_room_summary_update},
+    send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
     session::current_client,
     sync::subscribe_to_room,
     timeline_projection::{
@@ -263,13 +264,20 @@ async fn create_room_timeline(
     );
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
     let mut room_info_stream = room.subscribe_info();
+    let mut send_queue_pause_changes = subscribe_to_send_queue_pause_changes();
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
     let mut permissions = room_message_permissions(&room).await;
     let mut pinned_event_ids = pinned_event_id_set(&room);
+    let mut send_queue_paused = is_send_queue_paused(&room);
     let own_user_id = room.own_user_id().to_owned();
     resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref)).await;
-    let initial_messages =
-        timeline_items_to_chat_messages(&items, permissions, &own_user_id, &pinned_event_ids);
+    let initial_messages = timeline_items_to_chat_messages(
+        &items,
+        permissions,
+        &own_user_id,
+        &pinned_event_ids,
+        send_queue_paused,
+    );
     let mut snapshot_items = SnapshotItems::from_messages(&initial_messages);
     snapshot_items.publish(&key);
     let messages = Arc::new(RwLock::new(initial_messages));
@@ -296,15 +304,25 @@ async fn create_room_timeline(
                     }
                     Vec::new()
                 }
+                pause_change = send_queue_pause_changes.changed() => {
+                    if pause_change.is_err() {
+                        break;
+                    }
+                    Vec::new()
+                }
             };
-            // Pins and power levels change flags on messages the diffs don't
-            // touch, so those are re-projected as a whole.
+            // Pins, power levels and a paused send queue change flags on
+            // messages the diffs don't touch, so those are re-projected as a
+            // whole.
             let next_permissions = room_message_permissions(&stream_room).await;
             let next_pinned_event_ids = pinned_event_id_set(&stream_room);
-            let needs_reprojection =
-                next_permissions != permissions || next_pinned_event_ids != pinned_event_ids;
+            let next_send_queue_paused = is_send_queue_paused(&stream_room);
+            let needs_reprojection = next_permissions != permissions
+                || next_pinned_event_ids != pinned_event_ids
+                || next_send_queue_paused != send_queue_paused;
             permissions = next_permissions;
             pinned_event_ids = next_pinned_event_ids;
+            send_queue_paused = next_send_queue_paused;
             if diffs.is_empty() && !needs_reprojection {
                 continue;
             }
@@ -318,6 +336,7 @@ async fn create_room_timeline(
                     permissions,
                     &stream_own_user_id,
                     &pinned_event_ids,
+                    send_queue_paused,
                 );
                 if needs_reprojection {
                     let reprojected = timeline_items_to_chat_messages(
@@ -325,6 +344,7 @@ async fn create_room_timeline(
                         permissions,
                         &stream_own_user_id,
                         &pinned_event_ids,
+                        send_queue_paused,
                     );
                     if reprojected != *messages {
                         *messages = reprojected.clone();
@@ -424,6 +444,7 @@ fn apply_timeline_diffs(
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
     pinned_event_ids: &HashSet<String>,
+    send_queue_paused: bool,
 ) -> Vec<MessageListDiff> {
     let mut message_diffs = Vec::new();
     let mut should_rebuild_for_poll_update = false;
@@ -434,6 +455,7 @@ fn apply_timeline_diffs(
             own_user_id,
             &HashMap::new(),
             pinned_event_ids,
+            send_queue_paused,
         )
     };
 
@@ -588,6 +610,7 @@ fn apply_timeline_diffs(
                     permissions,
                     own_user_id,
                     pinned_event_ids,
+                    send_queue_paused,
                 );
                 message_diffs.push(MessageListDiff::Reset(messages.clone()));
             }
@@ -595,8 +618,13 @@ fn apply_timeline_diffs(
     }
 
     if should_rebuild_for_poll_update {
-        let rebuilt_messages =
-            timeline_items_to_chat_messages(items, permissions, own_user_id, pinned_event_ids);
+        let rebuilt_messages = timeline_items_to_chat_messages(
+            items,
+            permissions,
+            own_user_id,
+            pinned_event_ids,
+            send_queue_paused,
+        );
         if rebuilt_messages != *messages {
             *messages = rebuilt_messages.clone();
             return vec![MessageListDiff::Reset(rebuilt_messages)];
@@ -611,6 +639,7 @@ pub(super) fn timeline_items_to_chat_messages(
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
     pinned_event_ids: &HashSet<String>,
+    send_queue_paused: bool,
 ) -> Vec<ChatMessageData> {
     let poll_results = poll_results_from_timeline_items(items);
     items
@@ -622,6 +651,7 @@ pub(super) fn timeline_items_to_chat_messages(
                 own_user_id,
                 &poll_results,
                 pinned_event_ids,
+                send_queue_paused,
             )
         })
         .collect()

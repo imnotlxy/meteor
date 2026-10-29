@@ -79,10 +79,13 @@ pub struct ChatMessageData {
     pub transaction_id: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ChatMessageSendState {
     Sending,
+    /// Queued behind a paused room send queue; it resumes on its own after a
+    /// transient failure, or once the user retries or discards a wedged one.
+    Waiting,
     Failed,
 }
 
