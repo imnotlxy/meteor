@@ -16,6 +16,7 @@ constexpr char kBackgroundKey[] = "Background";
 constexpr char kForegroundKey[] = "Foreground";
 constexpr char kSecondaryForegroundKey[] = "SecondaryForeground";
 constexpr char kDarkKey[] = "Dark";
+constexpr guint kColorsSaveDelayMs = 1000;
 
 struct HeaderBarColors {
   guint32 background;
@@ -28,16 +29,11 @@ struct WindowFrame {
   gboolean is_header_bar_active;
   gboolean has_colors;
   HeaderBarColors colors;
+  gboolean has_unsaved_colors;
+  guint colors_save_source;
   GtkCssProvider* css_provider;
   FlMethodChannel* channel;
 };
-
-void window_frame_free(gpointer data) {
-  auto* frame = static_cast<WindowFrame*>(data);
-  g_clear_object(&frame->css_provider);
-  g_clear_object(&frame->channel);
-  g_free(frame);
-}
 
 // The runner has to know the title bar choice before Flutter starts, so it
 // lives in a key file of its own instead of the app's settings.json.
@@ -117,6 +113,48 @@ void write_colors(const HeaderBarColors* colors) {
   if (!save_settings(settings, &error)) {
     g_warning("Failed to save header bar colors: %s", error->message);
   }
+}
+
+void save_colors_now(WindowFrame* frame) {
+  g_clear_handle_id(&frame->colors_save_source, g_source_remove);
+  if (frame->has_unsaved_colors) {
+    frame->has_unsaved_colors = FALSE;
+    write_colors(&frame->colors);
+  }
+}
+
+gboolean colors_save_timeout_cb(gpointer user_data) {
+  auto* frame = static_cast<WindowFrame*>(user_data);
+  frame->colors_save_source = 0;
+  save_colors_now(frame);
+  return G_SOURCE_REMOVE;
+}
+
+// Every page push or pop may change the colors, so rewriting the file is
+// delayed until they settle; quitting saves whatever is still pending.
+void schedule_colors_save(WindowFrame* frame) {
+  frame->has_unsaved_colors = TRUE;
+  g_clear_handle_id(&frame->colors_save_source, g_source_remove);
+  frame->colors_save_source =
+      g_timeout_add(kColorsSaveDelayMs, colors_save_timeout_cb, frame);
+}
+
+// Flutter quits the application without destroying its window, so pending
+// colors are saved on shutdown as well as when the window goes away.
+void application_shutdown_cb(GtkWindow* window) {
+  auto* frame = static_cast<WindowFrame*>(
+      g_object_get_data(G_OBJECT(window), kFrameDataKey));
+  if (frame != nullptr) {
+    save_colors_now(frame);
+  }
+}
+
+void window_frame_free(gpointer data) {
+  auto* frame = static_cast<WindowFrame*>(data);
+  save_colors_now(frame);
+  g_clear_object(&frame->css_provider);
+  g_clear_object(&frame->channel);
+  g_free(frame);
 }
 
 // Only the bar itself and its labels are restyled. Window buttons stay
@@ -207,7 +245,7 @@ FlMethodResponse* set_header_bar_colors(WindowFrame* frame, FlValue* args) {
     apply_colors(frame);
     // Remembered so the next launch shows the bar in these colors right away
     // instead of flashing the theme's default before Flutter reports them.
-    write_colors(&colors);
+    schedule_colors_save(frame);
   }
   return FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
 }
@@ -251,6 +289,9 @@ void window_frame_install(GtkWindow* window) {
   }
 
   frame->is_header_bar_active = TRUE;
+  g_signal_connect_object(gtk_window_get_application(window), "shutdown",
+                          G_CALLBACK(application_shutdown_cb), window,
+                          G_CONNECT_SWAPPED);
   frame->css_provider = gtk_css_provider_new();
   gtk_style_context_add_provider_for_screen(
       gtk_window_get_screen(window), GTK_STYLE_PROVIDER(frame->css_provider),

@@ -44,14 +44,19 @@ class PageDepthObserver extends NavigatorObserver {
 /// Pages put [ColorScheme.surface] behind their app bars, except the two-pane
 /// room list, whose navigation rail and room list sit directly on the
 /// [ColorScheme.surfaceContainer] frame around the inset chat card.
+///
+/// Until [isReady], the bar keeps the colors the runner restored from the
+/// last run, since the theme or layout below may not be final yet.
 class LinuxHeaderBarSync extends StatefulWidget {
   const LinuxHeaderBarSync({
+    required this.isReady,
     required this.isRoomListRoot,
     required this.pageDepth,
     required this.child,
     super.key,
   });
 
+  final bool isReady;
   final bool isRoomListRoot;
   final ValueListenable<int> pageDepth;
   final Widget child;
@@ -92,7 +97,8 @@ class _LinuxHeaderBarSyncState extends State<LinuxHeaderBarSync> {
   }
 
   void _sync() {
-    if (LinuxWindowFrame.state.value?.isHeaderBarActive != true) {
+    if (!widget.isReady ||
+        LinuxWindowFrame.state.value?.isHeaderBarActive != true) {
       return;
     }
 

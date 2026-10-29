@@ -38,7 +38,11 @@ Future<void> main() async {
   MeteorNative.initialize();
   await NotificationService.instance.init();
   await FcmPushProvider.registerBackgroundHandler();
-  runApp(MainApp(dataDir: dataDir));
+  // Loaded before the first frame so it already uses the saved theme instead
+  // of flashing the default one.
+  final settings = AppSettingsController(dataDir: dataDir);
+  await settings.load();
+  runApp(MainApp(dataDir: dataDir, settings: settings));
 }
 
 Future<void> _loadLinuxEmojiFont() async {
@@ -55,9 +59,10 @@ Future<void> _loadLinuxEmojiFont() async {
 enum AppAuthState { checking, authenticated, unauthenticated }
 
 class MainApp extends StatefulWidget {
-  const MainApp({required this.dataDir, super.key});
+  const MainApp({required this.dataDir, required this.settings, super.key});
 
   final String dataDir;
+  final AppSettingsController settings;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -91,7 +96,7 @@ class _MainAppState extends State<MainApp> {
   @override
   void initState() {
     super.initState();
-    _settings = AppSettingsController(dataDir: widget.dataDir);
+    _settings = widget.settings;
     _notificationCoordinator = NotificationCoordinator(settings: _settings);
     _notificationCoordinator.onOpenRoom = _handleNotificationOpenRoom;
     _pushManager = PushManager(settings: _settings, dataDir: widget.dataDir);
@@ -102,9 +107,7 @@ class _MainAppState extends State<MainApp> {
     _themeAccentColor = _settings.accentColor;
     _themeUsePureBackground = _settings.usePureBackground;
     _settings.addListener(_handleThemeSettingsChanged);
-    // The push manager reads the persisted provider choice, so it must only
-    // start once settings are on hand.
-    unawaited(_settings.load().then((_) => _pushManager.start()));
+    unawaited(_pushManager.start());
     unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
       onStateChange: (state) {
@@ -517,6 +520,8 @@ class _MainAppState extends State<MainApp> {
             navigatorKey: _navigatorKey,
             navigatorObservers: [_pageDepthObserver],
             builder: (context, child) => LinuxHeaderBarSync(
+              isReady:
+                  _settings.hasLoaded && _authState != AppAuthState.checking,
               isRoomListRoot: _authState == AppAuthState.authenticated,
               pageDepth: _pageDepthObserver.depth,
               child: child!,
