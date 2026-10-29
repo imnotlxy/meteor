@@ -1,0 +1,110 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// The GNU/Linux title bar choice as seen by the GTK runner.
+@immutable
+class LinuxWindowFrameState {
+  const LinuxWindowFrameState({
+    required this.useSystemTitleBar,
+    required this.isHeaderBarActive,
+  });
+
+  /// The stored preference, which only takes effect on the next launch.
+  final bool useSystemTitleBar;
+
+  /// Whether this run shows Meteor's tinted GtkHeaderBar.
+  final bool isHeaderBarActive;
+
+  bool get needsRestart => useSystemTitleBar == isHeaderBarActive;
+}
+
+/// Colors for the GtkHeaderBar, which GTK styles outside Flutter's theme.
+@immutable
+class LinuxHeaderBarColors {
+  const LinuxHeaderBarColors({
+    required this.background,
+    required this.foreground,
+    required this.secondaryForeground,
+    required this.isDark,
+  });
+
+  final Color background;
+  final Color foreground;
+  final Color secondaryForeground;
+  final bool isDark;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LinuxHeaderBarColors &&
+      other.background == background &&
+      other.foreground == foreground &&
+      other.secondaryForeground == secondaryForeground &&
+      other.isDark == isDark;
+
+  @override
+  int get hashCode =>
+      Object.hash(background, foreground, secondaryForeground, isDark);
+}
+
+/// Talks to the GTK runner about the window's title bar on GNU/Linux.
+///
+/// The runner builds the window before Flutter starts, so it owns the
+/// "Use system title bar" preference and applies changes on the next launch.
+abstract final class LinuxWindowFrame {
+  static const _channel = MethodChannel('cc.lxy.meteor/window_frame');
+
+  /// Null when not on GNU/Linux or the runner does not offer the channel.
+  static final state = ValueNotifier<LinuxWindowFrameState?>(null);
+
+  static Future<void> initialize() async {
+    if (!Platform.isLinux) {
+      return;
+    }
+
+    try {
+      final result = await _channel.invokeMapMethod<String, Object?>(
+        'getState',
+      );
+      if (result == null) {
+        return;
+      }
+      state.value = LinuxWindowFrameState(
+        useSystemTitleBar: result['useSystemTitleBar'] as bool? ?? false,
+        isHeaderBarActive: result['isHeaderBarActive'] as bool? ?? false,
+      );
+    } on MissingPluginException {
+      // Test hosts and embedders other than the Meteor runner.
+    }
+  }
+
+  static Future<void> setUseSystemTitleBar(bool useSystemTitleBar) async {
+    final current = state.value;
+    if (current == null || current.useSystemTitleBar == useSystemTitleBar) {
+      return;
+    }
+
+    await _channel.invokeMethod<void>(
+      'setUseSystemTitleBar',
+      useSystemTitleBar,
+    );
+    state.value = LinuxWindowFrameState(
+      useSystemTitleBar: useSystemTitleBar,
+      isHeaderBarActive: current.isHeaderBarActive,
+    );
+  }
+
+  static Future<void> setHeaderBarColors(LinuxHeaderBarColors colors) async {
+    if (state.value?.isHeaderBarActive != true) {
+      return;
+    }
+
+    await _channel.invokeMethod<void>('setHeaderBarColors', {
+      'background': colors.background.toARGB32(),
+      'foreground': colors.foreground.toARGB32(),
+      'secondaryForeground': colors.secondaryForeground.toARGB32(),
+      'dark': colors.isDark,
+    });
+  }
+}

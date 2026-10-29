@@ -10,6 +10,7 @@ import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
+import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
@@ -607,6 +608,7 @@ class _GeneralSettingsPage extends StatelessWidget {
               ),
             ],
           ),
+          const _WindowSettingsGroup(),
           SettingsGroup(
             title: 'Chat',
             children: [
@@ -650,6 +652,57 @@ class _GeneralSettingsPage extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// GNU/Linux-only window options, applied by the GTK runner on next launch.
+class _WindowSettingsGroup extends StatelessWidget {
+  const _WindowSettingsGroup();
+
+  Future<void> _setUseSystemTitleBar(
+    BuildContext context,
+    bool useSystemTitleBar,
+  ) async {
+    try {
+      await LinuxWindowFrame.setUseSystemTitleBar(useSystemTitleBar);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save title bar setting')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder(
+      valueListenable: LinuxWindowFrame.state,
+      builder: (context, state, _) {
+        if (state == null) {
+          return const SizedBox.shrink();
+        }
+
+        return SettingsGroup(
+          title: 'Window',
+          children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.web_asset_outlined),
+              title: const Text('Use system title bar'),
+              subtitle: Text(
+                state.needsRestart
+                    ? 'Restart Meteor to apply this change'
+                    : 'Let the desktop draw the title bar instead of '
+                          'matching the app colors. Applies after restart',
+              ),
+              value: state.useSystemTitleBar,
+              onChanged: (value) => _setUseSystemTitleBar(context, value),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -6,6 +6,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "window_frame.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -25,7 +26,7 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
-  gtk_window_set_title(window, "Meteor");
+  window_frame_install(window);
 
   gtk_window_set_default_size(window, 1280, 720);
 
@@ -49,6 +50,11 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  g_autoptr(FlPluginRegistrar) window_frame_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(FL_PLUGIN_REGISTRY(view),
+                                                  "MeteorWindowFrame");
+  window_frame_register_channel(
+      window, fl_plugin_registrar_get_messenger(window_frame_registrar));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

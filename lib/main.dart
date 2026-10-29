@@ -13,6 +13,7 @@ import 'package:meteor/services/notification_coordinator.dart'
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
@@ -21,6 +22,7 @@ import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/push/fcm_push_provider.dart';
 import 'package:meteor/services/push/push_manager.dart'
     show PushManager, PushManagerScope;
+import 'package:meteor/widgets/linux_header_bar_sync.dart';
 import 'package:meteor/widgets/pending_verification_requests_dialog.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
@@ -31,6 +33,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   JustAudioMediaKit.ensureInitialized();
   await _loadLinuxEmojiFont();
+  await LinuxWindowFrame.initialize();
   final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
   await NotificationService.instance.init();
@@ -75,6 +78,7 @@ class _MainAppState extends State<MainApp> {
   late AppAccentColor _themeAccentColor;
   late bool _themeUsePureBackground;
   final _navigatorKey = GlobalKey<NavigatorState>();
+  final _pageDepthObserver = PageDepthObserver();
   final _pendingOpenRoomIdNotifier = ValueNotifier<String?>(null);
   final _pendingSasRequestsNotifier =
       ValueNotifier<List<PendingSasVerificationRequest>>(const []);
@@ -149,6 +153,7 @@ class _MainAppState extends State<MainApp> {
     _pendingOpenRoomIdNotifier.dispose();
     _pendingSasRequestsNotifier.dispose();
     _incomingSasNotifier.dispose();
+    _pageDepthObserver.depth.dispose();
     _settings.removeListener(_handleThemeSettingsChanged);
     _settings.dispose();
     super.dispose();
@@ -510,6 +515,12 @@ class _MainAppState extends State<MainApp> {
           manager: _pushManager,
           child: MaterialApp(
             navigatorKey: _navigatorKey,
+            navigatorObservers: [_pageDepthObserver],
+            builder: (context, child) => LinuxHeaderBarSync(
+              isRoomListRoot: _authState == AppAuthState.authenticated,
+              pageDepth: _pageDepthObserver.depth,
+              child: child!,
+            ),
             home: _AppRoot(
               authState: _authState,
               pendingOpenRoomIdListenable: _pendingOpenRoomIdNotifier,
