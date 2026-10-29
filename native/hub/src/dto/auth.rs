@@ -27,6 +27,9 @@ pub enum SyncState {
 /// for the header (if known), `error_details` the full error chain, and
 /// `retry_at_millis` the Unix time of the next attempt when one is scheduled;
 /// it is absent while the server is polled continuously in offline mode.
+/// `persistent` marks errors that automatic retries cannot fix (e.g. a server
+/// without sliding sync), so the UI keeps them visible instead of treating
+/// them as a passing connection problem.
 #[derive(Serialize, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusData {
@@ -34,6 +37,7 @@ pub struct SyncStatusData {
     pub error: Option<String>,
     pub error_details: Option<String>,
     pub retry_at_millis: Option<u64>,
+    pub persistent: bool,
 }
 
 impl SyncStatusData {
@@ -43,6 +47,7 @@ impl SyncStatusData {
             error: None,
             error_details: None,
             retry_at_millis: None,
+            persistent: false,
         }
     }
 }

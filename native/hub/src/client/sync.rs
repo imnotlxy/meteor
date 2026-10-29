@@ -49,9 +49,17 @@ const MAX_SUBSCRIBED_ROOMS: usize = 5;
 const RESTART_BASE_DELAY: Duration = Duration::from_secs(1);
 const RESTART_MAX_DELAY: Duration = Duration::from_secs(10);
 const OFFLINE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Sync can fail several times a second while `/versions` still answers.
+const OFFLINE_PROBE_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) const SLIDING_SYNC_UNSUPPORTED: &str = "This homeserver does not support sliding sync \
      (MSC4186), which Meteor requires. Ask the server admin to enable it or use another server.";
+const SYNC_KEEPS_FAILING: &str = "Sync keeps failing";
+const SYNC_KEEPS_FAILING_DETAILS: &str =
+    "The homeserver is reachable, but its sync requests keep failing.";
+/// Entering offline mode this often without the room list catching up in
+/// between means `/versions` answers while sync itself fails.
+const REPEATED_OFFLINE_ENTRIES: u32 = 2;
 
 fn set_sync_status(status: SyncStatusData) {
     let mut current = SYNC_STATUS
@@ -206,6 +214,7 @@ async fn wait_until_sliding_sync_supported(client: &Client, cancel: &Cancellatio
             error: Some(SLIDING_SYNC_UNSUPPORTED.to_owned()),
             error_details: Some(SLIDING_SYNC_UNSUPPORTED.to_owned()),
             retry_at_millis: None,
+            persistent: true,
         });
         tokio::select! {
             _ = cancel.cancelled() => return false,
@@ -233,20 +242,55 @@ fn restart_delay(attempt: u32) -> Duration {
         .min(RESTART_MAX_DELAY)
 }
 
+/// Why sync is offline: the probed cause if the server is unreachable,
+/// otherwise a generic note once sync has failed repeatedly against a server
+/// that still answers `/versions`.
+fn offline_cause(
+    probed: Option<&(String, String)>,
+    offline_entries: u32,
+) -> Option<(String, String)> {
+    probed.cloned().or_else(|| {
+        (offline_entries >= REPEATED_OFFLINE_ENTRIES).then(|| {
+            (
+                SYNC_KEEPS_FAILING.to_owned(),
+                SYNC_KEEPS_FAILING_DETAILS.to_owned(),
+            )
+        })
+    })
+}
+
+type ProbeResult = Option<(String, String)>;
+
 /// The SDK drops the sync error when it enters offline mode, so ask the
-/// server once ourselves to tell the user why it is unreachable.
-fn spawn_offline_probe(client: Arc<Client>, results: mpsc::UnboundedSender<(String, String)>) {
+/// server ourselves to tell the user why it is unreachable. Sends `None` when
+/// the server answers.
+fn spawn_offline_probe(client: Arc<Client>, results: mpsc::UnboundedSender<ProbeResult>) {
     tokio::spawn(async move {
         let config = RequestConfig::new()
             .disable_retry()
             .timeout(OFFLINE_PROBE_TIMEOUT);
-        if let Err(error) = client.fetch_server_versions(Some(config)).await {
-            let summary = error
-                .as_client_api_error()
-                .map_or_else(|| root_cause(&error), ToString::to_string);
-            let _ = results.send((summary, describe_error(&error)));
-        }
+        let cause = client
+            .fetch_server_versions(Some(config))
+            .await
+            .err()
+            .map(|error| {
+                let summary = error
+                    .as_client_api_error()
+                    .map_or_else(|| root_cause(&error), ToString::to_string);
+                (summary, describe_error(&error))
+            });
+        let _ = results.send(cause);
     });
+}
+
+/// `Subscriber::next` only yields the latest state, so a quick
+/// Running → Offline → Running round trip shows up as Running → Running.
+fn entered_offline(previous: &ServiceState, next: &ServiceState) -> bool {
+    match next {
+        ServiceState::Offline => !matches!(previous, ServiceState::Offline),
+        ServiceState::Running => matches!(previous, ServiceState::Running),
+        ServiceState::Idle | ServiceState::Terminated | ServiceState::Error(_) => false,
+    }
 }
 
 struct SyncSupervisor {
@@ -257,6 +301,9 @@ struct SyncSupervisor {
     restart_attempt: u32,
     restart_at: Option<Instant>,
     offline_error: Option<(String, String)>,
+    /// Offline mode entries since the room list was last up to date.
+    offline_entries: u32,
+    last_probe_at: Option<Instant>,
 }
 
 impl SyncSupervisor {
@@ -265,6 +312,7 @@ impl SyncSupervisor {
             Some(SyncState::Idle) => {
                 self.restart_attempt = 0;
                 self.offline_error = None;
+                self.offline_entries = 0;
                 if self.recovering {
                     self.recovering = false;
                     self.on_recovered();
@@ -272,20 +320,24 @@ impl SyncSupervisor {
                 set_sync_state(SyncState::Idle);
                 request_room_list_refresh();
             }
-            Some(SyncState::Connecting) => {
+            // Leaving offline mode only to fail again would otherwise flip
+            // the header between Updating and Connecting without a cause.
+            Some(SyncState::Connecting | SyncState::Updating)
+                if self.offline_entries >= REPEATED_OFFLINE_ENTRIES
+                    || matches!(service_state, ServiceState::Offline) =>
+            {
                 self.recovering = true;
-                let (error, error_details) = self.offline_error.clone().unzip();
+                let (error, error_details) =
+                    offline_cause(self.offline_error.as_ref(), self.offline_entries).unzip();
                 set_sync_status(SyncStatusData {
                     state: SyncState::Connecting,
                     error,
                     error_details,
                     retry_at_millis: None,
+                    persistent: false,
                 });
             }
-            Some(state) => {
-                self.offline_error = None;
-                set_sync_state(state);
-            }
+            Some(state) => set_sync_state(state),
             None => self.schedule_restart(service_state),
         }
     }
@@ -320,7 +372,20 @@ impl SyncSupervisor {
             error,
             error_details,
             retry_at_millis: Some(unix_millis_after(delay)),
+            persistent: false,
         });
+    }
+
+    fn on_offline(&mut self, probe_results: &mpsc::UnboundedSender<ProbeResult>) {
+        self.offline_entries = self.offline_entries.saturating_add(1);
+        if self
+            .last_probe_at
+            .is_some_and(|at| at.elapsed() < OFFLINE_PROBE_INTERVAL)
+        {
+            return;
+        }
+        self.last_probe_at = Some(Instant::now());
+        spawn_offline_probe(self.client.clone(), probe_results.clone());
     }
 
     async fn restart(&mut self) {
@@ -353,11 +418,14 @@ async fn run_sync_service(
         restart_attempt: 0,
         restart_at: None,
         offline_error: None,
+        offline_entries: 0,
+        last_probe_at: None,
     };
     service.start().await;
 
     loop {
-        let service_state = service_states.get();
+        // Marks the state as observed so `next()` below only yields changes.
+        let service_state = service_states.next_now();
         supervisor.report(&service_state, &room_list_states.get());
 
         let restart_at = supervisor.restart_at;
@@ -373,11 +441,8 @@ async fn run_sync_service(
             () = restart_due => supervisor.restart().await,
             next = service_states.next() => {
                 let Some(next) = next else { break };
-                if matches!(next, ServiceState::Offline)
-                    && !matches!(service_state, ServiceState::Offline)
-                {
-                    supervisor.offline_error = None;
-                    spawn_offline_probe(supervisor.client.clone(), probe_sender.clone());
+                if entered_offline(&service_state, &next) {
+                    supervisor.on_offline(&probe_sender);
                 }
             }
             next = room_list_states.next() => {
@@ -385,11 +450,7 @@ async fn run_sync_service(
                     break;
                 }
             }
-            Some(error) = probe_results.recv() => {
-                if matches!(service_states.get(), ServiceState::Offline) {
-                    supervisor.offline_error = Some(error);
-                }
-            }
+            Some(cause) = probe_results.recv() => supervisor.offline_error = cause,
         }
     }
     service.stop().await;
@@ -397,7 +458,10 @@ async fn run_sync_service(
 
 #[cfg(test)]
 mod tests {
-    use super::{RESTART_MAX_DELAY, restart_delay, steady_sync_state, supports_sliding_sync};
+    use super::{
+        RESTART_MAX_DELAY, SYNC_KEEPS_FAILING, entered_offline, offline_cause, restart_delay,
+        steady_sync_state, supports_sliding_sync,
+    };
     use crate::dto::SyncState;
     use matrix_sdk::ruma::api::SupportedVersions;
     use matrix_sdk_ui::{room_list_service::State as RoomListState, sync_service::State};
@@ -461,5 +525,25 @@ mod tests {
         assert_eq!(restart_delay(3), Duration::from_secs(8));
         assert_eq!(restart_delay(4), RESTART_MAX_DELAY);
         assert_eq!(restart_delay(40), RESTART_MAX_DELAY);
+    }
+
+    #[test]
+    fn offline_cause_prefers_the_probe_and_explains_repeated_failures() {
+        let probed = ("Connection refused".to_owned(), "details".to_owned());
+        assert_eq!(offline_cause(Some(&probed), 3), Some(probed.clone()));
+        assert_eq!(offline_cause(None, 1), None);
+        assert_eq!(
+            offline_cause(None, 2).map(|(summary, _)| summary),
+            Some(SYNC_KEEPS_FAILING.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_running_to_running_update_hides_an_offline_round_trip() {
+        assert!(entered_offline(&State::Running, &State::Offline));
+        assert!(entered_offline(&State::Running, &State::Running));
+        assert!(!entered_offline(&State::Offline, &State::Offline));
+        assert!(!entered_offline(&State::Offline, &State::Running));
+        assert!(!entered_offline(&State::Idle, &State::Running));
     }
 }

@@ -20,7 +20,9 @@ enum SyncState {
 /// [SyncState] plus why the last sync failed, mirrored from `SyncStatusData`.
 ///
 /// The error fields and [retryAt] are only set while [state] is
-/// [SyncState.connecting] after a failed attempt.
+/// [SyncState.connecting] after a failed attempt. [persistent] errors are not
+/// fixed by retrying (e.g. the server lacks sliding sync), unlike the usual
+/// timeouts and refused connections.
 class SyncStatus {
   final SyncState state;
 
@@ -30,12 +32,14 @@ class SyncStatus {
   /// Full error chain for a details view.
   final String? errorDetails;
   final DateTime? retryAt;
+  final bool persistent;
 
   const SyncStatus({
     required this.state,
     this.error,
     this.errorDetails,
     this.retryAt,
+    this.persistent = false,
   });
 
   static const initial = SyncStatus(state: SyncState.updating);
@@ -49,6 +53,7 @@ class SyncStatus {
       retryAt: retryAtMillis == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(retryAtMillis),
+      persistent: json['persistent'] == true,
     );
   }
 
@@ -58,8 +63,10 @@ class SyncStatus {
       other.state == state &&
       other.error == error &&
       other.errorDetails == errorDetails &&
-      other.retryAt == retryAt;
+      other.retryAt == retryAt &&
+      other.persistent == persistent;
 
   @override
-  int get hashCode => Object.hash(state, error, errorDetails, retryAt);
+  int get hashCode =>
+      Object.hash(state, error, errorDetails, retryAt, persistent);
 }

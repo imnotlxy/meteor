@@ -10,6 +10,7 @@ import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/notification_coordinator.dart'
     show NotificationCoordinator, NotificationCoordinatorScope;
+import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -106,6 +107,7 @@ class _MainAppState extends State<MainApp> {
         _notificationCoordinator.setLifecycle(state);
         _ownPresenceReporter.setLifecycle(state);
       },
+      onResume: () => unawaited(_reconnectSyncIfNeeded()),
       onExitRequested: () async {
         await _notificationCoordinator.stop();
         return AppExitResponse.exit;
@@ -150,6 +152,19 @@ class _MainAppState extends State<MainApp> {
     _settings.removeListener(_handleThemeSettingsChanged);
     _settings.dispose();
     super.dispose();
+  }
+
+  /// Returning to the foreground is the likeliest moment the network is back,
+  /// so skip any remaining offline polling or restart delay, like Telegram.
+  Future<void> _reconnectSyncIfNeeded() async {
+    try {
+      final status = await Hub.syncState();
+      if (status.state != SyncState.idle) {
+        await Hub.retrySyncNow();
+      }
+    } on HubException {
+      // Sync reconnects on its own; this is only a shortcut.
+    }
   }
 
   void _setAuthState(AppAuthState state) {
