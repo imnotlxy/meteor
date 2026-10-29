@@ -16,6 +16,7 @@ mod rooms;
 mod session;
 mod spaces;
 mod spoilers;
+mod sync;
 mod threads;
 mod timeline;
 mod timeline_projection;
@@ -53,14 +54,15 @@ pub use rooms::{
     unban_user_from_room,
 };
 pub use session::{
-    configure_app_data_dir, current_sync_state, login, logout, oauth_abort_login,
-    oauth_complete_from_redirect, oauth_login, probe_login_types, retry_sync_now,
+    configure_app_data_dir, login, logout, oauth_abort_login, oauth_complete_from_redirect,
+    oauth_login, probe_login_types,
 };
 pub use spaces::{
     close_space_room_list, current_space_list, join_space_room, leave_space, leave_space_preview,
     open_space_room_list, paginate_space_room_list, reload_space_room_list,
 };
 pub use spoilers::MediaSpoiler;
+pub use sync::{current_sync_state, retry_sync_now};
 pub use threads::{room_threads, thread_latest_reply};
 pub use timeline::{
     TimelineTarget, close_thread_timeline, load_previous_room_messages, open_room_timeline,

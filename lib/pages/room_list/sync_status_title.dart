@@ -5,7 +5,7 @@ import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Room list header title that doubles as a sync indicator, Telegram-style:
-/// shows "Chats" when the sync loop is idle, otherwise a small spinner with
+/// shows "Chats" when sync is idle, otherwise a small spinner with
 /// "Connecting…" or "Updating…". After a failed sync the cause is shown below
 /// and tapping the title opens the full error with a "Retry now" action.
 class SyncStatusTitle extends StatefulWidget {

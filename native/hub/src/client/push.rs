@@ -453,7 +453,7 @@ fn avatar_cache_file_name(avatar_url: &str) -> String {
         .collect()
 }
 
-/// The running sync loop receives room keys shortly after the message that
+/// The running sync receives room keys shortly after the message that
 /// triggered the push; give it a few hundred milliseconds before giving up.
 async fn wait_for_decryption(
     room: &Room,

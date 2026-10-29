@@ -1,29 +1,32 @@
-//! User presence: tracks `m.presence` from sync, answers lookups for profile,
-//! member and direct chat views, and reports the account's own presence.
+//! User presence: answers lookups for profile, member and direct chat views,
+//! and reports the account's own presence.
 //!
-//! Sync can deliver presence for hundreds of users at once, so changes are
-//! collected and pushed to Dart in batches instead of one event per user.
+//! Sliding sync has no presence extension, so other users' presence is fetched
+//! on demand with `GET /presence` and cached for `PRESENCE_TTL`, and our own is
+//! set with `PUT /presence` and re-sent periodically. Lookups for many users
+//! at once are answered from the cache and refreshed in the background, with
+//! changes pushed to Dart in batches instead of one event per user.
 
 use super::session::current_client;
 use crate::dto::{PresenceStateData, UserPresenceData};
 use crate::ffi::events;
+use futures_util::{StreamExt, stream};
 use matrix_sdk::{
     Client,
     ruma::{
         OwnedUserId, UserId,
         api::client::presence::{get_presence, set_presence},
-        events::presence::PresenceEvent,
         presence::PresenceState,
     },
 };
 use once_cell::sync::Lazy;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU8, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -33,14 +36,39 @@ const PRESENCE_BATCH_WINDOW: Duration = Duration::from_millis(300);
 /// timestamp jitters by the request latency; smaller shifts are not news.
 const LAST_ACTIVE_TOLERANCE_MILLIS: i64 = 60_000;
 
-static PRESENCE_CACHE: Lazy<Mutex<HashMap<String, UserPresenceData>>> =
+/// How long a fetched presence is trusted before the next lookup asks the
+/// server again.
+const PRESENCE_TTL: Duration = Duration::from_secs(60);
+/// Bounds the background refresh triggered by one batch lookup (e.g. a long
+/// member list) and how many of its requests run at once.
+const MAX_BACKGROUND_LOOKUPS: usize = 50;
+const BACKGROUND_LOOKUP_CONCURRENCY: usize = 4;
+/// Servers time out `online` after a few minutes without activity; without a
+/// `/sync` carrying `set_presence`, our own presence has to be re-sent.
+const OWN_PRESENCE_HEARTBEAT: Duration = Duration::from_secs(180);
+
+struct CachedPresence {
+    presence: UserPresenceData,
+    fetched_at: Instant,
+}
+
+impl CachedPresence {
+    fn is_fresh(&self) -> bool {
+        self.fetched_at.elapsed() < PRESENCE_TTL
+    }
+}
+
+static PRESENCE_CACHE: Lazy<Mutex<HashMap<String, CachedPresence>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
+static PRESENCE_LOOKUPS_IN_FLIGHT: Lazy<Mutex<HashSet<String>>> =
+    Lazy::new(|| Mutex::new(HashSet::new()));
 static PENDING_PRESENCE: Lazy<Mutex<PresenceBatch>> =
     Lazy::new(|| Mutex::new(PresenceBatch::default()));
 static PRESENCE_PENDING: Lazy<Notify> = Lazy::new(Notify::new);
 
-/// Until Dart reports the app state, syncs must not touch our presence, or a
-/// user who turned sharing off would flash online on every app start.
+/// Until Dart reports the app state, the heartbeat must not touch our
+/// presence, or a user who turned sharing off would flash online on every
+/// app start.
 const OWN_PRESENCE_UNREPORTED: u8 = 0;
 const OWN_PRESENCE_ONLINE: u8 = 1;
 const OWN_PRESENCE_UNAVAILABLE: u8 = 2;
@@ -87,7 +115,7 @@ fn non_empty(status_msg: Option<String>) -> Option<String> {
 }
 
 /// `last_active_ago` is relative to when the server sent it, so it is only
-/// turned into a timestamp for fresh data (sync or a direct lookup).
+/// turned into a timestamp for fresh data from a direct lookup.
 fn presence_data(
     user_id: &UserId,
     state: &PresenceState,
@@ -139,10 +167,23 @@ fn record_presence(presence: UserPresenceData) {
         let Ok(mut cache) = PRESENCE_CACHE.lock() else {
             return;
         };
-        let changed = is_meaningful_change(cache.get(&presence.user_id), &presence);
-        if changed {
-            cache.insert(presence.user_id.clone(), presence.clone());
-        }
+        let previous = cache
+            .get(&presence.user_id)
+            .map(|cached| cached.presence.clone());
+        let changed = is_meaningful_change(previous.as_ref(), &presence);
+        // A jittered `last_active` keeps the previous value so Dart and the
+        // cache agree, but the lookup still counts as fresh.
+        let presence = match previous {
+            Some(previous) if !changed => previous.clone(),
+            _ => presence.clone(),
+        };
+        cache.insert(
+            presence.user_id.clone(),
+            CachedPresence {
+                presence,
+                fetched_at: Instant::now(),
+            },
+        );
         changed
     };
     if !changed {
@@ -155,7 +196,13 @@ fn record_presence(presence: UserPresenceData) {
 }
 
 fn cached_presence(user_id: &str) -> Option<UserPresenceData> {
-    PRESENCE_CACHE.lock().ok()?.get(user_id).cloned()
+    Some(PRESENCE_CACHE.lock().ok()?.get(user_id)?.presence.clone())
+}
+
+fn fresh_cached_presence(user_id: &str) -> Option<UserPresenceData> {
+    let cache = PRESENCE_CACHE.lock().ok()?;
+    let cached = cache.get(user_id)?;
+    cached.is_fresh().then(|| cached.presence.clone())
 }
 
 pub(super) fn clear_presence_state() {
@@ -165,20 +212,6 @@ pub(super) fn clear_presence_state() {
     if let Ok(mut pending) = PENDING_PRESENCE.lock() {
         pending.take();
     }
-}
-
-pub(super) fn register_presence_handler(client: &Client) {
-    client.add_event_handler(|event: PresenceEvent| async move {
-        let content = event.content;
-        record_presence(presence_data(
-            &event.sender,
-            &content.presence,
-            content.last_active_ago.map(u64::from),
-            content.currently_active,
-            content.status_msg,
-            unix_millis_now(),
-        ));
-    });
 }
 
 pub(super) fn spawn_presence_batch_worker(cancel: CancellationToken) {
@@ -203,22 +236,20 @@ pub(super) fn spawn_presence_batch_worker(cancel: CancellationToken) {
     });
 }
 
-/// The presence state to announce with each sync request.
-pub(super) fn sync_presence() -> PresenceState {
-    match OWN_PRESENCE.load(Ordering::Relaxed) {
-        OWN_PRESENCE_ONLINE => PresenceState::Online,
-        OWN_PRESENCE_UNAVAILABLE => PresenceState::Unavailable,
-        // `offline` tells the server that syncing does not change presence.
-        _ => PresenceState::Offline,
-    }
-}
-
-/// Presence for many users without network requests: fresh data from sync,
-/// otherwise the last state persisted by the SDK, whose `last_active_ago` is
-/// stale and therefore dropped.
+/// Presence for many users without waiting for the network: the last fetched
+/// value, otherwise the last state persisted by the SDK, whose
+/// `last_active_ago` is stale and therefore dropped. Users without a fresh
+/// value are looked up in the background and arrive as `presence_changed`.
 pub async fn user_presences(user_ids: Vec<String>) -> Result<Vec<UserPresenceData>, String> {
     let client = current_client().await?;
     let mut stored = stored_presences(&client, &user_ids).await;
+    let stale_user_ids = user_ids
+        .iter()
+        .filter(|user_id| fresh_cached_presence(user_id).is_none())
+        .take(MAX_BACKGROUND_LOOKUPS)
+        .cloned()
+        .collect();
+    spawn_presence_lookups(client, stale_user_ids);
     Ok(user_ids
         .into_iter()
         .map(|user_id| {
@@ -227,6 +258,32 @@ pub async fn user_presences(user_ids: Vec<String>) -> Result<Vec<UserPresenceDat
                 .unwrap_or_else(|| unknown_presence(&user_id))
         })
         .collect())
+}
+
+fn spawn_presence_lookups(client: Arc<Client>, user_ids: Vec<String>) {
+    if user_ids.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        stream::iter(user_ids)
+            .for_each_concurrent(BACKGROUND_LOOKUP_CONCURRENCY, |user_id| {
+                let client = client.clone();
+                async move {
+                    let claimed = PRESENCE_LOOKUPS_IN_FLIGHT
+                        .lock()
+                        .is_ok_and(|mut in_flight| in_flight.insert(user_id.clone()));
+                    if !claimed {
+                        return;
+                    }
+                    let presence = fetch_presence(&client, &user_id).await;
+                    record_presence(presence);
+                    if let Ok(mut in_flight) = PRESENCE_LOOKUPS_IN_FLIGHT.lock() {
+                        in_flight.remove(&user_id);
+                    }
+                }
+            })
+            .await;
+    });
 }
 
 async fn stored_presences(
@@ -262,16 +319,24 @@ async fn stored_presences(
         .collect()
 }
 
-/// Presence for one user, asking the server when sync has not delivered a
-/// fresh value yet (e.g. right after a restart).
+/// Presence for one user, asking the server unless a lookup within
+/// `PRESENCE_TTL` already answered it.
 pub async fn user_presence(user_id: String) -> Result<UserPresenceData, String> {
-    if let Some(presence) = cached_presence(&user_id) {
+    if let Some(presence) = fresh_cached_presence(&user_id) {
         return Ok(presence);
     }
     let client = current_client().await?;
-    let parsed_user_id =
-        UserId::parse(&user_id).map_err(|error| format!("Invalid user id: {error}"))?;
-    let presence = match client
+    UserId::parse(&user_id).map_err(|error| format!("Invalid user id: {error}"))?;
+    let presence = fetch_presence(&client, &user_id).await;
+    record_presence(presence.clone());
+    Ok(cached_presence(&user_id).unwrap_or(presence))
+}
+
+async fn fetch_presence(client: &Client, user_id: &str) -> UserPresenceData {
+    let Ok(parsed_user_id) = UserId::parse(user_id) else {
+        return unknown_presence(user_id);
+    };
+    match client
         .send(get_presence::v3::Request::new(parsed_user_id.clone()))
         .await
     {
@@ -288,14 +353,13 @@ pub async fn user_presence(user_id: String) -> Result<UserPresenceData, String> 
         // Servers with presence disabled, or that hide it from users not
         // sharing a room, reject the lookup; that is "unknown", not an error.
         Err(_) => {
-            let mut stored = stored_presences(&client, std::slice::from_ref(&user_id)).await;
+            let user_id = user_id.to_owned();
+            let mut stored = stored_presences(client, std::slice::from_ref(&user_id)).await;
             stored
                 .remove(&user_id)
                 .unwrap_or_else(|| unknown_presence(&user_id))
         }
-    };
-    record_presence(presence.clone());
-    Ok(presence)
+    }
 }
 
 fn own_presence_code(state: &PresenceState) -> Result<u8, String> {
@@ -307,8 +371,17 @@ fn own_presence_code(state: &PresenceState) -> Result<u8, String> {
     }
 }
 
-/// Remembers the presence to announce with future syncs and sets it on the
-/// server right away, since the app may be suspended before the next sync.
+fn reported_own_presence() -> Option<PresenceState> {
+    match OWN_PRESENCE.load(Ordering::Relaxed) {
+        OWN_PRESENCE_ONLINE => Some(PresenceState::Online),
+        OWN_PRESENCE_UNAVAILABLE => Some(PresenceState::Unavailable),
+        OWN_PRESENCE_OFFLINE => Some(PresenceState::Offline),
+        _ => None,
+    }
+}
+
+/// Remembers the presence for the heartbeat and sets it on the server right
+/// away.
 pub async fn set_own_presence(presence: String) -> Result<(), String> {
     let state = PresenceState::from(presence.as_str());
     let code = own_presence_code(&state)?;
@@ -317,12 +390,38 @@ pub async fn set_own_presence(presence: String) -> Result<(), String> {
     let Ok(client) = current_client().await else {
         return Ok(());
     };
+    send_own_presence(&client, state).await
+}
+
+/// Re-sends `online` / `unavailable` before the server times it out. An
+/// explicit `offline` (sharing turned off) does not expire, so it is not
+/// repeated.
+pub(super) fn spawn_own_presence_heartbeat(client: Arc<Client>, cancel: CancellationToken) {
+    tokio::spawn(async move {
+        let mut heartbeat = tokio::time::interval(OWN_PRESENCE_HEARTBEAT);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        heartbeat.tick().await;
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                _ = heartbeat.tick() => {}
+            }
+            if let Some(state @ (PresenceState::Online | PresenceState::Unavailable)) =
+                reported_own_presence()
+            {
+                let _ = send_own_presence(&client, state).await;
+            }
+        }
+    });
+}
+
+async fn send_own_presence(client: &Client, state: PresenceState) -> Result<(), String> {
     let Some(user_id) = client.user_id().map(UserId::to_owned) else {
         return Ok(());
     };
     // Setting presence replaces the status message, so carry over the one set
     // from this or another client.
-    let status_msg = match cached_presence(user_id.as_str()) {
+    let status_msg = match fresh_cached_presence(user_id.as_str()) {
         Some(presence) => presence.status_msg,
         None => client
             .send(get_presence::v3::Request::new(user_id.clone()))

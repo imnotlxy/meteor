@@ -6,6 +6,7 @@ use super::{
     reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
     rooms::{push_room_list_update, push_room_summary_update},
     session::current_client,
+    sync::subscribe_to_room,
     timeline_projection::{
         RoomMessagePermissions, poll_results_from_timeline_items, room_message_permissions,
         timeline_item_is_poll_related, timeline_item_is_visible_message,
@@ -172,8 +173,12 @@ pub async fn close_thread_timeline(room_id: &str, thread_root_event_id: &str) {
 }
 
 /// Creates the room timeline if needed so that a snapshot is published for
-/// synchronous reads from Dart.
+/// synchronous reads from Dart, and subscribes to the room so sliding sync
+/// delivers its full recent timeline while it is open.
 pub async fn open_room_timeline(target: TimelineTarget<'_>) -> Result<(), String> {
+    if let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(target.room_id) {
+        subscribe_to_room(&room_id).await;
+    }
     match ensure_timeline(target).await {
         Some(_) => Ok(()),
         None => Err("Room timeline is not available".to_owned()),

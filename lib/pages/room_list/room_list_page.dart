@@ -82,7 +82,7 @@ class _RoomListPageState extends State<RoomListPage> {
     try {
       _applyServerRooms(await Hub.roomList());
     } on HubException {
-      // The sync loop keeps pushing `room_list` events; nothing to do here.
+      // Sync keeps pushing `room_list` events; nothing to do here.
     }
   }
 

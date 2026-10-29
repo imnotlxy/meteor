@@ -58,9 +58,9 @@ const UNBAN_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 static LOCALLY_READ_EVENTS: Lazy<RwLock<HashMap<String, OwnedEventId>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
-/// Rooms whose latest read receipt failed to send. They are retried from the
-/// sync loop, so a room read while offline does not keep its unread badge
-/// after the user has left it.
+/// Rooms whose latest read receipt failed to send. They are retried as sync
+/// responses arrive, so a room read while offline does not keep its unread
+/// badge after the user has left it.
 static FAILED_READ_RECEIPTS: Lazy<RwLock<HashSet<String>>> =
     Lazy::new(|| RwLock::new(HashSet::new()));
 static LAST_READ_RECEIPT_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
@@ -95,7 +95,7 @@ pub async fn push_room_list_update() {
 ///
 /// Bursts of sync responses collapse into a single debounced rebuild handled by
 /// the worker spawned in `spawn_room_list_refresh_worker`, avoiding a full
-/// O(rooms) rebuild and resend per `sync_once`.
+/// O(rooms) rebuild and resend per sync response.
 pub(super) fn request_room_list_refresh() {
     ROOM_LIST_REFRESH.notify_one();
 }

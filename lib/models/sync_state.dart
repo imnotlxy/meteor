@@ -1,10 +1,10 @@
 import 'package:meteor/models/json.dart';
 
-/// Coarse state of the Rust sync loop, mirrored from `SyncState` in
+/// Coarse state of the Rust sliding sync service, mirrored from `SyncState` in
 /// `native/hub/src/dto/auth.rs`.
 ///
-/// `updating` means no successful sync has completed since the loop (re)started
-/// or since the last failure, so the room list may still be stale.
+/// `updating` means the room list has not caught up since sync (re)started or
+/// since the last failure, so it may still be stale.
 enum SyncState {
   connecting,
   updating,

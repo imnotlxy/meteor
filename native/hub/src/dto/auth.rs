@@ -9,12 +9,12 @@ pub struct LogoutResponse {
     pub success: bool,
 }
 
-/// Coarse state of the sync loop, shown in the room list header.
+/// Coarse state of the sliding sync service, shown in the room list header.
 ///
-/// Steady-state `/sync` is a long poll that is always in flight, so `Updating`
-/// cannot mean "a request is pending". It means the client has not yet received
-/// a successful response since (re)starting or since the last failure, i.e. the
-/// room list may still be stale.
+/// Steady-state sync is a long poll that is always in flight, so `Updating`
+/// cannot mean "a request is pending". It means the room list has not caught
+/// up since (re)starting or since the last failure, i.e. it may still be
+/// stale. `Connecting` means the server is unreachable or sync is restarting.
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub enum SyncState {
@@ -23,9 +23,10 @@ pub enum SyncState {
     Idle,
 }
 
-/// Sync loop state reported to Dart. While `Connecting`, `error` is a short
-/// cause for the header, `error_details` the full error chain, and
-/// `retry_at_millis` the Unix time of the next attempt.
+/// Sync state reported to Dart. While `Connecting`, `error` is a short cause
+/// for the header (if known), `error_details` the full error chain, and
+/// `retry_at_millis` the Unix time of the next attempt when one is scheduled;
+/// it is absent while the server is polled continuously in offline mode.
 #[derive(Serialize, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusData {

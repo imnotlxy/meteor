@@ -1,16 +1,13 @@
 //! Session persistence, authentication, and Matrix sync lifecycle.
 
 use super::{
-    describe_error,
-    presence::{
-        clear_presence_state, register_presence_handler, spawn_presence_batch_worker, sync_presence,
-    },
-    rooms::{
-        push_room_list_update_for_client, request_room_list_refresh, retry_failed_read_receipts,
-        spawn_room_list_refresh_worker,
-    },
-    root_cause,
+    presence::{clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker},
+    rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     spaces::clear_space_state,
+    sync::{
+        emit_current_sync_state, ensure_sliding_sync_supported, start_sync_service,
+        stop_sync_service,
+    },
     timeline::clear_room_timelines,
     verification::{
         clear_verification_state, register_verification_handlers, spawn_recovery_state_listener,
@@ -18,11 +15,11 @@ use super::{
 };
 use crate::dto::{
     LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
-    SsoIdentityProvider, SyncState, SyncStatusData,
+    SsoIdentityProvider,
 };
 use crate::ffi::events;
 use matrix_sdk::{
-    Client, SessionChange, SessionTokens, ThreadingSupport,
+    Client, ClientBuilder, SessionChange, SessionTokens, ThreadingSupport,
     authentication::{
         AuthSession,
         matrix::MatrixSession,
@@ -31,23 +28,22 @@ use matrix_sdk::{
             registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
         },
     },
-    config::SyncSettings,
     cross_process_lock::CrossProcessLockConfig,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
     ruma::{RoomId, api::client::session::get_login_types::v3::LoginType, serde::Raw},
+    sliding_sync::VersionBuilder as SlidingSyncVersionBuilder,
     store::RoomLoadSettings,
 };
 use once_cell::sync::Lazy;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     spawn,
-    sync::{Notify, RwLock},
-    time::Duration,
+    sync::RwLock,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -58,51 +54,6 @@ static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| Rw
 static PENDING_OAUTH_STATE: Lazy<RwLock<Option<CsrfToken>>> = Lazy::new(|| RwLock::new(None));
 static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
     Lazy::new(|| RwLock::new(None));
-static SYNC_STATUS: Mutex<SyncStatusData> =
-    Mutex::new(SyncStatusData::without_error(SyncState::Updating));
-static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
-
-fn set_sync_status(status: SyncStatusData) {
-    let mut current = SYNC_STATUS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if *current == status {
-        return;
-    }
-    *current = status.clone();
-    drop(current);
-    events::sync_state(&status);
-}
-
-fn set_sync_state(state: SyncState) {
-    set_sync_status(SyncStatusData::without_error(state));
-}
-
-pub fn current_sync_state() -> SyncStatusData {
-    SYNC_STATUS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-}
-
-fn emit_current_sync_state() {
-    events::sync_state(&current_sync_state());
-}
-
-/// Cuts the current backoff wait short. A no-op while a sync request is in
-/// flight; `notify_waiters` stores no permit, so later backoffs are unaffected.
-pub fn retry_sync_now() {
-    SYNC_RETRY_NOW.notify_waiters();
-}
-
-fn unix_millis_after(delay: Duration) -> u64 {
-    (std::time::SystemTime::now() + delay)
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since_epoch| {
-            u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
 /// Matches the SDK's default cross-process store lock holder name, which the
@@ -206,6 +157,18 @@ fn main_app_encryption_settings() -> EncryptionSettings {
     }
 }
 
+/// The interactive app syncs only through native sliding sync (MSC4186);
+/// support is checked at login so the version is set rather than discovered,
+/// which would make building the client fail while offline.
+fn main_app_client_builder(data_path: &Path) -> ClientBuilder {
+    Client::builder()
+        .with_encryption_settings(main_app_encryption_settings())
+        .with_threading_support(MAIN_APP_THREADING_SUPPORT)
+        .sliding_sync_version_builder(SlidingSyncVersionBuilder::Native)
+        .handle_refresh_tokens()
+        .sqlite_store(data_path, None)
+}
+
 fn ensure_data_path() -> Result<PathBuf, String> {
     let path = data_path();
     std::fs::create_dir_all(&path)
@@ -298,7 +261,7 @@ async fn enable_cross_process_refresh_lock(client: &Client, holder_name: &str) {
 }
 
 /// Builds a client for a process other than the main app, restoring the
-/// persisted session found under `dir` without starting a sync loop. Only
+/// persisted session found under `dir` without starting sync. Only
 /// `room_id` is loaded from the state store to keep the extension's memory
 /// and startup time small.
 pub(super) async fn build_standalone_client(
@@ -349,12 +312,8 @@ pub async fn try_restore_session() {
         return;
     };
 
-    let client = match Client::builder()
+    let client = match main_app_client_builder(&data_path)
         .homeserver_url(&stored.homeserver_url)
-        .with_encryption_settings(main_app_encryption_settings())
-        .with_threading_support(MAIN_APP_THREADING_SUPPORT)
-        .handle_refresh_tokens()
-        .sqlite_store(data_path, None)
         .build()
         .await
     {
@@ -391,6 +350,7 @@ async fn clear_existing_session() {
         token.cancel();
     }
     drop(cancel_guard);
+    stop_sync_service().await;
 
     {
         let mut client_guard = CLIENT.write().await;
@@ -423,6 +383,18 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
     };
 
     let homeserver_url = client.homeserver().to_string();
+
+    if let Err(error) = ensure_sliding_sync_supported(&client).await {
+        return ProbeLoginTypesResponse {
+            success: false,
+            homeserver_url,
+            supports_password: false,
+            supports_sso: false,
+            sso_oauth_aware_preferred: false,
+            sso_identity_providers: vec![],
+            error: Some(error),
+        };
+    }
 
     let supports_oauth = client.oauth().server_metadata().await.is_ok();
 
@@ -537,12 +509,8 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         }
     };
 
-    let client = match Client::builder()
+    let client = match main_app_client_builder(&data_path)
         .homeserver_url(&homeserver_url)
-        .with_encryption_settings(main_app_encryption_settings())
-        .with_threading_support(MAIN_APP_THREADING_SUPPORT)
-        .handle_refresh_tokens()
-        .sqlite_store(data_path, None)
         .build()
         .await
     {
@@ -554,6 +522,13 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
             };
         }
     };
+
+    if let Err(error) = ensure_sliding_sync_supported(&client).await {
+        return LoginResponse {
+            success: false,
+            error: Some(error),
+        };
+    }
 
     install_session_persistence(&client);
     enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
@@ -607,6 +582,7 @@ pub async fn logout() -> LogoutResponse {
         token.cancel();
     }
     drop(cancel_guard);
+    stop_sync_service().await;
 
     let logout_ok = client.logout().await.is_ok();
 
@@ -648,12 +624,8 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
         }
     };
 
-    let client = match Client::builder()
+    let client = match main_app_client_builder(&data_path)
         .server_name_or_homeserver_url(&server_name_or_url)
-        .with_encryption_settings(main_app_encryption_settings())
-        .with_threading_support(MAIN_APP_THREADING_SUPPORT)
-        .handle_refresh_tokens()
-        .sqlite_store(data_path, None)
         .build()
         .await
     {
@@ -667,6 +639,15 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
             };
         }
     };
+
+    if let Err(error) = ensure_sliding_sync_supported(&client).await {
+        return OAuthLoginUrlResponse {
+            success: false,
+            auth_url: None,
+            redirect_uri: None,
+            error: Some(error),
+        };
+    }
 
     install_session_persistence(&client);
     enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
@@ -1021,75 +1002,15 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
 
     let _ = client.event_cache().subscribe();
     register_verification_handlers(&client);
-    register_presence_handler(&client);
 
-    set_sync_state(SyncState::Updating);
     // Send the locally cached room list before any network work so the UI is
     // usable immediately; e2ee initialization may block on the network.
     push_room_list_update_for_client(&client).await;
 
     spawn_room_list_refresh_worker(client.clone(), cancel.clone());
     spawn_presence_batch_worker(cancel.clone());
-
-    let sync_client = client.clone();
-    let sync_cancel = cancel.clone();
-    tokio::spawn(async move {
-        let encryption = sync_client.encryption();
-        tokio::select! {
-            _ = sync_cancel.cancelled() => return,
-            _ = encryption.wait_for_e2ee_initialization_tasks() => {}
-        }
-
-        let mut next_batch: Option<String> = None;
-        let mut backoff_secs = 1u64;
-        loop {
-            let mut settings = SyncSettings::default()
-                .timeout(Duration::from_secs(2))
-                .set_presence(sync_presence());
-            if let Some(token) = &next_batch {
-                settings = settings.token(token.clone());
-            }
-            tokio::select! {
-                _ = sync_cancel.cancelled() => break,
-                result = sync_client.sync_once(settings) => {
-                    match result {
-                        Ok(response) => {
-                            next_batch = Some(response.next_batch);
-                            // A recoverable send failure pauses the room's send
-                            // queue; a sync succeeding after failures means the
-                            // network is back, so resume queued messages.
-                            let sync_recovered = backoff_secs > 1;
-                            if sync_recovered {
-                                sync_client.send_queue().set_enabled(true).await;
-                            }
-                            retry_failed_read_receipts(sync_recovered);
-                            backoff_secs = 1;
-                            set_sync_state(SyncState::Idle);
-                            request_room_list_refresh();
-                        }
-                        Err(error) => {
-                            let delay = Duration::from_secs(backoff_secs);
-                            set_sync_status(SyncStatusData {
-                                state: SyncState::Connecting,
-                                error: Some(error.as_client_api_error().map_or_else(
-                                    || root_cause(&error),
-                                    ToString::to_string,
-                                )),
-                                error_details: Some(describe_error(&error)),
-                                retry_at_millis: Some(unix_millis_after(delay)),
-                            });
-                            tokio::select! {
-                                _ = sync_cancel.cancelled() => break,
-                                _ = tokio::time::sleep(delay) => {}
-                                _ = SYNC_RETRY_NOW.notified() => {}
-                            }
-                            backoff_secs = (backoff_secs * 2).min(60);
-                        }
-                    }
-                }
-            }
-        }
-    });
+    spawn_own_presence_heartbeat(client.clone(), cancel.clone());
+    start_sync_service(client.clone(), cancel.clone()).await?;
 
     spawn_recovery_state_listener(client.clone(), cancel.clone());
     spawn_session_invalidation_listener(client.clone(), cancel.clone());
@@ -1101,7 +1022,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
 /// The SDK only broadcasts `UnknownToken` once the access token is rejected
 /// and cannot be refreshed, so at that point the session is unrecoverable
 /// without re-authenticating. Tear it down and send Dart back to the login
-/// page instead of letting the sync loop retry forever.
+/// page instead of letting the sync service retry forever.
 fn spawn_session_invalidation_listener(client: Arc<Client>, cancel: CancellationToken) {
     tokio::spawn(async move {
         let mut changes = client.subscribe_to_session_changes();

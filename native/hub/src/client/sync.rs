@@ -1,0 +1,465 @@
+//! Sliding sync lifecycle: runs the SDK's `SyncService`, maps its state onto
+//! the coarse `SyncStatusData` shown in the room list header, and hooks
+//! post-sync work (send queue recovery, read receipt retries, room list
+//! refreshes) onto its state and room updates.
+//!
+//! `SyncService` runs in offline mode: after a failed request it polls
+//! `/versions` and resumes as soon as the server answers, so a transient
+//! timeout never turns into a long backoff.
+
+use super::{
+    describe_error,
+    rooms::{request_room_list_refresh, retry_failed_read_receipts},
+    root_cause,
+};
+use crate::dto::{SyncState, SyncStatusData};
+use crate::ffi::events;
+use matrix_sdk::{
+    Client,
+    config::RequestConfig,
+    ruma::{OwnedRoomId, RoomId, api::SupportedVersions},
+    sliding_sync::VersionBuilder as SlidingSyncVersionBuilder,
+};
+use matrix_sdk_ui::{
+    room_list_service::State as RoomListState,
+    sync_service::{State as ServiceState, SyncService},
+};
+use once_cell::sync::Lazy;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    sync::{Notify, RwLock, broadcast::error::RecvError, mpsc},
+    time::{Duration, Instant},
+};
+use tokio_util::sync::CancellationToken;
+
+static SYNC_SERVICE: Lazy<RwLock<Option<Arc<SyncService>>>> = Lazy::new(|| RwLock::new(None));
+static SYNC_STATUS: Mutex<SyncStatusData> =
+    Mutex::new(SyncStatusData::without_error(SyncState::Updating));
+static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
+/// Rooms opened most recently first; all of them keep a room subscription so
+/// switching between a few conversations does not leave timeline gaps.
+static SUBSCRIBED_ROOMS: Mutex<VecDeque<OwnedRoomId>> = Mutex::new(VecDeque::new());
+const MAX_SUBSCRIBED_ROOMS: usize = 5;
+
+/// Offline mode covers network failures; these only apply when the service
+/// stops on its own (e.g. a supervisor error) and must be restarted by us.
+const RESTART_BASE_DELAY: Duration = Duration::from_secs(1);
+const RESTART_MAX_DELAY: Duration = Duration::from_secs(10);
+const OFFLINE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(super) const SLIDING_SYNC_UNSUPPORTED: &str = "This homeserver does not support sliding sync \
+     (MSC4186), which Meteor requires. Ask the server admin to enable it or use another server.";
+
+fn set_sync_status(status: SyncStatusData) {
+    let mut current = SYNC_STATUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *current == status {
+        return;
+    }
+    *current = status.clone();
+    drop(current);
+    events::sync_state(&status);
+}
+
+fn set_sync_state(state: SyncState) {
+    set_sync_status(SyncStatusData::without_error(state));
+}
+
+pub fn current_sync_state() -> SyncStatusData {
+    SYNC_STATUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+pub(super) fn emit_current_sync_state() {
+    events::sync_state(&current_sync_state());
+}
+
+/// Leaves offline mode or skips a pending restart delay and syncs right away.
+pub fn retry_sync_now() {
+    SYNC_RETRY_NOW.notify_waiters();
+}
+
+fn unix_millis_after(delay: Duration) -> u64 {
+    (std::time::SystemTime::now() + delay)
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since_epoch| {
+            u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+pub(super) fn supports_sliding_sync(versions: &SupportedVersions) -> bool {
+    SlidingSyncVersionBuilder::DiscoverNative
+        .build(Some(versions))
+        .is_ok()
+}
+
+/// Fails with a user-facing message when the server is reachable but lacks
+/// native sliding sync, so login stops before a session is created.
+pub(super) async fn ensure_sliding_sync_supported(client: &Client) -> Result<(), String> {
+    let versions = client
+        .supported_versions()
+        .await
+        .map_err(|error| format!("Failed to query server versions: {error}"))?;
+    if supports_sliding_sync(&versions) {
+        Ok(())
+    } else {
+        Err(SLIDING_SYNC_UNSUPPORTED.to_owned())
+    }
+}
+
+pub(super) async fn start_sync_service(
+    client: Arc<Client>,
+    cancel: CancellationToken,
+) -> Result<(), String> {
+    stop_sync_service().await;
+    set_sync_state(SyncState::Updating);
+
+    let service = SyncService::builder((*client).clone())
+        .with_offline_mode()
+        .build()
+        .await
+        .map(Arc::new)
+        .map_err(|error| describe_error(&error))?;
+    *SYNC_SERVICE.write().await = Some(service.clone());
+
+    spawn_room_update_listener(&client, cancel.clone());
+    tokio::spawn(run_sync_service(client, service, cancel));
+    Ok(())
+}
+
+pub(super) async fn stop_sync_service() {
+    let service = SYNC_SERVICE.write().await.take();
+    SUBSCRIBED_ROOMS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    if let Some(service) = service {
+        service.stop().await;
+    }
+}
+
+/// Gives an opened room the full room subscription (more timeline events and
+/// extra state such as pinned events) instead of the room list's one event.
+pub(super) async fn subscribe_to_room(room_id: &RoomId) {
+    let Some(service) = SYNC_SERVICE.read().await.as_ref().cloned() else {
+        return;
+    };
+    let room_ids: Vec<OwnedRoomId> = {
+        let mut subscribed = SUBSCRIBED_ROOMS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if subscribed.front().is_some_and(|front| front == room_id) {
+            return;
+        }
+        subscribed.retain(|subscribed_id| subscribed_id != room_id);
+        subscribed.push_front(room_id.to_owned());
+        subscribed.truncate(MAX_SUBSCRIBED_ROOMS);
+        subscribed.iter().cloned().collect()
+    };
+    let room_id_refs: Vec<&RoomId> = room_ids.iter().map(|id| id.as_ref()).collect();
+    service
+        .room_list_service()
+        .subscribe_to_rooms(&room_id_refs)
+        .await;
+}
+
+/// Every processed sync response broadcasts its room updates, which is the
+/// sliding sync counterpart of the old "after each `/sync`" hook.
+fn spawn_room_update_listener(client: &Client, cancel: CancellationToken) {
+    let mut updates = client.subscribe_to_all_room_updates();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                update = updates.recv() => match update {
+                    Ok(_) | Err(RecvError::Lagged(_)) => {
+                        request_room_list_refresh();
+                        retry_failed_read_receipts(false);
+                    }
+                    Err(RecvError::Closed) => break,
+                },
+            }
+        }
+    });
+}
+
+/// Restored sessions skip the login-time check, so a server that dropped
+/// sliding sync is reported here instead of silently never syncing. Returns
+/// `false` when cancelled.
+async fn wait_until_sliding_sync_supported(client: &Client, cancel: &CancellationToken) -> bool {
+    loop {
+        // Unreachable servers are handled by offline mode once syncing.
+        let Ok(versions) = client.supported_versions().await else {
+            return true;
+        };
+        if supports_sliding_sync(&versions) {
+            return true;
+        }
+        set_sync_status(SyncStatusData {
+            state: SyncState::Connecting,
+            error: Some(SLIDING_SYNC_UNSUPPORTED.to_owned()),
+            error_details: Some(SLIDING_SYNC_UNSUPPORTED.to_owned()),
+            retry_at_millis: None,
+        });
+        tokio::select! {
+            _ = cancel.cancelled() => return false,
+            _ = SYNC_RETRY_NOW.notified() => {}
+        }
+        let _ = client.reset_supported_versions().await;
+    }
+}
+
+/// What the room list header should show for the given service states.
+fn steady_sync_state(service: &ServiceState, room_list: &RoomListState) -> Option<SyncState> {
+    match service {
+        ServiceState::Running if matches!(room_list, RoomListState::Running) => {
+            Some(SyncState::Idle)
+        }
+        ServiceState::Running => Some(SyncState::Updating),
+        ServiceState::Offline => Some(SyncState::Connecting),
+        ServiceState::Idle | ServiceState::Terminated | ServiceState::Error(_) => None,
+    }
+}
+
+fn restart_delay(attempt: u32) -> Duration {
+    RESTART_BASE_DELAY
+        .saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX))
+        .min(RESTART_MAX_DELAY)
+}
+
+/// The SDK drops the sync error when it enters offline mode, so ask the
+/// server once ourselves to tell the user why it is unreachable.
+fn spawn_offline_probe(client: Arc<Client>, results: mpsc::UnboundedSender<(String, String)>) {
+    tokio::spawn(async move {
+        let config = RequestConfig::new()
+            .disable_retry()
+            .timeout(OFFLINE_PROBE_TIMEOUT);
+        if let Err(error) = client.fetch_server_versions(Some(config)).await {
+            let summary = error
+                .as_client_api_error()
+                .map_or_else(|| root_cause(&error), ToString::to_string);
+            let _ = results.send((summary, describe_error(&error)));
+        }
+    });
+}
+
+struct SyncSupervisor {
+    client: Arc<Client>,
+    service: Arc<SyncService>,
+    /// Set after any failure; cleared once the room list is up to date again.
+    recovering: bool,
+    restart_attempt: u32,
+    restart_at: Option<Instant>,
+    offline_error: Option<(String, String)>,
+}
+
+impl SyncSupervisor {
+    fn report(&mut self, service_state: &ServiceState, room_list_state: &RoomListState) {
+        match steady_sync_state(service_state, room_list_state) {
+            Some(SyncState::Idle) => {
+                self.restart_attempt = 0;
+                self.offline_error = None;
+                if self.recovering {
+                    self.recovering = false;
+                    self.on_recovered();
+                }
+                set_sync_state(SyncState::Idle);
+                request_room_list_refresh();
+            }
+            Some(SyncState::Connecting) => {
+                self.recovering = true;
+                let (error, error_details) = self.offline_error.clone().unzip();
+                set_sync_status(SyncStatusData {
+                    state: SyncState::Connecting,
+                    error,
+                    error_details,
+                    retry_at_millis: None,
+                });
+            }
+            Some(state) => {
+                self.offline_error = None;
+                set_sync_state(state);
+            }
+            None => self.schedule_restart(service_state),
+        }
+    }
+
+    /// A recoverable send failure pauses the room's send queue; syncing again
+    /// after failures means the network is back, so resume queued messages.
+    fn on_recovered(&self) {
+        let client = self.client.clone();
+        tokio::spawn(async move {
+            client.send_queue().set_enabled(true).await;
+        });
+        retry_failed_read_receipts(true);
+    }
+
+    fn schedule_restart(&mut self, service_state: &ServiceState) {
+        self.recovering = true;
+        if self.restart_at.is_some() {
+            return;
+        }
+        let delay = restart_delay(self.restart_attempt);
+        self.restart_attempt = self.restart_attempt.saturating_add(1);
+        self.restart_at = Some(Instant::now() + delay);
+        let (error, error_details) = match service_state {
+            ServiceState::Error(error) => (
+                Some(root_cause(error.as_ref())),
+                Some(describe_error(error.as_ref())),
+            ),
+            _ => (None, None),
+        };
+        set_sync_status(SyncStatusData {
+            state: SyncState::Connecting,
+            error,
+            error_details,
+            retry_at_millis: Some(unix_millis_after(delay)),
+        });
+    }
+
+    async fn restart(&mut self) {
+        self.restart_at = None;
+        self.service.start().await;
+    }
+}
+
+async fn run_sync_service(
+    client: Arc<Client>,
+    service: Arc<SyncService>,
+    cancel: CancellationToken,
+) {
+    let encryption = client.encryption();
+    tokio::select! {
+        _ = cancel.cancelled() => return,
+        _ = encryption.wait_for_e2ee_initialization_tasks() => {}
+    }
+    if !wait_until_sliding_sync_supported(&client, &cancel).await {
+        return;
+    }
+
+    let mut service_states = service.state();
+    let mut room_list_states = service.room_list_service().state();
+    let (probe_sender, mut probe_results) = mpsc::unbounded_channel();
+    let mut supervisor = SyncSupervisor {
+        client,
+        service: service.clone(),
+        recovering: false,
+        restart_attempt: 0,
+        restart_at: None,
+        offline_error: None,
+    };
+    service.start().await;
+
+    loop {
+        let service_state = service_states.get();
+        supervisor.report(&service_state, &room_list_states.get());
+
+        let restart_at = supervisor.restart_at;
+        let restart_due = async move {
+            match restart_at {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            _ = SYNC_RETRY_NOW.notified() => supervisor.restart().await,
+            () = restart_due => supervisor.restart().await,
+            next = service_states.next() => {
+                let Some(next) = next else { break };
+                if matches!(next, ServiceState::Offline)
+                    && !matches!(service_state, ServiceState::Offline)
+                {
+                    supervisor.offline_error = None;
+                    spawn_offline_probe(supervisor.client.clone(), probe_sender.clone());
+                }
+            }
+            next = room_list_states.next() => {
+                if next.is_none() {
+                    break;
+                }
+            }
+            Some(error) = probe_results.recv() => {
+                if matches!(service_states.get(), ServiceState::Offline) {
+                    supervisor.offline_error = Some(error);
+                }
+            }
+        }
+    }
+    service.stop().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RESTART_MAX_DELAY, restart_delay, steady_sync_state, supports_sliding_sync};
+    use crate::dto::SyncState;
+    use matrix_sdk::ruma::api::SupportedVersions;
+    use matrix_sdk_ui::{room_list_service::State as RoomListState, sync_service::State};
+    use std::{collections::BTreeMap, time::Duration};
+
+    #[test]
+    fn room_list_must_be_running_to_be_idle() {
+        assert_eq!(
+            steady_sync_state(&State::Running, &RoomListState::Running),
+            Some(SyncState::Idle)
+        );
+        for room_list in [
+            RoomListState::Init,
+            RoomListState::SettingUp,
+            RoomListState::Recovering,
+        ] {
+            assert_eq!(
+                steady_sync_state(&State::Running, &room_list),
+                Some(SyncState::Updating)
+            );
+        }
+    }
+
+    #[test]
+    fn offline_is_connecting_and_stopped_states_need_a_restart() {
+        assert_eq!(
+            steady_sync_state(&State::Offline, &RoomListState::Running),
+            Some(SyncState::Connecting)
+        );
+        assert_eq!(
+            steady_sync_state(&State::Idle, &RoomListState::Running),
+            None
+        );
+        assert_eq!(
+            steady_sync_state(&State::Terminated, &RoomListState::Running),
+            None
+        );
+    }
+
+    #[test]
+    fn sliding_sync_requires_the_msc4186_flag() {
+        let versions = ["v1.12".to_owned()];
+        let with_flag = BTreeMap::from([("org.matrix.simplified_msc3575".to_owned(), true)]);
+        let disabled = BTreeMap::from([("org.matrix.simplified_msc3575".to_owned(), false)]);
+        assert!(supports_sliding_sync(&SupportedVersions::from_parts(
+            &versions, &with_flag
+        )));
+        assert!(!supports_sliding_sync(&SupportedVersions::from_parts(
+            &versions, &disabled
+        )));
+        assert!(!supports_sliding_sync(&SupportedVersions::from_parts(
+            &versions,
+            &BTreeMap::new()
+        )));
+    }
+
+    #[test]
+    fn restart_delay_is_short_and_bounded() {
+        assert_eq!(restart_delay(0), Duration::from_secs(1));
+        assert_eq!(restart_delay(1), Duration::from_secs(2));
+        assert_eq!(restart_delay(3), Duration::from_secs(8));
+        assert_eq!(restart_delay(4), RESTART_MAX_DELAY);
+        assert_eq!(restart_delay(40), RESTART_MAX_DELAY);
+    }
+}
