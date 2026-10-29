@@ -1125,27 +1125,26 @@ class _SelectableRoomTile extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           // The open room takes the detail pane's surface so it reads as
           // connected to it; tonal containers would hide fallback avatars.
-          color: isHighlighted ? colorScheme.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
+          color: isHighlighted
+              ? colorScheme.surface
+              : colorScheme.surface.withValues(alpha: 0),
+          shape: roomTileShape,
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: RoomTile(
-            room: room,
-            onPinToggle: onPinToggle,
-            onDirectToggle: onDirectToggle,
-            onTap: onTap,
-            onAcceptInvite: onAcceptInvite,
-            onRejectInvite: onRejectInvite,
-            onLeaveRoom: onLeaveRoom,
-            isInviteActionPending: isInviteActionPending,
-            isLeaveRoomPending: isLeaveRoomPending,
-            isPinActionPending: isPinActionPending,
-            isDirectActionPending: isDirectActionPending,
-          ),
+        child: RoomTile(
+          room: room,
+          onPinToggle: onPinToggle,
+          onDirectToggle: onDirectToggle,
+          onTap: onTap,
+          onAcceptInvite: onAcceptInvite,
+          onRejectInvite: onRejectInvite,
+          onLeaveRoom: onLeaveRoom,
+          isInviteActionPending: isInviteActionPending,
+          isLeaveRoomPending: isLeaveRoomPending,
+          isPinActionPending: isPinActionPending,
+          isDirectActionPending: isDirectActionPending,
         ),
       ),
     );

@@ -6,6 +6,12 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
+/// Shape shared by a room tile's selected background and its hover, focus
+/// and splash ink.
+const roomTileShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.all(Radius.circular(16)),
+);
+
 /// A list tile widget that displays a summary of a Matrix room.
 ///
 /// It shows the room avatar, name, last message, timestamp, and unread indicators.
@@ -66,8 +72,18 @@ class RoomTile extends StatelessWidget {
             ),
     );
 
+    // Ink is painted on the nearest Material, so the tile brings its own
+    // shaped one; otherwise hover and splash would ignore the rounded shape
+    // and be hidden under the selected tile's background.
+    final inkedContent = Material(
+      type: MaterialType.transparency,
+      shape: roomTileShape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: onTap, customBorder: roomTileShape, child: content),
+    );
+
     if (room.isInvited) {
-      return InkWell(onTap: onTap, child: content);
+      return inkedContent;
     }
 
     return ContextMenuRegion(
@@ -79,7 +95,7 @@ class RoomTile extends StatelessWidget {
       isPinActionPending: isPinActionPending,
       isDirectActionPending: isDirectActionPending,
       isLeaveRoomPending: isLeaveRoomPending,
-      child: InkWell(onTap: onTap, child: content),
+      child: inkedContent,
     );
   }
 }
