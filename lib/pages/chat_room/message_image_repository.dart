@@ -35,6 +35,12 @@ class _MessageImageRepository {
     return _cache[key];
   }
 
+  @visibleForTesting
+  void seedForTesting(String key, Uint8List bytes) {
+    _cache[key] = bytes;
+    _cacheLongSideByKey[key] = 1 << 20;
+  }
+
   bool isUnavailable(String key) {
     return _failedAtByKey.containsKey(key);
   }

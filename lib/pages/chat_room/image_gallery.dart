@@ -50,6 +50,39 @@ class _GalleryImageItem {
   }
 }
 
+@visibleForTesting
+Widget imageGalleryForTesting({
+  required String roomId,
+  required List<Uint8List> images,
+  int initialIndex = 0,
+}) {
+  final repository = _MessageImageRepository.instance;
+  final items = [
+    for (var i = 0; i < images.length; i++)
+      _GalleryImageItem(
+        messageId: '$i',
+        imageSource: 'mxc://test/$i',
+        imageThumbnailSource: null,
+        imageBlurhash: null,
+        imageWidth: null,
+        imageHeight: null,
+        timestamp: DateTime(2026),
+      ),
+  ];
+  for (var i = 0; i < images.length; i++) {
+    repository.seedForTesting(
+      repository.buildKey(roomId, items[i].imageSource),
+      images[i],
+    );
+  }
+  return _ImageGalleryPage(
+    roomId: roomId,
+    images: items,
+    initialIndex: initialIndex,
+    onSaveEditedImage: (_) async {},
+  );
+}
+
 class _ImageGalleryPage extends StatefulWidget {
   final String roomId;
   final List<_GalleryImageItem> images;
@@ -76,7 +109,8 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
   late final FocusNode _focusNode;
   late List<_GalleryImageItem> _images;
   late int _currentIndex;
-  double _activeScale = 1;
+  Drag? _pageDrag;
+  VelocityTracker? _pageDragVelocity;
   bool _isLoadingOlder = false;
   bool _isLoadingNewer = false;
   bool _hasReachedOldest = false;
@@ -121,44 +155,69 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
   void _handlePageChanged(int index) {
     setState(() {
       _currentIndex = index;
-      _activeScale = 1;
     });
   }
 
-  void _handleScaleChanged(int pageIndex, double scale) {
-    if (pageIndex != _currentIndex) {
+  void _handlePageDragUpdate(DragUpdateDetails details) {
+    if (!_pageController.hasClients) {
       return;
     }
 
-    final normalizedScale = scale <= 1.01 ? 1.0 : scale;
-    final scaleChangedEnough =
-        (_activeScale - normalizedScale).abs() >= 0.03 ||
-        (_activeScale == 1) != (normalizedScale == 1);
-    if (!scaleChangedEnough) {
-      return;
+    final position = _pageController.position;
+    // Scrollables ignore pointers on their children while a touch drag or
+    // its settle animation runs, which would hide a joining pinch finger, or
+    // the next swipe, from the pages. Trackpad drags keep pointers flowing.
+    _pageDrag ??= position.drag(
+      DragStartDetails(
+        globalPosition: details.globalPosition,
+        kind: PointerDeviceKind.trackpad,
+      ),
+      () => _pageDrag = null,
+    );
+    _pageDrag!.update(details);
+    final timeStamp = details.sourceTimeStamp;
+    if (timeStamp != null) {
+      (_pageDragVelocity ??= VelocityTracker.withKind(
+        PointerDeviceKind.touch,
+      )).addPosition(timeStamp, details.globalPosition);
     }
 
-    setState(() {
-      _activeScale = normalizedScale;
-    });
-  }
-
-  bool _handleEdgeSwipe(_GalleryEdgeDirection direction) {
-    final targetIndex = switch (direction) {
-      _GalleryEdgeDirection.previous => _currentIndex - 1,
-      _GalleryEdgeDirection.next => _currentIndex + 1,
-    };
-    if (targetIndex < 0) {
+    if (position.pixels < position.minScrollExtent) {
       _loadOlderImages(openLoadedPage: true);
-      return !_hasReachedOldest;
-    }
-    if (targetIndex >= _images.length) {
+    } else if (position.pixels > position.maxScrollExtent) {
       _loadNewerImages(openLoadedPage: true);
-      return !_hasReachedNewest;
+    }
+  }
+
+  /// Ends a forwarded swipe with the same fling rules as [PageView]'s own
+  /// drag recognizer, or settles on the nearest page when [allowFling] is
+  /// false.
+  void _handlePageDragEnd({required bool allowFling}) {
+    final estimate = _pageDragVelocity?.getVelocityEstimate();
+    _pageDragVelocity = null;
+    final drag = _pageDrag;
+    if (drag == null) {
+      return;
     }
 
-    _goToIndex(targetIndex);
-    return true;
+    final physics = _pageController.position.physics;
+    final isFling =
+        allowFling &&
+        estimate != null &&
+        estimate.pixelsPerSecond.dx.abs() > physics.minFlingVelocity &&
+        estimate.offset.dx.abs() > physics.minFlingDistance;
+    final velocity = isFling
+        ? estimate.pixelsPerSecond.dx.clamp(
+            -physics.maxFlingVelocity,
+            physics.maxFlingVelocity,
+          )
+        : 0.0;
+    drag.end(
+      DragEndDetails(
+        velocity: Velocity(pixelsPerSecond: Offset(velocity, 0)),
+        primaryVelocity: velocity,
+      ),
+    );
   }
 
   void _goToIndex(int index) {
@@ -166,29 +225,11 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
       return;
     }
 
-    setState(() {
-      _activeScale = 1;
-    });
     _pageController.animateToPage(
       index,
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
     );
-  }
-
-  bool _handleGalleryOverscroll(OverscrollNotification notification) {
-    if (_activeScale > 1.01 || notification.metrics.axis != Axis.horizontal) {
-      return false;
-    }
-
-    if (notification.overscroll < 0 && _currentIndex == 0) {
-      _loadOlderImages(openLoadedPage: true);
-    } else if (notification.overscroll > 0 &&
-        _currentIndex == _images.length - 1) {
-      _loadNewerImages(openLoadedPage: true);
-    }
-
-    return false;
   }
 
   Future<void> _loadOlderImages({required bool openLoadedPage}) async {
@@ -261,7 +302,6 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
       if (newItems.isNotEmpty) {
         _images = [...newItems, ..._images];
         _currentIndex = targetIndex;
-        _activeScale = 1;
       }
     });
     if (newItems.isNotEmpty) {
@@ -284,7 +324,6 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
         _images = [..._images, ...newItems];
         if (shouldOpenLoadedPage) {
           _currentIndex = targetIndex;
-          _activeScale = 1;
         }
       }
     });
@@ -385,25 +424,24 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
           color: colorScheme.scrim,
           child: Stack(
             children: [
-              NotificationListener<OverscrollNotification>(
-                onNotification: _handleGalleryOverscroll,
-                child: PageView.builder(
-                  controller: _pageController,
-                  physics: _activeScale > 1.01
-                      ? const NeverScrollableScrollPhysics()
-                      : const BouncingScrollPhysics(),
-                  itemCount: _images.length,
-                  onPageChanged: _handlePageChanged,
-                  itemBuilder: (context, index) => _GalleryImageView(
-                    roomId: widget.roomId,
-                    image: _images[index],
-                    targetWidth: targetWidth,
-                    targetHeight: targetHeight,
-                    isActive: index == _currentIndex,
-                    onScaleChanged: (scale) =>
-                        _handleScaleChanged(index, scale),
-                    onEdgeSwipe: _handleEdgeSwipe,
-                  ),
+              PageView.builder(
+                controller: _pageController,
+                // PageView's own drag recognizer would win the gesture arena
+                // as soon as the first finger slides, starving the pinch of
+                // the second finger. The pages own every touch instead and
+                // forward one-finger swipes through [_handlePageDragUpdate].
+                physics: const NeverScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                itemCount: _images.length,
+                onPageChanged: _handlePageChanged,
+                itemBuilder: (context, index) => _GalleryImageView(
+                  roomId: widget.roomId,
+                  image: _images[index],
+                  targetWidth: targetWidth,
+                  targetHeight: targetHeight,
+                  onPageDragUpdate: _handlePageDragUpdate,
+                  onPageDragEnd: _handlePageDragEnd,
                 ),
               ),
               PositionedDirectional(
@@ -563,46 +601,58 @@ class _GalleryImageView extends StatefulWidget {
   final _GalleryImageItem image;
   final int targetWidth;
   final int targetHeight;
-  final bool isActive;
-  final ValueChanged<double> onScaleChanged;
-  final bool Function(_GalleryEdgeDirection direction) onEdgeSwipe;
+  final GestureDragUpdateCallback onPageDragUpdate;
+  final void Function({required bool allowFling}) onPageDragEnd;
 
   const _GalleryImageView({
     required this.roomId,
     required this.image,
     required this.targetWidth,
     required this.targetHeight,
-    required this.isActive,
-    required this.onScaleChanged,
-    required this.onEdgeSwipe,
+    required this.onPageDragUpdate,
+    required this.onPageDragEnd,
   });
 
   @override
   State<_GalleryImageView> createState() => _GalleryImageViewState();
 }
 
-class _GalleryImageViewState extends State<_GalleryImageView> {
+/// One zoomable gallery page. It is the only touch gesture owner in the
+/// gallery, so it decides per gesture whether a single finger pans the image
+/// or swipes the page, and hands page swipes to the gallery's [PageView].
+class _GalleryImageViewState extends State<_GalleryImageView>
+    with SingleTickerProviderStateMixin {
   static const double _maxScale = 5;
-  static const double _edgeSwipeDistance = 72;
+  static const double _doubleTapScale = 2.5;
+  static const double _zoomedScale = 1.01;
   static const double _edgeTolerance = 8;
   static final _MessageImageRepository _repository =
       _MessageImageRepository.instance;
 
   final TransformationController _transformationController =
       TransformationController();
+  late final AnimationController _zoomAnimationController;
+  Animation<Matrix4>? _zoomAnimation;
 
   _MessageImageSubscription? _subscription;
   Timer? _retryTimer;
   String? _activeKey;
   Uint8List? _bytes;
   bool _isUnavailable = false;
-  bool _edgeNavigationInProgress = false;
-  double _edgeDragDistance = 0;
+  final Set<int> _touchingPointers = {};
+  Offset? _singlePointerDownPosition;
+  bool _mayTurnPage = false;
+  bool _isTurningPage = false;
+  double _edgePullDistance = 0;
+  Offset _doubleTapPosition = Offset.zero;
 
   @override
   void initState() {
     super.initState();
-    _transformationController.addListener(_handleTransformChanged);
+    _zoomAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..addListener(_applyZoomAnimation);
     _syncImageRequest();
   }
 
@@ -617,16 +667,13 @@ class _GalleryImageViewState extends State<_GalleryImageView> {
         oldWidget.targetHeight != widget.targetHeight) {
       _syncImageRequest();
     }
-    if (!oldWidget.isActive && widget.isActive) {
-      _resetZoom();
-    }
   }
 
   @override
   void dispose() {
     _retryTimer?.cancel();
     _subscription?.cancel();
-    _transformationController.removeListener(_handleTransformChanged);
+    _zoomAnimationController.dispose();
     _transformationController.dispose();
     super.dispose();
   }
@@ -681,51 +728,119 @@ class _GalleryImageViewState extends State<_GalleryImageView> {
     setState(_syncImageRequest);
   }
 
-  void _handleTransformChanged() {
-    if (!widget.isActive) {
-      return;
-    }
-
-    widget.onScaleChanged(_currentScale);
-  }
-
   double get _currentScale {
     return _transformationController.value.getMaxScaleOnAxis();
   }
 
-  void _handlePointerMove(PointerMoveEvent event) {
-    if (!widget.isActive ||
-        _edgeNavigationInProgress ||
-        _currentScale <= 1.01 ||
-        event.delta.dx.abs() <= event.delta.dy.abs()) {
-      _edgeDragDistance = 0;
-      return;
-    }
+  void _handlePointerDown(PointerDownEvent event) {
+    _touchingPointers.add(event.pointer);
+    _singlePointerDownPosition = _touchingPointers.length == 1
+        ? event.position
+        : null;
+  }
 
-    final direction = event.delta.dx > 0
-        ? _GalleryEdgeDirection.previous
-        : _GalleryEdgeDirection.next;
-    if (!_isAtHorizontalEdge(direction)) {
-      _edgeDragDistance = 0;
-      return;
-    }
-
-    _edgeDragDistance += event.delta.dx;
-    if (_edgeDragDistance.abs() < _edgeSwipeDistance) {
-      return;
-    }
-
-    _resetZoom();
-    _edgeNavigationInProgress = widget.onEdgeSwipe(direction);
-    if (!_edgeNavigationInProgress) {
-      _edgeDragDistance = 0;
+  void _handlePointerUpOrCancel(PointerEvent event) {
+    _touchingPointers.remove(event.pointer);
+    if (_touchingPointers.isEmpty) {
+      _singlePointerDownPosition = null;
     }
   }
 
+  void _handleInteractionStart(ScaleStartDetails details) {
+    _zoomAnimationController.stop();
+    _edgePullDistance = 0;
+    // A finger left over from a pinch never turns the page; only a fresh
+    // single-finger gesture from a device the app scrolls with does.
+    _mayTurnPage =
+        details.pointerCount == 1 &&
+        _singlePointerDownPosition != null &&
+        ScrollConfiguration.of(context).dragDevices.contains(details.kind);
+  }
+
+  void _handleInteractionUpdate(ScaleUpdateDetails details) {
+    if (_isTurningPage) {
+      if (details.pointerCount == 1) {
+        _forwardPageDrag(details);
+      } else {
+        _stopTurningPage(allowFling: false);
+      }
+      return;
+    }
+    if (!_mayTurnPage || details.pointerCount != 1) {
+      return;
+    }
+
+    if (_currentScale > _zoomedScale) {
+      _updateEdgePull(details);
+      return;
+    }
+
+    final downPosition = _singlePointerDownPosition;
+    if (downPosition == null) {
+      _mayTurnPage = false;
+      return;
+    }
+    final travelled = details.focalPoint - downPosition;
+    if (travelled.distance < kTouchSlop) {
+      return;
+    }
+    _mayTurnPage = false;
+    if (travelled.dx.abs() > travelled.dy.abs()) {
+      _startTurningPage(details);
+    }
+  }
+
+  void _updateEdgePull(ScaleUpdateDetails details) {
+    final delta = details.focalPointDelta;
+    final direction = delta.dx > 0
+        ? _GalleryEdgeDirection.previous
+        : _GalleryEdgeDirection.next;
+    if (delta.dx.abs() <= delta.dy.abs() || !_isAtHorizontalEdge(direction)) {
+      _edgePullDistance = 0;
+      return;
+    }
+
+    _edgePullDistance += delta.dx;
+    if (_edgePullDistance.abs() > kTouchSlop) {
+      _startTurningPage(details);
+    }
+  }
+
+  void _startTurningPage(ScaleUpdateDetails details) {
+    setState(() {
+      _isTurningPage = true;
+    });
+    _forwardPageDrag(details);
+  }
+
+  void _forwardPageDrag(ScaleUpdateDetails details) {
+    final dx = details.focalPointDelta.dx;
+    widget.onPageDragUpdate(
+      DragUpdateDetails(
+        globalPosition: details.focalPoint,
+        localPosition: details.localFocalPoint,
+        delta: Offset(dx, 0),
+        primaryDelta: dx,
+        sourceTimeStamp: details.sourceTimeStamp,
+      ),
+    );
+  }
+
+  void _stopTurningPage({required bool allowFling}) {
+    widget.onPageDragEnd(allowFling: allowFling);
+    setState(() {
+      _isTurningPage = false;
+    });
+  }
+
   void _handleInteractionEnd(ScaleEndDetails details) {
-    _edgeDragDistance = 0;
-    _edgeNavigationInProgress = false;
-    if (_currentScale <= 1.01) {
+    _mayTurnPage = false;
+    if (_isTurningPage) {
+      // A finger joining mid-swipe ends the swipe too; settle on the nearest
+      // page instead of flinging away from the image about to be pinched.
+      _stopTurningPage(allowFling: details.pointerCount == 0);
+    }
+    if (_currentScale <= _zoomedScale) {
       _resetZoom();
     }
   }
@@ -751,9 +866,39 @@ class _GalleryImageViewState extends State<_GalleryImageView> {
     };
   }
 
+  void _handleDoubleTap() {
+    final scale = _doubleTapScale;
+    final focus = _doubleTapPosition;
+    final target = _currentScale > _zoomedScale
+        ? Matrix4.identity()
+        : (Matrix4.diagonal3Values(scale, scale, 1)..setTranslationRaw(
+            -focus.dx * (scale - 1),
+            -focus.dy * (scale - 1),
+            0,
+          ));
+    _zoomAnimation =
+        Matrix4Tween(
+          begin: _transformationController.value,
+          end: target,
+        ).animate(
+          CurvedAnimation(
+            parent: _zoomAnimationController,
+            curve: Curves.easeOutCubic,
+          ),
+        );
+    _zoomAnimationController.forward(from: 0);
+  }
+
+  void _applyZoomAnimation() {
+    final animation = _zoomAnimation;
+    if (animation != null) {
+      _transformationController.value = animation.value;
+    }
+  }
+
   void _resetZoom() {
-    _edgeDragDistance = 0;
-    _edgeNavigationInProgress = false;
+    _zoomAnimationController.stop();
+    _edgePullDistance = 0;
     _transformationController.value = Matrix4.identity();
   }
 
@@ -794,27 +939,29 @@ class _GalleryImageViewState extends State<_GalleryImageView> {
     final bytes = _bytes;
 
     return Listener(
-      onPointerMove: _handlePointerMove,
-      onPointerUp: (_) {
-        _edgeDragDistance = 0;
-        _edgeNavigationInProgress = false;
-      },
-      onPointerCancel: (_) {
-        _edgeDragDistance = 0;
-        _edgeNavigationInProgress = false;
-      },
-      child: Center(
-        child: bytes == null
-            ? _buildPlaceholder(foregroundColor)
-            : InteractiveViewer(
-                transformationController: _transformationController,
-                minScale: 1,
-                maxScale: _maxScale,
-                boundaryMargin: EdgeInsets.zero,
-                trackpadScrollCausesScale: true,
-                onInteractionEnd: _handleInteractionEnd,
-                child: SizedBox.expand(
-                  child: Image.memory(
+      onPointerDown: _handlePointerDown,
+      onPointerUp: _handlePointerUpOrCancel,
+      onPointerCancel: _handlePointerUpOrCancel,
+      child: GestureDetector(
+        onDoubleTapDown: bytes == null
+            ? null
+            : (details) => _doubleTapPosition = details.localPosition,
+        onDoubleTap: bytes == null ? null : _handleDoubleTap,
+        child: InteractiveViewer(
+          transformationController: _transformationController,
+          minScale: 1,
+          maxScale: _maxScale,
+          boundaryMargin: EdgeInsets.zero,
+          panEnabled: !_isTurningPage,
+          scaleEnabled: bytes != null,
+          trackpadScrollCausesScale: true,
+          onInteractionStart: _handleInteractionStart,
+          onInteractionUpdate: _handleInteractionUpdate,
+          onInteractionEnd: _handleInteractionEnd,
+          child: SizedBox.expand(
+            child: bytes == null
+                ? Center(child: _buildPlaceholder(foregroundColor))
+                : Image.memory(
                     bytes,
                     fit: BoxFit.contain,
                     gaplessPlayback: true,
@@ -824,8 +971,8 @@ class _GalleryImageViewState extends State<_GalleryImageView> {
                       color: foregroundColor,
                     ),
                   ),
-                ),
-              ),
+          ),
+        ),
       ),
     );
   }
