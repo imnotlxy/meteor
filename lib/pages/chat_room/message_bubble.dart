@@ -923,135 +923,109 @@ class _MessageBubble extends StatelessWidget {
     BuildContext context,
     Offset position,
   ) {
-    final colorScheme = Theme.of(context).colorScheme;
     return showPopDialogMenu<Object>(
       context: context,
       position: _menuPosition(position),
-      constraints: const BoxConstraints(minWidth: 320, maxWidth: 360),
-      items: [
-        _PlainPopupMenuEntry(
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: _QuickReactionMenuRow(
-            canReact: message.eventId != null && !message.isSystem,
-            isReactionPending: _isReactionPending,
-          ),
-        ),
-        const PopupMenuDivider(height: 1),
-        if (message.eventId != null)
-          const PopupMenuItem(
-            value: _MessageContextAction.reply,
-            child: ListTile(
-              leading: Icon(Icons.reply_rounded),
-              title: Text('Reply'),
-            ),
-          ),
-        if (onReplyInThread != null &&
-            message.eventId != null &&
-            message.sendState == null)
-          const PopupMenuItem(
-            value: _MessageContextAction.replyInThread,
-            child: ListTile(
-              leading: Icon(Icons.forum_outlined),
-              title: Text('Reply in thread'),
-            ),
-          ),
-        if (message.canEdit && message.eventId != null)
-          const PopupMenuItem(
-            value: _MessageContextAction.edit,
-            child: ListTile(
-              leading: Icon(Icons.edit_rounded),
-              title: Text('Edit'),
-            ),
-          ),
-        if (message.isSticker && message.plainImageUrl != null)
-          const PopupMenuItem(
-            value: _MessageContextAction.addToMyStickers,
-            child: ListTile(
-              leading: Icon(Icons.bookmark_add_outlined),
-              title: Text('Add to my stickers'),
-            ),
-          ),
-        if (message.body.isNotEmpty && !message.isSticker) ...[
-          const PopupMenuItem(
-            value: _MessageContextAction.selectText,
-            child: ListTile(
-              leading: Icon(Icons.text_fields_rounded),
-              title: Text('Select text'),
-            ),
-          ),
-          const PopupMenuItem(
-            value: _MessageContextAction.copy,
-            child: ListTile(
-              leading: Icon(Icons.copy_outlined),
-              title: Text('Copy message'),
+      constraints: const BoxConstraints(minWidth: 112, maxWidth: 360),
+      items: popDialogMenuGroups([
+        [
+          _PlainPopupMenuEntry(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: _QuickReactionMenuRow(
+              canReact: message.eventId != null && !message.isSystem,
+              isReactionPending: _isReactionPending,
             ),
           ),
         ],
-        if (message.canForward)
-          const PopupMenuItem(
-            value: _MessageContextAction.forward,
-            child: ListTile(
-              leading: Icon(Icons.forward_outlined),
-              title: Text('Forward'),
+        [
+          if (message.eventId != null)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.reply,
+              icon: Icons.reply_rounded,
+              label: 'Reply',
             ),
-          ),
-        if (MessageSelectionController.isSelectable(message))
-          const PopupMenuItem(
-            value: _MessageContextAction.select,
-            child: ListTile(
-              leading: Icon(Icons.check_circle_outline),
-              title: Text('Select'),
+          if (onReplyInThread != null &&
+              message.eventId != null &&
+              message.sendState == null)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.replyInThread,
+              icon: Icons.forum_outlined,
+              label: 'Reply in thread',
             ),
-          ),
-        if (message.canPin && message.eventId != null)
-          PopupMenuItem(
-            value: message.isPinned
-                ? _MessageContextAction.unpin
-                : _MessageContextAction.pin,
-            child: ListTile(
-              leading: Icon(
-                message.isPinned
-                    ? Icons.push_pin_outlined
-                    : Icons.push_pin_rounded,
-              ),
-              title: Text(message.isPinned ? 'Unpin' : 'Pin'),
+          if (message.canEdit && message.eventId != null)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.edit,
+              icon: Icons.edit_rounded,
+              label: 'Edit',
             ),
-          ),
-        if (message.hasAudio &&
-            _MessageAudioTranscriptionRepository.isSupported)
-          const PopupMenuItem(
-            value: _MessageContextAction.transcribeAudio,
-            child: ListTile(
-              leading: Icon(Icons.record_voice_over_outlined),
-              title: Text('Transcribe audio'),
+        ],
+        [
+          if (message.body.isNotEmpty && !message.isSticker) ...[
+            const PopDialogMenuItem(
+              value: _MessageContextAction.copy,
+              icon: Icons.copy_outlined,
+              label: 'Copy message',
             ),
-          ),
-        if (!message.isMe && !message.isSystem && message.eventId != null)
-          PopupMenuItem(
-            value: _MessageContextAction.report,
-            child: ListTile(
-              leading: Icon(Icons.flag_outlined, color: colorScheme.error),
-              title: Text(
-                'Report message',
-                style: TextStyle(color: colorScheme.error),
-              ),
+            const PopDialogMenuItem(
+              value: _MessageContextAction.selectText,
+              icon: Icons.text_fields_rounded,
+              label: 'Select text',
             ),
-          ),
-        if (message.canDelete && message.eventId != null)
-          PopupMenuItem(
-            value: _MessageContextAction.delete,
-            child: ListTile(
-              leading: Icon(Icons.delete_outline, color: colorScheme.error),
-              title: Text(
-                'Delete message',
-                style: TextStyle(color: colorScheme.error),
-              ),
+          ],
+          if (message.canForward)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.forward,
+              icon: Icons.forward_outlined,
+              label: 'Forward',
             ),
-          ),
-      ],
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      clipBehavior: Clip.antiAlias,
+          if (MessageSelectionController.isSelectable(message))
+            const PopDialogMenuItem(
+              value: _MessageContextAction.select,
+              icon: Icons.check_circle_outline,
+              label: 'Select',
+            ),
+          if (message.canPin && message.eventId != null)
+            PopDialogMenuItem(
+              value: message.isPinned
+                  ? _MessageContextAction.unpin
+                  : _MessageContextAction.pin,
+              icon: message.isPinned
+                  ? Icons.push_pin_outlined
+                  : Icons.push_pin_rounded,
+              label: message.isPinned ? 'Unpin' : 'Pin',
+            ),
+          if (message.isSticker && message.plainImageUrl != null)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.addToMyStickers,
+              icon: Icons.bookmark_add_outlined,
+              label: 'Add to my stickers',
+            ),
+          if (message.hasAudio &&
+              _MessageAudioTranscriptionRepository.isSupported)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.transcribeAudio,
+              icon: Icons.record_voice_over_outlined,
+              label: 'Transcribe audio',
+            ),
+        ],
+        [
+          if (!message.isMe && !message.isSystem && message.eventId != null)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.report,
+              icon: Icons.flag_outlined,
+              label: 'Report message',
+              destructive: true,
+            ),
+          if (message.canDelete && message.eventId != null)
+            const PopDialogMenuItem(
+              value: _MessageContextAction.delete,
+              icon: Icons.delete_outline,
+              label: 'Delete message',
+              destructive: true,
+            ),
+        ],
+      ]),
     );
   }
 
@@ -1195,6 +1169,7 @@ class _MessageBubble extends StatelessWidget {
       context: context,
       position: _menuPosition(position),
       constraints: const BoxConstraints(minWidth: 336, maxWidth: 420),
+      padding: EdgeInsets.zero,
       items: [
         _PlainPopupMenuEntry(
           height: 420,
@@ -1516,6 +1491,8 @@ class _QuickReactionMenuRow extends StatelessWidget {
   final bool canReact;
   final bool Function(String emoji) isReactionPending;
 
+  static const _buttonSize = 36.0;
+
   const _QuickReactionMenuRow({
     required this.canReact,
     required this.isReactionPending,
@@ -1523,36 +1500,32 @@ class _QuickReactionMenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return Row(
       mainAxisSize: MainAxisSize.min,
+      spacing: 4,
       children: [
         for (final emoji in _quickReactionEmojis)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 1),
-            child: _EmojiMenuButton(
-              emoji: emoji,
-              enabled: canReact && !isReactionPending(emoji),
-              onSelected: (emoji) => Navigator.of(context).pop(emoji),
-            ),
+          _EmojiMenuButton(
+            emoji: emoji,
+            size: _buttonSize,
+            enabled: canReact && !isReactionPending(emoji),
+            onSelected: (emoji) => Navigator.of(context).pop(emoji),
           ),
-        const SizedBox(width: 4),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colorScheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(18),
+        IconButton.filledTonal(
+          tooltip: 'More emojis',
+          iconSize: 20,
+          constraints: const BoxConstraints.tightFor(
+            width: _buttonSize,
+            height: _buttonSize,
           ),
-          child: IconButton(
-            tooltip: 'More emojis',
-            icon: Icon(
-              Icons.add_reaction_outlined,
-              color: colorScheme.onSecondaryContainer,
-            ),
-            onPressed: canReact
-                ? () =>
-                      Navigator.of(context).pop(_MessageContextAction.moreEmoji)
-                : null,
+          padding: EdgeInsets.zero,
+          style: const ButtonStyle(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
+          icon: const Icon(Icons.add_reaction_outlined),
+          onPressed: canReact
+              ? () => Navigator.of(context).pop(_MessageContextAction.moreEmoji)
+              : null,
         ),
       ],
     );
@@ -1665,19 +1638,21 @@ class _EmojiGrid extends StatelessWidget {
 class _EmojiMenuButton extends StatelessWidget {
   final String emoji;
   final bool enabled;
+  final double size;
   final ValueChanged<String> onSelected;
 
   const _EmojiMenuButton({
     required this.emoji,
     required this.onSelected,
     this.enabled = true,
+    this.size = 40,
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return InkWell(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(size / 2),
       onTap: enabled ? () => onSelected(emoji) : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
@@ -1686,11 +1661,11 @@ class _EmojiMenuButton extends StatelessWidget {
           color: enabled
               ? colorScheme.surfaceContainerHighest
               : colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(size / 2),
         ),
-        width: 40,
-        height: 40,
-        child: Text(emoji, style: const TextStyle(fontSize: 22)),
+        width: size,
+        height: size,
+        child: Text(emoji, style: TextStyle(fontSize: size * 0.55)),
       ),
     );
   }
@@ -3546,24 +3521,18 @@ class _ParticipantAvatar extends StatelessWidget {
         position.dx,
         position.dy,
       ),
-      items: [
-        PopupMenuItem(
+      items: const [
+        PopDialogMenuItem(
           value: _AvatarAction.profile,
-          child: ListTile(
-            leading: const Icon(Icons.person_outline_rounded),
-            title: const Text('Profile'),
-          ),
+          icon: Icons.person_outline_rounded,
+          label: 'Profile',
         ),
-        PopupMenuItem(
+        PopDialogMenuItem(
           value: _AvatarAction.mention,
-          child: ListTile(
-            leading: const Icon(Icons.alternate_email_rounded),
-            title: const Text('Mention'),
-          ),
+          icon: Icons.alternate_email_rounded,
+          label: 'Mention',
         ),
       ],
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      clipBehavior: Clip.antiAlias,
     );
     if (action == _AvatarAction.profile) {
       onTap();

@@ -333,41 +333,32 @@ class _AttachmentButton extends StatelessWidget {
         offset.dy,
       ),
       items: const [
-        PopupMenuItem(
+        PopDialogMenuItem(
           value: _AttachmentAction.image,
-          child: _AttachmentMenuItem(
-            icon: Icons.image_outlined,
-            label: 'Image',
-          ),
+          icon: Icons.image_outlined,
+          label: 'Image',
         ),
-        PopupMenuItem(
+        PopDialogMenuItem(
           value: _AttachmentAction.video,
-          child: _AttachmentMenuItem(
-            icon: Icons.videocam_outlined,
-            label: 'Video',
-          ),
+          icon: Icons.videocam_outlined,
+          label: 'Video',
         ),
-        PopupMenuItem(
+        PopDialogMenuItem(
           value: _AttachmentAction.file,
-          child: _AttachmentMenuItem(
-            icon: Icons.insert_drive_file_outlined,
-            label: 'File',
-          ),
+          icon: Icons.insert_drive_file_outlined,
+          label: 'File',
         ),
-        PopupMenuItem(
+        PopDialogMenuItem(
           value: _AttachmentAction.camera,
-          child: _AttachmentMenuItem(
-            icon: Icons.photo_camera_outlined,
-            label: 'Camera',
-          ),
+          icon: Icons.photo_camera_outlined,
+          label: 'Camera',
         ),
-        PopupMenuItem(
+        PopDialogMenuItem(
           value: _AttachmentAction.poll,
-          child: _AttachmentMenuItem(icon: Icons.poll_outlined, label: 'Poll'),
+          icon: Icons.poll_outlined,
+          label: 'Poll',
         ),
       ],
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      clipBehavior: Clip.antiAlias,
     );
     switch (action) {
       case _AttachmentAction.image:
@@ -1099,20 +1090,6 @@ class _SendMessageButton extends StatelessWidget {
           minimumSize: const Size(40, 40),
         ),
       ),
-    );
-  }
-}
-
-class _AttachmentMenuItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-
-  const _AttachmentMenuItem({required this.icon, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
     );
   }
 }

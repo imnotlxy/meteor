@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Shows a popup menu through `showGeneralDialog` with a fade-only transition
@@ -9,8 +10,9 @@ Future<T?> showPopDialogMenu<T>({
   required RelativeRect position,
   required List<PopupMenuEntry<T>> items,
   BoxConstraints? constraints,
+  EdgeInsetsGeometry padding = const EdgeInsets.symmetric(vertical: 8),
   ShapeBorder? shape,
-  Clip clipBehavior = Clip.none,
+  Clip clipBehavior = Clip.antiAlias,
 }) {
   return showGeneralDialog<T>(
     context: context,
@@ -23,6 +25,7 @@ Future<T?> showPopDialogMenu<T>({
         position: position,
         items: items,
         constraints: constraints,
+        padding: padding,
         shape: shape,
         clipBehavior: clipBehavior,
       );
@@ -38,12 +41,109 @@ Future<T?> showPopDialogMenu<T>({
   );
 }
 
+/// Joins non-empty item groups with Material 3 group dividers.
+List<PopupMenuEntry<T>> popDialogMenuGroups<T>(
+  List<List<PopupMenuEntry<T>>> groups,
+) {
+  final entries = <PopupMenuEntry<T>>[];
+  for (final group in groups.where((group) => group.isNotEmpty)) {
+    if (entries.isNotEmpty) {
+      entries.add(const PopupMenuDivider(height: 16));
+    }
+    entries.addAll(group);
+  }
+  return entries;
+}
+
+/// A Material 3 menu row: a leading icon and a label, 48dp tall on touch
+/// platforms and 40dp on desktop. [destructive] tints the row with the error color.
+class PopDialogMenuItem<T> extends PopupMenuItem<T> {
+  static const _baseHeight = 48.0;
+
+  final IconData icon;
+  final String label;
+  final bool destructive;
+
+  const PopDialogMenuItem({
+    super.key,
+    required T super.value,
+    required this.icon,
+    required this.label,
+    this.destructive = false,
+    super.enabled,
+  }) : super(
+         height: 0,
+         padding: const EdgeInsets.symmetric(horizontal: 12),
+         child: null,
+       );
+
+  @override
+  PopupMenuItemState<T, PopDialogMenuItem<T>> createState() =>
+      _PopDialogMenuItemState<T>();
+}
+
+class _PopDialogMenuItemState<T>
+    extends PopupMenuItemState<T, PopDialogMenuItem<T>> {
+  static const _disabledOpacity = 0.38;
+
+  @override
+  Widget? buildChild() {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final foreground = widget.destructive
+        ? colorScheme.error
+        : colorScheme.onSurfaceVariant;
+    final iconColor = widget.enabled
+        ? foreground
+        : colorScheme.onSurface.withValues(alpha: _disabledOpacity);
+    final destructiveColor = widget.enabled
+        ? colorScheme.error
+        : colorScheme.error.withValues(alpha: _disabledOpacity);
+    final minHeight =
+        PopDialogMenuItem._baseHeight +
+        _menuDensity(theme).baseSizeAdjustment.dy;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: minHeight),
+      child: Row(
+        children: [
+          Icon(widget.icon, size: 24, color: iconColor),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              widget.label,
+              style: widget.destructive
+                  ? theme.textTheme.labelLarge?.copyWith(
+                      color: destructiveColor,
+                    )
+                  : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The app theme pins standard density so buttons and fields keep their
+/// Material 3 size on desktop, but pointer-driven menus should stay dense
+/// like native desktop menus.
+VisualDensity _menuDensity(ThemeData theme) {
+  return switch (theme.platform) {
+    TargetPlatform.linux ||
+    TargetPlatform.macOS ||
+    TargetPlatform.windows => VisualDensity.compact,
+    _ => theme.visualDensity,
+  };
+}
+
 class _PopDialogMenuRoute<T> extends StatelessWidget {
   static const _edgePadding = 8.0;
 
   final RelativeRect position;
   final List<PopupMenuEntry<T>> items;
   final BoxConstraints? constraints;
+  final EdgeInsetsGeometry padding;
   final ShapeBorder? shape;
   final Clip clipBehavior;
 
@@ -51,6 +151,7 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
     required this.position,
     required this.items,
     required this.constraints,
+    required this.padding,
     required this.shape,
     required this.clipBehavior,
   });
@@ -75,7 +176,7 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
       ),
       child: Material(
         color: Theme.of(context).colorScheme.surfaceContainer,
-        elevation: 8,
+        elevation: 3,
         shadowColor: Theme.of(context).colorScheme.shadow,
         shape:
             shape ??
@@ -93,11 +194,16 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
             return ConstrainedBox(
               constraints: fittedConstraints,
               child: IntrinsicWidth(
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: items,
+                child: Semantics(
+                  role: SemanticsRole.menu,
+                  explicitChildNodes: true,
+                  child: SingleChildScrollView(
+                    padding: padding,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: items,
+                    ),
                   ),
                 ),
               ),

@@ -213,7 +213,6 @@ class ContextMenuRegion extends StatelessWidget {
 
   void _showContextMenu(BuildContext context, Offset globalPosition) {
     HapticFeedback.mediumImpact();
-    final colorScheme = Theme.of(context).colorScheme;
 
     showPopDialogMenu<String>(
       context: context,
@@ -224,57 +223,32 @@ class ContextMenuRegion extends StatelessWidget {
         globalPosition.dy,
       ),
       items: [
-        PopupMenuItem<String>(
+        PopDialogMenuItem<String>(
           value: 'pin',
           enabled: !isPinActionPending,
-          child: Row(
-            children: [
-              Icon(
-                isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Text(_pinMenuLabel),
-            ],
-          ),
+          icon: isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+          label: _pinMenuLabel,
         ),
         if (onDirectToggle != null)
-          PopupMenuItem<String>(
+          PopDialogMenuItem<String>(
             value: 'direct',
             enabled: !isDirectActionPending,
-            child: Row(
-              children: [
-                Icon(
-                  isDirect
-                      ? Icons.person_remove_outlined
-                      : Icons.person_outline,
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Text(_directMenuLabel),
-              ],
-            ),
+            icon: isDirect
+                ? Icons.person_remove_outlined
+                : Icons.person_outline,
+            label: _directMenuLabel,
           ),
         if (onLeaveRoom != null) ...[
           const PopupMenuDivider(),
-          PopupMenuItem<String>(
+          PopDialogMenuItem<String>(
             value: 'leave',
             enabled: !isLeaveRoomPending,
-            child: Row(
-              children: [
-                Icon(Icons.logout, size: 20, color: colorScheme.error),
-                const SizedBox(width: 12),
-                Text(
-                  isLeaveRoomPending ? 'Leaving room...' : 'Leave room',
-                  style: TextStyle(color: colorScheme.error),
-                ),
-              ],
-            ),
+            icon: Icons.logout,
+            label: isLeaveRoomPending ? 'Leaving room...' : 'Leave room',
+            destructive: true,
           ),
         ],
       ],
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      clipBehavior: Clip.antiAlias,
     ).then((value) {
       switch (value) {
         case 'pin':
