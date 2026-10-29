@@ -12,6 +12,8 @@ class _MessageList extends StatefulWidget {
   final ScrollController scrollController;
   final bool isLoadingPreviousMessages;
   final bool hasMorePreviousMessages;
+  final bool hasPreviousMessagesLoadFailed;
+  final VoidCallback onRetryPreviousMessages;
   final double chatFontScale;
   final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<String> onOpenUserProfileByUserId;
@@ -46,6 +48,8 @@ class _MessageList extends StatefulWidget {
     required this.scrollController,
     required this.isLoadingPreviousMessages,
     required this.hasMorePreviousMessages,
+    required this.hasPreviousMessagesLoadFailed,
+    required this.onRetryPreviousMessages,
     required this.chatFontScale,
     required this.onOpenUserProfile,
     required this.onOpenUserProfileByUserId,
@@ -289,7 +293,9 @@ class _MessageListState extends State<_MessageList> {
   @override
   Widget build(BuildContext context) {
     final showHistoryStatus =
-        widget.isLoadingPreviousMessages || !widget.hasMorePreviousMessages;
+        widget.isLoadingPreviousMessages ||
+        !widget.hasMorePreviousMessages ||
+        widget.hasPreviousMessagesLoadFailed;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -325,6 +331,7 @@ class _MessageListState extends State<_MessageList> {
           estimateToken: Object.hash(
             showHistoryStatus,
             widget.isLoadingPreviousMessages,
+            widget.hasPreviousMessagesLoadFailed,
             widget.typingUsers.length,
           ),
           // Bottom padding and typing rows precede the newest message.
@@ -904,6 +911,9 @@ class _MessageListState extends State<_MessageList> {
       }
       return _extentEstimator.historyPaginationExtent(
         isLoading: widget.isLoadingPreviousMessages,
+        hasFailed:
+            widget.hasPreviousMessagesLoadFailed &&
+            widget.hasMorePreviousMessages,
       );
     }
 
@@ -1026,6 +1036,10 @@ class _MessageListState extends State<_MessageList> {
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
         child: _HistoryPaginationIndicator(
           isLoading: widget.isLoadingPreviousMessages,
+          hasFailed:
+              widget.hasPreviousMessagesLoadFailed &&
+              widget.hasMorePreviousMessages,
+          onRetry: widget.onRetryPreviousMessages,
           isThread: widget.threadRootEventId != null,
           chatFontScale: widget.chatFontScale,
         ),
@@ -1923,6 +1937,7 @@ class _HistoryExtentEstimator {
   static const double _typingMinHeight = 36;
   static const double _historyVerticalPadding = 32;
   static const double _historySpinnerExtent = 20;
+  static const double _historyRetryButtonExtent = 32;
   static const double _replyPreviewExtent = 44;
   static const double _replyPreviewBottomGap = 8;
 
@@ -2049,9 +2064,16 @@ class _HistoryExtentEstimator {
             : contentHeight + 16);
   }
 
-  double historyPaginationExtent({required bool isLoading}) {
+  double historyPaginationExtent({
+    required bool isLoading,
+    required bool hasFailed,
+  }) {
     if (isLoading) {
       return _historyVerticalPadding + _historySpinnerExtent;
+    }
+
+    if (hasFailed) {
+      return _historyVerticalPadding + _historyRetryButtonExtent;
     }
 
     return _historyVerticalPadding +
@@ -2403,13 +2425,19 @@ String? _formatTypingText(AppLocalizations l10n, List<String> typingUsers) {
   };
 }
 
+/// The row above the oldest loaded message: a spinner while paginating, a
+/// quiet retry prompt after a failure, or the start-of-history marker.
 class _HistoryPaginationIndicator extends StatelessWidget {
   final bool isLoading;
+  final bool hasFailed;
+  final VoidCallback onRetry;
   final bool isThread;
   final double chatFontScale;
 
   const _HistoryPaginationIndicator({
     required this.isLoading,
+    required this.hasFailed,
+    required this.onRetry,
     required this.isThread,
     required this.chatFontScale,
   });
@@ -2417,6 +2445,46 @@ class _HistoryPaginationIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final labelStyle = _scaledChatTextStyleOrNull(
+      Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: colorScheme.onSurfaceVariant,
+        fontWeight: FontWeight.w500,
+      ),
+      chatFontScale,
+    );
+
+    if (hasFailed && !isLoading) {
+      return SizedBox(
+        height:
+            _HistoryExtentEstimator._historyVerticalPadding +
+            _HistoryExtentEstimator._historyRetryButtonExtent,
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  '${context.l10n.messageListLoadEarlierFailed} ·',
+                  style: labelStyle,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(
+                onPressed: onRetry,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 32),
+                  textStyle: labelStyle,
+                ),
+                child: Text(context.l10n.retry),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -2433,17 +2501,64 @@ class _HistoryPaginationIndicator extends StatelessWidget {
                 isThread
                     ? context.l10n.messageListBeginningOfThread
                     : context.l10n.messageListBeginningOfRoom,
-                style: _scaledChatTextStyleOrNull(
-                  Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  chatFontScale,
-                ),
+                style: labelStyle,
               ),
       ),
     );
   }
+}
+
+@visibleForTesting
+Widget historyPaginationIndicatorForTesting({
+  required bool isLoading,
+  required bool hasFailed,
+  required VoidCallback onRetry,
+}) {
+  return _HistoryPaginationIndicator(
+    isLoading: isLoading,
+    hasFailed: hasFailed,
+    onRetry: onRetry,
+    isThread: false,
+    chatFontScale: 1,
+  );
+}
+
+/// Shown in place of the message list when the timeline could not be opened
+/// and nothing is cached to fall back on.
+class _TimelineUnavailable extends StatelessWidget {
+  final VoidCallback onRetry;
+
+  const _TimelineUnavailable({required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              context.l10n.chatRoomMessagesUnavailable,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(onPressed: onRetry, child: Text(context.l10n.retry)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+@visibleForTesting
+Widget timelineUnavailableForTesting({required VoidCallback onRetry}) {
+  return _TimelineUnavailable(onRetry: onRetry);
 }
 
 class _SystemTimelineEvent extends StatelessWidget {

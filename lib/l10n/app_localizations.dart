@@ -1107,6 +1107,12 @@ abstract class AppLocalizations {
   /// **'Failed to open chat'**
   String get chatRoomOpenTimelineFailed;
 
+  /// No description provided for @chatRoomMessagesUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load messages'**
+  String get chatRoomMessagesUnavailable;
+
   /// No description provided for @chatRoomReactionFailed.
   ///
   /// In en, this message translates to:
@@ -1376,6 +1382,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Beginning of thread'**
   String get messageListBeginningOfThread;
+
+  /// No description provided for @messageListLoadEarlierFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load earlier messages'**
+  String get messageListLoadEarlierFailed;
 
   /// No description provided for @messageSearchTitle.
   ///

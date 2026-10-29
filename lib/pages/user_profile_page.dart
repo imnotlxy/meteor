@@ -41,6 +41,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   bool _isStartingVerification = false;
   bool _isIgnored = false;
   bool _isLoadingIgnoredState = true;
+  bool _hasIgnoredStateLoadFailed = false;
   bool _isChangingIgnoredState = false;
 
   bool get _isOwnProfile => _ownUserId == widget.userId;
@@ -95,6 +96,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
       if (!mounted) return;
       setState(() {
         _isLoadingIgnoredState = false;
+        _hasIgnoredStateLoadFailed = true;
       });
       showErrorSnackBar(
         context,
@@ -111,6 +113,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     }
     setState(() {
       _isLoadingIgnoredState = false;
+      _hasIgnoredStateLoadFailed = false;
       _isIgnored = userIds.contains(widget.userId);
     });
   }
@@ -207,6 +210,13 @@ class _UserProfilePageState extends State<UserProfilePage> {
     } on HubException {
       // Keep the last known status; the badge simply stays unchanged.
     }
+  }
+
+  void _reloadIgnoredState() {
+    setState(() {
+      _isLoadingIgnoredState = true;
+    });
+    _loadIgnoredState();
   }
 
   Future<void> _changeIgnoredState() async {
@@ -332,7 +342,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
                       isIgnored: _isIgnored,
                       isLoading: _isLoadingIgnoredState,
                       isChanging: _isChangingIgnoredState,
+                      isUnknown: _hasIgnoredStateLoadFailed,
                       onPressed: _changeIgnoredState,
+                      onReload: _reloadIgnoredState,
                     ),
                   ],
                 ],
@@ -584,17 +596,23 @@ class _VerifiedUserMark extends StatelessWidget {
   }
 }
 
+/// The block/unblock tile. When the current block state could not be read it
+/// cannot offer either action, so tapping it reloads the state instead.
 class _IgnoredUserAction extends StatelessWidget {
   final bool isIgnored;
   final bool isLoading;
   final bool isChanging;
+  final bool isUnknown;
   final VoidCallback onPressed;
+  final VoidCallback onReload;
 
   const _IgnoredUserAction({
     required this.isIgnored,
     required this.isLoading,
     required this.isChanging,
+    required this.isUnknown,
     required this.onPressed,
+    required this.onReload,
   });
 
   @override
@@ -618,17 +636,24 @@ class _IgnoredUserAction extends StatelessWidget {
               ? context.l10n.userProfileUnblockUser
               : context.l10n.userProfileBlockUser,
         ),
+        subtitle: isUnknown && !isLoading
+            ? Text(context.l10n.userProfileLoadBlockStateFailed)
+            : null,
         trailing: isLoading || isChanging
             ? const SizedBox.square(
                 dimension: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : Icon(
-                Icons.chevron_right_rounded,
+                isUnknown ? Icons.refresh_rounded : Icons.chevron_right_rounded,
                 color: colorScheme.onSurfaceVariant,
               ),
         enabled: !isLoading && !isChanging,
-        onTap: isLoading || isChanging ? null : onPressed,
+        onTap: isLoading || isChanging
+            ? null
+            : isUnknown
+            ? onReload
+            : onPressed,
       ),
     );
   }

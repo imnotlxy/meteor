@@ -665,6 +665,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRoomOpenTimelineFailed => 'Failed to open chat';
 
   @override
+  String get chatRoomMessagesUnavailable => 'Couldn\'t load messages';
+
+  @override
   String get chatRoomReactionFailed => 'Failed to update reaction';
 
   @override
@@ -843,6 +846,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messageListBeginningOfThread => 'Beginning of thread';
+
+  @override
+  String get messageListLoadEarlierFailed => 'Couldn\'t load earlier messages';
 
   @override
   String get messageSearchTitle => 'Search messages';

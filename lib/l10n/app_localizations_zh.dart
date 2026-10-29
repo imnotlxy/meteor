@@ -665,6 +665,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatRoomOpenTimelineFailed => 'Failed to open chat';
 
   @override
+  String get chatRoomMessagesUnavailable => 'Couldn\'t load messages';
+
+  @override
   String get chatRoomReactionFailed => 'Failed to update reaction';
 
   @override
@@ -843,6 +846,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messageListBeginningOfThread => 'Beginning of thread';
+
+  @override
+  String get messageListLoadEarlierFailed => 'Couldn\'t load earlier messages';
 
   @override
   String get messageSearchTitle => 'Search messages';
@@ -3599,6 +3605,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get chatRoomOpenTimelineFailed => '无法打开聊天';
 
   @override
+  String get chatRoomMessagesUnavailable => '无法加载消息';
+
+  @override
   String get chatRoomReactionFailed => '无法更新表情回应';
 
   @override
@@ -3770,6 +3779,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageListBeginningOfThread => '已到达讨论串开头';
+
+  @override
+  String get messageListLoadEarlierFailed => '加载更早的消息失败';
 
   @override
   String get messageSearchTitle => '搜索消息';

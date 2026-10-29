@@ -28,6 +28,7 @@ import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_thread.dart';
+import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/forward_message_page.dart';
@@ -67,6 +68,7 @@ part 'image_pack_picker.dart';
 part 'thread_summary.dart';
 part 'pinned_messages_banner.dart';
 part 'pinned_messages_page.dart';
+part 'history_pagination_backoff.dart';
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
   final fontSize = style.fontSize;
@@ -275,6 +277,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   late StreamSubscription _timelineChangesSubscription;
   late final StreamSubscription<RoomKeyDownload> _keyDownloadSubscription;
   late final StreamSubscription<PinnedMessages> _pinnedMessagesSubscription;
+  late final StreamSubscription<SyncStatus> _syncStatusSubscription;
+  SyncState? _lastSyncState;
   PinnedMessages? _pinnedMessages;
   PinnedBannerSelection _pinnedBannerSelection = PinnedBannerSelection.empty;
   List<ChatMessage> _messages = [];
@@ -292,6 +296,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isLoading = true;
   bool _isLoadingPreviousMessages = false;
   bool _hasMorePreviousMessages = true;
+  bool _hasPreviousMessagesLoadFailed = false;
+  bool _hasTimelineOpenFailed = false;
+  final HistoryPaginationBackoff _previousMessagesBackoff =
+      HistoryPaginationBackoff();
+  Timer? _previousMessagesRetryTimer;
   int _viewportFillPreviousMessagesPageCount = 0;
   int _previousMessagesTargetBacklog = _initialPreviousMessagesTargetBacklog;
   bool _isFillingPreviousMessagesBacklog = false;
@@ -350,6 +359,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _applyPinnedMessages(pinned);
       }
     });
+    _syncStatusSubscription = HubEvents.syncState.listen(_onSyncStatus);
     _attachTimeline();
     if (widget.focusComposerOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -376,6 +386,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _selection.clear();
       _pinnedMessages = null;
       _pinnedBannerSelection = PinnedBannerSelection.empty;
+      _hasTimelineOpenFailed = false;
+      _clearPreviousMessagesLoadFailure();
       _detachTimeline();
       _attachTimeline();
     }
@@ -389,6 +401,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _selection.dispose();
     _keyDownloadSubscription.cancel();
     _pinnedMessagesSubscription.cancel();
+    _syncStatusSubscription.cancel();
+    _previousMessagesRetryTimer?.cancel();
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
@@ -927,6 +941,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         },
         onError: (Object error) {
           if (mounted && identical(timeline, _timeline)) {
+            setState(() => _hasTimelineOpenFailed = true);
             showErrorSnackBar(
               context,
               context.l10n.chatRoomOpenTimelineFailed,
@@ -937,6 +952,34 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         },
       ),
     );
+  }
+
+  void _reopenTimeline() {
+    setState(() {
+      _hasTimelineOpenFailed = false;
+      // Results for the old timeline are dropped, so its in-flight
+      // pagination would otherwise block loading forever.
+      _isLoadingPreviousMessages = false;
+      _queuedPreviousMessagesLoad = false;
+    });
+    _detachTimeline();
+    _attachTimeline();
+  }
+
+  void _onSyncStatus(SyncStatus status) {
+    final recovered =
+        status.state == SyncState.idle && _lastSyncState != SyncState.idle;
+    _lastSyncState = status.state;
+    if (!recovered || !mounted) {
+      return;
+    }
+    if (_hasTimelineOpenFailed) {
+      _reopenTimeline();
+    }
+    if (_previousMessagesBackoff.hasFailed) {
+      _previousMessagesBackoff.reset();
+      _resumePreviousMessagesPrefetch();
+    }
   }
 
   Future<void> _loadPinnedMessages() async {
@@ -1098,8 +1141,14 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         success && !reachedStart && _isBackfillingMissingReplies;
     _queuedPreviousMessagesLoad = false;
 
+    if (success) {
+      _clearPreviousMessagesLoadFailure();
+    } else {
+      _schedulePreviousMessagesRetry();
+    }
     setState(() {
       _isLoadingPreviousMessages = false;
+      _hasPreviousMessagesLoadFailed = !success;
       if (success && reachedStart) {
         _hasMorePreviousMessages = false;
         _isFillingPreviousMessagesBacklog = false;
@@ -1138,6 +1187,44 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     );
   }
 
+  /// Holds back automatic pagination after a failure and resumes it once the
+  /// backoff expires, unless sync recovers first.
+  void _schedulePreviousMessagesRetry() {
+    final retryDelay = _previousMessagesBackoff.recordFailure();
+    _previousMessagesRetryTimer?.cancel();
+    _previousMessagesRetryTimer = Timer(
+      retryDelay,
+      _resumePreviousMessagesPrefetch,
+    );
+  }
+
+  void _clearPreviousMessagesLoadFailure() {
+    _previousMessagesBackoff.reset();
+    _previousMessagesRetryTimer?.cancel();
+    _previousMessagesRetryTimer = null;
+    _hasPreviousMessagesLoadFailed = false;
+  }
+
+  void _resumePreviousMessagesPrefetch() {
+    _previousMessagesRetryTimer?.cancel();
+    _previousMessagesRetryTimer = null;
+    if (!mounted) {
+      return;
+    }
+    _loadPreviousMessagesIfViewportUnderfilled();
+    _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
+  }
+
+  void _retryPreviousMessages() {
+    _isFillingPreviousMessagesBacklog = true;
+    _loadPreviousMessages(userInitiated: true);
+  }
+
+  /// A pending reply jump is a direct user request, so it is not throttled.
+  bool get _canLoadPreviousMessagesAutomatically =>
+      _pendingReplyJumpEventId != null ||
+      _previousMessagesBackoff.allowsAutomaticLoad;
+
   void _onScroll() {
     _updateJumpToBottomButtonVisibility();
 
@@ -1165,7 +1252,14 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
   }
 
-  void _loadPreviousMessages({bool queueIfBusy = false}) {
+  void _loadPreviousMessages({
+    bool queueIfBusy = false,
+    bool userInitiated = false,
+  }) {
+    if (!userInitiated && !_canLoadPreviousMessagesAutomatically) {
+      return;
+    }
+
     if (_isLoadingPreviousMessages) {
       if (queueIfBusy) {
         _queuedPreviousMessagesLoad = true;
@@ -1221,7 +1315,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   void _continueMissingReplyBackfill() {
     _resolveMissingReplyBackfillTargets();
-    if (!_isBackfillingMissingReplies) {
+    if (!_isBackfillingMissingReplies ||
+        !_canLoadPreviousMessagesAutomatically) {
       return;
     }
 
@@ -1346,6 +1441,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         _isLoading ||
         _isLoadingPreviousMessages ||
         !_hasMorePreviousMessages ||
+        !_canLoadPreviousMessagesAutomatically ||
         _viewportFillPreviousMessagesPageCount >=
             _viewportFillPreviousMessagesPageLimit) {
       return;
@@ -2926,7 +3022,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 onViewAll: () => unawaited(_openPinnedMessages()),
               ),
             Expanded(
-              child: _isLoading
+              child: _hasTimelineOpenFailed && _messages.isEmpty
+                  ? _TimelineUnavailable(onRetry: _reopenTimeline)
+                  : _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : Stack(
                       children: [
@@ -2943,6 +3041,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                           scrollController: _scrollController,
                           isLoadingPreviousMessages: _isLoadingPreviousMessages,
                           hasMorePreviousMessages: _hasMorePreviousMessages,
+                          hasPreviousMessagesLoadFailed:
+                              _hasPreviousMessagesLoadFailed,
+                          onRetryPreviousMessages: _retryPreviousMessages,
                           chatFontScale: chatFontScale,
                           onOpenUserProfile: _openUserProfile,
                           onOpenUserProfileByUserId: _openUserProfileByUserId,
