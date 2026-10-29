@@ -43,6 +43,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _loadAccountInfo() async {
+    if (!_hasLoadedAccountInfo) {
+      final cachedProfile = await AccountInfoStore.instance.loadCached();
+      if (!mounted) {
+        return;
+      }
+      if (cachedProfile != null) {
+        setState(() {
+          _hasLoadedAccountInfo = true;
+          _accountInfo = cachedProfile;
+        });
+      }
+    }
+
     final AccountProfile? profile;
     try {
       profile = await AccountInfoStore.instance.fetch();
@@ -1192,12 +1205,15 @@ class _AccountHeader extends StatelessWidget {
       padding: const EdgeInsets.all(16.0),
       child: Row(
         children: [
-          Avatar(
-            name: displayName,
-            avatarUrl: accountInfo?.avatarUrl,
-            presenceUserId: accountInfo?.matrixId,
-            radius: 32,
-          ),
+          switch (accountInfo) {
+            final AccountProfile info => Avatar(
+              name: info.displayName,
+              avatarUrl: info.avatarUrl,
+              presenceUserId: info.matrixId,
+              radius: 32,
+            ),
+            null => const AvatarPlaceholder(radius: 32),
+          },
           const SizedBox(width: 16),
           Expanded(
             child: Column(

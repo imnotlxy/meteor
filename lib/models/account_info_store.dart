@@ -14,6 +14,20 @@ class AccountInfoStore {
 
   AccountProfile? get profile => _profile;
 
+  /// Returns the in-memory profile, or else the one Rust persisted from the
+  /// last fetch, so pages can show it right after an app restart.
+  Future<AccountProfile?> loadCached() async {
+    if (_profile != null) {
+      return _profile;
+    }
+    try {
+      _profile = await Hub.cachedAccountInfo();
+    } on HubException {
+      return null;
+    }
+    return _profile;
+  }
+
   /// Fetches the current profile from Rust and refreshes the cache.
   Future<AccountProfile?> fetch() async {
     final profile = await Hub.accountInfo();

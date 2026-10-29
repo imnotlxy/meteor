@@ -690,6 +690,14 @@ abstract final class Hub {
     return json == null ? null : AccountProfile.fromJson(json);
   }
 
+  /// The profile from the local store only; `null` before the first
+  /// successful [accountInfo] fetch of this session.
+  static Future<AccountProfile?> cachedAccountInfo() async {
+    final result = await _run('cached_account_info');
+    final json = result.value as JsonMap?;
+    return json == null ? null : AccountProfile.fromJson(json);
+  }
+
   static Future<SyncStatus> syncState() =>
       _decode('sync_state', const {}, SyncStatus.fromJson);
 

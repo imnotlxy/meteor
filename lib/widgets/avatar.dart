@@ -467,6 +467,33 @@ class _AvatarCircle extends StatelessWidget {
   }
 }
 
+/// Neutral stand-in while the real name and avatar are still unknown, so no
+/// initial derived from placeholder text such as "Loading…" is shown.
+class AvatarPlaceholder extends StatelessWidget {
+  final double radius;
+
+  const AvatarPlaceholder({super.key, this.radius = 24});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return SizedBox.square(
+      dimension: radius * 2,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHighest,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          Icons.person_rounded,
+          size: radius * 1.2,
+          color: colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 /// Initial on a tonal container picked from the name, so neighbouring rooms
 /// and senders without an avatar are easier to tell apart.
 class _AvatarFallback extends StatelessWidget {

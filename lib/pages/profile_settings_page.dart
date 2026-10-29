@@ -164,6 +164,16 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
   }
 
   Future<void> _loadAccountInfo() async {
+    if (_profile == null) {
+      final cachedProfile = await AccountInfoStore.instance.loadCached();
+      if (!mounted) {
+        return;
+      }
+      if (cachedProfile != null && _profile == null) {
+        _applyProfile(cachedProfile);
+      }
+    }
+
     final AccountProfile? profile;
     try {
       profile = await AccountInfoStore.instance.fetch();
@@ -173,15 +183,17 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     if (!mounted || profile == null) {
       return;
     }
-    final loadedProfile = profile;
+    _applyProfile(profile);
+  }
 
+  void _applyProfile(AccountProfile profile) {
     final shouldUseServerDisplayName =
         !_hasDisplayNameChange && !_hasAvatarChange && !_isSaving;
     setState(() {
       _isLoading = false;
-      _profile = loadedProfile;
+      _profile = profile;
       if (shouldUseServerDisplayName) {
-        _displayNameController.text = loadedProfile.displayName;
+        _displayNameController.text = profile.displayName;
       }
     });
   }
@@ -444,7 +456,7 @@ class _ProfileHeroCard extends StatelessWidget {
         child: Column(
           children: [
             _EditableAvatar(
-              name: displayName,
+              name: profile?.displayName,
               avatarUrl: isAvatarRemovalPending ? null : profile?.avatarUrl,
               selectedAvatarBytes: selectedAvatarBytes,
               isPickingAvatar: isPickingAvatar,
@@ -533,7 +545,8 @@ class _EditableAvatar extends StatelessWidget {
     required this.onTap,
   });
 
-  final String name;
+  /// `null` while the profile is unknown, which shows a neutral placeholder.
+  final String? name;
   final String? avatarUrl;
   final Uint8List? selectedAvatarBytes;
   final bool isPickingAvatar;
@@ -543,6 +556,7 @@ class _EditableAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final selectedAvatarBytes = this.selectedAvatarBytes;
+    final name = this.name;
 
     return Semantics(
       button: true,
@@ -562,16 +576,22 @@ class _EditableAvatar extends StatelessWidget {
                   color: colorScheme.onPrimaryContainer.withValues(alpha: 0.16),
                 ),
               ),
-              child: selectedAvatarBytes == null
-                  ? Avatar(name: name, avatarUrl: avatarUrl, radius: 54)
-                  : ClipOval(
-                      child: Image.memory(
-                        selectedAvatarBytes,
-                        width: 108,
-                        height: 108,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
+              child: switch ((selectedAvatarBytes, name)) {
+                (final Uint8List bytes, _) => ClipOval(
+                  child: Image.memory(
+                    bytes,
+                    width: 108,
+                    height: 108,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                (null, final String name) => Avatar(
+                  name: name,
+                  avatarUrl: avatarUrl,
+                  radius: 54,
+                ),
+                (null, null) => const AvatarPlaceholder(radius: 54),
+              },
             ),
             PositionedDirectional(
               end: 0,

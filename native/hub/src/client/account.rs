@@ -188,24 +188,68 @@ fn describe_account_error(action: &str, error: &matrix_sdk::Error) -> HubError {
     }
 }
 
-async fn current_account_info_for_client(client: &Client) -> Option<AccountInfoData> {
+/// The SDK caches the own avatar URL in its state store but not the display
+/// name, so we keep that next to it to render the profile before the network
+/// answers.
+const CACHED_DISPLAY_NAME_KEY: &[u8] = b"meteor.own_display_name";
+
+/// Profile from the local store only, so it is available offline and before the
+/// homeserver answers. `None` until a fetch has stored a display name.
+pub async fn cached_account_info() -> Option<AccountInfoData> {
+    let client = current_client().await.ok()?;
     let user_id = client.user_id()?.to_string();
-    let account = client.account();
-    let display_name = account
-        .get_display_name()
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| user_id.clone());
-    let avatar_url = account
-        .get_avatar_url()
-        .await
-        .ok()
-        .flatten()
-        .map(|url| url.to_string());
+    let display_name = cached_display_name(&client).await?;
+    let avatar_url = cached_avatar_url(&client).await;
     Some(AccountInfoData {
         matrix_id: user_id,
         display_name,
         avatar_url,
     })
+}
+
+/// Falls back to the cached values when the homeserver is unreachable, so an
+/// offline fetch does not replace the known profile with the bare user ID.
+async fn current_account_info_for_client(client: &Client) -> Option<AccountInfoData> {
+    let user_id = client.user_id()?.to_string();
+    let account = client.account();
+    let display_name = match account.get_display_name().await {
+        Ok(display_name) => {
+            let display_name = display_name.unwrap_or_else(|| user_id.clone());
+            let _ = client
+                .state_store()
+                .set_custom_value(CACHED_DISPLAY_NAME_KEY, display_name.clone().into_bytes())
+                .await;
+            display_name
+        }
+        Err(_) => cached_display_name(client)
+            .await
+            .unwrap_or_else(|| user_id.clone()),
+    };
+    let avatar_url = match account.get_avatar_url().await {
+        Ok(avatar_url) => avatar_url.map(|url| url.to_string()),
+        Err(_) => cached_avatar_url(client).await,
+    };
+    Some(AccountInfoData {
+        matrix_id: user_id,
+        display_name,
+        avatar_url,
+    })
+}
+
+async fn cached_display_name(client: &Client) -> Option<String> {
+    let bytes = client
+        .state_store()
+        .get_custom_value(CACHED_DISPLAY_NAME_KEY)
+        .await
+        .ok()??;
+    String::from_utf8(bytes).ok()
+}
+
+async fn cached_avatar_url(client: &Client) -> Option<String> {
+    client
+        .account()
+        .get_cached_avatar_url()
+        .await
+        .ok()?
+        .map(|url| url.to_string())
 }

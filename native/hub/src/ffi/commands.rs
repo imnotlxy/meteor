@@ -512,6 +512,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
 
         "account_info" => CommandOutput::json(&client::current_account_info().await),
+        "cached_account_info" => CommandOutput::json(&client::cached_account_info().await),
         "sync_state" => CommandOutput::json(&client::current_sync_state()),
         "retry_sync_now" => {
             client::retry_sync_now();
