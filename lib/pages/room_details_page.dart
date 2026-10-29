@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/pages/invite_users_page.dart';
@@ -27,7 +28,7 @@ class RoomDetailsPage extends StatefulWidget {
 
 class _RoomDetailsPageState extends State<RoomDetailsPage> {
   RoomDetails? _details;
-  String? _error;
+  HubException? _error;
   bool _isLoading = true;
   bool _isSavingNickname = false;
 
@@ -43,11 +44,11 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       _error = null;
     });
     RoomDetails? details;
-    String? error;
+    HubException? error;
     try {
       details = await Hub.roomDetails(widget.roomId);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
@@ -59,19 +60,19 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
 
   Future<void> _saveNickname(String? nickname) async {
     setState(() => _isSavingNickname = true);
-    String? error;
+    HubException? error;
     try {
       await Hub.setMyRoomNickname(widget.roomId, nickname);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() => _isSavingNickname = false);
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.roomDetailsNicknameSaveFailed,
-        details: error,
+        error,
       );
       return;
     }
@@ -117,7 +118,14 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
         return const Center(child: CircularProgressIndicator());
       }
       return _RoomDetailsErrorState(
-        error: _error ?? l10n.roomDetailsLoadFailed,
+        error: switch (_error) {
+          final error? => hubErrorMessage(
+            l10n,
+            l10n.roomDetailsLoadFailed,
+            error,
+          ),
+          null => l10n.roomDetailsLoadFailed,
+        },
         onRetry: _requestDetails,
       );
     }

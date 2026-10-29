@@ -102,13 +102,13 @@ class _SpacesPaneState extends State<SpacesPane> {
       }
     } on HubException catch (exception) {
       if (mounted) {
-        showErrorSnackBar(
+        showHubErrorSnackBar(
           context,
           accept
               ? context.l10n.roomListAcceptInviteFailed
               : context.l10n.roomListRejectInviteFailed,
-          details: exception.message,
-          kind: accept ? ErrorVisibility.essential : ErrorVisibility.visible,
+          exception,
+          kind: ErrorVisibility.essential,
         );
       }
     } finally {

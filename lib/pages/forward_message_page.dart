@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/forward_result.dart';
@@ -148,7 +149,16 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
       }
       _showError(summary);
     } on HubException catch (error) {
-      if (mounted) _showError(error.message);
+      if (!mounted) return;
+      setState(() => _isForwarding = false);
+      final messenger = _scaffoldMessengerKey.currentState;
+      if (messenger == null) return;
+      showHubErrorSnackBarOn(
+        messenger,
+        context.l10n.forwardFailedGeneric,
+        error,
+        kind: ErrorVisibility.essential,
+      );
     }
   }
 
@@ -308,9 +318,13 @@ String describeForwardResult(
       .map((target) => roomNames[target.roomId] ?? target.roomId)
       .join(l10n.forwardChatListSeparator);
   if (failed.length == targetCount) {
-    return failed.length == 1
-        ? l10n.forwardFailedWithReason(failedNames, failed.single.error ?? '')
-        : l10n.forwardFailed(failedNames);
+    final errorCode = failed.length == 1 ? failed.single.errorCode : null;
+    return errorCode == null || errorCode == HubErrorCode.unknown
+        ? l10n.forwardFailed(failedNames)
+        : l10n.forwardFailedWithReason(
+            failedNames,
+            describeHubErrorCode(l10n, errorCode),
+          );
   }
   return withSkippedNote(
     l10n.forwardPartiallyFailed(

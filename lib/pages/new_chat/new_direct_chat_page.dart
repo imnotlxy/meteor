@@ -80,10 +80,10 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
       setState(() {
         _pendingUserId = null;
       });
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.newDirectChatCreateFailed,
-        details: error.message,
+        error,
         kind: ErrorVisibility.essential,
       );
       return;

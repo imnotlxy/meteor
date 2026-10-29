@@ -3,13 +3,14 @@
 //! space together with its rooms.
 
 use super::{
-    describe_error, rooms::push_room_list_update_for_client, session::current_client,
+    rooms::push_room_list_update_for_client, session::current_client,
     timeline::remove_room_timeline,
 };
 use crate::dto::{
     JoinSpaceRoomOutcomeData, LeaveSpaceRoomData, SpaceJoinActionData, SpaceJoinRuleData,
     SpaceRoomData, SpaceRoomListData, SpaceRoomMembershipData,
 };
+use crate::error::{HubError, HubResult};
 use futures_util::StreamExt;
 use matrix_sdk::{
     Client, RoomState,
@@ -80,7 +81,7 @@ pub(super) fn clear_space_state() {
     }
 }
 
-pub async fn current_space_list() -> Result<Vec<SpaceRoomData>, String> {
+pub async fn current_space_list() -> HubResult<Vec<SpaceRoomData>> {
     let client = current_client().await?;
     Ok(top_level_spaces(&client).await)
 }
@@ -102,7 +103,7 @@ pub(super) async fn push_space_list_update_for_client(client: &Arc<Client>) {
 /// Opens (or reuses) the room list of a space and starts loading its first
 /// `/hierarchy` page. Changes are pushed as `space_room_list` events until
 /// `close_space_room_list` is called as often as this was.
-pub async fn open_space_room_list(space_id: &str) -> Result<SpaceRoomListData, String> {
+pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData> {
     let client = current_client().await?;
     let parsed_space_id = parse_room_id(space_id)?;
 
@@ -152,11 +153,11 @@ fn retain_open_list(space_id: &str) -> Option<Arc<SpaceRoomList>> {
     Some(open_list.list.clone())
 }
 
-fn open_list(space_id: &str) -> Result<Arc<SpaceRoomList>, String> {
+fn open_list(space_id: &str) -> HubResult<Arc<SpaceRoomList>> {
     lock(&SPACE_ROOM_LISTS)
         .get(space_id)
         .map(|open_list| open_list.list.clone())
-        .ok_or_else(|| "Space room list is not open".to_owned())
+        .ok_or_else(|| "Space room list is not open".into())
 }
 
 pub fn close_space_room_list(space_id: &str) {
@@ -172,18 +173,15 @@ pub fn close_space_room_list(space_id: &str) {
     }
 }
 
-pub async fn paginate_space_room_list(space_id: &str) -> Result<(), String> {
+pub async fn paginate_space_room_list(space_id: &str) -> HubResult<()> {
     let list = open_list(space_id)?;
-    list.paginate().await.map_err(|error| {
-        format!(
-            "Failed to load the rooms of this space: {}",
-            describe_error(&error)
-        )
-    })
+    list.paginate()
+        .await
+        .map_err(|error| HubError::sdk("Failed to load the rooms of this space", &error))
 }
 
 /// Clears the loaded pages and fetches the hierarchy again from the start.
-pub async fn reload_space_room_list(space_id: &str) -> Result<(), String> {
+pub async fn reload_space_room_list(space_id: &str) -> HubResult<()> {
     let list = open_list(space_id)?;
     list.reset().await;
     paginate_space_room_list(space_id).await
@@ -233,7 +231,7 @@ pub async fn join_space_room(
     room_id: &str,
     via: Vec<String>,
     action: SpaceJoinActionData,
-) -> Result<JoinSpaceRoomOutcomeData, String> {
+) -> HubResult<JoinSpaceRoomOutcomeData> {
     let client = current_client().await?;
     let parsed_room_id = parse_room_id(room_id)?;
     let via = via
@@ -248,22 +246,20 @@ pub async fn join_space_room(
         SpaceJoinActionData::Join => join()
             .await
             .map(|_| JoinSpaceRoomOutcomeData::Joined)
-            .map_err(|error| format!("Failed to join: {}", describe_error(&error)))?,
+            .map_err(|error| HubError::sdk("Failed to join", &error))?,
         SpaceJoinActionData::Knock => knock()
             .await
             .map(|_| JoinSpaceRoomOutcomeData::Knocked)
-            .map_err(|error| format!("Failed to request to join: {}", describe_error(&error)))?,
+            .map_err(|error| HubError::sdk("Failed to request to join", &error))?,
         SpaceJoinActionData::JoinOrKnock => match join().await {
             Ok(_) => JoinSpaceRoomOutcomeData::Joined,
             Err(_) => knock()
                 .await
                 .map(|_| JoinSpaceRoomOutcomeData::Knocked)
-                .map_err(|error| {
-                    format!("Failed to request to join: {}", describe_error(&error))
-                })?,
+                .map_err(|error| HubError::sdk("Failed to request to join", &error))?,
         },
         SpaceJoinActionData::Unavailable => {
-            return Err("You need an invite to join this room".to_owned());
+            return Err("You need an invite to join this room".into());
         }
     };
 
@@ -273,14 +269,14 @@ pub async fn join_space_room(
 
 /// Lists the joined rooms that `leave_space` could leave: the space itself and
 /// every joined room or subspace below it.
-pub async fn leave_space_preview(space_id: &str) -> Result<Vec<LeaveSpaceRoomData>, String> {
+pub async fn leave_space_preview(space_id: &str) -> HubResult<Vec<LeaveSpaceRoomData>> {
     let client = current_client().await?;
     let parsed_space_id = parse_room_id(space_id)?;
     let handle = space_service(&client)
         .await
         .leave_space(&parsed_space_id)
         .await
-        .map_err(|error| format!("Failed to prepare leaving the space: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to prepare leaving the space", &error))?;
     Ok(handle
         .rooms()
         .iter()
@@ -293,14 +289,14 @@ pub async fn leave_space_preview(space_id: &str) -> Result<Vec<LeaveSpaceRoomDat
 
 /// Leaves the space and the selected rooms below it. Rooms are left bottom-up
 /// so the space is left last and can still be retried if a room fails.
-pub async fn leave_space(space_id: &str, room_ids: Vec<String>) -> Result<(), String> {
+pub async fn leave_space(space_id: &str, room_ids: Vec<String>) -> HubResult<()> {
     let client = current_client().await?;
     let parsed_space_id = parse_room_id(space_id)?;
     let handle = space_service(&client)
         .await
         .leave_space(&parsed_space_id)
         .await
-        .map_err(|error| format!("Failed to prepare leaving the space: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to prepare leaving the space", &error))?;
 
     let rooms_to_leave = rooms_to_leave(space_id, room_ids);
     let result = handle
@@ -311,7 +307,7 @@ pub async fn leave_space(space_id: &str, room_ids: Vec<String>) -> Result<(), St
         remove_room_timeline(room_id).await;
     }
     push_room_list_update_for_client(&client).await;
-    result.map_err(|error| format!("Failed to leave the space: {}", describe_error(&error)))
+    result.map_err(|error| HubError::sdk("Failed to leave the space", &error))
 }
 
 fn rooms_to_leave(space_id: &str, selected_room_ids: Vec<String>) -> HashSet<String> {
@@ -320,8 +316,8 @@ fn rooms_to_leave(space_id: &str, selected_room_ids: Vec<String>) -> HashSet<Str
     room_ids
 }
 
-fn parse_room_id(room_id: &str) -> Result<matrix_sdk::ruma::OwnedRoomId, String> {
-    RoomId::parse(room_id).map_err(|error| format!("Invalid room id: {error}"))
+fn parse_room_id(room_id: &str) -> HubResult<matrix_sdk::ruma::OwnedRoomId> {
+    RoomId::parse(room_id).map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
 }
 
 fn space_room_data(room: &SpaceRoom) -> SpaceRoomData {

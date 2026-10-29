@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
@@ -56,7 +57,11 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = error.message;
+        _error = hubErrorMessage(
+          context.l10n,
+          context.l10n.ignoredUsersLoadFailed,
+          error,
+        );
       });
     }
   }
@@ -68,11 +73,11 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
     setState(() {
       _pendingUserIds.add(userId);
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.setUserIgnored(userId, false);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
@@ -84,10 +89,10 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
       }
     });
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.ignoredUsersUnblockFailed,
-        details: error,
+        error,
       );
       return;
     }

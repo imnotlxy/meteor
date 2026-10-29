@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -204,7 +205,11 @@ class _ServerInputStepState extends State<_ServerInputStep> {
       if (!mounted) return;
       setState(() {
         _isProbing = false;
-        _errorMessage = error.message;
+        _errorMessage = describeLoginError(
+          context.l10n,
+          context.l10n.loginServerUnreachable,
+          error.code,
+        );
       });
       return;
     }
@@ -486,7 +491,11 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = error.message;
+        _errorMessage = describeLoginError(
+          context.l10n,
+          context.l10n.loginFailed,
+          error.code,
+        );
       });
     }
   }
@@ -522,7 +531,11 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       if (result.success || !mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = result.error ?? context.l10n.loginFailed;
+        _errorMessage = describeLoginError(
+          context.l10n,
+          context.l10n.loginFailed,
+          result.errorCode,
+        );
       });
     });
   }
@@ -645,7 +658,11 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = error.message;
+        _errorMessage = describeLoginError(
+          context.l10n,
+          context.l10n.loginFailed,
+          error.code,
+        );
       });
     }
   }
@@ -714,4 +731,18 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
       body: WebViewWidget(controller: _controller),
     );
   }
+}
+
+/// The login form's wording for a failed probe or login attempt.
+@visibleForTesting
+String describeLoginError(
+  AppLocalizations l10n,
+  String action,
+  HubErrorCode? code,
+) {
+  return switch (code) {
+    HubErrorCode.forbidden => l10n.loginIncorrectCredentials,
+    HubErrorCode.unsupported => l10n.loginSlidingSyncUnsupported,
+    _ => hubErrorCodeMessage(l10n, action, code),
+  };
 }

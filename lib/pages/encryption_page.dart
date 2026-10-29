@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
@@ -129,7 +130,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
     try {
       _applyStatus(await Hub.verificationStatus());
     } on HubException catch (error) {
-      _showStatusErrorSnackBar(error.message);
+      _showStatusErrorSnackBar(error.details);
     }
   }
 
@@ -164,11 +165,11 @@ class _EncryptionPageState extends State<EncryptionPage> {
     setState(() {
       _isRecovering = true;
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.recoverWithKey(recoveryKey);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
@@ -177,11 +178,18 @@ class _EncryptionPageState extends State<EncryptionPage> {
     if (error == null) {
       _recoveryKeyController.clear();
       _showSnackBar(context.l10n.encryptionRecoveryKeyAccepted);
-    } else {
+    } else if (error.code == HubErrorCode.invalid) {
       showErrorSnackBar(
         context,
         context.l10n.encryptionRecoveryKeyRejected,
-        details: error,
+        details: error.details,
+        kind: ErrorVisibility.essential,
+      );
+    } else {
+      showHubErrorSnackBar(
+        context,
+        context.l10n.encryptionRecoveryFailed,
+        error,
         kind: ErrorVisibility.essential,
       );
     }
@@ -297,7 +305,13 @@ class _EncryptionPageState extends State<EncryptionPage> {
     try {
       return _BackupResult(recoveryKey: await Hub.enableBackup());
     } on HubException catch (error) {
-      return _BackupResult(error: error.message);
+      return _BackupResult(
+        error: hubErrorMessage(
+          context.l10n,
+          context.l10n.encryptionEnableBackupFailed,
+          error,
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -315,7 +329,13 @@ class _EncryptionPageState extends State<EncryptionPage> {
     try {
       return _BackupResult(recoveryKey: await Hub.resetBackup());
     } on HubException catch (error) {
-      return _BackupResult(error: error.message);
+      return _BackupResult(
+        error: hubErrorMessage(
+          context.l10n,
+          context.l10n.encryptionResetBackupFailed,
+          error,
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {

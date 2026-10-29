@@ -288,10 +288,10 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       setState(() {
         _isSaving = false;
       });
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.profileUpdateFailed,
-        details: error.message,
+        error,
         kind: ErrorVisibility.essential,
       );
       return;

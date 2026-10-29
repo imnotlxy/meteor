@@ -7,12 +7,12 @@
 //! has loaded an event, the copy in the room's live timeline stands in.
 
 use super::{
-    describe_error,
     session::current_client,
     timeline::ensure_room_timeline,
     timeline_projection::{room_message_permissions, timeline_item_to_chat_message},
 };
 use crate::dto::{ChatMessageData, PinnedMessageData, PinnedMessagesData};
+use crate::error::{HubError, HubResult};
 use futures_util::StreamExt;
 use matrix_sdk::{Room, ruma::EventId};
 use matrix_sdk_ui::timeline::{RoomExt, TimelineFocus, TimelineItem};
@@ -33,23 +33,23 @@ pub(super) fn pinned_event_id_set(room: &Room) -> HashSet<String> {
         .collect()
 }
 
-pub async fn pin_room_message(room_id: &str, event_id: &str) -> Result<(), String> {
+pub async fn pin_room_message(room_id: &str, event_id: &str) -> HubResult<()> {
     let (room, event_id) = pinnable_room_event(room_id, event_id).await?;
     room.pin_event(&event_id)
         .await
         .map(|_| ())
-        .map_err(|error| format!("Failed to pin message: {}", describe_error(&error)))
+        .map_err(|error| HubError::sdk("Failed to pin message", &error))
 }
 
-pub async fn unpin_room_message(room_id: &str, event_id: &str) -> Result<(), String> {
+pub async fn unpin_room_message(room_id: &str, event_id: &str) -> HubResult<()> {
     let (room, event_id) = pinnable_room_event(room_id, event_id).await?;
     room.unpin_event(&event_id)
         .await
         .map(|_| ())
-        .map_err(|error| format!("Failed to unpin message: {}", describe_error(&error)))
+        .map_err(|error| HubError::sdk("Failed to unpin message", &error))
 }
 
-pub async fn room_pinned_messages(room_id: &str) -> Result<PinnedMessagesData, String> {
+pub async fn room_pinned_messages(room_id: &str) -> HubResult<PinnedMessagesData> {
     let room_timeline = ensure_room_timeline(room_id)
         .await
         .ok_or_else(|| "Room timeline is not available".to_owned())?;
@@ -70,17 +70,17 @@ pub async fn room_pinned_messages(room_id: &str) -> Result<PinnedMessagesData, S
 async fn pinnable_room_event(
     room_id: &str,
     event_id: &str,
-) -> Result<(Room, matrix_sdk::ruma::OwnedEventId), String> {
+) -> HubResult<(Room, matrix_sdk::ruma::OwnedEventId)> {
     let client = current_client().await?;
     let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id)
         .ok_or_else(|| "Room not found".to_owned())?;
-    let event_id =
-        EventId::parse(event_id).map_err(|error| format!("Invalid event id: {error}"))?;
+    let event_id = EventId::parse(event_id)
+        .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
     if !room_message_permissions(&room).await.can_pin {
-        return Err("You don't have permission to pin messages in this room".to_owned());
+        return Err("You don't have permission to pin messages in this room".into());
     }
     Ok((room, event_id))
 }

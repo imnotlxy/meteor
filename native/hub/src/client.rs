@@ -79,7 +79,7 @@ pub use verification::{
 /// Joins an error with its `source()` chain, skipping causes whose text the
 /// outer messages already include. SDK errors often only say "error sending
 /// request" at the top level while the actionable reason sits further down.
-fn describe_error(error: &dyn std::error::Error) -> String {
+pub(crate) fn describe_error(error: &dyn std::error::Error) -> String {
     let mut description = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {

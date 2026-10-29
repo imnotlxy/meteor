@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/forward_result.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 
@@ -57,20 +58,39 @@ void main() {
       );
     });
 
-    test('includes the reason when the only target failed', () {
+    test('includes the localized reason when the only target failed', () {
       const result = ForwardMessagesResult(
         targets: [
           ForwardTargetResult(
             roomId: '!club',
             forwardedCount: 0,
-            error: 'Forbidden',
+            error: 'Failed to forward message: [403 / M_FORBIDDEN] Nope',
+            errorCode: HubErrorCode.forbidden,
           ),
         ],
       );
 
       expect(
         describeForwardResult(l10n, result, names),
-        "Couldn't forward to Photography Club: Forbidden",
+        "Couldn't forward to Photography Club: Not allowed",
+      );
+    });
+
+    test('never shows the raw error of an uncategorized failure', () {
+      const result = ForwardMessagesResult(
+        targets: [
+          ForwardTargetResult(
+            roomId: '!club',
+            forwardedCount: 0,
+            error: 'You are not a member of this room',
+            errorCode: HubErrorCode.unknown,
+          ),
+        ],
+      );
+
+      expect(
+        describeForwardResult(l10n, result, names),
+        "Couldn't forward to Photography Club",
       );
     });
   });

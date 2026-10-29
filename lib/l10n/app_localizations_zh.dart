@@ -19,6 +19,41 @@ class AppLocalizationsZh extends AppLocalizations {
   String get close => 'Close';
 
   @override
+  String get errorNetwork => 'No network connection';
+
+  @override
+  String get errorTimeout => 'The request timed out';
+
+  @override
+  String get errorRateLimited => 'Too many requests, try again later';
+
+  @override
+  String get errorForbidden => 'Not allowed';
+
+  @override
+  String get errorNotFound => 'Not found';
+
+  @override
+  String get errorTooLarge => 'The file is too large';
+
+  @override
+  String get errorUnsupported => 'The server doesn\'t support this';
+
+  @override
+  String get errorServer => 'Server error';
+
+  @override
+  String get errorInvalid => 'The request was not accepted';
+
+  @override
+  String get errorUnknown => 'Something went wrong';
+
+  @override
+  String errorWithReason(String action, String reason) {
+    return '$action: $reason';
+  }
+
+  @override
   String get save => 'Save';
 
   @override
@@ -300,7 +335,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomDetailsTitle => 'Room details';
 
   @override
-  String get roomDetailsLoadFailed => 'Failed to load room details.';
+  String get roomDetailsLoadFailed => 'Could not load room details';
 
   @override
   String get roomDetailsNicknameSaveFailed => 'Could not save nickname';
@@ -359,6 +394,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get membersTitle => 'Members';
+
+  @override
+  String get membersLoadFailed => 'Could not load members';
 
   @override
   String get membersInviteUsers => 'Invite users';
@@ -793,6 +831,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chatRoomUndecryptableTitle => 'Some messages cannot be decrypted';
+
+  @override
+  String get chatRoomKeyBackupUnavailable =>
+      'Key backup isn\'t available on this device. Verify it with another session or enter your recovery key.';
+
+  @override
+  String get chatRoomKeysNotInBackup =>
+      'The keys for some messages aren\'t in your key backup.';
+
+  @override
+  String get chatRoomKeyDownloadFailed =>
+      'Couldn\'t download keys from key backup';
 
   @override
   String get chatRoomDismiss => 'Dismiss';
@@ -1462,6 +1512,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devicesRenameFailed => 'Could not rename device';
 
   @override
+  String get devicesLoadFailed => 'Could not load devices';
+
+  @override
   String get devicesLogOutFailed => 'Could not log out device';
 
   @override
@@ -1622,6 +1675,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get accountPasswordsDoNotMatch => 'Passwords do not match';
 
   @override
+  String get accountIncorrectPassword => 'Incorrect password';
+
+  @override
+  String get accountPasswordTooWeak => 'The new password is too weak';
+
+  @override
+  String get accountChangePasswordFailed => 'Could not change password';
+
+  @override
+  String get accountDeactivateFailed => 'Could not deactivate account';
+
+  @override
   String get accountChangingPassword => 'Changing...';
 
   @override
@@ -1737,7 +1802,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get encryptionRecoveryKeyRejected => 'Recovery key was not accepted';
 
   @override
+  String get encryptionRecoveryFailed =>
+      'Could not recover with the recovery key';
+
+  @override
   String get encryptionStatusFailed => 'Could not load encryption status';
+
+  @override
+  String get encryptionEnableBackupFailed => 'Could not enable backup';
+
+  @override
+  String get encryptionResetBackupFailed => 'Could not reset backup';
 
   @override
   String get encryptionEnableBackup => 'Enable backup';
@@ -1849,6 +1924,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get ignoredUsersTitle => 'Blocked users';
+
+  @override
+  String get ignoredUsersLoadFailed => 'Could not load blocked users';
 
   @override
   String get ignoredUsersRefresh => 'Refresh';
@@ -2167,6 +2245,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get spaceLeaveAlsoLeaveRooms => 'Also leave these rooms:';
 
   @override
+  String get spaceLeavePreviewFailed =>
+      'Could not load the rooms of this space';
+
+  @override
+  String get spaceLeaveFailed => 'Could not leave the space';
+
+  @override
   String get spaceSelectAll => 'Select all';
 
   @override
@@ -2341,6 +2426,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get loginFailed => 'Login failed';
+
+  @override
+  String get loginServerUnreachable => 'Could not connect to this server';
+
+  @override
+  String get loginIncorrectCredentials => 'Incorrect username or password';
+
+  @override
+  String get loginSlidingSyncUnsupported =>
+      'This server doesn\'t support sliding sync, which Meteor requires. Ask the server admin to enable it, or use another server.';
 
   @override
   String get loginBrowserLaunchFailed =>
@@ -2615,9 +2710,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get emojiCategoryObjects => 'Objects';
 
   @override
-  String messageFileSendFailed(String error) {
-    return 'Could not send file: $error';
-  }
+  String get messageFileSendFailed => 'Could not send file';
 
   @override
   String get messageFileEmpty => 'Empty files cannot be sent';
@@ -2647,14 +2740,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String messageFileSaveFailed(String error) {
-    return 'Could not save file: $error';
-  }
+  String get messageFileSaveFailed => 'Could not save file';
 
   @override
-  String messageFileChooseLocationFailed(String error) {
-    return 'Could not choose a save location: $error';
-  }
+  String get messageFileChooseLocationFailed =>
+      'Could not choose a save location';
 
   @override
   String get messageFileChoosingLocation => 'Choosing save location…';
@@ -2765,6 +2855,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get imagePackUnsupportedFormat => 'This image format is not supported';
+
+  @override
+  String get imagePackLoadFailed => 'Couldn\'t load stickers and emoji';
+
+  @override
+  String get imagePackUpdateFailed => 'Couldn\'t update your pack';
 
   @override
   String imagePackRemoveTitle(String shortcode) {
@@ -2979,6 +3075,41 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get close => '关闭';
+
+  @override
+  String get errorNetwork => '网络连接不可用';
+
+  @override
+  String get errorTimeout => '请求超时';
+
+  @override
+  String get errorRateLimited => '操作过于频繁，请稍后再试';
+
+  @override
+  String get errorForbidden => '没有权限';
+
+  @override
+  String get errorNotFound => '找不到对应的内容';
+
+  @override
+  String get errorTooLarge => '文件太大';
+
+  @override
+  String get errorUnsupported => '服务器不支持此功能';
+
+  @override
+  String get errorServer => '服务器出错';
+
+  @override
+  String get errorInvalid => '请求无效';
+
+  @override
+  String get errorUnknown => '出现了问题';
+
+  @override
+  String errorWithReason(String action, String reason) {
+    return '$action：$reason';
+  }
 
   @override
   String get save => '保存';
@@ -3251,7 +3382,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get roomDetailsTitle => '房间详情';
 
   @override
-  String get roomDetailsLoadFailed => '无法加载房间详情。';
+  String get roomDetailsLoadFailed => '无法加载房间详情';
 
   @override
   String get roomDetailsNicknameSaveFailed => '无法保存昵称';
@@ -3308,6 +3439,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get membersTitle => '成员';
+
+  @override
+  String get membersLoadFailed => '无法加载成员列表';
 
   @override
   String get membersInviteUsers => '邀请用户';
@@ -3727,6 +3861,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get chatRoomUndecryptableTitle => '部分消息无法解密';
+
+  @override
+  String get chatRoomKeyBackupUnavailable => '此设备无法使用密钥备份。请用其他会话验证此设备，或输入恢复密钥。';
+
+  @override
+  String get chatRoomKeysNotInBackup => '部分消息的密钥不在密钥备份中。';
+
+  @override
+  String get chatRoomKeyDownloadFailed => '无法从密钥备份下载密钥';
 
   @override
   String get chatRoomDismiss => '关闭';
@@ -4367,6 +4510,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get devicesRenameFailed => '无法重命名设备';
 
   @override
+  String get devicesLoadFailed => '无法加载设备列表';
+
+  @override
   String get devicesLogOutFailed => '无法登出设备';
 
   @override
@@ -4519,6 +4665,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get accountPasswordsDoNotMatch => '两次输入的密码不一致';
 
   @override
+  String get accountIncorrectPassword => '密码不正确';
+
+  @override
+  String get accountPasswordTooWeak => '新密码强度不够';
+
+  @override
+  String get accountChangePasswordFailed => '无法修改密码';
+
+  @override
+  String get accountDeactivateFailed => '无法停用账号';
+
+  @override
   String get accountChangingPassword => '正在修改…';
 
   @override
@@ -4631,7 +4789,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get encryptionRecoveryKeyRejected => '恢复密钥未被接受';
 
   @override
+  String get encryptionRecoveryFailed => '无法使用恢复密钥恢复';
+
+  @override
   String get encryptionStatusFailed => '无法加载加密状态';
+
+  @override
+  String get encryptionEnableBackupFailed => '无法启用备份';
+
+  @override
+  String get encryptionResetBackupFailed => '无法重置备份';
 
   @override
   String get encryptionEnableBackup => '启用密钥备份';
@@ -4735,6 +4902,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get ignoredUsersTitle => '已屏蔽的用户';
+
+  @override
+  String get ignoredUsersLoadFailed => '无法加载已屏蔽的用户';
 
   @override
   String get ignoredUsersRefresh => '刷新';
@@ -5043,6 +5213,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get spaceLeaveAlsoLeaveRooms => '同时退出以下房间：';
 
   @override
+  String get spaceLeavePreviewFailed => '无法加载此空间的房间';
+
+  @override
+  String get spaceLeaveFailed => '无法退出空间';
+
+  @override
   String get spaceSelectAll => '全选';
 
   @override
@@ -5212,6 +5388,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginFailed => '登录失败';
+
+  @override
+  String get loginServerUnreachable => '无法连接到此服务器';
+
+  @override
+  String get loginIncorrectCredentials => '用户名或密码不正确';
+
+  @override
+  String get loginSlidingSyncUnsupported =>
+      '此服务器不支持 Meteor 所需的 sliding sync。请联系服务器管理员启用，或换用其他服务器。';
 
   @override
   String get loginBrowserLaunchFailed => '无法打开浏览器进行 OAuth 登录';
@@ -5477,9 +5663,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get emojiCategoryObjects => '物品';
 
   @override
-  String messageFileSendFailed(String error) {
-    return '无法发送文件：$error';
-  }
+  String get messageFileSendFailed => '无法发送文件';
 
   @override
   String get messageFileEmpty => '无法发送空文件';
@@ -5509,14 +5693,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String messageFileSaveFailed(String error) {
-    return '无法保存文件：$error';
-  }
+  String get messageFileSaveFailed => '无法保存文件';
 
   @override
-  String messageFileChooseLocationFailed(String error) {
-    return '无法选择保存位置：$error';
-  }
+  String get messageFileChooseLocationFailed => '无法选择保存位置';
 
   @override
   String get messageFileChoosingLocation => '正在选择保存位置…';
@@ -5626,6 +5806,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get imagePackUnsupportedFormat => '不支持此图片格式';
+
+  @override
+  String get imagePackLoadFailed => '无法加载贴纸和表情';
+
+  @override
+  String get imagePackUpdateFailed => '无法更新你的贴纸包';
 
   @override
   String imagePackRemoveTitle(String shortcode) {

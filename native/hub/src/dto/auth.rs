@@ -1,8 +1,9 @@
+use crate::error::HubError;
 use serde::Serialize;
 
 pub struct LoginResponse {
     pub success: bool,
-    pub error: Option<String>,
+    pub error: Option<HubError>,
 }
 
 pub struct LogoutResponse {
@@ -63,7 +64,9 @@ pub struct ProbeLoginTypesResponse {
     /// suppress the password form even if the server also supports it.
     pub sso_oauth_aware_preferred: bool,
     pub sso_identity_providers: Vec<SsoIdentityProvider>,
-    pub error: Option<String>,
+    /// Returned to Dart as the command error instead.
+    #[serde(skip)]
+    pub error: Option<HubError>,
 }
 
 #[derive(Serialize)]
@@ -81,5 +84,7 @@ pub struct OAuthLoginUrlResponse {
     /// On mobile platforms the in-app webview needs this to know which
     /// navigation URL to intercept as the OAuth redirect.
     pub redirect_uri: Option<String>,
-    pub error: Option<String>,
+    /// Returned to Dart as the command error instead.
+    #[serde(skip)]
+    pub error: Option<HubError>,
 }

@@ -9,6 +9,7 @@
 
 use super::session::current_client;
 use crate::dto::{PresenceStateData, UserPresenceData};
+use crate::error::{HubError, HubResult};
 use crate::ffi::events;
 use futures_util::{StreamExt, stream};
 use matrix_sdk::{
@@ -240,7 +241,7 @@ pub(super) fn spawn_presence_batch_worker(cancel: CancellationToken) {
 /// value, otherwise the last state persisted by the SDK, whose
 /// `last_active_ago` is stale and therefore dropped. Users without a fresh
 /// value are looked up in the background and arrive as `presence_changed`.
-pub async fn user_presences(user_ids: Vec<String>) -> Result<Vec<UserPresenceData>, String> {
+pub async fn user_presences(user_ids: Vec<String>) -> HubResult<Vec<UserPresenceData>> {
     let client = current_client().await?;
     let mut stored = stored_presences(&client, &user_ids).await;
     let stale_user_ids = user_ids
@@ -321,12 +322,13 @@ async fn stored_presences(
 
 /// Presence for one user, asking the server unless a lookup within
 /// `PRESENCE_TTL` already answered it.
-pub async fn user_presence(user_id: String) -> Result<UserPresenceData, String> {
+pub async fn user_presence(user_id: String) -> HubResult<UserPresenceData> {
     if let Some(presence) = fresh_cached_presence(&user_id) {
         return Ok(presence);
     }
     let client = current_client().await?;
-    UserId::parse(&user_id).map_err(|error| format!("Invalid user id: {error}"))?;
+    UserId::parse(&user_id)
+        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
     let presence = fetch_presence(&client, &user_id).await;
     record_presence(presence.clone());
     Ok(cached_presence(&user_id).unwrap_or(presence))
@@ -362,12 +364,12 @@ async fn fetch_presence(client: &Client, user_id: &str) -> UserPresenceData {
     }
 }
 
-fn own_presence_code(state: &PresenceState) -> Result<u8, String> {
+fn own_presence_code(state: &PresenceState) -> HubResult<u8> {
     match state {
         PresenceState::Online => Ok(OWN_PRESENCE_ONLINE),
         PresenceState::Unavailable => Ok(OWN_PRESENCE_UNAVAILABLE),
         PresenceState::Offline => Ok(OWN_PRESENCE_OFFLINE),
-        other => Err(format!("Unsupported presence: {other}")),
+        other => Err(format!("Unsupported presence: {other}").into()),
     }
 }
 
@@ -382,7 +384,7 @@ fn reported_own_presence() -> Option<PresenceState> {
 
 /// Remembers the presence for the heartbeat and sets it on the server right
 /// away.
-pub async fn set_own_presence(presence: String) -> Result<(), String> {
+pub async fn set_own_presence(presence: String) -> HubResult<()> {
     let state = PresenceState::from(presence.as_str());
     let code = own_presence_code(&state)?;
     OWN_PRESENCE.store(code, Ordering::Relaxed);
@@ -415,7 +417,7 @@ pub(super) fn spawn_own_presence_heartbeat(client: Arc<Client>, cancel: Cancella
     });
 }
 
-async fn send_own_presence(client: &Client, state: PresenceState) -> Result<(), String> {
+async fn send_own_presence(client: &Client, state: PresenceState) -> HubResult<()> {
     let Some(user_id) = client.user_id().map(UserId::to_owned) else {
         return Ok(());
     };
@@ -435,7 +437,7 @@ async fn send_own_presence(client: &Client, state: PresenceState) -> Result<(), 
         .send(request)
         .await
         .map(|_| ())
-        .map_err(|error| format!("Failed to set presence: {error}"))
+        .map_err(|error| HubError::sdk("Failed to set presence", &error))
 }
 
 #[cfg(test)]

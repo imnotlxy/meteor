@@ -87,7 +87,13 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
       _applyPacks(packs);
     } on HubException catch (error) {
       if (mounted) {
-        setState(() => _error = error.message);
+        setState(
+          () => _error = hubErrorMessage(
+            context.l10n,
+            context.l10n.imagePackLoadFailed,
+            error,
+          ),
+        );
       }
     }
   }
@@ -136,7 +142,13 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
       _applyPacks(await edit());
     } on HubException catch (error) {
       if (mounted) {
-        setState(() => _error = error.message);
+        setState(
+          () => _error = hubErrorMessage(
+            context.l10n,
+            context.l10n.imagePackUpdateFailed,
+            error,
+          ),
+        );
       }
     } finally {
       if (mounted) {
@@ -902,7 +914,13 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
       }
     } on HubException catch (error) {
       if (mounted) {
-        setState(() => _error = error.message);
+        setState(
+          () => _error = hubErrorMessage(
+            context.l10n,
+            context.l10n.imagePackLoadFailed,
+            error,
+          ),
+        );
       }
     }
   }

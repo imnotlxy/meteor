@@ -20,6 +20,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
@@ -29,8 +30,10 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
@@ -285,7 +288,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   // Typing indicators are not delivered through the snapshot channel yet.
   final List<String> _typingUsers = const [];
   String? _lastReadReceiptMessageId;
-  String? _keyDownloadError;
+
+  /// The latest incomplete key backup download, or `null` once dismissed.
+  RoomKeyDownload? _keyDownload;
   bool _isRetryingDecryption = false;
   String? _pendingSearchJumpMessageId;
   String? _pendingReplyJumpEventId;
@@ -382,7 +387,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _showJumpToBottomButton = false;
       _clearPendingReplyJump();
       _lastReadReceiptMessageId = null;
-      _keyDownloadError = null;
+      _keyDownload = null;
       _selection.clear();
       _pinnedMessages = null;
       _pinnedBannerSelection = PinnedBannerSelection.empty;
@@ -532,7 +537,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       await command();
     } on HubException catch (error) {
       if (!mounted) return;
-      showErrorSnackBar(context, failureMessage, details: error.message);
+      showHubErrorSnackBar(context, failureMessage, error);
     }
   }
 
@@ -1127,7 +1132,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     NativeTimeline timeline, {
     required bool success,
     required bool reachedStart,
-    String? error,
+    Object? error,
   }) {
     if (!mounted || !identical(timeline, _timeline)) {
       return;
@@ -1179,10 +1184,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _isFillingPreviousMessagesBacklog = false;
     _isBackfillingMissingReplies = false;
     _clearPendingReplyJump();
-    showErrorSnackBar(
+    showHubErrorSnackBar(
       context,
       context.l10n.chatRoomLoadPreviousFailed,
-      details: error,
+      asHubException(error ?? 'Unknown error'),
       kind: ErrorVisibility.background,
     );
   }
@@ -1288,7 +1293,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               timeline,
               success: false,
               reachedStart: false,
-              error: error.toString(),
+              error: error,
             ),
           ),
     );
@@ -1510,7 +1515,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     String reactionKey,
     String? shortcode,
   ) async {
-    String? error;
+    HubException? error;
     try {
       await Hub.toggleReaction(
         roomId: widget.roomId,
@@ -1520,7 +1525,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         shortcode: shortcode,
       );
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     if (_removePendingReactionToggle(eventId, reactionKey)) {
@@ -1529,11 +1534,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       });
     }
     if (error != null) {
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomReactionFailed,
-        details: error,
-      );
+      showHubErrorSnackBar(context, context.l10n.chatRoomReactionFailed, error);
     }
   }
 
@@ -2157,6 +2158,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       showErrorSnackBar(
         context,
         context.l10n.chatRoomMessagesDeleteFailed(total, failures),
+        kind: ErrorVisibility.essential,
       );
       return;
     }
@@ -2679,10 +2681,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       await Hub.markRoomAsRead(roomId);
     } on HubException catch (error) {
       if (mounted && roomId == widget.roomId) {
-        showErrorSnackBar(
+        showHubErrorSnackBar(
           context,
           context.l10n.chatRoomMarkAsReadFailed,
-          details: error.message,
+          error,
           kind: ErrorVisibility.background,
         );
       }
@@ -2694,7 +2696,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
     setState(() {
-      _keyDownloadError = result.error;
+      _keyDownload = result.isComplete ? null : result;
     });
   }
 
@@ -2703,19 +2705,32 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     setState(() {
       _isRetryingDecryption = true;
     });
-    String? error;
+    HubException? error;
     try {
+      // On success the outcome arrives as a `roomKeyDownload` event.
       await Hub.retryRoomDecryption(roomId);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted || roomId != widget.roomId) {
       return;
     }
     setState(() {
       _isRetryingDecryption = false;
-      _keyDownloadError = error;
+      if (error != null) {
+        _keyDownload = RoomKeyDownload(
+          roomId: roomId,
+          status: RoomKeyDownloadStatus.failed,
+          errorCode: error.code,
+          details: error.details,
+        );
+      }
     });
+  }
+
+  void _openEncryptionSettings() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const EncryptionPage()));
   }
 
   void _openRoomDetails() {
@@ -3003,13 +3018,14 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       isLeaveRoomPending: widget.isLeaveRoomPending,
                     ),
             ),
-            if (_keyDownloadError case final keyDownloadError?)
-              _KeyDownloadErrorBanner(
-                error: keyDownloadError,
+            if (_keyDownload case final keyDownload?)
+              KeyDownloadBanner(
+                result: keyDownload,
                 isRetrying: _isRetryingDecryption,
                 onRetry: _retryDecryption,
+                onOpenEncryptionSettings: _openEncryptionSettings,
                 onDismiss: () => setState(() {
-                  _keyDownloadError = null;
+                  _keyDownload = null;
                 }),
               ),
             if (_pinnedMessages case final pinnedMessages?
@@ -3126,76 +3142,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 onSelectMention: _selectMention,
                 onFormatAction: _applyFormatAction,
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Explains why some messages in the room stay undecryptable after trying to
-/// fetch their keys from key backup.
-class _KeyDownloadErrorBanner extends StatelessWidget {
-  const _KeyDownloadErrorBanner({
-    required this.error,
-    required this.isRetrying,
-    required this.onRetry,
-    required this.onDismiss,
-  });
-
-  final String error;
-  final bool isRetrying;
-  final VoidCallback onRetry;
-  final VoidCallback onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Material(
-      color: colorScheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 4, 8),
-        child: Row(
-          children: [
-            Icon(Icons.key_off_outlined, color: colorScheme.onErrorContainer),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.l10n.chatRoomUndecryptableTitle,
-                    style: textTheme.titleSmall?.copyWith(
-                      color: colorScheme.onErrorContainer,
-                    ),
-                  ),
-                  Text(
-                    error,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onErrorContainer,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            TextButton(
-              onPressed: isRetrying ? null : onRetry,
-              child: isRetrying
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(context.l10n.retry),
-            ),
-            IconButton(
-              tooltip: context.l10n.chatRoomDismiss,
-              icon: const Icon(Icons.close),
-              color: colorScheme.onErrorContainer,
-              onPressed: onDismiss,
             ),
           ],
         ),

@@ -5,6 +5,7 @@ use super::{
     timeline_projection::thread_event_preview,
 };
 use crate::dto::{RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
+use crate::error::{HubError, HubResult};
 use futures_util::future::join_all;
 use matrix_sdk::{
     Room,
@@ -36,7 +37,7 @@ static THREAD_LISTS: Lazy<RwLock<HashMap<String, Arc<ThreadListService>>>> =
 
 /// Returns the room's threads in the homeserver's order (by latest activity
 /// per the spec). Without `load_more` the list is reloaded from the start.
-pub async fn room_threads(room_id: &str, load_more: bool) -> Result<RoomThreadsPageData, String> {
+pub async fn room_threads(room_id: &str, load_more: bool) -> HubResult<RoomThreadsPageData> {
     let room = joined_room(room_id).await?;
     let service = thread_list_service(&room).await;
     if !load_more {
@@ -45,7 +46,7 @@ pub async fn room_threads(room_id: &str, load_more: bool) -> Result<RoomThreadsP
     service
         .paginate()
         .await
-        .map_err(|error| format!("Failed to load threads: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to load threads", &error))?;
 
     let threads = join_all(
         service
@@ -69,10 +70,10 @@ pub async fn room_threads(room_id: &str, load_more: bool) -> Result<RoomThreadsP
 pub async fn thread_latest_reply(
     room_id: &str,
     thread_root_event_id: &str,
-) -> Result<Option<ThreadEventPreviewData>, String> {
+) -> HubResult<Option<ThreadEventPreviewData>> {
     let room = joined_room(room_id).await?;
     let root_event_id = OwnedEventId::try_from(thread_root_event_id)
-        .map_err(|error| format!("Invalid event id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
     Ok(fetch_latest_reply(&room, &root_event_id).await)
 }
 
@@ -80,12 +81,13 @@ pub(super) async fn clear_thread_lists() {
     THREAD_LISTS.write().await.clear();
 }
 
-async fn joined_room(room_id: &str) -> Result<Room, String> {
+async fn joined_room(room_id: &str) -> HubResult<Room> {
     let client = current_client().await?;
-    let room_id = RoomId::parse(room_id).map_err(|error| format!("Invalid room id: {error}"))?;
+    let room_id = RoomId::parse(room_id)
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     client
         .get_room(&room_id)
-        .ok_or_else(|| "Room is not available".to_owned())
+        .ok_or_else(|| HubError::not_found("Room is not available"))
 }
 
 async fn thread_list_service(room: &Room) -> Arc<ThreadListService> {

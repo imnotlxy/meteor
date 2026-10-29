@@ -13,6 +13,7 @@ use super::{
     root_cause,
 };
 use crate::dto::{SyncState, SyncStatusData};
+use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::events;
 use matrix_sdk::{
     Client,
@@ -109,15 +110,18 @@ pub(super) fn supports_sliding_sync(versions: &SupportedVersions) -> bool {
 
 /// Fails with a user-facing message when the server is reachable but lacks
 /// native sliding sync, so login stops before a session is created.
-pub(super) async fn ensure_sliding_sync_supported(client: &Client) -> Result<(), String> {
+pub(super) async fn ensure_sliding_sync_supported(client: &Client) -> HubResult<()> {
     let versions = client
         .supported_versions()
         .await
-        .map_err(|error| format!("Failed to query server versions: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to query server versions", &error))?;
     if supports_sliding_sync(&versions) {
         Ok(())
     } else {
-        Err(SLIDING_SYNC_UNSUPPORTED.to_owned())
+        Err(HubError::new(
+            ErrorCode::Unsupported,
+            SLIDING_SYNC_UNSUPPORTED,
+        ))
     }
 }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/invite_users_page.dart';
@@ -29,7 +30,7 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
   final TextEditingController _searchController = TextEditingController();
   List<RoomMember> _members = const [];
   String _query = '';
-  String? _error;
+  HubException? _error;
   bool _isLoading = true;
   final Set<String> _unbanningUserIds = {};
 
@@ -101,11 +102,11 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
       });
     }
     List<RoomMember> members = const [];
-    String? error;
+    HubException? error;
     try {
       members = await Hub.roomMembers(widget.roomId);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
@@ -137,21 +138,21 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     setState(() {
       _unbanningUserIds.add(member.userId);
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.unbanUserFromRoom(widget.roomId, member.userId);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
       _unbanningUserIds.remove(member.userId);
     });
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.membersUnbanFailed(member.displayName),
-        details: error,
+        error,
       );
       return;
     }
@@ -200,7 +201,14 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
 
     final error = _error;
     if (error != null) {
-      return _RoomMembersErrorState(error: error, onRetry: _requestMembers);
+      return _RoomMembersErrorState(
+        error: hubErrorMessage(
+          context.l10n,
+          context.l10n.membersLoadFailed,
+          error,
+        ),
+        onRetry: _requestMembers,
+      );
     }
 
     if (_members.isEmpty) {

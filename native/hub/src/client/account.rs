@@ -5,6 +5,7 @@ use super::{
     session::{current_client, discard_invalidated_session},
 };
 use crate::dto::AccountInfoData;
+use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     AuthSession, Client,
     ruma::{
@@ -19,16 +20,16 @@ pub async fn current_account_info() -> Option<AccountInfoData> {
     current_account_info_for_client(&client).await
 }
 
-pub async fn ignored_users() -> Result<Vec<String>, String> {
+pub async fn ignored_users() -> HubResult<Vec<String>> {
     let client = current_client().await?;
     let content = client
         .account()
         .fetch_account_data_static::<IgnoredUserListEventContent>()
         .await
-        .map_err(|error| format!("Failed to load ignored users: {error}"))?
+        .map_err(|error| HubError::sdk("Failed to load ignored users", &error))?
         .map(|raw| raw.deserialize())
         .transpose()
-        .map_err(|error| format!("Failed to read ignored users: {error}"))?
+        .map_err(|error| HubError::sdk("Failed to read ignored users", &error))?
         .unwrap_or_default();
 
     Ok(content
@@ -38,16 +39,16 @@ pub async fn ignored_users() -> Result<Vec<String>, String> {
         .collect())
 }
 
-pub async fn set_user_ignored(user_id: &str, ignored: bool) -> Result<(), String> {
+pub async fn set_user_ignored(user_id: &str, ignored: bool) -> HubResult<()> {
     let client = current_client().await?;
-    let user_id =
-        UserId::parse(user_id).map_err(|error| format!("Invalid Matrix user ID: {error}"))?;
+    let user_id = UserId::parse(user_id)
+        .map_err(|error| HubError::invalid(format!("Invalid Matrix user ID: {error}")))?;
 
     if client
         .user_id()
         .is_some_and(|own_user_id| own_user_id == user_id)
     {
-        return Err("You cannot ignore your own account".to_string());
+        return Err("You cannot ignore your own account".into());
     }
 
     let account = client.account();
@@ -55,12 +56,12 @@ pub async fn set_user_ignored(user_id: &str, ignored: bool) -> Result<(), String
         account
             .ignore_user(&user_id)
             .await
-            .map_err(|error| format!("Failed to ignore user: {error}"))
+            .map_err(|error| HubError::sdk("Failed to ignore user", &error))
     } else {
         account
             .unignore_user(&user_id)
             .await
-            .map_err(|error| format!("Failed to unignore user: {error}"))
+            .map_err(|error| HubError::sdk("Failed to unignore user", &error))
     }
 }
 
@@ -70,7 +71,7 @@ pub async fn update_account_profile(
     remove_avatar: bool,
     avatar_content_type: Option<String>,
     avatar_data: Vec<u8>,
-) -> Result<AccountInfoData, String> {
+) -> HubResult<AccountInfoData> {
     async {
         let client = current_client().await?;
         let account = client.account();
@@ -79,37 +80,39 @@ pub async fn update_account_profile(
             account
                 .set_display_name(Some(display_name))
                 .await
-                .map_err(|error| format!("Failed to update display name: {error}"))?;
+                .map_err(|error| HubError::sdk("Failed to update display name", &error))?;
         }
 
         if update_avatar {
             if avatar_data.is_empty() {
-                return Err("Selected avatar is empty".to_string());
+                return Err("Selected avatar is empty".into());
             }
             let avatar_content_type = avatar_content_type
                 .as_deref()
                 .unwrap_or("image/jpeg")
                 .parse::<mime::Mime>()
-                .map_err(|error| format!("Invalid avatar content type: {error}"))?;
+                .map_err(|error| {
+                    HubError::invalid(format!("Invalid avatar content type: {error}"))
+                })?;
             account
                 .upload_avatar(&avatar_content_type, avatar_data)
                 .await
-                .map_err(|error| format!("Failed to update avatar: {error}"))?;
+                .map_err(|error| HubError::sdk("Failed to update avatar", &error))?;
         } else if remove_avatar {
             account
                 .set_avatar_url(None)
                 .await
-                .map_err(|error| format!("Failed to remove avatar: {error}"))?;
+                .map_err(|error| HubError::sdk("Failed to remove avatar", &error))?;
         }
 
         current_account_info_for_client(&client)
             .await
-            .ok_or_else(|| "Profile is unavailable after update".to_string())
+            .ok_or_else(|| "Profile is unavailable after update".into())
     }
     .await
 }
 
-pub async fn change_password(current_password: String, new_password: String) -> Result<(), String> {
+pub async fn change_password(current_password: String, new_password: String) -> HubResult<()> {
     let client = current_client().await?;
     let account = client.account();
     run_with_password_auth(&client, current_password, "change your password", |auth| {
@@ -120,7 +123,7 @@ pub async fn change_password(current_password: String, new_password: String) -> 
 
 /// Permanently deactivates the account, then tears the local session down the
 /// same way a logout does since the server has revoked every access token.
-pub async fn deactivate_account(password: String) -> Result<(), String> {
+pub async fn deactivate_account(password: String) -> HubResult<()> {
     let client = current_client().await?;
     let account = client.account();
     run_with_password_auth(&client, password, "deactivate your account", |auth| {
@@ -139,7 +142,7 @@ async fn run_with_password_auth<T, F, Fut>(
     password: String,
     action: &str,
     send: F,
-) -> Result<(), String>
+) -> HubResult<()>
 where
     F: Fn(Option<AuthData>) -> Fut,
     Fut: Future<Output = matrix_sdk::Result<T>>,
@@ -148,7 +151,8 @@ where
         return Err(format!(
             "Your account is managed by your homeserver's identity provider; \
              use its account page to {action}"
-        ));
+        )
+        .into());
     }
 
     let uiaa_info = match send(None).await {
@@ -161,23 +165,26 @@ where
     if !supports_password_auth(&uiaa_info) {
         return Err(format!(
             "Your homeserver requires an authentication method Meteor does not support to {action}"
-        ));
+        )
+        .into());
     }
 
     let auth = password_auth(client, &uiaa_info, password)?;
     match send(Some(auth)).await {
         Ok(_) => Ok(()),
-        Err(error) if error.as_uiaa_response().is_some() => Err("Incorrect password".to_string()),
+        Err(error) if error.as_uiaa_response().is_some() => {
+            Err(HubError::new(ErrorCode::Forbidden, "Incorrect password"))
+        }
         Err(error) => Err(describe_account_error(action, &error)),
     }
 }
 
-fn describe_account_error(action: &str, error: &matrix_sdk::Error) -> String {
+fn describe_account_error(action: &str, error: &matrix_sdk::Error) -> HubError {
     match error.client_api_error_kind() {
         Some(ErrorKind::WeakPassword) => {
-            format!("The new password is too weak: {error}")
+            HubError::invalid(format!("The new password is too weak: {error}"))
         }
-        _ => format!("Failed to {action}: {error}"),
+        _ => HubError::sdk(&format!("Failed to {action}"), error),
     }
 }
 

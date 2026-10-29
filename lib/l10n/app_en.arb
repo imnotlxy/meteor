@@ -3,6 +3,28 @@
   "ok": "OK",
   "cancel": "Cancel",
   "close": "Close",
+  "errorNetwork": "No network connection",
+  "errorTimeout": "The request timed out",
+  "errorRateLimited": "Too many requests, try again later",
+  "errorForbidden": "Not allowed",
+  "errorNotFound": "Not found",
+  "errorTooLarge": "The file is too large",
+  "errorUnsupported": "The server doesn't support this",
+  "errorServer": "Server error",
+  "errorInvalid": "The request was not accepted",
+  "errorUnknown": "Something went wrong",
+  "errorWithReason": "{action}: {reason}",
+  "@errorWithReason": {
+    "description": "A failed action followed by why it failed, e.g. 'Could not pin message: No network connection'.",
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "save": "Save",
   "delete": "Delete",
   "remove": "Remove",
@@ -229,7 +251,7 @@
   "forwardNoMatchingChats": "No matching chats",
   "forwardNoChats": "No chats available",
   "roomDetailsTitle": "Room details",
-  "roomDetailsLoadFailed": "Failed to load room details.",
+  "roomDetailsLoadFailed": "Could not load room details",
   "roomDetailsNicknameSaveFailed": "Could not save nickname",
   "roomDetailsYouInThisRoom": "You in this room",
   "roomDetailsRoomSection": "Room",
@@ -272,6 +294,7 @@
     }
   },
   "membersTitle": "Members",
+  "membersLoadFailed": "Could not load members",
   "membersInviteUsers": "Invite users",
   "membersRefresh": "Refresh members",
   "membersSearchResults": "Search results",
@@ -582,6 +605,9 @@
   },
   "chatRoomMarkAsReadFailed": "Could not mark chat as read",
   "chatRoomUndecryptableTitle": "Some messages cannot be decrypted",
+  "chatRoomKeyBackupUnavailable": "Key backup isn't available on this device. Verify it with another session or enter your recovery key.",
+  "chatRoomKeysNotInBackup": "The keys for some messages aren't in your key backup.",
+  "chatRoomKeyDownloadFailed": "Couldn't download keys from key backup",
   "chatRoomDismiss": "Dismiss",
   "chatRoomSenderPreview": "{sender}: {preview}",
   "@chatRoomSenderPreview": {
@@ -1034,6 +1060,7 @@
   "devicesNameLabel": "Device name",
   "devicesRenamed": "Device renamed",
   "devicesRenameFailed": "Could not rename device",
+  "devicesLoadFailed": "Could not load devices",
   "devicesLogOutFailed": "Could not log out device",
   "devicesStartVerificationFailed": "Could not start verification",
   "devicesLogOutDeviceTitle": "Log out device",
@@ -1112,6 +1139,10 @@
   "accountPasswordMustDiffer": "Choose a password different from the current one",
   "accountConfirmNewPassword": "Confirm new password",
   "accountPasswordsDoNotMatch": "Passwords do not match",
+  "accountIncorrectPassword": "Incorrect password",
+  "accountPasswordTooWeak": "The new password is too weak",
+  "accountChangePasswordFailed": "Could not change password",
+  "accountDeactivateFailed": "Could not deactivate account",
   "accountChangingPassword": "Changing...",
   "accountDeactivate": "Deactivate account",
   "accountDeactivateDescription": "Permanently disables your account. You will be signed out everywhere, leave all rooms, and nobody will be able to log in with this account again. This cannot be undone.",
@@ -1157,7 +1188,10 @@
   "encryptionEnterRecoveryKey": "Enter your recovery key",
   "encryptionRecoveryKeyAccepted": "Recovery key accepted",
   "encryptionRecoveryKeyRejected": "Recovery key was not accepted",
+  "encryptionRecoveryFailed": "Could not recover with the recovery key",
   "encryptionStatusFailed": "Could not load encryption status",
+  "encryptionEnableBackupFailed": "Could not enable backup",
+  "encryptionResetBackupFailed": "Could not reset backup",
   "encryptionEnableBackup": "Enable backup",
   "encryptionEnableBackupMessage": "Create a recovery key for this account.",
   "encryptionEnablingBackup": "Generating encrypted backup...",
@@ -1202,6 +1236,7 @@
   "ignoredUsersUnblocked": "User unblocked",
   "ignoredUsersUnblockFailed": "Could not unblock user",
   "ignoredUsersTitle": "Blocked users",
+  "ignoredUsersLoadFailed": "Could not load blocked users",
   "ignoredUsersRefresh": "Refresh",
   "ignoredUsersEmpty": "No blocked users",
   "ignoredUsersEmptyDescription": "Users you block from their profile will appear here.",
@@ -1380,6 +1415,8 @@
     }
   },
   "spaceLeaveAlsoLeaveRooms": "Also leave these rooms:",
+  "spaceLeavePreviewFailed": "Could not load the rooms of this space",
+  "spaceLeaveFailed": "Could not leave the space",
   "spaceSelectAll": "Select all",
   "spaceDeselectAll": "Deselect all",
   "spaceLastAdmin": "You're the only admin",
@@ -1465,6 +1502,9 @@
   "loginPassword": "Password",
   "loginPasswordRequired": "Please enter your password",
   "loginFailed": "Login failed",
+  "loginServerUnreachable": "Could not connect to this server",
+  "loginIncorrectCredentials": "Incorrect username or password",
+  "loginSlidingSyncUnsupported": "This server doesn't support sliding sync, which Meteor requires. Ask the server admin to enable it, or use another server.",
   "loginBrowserLaunchFailed": "Could not open browser for OAuth login",
   "loginSsoSection": "Single Sign-On",
   "loginListSeparator": ", ",
@@ -1660,14 +1700,7 @@
   "@emojiCategoryObjects": {
     "description": "Tab of an emoji category in the reaction picker."
   },
-  "messageFileSendFailed": "Could not send file: {error}",
-  "@messageFileSendFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "messageFileSendFailed": "Could not send file",
   "messageFileEmpty": "Empty files cannot be sent",
   "messageFileSendTitle": "Send file",
   "messageFileReplyingTo": "Replying to {name}",
@@ -1696,22 +1729,8 @@
       }
     }
   },
-  "messageFileSaveFailed": "Could not save file: {error}",
-  "@messageFileSaveFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "messageFileChooseLocationFailed": "Could not choose a save location: {error}",
-  "@messageFileChooseLocationFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "messageFileSaveFailed": "Could not save file",
+  "messageFileChooseLocationFailed": "Could not choose a save location",
   "messageFileChoosingLocation": "Choosing save location…",
   "messageFileDownloading": "Downloading…",
   "messageFileSavedStatus": "Saved",
@@ -1763,6 +1782,8 @@
   "imageEditorZoomIn": "Zoom in",
   "imageEditorDoodleColor": "Doodle color",
   "imagePackUnsupportedFormat": "This image format is not supported",
+  "imagePackLoadFailed": "Couldn't load stickers and emoji",
+  "imagePackUpdateFailed": "Couldn't update your pack",
   "imagePackRemoveTitle": "Remove :{shortcode}:?",
   "@imagePackRemoveTitle": {
     "description": "Title of the dialog removing an image from the personal pack.",

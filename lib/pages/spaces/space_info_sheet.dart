@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/room_members_page.dart';
@@ -235,7 +236,13 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
       });
     } on HubException catch (exception) {
       if (mounted) {
-        setState(() => _error = exception.message);
+        setState(
+          () => _error = hubErrorMessage(
+            context.l10n,
+            context.l10n.spaceLeavePreviewFailed,
+            exception,
+          ),
+        );
       }
     }
   }
@@ -254,7 +261,11 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
       if (mounted) {
         setState(() {
           _isLeaving = false;
-          _error = exception.message;
+          _error = hubErrorMessage(
+            context.l10n,
+            context.l10n.spaceLeaveFailed,
+            exception,
+          );
         });
       }
     }

@@ -33,7 +33,7 @@ abstract final class Hub {
   ]) async {
     final result = await MeteorNative.instance.command(name, args, payload);
     if (!result.ok) {
-      throw HubException(result.error ?? 'Command $name failed');
+      throw HubException.fromResult(name, result);
     }
     return result;
   }
@@ -874,14 +874,17 @@ abstract final class HubEvents {
 
   /// Emitted for every login attempt that reached the network, including
   /// OAuth logins that finish after `Hub.oauthLogin` returned the URL.
-  static Stream<LoginCompleted> get loginCompleted =>
-      _on('login_completed', (payload) {
-        final json = payload as JsonMap;
-        return LoginCompleted(
-          success: json.boolean('success'),
-          error: json.stringOrNull('error'),
-        );
-      });
+  static Stream<LoginCompleted> get loginCompleted => _on('login_completed', (
+    payload,
+  ) {
+    final json = payload as JsonMap;
+    final errorCode = json.stringOrNull('errorCode');
+    return LoginCompleted(
+      success: json.boolean('success'),
+      error: json.stringOrNull('error'),
+      errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
+    );
+  });
 
   static Stream<void> get loggedOut => _on('logged_out', (_) {});
 
@@ -947,21 +950,20 @@ abstract final class HubEvents {
     (payload) => PinnedMessages.fromJson(payload as JsonMap),
   );
 
-  static Stream<RoomKeyDownload> get roomKeyDownload =>
-      _on('room_key_download', (payload) {
-        final json = payload as JsonMap;
-        return RoomKeyDownload(
-          roomId: json.string('roomId'),
-          error: json.stringOrNull('error'),
-        );
-      });
+  static Stream<RoomKeyDownload> get roomKeyDownload => _on(
+    'room_key_download',
+    (payload) => RoomKeyDownload.fromJson(payload as JsonMap),
+  );
 }
 
 class LoginCompleted {
   final bool success;
-  final String? error;
 
-  const LoginCompleted({required this.success, this.error});
+  /// The raw error; show [errorCode] instead.
+  final String? error;
+  final HubErrorCode? errorCode;
+
+  const LoginCompleted({required this.success, this.error, this.errorCode});
 }
 
 class TimelineChanged {
@@ -973,20 +975,93 @@ class TimelineChanged {
   const TimelineChanged({required this.timelineKey, required this.revision});
 }
 
-/// Outcome of downloading a room's missing message keys from key backup;
-/// [error] explains why some messages remain undecryptable.
-class RoomKeyDownload {
-  final String roomId;
-  final String? error;
+/// Mirrors `RoomKeyDownloadStatus` in `native/hub/src/dto/verification.rs`.
+enum RoomKeyDownloadStatus {
+  complete,
 
-  const RoomKeyDownload({required this.roomId, this.error});
+  /// This device cannot access key backup until it is verified or the
+  /// recovery key is entered.
+  backupUnavailable,
+
+  /// The backup lacks some keys; retrying cannot help.
+  keysNotInBackup,
+  failed;
+
+  static RoomKeyDownloadStatus fromWire(String? name) =>
+      RoomKeyDownloadStatus.values.firstWhere(
+        (status) => status.name == name,
+        orElse: () => RoomKeyDownloadStatus.failed,
+      );
 }
 
-class HubException implements Exception {
-  final String message;
+/// Outcome of downloading a room's missing message keys from key backup.
+class RoomKeyDownload {
+  final String roomId;
+  final RoomKeyDownloadStatus status;
 
-  const HubException(this.message);
+  /// Set when [status] is [RoomKeyDownloadStatus.failed] or
+  /// [RoomKeyDownloadStatus.keysNotInBackup].
+  final HubErrorCode? errorCode;
+
+  /// The raw error, for "Show more error messages".
+  final String? details;
+
+  const RoomKeyDownload({
+    required this.roomId,
+    required this.status,
+    this.errorCode,
+    this.details,
+  });
+
+  factory RoomKeyDownload.fromJson(JsonMap json) {
+    final errorCode = json.stringOrNull('errorCode');
+    return RoomKeyDownload(
+      roomId: json.string('roomId'),
+      status: RoomKeyDownloadStatus.fromWire(json.stringOrNull('status')),
+      errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
+      details: json.stringOrNull('details'),
+    );
+  }
+
+  bool get isComplete => status == RoomKeyDownloadStatus.complete;
+}
+
+/// Broad failure category of a [HubException], mirroring `ErrorCode` in
+/// `native/hub/src/error.rs`.
+enum HubErrorCode {
+  network,
+  timeout,
+  rateLimited,
+  forbidden,
+  notFound,
+  tooLarge,
+  unsupported,
+  server,
+  invalid,
+  unknown;
+
+  static HubErrorCode fromWire(String? name) => HubErrorCode.values.firstWhere(
+    (code) => code.name == name,
+    orElse: () => HubErrorCode.unknown,
+  );
+}
+
+/// A failed hub command. [details] is the raw English error from Rust: never
+/// show it on its own, use `describeHubError` and pass [details] as the
+/// snackbar details instead.
+class HubException implements Exception {
+  final HubErrorCode code;
+  final String details;
+
+  const HubException(this.details, {this.code = HubErrorCode.unknown});
+
+  factory HubException.fromResult(String command, NativeCommandResult result) {
+    return HubException(
+      result.error ?? 'Command $command failed',
+      code: HubErrorCode.fromWire(result.errorCode),
+    );
+  }
 
   @override
-  String toString() => message;
+  String toString() => 'HubException(${code.name}): $details';
 }

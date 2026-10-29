@@ -2,7 +2,7 @@
 //!
 //! Each command is identified by a snake_case name, takes a camelCase JSON
 //! argument object (plus an optional raw byte payload for uploads) and resolves
-//! to a [`CommandOutput`] or an error string. The Dart counterpart is
+//! to a [`CommandOutput`] or a [`HubError`]. The Dart counterpart is
 //! `lib/services/native/hub.dart`; keep names and shapes in sync.
 
 use super::runtime::CommandOutput;
@@ -11,9 +11,10 @@ use crate::dto::{
     ChatMessageData, ImagePackImageData, RoomMediaItemData, RoomMediaPageDirection,
     SpaceJoinActionData,
 };
+use crate::error::HubError;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-type CommandResult = Result<CommandOutput, String>;
+type CommandResult = Result<CommandOutput, HubError>;
 
 pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> CommandResult {
     match name {
@@ -30,7 +31,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             } else {
                 Err(response
                     .error
-                    .unwrap_or_else(|| "Failed to probe server".to_owned()))
+                    .unwrap_or_else(|| "Failed to probe server".into()))
             }
         }
         "login" => {
@@ -53,7 +54,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             } else {
                 Err(response
                     .error
-                    .unwrap_or_else(|| "OAuth login failed".to_owned()))
+                    .unwrap_or_else(|| "OAuth login failed".into()))
             }
         }
         "oauth_abort_login" => {
@@ -71,43 +72,37 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RoomAvatarArgs = parse(args)?;
             client::get_room_avatar(&a.room_id, &a.avatar_url, a.width, a.height)
                 .await
-                .map(optional_bytes)
+                .optional_bytes()
         }
         "account_avatar" => {
             let a: AccountAvatarArgs = parse(args)?;
             client::get_account_avatar(&a.avatar_url, a.width, a.height)
                 .await
-                .map(optional_bytes)
+                .optional_bytes()
         }
         "accept_room_invite" => {
             let a: RoomArgs = parse(args)?;
-            client::accept_room_invite(&a.room_id)
-                .await
-                .and_then(|()| unit())
+            client::accept_room_invite(&a.room_id).await.unit()
         }
         "reject_room_invite" => {
             let a: RoomArgs = parse(args)?;
-            client::reject_room_invite(&a.room_id)
-                .await
-                .and_then(|()| unit())
+            client::reject_room_invite(&a.room_id).await.unit()
         }
         "leave_room" => {
             let a: RoomArgs = parse(args)?;
-            client::leave_joined_room(&a.room_id)
-                .await
-                .and_then(|()| unit())
+            client::leave_joined_room(&a.room_id).await.unit()
         }
         "set_room_pinned" => {
             let a: SetRoomPinnedArgs = parse(args)?;
             client::set_room_pinned(&a.room_id, a.is_pinned)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "set_room_direct" => {
             let a: SetRoomDirectArgs = parse(args)?;
             client::set_room_direct(&a.room_id, a.is_direct)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "create_room" => {
             let a: CreateRoomArgs = parse(args)?;
@@ -131,13 +126,13 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RoomUserArgs = parse(args)?;
             client::invite_user_to_room(&a.room_id, &a.user_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "unban_user_from_room" => {
             let a: RoomUserArgs = parse(args)?;
             client::unban_user_from_room(&a.room_id, &a.user_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "room_members" => {
             let a: RoomArgs = parse(args)?;
@@ -153,13 +148,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: SetMyRoomNicknameArgs = parse(args)?;
             client::set_my_room_nickname(&a.room_id, a.nickname)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "mark_room_as_read" => {
             let a: RoomArgs = parse(args)?;
-            client::mark_room_as_read(&a.room_id)
-                .await
-                .and_then(|()| unit())
+            client::mark_room_as_read(&a.room_id).await.unit()
         }
 
         "timeline_open" => {
@@ -187,9 +180,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "retry_room_decryption" => {
             let a: RoomArgs = parse(args)?;
-            client::retry_room_decryption(&a.room_id)
-                .await
-                .and_then(|()| unit())
+            client::retry_room_decryption(&a.room_id).await.unit()
         }
         "timeline_load_previous" => {
             let a: LoadPreviousArgs = parse(args)?;
@@ -238,19 +229,19 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.original,
             )
             .await
-            .map(optional_bytes)
+            .optional_bytes()
         }
         "mxc_image" => {
             let a: MxcImageArgs = parse(args)?;
             client::get_mxc_image(&a.url, a.width, a.height, a.original)
                 .await
-                .map(optional_bytes)
+                .optional_bytes()
         }
         "message_audio" => {
             let a: MessageAudioArgs = parse(args)?;
             client::get_message_audio(&a.room_id, &a.audio_source)
                 .await
-                .map(optional_bytes)
+                .optional_bytes()
         }
         "message_file_save" => {
             let a: MessageFileSaveArgs = parse(args)?;
@@ -262,7 +253,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 &a.mime_type,
             )
             .await
-            .and_then(|()| unit())
+            .unit()
         }
 
         "send_message" => {
@@ -296,7 +287,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                     a.reply_to_event_id,
                 )
                 .await
-                .and_then(|()| unit());
+                .unit();
             }
             let sent = client::send_room_image(
                 a.timeline.target(),
@@ -334,7 +325,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.reply_to_event_id,
             )
             .await
-            .and_then(|()| unit())
+            .unit()
         }
         "edit_message" => {
             let a: EditMessageArgs = parse(args)?;
@@ -346,31 +337,31 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.mentions,
             )
             .await
-            .and_then(|()| unit())
+            .unit()
         }
         "delete_message" => {
             let a: RoomEventArgs = parse(args)?;
             client::delete_room_message(a.timeline.target(), &a.event_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "retry_message" => {
             let a: RoomTransactionArgs = parse(args)?;
             client::retry_room_message(a.timeline.target(), &a.transaction_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "discard_unsent_message" => {
             let a: RoomTransactionArgs = parse(args)?;
             client::discard_unsent_room_message(a.timeline.target(), &a.transaction_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "report_message" => {
             let a: ReportMessageArgs = parse(args)?;
             client::report_room_message(&a.room_id, &a.event_id, a.reason)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "forward_messages" => {
             let a: ForwardMessagesArgs = parse(args)?;
@@ -389,13 +380,13 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RoomEventArgs = parse(args)?;
             client::pin_room_message(&a.timeline.room_id, &a.event_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "unpin_message" => {
             let a: RoomEventArgs = parse(args)?;
             client::unpin_room_message(&a.timeline.room_id, &a.event_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "pinned_messages" => {
             let a: RoomArgs = parse(args)?;
@@ -420,7 +411,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: SendStickerArgs = parse(args)?;
             client::send_sticker(&a.room_id, a.image, a.reply_to_event_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "add_image_to_user_pack" => {
             let a: AddImageToUserPackArgs = parse(args)?;
@@ -459,19 +450,19 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.hide_results_until_closed,
             )
             .await
-            .and_then(|()| unit())
+            .unit()
         }
         "end_poll" => {
             let a: PollArgs = parse(args)?;
             client::end_room_poll(a.timeline.target(), &a.poll_event_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "send_poll_vote" => {
             let a: PollVoteArgs = parse(args)?;
             client::send_room_poll_vote(a.timeline.target(), &a.poll_event_id, a.answer_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
 
         "discover_rooms" => {
@@ -495,15 +486,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "paginate_space_room_list" => {
             let a: SpaceArgs = parse(args)?;
-            client::paginate_space_room_list(&a.space_id)
-                .await
-                .and_then(|()| unit())
+            client::paginate_space_room_list(&a.space_id).await.unit()
         }
         "reload_space_room_list" => {
             let a: SpaceArgs = parse(args)?;
-            client::reload_space_room_list(&a.space_id)
-                .await
-                .and_then(|()| unit())
+            client::reload_space_room_list(&a.space_id).await.unit()
         }
         "close_space_room_list" => {
             let a: SpaceArgs = parse(args)?;
@@ -521,9 +508,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "leave_space" => {
             let a: LeaveSpaceArgs = parse(args)?;
-            client::leave_space(&a.space_id, a.room_ids)
-                .await
-                .and_then(|()| unit())
+            client::leave_space(&a.space_id, a.room_ids).await.unit()
         }
 
         "account_info" => CommandOutput::json(&client::current_account_info().await),
@@ -543,15 +528,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "set_own_presence" => {
             let a: SetOwnPresenceArgs = parse(args)?;
-            client::set_own_presence(a.presence)
-                .await
-                .and_then(|()| unit())
+            client::set_own_presence(a.presence).await.unit()
         }
         "set_user_ignored" => {
             let a: SetUserIgnoredArgs = parse(args)?;
-            client::set_user_ignored(&a.user_id, a.ignored)
-                .await
-                .and_then(|()| unit())
+            client::set_user_ignored(&a.user_id, a.ignored).await.unit()
         }
         "update_account_profile" => {
             let a: UpdateAccountProfileArgs = parse(args)?;
@@ -569,13 +550,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: ChangePasswordArgs = parse(args)?;
             client::change_password(a.current_password, a.new_password)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "deactivate_account" => {
             let a: DeactivateAccountArgs = parse(args)?;
-            client::deactivate_account(a.password)
-                .await
-                .and_then(|()| unit())
+            client::deactivate_account(a.password).await.unit()
         }
 
         "set_pusher" => {
@@ -589,13 +568,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 lang: a.lang,
             })
             .await
-            .and_then(|()| unit())
+            .unit()
         }
         "delete_pusher" => {
             let a: DeletePusherArgs = parse(args)?;
-            client::delete_pusher(a.pushkey, a.app_id)
-                .await
-                .and_then(|()| unit())
+            client::delete_pusher(a.pushkey, a.app_id).await.unit()
         }
 
         "list_devices" => CommandOutput::json(&client::list_devices().await?),
@@ -603,7 +580,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RenameDeviceArgs = parse(args)?;
             client::rename_device(&a.device_id, &a.display_name)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "delete_device" => {
             let a: DeleteDeviceArgs = parse(args)?;
@@ -617,46 +594,23 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "recover_with_key" => {
             let a: RecoverWithKeyArgs = parse(args)?;
-            let response = client::recover_with_key(a.recovery_key).await;
-            flag(response.success, response.error, "Recovery failed")
+            client::recover_with_key(a.recovery_key).await.unit()
         }
-        "enable_backup" => {
-            let response = client::enable_backup().await;
-            if response.success {
-                CommandOutput::json(&response.recovery_key)
-            } else {
-                Err(response
-                    .error
-                    .unwrap_or_else(|| "Failed to enable backup".to_owned()))
-            }
-        }
-        "reset_backup" => {
-            let response = client::reset_backup().await;
-            if response.success {
-                CommandOutput::json(&response.recovery_key)
-            } else {
-                Err(response
-                    .error
-                    .unwrap_or_else(|| "Failed to reset backup".to_owned()))
-            }
-        }
+        "enable_backup" => CommandOutput::json(&client::enable_backup().await?),
+        "reset_backup" => CommandOutput::json(&client::reset_backup().await?),
         "start_sas_verification" => {
             let a: DeviceArgs = parse(args)?;
-            client::start_sas_verification(a.device_id)
-                .await
-                .and_then(|()| unit())
+            client::start_sas_verification(a.device_id).await.unit()
         }
         "start_user_verification" => {
             let a: UserArgs = parse(args)?;
-            client::start_user_verification(a.user_id)
-                .await
-                .and_then(|()| unit())
+            client::start_user_verification(a.user_id).await.unit()
         }
         "accept_sas_verification" => {
             let a: VerificationFlowArgs = parse(args)?;
             client::accept_pending_sas_verification(a.user_id, a.flow_id)
                 .await
-                .and_then(|()| unit())
+                .unit()
         }
         "cancel_sas_verification_request" => {
             let a: VerificationFlowArgs = parse(args)?;
@@ -667,35 +621,54 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             client::poll_sas_verification().await;
             unit()
         }
-        "confirm_sas_verification" => client::confirm_sas_verification()
-            .await
-            .and_then(|()| unit()),
-        "mismatch_sas_verification" => client::mismatch_sas_verification()
-            .await
-            .and_then(|()| unit()),
+        "confirm_sas_verification" => client::confirm_sas_verification().await.unit(),
+        "mismatch_sas_verification" => client::mismatch_sas_verification().await.unit(),
         "cancel_sas_verification" => {
             client::cancel_sas_verification().await;
             unit()
         }
 
-        other => Err(format!("Unknown command: {other}")),
+        other => Err(HubError::invalid(format!("Unknown command: {other}"))),
     }
 }
 
-fn parse<T: DeserializeOwned>(args: &str) -> Result<T, String> {
+fn parse<T: DeserializeOwned>(args: &str) -> Result<T, HubError> {
     let args = if args.is_empty() { "{}" } else { args };
-    serde_json::from_str(args).map_err(|error| format!("Invalid command arguments: {error}"))
+    serde_json::from_str(args)
+        .map_err(|error| HubError::invalid(format!("Invalid command arguments: {error}")))
 }
 
 fn unit() -> CommandResult {
     Ok(CommandOutput::default())
 }
 
-fn flag(success: bool, error: Option<String>, fallback: &str) -> CommandResult {
+fn flag(success: bool, error: Option<HubError>, fallback: &str) -> CommandResult {
     if success {
         unit()
     } else {
-        Err(error.unwrap_or_else(|| fallback.to_owned()))
+        Err(error.unwrap_or_else(|| fallback.into()))
+    }
+}
+
+/// Adapts client results, whose error is either a categorized [`HubError`] or
+/// a plain message, to a [`CommandResult`].
+trait ClientResultExt {
+    fn unit(self) -> CommandResult;
+}
+
+impl<E: Into<HubError>> ClientResultExt for Result<(), E> {
+    fn unit(self) -> CommandResult {
+        self.map_err(Into::into).and_then(|()| unit())
+    }
+}
+
+trait ClientBytesExt {
+    fn optional_bytes(self) -> CommandResult;
+}
+
+impl<E: Into<HubError>> ClientBytesExt for Result<Option<Vec<u8>>, E> {
+    fn optional_bytes(self) -> CommandResult {
+        self.map(optional_bytes).map_err(Into::into)
     }
 }
 

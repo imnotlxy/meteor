@@ -1,3 +1,4 @@
+use crate::error::ErrorCode;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -127,19 +128,27 @@ pub struct VerificationEmojiData {
     pub description: String,
 }
 
-pub struct RecoverWithKeyResponse {
-    pub success: bool,
-    pub error: Option<String>,
+/// Outcome of downloading the keys of a room's undecryptable messages from key
+/// backup. Mirrored by `RoomKeyDownload` in `lib/services/native/hub.dart`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomKeyDownloadStatus {
+    #[default]
+    Complete,
+    /// This device has no access to key backup; retrying cannot help until
+    /// the user verifies it or enters the recovery key.
+    BackupUnavailable,
+    /// The backup does not contain some of the keys; retrying cannot help.
+    KeysNotInBackup,
+    Failed,
 }
 
-pub struct EnableBackupResponse {
-    pub success: bool,
-    pub recovery_key: Option<String>,
-    pub error: Option<String>,
-}
-
-pub struct ResetBackupResponse {
-    pub success: bool,
-    pub recovery_key: Option<String>,
-    pub error: Option<String>,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomKeyDownloadData {
+    pub room_id: String,
+    pub status: RoomKeyDownloadStatus,
+    pub error_code: Option<ErrorCode>,
+    /// The raw error, shown only with "Show more error messages".
+    pub details: Option<String>,
 }

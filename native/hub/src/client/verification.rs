@@ -10,7 +10,8 @@ use matrix_sdk::{
     Client, Room,
     encryption::{
         VerificationState,
-        recovery::RecoveryState,
+        recovery::{RecoveryError, RecoveryState},
+        secret_storage::SecretStorageError,
         verification::{
             CancelInfo, SasState, SasVerification, VerificationRequest, VerificationRequestState,
         },
@@ -37,12 +38,12 @@ use super::{
     timeline::{retry_active_timeline_decryption, spawn_active_timeline_decryption_retry},
 };
 use crate::dto::{
-    EnableBackupResponse, OwnDeviceVerificationStatusData, PendingSasVerificationRequestData,
-    RecoverWithKeyResponse, RecoveryStateData, ResetBackupResponse, SasVerificationData,
-    SasVerificationStateData, UserVerificationStatusData, UserVerificationStatusResponse,
-    VerificationCancelCodeData, VerificationCancellationData, VerificationDeviceData,
-    VerificationEmojiData, VerificationStatusResponse,
+    OwnDeviceVerificationStatusData, PendingSasVerificationRequestData, RecoveryStateData,
+    SasVerificationData, SasVerificationStateData, UserVerificationStatusData,
+    UserVerificationStatusResponse, VerificationCancelCodeData, VerificationCancellationData,
+    VerificationDeviceData, VerificationEmojiData, VerificationStatusResponse,
 };
+use crate::error::{HubError, HubResult};
 
 #[derive(Clone)]
 struct PendingSasVerificationRequest {
@@ -96,7 +97,7 @@ fn register_verification_request_handler(client: &Client) {
         |event: ToDeviceKeyVerificationRequestEvent, client: Client| async move {
             spawn(async move {
                 if let Err(error) = store_incoming_sas_verification_request(client, event).await {
-                    send_verification_status_error(error).await;
+                    send_verification_status_error(error.message).await;
                 }
             });
         },
@@ -110,7 +111,7 @@ fn register_room_verification_request_handler(client: &Client) {
                 if let Err(error) =
                     store_incoming_room_sas_verification_request(client, event).await
                 {
-                    send_verification_status_error(error).await;
+                    send_verification_status_error(error.message).await;
                 }
             });
         },
@@ -183,7 +184,7 @@ async fn activate_room_sas_from_event(
     };
 
     if let Err(error) = accept_sas_if_needed(&sas).await {
-        report_verification_failure(user_id.as_str(), &flow_id, false, error).await;
+        report_verification_failure(user_id.as_str(), &flow_id, false, error.message).await;
         let _ = sas.cancel().await;
         return;
     }
@@ -195,7 +196,7 @@ async fn activate_room_sas_from_event(
 async fn store_incoming_sas_verification_request(
     client: Client,
     event: ToDeviceKeyVerificationRequestEvent,
-) -> Result<(), String> {
+) -> HubResult<()> {
     let request = client
         .encryption()
         .get_verification_request(&event.sender, &event.content.transaction_id)
@@ -216,7 +217,7 @@ async fn store_incoming_sas_verification_request(
 async fn store_incoming_room_sas_verification_request(
     client: Client,
     event: SyncRoomMessageEvent,
-) -> Result<(), String> {
+) -> HubResult<()> {
     let Some(event) = event.as_original() else {
         return Ok(());
     };
@@ -461,7 +462,7 @@ pub async fn current_verification_status() -> VerificationStatusResponse {
             devices: Vec::new(),
             pending_sas_requests: Vec::new(),
             active_sas: None,
-            error: Some(error),
+            error: Some(error.message),
         },
     }
 }
@@ -476,26 +477,25 @@ pub async fn user_verification_status(user_id: String) -> UserVerificationStatus
         Err(error) => UserVerificationStatusResponse {
             user_id,
             status: UserVerificationStatusData::Unknown,
-            error: Some(error),
+            error: Some(error.message),
         },
     }
 }
 
-async fn build_user_verification_status(
-    user_id: &str,
-) -> Result<UserVerificationStatusData, String> {
+async fn build_user_verification_status(user_id: &str) -> HubResult<UserVerificationStatusData> {
     let client = current_client().await?;
     client
         .encryption()
         .wait_for_e2ee_initialization_tasks()
         .await;
 
-    let parsed_user_id = UserId::parse(user_id).map_err(|e| format!("Invalid user id: {e}"))?;
+    let parsed_user_id =
+        UserId::parse(user_id).map_err(|e| HubError::invalid(format!("Invalid user id: {e}")))?;
     let Some(identity) = client
         .encryption()
         .request_user_identity(&parsed_user_id)
         .await
-        .map_err(|e| format!("Failed to load user identity: {e}"))?
+        .map_err(|e| HubError::sdk("Failed to load user identity", &e))?
     else {
         return Ok(UserVerificationStatusData::NoIdentity);
     };
@@ -507,7 +507,7 @@ async fn build_user_verification_status(
     }
 }
 
-async fn build_verification_status() -> Result<VerificationStatusResponse, String> {
+async fn build_verification_status() -> HubResult<VerificationStatusResponse> {
     let client = current_client().await?;
     client
         .encryption()
@@ -535,7 +535,7 @@ async fn build_verification_status() -> Result<VerificationStatusResponse, Strin
         .encryption()
         .get_user_devices(user_id)
         .await
-        .map_err(|e| format!("Failed to load devices: {}", e))?;
+        .map_err(|e| HubError::sdk("Failed to load devices", &e))?;
     let devices = user_devices
         .devices()
         .map(|device| {
@@ -563,97 +563,51 @@ async fn build_verification_status() -> Result<VerificationStatusResponse, Strin
     })
 }
 
-pub async fn recover_with_key(recovery_key: String) -> RecoverWithKeyResponse {
-    let client = match current_client().await {
-        Ok(client) => client,
-        Err(error) => {
-            return RecoverWithKeyResponse {
-                success: false,
-                error: Some(error),
-            };
-        }
-    };
-
-    match client
+pub async fn recover_with_key(recovery_key: String) -> HubResult<()> {
+    let client = current_client().await?;
+    client
         .encryption()
         .recovery()
         .recover(recovery_key.trim())
         .await
-    {
-        Ok(()) => {
-            spawn_active_timeline_decryption_retry();
-            crate::ffi::events::verification_status(&current_verification_status().await);
-            RecoverWithKeyResponse {
-                success: true,
-                error: None,
+        .map_err(|error| match error {
+            RecoveryError::SecretStorage(SecretStorageError::SecretStorageKey(_)) => {
+                HubError::invalid(format!("Recovery key rejected: {error}"))
             }
-        }
-        Err(e) => RecoverWithKeyResponse {
-            success: false,
-            error: Some(format!("Recovery failed: {}", e)),
-        },
-    }
+            _ => HubError::sdk("Recovery failed", &error),
+        })?;
+    spawn_active_timeline_decryption_retry();
+    crate::ffi::events::verification_status(&current_verification_status().await);
+    Ok(())
 }
 
-pub async fn enable_backup() -> EnableBackupResponse {
-    let client = match current_client().await {
-        Ok(client) => client,
-        Err(error) => {
-            return EnableBackupResponse {
-                success: false,
-                recovery_key: None,
-                error: Some(error),
-            };
-        }
-    };
-
-    match client.encryption().recovery().enable().await {
-        Ok(recovery_key) => {
-            crate::ffi::events::verification_status(&current_verification_status().await);
-            EnableBackupResponse {
-                success: true,
-                recovery_key: Some(recovery_key.to_string()),
-                error: None,
-            }
-        }
-        Err(e) => EnableBackupResponse {
-            success: false,
-            recovery_key: None,
-            error: Some(format!("Failed to enable backup: {}", e)),
-        },
-    }
+/// Returns the new recovery key.
+pub async fn enable_backup() -> HubResult<String> {
+    let client = current_client().await?;
+    let recovery_key = client
+        .encryption()
+        .recovery()
+        .enable()
+        .await
+        .map_err(|error| HubError::sdk("Failed to enable backup", &error))?;
+    crate::ffi::events::verification_status(&current_verification_status().await);
+    Ok(recovery_key)
 }
 
-pub async fn reset_backup() -> ResetBackupResponse {
-    let client = match current_client().await {
-        Ok(client) => client,
-        Err(error) => {
-            return ResetBackupResponse {
-                success: false,
-                recovery_key: None,
-                error: Some(error),
-            };
-        }
-    };
-
-    match client.encryption().recovery().reset_key().await {
-        Ok(recovery_key) => {
-            crate::ffi::events::verification_status(&current_verification_status().await);
-            ResetBackupResponse {
-                success: true,
-                recovery_key: Some(recovery_key.to_string()),
-                error: None,
-            }
-        }
-        Err(e) => ResetBackupResponse {
-            success: false,
-            recovery_key: None,
-            error: Some(format!("Failed to reset backup: {}", e)),
-        },
-    }
+/// Returns the new recovery key.
+pub async fn reset_backup() -> HubResult<String> {
+    let client = current_client().await?;
+    let recovery_key = client
+        .encryption()
+        .recovery()
+        .reset_key()
+        .await
+        .map_err(|error| HubError::sdk("Failed to reset backup", &error))?;
+    crate::ffi::events::verification_status(&current_verification_status().await);
+    Ok(recovery_key)
 }
 
-pub async fn start_sas_verification(device_id: String) -> Result<(), String> {
+pub async fn start_sas_verification(device_id: String) -> HubResult<()> {
     let client = current_client().await?;
     let user_id = client
         .user_id()
@@ -663,15 +617,15 @@ pub async fn start_sas_verification(device_id: String) -> Result<(), String> {
         .encryption()
         .get_device(user_id, parsed_device_id)
         .await
-        .map_err(|e| format!("Failed to load device: {}", e))?
+        .map_err(|e| HubError::sdk("Failed to load device", &e))?
     else {
-        return Err("Device not found".to_string());
+        return Err("Device not found".into());
     };
 
     let request = device
         .request_verification()
         .await
-        .map_err(|e| format!("Failed to request verification: {}", e))?;
+        .map_err(|e| HubError::sdk("Failed to request verification", &e))?;
     let user_id = user_id.to_string();
     spawn_verification_request_listener(
         user_id.clone(),
@@ -683,23 +637,23 @@ pub async fn start_sas_verification(device_id: String) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn start_user_verification(user_id: String) -> Result<(), String> {
+pub async fn start_user_verification(user_id: String) -> HubResult<()> {
     let client = current_client().await?;
-    let parsed_user_id =
-        UserId::parse(user_id.as_str()).map_err(|e| format!("Invalid user id: {e}"))?;
+    let parsed_user_id = UserId::parse(user_id.as_str())
+        .map_err(|e| HubError::invalid(format!("Invalid user id: {e}")))?;
     let Some(identity) = client
         .encryption()
         .request_user_identity(&parsed_user_id)
         .await
-        .map_err(|e| format!("Failed to load user identity: {e}"))?
+        .map_err(|e| HubError::sdk("Failed to load user identity", &e))?
     else {
-        return Err("This user does not have an encryption identity".to_string());
+        return Err("This user does not have an encryption identity".into());
     };
 
     let request = identity
         .request_verification_with_methods(vec![VerificationMethod::SasV1])
         .await
-        .map_err(|e| format!("Failed to request verification: {e}"))?;
+        .map_err(|e| HubError::sdk("Failed to request verification", &e))?;
 
     store_pending_sas_verification_request(PendingSasVerificationRequest {
         user_id: user_id.clone(),
@@ -714,20 +668,17 @@ pub async fn start_user_verification(user_id: String) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn accept_pending_sas_verification(
-    user_id: String,
-    flow_id: String,
-) -> Result<(), String> {
+pub async fn accept_pending_sas_verification(user_id: String, flow_id: String) -> HubResult<()> {
     let Some(pending_request) = find_pending_sas_verification_request(&user_id, &flow_id).await
     else {
-        return Err("The verification request is no longer active".to_string());
+        return Err("The verification request is no longer active".into());
     };
 
     pending_request
         .request
         .accept_with_methods(vec![VerificationMethod::SasV1])
         .await
-        .map_err(|e| format!("Failed to accept verification request: {e}"))?;
+        .map_err(|e| HubError::sdk("Failed to accept verification request", &e))?;
 
     remove_pending_sas_verification_request(&user_id, &flow_id).await;
     crate::ffi::events::verification_status(&current_verification_status().await);
@@ -764,7 +715,7 @@ fn spawn_sas_from_request(user_id: String, request: VerificationRequest) {
                     &user_id,
                     &flow_id,
                     request.is_self_verification(),
-                    error,
+                    error.message,
                 )
                 .await;
                 let _ = request.cancel().await;
@@ -781,7 +732,7 @@ async fn send_verification_status_error(error: String) {
 
 /// Resolves to `None` when the request ended without an emoji comparison
 /// (cancelled, or finished with another method).
-async fn wait_for_sas(request: &VerificationRequest) -> Result<Option<SasVerification>, String> {
+async fn wait_for_sas(request: &VerificationRequest) -> HubResult<Option<SasVerification>> {
     let mut changes = request.changes();
     let mut state = Some(request.state());
     while let Some(current_state) = state {
@@ -804,26 +755,24 @@ async fn wait_for_sas(request: &VerificationRequest) -> Result<Option<SasVerific
         state = changes.next().await;
     }
 
-    Err("Verification request ended unexpectedly".to_string())
+    Err("Verification request ended unexpectedly".into())
 }
 
-async fn start_sas_verification_flow(
-    request: &VerificationRequest,
-) -> Result<SasVerification, String> {
+async fn start_sas_verification_flow(request: &VerificationRequest) -> HubResult<SasVerification> {
     request
         .start_sas()
         .await
-        .map_err(|e| format!("Failed to start emoji verification: {}", e))?
-        .ok_or_else(|| "The other device does not support emoji verification".to_string())
+        .map_err(|e| HubError::sdk("Failed to start emoji verification", &e))?
+        .ok_or_else(|| "The other device does not support emoji verification".into())
 }
 
-async fn accept_sas_if_needed(sas: &SasVerification) -> Result<(), String> {
+async fn accept_sas_if_needed(sas: &SasVerification) -> HubResult<()> {
     if matches!(sas.state(), SasState::Started { .. })
         || matches!(sas.state(), SasState::Created { .. }) && !sas.we_started()
     {
         sas.accept()
             .await
-            .map_err(|e| format!("Failed to accept emoji verification: {e}"))?;
+            .map_err(|e| HubError::sdk("Failed to accept emoji verification", &e))?;
     }
 
     Ok(())
@@ -893,35 +842,35 @@ pub async fn poll_sas_verification() {
     crate::ffi::events::verification_status(&current_verification_status().await);
 }
 
-async fn current_active_sas_verification() -> Result<ActiveSasVerification, String> {
+async fn current_active_sas_verification() -> HubResult<ActiveSasVerification> {
     let sas_guard = ACTIVE_SAS.read().await;
     sas_guard
         .as_ref()
         .cloned()
-        .ok_or_else(|| "No active emoji verification".to_string())
+        .ok_or_else(|| "No active emoji verification".into())
 }
 
-pub async fn confirm_sas_verification() -> Result<(), String> {
+pub async fn confirm_sas_verification() -> HubResult<()> {
     let active_sas = current_active_sas_verification().await?;
 
     active_sas
         .sas
         .confirm()
         .await
-        .map_err(|e| format!("Failed to confirm verification: {}", e))?;
+        .map_err(|e| HubError::sdk("Failed to confirm verification", &e))?;
 
     crate::ffi::events::verification_status(&current_verification_status().await);
     Ok(())
 }
 
-pub async fn mismatch_sas_verification() -> Result<(), String> {
+pub async fn mismatch_sas_verification() -> HubResult<()> {
     let active_sas = current_active_sas_verification().await?;
 
     active_sas
         .sas
         .mismatch()
         .await
-        .map_err(|e| format!("Failed to report mismatching emoji: {}", e))?;
+        .map_err(|e| HubError::sdk("Failed to report mismatching emoji", &e))?;
 
     crate::ffi::events::verification_status(&current_verification_status().await);
     Ok(())

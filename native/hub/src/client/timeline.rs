@@ -1,7 +1,6 @@
 //! Room timeline lifecycle, subscriptions, incremental diffs, decryption, and pagination.
 
 use super::{
-    describe_error,
     pinned_messages::{self, pinned_event_id_set},
     reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
     rooms::{push_room_list_update, push_room_summary_update},
@@ -14,7 +13,8 @@ use super::{
     },
     timeline_snapshot::{self, MessageListDiff, SnapshotItems},
 };
-use crate::dto::ChatMessageData;
+use crate::dto::{ChatMessageData, RoomKeyDownloadData, RoomKeyDownloadStatus};
+use crate::error::{HubError, HubResult};
 use eyeball_im::VectorDiff;
 use futures_util::{
     StreamExt,
@@ -175,13 +175,13 @@ pub async fn close_thread_timeline(room_id: &str, thread_root_event_id: &str) {
 /// Creates the room timeline if needed so that a snapshot is published for
 /// synchronous reads from Dart, and subscribes to the room so sliding sync
 /// delivers its full recent timeline while it is open.
-pub async fn open_room_timeline(target: TimelineTarget<'_>) -> Result<(), String> {
+pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
     if let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(target.room_id) {
         subscribe_to_room(&room_id).await;
     }
     match ensure_timeline(target).await {
         Some(_) => Ok(()),
-        None => Err("Room timeline is not available".to_owned()),
+        None => Err("Room timeline is not available".into()),
     }
 }
 
@@ -697,30 +697,31 @@ pub(super) async fn retry_active_timeline_decryption() {
         {
             continue;
         }
-        // Failures reach Dart through the `room_key_download` event.
-        let _ = download_missing_room_keys(&room_timeline).await;
+        download_missing_room_keys(&room_timeline).await;
     }
 
     IS_RETRYING_TIMELINE_DECRYPTION.store(false, Ordering::Release);
 }
 
 /// Downloads the keys of the room's undecryptable messages from key backup,
-/// then retries decrypting them.
-pub async fn retry_room_decryption(room_id: &str) -> Result<(), String> {
+/// then retries decrypting them. The outcome is reported through the
+/// `room_key_download` event, not the result.
+pub async fn retry_room_decryption(room_id: &str) -> HubResult<()> {
     let room_timeline = ensure_room_timeline(room_id)
         .await
-        .ok_or_else(|| "Room timeline is not available".to_owned())?;
-    download_missing_room_keys(&room_timeline).await
+        .ok_or_else(|| HubError::not_found("Room timeline is not available"))?;
+    download_missing_room_keys(&room_timeline).await;
+    Ok(())
 }
 
-/// Returns, and reports via `room_key_download`, a user-facing reason when
-/// some keys could not be obtained.
-async fn download_missing_room_keys(room_timeline: &RoomTimelineState) -> Result<(), String> {
+/// Reports via `room_key_download` whether every key could be obtained, and
+/// if not, whether retrying can help.
+async fn download_missing_room_keys(room_timeline: &RoomTimelineState) {
     if room_timeline
         .is_downloading_room_keys
         .swap(true, Ordering::AcqRel)
     {
-        return Ok(());
+        return;
     }
 
     let session_ids = room_timeline
@@ -731,17 +732,15 @@ async fn download_missing_room_keys(room_timeline: &RoomTimelineState) -> Result
     let room = room_timeline.timeline.room();
     let room_id = room.room_id();
     let backups = room.client().encryption().backups();
-    let mut failure = None;
+    let mut outcome = KeyDownloadOutcome::default();
     for session_id in &session_ids {
         match backups.download_room_key(room_id, session_id).await {
             Ok(true) => {}
             Ok(false) => {
-                failure = Some(KEY_BACKUP_UNAVAILABLE.to_owned());
+                outcome.status = RoomKeyDownloadStatus::BackupUnavailable;
                 break;
             }
-            Err(error) => {
-                failure.get_or_insert_with(|| describe_key_download_error(&error));
-            }
+            Err(error) => outcome.record_error(&error),
         }
     }
     if !session_ids.is_empty() {
@@ -751,30 +750,48 @@ async fn download_missing_room_keys(room_timeline: &RoomTimelineState) -> Result
     room_timeline
         .is_downloading_room_keys
         .store(false, Ordering::Release);
-    crate::ffi::events::room_key_download(room_id.as_str(), failure.as_deref());
-    failure.map_or(Ok(()), Err)
+    crate::ffi::events::room_key_download(&RoomKeyDownloadData {
+        room_id: room_id.to_string(),
+        status: outcome.status,
+        error_code: outcome.error.as_ref().map(|error| error.code),
+        details: outcome.error.map(|error| error.message),
+    });
 }
 
-const KEY_BACKUP_UNAVAILABLE: &str = "Key backup is not available on this device. Verify it \
-     with another session or enter your recovery key in Encryption settings.";
+#[derive(Default)]
+struct KeyDownloadOutcome {
+    status: RoomKeyDownloadStatus,
+    error: Option<HubError>,
+}
 
-fn describe_key_download_error(error: &matrix_sdk::Error) -> String {
-    if matches!(error.client_api_error_kind(), Some(ErrorKind::NotFound)) {
-        "The keys for some messages are not in your key backup.".to_owned()
-    } else {
-        format!(
-            "Could not download keys from key backup: {}",
-            describe_error(error)
-        )
+impl KeyDownloadOutcome {
+    /// A retryable failure outranks keys missing from the backup, so the user
+    /// is still offered a retry when some keys might yet be downloaded.
+    fn record_error(&mut self, error: &matrix_sdk::Error) {
+        let status = if matches!(error.client_api_error_kind(), Some(ErrorKind::NotFound)) {
+            RoomKeyDownloadStatus::KeysNotInBackup
+        } else {
+            RoomKeyDownloadStatus::Failed
+        };
+        if self.status == RoomKeyDownloadStatus::Complete
+            || (self.status == RoomKeyDownloadStatus::KeysNotInBackup
+                && status == RoomKeyDownloadStatus::Failed)
+        {
+            self.status = status;
+            self.error = Some(HubError::sdk(
+                "Could not download keys from key backup",
+                error,
+            ));
+        }
     }
 }
 
 pub async fn load_previous_room_messages(
     target: TimelineTarget<'_>,
     limit: u32,
-) -> Result<bool, String> {
+) -> HubResult<bool> {
     let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".to_string());
+        return Err("Room timeline is not available".into());
     };
 
     if room_timeline.reached_start.load(Ordering::Acquire) {
@@ -801,6 +818,6 @@ pub async fn load_previous_room_messages(
             }
             Ok(reached_start)
         }
-        Err(error) => Err(format!("Failed to load previous messages: {error}")),
+        Err(error) => Err(format!("Failed to load previous messages: {error}").into()),
     }
 }

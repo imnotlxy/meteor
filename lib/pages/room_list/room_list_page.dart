@@ -430,21 +430,18 @@ class _RoomListPageState extends State<RoomListPage> {
     roomId,
     Hub.acceptRoomInvite,
     failureMessage: (l10n) => l10n.roomListAcceptInviteFailed,
-    failureVisibility: ErrorVisibility.essential,
   );
 
   Future<void> _rejectInvite(String roomId) => _runInviteAction(
     roomId,
     Hub.rejectRoomInvite,
     failureMessage: (l10n) => l10n.roomListRejectInviteFailed,
-    failureVisibility: ErrorVisibility.visible,
   );
 
   Future<void> _runInviteAction(
     String roomId,
     Future<void> Function(String roomId) action, {
     required _FailureMessage failureMessage,
-    required ErrorVisibility failureVisibility,
   }) async {
     if (_pendingInviteRoomIds.contains(roomId)) {
       return;
@@ -453,17 +450,16 @@ class _RoomListPageState extends State<RoomListPage> {
     setState(() {
       _pendingInviteRoomIds.add(roomId);
     });
-    String? error;
+    HubException? error;
     try {
       await action(roomId);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     _handleInviteActionResponse(
       roomId: roomId,
       error: error,
       failureMessage: failureMessage,
-      failureVisibility: failureVisibility,
     );
   }
 
@@ -503,11 +499,11 @@ class _RoomListPageState extends State<RoomListPage> {
         _leaveRoomRoutePopIds.add(room.id);
       }
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.leaveRoom(room.id);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     _handleLeaveRoomResponse(room.id, error: error);
   }
@@ -832,7 +828,7 @@ class _RoomListPageState extends State<RoomListPage> {
     return null;
   }
 
-  void _handleLeaveRoomResponse(String roomId, {required String? error}) {
+  void _handleLeaveRoomResponse(String roomId, {required HubException? error}) {
     if (!mounted) {
       return;
     }
@@ -872,18 +868,18 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    showErrorSnackBar(
+    showHubErrorSnackBar(
       context,
       context.l10n.roomListLeaveRoomFailed,
-      details: error,
+      error,
+      kind: ErrorVisibility.essential,
     );
   }
 
   void _handleInviteActionResponse({
     required String roomId,
-    required String? error,
+    required HubException? error,
     required _FailureMessage failureMessage,
-    required ErrorVisibility failureVisibility,
   }) {
     if (!mounted) {
       return;
@@ -897,15 +893,18 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    showErrorSnackBar(
+    showHubErrorSnackBar(
       context,
       failureMessage(context.l10n),
-      details: error,
-      kind: failureVisibility,
+      error,
+      kind: ErrorVisibility.essential,
     );
   }
 
-  void _handleSetRoomPinnedResponse(String roomId, {required String? error}) {
+  void _handleSetRoomPinnedResponse(
+    String roomId, {
+    required HubException? error,
+  }) {
     if (!mounted) {
       return;
     }
@@ -926,7 +925,7 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    showErrorSnackBar(context, context.l10n.roomListPinFailed, details: error);
+    showHubErrorSnackBar(context, context.l10n.roomListPinFailed, error);
   }
 
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
@@ -968,11 +967,11 @@ class _RoomListPageState extends State<RoomListPage> {
       _rooms = _applyRoomOverrides(_serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.setRoomPinned(roomId, isPinned);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     _handleSetRoomPinnedResponse(roomId, error: error);
   }
@@ -994,16 +993,19 @@ class _RoomListPageState extends State<RoomListPage> {
       _rooms = _applyRoomOverrides(_serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.setRoomDirect(roomId, isDirect);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     _handleSetRoomDirectResponse(roomId, error: error);
   }
 
-  void _handleSetRoomDirectResponse(String roomId, {required String? error}) {
+  void _handleSetRoomDirectResponse(
+    String roomId, {
+    required HubException? error,
+  }) {
     if (!mounted) {
       return;
     }
@@ -1024,11 +1026,7 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    showErrorSnackBar(
-      context,
-      context.l10n.roomListDirectFlagFailed,
-      details: error,
-    );
+    showHubErrorSnackBar(context, context.l10n.roomListDirectFlagFailed, error);
   }
 }
 

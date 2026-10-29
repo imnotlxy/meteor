@@ -98,10 +98,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
         _isLoadingIgnoredState = false;
         _hasIgnoredStateLoadFailed = true;
       });
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.userProfileLoadBlockStateFailed,
-        details: error.message,
+        error,
         kind: ErrorVisibility.background,
       );
     }
@@ -145,10 +145,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
       setState(() {
         _isOpeningDirectChat = false;
       });
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.newDirectChatCreateFailed,
-        details: error.message,
+        error,
         kind: ErrorVisibility.essential,
       );
       return;
@@ -177,21 +177,21 @@ class _UserProfilePageState extends State<UserProfilePage> {
     setState(() {
       _isStartingVerification = true;
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.startUserVerification(widget.userId);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
       _isStartingVerification = false;
     });
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.userProfileVerificationRequestFailed,
-        details: error,
+        error,
         kind: ErrorVisibility.essential,
       );
     } else {
@@ -251,11 +251,11 @@ class _UserProfilePageState extends State<UserProfilePage> {
     setState(() {
       _isChangingIgnoredState = true;
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.setUserIgnored(widget.userId, ignored);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
@@ -265,12 +265,12 @@ class _UserProfilePageState extends State<UserProfilePage> {
       }
     });
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         ignored
             ? context.l10n.userProfileBlockFailed
             : context.l10n.userProfileUnblockFailed,
-        details: error,
+        error,
       );
       return;
     }

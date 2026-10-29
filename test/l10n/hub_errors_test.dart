@@ -1,0 +1,99 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/app_localizations.dart';
+import 'package:meteor/l10n/hub_errors.dart';
+import 'package:meteor/pages/login_page.dart';
+import 'package:meteor/services/native/hub.dart';
+
+void main() {
+  final english = lookupAppLocalizations(const Locale('en'));
+  final chinese = lookupAppLocalizations(
+    const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+  );
+
+  test('describeHubError has a non-empty wording for every code', () {
+    for (final l10n in [english, chinese]) {
+      final descriptions = {
+        for (final code in HubErrorCode.values)
+          describeHubError(l10n, HubException('raw', code: code)),
+      };
+      expect(descriptions, hasLength(HubErrorCode.values.length));
+      expect(descriptions, everyElement(isNotEmpty));
+    }
+  });
+
+  test('describeHubError never shows the raw details', () {
+    const error = HubException(
+      'error sending request for url (https://matrix.example.org)',
+      code: HubErrorCode.network,
+    );
+
+    expect(describeHubError(english, error), 'No network connection');
+    expect(describeHubError(chinese, error), '网络连接不可用');
+  });
+
+  group('hubErrorMessage', () {
+    test('appends the category to the action', () {
+      const error = HubException('M_FORBIDDEN', code: HubErrorCode.forbidden);
+
+      expect(
+        hubErrorMessage(english, 'Could not pin message', error),
+        'Could not pin message: Not allowed',
+      );
+      expect(hubErrorMessage(chinese, '无法置顶消息', error), '无法置顶消息：没有权限');
+    });
+
+    test('shows only the action when the category is unknown', () {
+      const error = HubException('Room timeline is not available');
+
+      expect(
+        hubErrorMessage(english, 'Could not pin message', error),
+        'Could not pin message',
+      );
+      expect(
+        hubErrorCodeMessage(english, 'Could not pin message', null),
+        'Could not pin message',
+      );
+    });
+  });
+
+  test('asHubException wraps foreign errors as unknown', () {
+    const hubError = HubException('raw', code: HubErrorCode.server);
+    expect(asHubException(hubError), same(hubError));
+
+    final wrapped = asHubException(StateError('boom'));
+    expect(wrapped.code, HubErrorCode.unknown);
+    expect(wrapped.details, contains('boom'));
+  });
+
+  group('describeLoginError', () {
+    test('explains rejected credentials', () {
+      expect(
+        describeLoginError(
+          english,
+          english.loginFailed,
+          HubErrorCode.forbidden,
+        ),
+        english.loginIncorrectCredentials,
+      );
+    });
+
+    test('explains missing sliding sync support', () {
+      expect(
+        describeLoginError(
+          english,
+          english.loginFailed,
+          HubErrorCode.unsupported,
+        ),
+        english.loginSlidingSyncUnsupported,
+      );
+    });
+
+    test('falls back to the action and category', () {
+      expect(
+        describeLoginError(english, english.loginFailed, HubErrorCode.timeout),
+        'Login failed: The request timed out',
+      );
+    });
+  });
+}

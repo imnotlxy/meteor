@@ -711,10 +711,10 @@ class _MessageBubble extends StatelessWidget {
       }
     } on HubException catch (error) {
       if (context.mounted) {
-        showErrorSnackBar(context, switch (action) {
+        showHubErrorSnackBar(context, switch (action) {
           _UnsentMessageAction.retry => context.l10n.messageResendFailed,
           _UnsentMessageAction.discard => context.l10n.messageDiscardFailed,
-        }, details: error.message);
+        }, error);
       }
     }
   }
@@ -848,10 +848,10 @@ class _MessageBubble extends StatelessWidget {
           );
         } on HubException catch (error) {
           if (context.mounted) {
-            showErrorSnackBar(
+            showHubErrorSnackBar(
               context,
               context.l10n.messageDeleteFailed,
-              details: error.message,
+              error,
             );
           }
         }
@@ -891,10 +891,10 @@ class _MessageBubble extends StatelessWidget {
         SnackBar(content: Text(l10n.messageAddedToStickers)),
       );
     } on HubException catch (error) {
-      showErrorSnackBarOn(
+      showHubErrorSnackBarOn(
         messenger,
         l10n.messageAddToStickersFailed,
-        details: error.message,
+        error,
         kind: ErrorVisibility.essential,
       );
     }
@@ -916,12 +916,12 @@ class _MessageBubble extends StatelessWidget {
       }
     } on HubException catch (error) {
       if (context.mounted) {
-        showErrorSnackBar(
+        showHubErrorSnackBar(
           context,
           isPinned
               ? context.l10n.messagePinFailed
               : context.l10n.messageUnpinFailed,
-          details: error.message,
+          error,
         );
       }
     }
@@ -1099,7 +1099,7 @@ class _MessageBubble extends StatelessWidget {
       return;
     }
 
-    String? error;
+    HubException? error;
     try {
       await Hub.reportMessage(
         roomId: roomId,
@@ -1107,16 +1107,16 @@ class _MessageBubble extends StatelessWidget {
         reason: reason.isEmpty ? null : reason,
       );
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!context.mounted) {
       return;
     }
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.messageReportFailed,
-        details: error,
+        error,
         kind: ErrorVisibility.essential,
       );
       return;

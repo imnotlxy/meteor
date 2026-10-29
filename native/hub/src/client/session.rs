@@ -17,6 +17,7 @@ use crate::dto::{
     LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
     SsoIdentityProvider,
 };
+use crate::error::HubError;
 use crate::ffi::events;
 use matrix_sdk::{
     Client, ClientBuilder, SessionChange, SessionTokens, ThreadingSupport,
@@ -377,7 +378,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
                 supports_sso: false,
                 sso_oauth_aware_preferred: false,
                 sso_identity_providers: vec![],
-                error: Some(format!("Failed to discover server: {}", e)),
+                error: Some(HubError::sdk("Failed to discover server", &e)),
             };
         }
     };
@@ -421,7 +422,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
                 supports_sso: false,
                 sso_oauth_aware_preferred: false,
                 sso_identity_providers: vec![],
-                error: Some(format!("Failed to get login types: {}", e)),
+                error: Some(HubError::sdk("Failed to get login types", &e)),
             };
         }
     };
@@ -470,7 +471,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         Err(e) => {
             return LoginResponse {
                 success: false,
-                error: Some(format!("Invalid homeserver URL: {}", e)),
+                error: Some(HubError::invalid(format!("Invalid homeserver URL: {e}"))),
             };
         }
     };
@@ -481,7 +482,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
             Err(e) => {
                 return LoginResponse {
                     success: false,
-                    error: Some(format!("Invalid user ID: {}", e)),
+                    error: Some(HubError::invalid(format!("Invalid user ID: {e}"))),
                 };
             }
         }
@@ -493,7 +494,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
             Err(e) => {
                 return LoginResponse {
                     success: false,
-                    error: Some(format!("Invalid user ID: {}", e)),
+                    error: Some(HubError::invalid(format!("Invalid user ID: {e}"))),
                 };
             }
         }
@@ -504,7 +505,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         Err(e) => {
             return LoginResponse {
                 success: false,
-                error: Some(e),
+                error: Some(e.into()),
             };
         }
     };
@@ -518,7 +519,7 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
         Err(e) => {
             return LoginResponse {
                 success: false,
-                error: Some(format!("Failed to build client: {}", e)),
+                error: Some(HubError::sdk("Failed to build client", &e)),
             };
         }
     };
@@ -542,21 +543,21 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
     {
         return LoginResponse {
             success: false,
-            error: Some(format!("Login failed: {}", e)),
+            error: Some(HubError::sdk("Login failed", &e)),
         };
     }
 
     if let Err(e) = persist_client_session(&client) {
         return LoginResponse {
             success: false,
-            error: Some(format!("Failed to persist session: {}", e)),
+            error: Some(format!("Failed to persist session: {e}").into()),
         };
     }
 
     if let Err(e) = start_sync(client.clone()).await {
         return LoginResponse {
             success: false,
-            error: Some(format!("Failed to start sync: {}", e)),
+            error: Some(format!("Failed to start sync: {e}").into()),
         };
     }
 
@@ -619,7 +620,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                 success: false,
                 auth_url: None,
                 redirect_uri: None,
-                error: Some(e),
+                error: Some(e.into()),
             };
         }
     };
@@ -635,7 +636,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                 success: false,
                 auth_url: None,
                 redirect_uri: None,
-                error: Some(format!("Failed to build client: {}", e)),
+                error: Some(HubError::sdk("Failed to build client", &e)),
             };
         }
     };
@@ -667,7 +668,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                         success: false,
                         auth_url: None,
                         redirect_uri: None,
-                        error: Some(format!("Failed to get redirect port: {}", e)),
+                        error: Some(HubError::sdk("Failed to get redirect port", &e)),
                     };
                 }
             },
@@ -676,7 +677,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                     success: false,
                     auth_url: None,
                     redirect_uri: None,
-                    error: Some(format!("Failed to bind for redirect port: {}", e)),
+                    error: Some(HubError::sdk("Failed to bind for redirect port", &e)),
                 };
             }
         };
@@ -687,7 +688,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                     success: false,
                     auth_url: None,
                     redirect_uri: None,
-                    error: Some(format!("Failed to parse redirect URI: {}", e)),
+                    error: Some(HubError::sdk("Failed to parse redirect URI", &e)),
                 };
             }
         };
@@ -700,7 +701,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                     success: false,
                     auth_url: None,
                     redirect_uri: None,
-                    error: Some(format!("Failed to start redirect server: {}", e)),
+                    error: Some(HubError::sdk("Failed to start redirect server", &e)),
                 };
             }
         };
@@ -712,7 +713,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                     success: false,
                     auth_url: None,
                     redirect_uri: None,
-                    error: Some(format!("Failed to get redirect port: {}", e)),
+                    error: Some(HubError::sdk("Failed to get redirect port", &e)),
                 };
             }
         };
@@ -724,7 +725,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                     success: false,
                     auth_url: None,
                     redirect_uri: None,
-                    error: Some(format!("Failed to parse redirect URI: {}", e)),
+                    error: Some(HubError::sdk("Failed to parse redirect URI", &e)),
                 };
             }
         };
@@ -740,7 +741,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                     success: false,
                     auth_url: None,
                     redirect_uri: None,
-                    error: Some(format!("Failed to parse client URI: {}", e)),
+                    error: Some(HubError::sdk("Failed to parse client URI", &e)),
                 };
             }
         },
@@ -771,7 +772,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                 success: false,
                 auth_url: None,
                 redirect_uri: None,
-                error: Some(format!("Failed to serialize client metadata: {}", e)),
+                error: Some(HubError::sdk("Failed to serialize client metadata", &e)),
             };
         }
     };
@@ -790,7 +791,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                 success: false,
                 auth_url: None,
                 redirect_uri: None,
-                error: Some(format!("Failed to start OAuth login: {}", e)),
+                error: Some(HubError::sdk("Failed to start OAuth login", &e)),
             };
         }
     };
@@ -901,7 +902,7 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     if let Err(e) = start_sync(client).await {
         events::login_completed(&LoginResponse {
             success: false,
-            error: Some(format!("Failed to start sync: {}", e)),
+            error: Some(format!("Failed to start sync: {e}").into()),
         });
         return;
     }
@@ -912,7 +913,7 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     });
 }
 
-async fn complete_oauth_login_failed(error: impl Into<String>) {
+async fn complete_oauth_login_failed(error: impl Into<HubError>) {
     clear_pending_oauth_state().await;
     events::login_completed(&LoginResponse {
         success: false,

@@ -1,5 +1,6 @@
 //! Session (device) management: listing, renaming and logging out devices.
 
+use crate::error::{HubError, HubResult};
 use std::collections::HashMap;
 
 use matrix_sdk::{
@@ -18,7 +19,7 @@ use matrix_sdk::{
 use super::session::current_client;
 use crate::dto::{DeleteDeviceOutcome, DeviceInfoData};
 
-pub async fn list_devices() -> Result<Vec<DeviceInfoData>, String> {
+pub async fn list_devices() -> HubResult<Vec<DeviceInfoData>> {
     let client = current_client().await?;
     let user_id = client
         .user_id()
@@ -28,7 +29,7 @@ pub async fn list_devices() -> Result<Vec<DeviceInfoData>, String> {
     let server_devices = client
         .devices()
         .await
-        .map_err(|e| format!("Failed to load devices: {e}"))?
+        .map_err(|e| HubError::sdk("Failed to load devices", &e))?
         .devices;
 
     let crypto_devices: HashMap<String, (bool, bool)> =
@@ -67,13 +68,13 @@ pub async fn list_devices() -> Result<Vec<DeviceInfoData>, String> {
         .collect())
 }
 
-pub async fn rename_device(device_id: &str, display_name: &str) -> Result<(), String> {
+pub async fn rename_device(device_id: &str, display_name: &str) -> HubResult<()> {
     let client = current_client().await?;
     let parsed_device_id: &DeviceId = device_id.into();
     client
         .rename_device(parsed_device_id, display_name.trim())
         .await
-        .map_err(|e| format!("Failed to rename device: {e}"))?;
+        .map_err(|e| HubError::sdk("Failed to rename device", &e))?;
     Ok(())
 }
 
@@ -82,7 +83,7 @@ pub async fn rename_device(device_id: &str, display_name: &str) -> Result<(), St
 pub async fn delete_device(
     device_id: &str,
     password: Option<String>,
-) -> Result<DeleteDeviceOutcome, String> {
+) -> HubResult<DeleteDeviceOutcome> {
     let client = current_client().await?;
 
     // OAuth-authenticated sessions are forbidden from `/delete_devices`
@@ -99,7 +100,7 @@ pub async fn delete_device(
         Ok(_) => return Ok(DeleteDeviceOutcome::Deleted),
         Err(error) => match error.as_uiaa_response() {
             Some(info) => info.clone(),
-            None => return Err(format!("Failed to log out device: {error}")),
+            None => return Err(format!("Failed to log out device: {error}").into()),
         },
     };
 
@@ -111,7 +112,7 @@ pub async fn delete_device(
             client
                 .delete_devices(&devices, Some(auth))
                 .await
-                .map_err(|e| format!("Failed to log out device: {e}"))?;
+                .map_err(|e| HubError::sdk("Failed to log out device", &e))?;
             Ok(DeleteDeviceOutcome::Deleted)
         }
         _ if supports_password => Ok(DeleteDeviceOutcome::PasswordRequired),
@@ -133,7 +134,7 @@ pub(super) fn password_auth(
     client: &Client,
     info: &UiaaInfo,
     password: String,
-) -> Result<AuthData, String> {
+) -> HubResult<AuthData> {
     let user_id = client
         .user_id()
         .ok_or_else(|| "Missing user id".to_string())?;

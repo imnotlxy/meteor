@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_media.dart';
@@ -191,7 +192,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     final requestId = _nextRequestId++;
     _activeRequestId = requestId;
     MessageSearchPage? page;
-    String? error;
+    HubException? error;
     try {
       page = await Hub.searchMessages(
         roomId: widget.roomId,
@@ -201,7 +202,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
         searchBackwardsLimit: _searchBackwardsLimit,
       );
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     // A newer query superseded this one while it was in flight.
     if (!mounted || requestId != _activeRequestId) {
@@ -213,7 +214,13 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       _isLoadingMore = false;
 
       if (page == null) {
-        _error = error ?? context.l10n.messageSearchFailed;
+        _error = error == null
+            ? context.l10n.messageSearchFailed
+            : hubErrorMessage(
+                context.l10n,
+                context.l10n.messageSearchFailed,
+                error,
+              );
         return;
       }
 

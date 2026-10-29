@@ -7,6 +7,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
@@ -68,7 +69,11 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     } on HubException catch (error) {
       if (!mounted) return;
       setState(() {
-        _loadError = error.message;
+        _loadError = hubErrorMessage(
+          context.l10n,
+          context.l10n.devicesLoadFailed,
+          error,
+        );
       });
     }
   }
@@ -362,10 +367,10 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       await Hub.logout();
     } on HubException catch (error) {
       if (!mounted) return;
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.settingsLogoutFailed,
-        details: error.message,
+        error,
         kind: ErrorVisibility.essential,
       );
     }
@@ -412,7 +417,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       await action();
     } on HubException catch (error) {
       if (mounted) {
-        showErrorSnackBar(context, failureMessage, details: error.message);
+        showHubErrorSnackBar(context, failureMessage, error);
       }
     } finally {
       if (mounted) {
@@ -433,10 +438,10 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       await Hub.startSasVerification(deviceId);
     } on HubException catch (error) {
       if (mounted) {
-        showErrorSnackBar(
+        showHubErrorSnackBar(
           context,
           context.l10n.devicesStartVerificationFailed,
-          details: error.message,
+          error,
           kind: ErrorVisibility.essential,
         );
       }
@@ -534,7 +539,7 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
       await Hub.mismatchSasVerification();
     } on HubException catch (exception) {
       if (!mounted) return;
-      setState(() => _error = exception.message);
+      setState(() => _error = describeHubError(context.l10n, exception));
     }
   }
 
@@ -543,17 +548,17 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
       _isConfirming = true;
       _error = null;
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.confirmSasVerification();
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
       _isConfirming = false;
       _isWaitingForOtherDevice = error == null;
-      _error = error;
+      _error = error == null ? null : describeHubError(context.l10n, error);
     });
     if (error == null) unawaited(Hub.pollSasVerification());
   }

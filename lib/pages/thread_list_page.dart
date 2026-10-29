@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
@@ -30,7 +31,7 @@ class _ThreadListPageState extends State<ThreadListPage> {
   bool _isLoading = true;
   bool _isLoadingMore = false;
   bool _endReached = false;
-  String? _error;
+  HubException? _error;
 
   @override
   void initState() {
@@ -58,11 +59,11 @@ class _ThreadListPageState extends State<ThreadListPage> {
 
   Future<void> _load({required bool loadMore}) async {
     RoomThreadsPage? page;
-    String? error;
+    HubException? error;
     try {
       page = await Hub.roomThreads(widget.roomId, loadMore: loadMore);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) {
       return;
@@ -135,7 +136,7 @@ class _ThreadListPageState extends State<ThreadListPage> {
       return _ThreadsMessage(
         icon: Icons.error_outline,
         title: l10n.threadListLoadFailed,
-        detail: error,
+        detail: describeHubError(l10n, error),
         action: FilledButton.tonal(
           onPressed: () => unawaited(_reload()),
           child: Text(l10n.retry),

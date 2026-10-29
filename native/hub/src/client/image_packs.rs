@@ -5,6 +5,7 @@
 
 use super::{session::current_client, timeline::ensure_room_timeline};
 use crate::dto::{ImagePackData, ImagePackImageData, ImagePackSource};
+use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     Client, Room,
     deserialized_responses::RawAnySyncOrStrippedState,
@@ -35,7 +36,7 @@ const USAGE_EMOTICON: &str = "emoticon";
 /// must not overwrite each other.
 static ACCOUNT_DATA_EDIT: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
-pub async fn image_packs(room_id: Option<&str>) -> Result<Vec<ImagePackData>, String> {
+pub async fn image_packs(room_id: Option<&str>) -> HubResult<Vec<ImagePackData>> {
     let client = current_client().await?;
     let user_pack = stored_account_data(&client, USER_EMOTES).await;
     let emote_rooms = stored_account_data(&client, EMOTE_ROOMS).await;
@@ -46,10 +47,10 @@ pub async fn send_sticker(
     room_id: &str,
     image: ImagePackImageData,
     reply_to_event_id: Option<String>,
-) -> Result<(), String> {
+) -> HubResult<()> {
     let url = OwnedMxcUri::from(image.url.clone());
     if !url.is_valid() {
-        return Err("Invalid sticker URL".to_string());
+        return Err("Invalid sticker URL".into());
     }
     let room_timeline = ensure_room_timeline(room_id)
         .await
@@ -58,7 +59,7 @@ pub async fn send_sticker(
     let mut content = StickerEventContent::new(image_body(&image), image_info(&image), url);
     if let Some(reply_to_event_id) = reply_to_event_id {
         let event_id = matrix_sdk::ruma::EventId::parse(reply_to_event_id)
-            .map_err(|error| format!("Invalid reply event id: {error}"))?;
+            .map_err(|error| HubError::invalid(format!("Invalid reply event id: {error}")))?;
         content.relates_to = Some(Relation::Reply(Reply::new(InReplyTo::new(event_id))));
     }
 
@@ -67,16 +68,16 @@ pub async fn send_sticker(
         .send(AnyMessageLikeEventContent::Sticker(content))
         .await
         .map(|_| ())
-        .map_err(|error| format!("Failed to send sticker: {error}"))
+        .map_err(|error| HubError::sdk("Failed to send sticker", &error))
 }
 
 pub async fn add_image_to_user_pack(
     image: ImagePackImageData,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, String> {
+) -> HubResult<Vec<ImagePackData>> {
     let client = current_client().await?;
     if !OwnedMxcUri::from(image.url.clone()).is_valid() {
-        return Err("Invalid image URL".to_string());
+        return Err("Invalid image URL".into());
     }
     edit_user_pack(&client, room_id, |pack| insert_image(pack, &image)).await
 }
@@ -85,9 +86,9 @@ pub async fn upload_image_to_user_pack(
     mut image: ImagePackImageData,
     bytes: Vec<u8>,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, String> {
+) -> HubResult<Vec<ImagePackData>> {
     if bytes.is_empty() {
-        return Err("Cannot upload an empty image".to_string());
+        return Err("Cannot upload an empty image".into());
     }
     let client = current_client().await?;
     let mime_type = image
@@ -100,7 +101,7 @@ pub async fn upload_image_to_user_pack(
         .media()
         .upload(&mime_type, bytes, None)
         .await
-        .map_err(|error| format!("Failed to upload image: {}", super::describe_error(&error)))?;
+        .map_err(|error| HubError::sdk("Failed to upload image", &error))?;
     image.url = response.content_uri.to_string();
     edit_user_pack(&client, room_id, |pack| insert_image(pack, &image)).await
 }
@@ -108,7 +109,7 @@ pub async fn upload_image_to_user_pack(
 pub async fn remove_image_from_user_pack(
     shortcode: &str,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, String> {
+) -> HubResult<Vec<ImagePackData>> {
     let client = current_client().await?;
     edit_user_pack(&client, room_id, |pack| {
         remove_image(pack, shortcode);
@@ -122,8 +123,9 @@ pub async fn set_image_pack_enabled_globally(
     state_key: &str,
     enabled: bool,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, String> {
-    RoomId::parse(pack_room_id).map_err(|error| format!("Invalid room id: {error}"))?;
+) -> HubResult<Vec<ImagePackData>> {
+    RoomId::parse(pack_room_id)
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let client = current_client().await?;
     let _edit = ACCOUNT_DATA_EDIT.lock().await;
     let mut emote_rooms = fetched_account_data(&client, EMOTE_ROOMS).await?;
@@ -136,8 +138,8 @@ pub async fn set_image_pack_enabled_globally(
 async fn edit_user_pack(
     client: &Client,
     room_id: Option<&str>,
-    edit: impl FnOnce(&mut Value) -> Result<(), String>,
-) -> Result<Vec<ImagePackData>, String> {
+    edit: impl FnOnce(&mut Value) -> HubResult<()>,
+) -> HubResult<Vec<ImagePackData>> {
     let _edit = ACCOUNT_DATA_EDIT.lock().await;
     let mut user_pack = fetched_account_data(client, USER_EMOTES).await?;
     edit(&mut user_pack)?;
@@ -151,7 +153,7 @@ async fn collect_image_packs(
     room_id: Option<&str>,
     user_pack: &Value,
     emote_rooms: &Value,
-) -> Result<Vec<ImagePackData>, String> {
+) -> HubResult<Vec<ImagePackData>> {
     let enabled_rooms = enabled_room_packs(emote_rooms);
     let mut packs = vec![parse_pack(
         user_pack,
@@ -168,11 +170,11 @@ async fn collect_image_packs(
     let current_room = room_id
         .map(|room_id| {
             RoomId::parse(room_id)
-                .map_err(|error| format!("Invalid room id: {error}"))
+                .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
                 .and_then(|room_id| {
                     client
                         .get_room(&room_id)
-                        .ok_or_else(|| "Room not found".to_string())
+                        .ok_or_else(|| HubError::not_found("Room not found"))
                 })
         })
         .transpose()?;
@@ -180,7 +182,7 @@ async fn collect_image_packs(
         let states = room
             .get_state_events(StateEventType::from(ROOM_EMOTES))
             .await
-            .map_err(|error| format!("Failed to read room image packs: {error}"))?;
+            .map_err(|error| HubError::sdk("Failed to read room image packs", &error))?;
         let room_name = room_display_name(room).await;
         for state in states {
             let Some((state_key, content)) = raw_state_key_and_content(&state) else {
@@ -301,12 +303,12 @@ async fn stored_account_data(client: &Client, event_type: &str) -> Value {
 
 /// Edits start from the server copy: the store lags behind until the next
 /// sync, and editing a stale copy would drop changes made elsewhere.
-async fn fetched_account_data(client: &Client, event_type: &str) -> Result<Value, String> {
+async fn fetched_account_data(client: &Client, event_type: &str) -> HubResult<Value> {
     let raw = client
         .account()
         .fetch_account_data(GlobalAccountDataEventType::from(event_type))
         .await
-        .map_err(|error| format!("Failed to load {event_type}: {error}"))?;
+        .map_err(|error| HubError::sdk(&format!("Failed to load {event_type}"), &error))?;
     let value = raw
         .and_then(|raw| serde_json::from_str::<Value>(raw.json().get()).ok())
         .filter(Value::is_object)
@@ -314,20 +316,16 @@ async fn fetched_account_data(client: &Client, event_type: &str) -> Result<Value
     Ok(value)
 }
 
-async fn save_account_data(
-    client: &Client,
-    event_type: &str,
-    content: &Value,
-) -> Result<(), String> {
+async fn save_account_data(client: &Client, event_type: &str, content: &Value) -> HubResult<()> {
     let raw = Raw::new(content)
-        .map_err(|error| format!("Failed to encode {event_type}: {error}"))?
+        .map_err(|error| HubError::sdk(&format!("Failed to encode {event_type}"), &error))?
         .cast_unchecked::<AnyGlobalAccountDataEventContent>();
     client
         .account()
         .set_account_data_raw(GlobalAccountDataEventType::from(event_type), raw)
         .await
         .map(|_| ())
-        .map_err(|error| format!("Failed to save {event_type}: {error}"))
+        .map_err(|error| HubError::sdk(&format!("Failed to save {event_type}"), &error))
 }
 
 fn parse_pack(content: &Value, origin: PackOrigin) -> ImagePackData {
@@ -469,7 +467,7 @@ fn set_room_pack_enabled(emote_rooms: &mut Value, room_id: &str, state_key: &str
     }
 }
 
-fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> Result<(), String> {
+fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> HubResult<()> {
     let shortcode = sanitize_shortcode(&image.shortcode)
         .or_else(|| image.body.as_deref().and_then(sanitize_shortcode))
         .ok_or_else(|| "Shortcode cannot be empty".to_string())?;
@@ -482,7 +480,7 @@ fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> Result<(), Stri
         .values()
         .any(|existing| existing.get("url").and_then(Value::as_str) == Some(image.url.as_str()))
     {
-        return Err("This image is already in your pack".to_string());
+        return Err("This image is already in your pack".into());
     }
     let shortcode = unique_shortcode(images, &shortcode);
 

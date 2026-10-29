@@ -217,10 +217,10 @@ class _SettingsPageState extends State<SettingsPage> {
         setState(() {
           _isLoggingOut = false;
         });
-        showErrorSnackBar(
+        showHubErrorSnackBar(
           context,
           context.l10n.settingsLogoutFailed,
-          details: error.message,
+          error,
           kind: ErrorVisibility.essential,
         );
       }

@@ -60,11 +60,17 @@ pub unsafe extern "C" fn meteor_command(
     request_id: u64,
 ) {
     let Some(name) = (unsafe { utf8_arg(name, name_len) }) else {
-        runtime::post_command_result(request_id, Err("Invalid command name".to_owned()));
+        runtime::post_command_result(
+            request_id,
+            Err(crate::error::HubError::invalid("Invalid command name")),
+        );
         return;
     };
     let Some(args) = (unsafe { utf8_arg(args, args_len) }) else {
-        runtime::post_command_result(request_id, Err("Invalid command arguments".to_owned()));
+        runtime::post_command_result(
+            request_id,
+            Err(crate::error::HubError::invalid("Invalid command arguments")),
+        );
         return;
     };
     let payload = unsafe { bytes_arg(payload, payload_len) };

@@ -2,6 +2,7 @@
 
 use super::timeline::{TimelineTarget, ensure_room_timeline, load_previous_room_messages};
 use crate::dto::{ChatMessageData, RoomMediaItemData, RoomMediaPageDirection};
+use crate::error::HubResult;
 use std::sync::atomic::Ordering;
 
 const ROOM_MEDIA_PAGE_BACKFILL_BATCH_SIZE: u32 = 100;
@@ -21,12 +22,12 @@ pub async fn search_room_messages(
     anchor_message_id: Option<&str>,
     limit: u32,
     search_backwards_limit: u32,
-) -> Result<(Vec<ChatMessageData>, bool), String> {
+) -> HubResult<(Vec<ChatMessageData>, bool)> {
     let Some(search_query) = MessageSearchQuery::new(query) else {
         return Ok((Vec::new(), true));
     };
     let Some(room_timeline) = ensure_room_timeline(room_id).await else {
-        return Err("Room timeline is not available".to_string());
+        return Err("Room timeline is not available".into());
     };
 
     let limit = limit.clamp(1, 50) as usize;
@@ -201,9 +202,9 @@ pub async fn load_room_media_page(
     anchor_message_id: Option<&str>,
     direction: RoomMediaPageDirection,
     limit: u32,
-) -> Result<RoomMediaPage, String> {
+) -> HubResult<RoomMediaPage> {
     let Some(room_timeline) = ensure_room_timeline(room_id).await else {
-        return Err("Room timeline is not available".to_string());
+        return Err("Room timeline is not available".into());
     };
     let limit = limit.clamp(1, 100) as usize;
 

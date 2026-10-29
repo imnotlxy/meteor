@@ -19,6 +19,41 @@ class AppLocalizationsEn extends AppLocalizations {
   String get close => 'Close';
 
   @override
+  String get errorNetwork => 'No network connection';
+
+  @override
+  String get errorTimeout => 'The request timed out';
+
+  @override
+  String get errorRateLimited => 'Too many requests, try again later';
+
+  @override
+  String get errorForbidden => 'Not allowed';
+
+  @override
+  String get errorNotFound => 'Not found';
+
+  @override
+  String get errorTooLarge => 'The file is too large';
+
+  @override
+  String get errorUnsupported => 'The server doesn\'t support this';
+
+  @override
+  String get errorServer => 'Server error';
+
+  @override
+  String get errorInvalid => 'The request was not accepted';
+
+  @override
+  String get errorUnknown => 'Something went wrong';
+
+  @override
+  String errorWithReason(String action, String reason) {
+    return '$action: $reason';
+  }
+
+  @override
   String get save => 'Save';
 
   @override
@@ -300,7 +335,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomDetailsTitle => 'Room details';
 
   @override
-  String get roomDetailsLoadFailed => 'Failed to load room details.';
+  String get roomDetailsLoadFailed => 'Could not load room details';
 
   @override
   String get roomDetailsNicknameSaveFailed => 'Could not save nickname';
@@ -359,6 +394,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get membersTitle => 'Members';
+
+  @override
+  String get membersLoadFailed => 'Could not load members';
 
   @override
   String get membersInviteUsers => 'Invite users';
@@ -793,6 +831,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatRoomUndecryptableTitle => 'Some messages cannot be decrypted';
+
+  @override
+  String get chatRoomKeyBackupUnavailable =>
+      'Key backup isn\'t available on this device. Verify it with another session or enter your recovery key.';
+
+  @override
+  String get chatRoomKeysNotInBackup =>
+      'The keys for some messages aren\'t in your key backup.';
+
+  @override
+  String get chatRoomKeyDownloadFailed =>
+      'Couldn\'t download keys from key backup';
 
   @override
   String get chatRoomDismiss => 'Dismiss';
@@ -1462,6 +1512,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get devicesRenameFailed => 'Could not rename device';
 
   @override
+  String get devicesLoadFailed => 'Could not load devices';
+
+  @override
   String get devicesLogOutFailed => 'Could not log out device';
 
   @override
@@ -1622,6 +1675,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accountPasswordsDoNotMatch => 'Passwords do not match';
 
   @override
+  String get accountIncorrectPassword => 'Incorrect password';
+
+  @override
+  String get accountPasswordTooWeak => 'The new password is too weak';
+
+  @override
+  String get accountChangePasswordFailed => 'Could not change password';
+
+  @override
+  String get accountDeactivateFailed => 'Could not deactivate account';
+
+  @override
   String get accountChangingPassword => 'Changing...';
 
   @override
@@ -1737,7 +1802,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get encryptionRecoveryKeyRejected => 'Recovery key was not accepted';
 
   @override
+  String get encryptionRecoveryFailed =>
+      'Could not recover with the recovery key';
+
+  @override
   String get encryptionStatusFailed => 'Could not load encryption status';
+
+  @override
+  String get encryptionEnableBackupFailed => 'Could not enable backup';
+
+  @override
+  String get encryptionResetBackupFailed => 'Could not reset backup';
 
   @override
   String get encryptionEnableBackup => 'Enable backup';
@@ -1849,6 +1924,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ignoredUsersTitle => 'Blocked users';
+
+  @override
+  String get ignoredUsersLoadFailed => 'Could not load blocked users';
 
   @override
   String get ignoredUsersRefresh => 'Refresh';
@@ -2167,6 +2245,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get spaceLeaveAlsoLeaveRooms => 'Also leave these rooms:';
 
   @override
+  String get spaceLeavePreviewFailed =>
+      'Could not load the rooms of this space';
+
+  @override
+  String get spaceLeaveFailed => 'Could not leave the space';
+
+  @override
   String get spaceSelectAll => 'Select all';
 
   @override
@@ -2341,6 +2426,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginFailed => 'Login failed';
+
+  @override
+  String get loginServerUnreachable => 'Could not connect to this server';
+
+  @override
+  String get loginIncorrectCredentials => 'Incorrect username or password';
+
+  @override
+  String get loginSlidingSyncUnsupported =>
+      'This server doesn\'t support sliding sync, which Meteor requires. Ask the server admin to enable it, or use another server.';
 
   @override
   String get loginBrowserLaunchFailed =>
@@ -2615,9 +2710,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get emojiCategoryObjects => 'Objects';
 
   @override
-  String messageFileSendFailed(String error) {
-    return 'Could not send file: $error';
-  }
+  String get messageFileSendFailed => 'Could not send file';
 
   @override
   String get messageFileEmpty => 'Empty files cannot be sent';
@@ -2647,14 +2740,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String messageFileSaveFailed(String error) {
-    return 'Could not save file: $error';
-  }
+  String get messageFileSaveFailed => 'Could not save file';
 
   @override
-  String messageFileChooseLocationFailed(String error) {
-    return 'Could not choose a save location: $error';
-  }
+  String get messageFileChooseLocationFailed =>
+      'Could not choose a save location';
 
   @override
   String get messageFileChoosingLocation => 'Choosing save location…';
@@ -2765,6 +2855,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get imagePackUnsupportedFormat => 'This image format is not supported';
+
+  @override
+  String get imagePackLoadFailed => 'Couldn\'t load stickers and emoji';
+
+  @override
+  String get imagePackUpdateFailed => 'Couldn\'t update your pack';
 
   @override
   String imagePackRemoveTitle(String shortcode) {

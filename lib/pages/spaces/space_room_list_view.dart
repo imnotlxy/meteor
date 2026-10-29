@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/spaces/space_info_sheet.dart';
@@ -43,7 +44,7 @@ class SpaceRoomListView extends StatefulWidget {
 class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   late final StreamSubscription<SpaceRoomListSnapshot> _subscription;
   SpaceRoomListSnapshot? _snapshot;
-  String? _error;
+  HubException? _error;
   bool _isPaginating = false;
   bool _isDeclinePending = false;
   final Set<String> _pendingJoinRoomIds = <String>{};
@@ -90,7 +91,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       _applySnapshot(await Hub.openSpaceRoomList(_spaceId));
     } on HubException catch (exception) {
       if (mounted) {
-        setState(() => _error = exception.message);
+        setState(() => _error = exception);
       }
     }
   }
@@ -111,7 +112,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       await Hub.paginateSpaceRoomList(_spaceId);
     } on HubException catch (exception) {
       if (mounted) {
-        setState(() => _error = exception.message);
+        setState(() => _error = exception);
       }
     } finally {
       _isPaginating = false;
@@ -124,7 +125,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       await Hub.reloadSpaceRoomList(_spaceId);
     } on HubException catch (exception) {
       if (mounted) {
-        setState(() => _error = exception.message);
+        setState(() => _error = exception);
       }
     }
   }
@@ -167,10 +168,10 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       }
     } on HubException catch (exception) {
       if (mounted) {
-        showErrorSnackBar(
+        showHubErrorSnackBar(
           context,
           context.l10n.spaceJoinRoomFailed(room.name),
-          details: exception.message,
+          exception,
           kind: ErrorVisibility.essential,
         );
       }
@@ -194,10 +195,11 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       widget.onLeftSpace();
     } on HubException catch (exception) {
       if (mounted) {
-        showErrorSnackBar(
+        showHubErrorSnackBar(
           context,
           context.l10n.roomListRejectInviteFailed,
-          details: exception.message,
+          exception,
+          kind: ErrorVisibility.essential,
         );
       }
     } finally {
@@ -313,7 +315,11 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     if (error != null) {
       return _ListMessage(
         icon: Icons.error_outline,
-        text: error,
+        text: hubErrorMessage(
+          context.l10n,
+          context.l10n.spaceLeavePreviewFailed,
+          error,
+        ),
         action: TextButton(onPressed: _retry, child: Text(context.l10n.retry)),
       );
     }

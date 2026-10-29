@@ -122,10 +122,10 @@ class _NewRoomPageState extends State<NewRoomPage> {
       setState(() {
         _isCreating = false;
       });
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.newRoomCreateFailed,
-        details: error.message,
+        error,
         kind: ErrorVisibility.essential,
       );
       return;

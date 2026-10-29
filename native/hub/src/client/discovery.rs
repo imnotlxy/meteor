@@ -1,5 +1,6 @@
 //! Public room discovery and direct-chat user lookup.
 
+use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     Client,
     room_directory_search::{RoomDescription, RoomDirectorySearch},
@@ -44,10 +45,10 @@ pub async fn discover_public_rooms(homeserver: &str, query: &str) -> Vec<Discove
     rooms
 }
 
-pub async fn join_discovered_room(room_id_or_alias: &str) -> Result<String, String> {
+pub async fn join_discovered_room(room_id_or_alias: &str) -> HubResult<String> {
     let client = current_client().await?;
     let room_id_or_alias = RoomOrAliasId::parse(room_id_or_alias.trim())
-        .map_err(|error| format!("Invalid room identifier: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room identifier: {error}")))?;
     let server_names = room_id_or_alias
         .server_name()
         .map(|server| vec![server.to_owned()])
@@ -55,7 +56,7 @@ pub async fn join_discovered_room(room_id_or_alias: &str) -> Result<String, Stri
     let room = client
         .join_room_by_id_or_alias(room_id_or_alias.as_ref(), &server_names)
         .await
-        .map_err(|error| format!("Failed to join room: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to join room", &error))?;
 
     push_room_list_update_for_client(&client).await;
     Ok(room.room_id().to_string())

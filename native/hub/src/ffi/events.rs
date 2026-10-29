@@ -3,9 +3,11 @@
 
 use super::runtime::post_event;
 use crate::dto::{
-    LoginResponse, PinnedMessagesData, RoomSummaryData, SpaceRoomData, SpaceRoomListData,
-    SyncStatusData, UserPresenceData, VerificationCancellationData, VerificationStatusResponse,
+    LoginResponse, PinnedMessagesData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
+    SpaceRoomListData, SyncStatusData, UserPresenceData, VerificationCancellationData,
+    VerificationStatusResponse,
 };
+use crate::error::ErrorCode;
 use serde::Serialize;
 
 fn emit<T: Serialize>(name: &str, payload: &T) {
@@ -24,15 +26,18 @@ pub fn session_restored(restored: bool) {
 /// authorization URL. A successful one is the navigation trigger for Dart.
 pub fn login_completed(response: &LoginResponse) {
     #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct Payload<'a> {
         success: bool,
         error: Option<&'a str>,
+        error_code: Option<ErrorCode>,
     }
     emit(
         "login_completed",
         &Payload {
             success: response.success,
-            error: response.error.as_deref(),
+            error: response.error.as_ref().map(|error| error.message.as_str()),
+            error_code: response.error.as_ref().map(|error| error.code),
         },
     );
 }
@@ -104,13 +109,7 @@ pub fn pinned_messages(pinned_messages: &PinnedMessagesData) {
 }
 
 /// Result of downloading the keys of a room's undecryptable messages from key
-/// backup; `error` explains why some messages stay undecryptable.
-pub fn room_key_download(room_id: &str, error: Option<&str>) {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Payload<'a> {
-        room_id: &'a str,
-        error: Option<&'a str>,
-    }
-    emit("room_key_download", &Payload { room_id, error });
+/// backup.
+pub fn room_key_download(data: &RoomKeyDownloadData) {
+    emit("room_key_download", data);
 }

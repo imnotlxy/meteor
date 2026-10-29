@@ -4,6 +4,9 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/app_localizations.dart';
+import 'package:meteor/l10n/hub_errors.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// How much a failure needs a snackbar when "Show more error messages" is off.
 enum ErrorVisibility {
@@ -70,3 +73,34 @@ void showErrorSnackBarOn(
 }
 
 final _pendingTexts = Expando<Set<String>>('pendingErrorSnackBarTexts');
+
+/// Shows a failed hub command as "[action]: [reason]", with the raw Rust
+/// error as [showErrorSnackBar] details.
+void showHubErrorSnackBar(
+  BuildContext context,
+  String action,
+  HubException error, {
+  ErrorVisibility kind = ErrorVisibility.visible,
+}) {
+  showHubErrorSnackBarOn(
+    ScaffoldMessenger.of(context),
+    action,
+    error,
+    kind: kind,
+  );
+}
+
+/// Like [showHubErrorSnackBar], for a captured [ScaffoldMessengerState].
+void showHubErrorSnackBarOn(
+  ScaffoldMessengerState messenger,
+  String action,
+  HubException error, {
+  ErrorVisibility kind = ErrorVisibility.visible,
+}) {
+  showErrorSnackBarOn(
+    messenger,
+    hubErrorMessage(AppLocalizations.of(messenger.context), action, error),
+    details: error.details,
+    kind: kind,
+  );
+}

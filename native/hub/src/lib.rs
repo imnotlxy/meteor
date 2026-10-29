@@ -4,4 +4,5 @@
 
 mod client;
 mod dto;
+mod error;
 mod ffi;

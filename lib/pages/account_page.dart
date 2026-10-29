@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_manager.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 
 /// Account-level security actions: changing the password and permanently
@@ -127,7 +128,14 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
-        _errorMessage = error.message;
+        _errorMessage = switch (error.code) {
+          HubErrorCode.invalid => context.l10n.accountPasswordTooWeak,
+          _ => _describePasswordAuthError(
+            context.l10n,
+            context.l10n.accountChangePasswordFailed,
+            error,
+          ),
+        };
       });
       return;
     }
@@ -399,7 +407,11 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
       if (!mounted) return;
       setState(() {
         _isDeactivating = false;
-        _errorMessage = error.message;
+        _errorMessage = _describePasswordAuthError(
+          context.l10n,
+          context.l10n.accountDeactivateFailed,
+          error,
+        );
       });
       return;
     }
@@ -488,4 +500,15 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
       ],
     );
   }
+}
+
+/// Password-protected requests report a rejected password as forbidden.
+String _describePasswordAuthError(
+  AppLocalizations l10n,
+  String action,
+  HubException error,
+) {
+  return error.code == HubErrorCode.forbidden
+      ? l10n.accountIncorrectPassword
+      : hubErrorMessage(l10n, action, error);
 }

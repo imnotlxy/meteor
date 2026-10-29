@@ -82,11 +82,11 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
     setState(() {
       _pendingUserIds.add(user.mxid);
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.inviteUserToRoom(widget.roomId, user.mxid);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
@@ -96,10 +96,11 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
       }
     });
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.inviteFailed(user.mxid),
-        details: error,
+        error,
+        kind: ErrorVisibility.essential,
       );
       return;
     }

@@ -1,3 +1,4 @@
+use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -166,6 +167,7 @@ pub struct ForwardTargetResultData {
     pub forwarded_count: u32,
     /// Set when not every message could be queued for this room.
     pub error: Option<String>,
+    pub error_code: Option<ErrorCode>,
 }
 
 /// The room's pinned messages in `m.room.pinned_events` order (oldest pin

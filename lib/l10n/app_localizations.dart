@@ -117,6 +117,72 @@ abstract class AppLocalizations {
   /// **'Close'**
   String get close;
 
+  /// No description provided for @errorNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'No network connection'**
+  String get errorNetwork;
+
+  /// No description provided for @errorTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The request timed out'**
+  String get errorTimeout;
+
+  /// No description provided for @errorRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests, try again later'**
+  String get errorRateLimited;
+
+  /// No description provided for @errorForbidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Not allowed'**
+  String get errorForbidden;
+
+  /// No description provided for @errorNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Not found'**
+  String get errorNotFound;
+
+  /// No description provided for @errorTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'The file is too large'**
+  String get errorTooLarge;
+
+  /// No description provided for @errorUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The server doesn\'t support this'**
+  String get errorUnsupported;
+
+  /// No description provided for @errorServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Server error'**
+  String get errorServer;
+
+  /// No description provided for @errorInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'The request was not accepted'**
+  String get errorInvalid;
+
+  /// No description provided for @errorUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong'**
+  String get errorUnknown;
+
+  /// A failed action followed by why it failed, e.g. 'Could not pin message: No network connection'.
+  ///
+  /// In en, this message translates to:
+  /// **'{action}: {reason}'**
+  String errorWithReason(String action, String reason);
+
   /// No description provided for @save.
   ///
   /// In en, this message translates to:
@@ -498,7 +564,7 @@ abstract class AppLocalizations {
   /// No description provided for @roomDetailsLoadFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to load room details.'**
+  /// **'Could not load room details'**
   String get roomDetailsLoadFailed;
 
   /// No description provided for @roomDetailsNicknameSaveFailed.
@@ -590,6 +656,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Members'**
   String get membersTitle;
+
+  /// No description provided for @membersLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load members'**
+  String get membersLoadFailed;
 
   /// No description provided for @membersInviteUsers.
   ///
@@ -1304,6 +1376,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Some messages cannot be decrypted'**
   String get chatRoomUndecryptableTitle;
+
+  /// No description provided for @chatRoomKeyBackupUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Key backup isn\'t available on this device. Verify it with another session or enter your recovery key.'**
+  String get chatRoomKeyBackupUnavailable;
+
+  /// No description provided for @chatRoomKeysNotInBackup.
+  ///
+  /// In en, this message translates to:
+  /// **'The keys for some messages aren\'t in your key backup.'**
+  String get chatRoomKeysNotInBackup;
+
+  /// No description provided for @chatRoomKeyDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t download keys from key backup'**
+  String get chatRoomKeyDownloadFailed;
 
   /// No description provided for @chatRoomDismiss.
   ///
@@ -2367,6 +2457,12 @@ abstract class AppLocalizations {
   /// **'Could not rename device'**
   String get devicesRenameFailed;
 
+  /// No description provided for @devicesLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load devices'**
+  String get devicesLoadFailed;
+
   /// No description provided for @devicesLogOutFailed.
   ///
   /// In en, this message translates to:
@@ -2613,6 +2709,30 @@ abstract class AppLocalizations {
   /// **'Passwords do not match'**
   String get accountPasswordsDoNotMatch;
 
+  /// No description provided for @accountIncorrectPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect password'**
+  String get accountIncorrectPassword;
+
+  /// No description provided for @accountPasswordTooWeak.
+  ///
+  /// In en, this message translates to:
+  /// **'The new password is too weak'**
+  String get accountPasswordTooWeak;
+
+  /// No description provided for @accountChangePasswordFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change password'**
+  String get accountChangePasswordFailed;
+
+  /// No description provided for @accountDeactivateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not deactivate account'**
+  String get accountDeactivateFailed;
+
   /// No description provided for @accountChangingPassword.
   ///
   /// In en, this message translates to:
@@ -2829,11 +2949,29 @@ abstract class AppLocalizations {
   /// **'Recovery key was not accepted'**
   String get encryptionRecoveryKeyRejected;
 
+  /// No description provided for @encryptionRecoveryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not recover with the recovery key'**
+  String get encryptionRecoveryFailed;
+
   /// No description provided for @encryptionStatusFailed.
   ///
   /// In en, this message translates to:
   /// **'Could not load encryption status'**
   String get encryptionStatusFailed;
+
+  /// No description provided for @encryptionEnableBackupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not enable backup'**
+  String get encryptionEnableBackupFailed;
+
+  /// No description provided for @encryptionResetBackupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reset backup'**
+  String get encryptionResetBackupFailed;
 
   /// No description provided for @encryptionEnableBackup.
   ///
@@ -3008,6 +3146,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Blocked users'**
   String get ignoredUsersTitle;
+
+  /// No description provided for @ignoredUsersLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load blocked users'**
+  String get ignoredUsersLoadFailed;
 
   /// No description provided for @ignoredUsersRefresh.
   ///
@@ -3555,6 +3699,18 @@ abstract class AppLocalizations {
   /// **'Also leave these rooms:'**
   String get spaceLeaveAlsoLeaveRooms;
 
+  /// No description provided for @spaceLeavePreviewFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the rooms of this space'**
+  String get spaceLeavePreviewFailed;
+
+  /// No description provided for @spaceLeaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not leave the space'**
+  String get spaceLeaveFailed;
+
   /// No description provided for @spaceSelectAll.
   ///
   /// In en, this message translates to:
@@ -3884,6 +4040,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Login failed'**
   String get loginFailed;
+
+  /// No description provided for @loginServerUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not connect to this server'**
+  String get loginServerUnreachable;
+
+  /// No description provided for @loginIncorrectCredentials.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect username or password'**
+  String get loginIncorrectCredentials;
+
+  /// No description provided for @loginSlidingSyncUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'This server doesn\'t support sliding sync, which Meteor requires. Ask the server admin to enable it, or use another server.'**
+  String get loginSlidingSyncUnsupported;
 
   /// No description provided for @loginBrowserLaunchFailed.
   ///
@@ -4338,8 +4512,8 @@ abstract class AppLocalizations {
   /// No description provided for @messageFileSendFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not send file: {error}'**
-  String messageFileSendFailed(String error);
+  /// **'Could not send file'**
+  String get messageFileSendFailed;
 
   /// No description provided for @messageFileEmpty.
   ///
@@ -4386,14 +4560,14 @@ abstract class AppLocalizations {
   /// No description provided for @messageFileSaveFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not save file: {error}'**
-  String messageFileSaveFailed(String error);
+  /// **'Could not save file'**
+  String get messageFileSaveFailed;
 
   /// No description provided for @messageFileChooseLocationFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not choose a save location: {error}'**
-  String messageFileChooseLocationFailed(String error);
+  /// **'Could not choose a save location'**
+  String get messageFileChooseLocationFailed;
 
   /// No description provided for @messageFileChoosingLocation.
   ///
@@ -4604,6 +4778,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This image format is not supported'**
   String get imagePackUnsupportedFormat;
+
+  /// No description provided for @imagePackLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load stickers and emoji'**
+  String get imagePackLoadFailed;
+
+  /// No description provided for @imagePackUpdateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t update your pack'**
+  String get imagePackUpdateFailed;
 
   /// Title of the dialog removing an image from the personal pack.
   ///

@@ -126,14 +126,18 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
       if (mounted) {
         setState(() {
           _isSending = false;
-          _error = error.message;
+          _error = hubErrorMessage(
+            context.l10n,
+            context.l10n.messageFileSendFailed,
+            error,
+          );
         });
       }
     } catch (error) {
       if (mounted) {
         setState(() {
           _isSending = false;
-          _error = context.l10n.messageFileSendFailed('$error');
+          _error = context.l10n.messageFileSendFailed;
         });
       }
     }
@@ -267,7 +271,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
   Future<void> _handleDownloadResult({
     required int requestId,
     required String path,
-    required String? error,
+    required HubException? error,
   }) async {
     if (!mounted || requestId != _requestId || path != _savePath) {
       return;
@@ -275,7 +279,11 @@ class _FileMessageContentState extends State<_FileMessageContent> {
     if (error != null) {
       setState(() {
         _status = _FileDownloadStatus.failed;
-        _error = error;
+        _error = hubErrorMessage(
+          context.l10n,
+          context.l10n.messageFileSaveFailed,
+          error,
+        );
       });
       await _deleteTemporaryDownload(path);
       return;
@@ -312,7 +320,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
       if (mounted) {
         setState(() {
           _status = _FileDownloadStatus.failed;
-          _error = context.l10n.messageFileSaveFailed('$error');
+          _error = context.l10n.messageFileSaveFailed;
         });
       }
     } finally {
@@ -394,7 +402,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
         _savePath = destinationPath;
         _usesTemporaryDownload = isMobile;
       });
-      String? downloadError;
+      HubException? downloadError;
       try {
         await Hub.saveMessageFile(
           roomId: widget.roomId,
@@ -404,7 +412,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
           mimeType: widget.message.fileMimeType ?? 'application/octet-stream',
         );
       } on HubException catch (error) {
-        downloadError = error.message;
+        downloadError = error;
       }
       await _handleDownloadResult(
         requestId: requestId,
@@ -415,7 +423,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
       if (mounted) {
         setState(() {
           _status = _FileDownloadStatus.failed;
-          _error = context.l10n.messageFileChooseLocationFailed('$error');
+          _error = context.l10n.messageFileChooseLocationFailed;
         });
       }
     }

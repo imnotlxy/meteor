@@ -1,7 +1,6 @@
 //! Room summaries, membership, creation, and room-list refreshes.
 
 use super::{
-    describe_error,
     room_latest_message::build_last_message,
     session::current_client,
     spaces::push_space_list_update_for_client,
@@ -10,6 +9,8 @@ use super::{
 use crate::dto::{
     RoomDetailsData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData, RoomSummaryData,
 };
+use crate::error::{HubError, HubResult};
+use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
     deserialized_responses::MemberEvent,
@@ -33,7 +34,6 @@ use matrix_sdk::{
         },
     },
 };
-use matrix_sdk::latest_events::LatestEventValue;
 use once_cell::sync::Lazy;
 use std::{
     collections::{HashMap, HashSet},
@@ -273,7 +273,7 @@ pub(super) async fn clear_locally_read_events() {
 /// Sends a read receipt for the room's latest event. The room only counts as
 /// read locally once the server accepted it; on failure it is remembered for
 /// `retry_failed_read_receipts`.
-pub async fn mark_room_as_read(room_id: &str) -> Result<(), String> {
+pub async fn mark_room_as_read(room_id: &str) -> HubResult<()> {
     let room_timeline = ensure_room_timeline(room_id)
         .await
         .ok_or_else(|| "Room timeline is not available".to_owned())?;
@@ -284,10 +284,7 @@ pub async fn mark_room_as_read(room_id: &str) -> Result<(), String> {
             .write()
             .await
             .insert(room_id.to_owned());
-        return Err(format!(
-            "Failed to send read receipt: {}",
-            describe_error(&error)
-        ));
+        return Err(HubError::sdk("Failed to send read receipt", &error));
     }
 
     FAILED_READ_RECEIPTS.write().await.remove(room_id);
@@ -332,79 +329,79 @@ pub(super) fn retry_failed_read_receipts(sync_recovered: bool) {
     });
 }
 
-pub async fn accept_room_invite(room_id: &str) -> Result<(), String> {
+pub async fn accept_room_invite(room_id: &str) -> HubResult<()> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
 
     if !matches!(room.state(), RoomState::Invited) {
-        return Err("Room is not in invited state".to_string());
+        return Err("Room is not in invited state".into());
     }
 
     room.join()
         .await
-        .map_err(|error| format!("Failed to accept invite: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to accept invite", &error))?;
     push_room_list_update_for_client(&client).await;
     Ok(())
 }
 
-pub async fn reject_room_invite(room_id: &str) -> Result<(), String> {
+pub async fn reject_room_invite(room_id: &str) -> HubResult<()> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
 
     if !matches!(room.state(), RoomState::Invited) {
-        return Err("Room is not in invited state".to_string());
+        return Err("Room is not in invited state".into());
     }
 
     room.leave()
         .await
-        .map_err(|error| format!("Failed to reject invite: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to reject invite", &error))?;
     push_room_list_update_for_client(&client).await;
     Ok(())
 }
 
-pub async fn leave_joined_room(room_id: &str) -> Result<(), String> {
+pub async fn leave_joined_room(room_id: &str) -> HubResult<()> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
 
     if !matches!(room.state(), RoomState::Joined) {
-        return Err("Room is not in joined state".to_string());
+        return Err("Room is not in joined state".into());
     }
 
     room.leave()
         .await
-        .map_err(|error| format!("Failed to leave room: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to leave room", &error))?;
     remove_room_timeline(room_id).await;
     push_room_list_update_for_client(&client).await;
     Ok(())
 }
 
-pub async fn set_room_pinned(room_id: &str, is_pinned: bool) -> Result<(), String> {
+pub async fn set_room_pinned(room_id: &str, is_pinned: bool) -> HubResult<()> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
 
     if !matches!(room.state(), RoomState::Joined) {
-        return Err("Room is not in joined state".to_string());
+        return Err("Room is not in joined state".into());
     }
 
     room.set_is_favourite(is_pinned, None)
         .await
-        .map_err(|error| format!("Failed to update room favourite tag: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to update room favourite tag", &error))?;
     Ok(())
 }
 
@@ -412,35 +409,35 @@ pub async fn set_room_pinned(room_id: &str, is_pinned: bool) -> Result<(), Strin
 ///
 /// Only rooms with exactly two active members qualify: the SDK marks the room
 /// as a DM for every other active member, which is only meaningful one-on-one.
-pub async fn set_room_direct(room_id: &str, is_direct: bool) -> Result<(), String> {
+pub async fn set_room_direct(room_id: &str, is_direct: bool) -> HubResult<()> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
 
     if !matches!(room.state(), RoomState::Joined) {
-        return Err("Room is not in joined state".to_string());
+        return Err("Room is not in joined state".into());
     }
 
     if is_direct && room.active_members_count() != 2 {
-        return Err("Only rooms with exactly two members can be marked as direct".to_string());
+        return Err("Only rooms with exactly two members can be marked as direct".into());
     }
 
     room.set_is_direct(is_direct)
         .await
-        .map_err(|error| format!("Failed to update direct message flag: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to update direct message flag", &error))?;
     Ok(())
 }
 
-pub async fn create_direct_chat(user_id: String) -> Result<String, String> {
-    let user_id =
-        UserId::parse(user_id.trim()).map_err(|error| format!("Invalid user id: {error}"))?;
+pub async fn create_direct_chat(user_id: String) -> HubResult<String> {
+    let user_id = UserId::parse(user_id.trim())
+        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
     let client = current_client().await?;
 
     if client.user_id() == Some(user_id.as_ref()) {
-        return Err("Cannot create a direct chat with yourself".to_string());
+        return Err("Cannot create a direct chat with yourself".into());
     }
 
     if let Some(room) = client.get_dm_room(user_id.as_ref()) {
@@ -451,7 +448,7 @@ pub async fn create_direct_chat(user_id: String) -> Result<String, String> {
     let room = client
         .create_dm(user_id.as_ref())
         .await
-        .map_err(|error| format!("Failed to create direct chat: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to create direct chat", &error))?;
     push_room_list_update_for_client(&client).await;
     Ok(room.room_id().to_string())
 }
@@ -463,10 +460,10 @@ pub async fn create_group_room(
     invite_user_ids: Vec<String>,
     is_public: bool,
     is_encrypted: bool,
-) -> Result<String, String> {
+) -> HubResult<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Room name cannot be empty".to_string());
+        return Err("Room name cannot be empty".into());
     }
 
     let client = current_client().await?;
@@ -478,7 +475,7 @@ pub async fn create_group_room(
         .into_iter()
         .map(|user_id| {
             UserId::parse(user_id.trim())
-                .map_err(|error| format!("Invalid invitee user id: {error}"))
+                .map_err(|error| HubError::invalid(format!("Invalid invitee user id: {error}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
     request.is_direct = false;
@@ -504,42 +501,42 @@ pub async fn create_group_room(
     let room = client
         .create_room(request)
         .await
-        .map_err(|error| format!("Failed to create room: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to create room", &error))?;
     push_room_list_update_for_client(&client).await;
     Ok(room.room_id().to_string())
 }
 
-pub async fn invite_user_to_room(room_id: &str, user_id: &str) -> Result<(), String> {
+pub async fn invite_user_to_room(room_id: &str, user_id: &str) -> HubResult<()> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
-    let user_id_parsed =
-        UserId::parse(user_id.trim()).map_err(|error| format!("Invalid user id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+    let user_id_parsed = UserId::parse(user_id.trim())
+        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
 
     if !matches!(room.state(), RoomState::Joined) {
-        return Err("You must be joined to the room to invite users".to_string());
+        return Err("You must be joined to the room to invite users".into());
     }
 
     room.invite_user_by_id(&user_id_parsed)
         .await
-        .map_err(|error| format!("Failed to invite user: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to invite user", &error))?;
     push_room_list_update_for_client(&client).await;
     Ok(())
 }
 
-pub async fn unban_user_from_room(room_id: &str, user_id: &str) -> Result<(), String> {
+pub async fn unban_user_from_room(room_id: &str, user_id: &str) -> HubResult<()> {
     let client = current_client().await?;
     let room = joined_room(&client, room_id, "unban users")?;
-    let user_id_parsed =
-        UserId::parse(user_id.trim()).map_err(|error| format!("Invalid user id: {error}"))?;
+    let user_id_parsed = UserId::parse(user_id.trim())
+        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
 
     let mut room_updates = room.subscribe_to_updates();
     room.unban_user(&user_id_parsed, None)
         .await
-        .map_err(|error| format!("Failed to unban user: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to unban user", &error))?;
 
     // The server accepted the unban, but the local member list only changes once
     // sync delivers the new membership; wait briefly so a refresh reflects it.
@@ -562,16 +559,16 @@ async fn member_is_banned(room: &Room, user_id: &UserId) -> bool {
         .is_some_and(|member| matches!(member.membership(), MembershipState::Ban))
 }
 
-pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, String> {
+pub async fn get_room_members(room_id: &str) -> HubResult<Vec<RoomMemberData>> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
 
     if !matches!(room.state(), RoomState::Joined) {
-        return Err("You must be joined to the room to view members".to_string());
+        return Err("You must be joined to the room to view members".into());
     }
 
     let current_user_id = client.user_id().map(|user_id| user_id.to_owned());
@@ -584,7 +581,7 @@ pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, Stri
                 | RoomMemberships::LEAVE,
         )
         .await
-        .map_err(|error| format!("Failed to load room members: {error}"))?
+        .map_err(|error| HubError::sdk("Failed to load room members", &error))?
         .into_iter()
         .filter_map(|member| {
             let membership = match member.membership() {
@@ -639,7 +636,7 @@ pub async fn get_room_members(room_id: &str) -> Result<Vec<RoomMemberData>, Stri
     Ok(members)
 }
 
-pub async fn get_room_details(room_id: &str) -> Result<RoomDetailsData, String> {
+pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
     let client = current_client().await?;
     let room = joined_room(&client, room_id, "view room details")?;
     let id = room.room_id().to_string();
@@ -671,7 +668,7 @@ pub async fn get_room_details(room_id: &str) -> Result<RoomDetailsData, String> 
         .account()
         .get_display_name()
         .await
-        .map_err(|error| format!("Failed to load account display name: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to load account display name", &error))?;
 
     Ok(RoomDetailsData {
         id,
@@ -689,7 +686,7 @@ pub async fn get_room_details(room_id: &str) -> Result<RoomDetailsData, String> 
 /// Sets the current user's `displayname` in this room's `m.room.member` state
 /// (the same mechanism Element exposes as `/myroomnick`). Passing `None`
 /// reverts to the account-wide display name.
-pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> Result<(), String> {
+pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> HubResult<()> {
     let client = current_client().await?;
     let room = joined_room(&client, room_id, "change your nickname")?;
     let user_id = client
@@ -703,7 +700,7 @@ pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> Re
             .account()
             .get_display_name()
             .await
-            .map_err(|error| format!("Failed to load account display name: {error}"))?,
+            .map_err(|error| HubError::sdk("Failed to load account display name", &error))?,
     };
 
     let mut content = own_room_member(&client, &room)
@@ -714,24 +711,24 @@ pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> Re
         })
         .unwrap_or_else(|| RoomMemberEventContent::new(MembershipState::Join));
     if content.membership != MembershipState::Join {
-        return Err("You must be joined to the room to change your nickname".to_string());
+        return Err("You must be joined to the room to change your nickname".into());
     }
     content.displayname = nickname;
 
     room.send_state_event_for_key(&user_id, content)
         .await
-        .map_err(|error| format!("Failed to update nickname: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to update nickname", &error))?;
     Ok(())
 }
 
-fn joined_room(client: &Client, room_id: &str, action: &str) -> Result<Room, String> {
+fn joined_room(client: &Client, room_id: &str, action: &str) -> HubResult<Room> {
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| format!("Invalid room id: {error}"))?;
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
         .get_room(&room_id_parsed)
         .ok_or_else(|| "Room not found".to_string())?;
     if !matches!(room.state(), RoomState::Joined) {
-        return Err(format!("You must be joined to the room to {action}"));
+        return Err(format!("You must be joined to the room to {action}").into());
     }
     Ok(room)
 }
@@ -739,13 +736,13 @@ fn joined_room(client: &Client, room_id: &str, action: &str) -> Result<Room, Str
 async fn own_room_member(
     client: &Client,
     room: &Room,
-) -> Result<Option<matrix_sdk::room::RoomMember>, String> {
+) -> HubResult<Option<matrix_sdk::room::RoomMember>> {
     let Some(user_id) = client.user_id() else {
         return Ok(None);
     };
     room.get_member(user_id)
         .await
-        .map_err(|error| format!("Failed to load your room membership: {error}"))
+        .map_err(|error| HubError::sdk("Failed to load your room membership", &error))
 }
 
 fn room_member_role_data(role: RoomMemberRole) -> RoomMemberRoleData {

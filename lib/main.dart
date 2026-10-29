@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
@@ -416,7 +417,12 @@ class _MainAppState extends State<MainApp> {
                               if (!context.mounted || mismatchError == null) {
                                 return;
                               }
-                              setDialogState(() => error = mismatchError);
+                              setDialogState(
+                                () => error = describeHubError(
+                                  context.l10n,
+                                  mismatchError,
+                                ),
+                              );
                             }
                           : null,
                       child: Text(context.l10n.sasTheyDontMatch),
@@ -442,7 +448,10 @@ class _MainAppState extends State<MainApp> {
                               }
                               setDialogState(() {
                                 isConfirming = false;
-                                error = confirmError;
+                                error = describeHubError(
+                                  context.l10n,
+                                  confirmError,
+                                );
                               });
                             }
                           : null,
@@ -472,23 +481,23 @@ class _MainAppState extends State<MainApp> {
     }
   }
 
-  /// Returns an error message, or `null` on success.
-  Future<String?> _reportSasMismatch() async {
+  /// Returns the failure, or `null` on success.
+  Future<HubException?> _reportSasMismatch() async {
     try {
       await Hub.mismatchSasVerification();
       return null;
     } on HubException catch (error) {
-      return error.message;
+      return error;
     }
   }
 
-  /// Returns an error message, or `null` on success.
-  Future<String?> _confirmIncomingSas() async {
+  /// Returns the failure, or `null` on success.
+  Future<HubException?> _confirmIncomingSas() async {
     try {
       await Hub.confirmSasVerification();
       return null;
     } on HubException catch (error) {
-      return error.message;
+      return error;
     }
   }
 

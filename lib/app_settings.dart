@@ -515,6 +515,13 @@ class AppSettingsScope extends InheritedNotifier<AppSettingsController> {
     return scope!.notifier!;
   }
 
+  /// Like [of], but returns `null` above the app root (e.g. in widget tests).
+  static AppSettingsController? maybeOf(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<AppSettingsScope>()
+        ?.notifier;
+  }
+
   /// Reads the controller without subscribing [context] to changes, for use
   /// in callbacks outside `build()`. Returns `null` above the app root.
   static AppSettingsController? maybeRead(BuildContext context) {

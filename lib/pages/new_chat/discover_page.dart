@@ -92,11 +92,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
     setState(() {
       _pendingJoinIdentifiers.add(identifier);
     });
-    String? error;
+    HubException? error;
     try {
       await Hub.joinDiscoveredRoom(identifier);
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) {
       return;
@@ -105,10 +105,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _pendingJoinIdentifiers.remove(identifier);
     });
     if (error != null) {
-      showErrorSnackBar(
+      showHubErrorSnackBar(
         context,
         context.l10n.discoverJoinFailed,
-        details: error,
+        error,
         kind: ErrorVisibility.essential,
       );
       return;

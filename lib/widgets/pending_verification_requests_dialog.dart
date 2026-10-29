@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 
 /// Lists every pending emoji verification request: incoming ones can be
@@ -67,16 +68,18 @@ class _PendingVerificationRequestsDialogState
       _busyFlowIds.add(request.flowId);
       _errors.remove(request.flowId);
     });
-    String? error;
+    HubException? error;
     try {
       await action();
     } on HubException catch (exception) {
-      error = exception.message;
+      error = exception;
     }
     if (!mounted) return;
     setState(() {
       _busyFlowIds.remove(request.flowId);
-      if (error != null) _errors[request.flowId] = error;
+      if (error != null) {
+        _errors[request.flowId] = describeHubError(context.l10n, error);
+      }
     });
   }
 

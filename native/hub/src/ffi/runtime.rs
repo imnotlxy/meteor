@@ -2,11 +2,12 @@
 //! task spawning from FFI entry points, and delivery through the Dart port.
 //!
 //! Wire format of every message posted to Dart (a Dart `List`):
-//! - Command result: `[0, requestId, ok, error?, json?, bytes?]`
+//! - Command result: `[0, requestId, ok, error?, json?, bytes?, errorCode?]`
 //! - Event:          `[1, name, json]`
 //!
 //! Mirrored in `lib/services/native/meteor_native.dart`.
 
+use crate::error::HubError;
 use allo_isolate::{
     IntoDart, Isolate, ZeroCopyBuffer, ffi::DartCObject, ffi::DartPostCObjectFnType,
     store_dart_post_cobject,
@@ -29,13 +30,13 @@ pub struct CommandOutput {
 }
 
 impl CommandOutput {
-    pub fn json<T: serde::Serialize>(value: &T) -> Result<Self, String> {
+    pub fn json<T: serde::Serialize>(value: &T) -> Result<Self, HubError> {
         serde_json::to_string(value)
             .map(|json| Self {
                 json: Some(json),
                 bytes: None,
             })
-            .map_err(|error| format!("Failed to encode response: {error}"))
+            .map_err(|error| HubError::sdk("Failed to encode response", &error))
     }
 
     pub fn bytes(bytes: Vec<u8>) -> Self {
@@ -97,11 +98,14 @@ where
     }
 }
 
-pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput, String>) {
+pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput, HubError>) {
     let (ok, error, output) = match result {
         Ok(output) => (true, None, output),
         Err(error) => (false, Some(error), CommandOutput::default()),
     };
+    let (error, error_code) = error.map_or((None, None), |error| {
+        (Some(error.message), Some(error.code.as_str()))
+    });
     post(vec![
         TAG_COMMAND_RESULT.into_dart(),
         (request_id as i64).into_dart(),
@@ -109,6 +113,7 @@ pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput,
         error.into_dart(),
         output.json.into_dart(),
         output.bytes.map(ZeroCopyBuffer).into_dart(),
+        error_code.into_dart(),
     ]);
 }
 

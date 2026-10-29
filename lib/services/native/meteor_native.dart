@@ -204,6 +204,7 @@ class MeteorNative {
             error: fields[3] as String?,
             json: fields[4] as String?,
             bytes: fields[5] as Uint8List?,
+            errorCode: fields.length > 6 ? fields[6] as String? : null,
           ),
         );
       case _tagEvent:
@@ -229,6 +230,9 @@ final class MeteorSlice extends Struct {
 class NativeCommandResult {
   final bool ok;
   final String? error;
+
+  /// Wire name of the Rust `ErrorCode`, see [HubErrorCode].
+  final String? errorCode;
   final String? json;
   final Uint8List? bytes;
 
@@ -237,6 +241,7 @@ class NativeCommandResult {
     required this.error,
     required this.json,
     required this.bytes,
+    this.errorCode,
   });
 
   /// Decoded JSON payload, or `null` when the command produced none.
