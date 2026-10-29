@@ -8,6 +8,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 enum _DeviceSort { name, lastSeen }
 
@@ -241,20 +242,21 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     if (trimmed == null || trimmed == (device.displayName ?? '').trim()) {
       return;
     }
-    await _runDeviceAction(device.deviceId, () async {
+    await _runDeviceAction(device.deviceId, l10n.devicesRenameFailed, () async {
       await Hub.renameDevice(deviceId: device.deviceId, displayName: trimmed);
       _showSnackBar(l10n.devicesRenamed);
     });
   }
 
   Future<void> _logoutDevice(DeviceInfo device) async {
+    final l10n = context.l10n;
     final confirmed = await _confirmLogout(
-      title: context.l10n.devicesLogOutDeviceTitle,
-      message: context.l10n.devicesLogOutDeviceMessage(device.label),
+      title: l10n.devicesLogOutDeviceTitle,
+      message: l10n.devicesLogOutDeviceMessage(device.label),
     );
     if (!confirmed) return;
 
-    await _runDeviceAction(device.deviceId, () async {
+    await _runDeviceAction(device.deviceId, l10n.devicesLogOutFailed, () async {
       final outcome = await Hub.deleteDevice(deviceId: device.deviceId);
       await _handleDeleteOutcome(device, outcome);
     });
@@ -340,8 +342,12 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       Uri.parse(url),
       mode: LaunchMode.externalApplication,
     );
-    if (!launched) {
-      _showSnackBar(l10n.devicesOpenAccountManagementFailed);
+    if (!launched && mounted) {
+      showErrorSnackBar(
+        context,
+        l10n.devicesOpenAccountManagementFailed,
+        kind: ErrorVisibility.essential,
+      );
     }
   }
 
@@ -355,7 +361,13 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     try {
       await Hub.logout();
     } on HubException catch (error) {
-      _showSnackBar(error.message);
+      if (!mounted) return;
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsLogoutFailed,
+        details: error.message,
+        kind: ErrorVisibility.essential,
+      );
     }
   }
 
@@ -387,8 +399,11 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     return confirmed == true && mounted;
   }
 
+  /// A failure stays quiet by default: the reloaded list still shows the
+  /// device under its old name.
   Future<void> _runDeviceAction(
     String deviceId,
+    String failureMessage,
     Future<void> Function() action,
   ) async {
     if (_busyDeviceIds.contains(deviceId)) return;
@@ -396,7 +411,9 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     try {
       await action();
     } on HubException catch (error) {
-      _showSnackBar(error.message);
+      if (mounted) {
+        showErrorSnackBar(context, failureMessage, details: error.message);
+      }
     } finally {
       if (mounted) {
         setState(() => _busyDeviceIds.remove(deviceId));
@@ -415,7 +432,14 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     try {
       await Hub.startSasVerification(deviceId);
     } on HubException catch (error) {
-      _showSnackBar(error.message);
+      if (mounted) {
+        showErrorSnackBar(
+          context,
+          context.l10n.devicesStartVerificationFailed,
+          details: error.message,
+          kind: ErrorVisibility.essential,
+        );
+      }
     } finally {
       if (mounted) _isStartingSasNotifier.value = false;
     }

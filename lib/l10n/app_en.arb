@@ -152,6 +152,7 @@
       }
     }
   },
+  "forwardFailedGeneric": "Couldn't forward",
   "forwardPartiallyFailed": "{total, plural, =1{Forwarded to {forwarded} of 1 chat. Couldn't forward to {failedChats}.} other{Forwarded to {forwarded} of {total} chats. Couldn't forward to {failedChats}.}}",
   "@forwardPartiallyFailed": {
     "placeholders": {
@@ -229,6 +230,7 @@
   "forwardNoChats": "No chats available",
   "roomDetailsTitle": "Room details",
   "roomDetailsLoadFailed": "Failed to load room details.",
+  "roomDetailsNicknameSaveFailed": "Could not save nickname",
   "roomDetailsYouInThisRoom": "You in this room",
   "roomDetailsRoomSection": "Room",
   "@roomDetailsRoomSection": {
@@ -255,6 +257,14 @@
   "roomDetailsClearNickname": "Clear nickname",
   "membersUnbanned": "Unbanned {name}",
   "@membersUnbanned": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersUnbanFailed": "Could not unban {name}",
+  "@membersUnbanFailed": {
     "placeholders": {
       "name": {
         "type": "String"
@@ -349,6 +359,10 @@
   "userProfileBlock": "Block",
   "userProfileUserBlocked": "User blocked",
   "userProfileUserUnblocked": "User unblocked",
+  "userProfileBlockFailed": "Could not block user",
+  "userProfileUnblockFailed": "Could not unblock user",
+  "userProfileVerificationRequestFailed": "Could not send verification request",
+  "userProfileLoadBlockStateFailed": "Could not load block status",
   "userProfileMatrixIdCopied": "Matrix ID copied",
   "userProfileShareComingSoon": "Share is coming soon",
   "userProfileTitle": "Profile",
@@ -365,6 +379,14 @@
   "userProfileVerify": "Verify",
   "inviteSentTo": "Invite sent to {userId}",
   "@inviteSentTo": {
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "inviteFailed": "Could not invite {userId}",
+  "@inviteFailed": {
     "placeholders": {
       "userId": {
         "type": "String"
@@ -481,6 +503,8 @@
   },
   "chatRoomPinnedMessageUnavailable": "Pinned message is unavailable",
   "chatRoomLoadPreviousFailed": "Failed to load previous messages",
+  "chatRoomOpenTimelineFailed": "Failed to open chat",
+  "chatRoomReactionFailed": "Failed to update reaction",
   "chatRoomVoteFailed": "Failed to vote",
   "chatRoomEndPollTitle": "End poll?",
   "chatRoomEndPollMessage": "This closes the poll and prevents more votes. For hidden-result polls, results become visible after ending.",
@@ -510,24 +534,9 @@
   },
   "chatRoomCreatePollFailed": "Failed to create poll",
   "chatRoomMicrophonePermissionRequired": "Microphone permission is required to record audio.",
-  "chatRoomStartRecordingFailed": "Failed to start recording: {error}",
-  "@chatRoomStartRecordingFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "chatRoomStartRecordingFailed": "Failed to start recording",
   "chatRoomRecordingTooShort": "Recording was too short.",
   "chatRoomSendRecordingFailed": "Failed to send recording",
-  "chatRoomSendRecordingFailedWithError": "Failed to send recording: {error}",
-  "@chatRoomSendRecordingFailedWithError": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
   "chatRoomSendMessageFailed": "Failed to send message",
   "chatRoomEditMessageFailed": "Failed to edit message",
   "chatRoomMessagesCopied": "{count, plural, =1{Message copied} other{Messages copied}}",
@@ -559,32 +568,9 @@
   },
   "chatRoomSendStickerFailed": "Failed to send sticker",
   "chatRoomSendImageFailed": "Failed to send image",
-  "chatRoomSendImageFailedWithError": "Failed to send image: {error}",
-  "@chatRoomSendImageFailedWithError": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "chatRoomSelectFileFailed": "Could not select file: {error}",
-  "@chatRoomSelectFileFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "chatRoomSelectFileFailed": "Could not select file",
   "chatRoomSavedToGallery": "Saved to gallery",
-  "chatRoomGalleryUnsupported": "This platform cannot save to gallery",
-  "chatRoomSaveImageFailed": "Could not save image: {error}",
-  "@chatRoomSaveImageFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "chatRoomSaveImageFailed": "Could not save image",
   "chatRoomSavedToPath": "Saved to {path}",
   "@chatRoomSavedToPath": {
     "placeholders": {
@@ -593,14 +579,7 @@
       }
     }
   },
-  "chatRoomMarkAsReadFailed": "Could not mark chat as read, retrying. {error}",
-  "@chatRoomMarkAsReadFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "chatRoomMarkAsReadFailed": "Could not mark chat as read",
   "chatRoomUndecryptableTitle": "Some messages cannot be decrypted",
   "chatRoomDismiss": "Dismiss",
   "chatRoomSenderPreview": "{sender}: {preview}",
@@ -959,6 +938,10 @@
   "settingsPrivacy": "Privacy",
   "settingsShareOnlineStatus": "Share online status",
   "settingsShareOnlineStatusDescription": "Let people see when you are online or idle. When off, you appear offline",
+  "settingsAdvanced": "Advanced",
+  "settingsShowMoreErrorMessages": "Show more error messages",
+  "settingsShowMoreErrorMessagesDescription": "Also report background failures, with technical details",
+  "settingsErrorMessagesSaveFailed": "Could not save error message setting",
   "settingsTitleBarSaveFailed": "Could not save title bar setting",
   "settingsWindow": "Window",
   "settingsUseSystemTitleBar": "Use system title bar",
@@ -1048,6 +1031,9 @@
   "devicesRenameTitle": "Rename device",
   "devicesNameLabel": "Device name",
   "devicesRenamed": "Device renamed",
+  "devicesRenameFailed": "Could not rename device",
+  "devicesLogOutFailed": "Could not log out device",
+  "devicesStartVerificationFailed": "Could not start verification",
   "devicesLogOutDeviceTitle": "Log out device",
   "devicesLogOutDeviceMessage": "Log out \"{device}\"? It will need to sign in again and will lose access to encrypted messages it has not backed up.",
   "@devicesLogOutDeviceMessage": {
@@ -1153,23 +1139,9 @@
   "profileImageUnreadable": "Could not read the selected image",
   "profileImageUnsupported": "Choose a JPG, PNG, GIF, or WebP image",
   "profileAvatarSelectedHint": "Avatar selected. Tap Save changes to upload it.",
-  "profileImagePickerFailed": "Could not open image picker: {error}",
-  "@profileImagePickerFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "profileImagePickerFailed": "Could not open image picker",
   "profileAvatarRemovalHint": "Avatar will be removed when you tap Save changes.",
-  "profileUpdateFailed": "Could not update profile: {error}",
-  "@profileUpdateFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "profileUpdateFailed": "Could not update profile",
   "profileLoading": "Loading...",
   "profileUnknownUser": "Unknown user",
   "profileMatrixProfile": "Matrix profile",
@@ -1182,6 +1154,8 @@
   "encryptionRefresh": "Refresh",
   "encryptionEnterRecoveryKey": "Enter your recovery key",
   "encryptionRecoveryKeyAccepted": "Recovery key accepted",
+  "encryptionRecoveryKeyRejected": "Recovery key was not accepted",
+  "encryptionStatusFailed": "Could not load encryption status",
   "encryptionEnableBackup": "Enable backup",
   "encryptionEnableBackupMessage": "Create a recovery key for this account.",
   "encryptionEnablingBackup": "Generating encrypted backup...",
@@ -1224,6 +1198,7 @@
   },
   "encryptionAllDevicesVerified": "All other devices are verified",
   "ignoredUsersUnblocked": "User unblocked",
+  "ignoredUsersUnblockFailed": "Could not unblock user",
   "ignoredUsersTitle": "Blocked users",
   "ignoredUsersRefresh": "Refresh",
   "ignoredUsersEmpty": "No blocked users",
@@ -1238,22 +1213,8 @@
   "@roomListSpaces": {
     "description": "Navigation destination listing the user's spaces."
   },
-  "roomListAcceptInviteFailed": "Failed to accept invite: {error}",
-  "@roomListAcceptInviteFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "roomListRejectInviteFailed": "Failed to reject invite: {error}",
-  "@roomListRejectInviteFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "roomListAcceptInviteFailed": "Failed to accept invite",
+  "roomListRejectInviteFailed": "Failed to reject invite",
   "roomListLeaveRoomTitle": "Leave room?",
   "roomListLeaveRoomMessage": "You will stop receiving messages from {roomName}.",
   "@roomListLeaveRoomMessage": {
@@ -1267,30 +1228,9 @@
   "@roomListLeave": {
     "description": "Confirms leaving a room."
   },
-  "roomListLeaveRoomFailed": "Failed to leave room: {error}",
-  "@roomListLeaveRoomFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "roomListPinFailed": "Failed to update pinned room: {error}",
-  "@roomListPinFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "roomListDirectFlagFailed": "Failed to update direct message flag: {error}",
-  "@roomListDirectFlagFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "roomListLeaveRoomFailed": "Failed to leave room",
+  "roomListPinFailed": "Failed to update pinned room",
+  "roomListDirectFlagFailed": "Failed to update direct message flag",
   "roomListDiscover": "Discover",
   "roomListDiscoverSubtitle": "Find and join public rooms",
   "roomListDirectChat": "Direct Chat",
@@ -1449,6 +1389,14 @@
       }
     }
   },
+  "spaceJoinRoomFailed": "Could not join {roomName}",
+  "@spaceJoinRoomFailed": {
+    "placeholders": {
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
   "spaceLeft": "Left {spaceName}",
   "@spaceLeft": {
     "placeholders": {
@@ -1478,6 +1426,9 @@
   "directChatSearchPrompt": "Search by Matrix ID or display name to start a DM.",
   "directChatNoUsersFound": "No users found.",
   "newRoomNameRequired": "Room name is required",
+  "newRoomCreateFailed": "Could not create room",
+  "newDirectChatCreateFailed": "Could not start chat",
+  "discoverJoinFailed": "Could not join room",
   "newRoomTitle": "New Room",
   "newRoomName": "Room Name",
   "newRoomAddress": "Room Address",
@@ -1572,6 +1523,7 @@
     }
   },
   "messageAddedToStickers": "Added to your stickers",
+  "messageAddToStickersFailed": "Could not add to your stickers",
   "messageCopied": "Message copied",
   "messageActionReply": "Reply",
   "messageActionReplyInThread": "Reply in thread",
@@ -1594,6 +1546,12 @@
   "messageReportReasonHint": "Describe why this message is inappropriate",
   "messageReportConfirm": "Report",
   "messageReported": "Message reported",
+  "messageReportFailed": "Could not report message",
+  "messageResendFailed": "Could not resend message",
+  "messageDiscardFailed": "Could not discard message",
+  "messageDeleteFailed": "Could not delete message",
+  "messagePinFailed": "Could not pin message",
+  "messageUnpinFailed": "Could not unpin message",
   "messageCopyEntire": "Copy entire message",
   "messageSelectTextHint": "Long press a word, then drag the handles.",
   "messagePollEnd": "End poll",
@@ -1784,38 +1742,10 @@
   "imageEditorDiscardMessage": "Your changes will be lost if you leave.",
   "imageEditorStay": "Stay",
   "imageEditorExit": "Exit",
-  "imageEditorExportFailed": "Could not export image: {error}",
-  "@imageEditorExportFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "imageEditorRestoreFailed": "Could not restore edit history: {error}",
-  "@imageEditorRestoreFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "imageEditorEditFailed": "Could not edit image: {error}",
-  "@imageEditorEditFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "imageEditorCropFailed": "Could not crop image: {error}",
-  "@imageEditorCropFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "imageEditorExportFailed": "Could not export image",
+  "imageEditorRestoreFailed": "Could not restore edit history",
+  "imageEditorEditFailed": "Could not edit image",
+  "imageEditorCropFailed": "Could not crop image",
   "imageEditorBack": "Back",
   "imageEditorMoveCanvas": "Move canvas",
   "imageEditorDoodle": "Doodle",

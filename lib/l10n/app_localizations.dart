@@ -405,6 +405,12 @@ abstract class AppLocalizations {
   /// **'Couldn\'t forward to {chats}: {error}'**
   String forwardFailedWithReason(String chats, String error);
 
+  /// No description provided for @forwardFailedGeneric.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t forward'**
+  String get forwardFailedGeneric;
+
   /// No description provided for @forwardPartiallyFailed.
   ///
   /// In en, this message translates to:
@@ -495,6 +501,12 @@ abstract class AppLocalizations {
   /// **'Failed to load room details.'**
   String get roomDetailsLoadFailed;
 
+  /// No description provided for @roomDetailsNicknameSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save nickname'**
+  String get roomDetailsNicknameSaveFailed;
+
   /// No description provided for @roomDetailsYouInThisRoom.
   ///
   /// In en, this message translates to:
@@ -566,6 +578,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unbanned {name}'**
   String membersUnbanned(String name);
+
+  /// No description provided for @membersUnbanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not unban {name}'**
+  String membersUnbanFailed(String name);
 
   /// No description provided for @membersTitle.
   ///
@@ -765,6 +783,30 @@ abstract class AppLocalizations {
   /// **'User unblocked'**
   String get userProfileUserUnblocked;
 
+  /// No description provided for @userProfileBlockFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not block user'**
+  String get userProfileBlockFailed;
+
+  /// No description provided for @userProfileUnblockFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not unblock user'**
+  String get userProfileUnblockFailed;
+
+  /// No description provided for @userProfileVerificationRequestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send verification request'**
+  String get userProfileVerificationRequestFailed;
+
+  /// No description provided for @userProfileLoadBlockStateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load block status'**
+  String get userProfileLoadBlockStateFailed;
+
   /// No description provided for @userProfileMatrixIdCopied.
   ///
   /// In en, this message translates to:
@@ -836,6 +878,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Invite sent to {userId}'**
   String inviteSentTo(String userId);
+
+  /// No description provided for @inviteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not invite {userId}'**
+  String inviteFailed(String userId);
 
   /// No description provided for @inviteToRoomTitle.
   ///
@@ -1053,6 +1101,18 @@ abstract class AppLocalizations {
   /// **'Failed to load previous messages'**
   String get chatRoomLoadPreviousFailed;
 
+  /// No description provided for @chatRoomOpenTimelineFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to open chat'**
+  String get chatRoomOpenTimelineFailed;
+
+  /// No description provided for @chatRoomReactionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update reaction'**
+  String get chatRoomReactionFailed;
+
   /// No description provided for @chatRoomVoteFailed.
   ///
   /// In en, this message translates to:
@@ -1146,8 +1206,8 @@ abstract class AppLocalizations {
   /// No description provided for @chatRoomStartRecordingFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to start recording: {error}'**
-  String chatRoomStartRecordingFailed(String error);
+  /// **'Failed to start recording'**
+  String get chatRoomStartRecordingFailed;
 
   /// No description provided for @chatRoomRecordingTooShort.
   ///
@@ -1160,12 +1220,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to send recording'**
   String get chatRoomSendRecordingFailed;
-
-  /// No description provided for @chatRoomSendRecordingFailedWithError.
-  ///
-  /// In en, this message translates to:
-  /// **'Failed to send recording: {error}'**
-  String chatRoomSendRecordingFailedWithError(String error);
 
   /// No description provided for @chatRoomSendMessageFailed.
   ///
@@ -1209,17 +1263,11 @@ abstract class AppLocalizations {
   /// **'Failed to send image'**
   String get chatRoomSendImageFailed;
 
-  /// No description provided for @chatRoomSendImageFailedWithError.
-  ///
-  /// In en, this message translates to:
-  /// **'Failed to send image: {error}'**
-  String chatRoomSendImageFailedWithError(String error);
-
   /// No description provided for @chatRoomSelectFileFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not select file: {error}'**
-  String chatRoomSelectFileFailed(String error);
+  /// **'Could not select file'**
+  String get chatRoomSelectFileFailed;
 
   /// No description provided for @chatRoomSavedToGallery.
   ///
@@ -1227,17 +1275,11 @@ abstract class AppLocalizations {
   /// **'Saved to gallery'**
   String get chatRoomSavedToGallery;
 
-  /// No description provided for @chatRoomGalleryUnsupported.
-  ///
-  /// In en, this message translates to:
-  /// **'This platform cannot save to gallery'**
-  String get chatRoomGalleryUnsupported;
-
   /// No description provided for @chatRoomSaveImageFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not save image: {error}'**
-  String chatRoomSaveImageFailed(String error);
+  /// **'Could not save image'**
+  String get chatRoomSaveImageFailed;
 
   /// No description provided for @chatRoomSavedToPath.
   ///
@@ -1248,8 +1290,8 @@ abstract class AppLocalizations {
   /// No description provided for @chatRoomMarkAsReadFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not mark chat as read, retrying. {error}'**
-  String chatRoomMarkAsReadFailed(String error);
+  /// **'Could not mark chat as read'**
+  String get chatRoomMarkAsReadFailed;
 
   /// No description provided for @chatRoomUndecryptableTitle.
   ///
@@ -2013,6 +2055,30 @@ abstract class AppLocalizations {
   /// **'Let people see when you are online or idle. When off, you appear offline'**
   String get settingsShareOnlineStatusDescription;
 
+  /// No description provided for @settingsAdvanced.
+  ///
+  /// In en, this message translates to:
+  /// **'Advanced'**
+  String get settingsAdvanced;
+
+  /// No description provided for @settingsShowMoreErrorMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Show more error messages'**
+  String get settingsShowMoreErrorMessages;
+
+  /// No description provided for @settingsShowMoreErrorMessagesDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Also report background failures, with technical details'**
+  String get settingsShowMoreErrorMessagesDescription;
+
+  /// No description provided for @settingsErrorMessagesSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save error message setting'**
+  String get settingsErrorMessagesSaveFailed;
+
   /// No description provided for @settingsTitleBarSaveFailed.
   ///
   /// In en, this message translates to:
@@ -2282,6 +2348,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Device renamed'**
   String get devicesRenamed;
+
+  /// No description provided for @devicesRenameFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not rename device'**
+  String get devicesRenameFailed;
+
+  /// No description provided for @devicesLogOutFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not log out device'**
+  String get devicesLogOutFailed;
+
+  /// No description provided for @devicesStartVerificationFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start verification'**
+  String get devicesStartVerificationFailed;
 
   /// No description provided for @devicesLogOutDeviceTitle.
   ///
@@ -2640,8 +2724,8 @@ abstract class AppLocalizations {
   /// No description provided for @profileImagePickerFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not open image picker: {error}'**
-  String profileImagePickerFailed(String error);
+  /// **'Could not open image picker'**
+  String get profileImagePickerFailed;
 
   /// No description provided for @profileAvatarRemovalHint.
   ///
@@ -2652,8 +2736,8 @@ abstract class AppLocalizations {
   /// No description provided for @profileUpdateFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not update profile: {error}'**
-  String profileUpdateFailed(String error);
+  /// **'Could not update profile'**
+  String get profileUpdateFailed;
 
   /// No description provided for @profileLoading.
   ///
@@ -2726,6 +2810,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Recovery key accepted'**
   String get encryptionRecoveryKeyAccepted;
+
+  /// No description provided for @encryptionRecoveryKeyRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Recovery key was not accepted'**
+  String get encryptionRecoveryKeyRejected;
+
+  /// No description provided for @encryptionStatusFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load encryption status'**
+  String get encryptionStatusFailed;
 
   /// No description provided for @encryptionEnableBackup.
   ///
@@ -2889,6 +2985,12 @@ abstract class AppLocalizations {
   /// **'User unblocked'**
   String get ignoredUsersUnblocked;
 
+  /// No description provided for @ignoredUsersUnblockFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not unblock user'**
+  String get ignoredUsersUnblockFailed;
+
   /// No description provided for @ignoredUsersTitle.
   ///
   /// In en, this message translates to:
@@ -2940,14 +3042,14 @@ abstract class AppLocalizations {
   /// No description provided for @roomListAcceptInviteFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to accept invite: {error}'**
-  String roomListAcceptInviteFailed(String error);
+  /// **'Failed to accept invite'**
+  String get roomListAcceptInviteFailed;
 
   /// No description provided for @roomListRejectInviteFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to reject invite: {error}'**
-  String roomListRejectInviteFailed(String error);
+  /// **'Failed to reject invite'**
+  String get roomListRejectInviteFailed;
 
   /// No description provided for @roomListLeaveRoomTitle.
   ///
@@ -2970,20 +3072,20 @@ abstract class AppLocalizations {
   /// No description provided for @roomListLeaveRoomFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to leave room: {error}'**
-  String roomListLeaveRoomFailed(String error);
+  /// **'Failed to leave room'**
+  String get roomListLeaveRoomFailed;
 
   /// No description provided for @roomListPinFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to update pinned room: {error}'**
-  String roomListPinFailed(String error);
+  /// **'Failed to update pinned room'**
+  String get roomListPinFailed;
 
   /// No description provided for @roomListDirectFlagFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to update direct message flag: {error}'**
-  String roomListDirectFlagFailed(String error);
+  /// **'Failed to update direct message flag'**
+  String get roomListDirectFlagFailed;
 
   /// No description provided for @roomListDiscover.
   ///
@@ -3465,6 +3567,12 @@ abstract class AppLocalizations {
   /// **'Asked to join {roomName}'**
   String spaceAskedToJoin(String roomName);
 
+  /// No description provided for @spaceJoinRoomFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not join {roomName}'**
+  String spaceJoinRoomFailed(String roomName);
+
   /// No description provided for @spaceLeft.
   ///
   /// In en, this message translates to:
@@ -3578,6 +3686,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Room name is required'**
   String get newRoomNameRequired;
+
+  /// No description provided for @newRoomCreateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not create room'**
+  String get newRoomCreateFailed;
+
+  /// No description provided for @newDirectChatCreateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not start chat'**
+  String get newDirectChatCreateFailed;
+
+  /// No description provided for @discoverJoinFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not join room'**
+  String get discoverJoinFailed;
 
   /// No description provided for @newRoomTitle.
   ///
@@ -3837,6 +3963,12 @@ abstract class AppLocalizations {
   /// **'Added to your stickers'**
   String get messageAddedToStickers;
 
+  /// No description provided for @messageAddToStickersFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not add to your stickers'**
+  String get messageAddToStickersFailed;
+
   /// No description provided for @messageCopied.
   ///
   /// In en, this message translates to:
@@ -3950,6 +4082,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Message reported'**
   String get messageReported;
+
+  /// No description provided for @messageReportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not report message'**
+  String get messageReportFailed;
+
+  /// No description provided for @messageResendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not resend message'**
+  String get messageResendFailed;
+
+  /// No description provided for @messageDiscardFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not discard message'**
+  String get messageDiscardFailed;
+
+  /// No description provided for @messageDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete message'**
+  String get messageDeleteFailed;
+
+  /// No description provided for @messagePinFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not pin message'**
+  String get messagePinFailed;
+
+  /// No description provided for @messageUnpinFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not unpin message'**
+  String get messageUnpinFailed;
 
   /// No description provided for @messageCopyEntire.
   ///
@@ -4314,26 +4482,26 @@ abstract class AppLocalizations {
   /// No description provided for @imageEditorExportFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not export image: {error}'**
-  String imageEditorExportFailed(String error);
+  /// **'Could not export image'**
+  String get imageEditorExportFailed;
 
   /// No description provided for @imageEditorRestoreFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not restore edit history: {error}'**
-  String imageEditorRestoreFailed(String error);
+  /// **'Could not restore edit history'**
+  String get imageEditorRestoreFailed;
 
   /// No description provided for @imageEditorEditFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not edit image: {error}'**
-  String imageEditorEditFailed(String error);
+  /// **'Could not edit image'**
+  String get imageEditorEditFailed;
 
   /// No description provided for @imageEditorCropFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not crop image: {error}'**
-  String imageEditorCropFailed(String error);
+  /// **'Could not crop image'**
+  String get imageEditorCropFailed;
 
   /// No description provided for @imageEditorBack.
   ///

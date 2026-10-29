@@ -149,6 +149,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _notifyMentionsOnly = false;
   bool _treatMessagesAsMarkdown = false;
   bool _shareOnlineStatus = true;
+  bool _showMoreErrorMessages = false;
   PushProviderKind _pushProviderKind = PushProviderKind.platformDefault;
   bool _hasLoaded = false;
   bool _isDisposed = false;
@@ -163,6 +164,7 @@ class AppSettingsController extends ChangeNotifier {
   bool get notifyMentionsOnly => _notifyMentionsOnly;
   bool get treatMessagesAsMarkdown => _treatMessagesAsMarkdown;
   bool get shareOnlineStatus => _shareOnlineStatus;
+  bool get showMoreErrorMessages => _showMoreErrorMessages;
   PushProviderKind get pushProviderKind => _pushProviderKind;
   bool get hasLoaded => _hasLoaded;
 
@@ -202,6 +204,8 @@ class AppSettingsController extends ChangeNotifier {
         _treatMessagesAsMarkdown =
             settingsJson['treatMessagesAsMarkdown'] as bool? ?? false;
         _shareOnlineStatus = settingsJson['shareOnlineStatus'] as bool? ?? true;
+        _showMoreErrorMessages =
+            settingsJson['showMoreErrorMessages'] as bool? ?? false;
         _pushProviderKind = PushProviderKind.byId(
           settingsJson['pushProviderId'] as String?,
         );
@@ -217,6 +221,7 @@ class AppSettingsController extends ChangeNotifier {
       _notifyMentionsOnly = false;
       _treatMessagesAsMarkdown = false;
       _shareOnlineStatus = true;
+      _showMoreErrorMessages = false;
       _pushProviderKind = PushProviderKind.platformDefault;
     } finally {
       _hasLoaded = true;
@@ -407,6 +412,24 @@ class AppSettingsController extends ChangeNotifier {
     }
   }
 
+  Future<void> setShowMoreErrorMessages(bool showMoreErrorMessages) async {
+    if (_showMoreErrorMessages == showMoreErrorMessages) {
+      return;
+    }
+
+    final previousShowMoreErrorMessages = _showMoreErrorMessages;
+    _showMoreErrorMessages = showMoreErrorMessages;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _showMoreErrorMessages = previousShowMoreErrorMessages;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
   Future<void> setPushProviderKind(PushProviderKind pushProviderKind) async {
     if (_pushProviderKind == pushProviderKind) {
       return;
@@ -464,6 +487,7 @@ class AppSettingsController extends ChangeNotifier {
         'notifyMentionsOnly': _notifyMentionsOnly,
         'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
         'shareOnlineStatus': _shareOnlineStatus,
+        'showMoreErrorMessages': _showMoreErrorMessages,
         'pushProviderId': _pushProviderKind.id,
       }),
     );
@@ -489,5 +513,11 @@ class AppSettingsScope extends InheritedNotifier<AppSettingsController> {
         .dependOnInheritedWidgetOfExactType<AppSettingsScope>();
     assert(scope != null, 'AppSettingsScope was not found in the widget tree.');
     return scope!.notifier!;
+  }
+
+  /// Reads the controller without subscribing [context] to changes, for use
+  /// in callbacks outside `build()`. Returns `null` above the app root.
+  static AppSettingsController? maybeRead(BuildContext context) {
+    return context.getInheritedWidgetOfExactType<AppSettingsScope>()?.notifier;
   }
 }

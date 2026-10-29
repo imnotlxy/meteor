@@ -5,6 +5,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Discover page for finding public rooms from Matrix room directories.
 class DiscoverPage extends StatefulWidget {
@@ -103,9 +104,17 @@ class _DiscoverPageState extends State<DiscoverPage> {
     setState(() {
       _pendingJoinIdentifiers.remove(identifier);
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? context.l10n.discoverJoinedRoom)),
-    );
+    if (error != null) {
+      showErrorSnackBar(
+        context,
+        context.l10n.discoverJoinFailed,
+        details: error,
+        kind: ErrorVisibility.essential,
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(context.l10n.discoverJoinedRoom)));
   }
 
   String _joinIdentifier(DiscoverRoomEntry room) {

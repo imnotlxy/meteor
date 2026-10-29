@@ -43,6 +43,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/blurhash_placeholder.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
@@ -258,9 +259,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const Duration _previousMessagesBacklogGrowthCooldown = Duration(
     seconds: 4,
   );
-  static const Duration _initialReadReceiptRetryDelay = Duration(seconds: 2);
   static const double _threadSidePaneMinRoomWidth = 820;
-  static const Duration _maxReadReceiptRetryDelay = Duration(minutes: 1);
 
   final FormattingTextEditingController _textController =
       FormattingTextEditingController();
@@ -282,9 +281,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   // Typing indicators are not delivered through the snapshot channel yet.
   final List<String> _typingUsers = const [];
   String? _lastReadReceiptMessageId;
-  Timer? _readReceiptRetryTimer;
-  Duration _readReceiptRetryDelay = _initialReadReceiptRetryDelay;
-  bool _hasReportedReadReceiptFailure = false;
   String? _keyDownloadError;
   bool _isRetryingDecryption = false;
   String? _pendingSearchJumpMessageId;
@@ -375,7 +371,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       _pendingSearchJumpMessageId = null;
       _showJumpToBottomButton = false;
       _clearPendingReplyJump();
-      _resetReadReceiptRetry();
+      _lastReadReceiptMessageId = null;
       _keyDownloadError = null;
       _selection.clear();
       _pinnedMessages = null;
@@ -393,7 +389,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _selection.dispose();
     _keyDownloadSubscription.cancel();
     _pinnedMessagesSubscription.cancel();
-    _readReceiptRetryTimer?.cancel();
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
@@ -512,20 +507,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
   }
 
-  /// Runs a fire-and-forget hub command, surfacing failures as a snackbar.
+  /// Runs a fire-and-forget hub command. Its failure is only reported when
+  /// the user asked for more error messages: sends show a failed local echo,
+  /// and votes, edits, or ended polls visibly stay as they were.
   Future<void> _runRoomCommand(
     Future<void> Function() command,
-    String fallbackError,
+    String failureMessage,
   ) async {
     try {
       await command();
     } on HubException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error.message.isEmpty ? fallbackError : error.message),
-        ),
-      );
+      showErrorSnackBar(context, failureMessage, details: error.message);
     }
   }
 
@@ -856,9 +849,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
 
-    ScaffoldMessenger.of(
+    showErrorSnackBar(
       context,
-    ).showSnackBar(SnackBar(content: Text(_pendingReplyJumpUnavailableText)));
+      _pendingReplyJumpUnavailableText,
+      kind: ErrorVisibility.essential,
+    );
   }
 
   bool _recordPendingReplyJumpBackfillResult({required bool reachedStart}) {
@@ -932,8 +927,12 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         },
         onError: (Object error) {
           if (mounted && identical(timeline, _timeline)) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(error.toString())));
+            showErrorSnackBar(
+              context,
+              context.l10n.chatRoomOpenTimelineFailed,
+              details: '$error',
+              kind: ErrorVisibility.background,
+            );
           }
         },
       ),
@@ -1131,8 +1130,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _isFillingPreviousMessagesBacklog = false;
     _isBackfillingMissingReplies = false;
     _clearPendingReplyJump();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? context.l10n.chatRoomLoadPreviousFailed)),
+    showErrorSnackBar(
+      context,
+      context.l10n.chatRoomLoadPreviousFailed,
+      details: error,
+      kind: ErrorVisibility.background,
     );
   }
 
@@ -1431,8 +1433,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       });
     }
     if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomReactionFailed,
+        details: error,
+      );
     }
   }
 
@@ -1676,10 +1681,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
     if (!hasPermission) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.chatRoomMicrophonePermissionRequired),
-        ),
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomMicrophonePermissionRequired,
+        kind: ErrorVisibility.essential,
       );
       return;
     }
@@ -1717,10 +1722,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.chatRoomStartRecordingFailed('$error')),
-        ),
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomStartRecordingFailed,
+        details: '$error',
+        kind: ErrorVisibility.essential,
       );
     }
   }
@@ -1797,8 +1803,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
     if (!exists || size == 0 || duration < const Duration(milliseconds: 300)) {
       unawaited(_deleteFileIfExists(path));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.chatRoomRecordingTooShort)),
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomRecordingTooShort,
+        kind: ErrorVisibility.essential,
       );
       return;
     }
@@ -1866,12 +1874,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.chatRoomSendRecordingFailedWithError('$error'),
-          ),
-        ),
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomSendRecordingFailed,
+        details: '$error',
+        kind: ErrorVisibility.essential,
       );
     }
   }
@@ -2050,14 +2057,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       return;
     }
     final total = messages.length;
+    if (failures > 0) {
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomMessagesDeleteFailed(total, failures),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          failures == 0
-              ? context.l10n.chatRoomMessagesDeleted(total)
-              : context.l10n.chatRoomMessagesDeleteFailed(total, failures),
-        ),
-      ),
+      SnackBar(content: Text(context.l10n.chatRoomMessagesDeleted(total))),
     );
   }
 
@@ -2226,12 +2234,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.chatRoomSendImageFailedWithError('$error'),
-          ),
-        ),
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomSendImageFailed,
+        details: '$error',
+        kind: ErrorVisibility.essential,
       );
     } finally {
       if (mounted) {
@@ -2271,10 +2278,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.chatRoomSelectFileFailed('$error')),
-          ),
+        showErrorSnackBar(
+          context,
+          context.l10n.chatRoomSelectFileFailed,
+          details: '$error',
+          kind: ErrorVisibility.essential,
         );
       }
     } finally {
@@ -2456,15 +2464,21 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      final message = error.message ?? context.l10n.chatRoomGalleryUnsupported;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomSaveImageFailed,
+        details: error.message ?? error.code,
+        kind: ErrorVisibility.essential,
+      );
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.chatRoomSaveImageFailed('$error'))),
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomSaveImageFailed,
+        details: '$error',
+        kind: ErrorVisibility.essential,
       );
     }
   }
@@ -2521,8 +2535,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.chatRoomSaveImageFailed('$error'))),
+      showErrorSnackBar(
+        context,
+        context.l10n.chatRoomSaveImageFailed,
+        details: '$error',
+        kind: ErrorVisibility.essential,
       );
     }
   }
@@ -2546,9 +2563,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   void _markLatestLoadedMessageAsRead() {
     // Read receipts are only tracked for the main timeline; in-thread
     // replies do not count towards the room's unread state.
-    if (_isThread ||
-        _messages.isEmpty ||
-        (_readReceiptRetryTimer?.isActive ?? false)) {
+    if (_isThread || _messages.isEmpty) {
       return;
     }
 
@@ -2561,45 +2576,21 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     unawaited(_sendReadReceipt(widget.roomId));
   }
 
+  /// A failed receipt is not retried here: the hub remembers it and resends
+  /// it once sync recovers, so the latest message stays marked as attempted.
   Future<void> _sendReadReceipt(String roomId) async {
     try {
       await Hub.markRoomAsRead(roomId);
     } on HubException catch (error) {
       if (mounted && roomId == widget.roomId) {
-        _scheduleReadReceiptRetry(error.message);
+        showErrorSnackBar(
+          context,
+          context.l10n.chatRoomMarkAsReadFailed,
+          details: error.message,
+          kind: ErrorVisibility.background,
+        );
       }
-      return;
     }
-    if (mounted && roomId == widget.roomId) {
-      _readReceiptRetryDelay = _initialReadReceiptRetryDelay;
-      _hasReportedReadReceiptFailure = false;
-    }
-  }
-
-  /// Otherwise the room would silently stay unread on the server, and its
-  /// badge would come back as soon as the room is closed.
-  void _scheduleReadReceiptRetry(String error) {
-    _lastReadReceiptMessageId = null;
-    if (!_hasReportedReadReceiptFailure) {
-      _hasReportedReadReceiptFailure = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.chatRoomMarkAsReadFailed(error))),
-      );
-    }
-    final delay = _readReceiptRetryDelay;
-    final nextDelay = delay * 2;
-    _readReceiptRetryDelay = nextDelay > _maxReadReceiptRetryDelay
-        ? _maxReadReceiptRetryDelay
-        : nextDelay;
-    _readReceiptRetryTimer = Timer(delay, _markLatestLoadedMessageAsRead);
-  }
-
-  void _resetReadReceiptRetry() {
-    _readReceiptRetryTimer?.cancel();
-    _readReceiptRetryTimer = null;
-    _readReceiptRetryDelay = _initialReadReceiptRetryDelay;
-    _hasReportedReadReceiptFailure = false;
-    _lastReadReceiptMessageId = null;
   }
 
   void _onRoomKeyDownload(RoomKeyDownload result) {

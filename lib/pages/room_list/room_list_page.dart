@@ -16,6 +16,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/pages/room_list/sync_status_title.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///
@@ -428,19 +429,22 @@ class _RoomListPageState extends State<RoomListPage> {
   Future<void> _acceptInvite(String roomId) => _runInviteAction(
     roomId,
     Hub.acceptRoomInvite,
-    failureMessage: (l10n, error) => l10n.roomListAcceptInviteFailed(error),
+    failureMessage: (l10n) => l10n.roomListAcceptInviteFailed,
+    failureVisibility: ErrorVisibility.essential,
   );
 
   Future<void> _rejectInvite(String roomId) => _runInviteAction(
     roomId,
     Hub.rejectRoomInvite,
-    failureMessage: (l10n, error) => l10n.roomListRejectInviteFailed(error),
+    failureMessage: (l10n) => l10n.roomListRejectInviteFailed,
+    failureVisibility: ErrorVisibility.visible,
   );
 
   Future<void> _runInviteAction(
     String roomId,
     Future<void> Function(String roomId) action, {
     required _FailureMessage failureMessage,
+    required ErrorVisibility failureVisibility,
   }) async {
     if (_pendingInviteRoomIds.contains(roomId)) {
       return;
@@ -459,6 +463,7 @@ class _RoomListPageState extends State<RoomListPage> {
       roomId: roomId,
       error: error,
       failureMessage: failureMessage,
+      failureVisibility: failureVisibility,
     );
   }
 
@@ -867,8 +872,10 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.roomListLeaveRoomFailed(error))),
+    showErrorSnackBar(
+      context,
+      context.l10n.roomListLeaveRoomFailed,
+      details: error,
     );
   }
 
@@ -876,6 +883,7 @@ class _RoomListPageState extends State<RoomListPage> {
     required String roomId,
     required String? error,
     required _FailureMessage failureMessage,
+    required ErrorVisibility failureVisibility,
   }) {
     if (!mounted) {
       return;
@@ -889,8 +897,11 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(failureMessage(context.l10n, error))),
+    showErrorSnackBar(
+      context,
+      failureMessage(context.l10n),
+      details: error,
+      kind: failureVisibility,
     );
   }
 
@@ -915,9 +926,7 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.roomListPinFailed(error))),
-    );
+    showErrorSnackBar(context, context.l10n.roomListPinFailed, details: error);
   }
 
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
@@ -1015,8 +1024,10 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.roomListDirectFlagFailed(error))),
+    showErrorSnackBar(
+      context,
+      context.l10n.roomListDirectFlagFailed,
+      details: error,
     );
   }
 }
@@ -1025,7 +1036,7 @@ class _RoomListPageState extends State<RoomListPage> {
 // Private widgets
 // =============================================================================
 
-typedef _FailureMessage = String Function(AppLocalizations l10n, String error);
+typedef _FailureMessage = String Function(AppLocalizations l10n);
 
 enum _NewChatAction { discover, newDirectChat, newRoom }
 

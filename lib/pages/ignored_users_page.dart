@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Lists account-wide ignored Matrix users and allows restoring them.
 class IgnoredUsersPage extends StatefulWidget {
@@ -82,9 +83,17 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
             .toList(growable: false);
       }
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? context.l10n.ignoredUsersUnblocked)),
-    );
+    if (error != null) {
+      showErrorSnackBar(
+        context,
+        context.l10n.ignoredUsersUnblockFailed,
+        details: error,
+      );
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.l10n.ignoredUsersUnblocked)));
   }
 
   @override

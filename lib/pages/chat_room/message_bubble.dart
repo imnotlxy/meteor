@@ -711,8 +711,10 @@ class _MessageBubble extends StatelessWidget {
       }
     } on HubException catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        showErrorSnackBar(context, switch (action) {
+          _UnsentMessageAction.retry => context.l10n.messageResendFailed,
+          _UnsentMessageAction.discard => context.l10n.messageDiscardFailed,
+        }, details: error.message);
       }
     }
   }
@@ -846,8 +848,11 @@ class _MessageBubble extends StatelessWidget {
           );
         } on HubException catch (error) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(error.message)));
+            showErrorSnackBar(
+              context,
+              context.l10n.messageDeleteFailed,
+              details: error.message,
+            );
           }
         }
       case _MessageContextAction.transcribeAudio:
@@ -886,7 +891,12 @@ class _MessageBubble extends StatelessWidget {
         SnackBar(content: Text(l10n.messageAddedToStickers)),
       );
     } on HubException catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      showErrorSnackBarOn(
+        messenger,
+        l10n.messageAddToStickersFailed,
+        details: error.message,
+        kind: ErrorVisibility.essential,
+      );
     }
   }
 
@@ -906,8 +916,13 @@ class _MessageBubble extends StatelessWidget {
       }
     } on HubException catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        showErrorSnackBar(
+          context,
+          isPinned
+              ? context.l10n.messagePinFailed
+              : context.l10n.messageUnpinFailed,
+          details: error.message,
+        );
       }
     }
   }
@@ -1097,9 +1112,17 @@ class _MessageBubble extends StatelessWidget {
     if (!context.mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? context.l10n.messageReported)),
-    );
+    if (error != null) {
+      showErrorSnackBar(
+        context,
+        context.l10n.messageReportFailed,
+        details: error,
+        kind: ErrorVisibility.essential,
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(context.l10n.messageReported)));
   }
 
   Future<void> _showTextSelectionSheet(BuildContext context) {

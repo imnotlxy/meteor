@@ -8,6 +8,7 @@ import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Lets the signed-in user update their Matrix profile name and avatar.
 class ProfileSettingsPage extends StatefulWidget {
@@ -206,23 +207,23 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
       final imageSize = await image.length();
       if (imageSize > _maxAvatarBytes) {
-        _showSnackBar(l10n.profileImageTooLarge);
+        _showValidationError(l10n.profileImageTooLarge);
         return;
       }
 
       final bytes = await image.readAsBytes();
       if (bytes.isEmpty) {
-        _showSnackBar(l10n.profileImageUnreadable);
+        _showValidationError(l10n.profileImageUnreadable);
         return;
       }
       if (bytes.length > _maxAvatarBytes) {
-        _showSnackBar(l10n.profileImageTooLarge);
+        _showValidationError(l10n.profileImageTooLarge);
         return;
       }
 
       final contentType = _contentTypeForImage(image, bytes);
       if (contentType == null) {
-        _showSnackBar(l10n.profileImageUnsupported);
+        _showValidationError(l10n.profileImageUnsupported);
         return;
       }
 
@@ -236,7 +237,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       if (!mounted) {
         return;
       }
-      _showSnackBar(l10n.profileImagePickerFailed(error.toString()));
+      showErrorSnackBar(
+        context,
+        l10n.profileImagePickerFailed,
+        details: '$error',
+        kind: ErrorVisibility.essential,
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -282,7 +288,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       setState(() {
         _isSaving = false;
       });
-      _showSnackBar(context.l10n.profileUpdateFailed(error.message));
+      showErrorSnackBar(
+        context,
+        context.l10n.profileUpdateFailed,
+        details: error.message,
+        kind: ErrorVisibility.essential,
+      );
       return;
     }
     if (!mounted) return;
@@ -372,6 +383,10 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         bytes[9] == 0x45 &&
         bytes[10] == 0x42 &&
         bytes[11] == 0x50;
+  }
+
+  void _showValidationError(String message) {
+    showErrorSnackBar(context, message, kind: ErrorVisibility.essential);
   }
 
   void _showSnackBar(String message) {

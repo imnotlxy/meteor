@@ -11,6 +11,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Displays a Matrix user's public profile with quick actions from a room.
 class UserProfilePage extends StatefulWidget {
@@ -95,7 +96,12 @@ class _UserProfilePageState extends State<UserProfilePage> {
       setState(() {
         _isLoadingIgnoredState = false;
       });
-      _showSnackBar(error.message);
+      showErrorSnackBar(
+        context,
+        context.l10n.userProfileLoadBlockStateFailed,
+        details: error.message,
+        kind: ErrorVisibility.background,
+      );
     }
   }
 
@@ -136,7 +142,12 @@ class _UserProfilePageState extends State<UserProfilePage> {
       setState(() {
         _isOpeningDirectChat = false;
       });
-      _showSnackBar(error.message);
+      showErrorSnackBar(
+        context,
+        context.l10n.newDirectChatCreateFailed,
+        details: error.message,
+        kind: ErrorVisibility.essential,
+      );
       return;
     }
     if (!mounted) return;
@@ -173,7 +184,16 @@ class _UserProfilePageState extends State<UserProfilePage> {
     setState(() {
       _isStartingVerification = false;
     });
-    _showSnackBar(error ?? context.l10n.userProfileVerificationRequestSent);
+    if (error != null) {
+      showErrorSnackBar(
+        context,
+        context.l10n.userProfileVerificationRequestFailed,
+        details: error,
+        kind: ErrorVisibility.essential,
+      );
+    } else {
+      _showSnackBar(context.l10n.userProfileVerificationRequestSent);
+    }
     _refreshVerificationStatus();
   }
 
@@ -234,11 +254,20 @@ class _UserProfilePageState extends State<UserProfilePage> {
         _isIgnored = ignored;
       }
     });
+    if (error != null) {
+      showErrorSnackBar(
+        context,
+        ignored
+            ? context.l10n.userProfileBlockFailed
+            : context.l10n.userProfileUnblockFailed,
+        details: error,
+      );
+      return;
+    }
     _showSnackBar(
-      error ??
-          (ignored
-              ? context.l10n.userProfileUserBlocked
-              : context.l10n.userProfileUserUnblocked),
+      ignored
+          ? context.l10n.userProfileUserBlocked
+          : context.l10n.userProfileUserUnblocked,
     );
   }
 

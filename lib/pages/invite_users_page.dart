@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Lets room members search Matrix users and invite them to an existing room.
 class InviteUsersPage extends StatefulWidget {
@@ -94,8 +95,16 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
         _invitedUserIds.add(user.mxid);
       }
     });
+    if (error != null) {
+      showErrorSnackBar(
+        context,
+        context.l10n.inviteFailed(user.mxid),
+        details: error,
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? context.l10n.inviteSentTo(user.mxid))),
+      SnackBar(content: Text(context.l10n.inviteSentTo(user.mxid))),
     );
   }
 

@@ -8,6 +8,7 @@ import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// The Spaces destination of the room list page, modelled on Element X's
 /// Spaces tab: the joined top-level spaces and pending space invites, from
@@ -101,8 +102,14 @@ class _SpacesPaneState extends State<SpacesPane> {
       }
     } on HubException catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(exception.message)));
+        showErrorSnackBar(
+          context,
+          accept
+              ? context.l10n.roomListAcceptInviteFailed
+              : context.l10n.roomListRejectInviteFailed,
+          details: exception.message,
+          kind: accept ? ErrorVisibility.essential : ErrorVisibility.visible,
+        );
       }
     } finally {
       if (mounted) {

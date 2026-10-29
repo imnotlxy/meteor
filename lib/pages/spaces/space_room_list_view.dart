@@ -8,6 +8,7 @@ import 'package:meteor/pages/spaces/space_room_tile.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// The rooms and subspaces of one space, loaded page by page from the
 /// server's `/hierarchy` through the SDK's `SpaceRoomList` (Element X's space
@@ -165,7 +166,14 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
           _showMessage(context.l10n.spaceAskedToJoin(room.name));
       }
     } on HubException catch (exception) {
-      _showMessage(exception.message);
+      if (mounted) {
+        showErrorSnackBar(
+          context,
+          context.l10n.spaceJoinRoomFailed(room.name),
+          details: exception.message,
+          kind: ErrorVisibility.essential,
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _pendingJoinRoomIds.remove(room.roomId));
@@ -185,7 +193,13 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       await Hub.rejectRoomInvite(_spaceId);
       widget.onLeftSpace();
     } on HubException catch (exception) {
-      _showMessage(exception.message);
+      if (mounted) {
+        showErrorSnackBar(
+          context,
+          context.l10n.roomListRejectInviteFailed,
+          details: exception.message,
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _isDeclinePending = false);

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Form for creating non-DM Matrix rooms with optional initial invitees.
 class NewRoomPage extends StatefulWidget {
@@ -94,9 +95,11 @@ class _NewRoomPageState extends State<NewRoomPage> {
   Future<void> _createRoom() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(
+      showErrorSnackBar(
         context,
-      ).showSnackBar(SnackBar(content: Text(context.l10n.newRoomNameRequired)));
+        context.l10n.newRoomNameRequired,
+        kind: ErrorVisibility.essential,
+      );
       return;
     }
 
@@ -119,8 +122,12 @@ class _NewRoomPageState extends State<NewRoomPage> {
       setState(() {
         _isCreating = false;
       });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
+      showErrorSnackBar(
+        context,
+        context.l10n.newRoomCreateFailed,
+        details: error.message,
+        kind: ErrorVisibility.essential,
+      );
       return;
     }
     if (!mounted) return;

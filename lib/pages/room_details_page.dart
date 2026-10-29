@@ -7,6 +7,7 @@ import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Hub page for a single room: shows room metadata, per-room personal settings
 /// such as the user's nickname, and links to secondary pages (members, ...).
@@ -67,8 +68,11 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     if (!mounted) return;
     setState(() => _isSavingNickname = false);
     if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      showErrorSnackBar(
+        context,
+        context.l10n.roomDetailsNicknameSaveFailed,
+        details: error,
+      );
       return;
     }
     await _requestDetails();

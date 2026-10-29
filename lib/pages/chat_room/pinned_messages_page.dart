@@ -40,8 +40,11 @@ class _PinnedMessagesPageState extends State<_PinnedMessagesPage> {
       await Hub.unpinMessage(widget.roomId, eventId);
     } on HubException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        showErrorSnackBar(
+          context,
+          context.l10n.messageUnpinFailed,
+          details: error.message,
+        );
       }
     } finally {
       if (mounted) {

@@ -283,8 +283,11 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.imageEditorExportFailed('$error'))),
+      showErrorSnackBar(
+        context,
+        context.l10n.imageEditorExportFailed,
+        details: '$error',
+        kind: ErrorVisibility.essential,
       );
       setState(() {
         _isCompleting = false;
@@ -349,10 +352,10 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.imageEditorRestoreFailed('$error')),
-        ),
+      showErrorSnackBar(
+        context,
+        context.l10n.imageEditorRestoreFailed,
+        details: '$error',
       );
       setState(() {
         _isRestoringHistory = false;
@@ -430,8 +433,10 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.imageEditorEditFailed('$error'))),
+      showErrorSnackBar(
+        context,
+        context.l10n.imageEditorEditFailed,
+        details: '$error',
       );
       setState(() {
         _isBusy = false;
@@ -483,8 +488,10 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.imageEditorCropFailed('$error'))),
+      showErrorSnackBar(
+        context,
+        context.l10n.imageEditorCropFailed,
+        details: '$error',
       );
       setState(() {
         _isBusy = false;

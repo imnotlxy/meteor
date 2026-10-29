@@ -7,6 +7,7 @@ import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
 /// left) along with their room-level roles, and lets moderators lift bans.
@@ -146,16 +147,18 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     setState(() {
       _unbanningUserIds.remove(member.userId);
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          error ?? context.l10n.membersUnbanned(member.displayName),
-        ),
-      ),
-    );
-    if (error == null) {
-      await _requestMembers(showLoading: false);
+    if (error != null) {
+      showErrorSnackBar(
+        context,
+        context.l10n.membersUnbanFailed(member.displayName),
+        details: error,
+      );
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.membersUnbanned(member.displayName))),
+    );
+    await _requestMembers(showLoading: false);
   }
 
   void _onSearchChanged(String value) {

@@ -8,6 +8,7 @@ import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Opens [ForwardMessagePage] as a full-screen page on compact layouts and as
 /// a large dialog on wide ones. Completes with a summary to show in a snackbar
@@ -151,10 +152,15 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
     }
   }
 
-  void _showError(String message) {
+  void _showError(String details) {
     setState(() => _isForwarding = false);
-    _scaffoldMessengerKey.currentState?.showSnackBar(
-      SnackBar(content: Text(message)),
+    final messenger = _scaffoldMessengerKey.currentState;
+    if (messenger == null) return;
+    showErrorSnackBarOn(
+      messenger,
+      context.l10n.forwardFailedGeneric,
+      details: details,
+      kind: ErrorVisibility.essential,
     );
   }
 

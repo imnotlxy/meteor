@@ -215,6 +215,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get forwardFailedGeneric => 'Couldn\'t forward';
+
+  @override
   String forwardPartiallyFailed(int total, int forwarded, String failedChats) {
     String _temp0 = intl.Intl.pluralLogic(
       total,
@@ -300,6 +303,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomDetailsLoadFailed => 'Failed to load room details.';
 
   @override
+  String get roomDetailsNicknameSaveFailed => 'Could not save nickname';
+
+  @override
   String get roomDetailsYouInThisRoom => 'You in this room';
 
   @override
@@ -344,6 +350,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String membersUnbanned(String name) {
     return 'Unbanned $name';
+  }
+
+  @override
+  String membersUnbanFailed(String name) {
+    return 'Could not unban $name';
   }
 
   @override
@@ -480,6 +491,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get userProfileUserUnblocked => 'User unblocked';
 
   @override
+  String get userProfileBlockFailed => 'Could not block user';
+
+  @override
+  String get userProfileUnblockFailed => 'Could not unblock user';
+
+  @override
+  String get userProfileVerificationRequestFailed =>
+      'Could not send verification request';
+
+  @override
+  String get userProfileLoadBlockStateFailed => 'Could not load block status';
+
+  @override
   String get userProfileMatrixIdCopied => 'Matrix ID copied';
 
   @override
@@ -515,6 +539,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String inviteSentTo(String userId) {
     return 'Invite sent to $userId';
+  }
+
+  @override
+  String inviteFailed(String userId) {
+    return 'Could not invite $userId';
   }
 
   @override
@@ -633,6 +662,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatRoomLoadPreviousFailed => 'Failed to load previous messages';
 
   @override
+  String get chatRoomOpenTimelineFailed => 'Failed to open chat';
+
+  @override
+  String get chatRoomReactionFailed => 'Failed to update reaction';
+
+  @override
   String get chatRoomVoteFailed => 'Failed to vote';
 
   @override
@@ -683,20 +718,13 @@ class AppLocalizationsZh extends AppLocalizations {
       'Microphone permission is required to record audio.';
 
   @override
-  String chatRoomStartRecordingFailed(String error) {
-    return 'Failed to start recording: $error';
-  }
+  String get chatRoomStartRecordingFailed => 'Failed to start recording';
 
   @override
   String get chatRoomRecordingTooShort => 'Recording was too short.';
 
   @override
   String get chatRoomSendRecordingFailed => 'Failed to send recording';
-
-  @override
-  String chatRoomSendRecordingFailedWithError(String error) {
-    return 'Failed to send recording: $error';
-  }
 
   @override
   String get chatRoomSendMessageFailed => 'Failed to send message';
@@ -744,26 +772,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatRoomSendImageFailed => 'Failed to send image';
 
   @override
-  String chatRoomSendImageFailedWithError(String error) {
-    return 'Failed to send image: $error';
-  }
-
-  @override
-  String chatRoomSelectFileFailed(String error) {
-    return 'Could not select file: $error';
-  }
+  String get chatRoomSelectFileFailed => 'Could not select file';
 
   @override
   String get chatRoomSavedToGallery => 'Saved to gallery';
 
   @override
-  String get chatRoomGalleryUnsupported =>
-      'This platform cannot save to gallery';
-
-  @override
-  String chatRoomSaveImageFailed(String error) {
-    return 'Could not save image: $error';
-  }
+  String get chatRoomSaveImageFailed => 'Could not save image';
 
   @override
   String chatRoomSavedToPath(String path) {
@@ -771,9 +786,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String chatRoomMarkAsReadFailed(String error) {
-    return 'Could not mark chat as read, retrying. $error';
-  }
+  String get chatRoomMarkAsReadFailed => 'Could not mark chat as read';
 
   @override
   String get chatRoomUndecryptableTitle => 'Some messages cannot be decrypted';
@@ -1270,6 +1283,20 @@ class AppLocalizationsZh extends AppLocalizations {
       'Let people see when you are online or idle. When off, you appear offline';
 
   @override
+  String get settingsAdvanced => 'Advanced';
+
+  @override
+  String get settingsShowMoreErrorMessages => 'Show more error messages';
+
+  @override
+  String get settingsShowMoreErrorMessagesDescription =>
+      'Also report background failures, with technical details';
+
+  @override
+  String get settingsErrorMessagesSaveFailed =>
+      'Could not save error message setting';
+
+  @override
   String get settingsTitleBarSaveFailed => 'Could not save title bar setting';
 
   @override
@@ -1424,6 +1451,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get devicesRenamed => 'Device renamed';
+
+  @override
+  String get devicesRenameFailed => 'Could not rename device';
+
+  @override
+  String get devicesLogOutFailed => 'Could not log out device';
+
+  @override
+  String get devicesStartVerificationFailed => 'Could not start verification';
 
   @override
   String get devicesLogOutDeviceTitle => 'Log out device';
@@ -1646,18 +1682,14 @@ class AppLocalizationsZh extends AppLocalizations {
       'Avatar selected. Tap Save changes to upload it.';
 
   @override
-  String profileImagePickerFailed(String error) {
-    return 'Could not open image picker: $error';
-  }
+  String get profileImagePickerFailed => 'Could not open image picker';
 
   @override
   String get profileAvatarRemovalHint =>
       'Avatar will be removed when you tap Save changes.';
 
   @override
-  String profileUpdateFailed(String error) {
-    return 'Could not update profile: $error';
-  }
+  String get profileUpdateFailed => 'Could not update profile';
 
   @override
   String get profileLoading => 'Loading...';
@@ -1694,6 +1726,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get encryptionRecoveryKeyAccepted => 'Recovery key accepted';
+
+  @override
+  String get encryptionRecoveryKeyRejected => 'Recovery key was not accepted';
+
+  @override
+  String get encryptionStatusFailed => 'Could not load encryption status';
 
   @override
   String get encryptionEnableBackup => 'Enable backup';
@@ -1801,6 +1839,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ignoredUsersUnblocked => 'User unblocked';
 
   @override
+  String get ignoredUsersUnblockFailed => 'Could not unblock user';
+
+  @override
   String get ignoredUsersTitle => 'Blocked users';
 
   @override
@@ -1826,14 +1867,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomListSpaces => 'Spaces';
 
   @override
-  String roomListAcceptInviteFailed(String error) {
-    return 'Failed to accept invite: $error';
-  }
+  String get roomListAcceptInviteFailed => 'Failed to accept invite';
 
   @override
-  String roomListRejectInviteFailed(String error) {
-    return 'Failed to reject invite: $error';
-  }
+  String get roomListRejectInviteFailed => 'Failed to reject invite';
 
   @override
   String get roomListLeaveRoomTitle => 'Leave room?';
@@ -1847,19 +1884,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomListLeave => 'Leave';
 
   @override
-  String roomListLeaveRoomFailed(String error) {
-    return 'Failed to leave room: $error';
-  }
+  String get roomListLeaveRoomFailed => 'Failed to leave room';
 
   @override
-  String roomListPinFailed(String error) {
-    return 'Failed to update pinned room: $error';
-  }
+  String get roomListPinFailed => 'Failed to update pinned room';
 
   @override
-  String roomListDirectFlagFailed(String error) {
-    return 'Failed to update direct message flag: $error';
-  }
+  String get roomListDirectFlagFailed => 'Failed to update direct message flag';
 
   @override
   String get roomListDiscover => 'Discover';
@@ -2144,6 +2175,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String spaceJoinRoomFailed(String roomName) {
+    return 'Could not join $roomName';
+  }
+
+  @override
   String spaceLeft(String spaceName) {
     return 'Left $spaceName';
   }
@@ -2203,6 +2239,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get newRoomNameRequired => 'Room name is required';
+
+  @override
+  String get newRoomCreateFailed => 'Could not create room';
+
+  @override
+  String get newDirectChatCreateFailed => 'Could not start chat';
+
+  @override
+  String get discoverJoinFailed => 'Could not join room';
 
   @override
   String get newRoomTitle => 'New Room';
@@ -2345,6 +2390,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageAddedToStickers => 'Added to your stickers';
 
   @override
+  String get messageAddToStickersFailed => 'Could not add to your stickers';
+
+  @override
   String get messageCopied => 'Message copied';
 
   @override
@@ -2402,6 +2450,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messageReported => 'Message reported';
+
+  @override
+  String get messageReportFailed => 'Could not report message';
+
+  @override
+  String get messageResendFailed => 'Could not resend message';
+
+  @override
+  String get messageDiscardFailed => 'Could not discard message';
+
+  @override
+  String get messageDeleteFailed => 'Could not delete message';
+
+  @override
+  String get messagePinFailed => 'Could not pin message';
+
+  @override
+  String get messageUnpinFailed => 'Could not unpin message';
 
   @override
   String get messageCopyEntire => 'Copy entire message';
@@ -2638,24 +2704,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get imageEditorExit => 'Exit';
 
   @override
-  String imageEditorExportFailed(String error) {
-    return 'Could not export image: $error';
-  }
+  String get imageEditorExportFailed => 'Could not export image';
 
   @override
-  String imageEditorRestoreFailed(String error) {
-    return 'Could not restore edit history: $error';
-  }
+  String get imageEditorRestoreFailed => 'Could not restore edit history';
 
   @override
-  String imageEditorEditFailed(String error) {
-    return 'Could not edit image: $error';
-  }
+  String get imageEditorEditFailed => 'Could not edit image';
 
   @override
-  String imageEditorCropFailed(String error) {
-    return 'Could not crop image: $error';
-  }
+  String get imageEditorCropFailed => 'Could not crop image';
 
   @override
   String get imageEditorBack => 'Back';
@@ -3108,6 +3166,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
+  String get forwardFailedGeneric => '转发失败';
+
+  @override
   String forwardPartiallyFailed(int total, int forwarded, String failedChats) {
     String _temp0 = intl.Intl.pluralLogic(
       total,
@@ -3187,6 +3248,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get roomDetailsLoadFailed => '无法加载房间详情。';
 
   @override
+  String get roomDetailsNicknameSaveFailed => '无法保存昵称';
+
+  @override
   String get roomDetailsYouInThisRoom => '你在此房间';
 
   @override
@@ -3229,6 +3293,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   @override
   String membersUnbanned(String name) {
     return '已解除对 $name 的封禁';
+  }
+
+  @override
+  String membersUnbanFailed(String name) {
+    return '无法解除对 $name 的封禁';
   }
 
   @override
@@ -3360,6 +3429,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get userProfileUserUnblocked => '已取消屏蔽该用户';
 
   @override
+  String get userProfileBlockFailed => '无法屏蔽该用户';
+
+  @override
+  String get userProfileUnblockFailed => '无法取消屏蔽该用户';
+
+  @override
+  String get userProfileVerificationRequestFailed => '无法发送验证请求';
+
+  @override
+  String get userProfileLoadBlockStateFailed => '无法加载屏蔽状态';
+
+  @override
   String get userProfileMatrixIdCopied => '已复制 Matrix ID';
 
   @override
@@ -3395,6 +3476,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   @override
   String inviteSentTo(String userId) {
     return '已向 $userId 发送邀请';
+  }
+
+  @override
+  String inviteFailed(String userId) {
+    return '无法邀请 $userId';
   }
 
   @override
@@ -3510,6 +3596,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get chatRoomLoadPreviousFailed => '加载更早的消息失败';
 
   @override
+  String get chatRoomOpenTimelineFailed => '无法打开聊天';
+
+  @override
+  String get chatRoomReactionFailed => '无法更新表情回应';
+
+  @override
   String get chatRoomVoteFailed => '投票失败';
 
   @override
@@ -3557,20 +3649,13 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get chatRoomMicrophonePermissionRequired => '需要麦克风权限才能录音。';
 
   @override
-  String chatRoomStartRecordingFailed(String error) {
-    return '无法开始录音：$error';
-  }
+  String get chatRoomStartRecordingFailed => '无法开始录音';
 
   @override
   String get chatRoomRecordingTooShort => '录音时间太短。';
 
   @override
   String get chatRoomSendRecordingFailed => '录音发送失败';
-
-  @override
-  String chatRoomSendRecordingFailedWithError(String error) {
-    return '录音发送失败：$error';
-  }
 
   @override
   String get chatRoomSendMessageFailed => '消息发送失败';
@@ -3615,25 +3700,13 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get chatRoomSendImageFailed => '图片发送失败';
 
   @override
-  String chatRoomSendImageFailedWithError(String error) {
-    return '图片发送失败：$error';
-  }
-
-  @override
-  String chatRoomSelectFileFailed(String error) {
-    return '无法选择文件：$error';
-  }
+  String get chatRoomSelectFileFailed => '无法选择文件';
 
   @override
   String get chatRoomSavedToGallery => '已保存到相册';
 
   @override
-  String get chatRoomGalleryUnsupported => '此平台不支持保存到相册';
-
-  @override
-  String chatRoomSaveImageFailed(String error) {
-    return '无法保存图片：$error';
-  }
+  String get chatRoomSaveImageFailed => '无法保存图片';
 
   @override
   String chatRoomSavedToPath(String path) {
@@ -3641,9 +3714,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String chatRoomMarkAsReadFailed(String error) {
-    return '无法将聊天标记为已读，正在重试。$error';
-  }
+  String get chatRoomMarkAsReadFailed => '无法将聊天标记为已读';
 
   @override
   String get chatRoomUndecryptableTitle => '部分消息无法解密';
@@ -4118,6 +4189,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsShareOnlineStatusDescription => '让他人看到你在线或离开。关闭后，你将显示为离线';
 
   @override
+  String get settingsAdvanced => '高级';
+
+  @override
+  String get settingsShowMoreErrorMessages => '显示更多错误信息';
+
+  @override
+  String get settingsShowMoreErrorMessagesDescription => '同时提示后台操作失败，并附带技术细节';
+
+  @override
+  String get settingsErrorMessagesSaveFailed => '无法保存错误信息设置';
+
+  @override
   String get settingsTitleBarSaveFailed => '无法保存标题栏设置';
 
   @override
@@ -4267,6 +4350,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get devicesRenamed => '设备已重命名';
+
+  @override
+  String get devicesRenameFailed => '无法重命名设备';
+
+  @override
+  String get devicesLogOutFailed => '无法登出设备';
+
+  @override
+  String get devicesStartVerificationFailed => '无法开始验证';
 
   @override
   String get devicesLogOutDeviceTitle => '让设备退出登录';
@@ -4479,17 +4571,13 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get profileAvatarSelectedHint => '已选择头像。点按“保存更改”即可上传。';
 
   @override
-  String profileImagePickerFailed(String error) {
-    return '无法打开图片选择器：$error';
-  }
+  String get profileImagePickerFailed => '无法打开图片选择器';
 
   @override
   String get profileAvatarRemovalHint => '点按“保存更改”后将移除头像。';
 
   @override
-  String profileUpdateFailed(String error) {
-    return '无法更新个人资料：$error';
-  }
+  String get profileUpdateFailed => '无法更新个人资料';
 
   @override
   String get profileLoading => '加载中…';
@@ -4526,6 +4614,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get encryptionRecoveryKeyAccepted => '已接受恢复密钥';
+
+  @override
+  String get encryptionRecoveryKeyRejected => '恢复密钥未被接受';
+
+  @override
+  String get encryptionStatusFailed => '无法加载加密状态';
 
   @override
   String get encryptionEnableBackup => '启用密钥备份';
@@ -4625,6 +4719,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get ignoredUsersUnblocked => '已取消屏蔽该用户';
 
   @override
+  String get ignoredUsersUnblockFailed => '无法取消屏蔽该用户';
+
+  @override
   String get ignoredUsersTitle => '已屏蔽的用户';
 
   @override
@@ -4649,14 +4746,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get roomListSpaces => '空间';
 
   @override
-  String roomListAcceptInviteFailed(String error) {
-    return '无法接受邀请：$error';
-  }
+  String get roomListAcceptInviteFailed => '无法接受邀请';
 
   @override
-  String roomListRejectInviteFailed(String error) {
-    return '无法拒绝邀请：$error';
-  }
+  String get roomListRejectInviteFailed => '无法拒绝邀请';
 
   @override
   String get roomListLeaveRoomTitle => '退出房间？';
@@ -4670,19 +4763,13 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get roomListLeave => '退出';
 
   @override
-  String roomListLeaveRoomFailed(String error) {
-    return '无法退出房间：$error';
-  }
+  String get roomListLeaveRoomFailed => '无法退出房间';
 
   @override
-  String roomListPinFailed(String error) {
-    return '无法更新置顶状态：$error';
-  }
+  String get roomListPinFailed => '无法更新置顶状态';
 
   @override
-  String roomListDirectFlagFailed(String error) {
-    return '无法更新私聊标记：$error';
-  }
+  String get roomListDirectFlagFailed => '无法更新私聊标记';
 
   @override
   String get roomListDiscover => '探索';
@@ -4958,6 +5045,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
+  String spaceJoinRoomFailed(String roomName) {
+    return '无法加入“$roomName”';
+  }
+
+  @override
   String spaceLeft(String spaceName) {
     return '已退出“$spaceName”';
   }
@@ -5015,6 +5107,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get newRoomNameRequired => '请输入房间名称';
+
+  @override
+  String get newRoomCreateFailed => '无法创建房间';
+
+  @override
+  String get newDirectChatCreateFailed => '无法发起聊天';
+
+  @override
+  String get discoverJoinFailed => '无法加入房间';
 
   @override
   String get newRoomTitle => '新建房间';
@@ -5152,6 +5253,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageAddedToStickers => '已添加到你的贴纸';
 
   @override
+  String get messageAddToStickersFailed => '无法添加到你的贴纸';
+
+  @override
   String get messageCopied => '消息已复制';
 
   @override
@@ -5207,6 +5311,24 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageReported => '已举报消息';
+
+  @override
+  String get messageReportFailed => '无法举报消息';
+
+  @override
+  String get messageResendFailed => '无法重新发送消息';
+
+  @override
+  String get messageDiscardFailed => '无法丢弃消息';
+
+  @override
+  String get messageDeleteFailed => '无法删除消息';
+
+  @override
+  String get messagePinFailed => '无法置顶消息';
+
+  @override
+  String get messageUnpinFailed => '无法取消置顶消息';
 
   @override
   String get messageCopyEntire => '复制整条消息';
@@ -5437,24 +5559,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get imageEditorExit => '离开';
 
   @override
-  String imageEditorExportFailed(String error) {
-    return '无法导出图片：$error';
-  }
+  String get imageEditorExportFailed => '无法导出图片';
 
   @override
-  String imageEditorRestoreFailed(String error) {
-    return '无法恢复编辑记录：$error';
-  }
+  String get imageEditorRestoreFailed => '无法恢复编辑记录';
 
   @override
-  String imageEditorEditFailed(String error) {
-    return '无法编辑图片：$error';
-  }
+  String get imageEditorEditFailed => '无法编辑图片';
 
   @override
-  String imageEditorCropFailed(String error) {
-    return '无法裁剪图片：$error';
-  }
+  String get imageEditorCropFailed => '无法裁剪图片';
 
   @override
   String get imageEditorBack => '返回';

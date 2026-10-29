@@ -16,6 +16,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
 
 /// A full-screen settings page that displays user account information
@@ -211,13 +212,16 @@ class _SettingsPageState extends State<SettingsPage> {
         await pushManager.unregisterForLogout();
         await Hub.logout();
         AccountInfoStore.instance.clear();
-      } on HubException {
+      } on HubException catch (error) {
         if (!mounted) return;
         setState(() {
           _isLoggingOut = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.settingsLogoutFailed)),
+        showErrorSnackBar(
+          context,
+          context.l10n.settingsLogoutFailed,
+          details: error.message,
+          kind: ErrorVisibility.essential,
         );
       }
     }
@@ -235,12 +239,14 @@ class _NotificationSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setNotificationsEnabled(enabled);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsNotificationSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsNotificationSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -252,12 +258,14 @@ class _NotificationSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setNotifyWhenAppInForeground(enabled);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsNotificationSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsNotificationSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -269,12 +277,14 @@ class _NotificationSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setNotifyMentionsOnly(enabled);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsNotificationSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsNotificationSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -286,12 +296,14 @@ class _NotificationSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setPushProviderKind(kind);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsPushSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsPushSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -445,12 +457,14 @@ class _GeneralSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setThemeMode(themeMode);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsThemeSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsThemeSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -462,12 +476,14 @@ class _GeneralSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setLanguage(language);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsLanguageSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsLanguageSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -479,12 +495,14 @@ class _GeneralSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setAccentColor(accentColor);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsAccentColorSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsAccentColorSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -496,12 +514,14 @@ class _GeneralSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setUsePureBackground(usePureBackground);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsBackgroundSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsBackgroundSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -513,12 +533,14 @@ class _GeneralSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setShareOnlineStatus(shareOnlineStatus);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsOnlineStatusSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsOnlineStatusSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -530,12 +552,14 @@ class _GeneralSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setChatFontScale(chatFontScale);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsFontSizeSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsFontSizeSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -547,12 +571,33 @@ class _GeneralSettingsPage extends StatelessWidget {
   ) async {
     try {
       await settings.setTreatMessagesAsMarkdown(treatMessagesAsMarkdown);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsMarkdownSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsMarkdownSaveFailed,
+        details: '$error',
+      );
+    }
+  }
+
+  Future<void> _setShowMoreErrorMessages(
+    BuildContext context,
+    AppSettingsController settings,
+    bool showMoreErrorMessages,
+  ) async {
+    try {
+      await settings.setShowMoreErrorMessages(showMoreErrorMessages);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsErrorMessagesSaveFailed,
+        details: '$error',
       );
     }
   }
@@ -663,6 +708,19 @@ class _GeneralSettingsPage extends StatelessWidget {
               ),
             ],
           ),
+          SettingsGroup(
+            title: l10n.settingsAdvanced,
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.bug_report_outlined),
+                title: Text(l10n.settingsShowMoreErrorMessages),
+                subtitle: Text(l10n.settingsShowMoreErrorMessagesDescription),
+                value: settings.showMoreErrorMessages,
+                onChanged: (value) =>
+                    _setShowMoreErrorMessages(context, settings, value),
+              ),
+            ],
+          ),
           if (!settings.hasLoaded)
             Padding(
               padding: const EdgeInsets.only(top: 16),
@@ -728,12 +786,14 @@ class _WindowSettingsGroup extends StatelessWidget {
   ) async {
     try {
       await LinuxWindowFrame.setUseSystemTitleBar(useSystemTitleBar);
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.settingsTitleBarSaveFailed)),
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsTitleBarSaveFailed,
+        details: '$error',
       );
     }
   }

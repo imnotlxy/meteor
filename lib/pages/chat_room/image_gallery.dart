@@ -340,8 +340,10 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.galleryImageStillLoading)),
+      showErrorSnackBar(
+        context,
+        context.l10n.galleryImageStillLoading,
+        kind: ErrorVisibility.essential,
       );
       return;
     }

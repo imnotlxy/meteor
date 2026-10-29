@@ -215,6 +215,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get forwardFailedGeneric => 'Couldn\'t forward';
+
+  @override
   String forwardPartiallyFailed(int total, int forwarded, String failedChats) {
     String _temp0 = intl.Intl.pluralLogic(
       total,
@@ -300,6 +303,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomDetailsLoadFailed => 'Failed to load room details.';
 
   @override
+  String get roomDetailsNicknameSaveFailed => 'Could not save nickname';
+
+  @override
   String get roomDetailsYouInThisRoom => 'You in this room';
 
   @override
@@ -344,6 +350,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String membersUnbanned(String name) {
     return 'Unbanned $name';
+  }
+
+  @override
+  String membersUnbanFailed(String name) {
+    return 'Could not unban $name';
   }
 
   @override
@@ -480,6 +491,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get userProfileUserUnblocked => 'User unblocked';
 
   @override
+  String get userProfileBlockFailed => 'Could not block user';
+
+  @override
+  String get userProfileUnblockFailed => 'Could not unblock user';
+
+  @override
+  String get userProfileVerificationRequestFailed =>
+      'Could not send verification request';
+
+  @override
+  String get userProfileLoadBlockStateFailed => 'Could not load block status';
+
+  @override
   String get userProfileMatrixIdCopied => 'Matrix ID copied';
 
   @override
@@ -515,6 +539,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String inviteSentTo(String userId) {
     return 'Invite sent to $userId';
+  }
+
+  @override
+  String inviteFailed(String userId) {
+    return 'Could not invite $userId';
   }
 
   @override
@@ -633,6 +662,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRoomLoadPreviousFailed => 'Failed to load previous messages';
 
   @override
+  String get chatRoomOpenTimelineFailed => 'Failed to open chat';
+
+  @override
+  String get chatRoomReactionFailed => 'Failed to update reaction';
+
+  @override
   String get chatRoomVoteFailed => 'Failed to vote';
 
   @override
@@ -683,20 +718,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Microphone permission is required to record audio.';
 
   @override
-  String chatRoomStartRecordingFailed(String error) {
-    return 'Failed to start recording: $error';
-  }
+  String get chatRoomStartRecordingFailed => 'Failed to start recording';
 
   @override
   String get chatRoomRecordingTooShort => 'Recording was too short.';
 
   @override
   String get chatRoomSendRecordingFailed => 'Failed to send recording';
-
-  @override
-  String chatRoomSendRecordingFailedWithError(String error) {
-    return 'Failed to send recording: $error';
-  }
 
   @override
   String get chatRoomSendMessageFailed => 'Failed to send message';
@@ -744,26 +772,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRoomSendImageFailed => 'Failed to send image';
 
   @override
-  String chatRoomSendImageFailedWithError(String error) {
-    return 'Failed to send image: $error';
-  }
-
-  @override
-  String chatRoomSelectFileFailed(String error) {
-    return 'Could not select file: $error';
-  }
+  String get chatRoomSelectFileFailed => 'Could not select file';
 
   @override
   String get chatRoomSavedToGallery => 'Saved to gallery';
 
   @override
-  String get chatRoomGalleryUnsupported =>
-      'This platform cannot save to gallery';
-
-  @override
-  String chatRoomSaveImageFailed(String error) {
-    return 'Could not save image: $error';
-  }
+  String get chatRoomSaveImageFailed => 'Could not save image';
 
   @override
   String chatRoomSavedToPath(String path) {
@@ -771,9 +786,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String chatRoomMarkAsReadFailed(String error) {
-    return 'Could not mark chat as read, retrying. $error';
-  }
+  String get chatRoomMarkAsReadFailed => 'Could not mark chat as read';
 
   @override
   String get chatRoomUndecryptableTitle => 'Some messages cannot be decrypted';
@@ -1270,6 +1283,20 @@ class AppLocalizationsEn extends AppLocalizations {
       'Let people see when you are online or idle. When off, you appear offline';
 
   @override
+  String get settingsAdvanced => 'Advanced';
+
+  @override
+  String get settingsShowMoreErrorMessages => 'Show more error messages';
+
+  @override
+  String get settingsShowMoreErrorMessagesDescription =>
+      'Also report background failures, with technical details';
+
+  @override
+  String get settingsErrorMessagesSaveFailed =>
+      'Could not save error message setting';
+
+  @override
   String get settingsTitleBarSaveFailed => 'Could not save title bar setting';
 
   @override
@@ -1424,6 +1451,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get devicesRenamed => 'Device renamed';
+
+  @override
+  String get devicesRenameFailed => 'Could not rename device';
+
+  @override
+  String get devicesLogOutFailed => 'Could not log out device';
+
+  @override
+  String get devicesStartVerificationFailed => 'Could not start verification';
 
   @override
   String get devicesLogOutDeviceTitle => 'Log out device';
@@ -1646,18 +1682,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Avatar selected. Tap Save changes to upload it.';
 
   @override
-  String profileImagePickerFailed(String error) {
-    return 'Could not open image picker: $error';
-  }
+  String get profileImagePickerFailed => 'Could not open image picker';
 
   @override
   String get profileAvatarRemovalHint =>
       'Avatar will be removed when you tap Save changes.';
 
   @override
-  String profileUpdateFailed(String error) {
-    return 'Could not update profile: $error';
-  }
+  String get profileUpdateFailed => 'Could not update profile';
 
   @override
   String get profileLoading => 'Loading...';
@@ -1694,6 +1726,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get encryptionRecoveryKeyAccepted => 'Recovery key accepted';
+
+  @override
+  String get encryptionRecoveryKeyRejected => 'Recovery key was not accepted';
+
+  @override
+  String get encryptionStatusFailed => 'Could not load encryption status';
 
   @override
   String get encryptionEnableBackup => 'Enable backup';
@@ -1801,6 +1839,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ignoredUsersUnblocked => 'User unblocked';
 
   @override
+  String get ignoredUsersUnblockFailed => 'Could not unblock user';
+
+  @override
   String get ignoredUsersTitle => 'Blocked users';
 
   @override
@@ -1826,14 +1867,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomListSpaces => 'Spaces';
 
   @override
-  String roomListAcceptInviteFailed(String error) {
-    return 'Failed to accept invite: $error';
-  }
+  String get roomListAcceptInviteFailed => 'Failed to accept invite';
 
   @override
-  String roomListRejectInviteFailed(String error) {
-    return 'Failed to reject invite: $error';
-  }
+  String get roomListRejectInviteFailed => 'Failed to reject invite';
 
   @override
   String get roomListLeaveRoomTitle => 'Leave room?';
@@ -1847,19 +1884,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomListLeave => 'Leave';
 
   @override
-  String roomListLeaveRoomFailed(String error) {
-    return 'Failed to leave room: $error';
-  }
+  String get roomListLeaveRoomFailed => 'Failed to leave room';
 
   @override
-  String roomListPinFailed(String error) {
-    return 'Failed to update pinned room: $error';
-  }
+  String get roomListPinFailed => 'Failed to update pinned room';
 
   @override
-  String roomListDirectFlagFailed(String error) {
-    return 'Failed to update direct message flag: $error';
-  }
+  String get roomListDirectFlagFailed => 'Failed to update direct message flag';
 
   @override
   String get roomListDiscover => 'Discover';
@@ -2144,6 +2175,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String spaceJoinRoomFailed(String roomName) {
+    return 'Could not join $roomName';
+  }
+
+  @override
   String spaceLeft(String spaceName) {
     return 'Left $spaceName';
   }
@@ -2203,6 +2239,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get newRoomNameRequired => 'Room name is required';
+
+  @override
+  String get newRoomCreateFailed => 'Could not create room';
+
+  @override
+  String get newDirectChatCreateFailed => 'Could not start chat';
+
+  @override
+  String get discoverJoinFailed => 'Could not join room';
 
   @override
   String get newRoomTitle => 'New Room';
@@ -2345,6 +2390,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageAddedToStickers => 'Added to your stickers';
 
   @override
+  String get messageAddToStickersFailed => 'Could not add to your stickers';
+
+  @override
   String get messageCopied => 'Message copied';
 
   @override
@@ -2402,6 +2450,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messageReported => 'Message reported';
+
+  @override
+  String get messageReportFailed => 'Could not report message';
+
+  @override
+  String get messageResendFailed => 'Could not resend message';
+
+  @override
+  String get messageDiscardFailed => 'Could not discard message';
+
+  @override
+  String get messageDeleteFailed => 'Could not delete message';
+
+  @override
+  String get messagePinFailed => 'Could not pin message';
+
+  @override
+  String get messageUnpinFailed => 'Could not unpin message';
 
   @override
   String get messageCopyEntire => 'Copy entire message';
@@ -2638,24 +2704,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get imageEditorExit => 'Exit';
 
   @override
-  String imageEditorExportFailed(String error) {
-    return 'Could not export image: $error';
-  }
+  String get imageEditorExportFailed => 'Could not export image';
 
   @override
-  String imageEditorRestoreFailed(String error) {
-    return 'Could not restore edit history: $error';
-  }
+  String get imageEditorRestoreFailed => 'Could not restore edit history';
 
   @override
-  String imageEditorEditFailed(String error) {
-    return 'Could not edit image: $error';
-  }
+  String get imageEditorEditFailed => 'Could not edit image';
 
   @override
-  String imageEditorCropFailed(String error) {
-    return 'Could not crop image: $error';
-  }
+  String get imageEditorCropFailed => 'Could not crop image';
 
   @override
   String get imageEditorBack => 'Back';

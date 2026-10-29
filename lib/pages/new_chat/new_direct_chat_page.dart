@@ -5,6 +5,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// New direct chat page backed by Matrix user directory search and DM creation.
 class NewDirectChatPage extends StatefulWidget {
@@ -79,8 +80,12 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
       setState(() {
         _pendingUserId = null;
       });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
+      showErrorSnackBar(
+        context,
+        context.l10n.newDirectChatCreateFailed,
+        details: error.message,
+        kind: ErrorVisibility.essential,
+      );
       return;
     }
     if (!mounted) return;

@@ -74,6 +74,23 @@ void main() {
     expect(restored.shareOnlineStatus, isFalse);
   });
 
+  test(
+    'more error messages are off by default and the choice persists',
+    () async {
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+      expect(settings.showMoreErrorMessages, isFalse);
+
+      await settings.setShowMoreErrorMessages(true);
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved['showMoreErrorMessages'], isTrue);
+
+      final restored = AppSettingsController(dataDir: dataDir.path);
+      await restored.load();
+      expect(restored.showMoreErrorMessages, isTrue);
+    },
+  );
+
   test('language follows the system by default and is persisted', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);
     await settings.load();

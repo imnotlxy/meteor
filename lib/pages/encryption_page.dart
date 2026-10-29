@@ -6,6 +6,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Shows the encryption status, manages key backup and lets the user verify
 /// this device with a recovery key. Device-to-device verification lives in
@@ -152,7 +153,11 @@ class _EncryptionPageState extends State<EncryptionPage> {
   Future<void> _recoverWithKey() async {
     final recoveryKey = _recoveryKeyController.text.trim();
     if (recoveryKey.isEmpty) {
-      _showSnackBar(context.l10n.encryptionEnterRecoveryKey);
+      showErrorSnackBar(
+        context,
+        context.l10n.encryptionEnterRecoveryKey,
+        kind: ErrorVisibility.essential,
+      );
       return;
     }
 
@@ -173,7 +178,12 @@ class _EncryptionPageState extends State<EncryptionPage> {
       _recoveryKeyController.clear();
       _showSnackBar(context.l10n.encryptionRecoveryKeyAccepted);
     } else {
-      _showSnackBar(error);
+      showErrorSnackBar(
+        context,
+        context.l10n.encryptionRecoveryKeyRejected,
+        details: error,
+        kind: ErrorVisibility.essential,
+      );
     }
     _refresh();
   }
@@ -327,18 +337,24 @@ class _EncryptionPageState extends State<EncryptionPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _showStatusErrorSnackBar(String message) {
+  void _showStatusErrorSnackBar(String error) {
+    if (!mounted) return;
     final now = DateTime.now();
     final lastShownAt = _lastStatusErrorAt;
-    if (_lastStatusError == message &&
+    if (_lastStatusError == error &&
         lastShownAt != null &&
         now.difference(lastShownAt) < const Duration(seconds: 30)) {
       return;
     }
 
-    _lastStatusError = message;
+    _lastStatusError = error;
     _lastStatusErrorAt = now;
-    _showSnackBar(message);
+    showErrorSnackBar(
+      context,
+      context.l10n.encryptionStatusFailed,
+      details: error,
+      kind: ErrorVisibility.background,
+    );
   }
 }
 
