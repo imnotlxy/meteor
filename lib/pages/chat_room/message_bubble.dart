@@ -1536,7 +1536,7 @@ class _QuickReactionMenuRow extends StatelessWidget {
             enabled: canReact && !isReactionPending(emoji),
             onSelected: (emoji) => Navigator.of(context).pop(emoji),
           ),
-        IconButton.filledTonal(
+        IconButton(
           tooltip: context.l10n.messageMoreEmojis,
           iconSize: 20,
           constraints: const BoxConstraints.tightFor(
@@ -1675,22 +1675,18 @@ class _EmojiMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return InkWell(
-      borderRadius: BorderRadius.circular(size / 2),
+      customBorder: const CircleBorder(),
       onTap: enabled ? () => onSelected(emoji) : null,
-      child: AnimatedContainer(
+      child: AnimatedOpacity(
         duration: const Duration(milliseconds: 140),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: enabled
-              ? colorScheme.surfaceContainerHighest
-              : colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(size / 2),
+        opacity: enabled ? 1 : 0.5,
+        child: SizedBox.square(
+          dimension: size,
+          child: Center(
+            child: Text(emoji, style: TextStyle(fontSize: size * 0.55)),
+          ),
         ),
-        width: size,
-        height: size,
-        child: Text(emoji, style: TextStyle(fontSize: size * 0.55)),
       ),
     );
   }
