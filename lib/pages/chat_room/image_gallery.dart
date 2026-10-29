@@ -340,9 +340,9 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Image is still loading')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.galleryImageStillLoading)),
+      );
       return;
     }
 
@@ -486,7 +486,7 @@ class _GalleryToolbar extends StatelessWidget {
         child: Row(
           children: [
             IconButton(
-              tooltip: 'Back',
+              tooltip: context.l10n.galleryBack,
               style: buttonStyle,
               icon: const Icon(Icons.arrow_back),
               onPressed: onBack,
@@ -503,14 +503,14 @@ class _GalleryToolbar extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Edit',
+              tooltip: context.l10n.edit,
               style: buttonStyle,
               icon: const Icon(Icons.edit_outlined),
               onPressed: onEdit,
             ),
             const SizedBox(width: 4),
             IconButton(
-              tooltip: 'Share',
+              tooltip: context.l10n.galleryShare,
               style: buttonStyle,
               icon: const Icon(Icons.ios_share_outlined),
               onPressed: () {},

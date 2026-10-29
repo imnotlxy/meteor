@@ -1,3 +1,4 @@
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/json.dart';
 
 /// One-line preview of a thread root or thread reply.
@@ -42,8 +43,8 @@ class ChatThreadSummary {
 
   const ChatThreadSummary({required this.replyCount, this.latestReply});
 
-  String get replyCountLabel =>
-      replyCount == 1 ? '1 reply' : '$replyCount replies';
+  String replyCountLabel(AppLocalizations l10n) =>
+      l10n.threadReplyCount(replyCount);
 
   /// Decodes `ChatThreadSummaryData` from `native/hub/src/dto/messages.rs`.
   factory ChatThreadSummary.fromJson(JsonMap json) {

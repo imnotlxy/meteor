@@ -733,7 +733,7 @@ class _MessageBubble extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
                   child: Text(
-                    'Read by ${readReceipts.length}',
+                    sheetContext.l10n.messageReadBy(readReceipts.length),
                     style: Theme.of(sheetContext).textTheme.titleMedium,
                   ),
                 ),
@@ -868,6 +868,7 @@ class _MessageBubble extends StatelessWidget {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
     try {
       final packs = await Hub.addImageToUserPack(
         image: ImagePackImage(
@@ -882,7 +883,7 @@ class _MessageBubble extends StatelessWidget {
       );
       _ImagePackStore.instance.store(roomId, packs);
       messenger.showSnackBar(
-        const SnackBar(content: Text('Added to your stickers')),
+        SnackBar(content: Text(l10n.messageAddedToStickers)),
       );
     } on HubException catch (error) {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
@@ -915,7 +916,7 @@ class _MessageBubble extends StatelessWidget {
     await Clipboard.setData(ClipboardData(text: message.body));
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Message copied')));
+          .showSnackBar(SnackBar(content: Text(context.l10n.messageCopied)));
     }
   }
 
@@ -923,6 +924,7 @@ class _MessageBubble extends StatelessWidget {
     BuildContext context,
     Offset position,
   ) {
+    final l10n = context.l10n;
     return showPopDialogMenu<Object>(
       context: context,
       position: _menuPosition(position),
@@ -940,50 +942,50 @@ class _MessageBubble extends StatelessWidget {
         ],
         [
           if (message.eventId != null)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.reply,
               icon: Icons.reply_rounded,
-              label: 'Reply',
+              label: l10n.messageActionReply,
             ),
           if (onReplyInThread != null &&
               message.eventId != null &&
               message.sendState == null)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.replyInThread,
               icon: Icons.forum_outlined,
-              label: 'Reply in thread',
+              label: l10n.messageActionReplyInThread,
             ),
           if (message.canEdit && message.eventId != null)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.edit,
               icon: Icons.edit_rounded,
-              label: 'Edit',
+              label: l10n.edit,
             ),
         ],
         [
           if (message.body.isNotEmpty && !message.isSticker) ...[
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.copy,
               icon: Icons.copy_outlined,
-              label: 'Copy message',
+              label: l10n.messageActionCopy,
             ),
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.selectText,
               icon: Icons.text_fields_rounded,
-              label: 'Select text',
+              label: l10n.messageActionSelectText,
             ),
           ],
           if (message.canForward)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.forward,
               icon: Icons.forward_outlined,
-              label: 'Forward',
+              label: l10n.messageActionForward,
             ),
           if (MessageSelectionController.isSelectable(message))
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.select,
               icon: Icons.check_circle_outline,
-              label: 'Select',
+              label: l10n.messageActionSelect,
             ),
           if (message.canPin && message.eventId != null)
             PopDialogMenuItem(
@@ -993,35 +995,37 @@ class _MessageBubble extends StatelessWidget {
               icon: message.isPinned
                   ? Icons.push_pin_outlined
                   : Icons.push_pin_rounded,
-              label: message.isPinned ? 'Unpin' : 'Pin',
+              label: message.isPinned
+                  ? l10n.messageActionUnpin
+                  : l10n.messageActionPin,
             ),
           if (message.isSticker && message.plainImageUrl != null)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.addToMyStickers,
               icon: Icons.bookmark_add_outlined,
-              label: 'Add to my stickers',
+              label: l10n.messageActionAddToStickers,
             ),
           if (message.hasAudio &&
               _MessageAudioTranscriptionRepository.isSupported)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.transcribeAudio,
               icon: Icons.record_voice_over_outlined,
-              label: 'Transcribe audio',
+              label: l10n.messageActionTranscribe,
             ),
         ],
         [
           if (!message.isMe && !message.isSystem && message.eventId != null)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.report,
               icon: Icons.flag_outlined,
-              label: 'Report message',
+              label: l10n.messageActionReport,
               destructive: true,
             ),
           if (message.canDelete && message.eventId != null)
-            const PopDialogMenuItem(
+            PopDialogMenuItem(
               value: _MessageContextAction.delete,
               icon: Icons.delete_outline,
-              label: 'Delete message',
+              label: l10n.messageActionDelete,
               destructive: true,
             ),
         ],
@@ -1035,29 +1039,28 @@ class _MessageBubble extends StatelessWidget {
       return;
     }
 
+    final l10n = context.l10n;
     final reasonController = TextEditingController();
     final shouldReport = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Report message?'),
+        title: Text(l10n.messageReportTitle),
         content: SizedBox(
           width: 420,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'This sends the message and your reason to your homeserver administrators.',
-              ),
+              Text(l10n.messageReportExplanation),
               const SizedBox(height: 16),
               TextField(
                 controller: reasonController,
                 autofocus: true,
                 maxLength: 500,
                 maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: 'Reason (optional)',
-                  hintText: 'Describe why this message is inappropriate',
+                decoration: InputDecoration(
+                  labelText: l10n.messageReportReasonLabel,
+                  hintText: l10n.messageReportReasonHint,
                 ),
               ),
             ],
@@ -1066,11 +1069,11 @@ class _MessageBubble extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Report'),
+            child: Text(l10n.messageReportConfirm),
           ),
         ],
       ),
@@ -1094,8 +1097,9 @@ class _MessageBubble extends StatelessWidget {
     if (!context.mounted) {
       return;
     }
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(error ?? 'Message reported')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? context.l10n.messageReported)),
+    );
   }
 
   Future<void> _showTextSelectionSheet(BuildContext context) {
@@ -1125,12 +1129,12 @@ class _MessageBubble extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        'Select text',
+                        context.l10n.messageActionSelectText,
                         style: Theme.of(sheetContext).textTheme.titleMedium,
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Copy entire message',
+                      tooltip: context.l10n.messageCopyEntire,
                       onPressed: () async {
                         Navigator.pop(sheetContext);
                         await _copyMessageBody(context);
@@ -1140,7 +1144,7 @@ class _MessageBubble extends StatelessWidget {
                   ],
                 ),
                 Text(
-                  'Long press a word, then drag the handles.',
+                  context.l10n.messageSelectTextHint,
                   style: Theme.of(sheetContext).textTheme.bodySmall
                       ?.copyWith(color: colorScheme.onSurfaceVariant),
                 ),
@@ -1293,7 +1297,7 @@ class _PollMessageContent extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                _pollStatusText(poll),
+                _pollStatusText(context.l10n, poll),
                 style: _scaledChatTextStyle(
                   textTheme.bodySmall?.copyWith(
                         color: message.isMe
@@ -1320,7 +1324,7 @@ class _PollMessageContent extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                child: const Text('End poll'),
+                child: Text(context.l10n.messagePollEnd),
               ),
             ],
           ],
@@ -1329,17 +1333,15 @@ class _PollMessageContent extends StatelessWidget {
     );
   }
 
-  String _pollStatusText(ChatPoll poll) {
+  String _pollStatusText(AppLocalizations l10n, ChatPoll poll) {
+    final votes = l10n.messagePollVotes(poll.totalVotes);
     if (poll.isClosed) {
-      final voteText = poll.totalVotes == 1
-          ? '1 vote'
-          : '${poll.totalVotes} votes';
-      return 'Poll ended · $voteText';
+      return l10n.messagePollEnded(votes);
     }
     if (!poll.resultsVisible) {
-      return 'Results hidden until poll ends';
+      return l10n.messagePollResultsHidden;
     }
-    return poll.totalVotes == 1 ? '1 vote' : '${poll.totalVotes} votes';
+    return votes;
   }
 }
 
@@ -1512,7 +1514,7 @@ class _QuickReactionMenuRow extends StatelessWidget {
             onSelected: (emoji) => Navigator.of(context).pop(emoji),
           ),
         IconButton.filledTonal(
-          tooltip: 'More emojis',
+          tooltip: context.l10n.messageMoreEmojis,
           iconSize: 20,
           constraints: const BoxConstraints.tightFor(
             width: _buttonSize,
@@ -1563,7 +1565,7 @@ class _EmojiPickerMenu extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'React with emoji',
+                      context.l10n.messageReactWithEmoji,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: colorScheme.onSurface,
@@ -1580,9 +1582,9 @@ class _EmojiPickerMenu extends StatelessWidget {
               unselectedLabelColor: colorScheme.onSurfaceVariant,
               indicatorColor: colorScheme.primary,
               tabs: [
-                const Tab(text: 'Custom'),
+                Tab(text: context.l10n.messageCustomEmojiTab),
                 for (final category in _emojiCategories)
-                  Tab(text: category.label),
+                  Tab(text: category.kind.label(context.l10n)),
               ],
             ),
             Expanded(
@@ -1807,7 +1809,7 @@ class _ImageReactionKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = reaction.label;
+    final label = reaction.label(context.l10n);
     return Tooltip(
       message: label,
       excludeFromSemantics: true,
@@ -1861,7 +1863,7 @@ class _SendStatusSlot extends StatelessWidget {
     final indicator = switch (state) {
       ChatMessageSendState.sending => Semantics(
         key: const ValueKey(ChatMessageSendState.sending),
-        label: 'Sending',
+        label: context.l10n.messageSending,
         child: SizedBox(
           width: 14,
           height: 14,
@@ -1874,7 +1876,7 @@ class _SendStatusSlot extends StatelessWidget {
       ChatMessageSendState.failed => Semantics(
         key: const ValueKey(ChatMessageSendState.failed),
         button: true,
-        label: 'Not delivered. Show options.',
+        label: context.l10n.messageNotDeliveredShowOptions,
         child: GestureDetector(
           onTap: onTapFailed,
           child: Icon(Icons.error_rounded, size: 20, color: colorScheme.error),
@@ -1912,7 +1914,7 @@ class _SendFailedCaption extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Text(
-          'Not delivered · Tap to retry',
+          context.l10n.messageNotDeliveredTapToRetry,
           style: theme.textTheme.labelSmall?.copyWith(
             color: theme.colorScheme.error,
           ),
@@ -1930,16 +1932,14 @@ class _DeleteMessageDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     return AlertDialog(
-      title: Text(count == 1 ? 'Delete message?' : 'Delete $count messages?'),
-      content: Text(
-        '${count == 1 ? 'The message' : 'These messages'} will be removed for '
-        'everyone in this room. This cannot be undone.',
-      ),
+      title: Text(l10n.messageDeleteTitle(count)),
+      content: Text(l10n.messageDeleteExplanation(count)),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -1947,7 +1947,7 @@ class _DeleteMessageDialog extends StatelessWidget {
             foregroundColor: colorScheme.onError,
           ),
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Delete'),
+          child: Text(l10n.delete),
         ),
       ],
     );
@@ -1970,7 +1970,7 @@ class _UnsentMessageActionsSheet extends StatelessWidget {
         children: [
           ListTile(
             leading: const Icon(Icons.refresh_rounded),
-            title: const Text('Retry'),
+            title: Text(context.l10n.retry),
             onTap: () => onSelected(_UnsentMessageAction.retry),
           ),
           ListTile(
@@ -1978,7 +1978,10 @@ class _UnsentMessageActionsSheet extends StatelessWidget {
               Icons.delete_outline_rounded,
               color: colorScheme.error,
             ),
-            title: Text('Delete', style: TextStyle(color: colorScheme.error)),
+            title: Text(
+              context.l10n.delete,
+              style: TextStyle(color: colorScheme.error),
+            ),
             onTap: () => onSelected(_UnsentMessageAction.discard),
           ),
         ],
@@ -2011,11 +2014,9 @@ class _ReadReceiptIndicator extends StatelessWidget {
     final stackWidth =
         _avatarDiameter +
         math.max(0, circleCount - 1) * (_avatarDiameter - _avatarOverlap);
-    final label = readers.length == 1 ? 'Read' : '${readers.length} read';
-
     return Semantics(
       button: true,
-      label: '$label. Show readers.',
+      label: context.l10n.messageReadIndicator(readers.length),
       child: Tooltip(
         message: readers.map((reader) => reader.displayName).join(', '),
         child: InkWell(
@@ -2159,14 +2160,14 @@ class _MessageBubbleFooter extends StatelessWidget {
       children: [
         if (message.isPinned) ...[
           Tooltip(
-            message: 'Pinned',
+            message: context.l10n.messagePinned,
             child: Icon(Icons.push_pin, size: iconSize, color: foreground),
           ),
           const SizedBox(width: _iconGap),
         ],
         if (message.isEdited) ...[
           Tooltip(
-            message: 'Edited',
+            message: context.l10n.messageEdited,
             child: Icon(Icons.edit_rounded, size: iconSize, color: foreground),
           ),
           const SizedBox(width: _iconGap),
@@ -2356,8 +2357,9 @@ class _BubbleReplyPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final title = message?.senderName ?? 'Original message';
-    final preview = message?.previewText ?? 'Message not loaded';
+    final l10n = context.l10n;
+    final title = message?.senderName ?? l10n.messageOriginal;
+    final preview = message?.previewText(l10n) ?? l10n.messageNotLoaded;
     final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
     final background = isMe
         ? colorScheme.onPrimary.withValues(alpha: 0.14)
@@ -2368,7 +2370,7 @@ class _BubbleReplyPreview extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Jump to replied message',
+      label: l10n.messageJumpToReplied,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
@@ -2637,7 +2639,7 @@ class _AudioTranscriptionContentState
         : colorScheme.outlineVariant.withValues(alpha: 0.72);
     final isLoading = _snapshot.status == _AudioTranscriptionStatus.loading;
     final isError = _snapshot.status == _AudioTranscriptionStatus.error;
-    final body = _snapshot.text ?? _snapshot.message ?? '';
+    final body = _snapshot.text ?? _snapshot.message(context.l10n) ?? '';
 
     return Padding(
       padding: const EdgeInsets.only(top: 10),
@@ -2674,7 +2676,9 @@ class _AudioTranscriptionContentState
                     ),
                   const SizedBox(width: 6),
                   Text(
-                    isError ? 'Transcription unavailable' : 'Transcript',
+                    isError
+                        ? context.l10n.transcriptionUnavailable
+                        : context.l10n.transcriptionTitle,
                     style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: subtleForeground,
                       fontWeight: FontWeight.w700,
@@ -2955,9 +2959,9 @@ class _AudioPlayerSurface extends StatelessWidget {
                     const SizedBox(width: 4),
                     Text(
                       hasError
-                          ? 'Unable to load'
+                          ? context.l10n.audioUnableToLoad
                           : isLoading
-                          ? 'Loading audio…'
+                          ? context.l10n.audioLoading
                           : _formatAudioTime(position, duration),
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: subtleForeground,
@@ -3485,7 +3489,7 @@ class _ParticipantAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Open $name profile',
+      label: context.l10n.messageOpenProfileOf(name),
       child: Material(
         color: Colors.transparent,
         shape: const CircleBorder(),
@@ -3521,16 +3525,16 @@ class _ParticipantAvatar extends StatelessWidget {
         position.dx,
         position.dy,
       ),
-      items: const [
+      items: [
         PopDialogMenuItem(
           value: _AvatarAction.profile,
           icon: Icons.person_outline_rounded,
-          label: 'Profile',
+          label: context.l10n.messageAvatarProfile,
         ),
         PopDialogMenuItem(
           value: _AvatarAction.mention,
           icon: Icons.alternate_email_rounded,
-          label: 'Mention',
+          label: context.l10n.messageAvatarMention,
         ),
       ],
     );

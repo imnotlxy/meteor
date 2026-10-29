@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -211,7 +213,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       _isLoadingMore = false;
 
       if (page == null) {
-        _error = error ?? 'Message search failed';
+        _error = error ?? context.l10n.messageSearchFailed;
         return;
       }
 
@@ -237,7 +239,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      appBar: AppBar(title: const Text('Search messages')),
+      appBar: AppBar(title: Text(context.l10n.messageSearchTitle)),
       body: Column(
         children: [
           _SearchBar(
@@ -295,14 +297,14 @@ class _SearchBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return SearchBar(
       controller: controller,
-      hintText: 'Search messages',
+      hintText: context.l10n.messageSearchTitle,
       onChanged: onChanged,
       onSubmitted: (_) => onSubmitted,
       leading: const Icon(Icons.search),
       trailing: [
         IconButton(
           icon: Icon(Icons.close),
-          tooltip: 'Clear search',
+          tooltip: context.l10n.messageSearchClear,
           onPressed: onClear,
         ),
       ],
@@ -324,6 +326,7 @@ class _SearchOptionsBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return Material(
       color: colorScheme.surface,
@@ -335,7 +338,7 @@ class _SearchOptionsBar extends StatelessWidget {
             alignment: AlignmentDirectional.centerStart,
             child: PopupMenuButton<int>(
               initialValue: selectedLimit,
-              tooltip: 'Search range',
+              tooltip: l10n.messageSearchRange,
               onSelected: onSelected,
               itemBuilder: (context) => [
                 for (final option in options)
@@ -350,7 +353,7 @@ class _SearchOptionsBar extends StatelessWidget {
                               : null,
                         ),
                         const SizedBox(width: 8),
-                        Text(_formatBackwardsLimit(option)),
+                        Text(_formatBackwardsLimit(l10n, option)),
                       ],
                     ),
                   ),
@@ -367,7 +370,9 @@ class _SearchOptionsBar extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'Look back: ${_formatBackwardsLimit(selectedLimit)}',
+                      l10n.messageSearchLookBack(
+                        _formatBackwardsLimit(l10n, selectedLimit),
+                      ),
                       style: Theme.of(context).textTheme.labelLarge
                           ?.copyWith(color: colorScheme.onSurfaceVariant),
                     ),
@@ -487,7 +492,7 @@ class _NoSearchResultsState extends StatelessWidget {
 
     return Center(
       child: Text(
-        'No messages found',
+        context.l10n.messageSearchNoResults,
         style: Theme.of(context).textTheme.bodyMedium
             ?.copyWith(color: colorScheme.onSurfaceVariant),
       ),
@@ -522,7 +527,7 @@ class _SearchErrorState extends StatelessWidget {
             const SizedBox(height: 12),
             TextButton.icon(
               icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
+              label: Text(context.l10n.retry),
               onPressed: onRetry,
             ),
           ],
@@ -576,7 +581,7 @@ class _SearchFooter extends StatelessWidget {
                     ?.copyWith(color: colorScheme.error),
               ),
             ),
-            TextButton(onPressed: onRetry, child: const Text('Retry')),
+            TextButton(onPressed: onRetry, child: Text(context.l10n.retry)),
           ],
         ),
       );
@@ -629,7 +634,7 @@ class _MessageSearchResultTile extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Text(
-            _formatSearchTimestamp(message.timestamp),
+            _formatSearchTimestamp(context.l10n, message.timestamp),
             style: _scaledTextStyleOrNull(
               textTheme.labelSmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
@@ -646,7 +651,7 @@ class _MessageSearchResultTile extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           text: _highlightedSnippet(
             context: context,
-            text: _searchSnippet(message),
+            text: _searchSnippet(context.l10n, message),
             query: query,
             chatFontScale: chatFontScale,
           ),
@@ -768,16 +773,18 @@ class _TextRange {
   const _TextRange(this.start, this.end);
 }
 
-String _searchSnippet(ChatMessage message) {
+String _searchSnippet(AppLocalizations l10n, ChatMessage message) {
   final body = message.body.trim().replaceAll(RegExp(r'\s+'), ' ');
-  return body.isEmpty ? message.previewText : body;
+  return body.isEmpty ? message.previewText(l10n) : body;
 }
 
-String _formatBackwardsLimit(int value) {
-  return value >= 1000 ? '${value ~/ 1000}k messages' : '$value messages';
+String _formatBackwardsLimit(AppLocalizations l10n, int value) {
+  return l10n.messageSearchMessageCount(
+    NumberFormat.compact(locale: l10n.localeName).format(value),
+  );
 }
 
-String _formatSearchTimestamp(DateTime timestamp) {
+String _formatSearchTimestamp(AppLocalizations l10n, DateTime timestamp) {
   final now = DateTime.now();
   final isToday =
       timestamp.year == now.year &&
@@ -788,7 +795,7 @@ String _formatSearchTimestamp(DateTime timestamp) {
     return time;
   }
 
-  return '${timestamp.month}/${timestamp.day} $time';
+  return '${DateFormat.Md(l10n.localeName).format(timestamp)} $time';
 }
 
 String _twoDigit(int value) => value.toString().padLeft(2, '0');

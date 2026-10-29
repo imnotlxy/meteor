@@ -1,4 +1,7 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_media.dart';
 
@@ -12,13 +15,15 @@ ChatMessage _message({String body = '', String? fileSource}) => ChatMessage(
   timestamp: DateTime(2026),
 );
 
+final l10n = lookupAppLocalizations(const Locale('en'));
+
 void main() {
   group('ChatMessage.hasAttachment', () {
     test('is true for file messages, whose edits replace the caption', () {
       final message = _message(fileSource: '{"url":"mxc://localhost/f"}');
 
       expect(message.hasAttachment, isTrue);
-      expect(message.previewText, 'File: report.pdf');
+      expect(message.previewText(l10n), 'File: report.pdf');
     });
 
     test('is false for text messages', () {
@@ -66,7 +71,7 @@ void main() {
       timestamp: DateTime(2026),
     );
 
-    expect(message.previewText, 'Sticker');
+    expect(message.previewText(l10n), 'Sticker');
     expect(message.plainImageUrl, 'mxc://localhost/cat');
   });
 
@@ -128,7 +133,7 @@ void main() {
 
     expect(message.isSpoiler, isTrue);
     expect(message.spoilerReason, 'ending of the book');
-    expect(message.previewText, 'Image');
+    expect(message.previewText(l10n), 'Image');
   });
 
   test('decodes media spoiler flags of gallery items', () {

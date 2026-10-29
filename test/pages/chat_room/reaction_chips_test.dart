@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/widgets/mxc_image.dart';
@@ -35,6 +36,7 @@ void main() {
 
   Widget buildChips(List<ChatMessageReaction> reactions) {
     return MaterialApp(
+      localizationsDelegates: appLocalizationsDelegates,
       home: Scaffold(
         body: Center(
           child: messageReactionChipsForTesting(

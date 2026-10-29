@@ -2,98 +2,74 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/services/push/push_provider.dart';
 
 /// Describes one selectable application accent color.
 class AppAccentColor {
-  const AppAccentColor({
-    required this.id,
-    required this.label,
-    required this.seedColor,
-  });
+  const AppAccentColor({required this.id, required this.seedColor});
 
   final String id;
-  final String label;
   final Color seedColor;
 
-  static const red = AppAccentColor(
-    id: 'red',
-    label: 'Red',
-    seedColor: Color(0xFFD32F2F),
-  );
-  static const rose = AppAccentColor(
-    id: 'rose',
-    label: 'Rose',
-    seedColor: Color(0xFFC2185B),
-  );
-  static const pink = AppAccentColor(
-    id: 'pink',
-    label: 'Pink',
-    seedColor: Color(0xFFEC407A),
-  );
+  String label(AppLocalizations l10n) => switch (id) {
+    'red' => l10n.accentColorRed,
+    'rose' => l10n.accentColorRose,
+    'pink' => l10n.accentColorPink,
+    'purple' => l10n.accentColorPurple,
+    'violet' => l10n.accentColorViolet,
+    'indigo' => l10n.accentColorIndigo,
+    'blue' => l10n.accentColorBlue,
+    'sky' => l10n.accentColorSky,
+    'cyan' => l10n.accentColorCyan,
+    'teal' => l10n.accentColorTeal,
+    'green' => l10n.accentColorGreen,
+    'lime' => l10n.accentColorLime,
+    'amber' => l10n.accentColorAmber,
+    'orange' => l10n.accentColorOrange,
+    'deepOrange' => l10n.accentColorDeepOrange,
+    'slate' => l10n.accentColorSlate,
+    _ => id,
+  };
+
+  static const red = AppAccentColor(id: 'red', seedColor: Color(0xFFD32F2F));
+  static const rose = AppAccentColor(id: 'rose', seedColor: Color(0xFFC2185B));
+  static const pink = AppAccentColor(id: 'pink', seedColor: Color(0xFFEC407A));
   static const purple = AppAccentColor(
     id: 'purple',
-    label: 'Purple',
     seedColor: Color(0xFF7B1FA2),
   );
   static const violet = AppAccentColor(
     id: 'violet',
-    label: 'Violet',
     seedColor: Color(0xFF5E35B1),
   );
   static const indigo = AppAccentColor(
     id: 'indigo',
-    label: 'Indigo',
     seedColor: Color(0xFF3949AB),
   );
-  static const blue = AppAccentColor(
-    id: 'blue',
-    label: 'Blue',
-    seedColor: Color(0xFF1976D2),
-  );
-  static const sky = AppAccentColor(
-    id: 'sky',
-    label: 'Sky',
-    seedColor: Color(0xFF0288D1),
-  );
-  static const cyan = AppAccentColor(
-    id: 'cyan',
-    label: 'Cyan',
-    seedColor: Color(0xFF0097A7),
-  );
-  static const teal = AppAccentColor(
-    id: 'teal',
-    label: 'Teal',
-    seedColor: Color(0xFF00897B),
-  );
+  static const blue = AppAccentColor(id: 'blue', seedColor: Color(0xFF1976D2));
+  static const sky = AppAccentColor(id: 'sky', seedColor: Color(0xFF0288D1));
+  static const cyan = AppAccentColor(id: 'cyan', seedColor: Color(0xFF0097A7));
+  static const teal = AppAccentColor(id: 'teal', seedColor: Color(0xFF00897B));
   static const green = AppAccentColor(
     id: 'green',
-    label: 'Green',
     seedColor: Color(0xFF388E3C),
   );
-  static const lime = AppAccentColor(
-    id: 'lime',
-    label: 'Lime',
-    seedColor: Color(0xFF7CB342),
-  );
+  static const lime = AppAccentColor(id: 'lime', seedColor: Color(0xFF7CB342));
   static const amber = AppAccentColor(
     id: 'amber',
-    label: 'Amber',
     seedColor: Color(0xFFFFB300),
   );
   static const orange = AppAccentColor(
     id: 'orange',
-    label: 'Orange',
     seedColor: Color(0xFFF57C00),
   );
   static const deepOrange = AppAccentColor(
     id: 'deepOrange',
-    label: 'Deep orange',
     seedColor: Color(0xFFE64A19),
   );
   static const slate = AppAccentColor(
     id: 'slate',
-    label: 'Slate',
     seedColor: Color(0xFF546E7A),
   );
 
@@ -126,6 +102,33 @@ class AppAccentColor {
   }
 }
 
+/// The user's preferred UI language.
+enum AppLanguage {
+  system('system', null),
+  english('en', Locale('en')),
+  simplifiedChinese(
+    'zh_Hans',
+    Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+  );
+
+  const AppLanguage(this.id, this.locale);
+
+  /// The value persisted in the settings file.
+  final String id;
+
+  /// `null` follows the system locales.
+  final Locale? locale;
+
+  static AppLanguage byId(Object? id) {
+    for (final language in values) {
+      if (language.id == id) {
+        return language;
+      }
+    }
+    return system;
+  }
+}
+
 /// Loads, exposes, and persists user-facing application preferences.
 class AppSettingsController extends ChangeNotifier {
   AppSettingsController({required this.dataDir});
@@ -137,6 +140,7 @@ class AppSettingsController extends ChangeNotifier {
 
   final String dataDir;
   ThemeMode _themeMode = ThemeMode.system;
+  AppLanguage _language = AppLanguage.system;
   AppAccentColor _accentColor = AppAccentColor.blue;
   bool _usePureBackground = false;
   double _chatFontScale = defaultChatFontScale;
@@ -150,6 +154,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _isDisposed = false;
 
   ThemeMode get themeMode => _themeMode;
+  AppLanguage get language => _language;
   AppAccentColor get accentColor => _accentColor;
   bool get usePureBackground => _usePureBackground;
   double get chatFontScale => _chatFontScale;
@@ -181,6 +186,7 @@ class AppSettingsController extends ChangeNotifier {
       final settingsJson = jsonDecode(content);
       if (settingsJson is Map<String, Object?>) {
         _themeMode = _themeModeFromJson(settingsJson['themeMode']);
+        _language = AppLanguage.byId(settingsJson['language']);
         _accentColor = AppAccentColor.byId(
           settingsJson['accentColor'] as String?,
         );
@@ -202,6 +208,7 @@ class AppSettingsController extends ChangeNotifier {
       }
     } catch (_) {
       _themeMode = ThemeMode.system;
+      _language = AppLanguage.system;
       _accentColor = AppAccentColor.blue;
       _usePureBackground = false;
       _chatFontScale = defaultChatFontScale;
@@ -230,6 +237,24 @@ class AppSettingsController extends ChangeNotifier {
       await _save();
     } catch (_) {
       _themeMode = previousThemeMode;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
+  Future<void> setLanguage(AppLanguage language) async {
+    if (_language == language) {
+      return;
+    }
+
+    final previousLanguage = _language;
+    _language = language;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _language = previousLanguage;
       _notifySettingsChanged();
       rethrow;
     }
@@ -430,6 +455,7 @@ class AppSettingsController extends ChangeNotifier {
     await _settingsFile.writeAsString(
       jsonEncode(<String, Object?>{
         'themeMode': _themeMode.name,
+        'language': _language.id,
         'accentColor': _accentColor.id,
         'usePureBackground': _usePureBackground,
         'chatFontScale': _chatFontScale,

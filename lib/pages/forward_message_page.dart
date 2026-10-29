@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -139,7 +140,7 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
         targetRoomIds: _selectedRooms.keys.toList(),
       );
       if (!mounted) return;
-      final summary = describeForwardResult(result, roomNames);
+      final summary = describeForwardResult(context.l10n, result, roomNames);
       if (result.targets.any((target) => target.forwardedCount > 0)) {
         Navigator.of(context).pop(summary);
         return;
@@ -160,12 +161,13 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
   @override
   Widget build(BuildContext context) {
     final visibleRooms = _visibleRooms;
+    final l10n = context.l10n;
     return ScaffoldMessenger(
       key: _scaffoldMessengerKey,
       child: Scaffold(
         appBar: AppBar(
           leading: const CloseButton(),
-          title: const Text('Forward'),
+          title: Text(l10n.forwardTitle),
         ),
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -178,13 +180,13 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SearchBar(
                 controller: _searchController,
-                hintText: 'Search chats',
+                hintText: l10n.forwardSearchHint,
                 leading: const Icon(Icons.search),
                 elevation: const WidgetStatePropertyAll(0),
                 trailing: [
                   if (_query.isNotEmpty)
                     IconButton(
-                      tooltip: 'Clear search',
+                      tooltip: l10n.clearSearch,
                       icon: const Icon(Icons.close),
                       onPressed: _searchController.clear,
                     ),
@@ -229,7 +231,9 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
           return Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Text(
-              _query.isEmpty ? 'Recent chats' : 'Results',
+              _query.isEmpty
+                  ? context.l10n.forwardRecentChats
+                  : context.l10n.forwardSearchResults,
               style: Theme.of(context).textTheme.titleSmall
                   ?.copyWith(color: Theme.of(context).colorScheme.primary),
             ),
@@ -269,36 +273,47 @@ int _compareRooms(RoomSummary left, RoomSummary right) {
 
 /// Snackbar text for a forward result, naming the chats that failed.
 String describeForwardResult(
+  AppLocalizations l10n,
   ForwardMessagesResult result,
   Map<String, String> roomNames,
 ) {
   final targetCount = result.targets.length;
   final failed = result.failedTargets.toList();
   final skipped = result.skippedEventIds.length;
-  final skippedNote = skipped == 0
-      ? ''
-      : ' ${_plural(skipped, 'message')} could not be forwarded.';
+  String withSkippedNote(String summary) => skipped == 0
+      ? summary
+      : l10n.forwardResultWithSkipped(
+          summary,
+          l10n.forwardSkippedMessages(skipped),
+        );
 
   if (failed.isEmpty) {
-    final destination = targetCount == 1
-        ? roomNames[result.targets.single.roomId] ?? '1 chat'
-        : '$targetCount chats';
-    return 'Forwarded to $destination.$skippedNote';
+    final singleName = targetCount == 1
+        ? roomNames[result.targets.single.roomId]
+        : null;
+    return withSkippedNote(
+      singleName != null
+          ? l10n.forwardedToChat(singleName)
+          : l10n.forwardedToChats(targetCount),
+    );
   }
 
   final failedNames = failed
       .map((target) => roomNames[target.roomId] ?? target.roomId)
-      .join(', ');
+      .join(l10n.forwardChatListSeparator);
   if (failed.length == targetCount) {
-    final reason = failed.length == 1 ? ': ${failed.single.error}' : '';
-    return "Couldn't forward to $failedNames$reason";
+    return failed.length == 1
+        ? l10n.forwardFailedWithReason(failedNames, failed.single.error ?? '')
+        : l10n.forwardFailed(failedNames);
   }
-  return 'Forwarded to ${targetCount - failed.length} of $targetCount chats. '
-      "Couldn't forward to $failedNames.$skippedNote";
+  return withSkippedNote(
+    l10n.forwardPartiallyFailed(
+      targetCount,
+      targetCount - failed.length,
+      failedNames,
+    ),
+  );
 }
-
-String _plural(int count, String noun) =>
-    '$count ${count == 1 ? noun : '${noun}s'}';
 
 class _ForwardPreviewCard extends StatelessWidget {
   const _ForwardPreviewCard({required this.messages});
@@ -321,15 +336,19 @@ class _ForwardPreviewCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final l10n = context.l10n;
     final first = messages.first;
     final title = messages.length > 1
-        ? '${messages.length} messages'
+        ? l10n.forwardMessageCount(messages.length)
         : first.isMe
-        ? 'Your message'
-        : 'Message from ${first.senderName}';
+        ? l10n.forwardYourMessage
+        : l10n.forwardMessageFrom(first.senderName);
     final preview = messages.length == 1
-        ? first.previewText
-        : '${first.senderName}: ${first.previewText}';
+        ? first.previewText(l10n)
+        : l10n.forwardPreviewWithSender(
+            first.senderName,
+            first.previewText(l10n),
+          );
 
     return Card.filled(
       margin: EdgeInsets.zero,
@@ -398,7 +417,9 @@ class _SelectedRoomChips extends StatelessWidget {
               radius: 12,
             ),
             label: Text(room.name),
-            deleteButtonTooltipMessage: 'Remove ${room.name}',
+            deleteButtonTooltipMessage: context.l10n.forwardRemoveChat(
+              room.name,
+            ),
             onDeleted: () => onRemove(room),
           );
         },
@@ -420,10 +441,10 @@ class _ForwardTargetTile extends StatelessWidget {
   final bool enabled;
   final VoidCallback onTap;
 
-  String? get _subtitle {
-    if (room.isDirect) return 'Direct chat';
+  String? _subtitle(AppLocalizations l10n) {
+    if (room.isDirect) return l10n.forwardDirectChat;
     if (room.activeMembersCount > 0) {
-      return _plural(room.activeMembersCount, 'member');
+      return l10n.forwardMemberCount(room.activeMembersCount);
     }
     return null;
   }
@@ -431,7 +452,7 @@ class _ForwardTargetTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final subtitle = _subtitle;
+    final subtitle = _subtitle(context.l10n);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: ListTile(
@@ -517,9 +538,7 @@ class _ForwardButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = targetCount == 1
-        ? 'Forward to 1 chat'
-        : 'Forward to $targetCount chats';
+    final l10n = context.l10n;
     return AnimatedScale(
       scale: targetCount == 0 ? 0 : 1,
       duration: const Duration(milliseconds: 200),
@@ -532,7 +551,11 @@ class _ForwardButton extends StatelessWidget {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(Icons.send),
-        label: Text(isForwarding ? 'Forwarding…' : label),
+        label: Text(
+          isForwarding
+              ? l10n.forwardInProgress
+              : l10n.forwardToChats(targetCount),
+        ),
       ),
     );
   }
@@ -557,7 +580,9 @@ class _EmptyRoomList extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            isSearching ? 'No matching chats' : 'No chats available',
+            isSearching
+                ? context.l10n.forwardNoMatchingChats
+                : context.l10n.forwardNoChats,
             style: Theme.of(context).textTheme.bodyLarge
                 ?.copyWith(color: colorScheme.onSurfaceVariant),
           ),

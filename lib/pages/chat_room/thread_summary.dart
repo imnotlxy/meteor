@@ -24,11 +24,12 @@ class _ThreadSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final replyCountLabel = summary.replyCountLabel;
+    final l10n = context.l10n;
+    final replyCountLabel = summary.replyCountLabel(l10n);
 
     return Semantics(
       button: true,
-      label: 'Open thread, $replyCountLabel',
+      label: l10n.threadOpenSemantics(replyCountLabel),
       excludeSemantics: true,
       child: Material(
         color: colorScheme.surfaceContainerLow,

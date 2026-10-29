@@ -217,7 +217,10 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   }
 
   String get _completionLabel {
-    return widget.entryPoint == _ImageEditorEntryPoint.send ? 'Send' : 'Save';
+    final l10n = context.l10n;
+    return widget.entryPoint == _ImageEditorEntryPoint.send
+        ? l10n.imageEditorSend
+        : l10n.save;
   }
 
   IconData get _completionIcon {
@@ -231,16 +234,16 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       final shouldExit = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Discard edits?'),
-          content: const Text('Your changes will be lost if you leave.'),
+          title: Text(context.l10n.imageEditorDiscardTitle),
+          content: Text(context.l10n.imageEditorDiscardMessage),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Stay'),
+              child: Text(context.l10n.imageEditorStay),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Exit'),
+              child: Text(context.l10n.imageEditorExit),
             ),
           ],
         ),
@@ -280,9 +283,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not export image: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.imageEditorExportFailed('$error'))),
+      );
       setState(() {
         _isCompleting = false;
       });
@@ -347,7 +350,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not restore edit history: $error')),
+        SnackBar(
+          content: Text(context.l10n.imageEditorRestoreFailed('$error')),
+        ),
       );
       setState(() {
         _isRestoringHistory = false;
@@ -425,9 +430,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not edit image: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.imageEditorEditFailed('$error'))),
+      );
       setState(() {
         _isBusy = false;
       });
@@ -478,9 +483,9 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not crop image: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.imageEditorCropFailed('$error'))),
+      );
       setState(() {
         _isBusy = false;
       });
@@ -1370,7 +1375,7 @@ class _ImageEditorTopBar extends StatelessWidget {
         child: Row(
           children: [
             IconButton(
-              tooltip: 'Back',
+              tooltip: context.l10n.imageEditorBack,
               style: buttonStyle,
               icon: const Icon(Icons.arrow_back),
               onPressed: onBack,
@@ -1435,6 +1440,7 @@ class _ImageEditorBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return SafeArea(
       top: false,
@@ -1457,7 +1463,7 @@ class _ImageEditorBottomBar extends StatelessWidget {
               runSpacing: 4,
               children: [
                 _EditorToolButton(
-                  tooltip: 'Move canvas',
+                  tooltip: l10n.imageEditorMoveCanvas,
                   icon: Icons.pan_tool_outlined,
                   selected: tool == _ImageEditorTool.pan,
                   onPressed: isBusy
@@ -1465,7 +1471,7 @@ class _ImageEditorBottomBar extends StatelessWidget {
                       : () => onToolChanged(_ImageEditorTool.pan),
                 ),
                 _EditorToolButton(
-                  tooltip: 'Doodle',
+                  tooltip: l10n.imageEditorDoodle,
                   icon: Icons.brush_outlined,
                   selected: tool == _ImageEditorTool.doodle,
                   onPressed: isBusy
@@ -1473,7 +1479,7 @@ class _ImageEditorBottomBar extends StatelessWidget {
                       : () => onToolChanged(_ImageEditorTool.doodle),
                 ),
                 _EditorToolButton(
-                  tooltip: 'Crop',
+                  tooltip: l10n.imageEditorCrop,
                   icon: Icons.crop_outlined,
                   selected: tool == _ImageEditorTool.crop,
                   onPressed: isBusy
@@ -1481,7 +1487,7 @@ class _ImageEditorBottomBar extends StatelessWidget {
                       : () => onToolChanged(_ImageEditorTool.crop),
                 ),
                 IconButton(
-                  tooltip: 'Apply crop',
+                  tooltip: l10n.imageEditorApplyCrop,
                   icon: const Icon(Icons.check),
                   onPressed: isBusy || tool != _ImageEditorTool.crop
                       ? null
@@ -1497,28 +1503,28 @@ class _ImageEditorBottomBar extends StatelessWidget {
                   ),
                 const SizedBox(width: 6),
                 IconButton(
-                  tooltip: 'Undo',
+                  tooltip: l10n.imageEditorUndo,
                   icon: const Icon(Icons.undo),
                   onPressed: canUndo ? onUndo : null,
                 ),
                 IconButton(
-                  tooltip: 'Redo',
+                  tooltip: l10n.imageEditorRedo,
                   icon: const Icon(Icons.redo),
                   onPressed: canRedo ? onRedo : null,
                 ),
                 const SizedBox(width: 6),
                 IconButton(
-                  tooltip: 'Rotate right',
+                  tooltip: l10n.imageEditorRotateRight,
                   icon: const Icon(Icons.rotate_right),
                   onPressed: isBusy ? null : onRotateRight,
                 ),
                 IconButton(
-                  tooltip: 'Flip horizontal',
+                  tooltip: l10n.imageEditorFlipHorizontal,
                   icon: const Icon(Icons.flip),
                   onPressed: isBusy ? null : onFlipHorizontal,
                 ),
                 IconButton(
-                  tooltip: 'Flip vertical',
+                  tooltip: l10n.imageEditorFlipVertical,
                   icon: const RotatedBox(
                     quarterTurns: 1,
                     child: Icon(Icons.flip),
@@ -1527,17 +1533,17 @@ class _ImageEditorBottomBar extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 IconButton(
-                  tooltip: 'Zoom out',
+                  tooltip: l10n.imageEditorZoomOut,
                   icon: const Icon(Icons.remove),
                   onPressed: isBusy ? null : onZoomOut,
                 ),
                 IconButton(
-                  tooltip: 'Fit to viewport',
+                  tooltip: l10n.imageEditorFitToViewport,
                   icon: const Icon(Icons.fit_screen_outlined),
                   onPressed: isBusy ? null : onFitToViewport,
                 ),
                 IconButton(
-                  tooltip: 'Zoom in',
+                  tooltip: l10n.imageEditorZoomIn,
                   icon: const Icon(Icons.add),
                   onPressed: isBusy ? null : onZoomIn,
                 ),
@@ -1569,7 +1575,7 @@ class _DoodleColorButton extends StatelessWidget {
     final borderColor = selected ? colorScheme.primary : colorScheme.outline;
 
     return Tooltip(
-      message: 'Doodle color',
+      message: context.l10n.imageEditorDoodleColor,
       child: InkResponse(
         radius: 20,
         onTap: enabled ? onPressed : null,

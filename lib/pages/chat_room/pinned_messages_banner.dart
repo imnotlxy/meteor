@@ -23,8 +23,8 @@ class PinnedBannerSelection {
 
   String? get selectedEventId => isEmpty ? null : eventIds[index];
 
-  /// 1-based, e.g. "1 of 3" for the newest of three pins.
-  String get positionLabel => '${index + 1} of ${eventIds.length}';
+  /// 1-based, e.g. 1 for the newest pin.
+  int get position => index + 1;
 
   PinnedBannerSelection select(int index) => isEmpty
       ? this
@@ -124,13 +124,16 @@ class _PinnedMessagesBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Pinned message ${selection.positionLabel}',
+                      context.l10n.pinnedBannerTitle(
+                        selection.position,
+                        selection.eventIds.length,
+                      ),
                       style: textTheme.labelMedium?.copyWith(
                         color: colorScheme.primary,
                       ),
                     ),
                     Text(
-                      _bannerPreview(pinned),
+                      _bannerPreview(context.l10n, pinned),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodyMedium?.copyWith(
@@ -140,7 +143,10 @@ class _PinnedMessagesBanner extends StatelessWidget {
                   ],
                 ),
               ),
-              TextButton(onPressed: onViewAll, child: const Text('View all')),
+              TextButton(
+                onPressed: onViewAll,
+                child: Text(context.l10n.pinnedViewAll),
+              ),
             ],
           ),
         ),
@@ -148,10 +154,12 @@ class _PinnedMessagesBanner extends StatelessWidget {
     );
   }
 
-  String _bannerPreview(PinnedMessage pinned) {
-    final preview = pinnedMessages.previewTextOf(pinned);
+  String _bannerPreview(AppLocalizations l10n, PinnedMessage pinned) {
+    final preview = pinnedMessages.previewTextOf(pinned, l10n);
     final message = pinned.message;
-    return message == null ? preview : '${message.senderName}: $preview';
+    return message == null
+        ? preview
+        : l10n.chatRoomSenderPreview(message.senderName, preview);
   }
 }
 

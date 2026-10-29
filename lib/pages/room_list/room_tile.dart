@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
@@ -116,6 +118,7 @@ class _InviteContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -148,7 +151,7 @@ class _InviteContent extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                room.lastMessage?.content ?? 'Invited you to this room',
+                room.lastMessage?.content ?? l10n.roomTileInvitedYou,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodyMedium
@@ -159,12 +162,12 @@ class _InviteContent extends StatelessWidget {
                 children: [
                   FilledButton.tonal(
                     onPressed: isInviteActionPending ? null : onAcceptInvite,
-                    child: const Text('Accept'),
+                    child: Text(l10n.roomTileAcceptInvite),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton(
                     onPressed: isInviteActionPending ? null : onRejectInvite,
-                    child: const Text('Reject'),
+                    child: Text(l10n.roomTileRejectInvite),
                   ),
                   if (isInviteActionPending) ...[
                     const SizedBox(width: 12),
@@ -211,24 +214,27 @@ class ContextMenuRegion extends StatelessWidget {
     required this.isLeaveRoomPending,
   });
 
-  String get _pinMenuLabel {
+  String _pinMenuLabel(AppLocalizations l10n) {
     if (isPinActionPending) {
-      return isPinned ? 'Unpinning...' : 'Pinning...';
+      return isPinned ? l10n.roomTileUnpinning : l10n.roomTilePinning;
     }
 
-    return isPinned ? 'Unpin' : 'Pin';
+    return isPinned ? l10n.roomTileUnpin : l10n.roomTilePin;
   }
 
-  String get _directMenuLabel {
+  String _directMenuLabel(AppLocalizations l10n) {
     if (isDirectActionPending) {
-      return isDirect ? 'Unmarking as DM...' : 'Marking as DM...';
+      return isDirect
+          ? l10n.roomTileUnmarkingDirect
+          : l10n.roomTileMarkingDirect;
     }
 
-    return isDirect ? 'Unmark as DM' : 'Mark as DM';
+    return isDirect ? l10n.roomTileUnmarkDirect : l10n.roomTileMarkDirect;
   }
 
   void _showContextMenu(BuildContext context, Offset globalPosition) {
     HapticFeedback.mediumImpact();
+    final l10n = context.l10n;
 
     showPopDialogMenu<String>(
       context: context,
@@ -243,7 +249,7 @@ class ContextMenuRegion extends StatelessWidget {
           value: 'pin',
           enabled: !isPinActionPending,
           icon: isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-          label: _pinMenuLabel,
+          label: _pinMenuLabel(l10n),
         ),
         if (onDirectToggle != null)
           PopDialogMenuItem<String>(
@@ -252,7 +258,7 @@ class ContextMenuRegion extends StatelessWidget {
             icon: isDirect
                 ? Icons.person_remove_outlined
                 : Icons.person_outline,
-            label: _directMenuLabel,
+            label: _directMenuLabel(l10n),
           ),
         if (onLeaveRoom != null) ...[
           const PopupMenuDivider(),
@@ -260,7 +266,9 @@ class ContextMenuRegion extends StatelessWidget {
             value: 'leave',
             enabled: !isLeaveRoomPending,
             icon: Icons.logout,
-            label: isLeaveRoomPending ? 'Leaving room...' : 'Leave room',
+            label: isLeaveRoomPending
+                ? l10n.roomTileLeavingRoom
+                : l10n.roomTileLeaveRoom,
             destructive: true,
           ),
         ],
@@ -343,14 +351,15 @@ class _LastMessageText extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final baseStyle = Theme.of(context).textTheme.bodyMedium
         ?.copyWith(color: colorScheme.onSurfaceVariant);
-    final senderLabel = message?.senderLabel;
+    final l10n = context.l10n;
+    final senderLabel = message?.senderLabel(l10n);
 
     return Text.rich(
       TextSpan(
         children: [
           if (senderLabel != null)
             TextSpan(
-              text: '$senderLabel: ',
+              text: l10n.roomTileSenderPrefix(senderLabel),
               style: TextStyle(color: colorScheme.onSurface),
             ),
           TextSpan(text: message?.content ?? ''),
@@ -415,7 +424,7 @@ class _TimeText extends StatelessWidget {
     return ValueListenableBuilder<DateTime>(
       valueListenable: _CurrentDay.instance,
       builder: (context, today, _) => Text(
-        formatRoomListTimestamp(timestamp, today),
+        formatRoomListTimestamp(timestamp, today, context.l10n),
         style: Theme.of(context).textTheme.labelSmall
             ?.copyWith(color: Theme.of(context).colorScheme.outline),
       ),
@@ -451,24 +460,23 @@ class _CurrentDay extends ValueNotifier<DateTime> {
       DateTime(time.year, time.month, time.day);
 }
 
-const _weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
 /// Formats [timestamp] relative to [today] (a date at local midnight).
-String formatRoomListTimestamp(DateTime timestamp, DateTime today) {
+String formatRoomListTimestamp(
+  DateTime timestamp,
+  DateTime today,
+  AppLocalizations l10n,
+) {
   final local = timestamp.toLocal();
   final day = DateTime(local.year, local.month, local.day);
   final daysAgo = today.difference(day).inDays;
+  final locale = l10n.localeName;
 
-  if (daysAgo <= 0) {
-    return '${_twoDigits(local.hour)}:${_twoDigits(local.minute)}';
-  }
-  if (daysAgo == 1) return 'Yesterday';
-  if (daysAgo < 7) return _weekdayNames[local.weekday - 1];
-  if (local.year == today.year) return '${local.month}/${local.day}';
-  return '${local.year}/${local.month}/${local.day}';
+  if (daysAgo <= 0) return DateFormat.Hm(locale).format(local);
+  if (daysAgo == 1) return l10n.yesterday;
+  if (daysAgo < 7) return DateFormat.E(locale).format(local);
+  if (local.year == today.year) return DateFormat.Md(locale).format(local);
+  return DateFormat.yMd(locale).format(local);
 }
-
-String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
 /// A badge widget that displays unread counts.
 ///

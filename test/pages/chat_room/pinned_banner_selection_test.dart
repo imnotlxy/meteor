@@ -7,7 +7,8 @@ void main() {
       final selection = PinnedBannerSelection.initial(['c', 'b', 'a']);
 
       expect(selection.selectedEventId, 'c');
-      expect(selection.positionLabel, '1 of 3');
+      expect(selection.position, 1);
+      expect(selection.eventIds, hasLength(3));
     });
 
     test('cycles towards older pins and wraps around', () {
@@ -15,7 +16,8 @@ void main() {
 
       selection = selection.next();
       expect(selection.selectedEventId, 'a');
-      expect(selection.positionLabel, '2 of 2');
+      expect(selection.position, 2);
+      expect(selection.eventIds, hasLength(2));
 
       selection = selection.next();
       expect(selection.selectedEventId, 'b');
@@ -33,7 +35,8 @@ void main() {
           .update(['c', 'b', 'a']);
 
       expect(selection.selectedEventId, 'c');
-      expect(selection.positionLabel, '1 of 3');
+      expect(selection.position, 1);
+      expect(selection.eventIds, hasLength(3));
     });
 
     test('keeps the selected pin when others are unpinned', () {
@@ -42,7 +45,8 @@ void main() {
           .update(['b', 'a']);
 
       expect(selection.selectedEventId, 'b');
-      expect(selection.positionLabel, '1 of 2');
+      expect(selection.position, 1);
+      expect(selection.eventIds, hasLength(2));
     });
 
     test('stays in place when the selected pin is unpinned', () {
@@ -59,7 +63,8 @@ void main() {
           .update(['b']);
 
       expect(selection.selectedEventId, 'b');
-      expect(selection.positionLabel, '1 of 1');
+      expect(selection.position, 1);
+      expect(selection.eventIds, hasLength(1));
     });
 
     test('becomes empty when every pin is removed', () {

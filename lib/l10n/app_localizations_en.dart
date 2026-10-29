@@ -1,0 +1,2904 @@
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for English (`en`).
+class AppLocalizationsEn extends AppLocalizations {
+  AppLocalizationsEn([String locale = 'en']) : super(locale);
+
+  @override
+  String get ok => 'OK';
+
+  @override
+  String get cancel => 'Cancel';
+
+  @override
+  String get close => 'Close';
+
+  @override
+  String get save => 'Save';
+
+  @override
+  String get delete => 'Delete';
+
+  @override
+  String get remove => 'Remove';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
+  String get copy => 'Copy';
+
+  @override
+  String get edit => 'Edit';
+
+  @override
+  String get done => 'Done';
+
+  @override
+  String get settingsLanguage => 'Language';
+
+  @override
+  String get settingsLanguageFollowSystem => 'Follow system';
+
+  @override
+  String get settingsLanguageSaveFailed => 'Could not save language setting';
+
+  @override
+  String get yesterday => 'Yesterday';
+
+  @override
+  String get presenceOnline => 'Online';
+
+  @override
+  String get presenceIdle => 'Idle';
+
+  @override
+  String get presenceOffline => 'Offline';
+
+  @override
+  String presenceWithStatusMessage(String presence, String statusMessage) {
+    return '$presence · $statusMessage';
+  }
+
+  @override
+  String get presenceLastSeenJustNow => 'Last seen just now';
+
+  @override
+  String presenceLastSeenMinutesAgo(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: 'Last seen $minutes min ago',
+      one: 'Last seen 1 min ago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String presenceLastSeenHoursAgo(int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: 'Last seen $hours h ago',
+      one: 'Last seen 1 h ago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get presenceLastSeenYesterday => 'Last seen yesterday';
+
+  @override
+  String presenceLastSeenDaysAgo(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Last seen $days days ago',
+      one: 'Last seen 1 day ago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get presenceLastSeenOverAMonthAgo => 'Last seen over a month ago';
+
+  @override
+  String get formattingBold => 'Bold';
+
+  @override
+  String get formattingItalic => 'Italic';
+
+  @override
+  String get formattingUnderline => 'Underline';
+
+  @override
+  String get formattingStrikethrough => 'Strikethrough';
+
+  @override
+  String get formattingMonospace => 'Monospace';
+
+  @override
+  String get formattingSpoiler => 'Spoiler';
+
+  @override
+  String get formattingLink => 'Link';
+
+  @override
+  String get formattingQuote => 'Quote';
+
+  @override
+  String get formattingClear => 'Clear formatting';
+
+  @override
+  String formattingActionTooltip(String action, String shortcut) {
+    return '$action ($shortcut)';
+  }
+
+  @override
+  String get formattingFormatMenuItem => 'Format';
+
+  @override
+  String get formattingInvalidUrl => 'Enter a valid URL';
+
+  @override
+  String get formattingEditLink => 'Edit link';
+
+  @override
+  String get formattingAddLink => 'Add link';
+
+  @override
+  String get formattingUrlLabel => 'URL';
+
+  @override
+  String get formattingApplyLink => 'Apply';
+
+  @override
+  String get clearSearch => 'Clear search';
+
+  @override
+  String get forwardTitle => 'Forward';
+
+  @override
+  String get forwardSearchHint => 'Search chats';
+
+  @override
+  String get forwardRecentChats => 'Recent chats';
+
+  @override
+  String get forwardSearchResults => 'Results';
+
+  @override
+  String forwardSkippedMessages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages could not be forwarded.',
+      one: '1 message could not be forwarded.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String forwardResultWithSkipped(String summary, String skippedNote) {
+    return '$summary $skippedNote';
+  }
+
+  @override
+  String forwardedToChat(String chat) {
+    return 'Forwarded to $chat.';
+  }
+
+  @override
+  String forwardedToChats(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Forwarded to $count chats.',
+      one: 'Forwarded to 1 chat.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String forwardFailed(String chats) {
+    return 'Couldn\'t forward to $chats';
+  }
+
+  @override
+  String forwardFailedWithReason(String chats, String error) {
+    return 'Couldn\'t forward to $chats: $error';
+  }
+
+  @override
+  String forwardPartiallyFailed(int total, int forwarded, String failedChats) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other:
+          'Forwarded to $forwarded of $total chats. Couldn\'t forward to $failedChats.',
+      one:
+          'Forwarded to $forwarded of 1 chat. Couldn\'t forward to $failedChats.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get forwardChatListSeparator => ', ';
+
+  @override
+  String forwardMessageCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages',
+      one: '1 message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get forwardYourMessage => 'Your message';
+
+  @override
+  String forwardMessageFrom(String sender) {
+    return 'Message from $sender';
+  }
+
+  @override
+  String forwardPreviewWithSender(String sender, String preview) {
+    return '$sender: $preview';
+  }
+
+  @override
+  String forwardRemoveChat(String chat) {
+    return 'Remove $chat';
+  }
+
+  @override
+  String get forwardDirectChat => 'Direct chat';
+
+  @override
+  String forwardMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String forwardToChats(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Forward to $count chats',
+      one: 'Forward to 1 chat',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get forwardInProgress => 'Forwarding…';
+
+  @override
+  String get forwardNoMatchingChats => 'No matching chats';
+
+  @override
+  String get forwardNoChats => 'No chats available';
+
+  @override
+  String get roomDetailsTitle => 'Room details';
+
+  @override
+  String get roomDetailsLoadFailed => 'Failed to load room details.';
+
+  @override
+  String get roomDetailsYouInThisRoom => 'You in this room';
+
+  @override
+  String get roomDetailsRoomSection => 'Room';
+
+  @override
+  String get roomDetailsMembers => 'Members';
+
+  @override
+  String roomDetailsMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get roomDetailsInviteUsers => 'Invite users';
+
+  @override
+  String get roomDetailsEncrypted => 'Encrypted';
+
+  @override
+  String get roomDetailsDirectChat => 'Direct chat';
+
+  @override
+  String get roomDetailsMyNickname => 'My nickname in this room';
+
+  @override
+  String get roomDetailsNicknameHint => 'Your account name';
+
+  @override
+  String get roomDetailsNicknameHelp =>
+      'Only visible in this room. Leave empty to use your account name.';
+
+  @override
+  String get roomDetailsClearNickname => 'Clear nickname';
+
+  @override
+  String membersUnbanned(String name) {
+    return 'Unbanned $name';
+  }
+
+  @override
+  String get membersTitle => 'Members';
+
+  @override
+  String get membersInviteUsers => 'Invite users';
+
+  @override
+  String get membersRefresh => 'Refresh members';
+
+  @override
+  String get membersSearchResults => 'Search results';
+
+  @override
+  String get membersRoomMembers => 'Room members';
+
+  @override
+  String get membersBanned => 'Banned';
+
+  @override
+  String get membersLeft => 'Left';
+
+  @override
+  String membersMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String membersUserCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count users',
+      one: '1 user',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String membersPeopleInRoom(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count people in this room',
+      one: '1 person in this room',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get membersJoined => 'Joined';
+
+  @override
+  String get membersInvited => 'Invited';
+
+  @override
+  String get membersStaff => 'Staff';
+
+  @override
+  String get membersSearchHint => 'Search member';
+
+  @override
+  String get membersUnban => 'Unban';
+
+  @override
+  String get memberBadgeYou => 'You';
+
+  @override
+  String get memberRoleCreator => 'Creator';
+
+  @override
+  String get memberRoleAdmin => 'Admin';
+
+  @override
+  String get memberRoleModerator => 'Moderator';
+
+  @override
+  String get memberRoleMember => 'Member';
+
+  @override
+  String get membersLoading => 'Loading members…';
+
+  @override
+  String get membersEmptyTitle => 'No members found.';
+
+  @override
+  String get membersEmptyDescription =>
+      'This room has no active members to display yet.';
+
+  @override
+  String membersNoMatches(String query) {
+    return 'No matches for \"$query\"';
+  }
+
+  @override
+  String get membersNoMatchesHint =>
+      'Try searching by display name or Matrix ID.';
+
+  @override
+  String membersUnbanTitle(String name) {
+    return 'Unban $name?';
+  }
+
+  @override
+  String membersUnbanDescription(String userId) {
+    return '$userId will be able to join this room again if invited or if the room is public.';
+  }
+
+  @override
+  String get userProfileVerificationRequestSent => 'Verification request sent';
+
+  @override
+  String get userProfileBlockTitle => 'Block user?';
+
+  @override
+  String userProfileBlockDescription(String name) {
+    return 'Messages and invitations from $name will be ignored. This does not remove them from shared rooms.';
+  }
+
+  @override
+  String get userProfileBlock => 'Block';
+
+  @override
+  String get userProfileUserBlocked => 'User blocked';
+
+  @override
+  String get userProfileUserUnblocked => 'User unblocked';
+
+  @override
+  String get userProfileMatrixIdCopied => 'Matrix ID copied';
+
+  @override
+  String get userProfileShareComingSoon => 'Share is coming soon';
+
+  @override
+  String get userProfileTitle => 'Profile';
+
+  @override
+  String get userProfileShare => 'Share';
+
+  @override
+  String get userProfileUnblockUser => 'Unblock user';
+
+  @override
+  String get userProfileBlockUser => 'Block user';
+
+  @override
+  String get userProfileOpening => 'Opening…';
+
+  @override
+  String get userProfileMessage => 'Message';
+
+  @override
+  String get userProfileStartingVerification => 'Starting…';
+
+  @override
+  String get userProfileVerified => 'Verified';
+
+  @override
+  String get userProfileVerify => 'Verify';
+
+  @override
+  String inviteSentTo(String userId) {
+    return 'Invite sent to $userId';
+  }
+
+  @override
+  String inviteToRoomTitle(String roomName) {
+    return 'Invite to $roomName';
+  }
+
+  @override
+  String get inviteSearchHint => '@user:example.com or display name';
+
+  @override
+  String get inviteSearchEmpty => 'Search for a Matrix user to invite.';
+
+  @override
+  String get composeEditingCaption => 'Editing caption';
+
+  @override
+  String get composeEditingMessage => 'Editing message';
+
+  @override
+  String composeReplyingTo(String name) {
+    return 'Replying to $name';
+  }
+
+  @override
+  String get composeCancelEdit => 'Cancel edit';
+
+  @override
+  String get composeCancelReply => 'Cancel reply';
+
+  @override
+  String get composeAttachImage => 'Image';
+
+  @override
+  String get composeAttachVideo => 'Video';
+
+  @override
+  String get composeAttachFile => 'File';
+
+  @override
+  String get composeAttachCamera => 'Camera';
+
+  @override
+  String get composeAttachPoll => 'Poll';
+
+  @override
+  String get composeStickersAndEmoji => 'Stickers and emoji';
+
+  @override
+  String get composeEditMessageHint => 'Edit message';
+
+  @override
+  String get composeMessageHint => 'Write a message';
+
+  @override
+  String get composeThreadReplyHint => 'Reply in thread';
+
+  @override
+  String get composeRecording => 'Recording…';
+
+  @override
+  String get composeClearRecording => 'Clear recording';
+
+  @override
+  String get composeUnableToPlay => 'Unable to play';
+
+  @override
+  String get composeSaveEdit => 'Save edit';
+
+  @override
+  String get composeSendMessage => 'Send message';
+
+  @override
+  String get voiceRecordLabel => 'Voice message';
+
+  @override
+  String get voiceRecordValueRecording => 'Recording';
+
+  @override
+  String get voiceRecordValueNotRecording => 'Not recording';
+
+  @override
+  String get voiceRecordHintStop => 'Activate to stop recording.';
+
+  @override
+  String get voiceRecordHintStart =>
+      'Press and hold to record, or activate to start recording.';
+
+  @override
+  String get voiceRecordTooltipStop => 'Stop recording';
+
+  @override
+  String get voiceRecordTooltipHold => 'Hold to record a voice message';
+
+  @override
+  String get chatRoomMarkAsSpoiler => 'Mark as spoiler';
+
+  @override
+  String get chatRoomSpoilerDescription => 'Blurred until tapped';
+
+  @override
+  String get chatRoomSend => 'Send';
+
+  @override
+  String get chatRoomPngImageFileType => 'PNG image';
+
+  @override
+  String get chatRoomOriginalMessageUnavailable =>
+      'Original message is unavailable';
+
+  @override
+  String get chatRoomPinnedMessageUnavailable =>
+      'Pinned message is unavailable';
+
+  @override
+  String get chatRoomLoadPreviousFailed => 'Failed to load previous messages';
+
+  @override
+  String get chatRoomVoteFailed => 'Failed to vote';
+
+  @override
+  String get chatRoomEndPollTitle => 'End poll?';
+
+  @override
+  String get chatRoomEndPollMessage =>
+      'This closes the poll and prevents more votes. For hidden-result polls, results become visible after ending.';
+
+  @override
+  String get chatRoomEndPoll => 'End poll';
+
+  @override
+  String get chatRoomEndPollFailed => 'Failed to end poll';
+
+  @override
+  String get chatRoomCreatePollTitle => 'Create poll';
+
+  @override
+  String get chatRoomPollQuestion => 'Question';
+
+  @override
+  String chatRoomPollOption(int number) {
+    return 'Option $number';
+  }
+
+  @override
+  String get chatRoomPollRemoveOption => 'Remove option';
+
+  @override
+  String get chatRoomPollAddOption => 'Add option';
+
+  @override
+  String get chatRoomPollHideResults => 'Show results after poll ends';
+
+  @override
+  String get chatRoomPollHideResultsDescription =>
+      'Votes are hidden while the poll is open';
+
+  @override
+  String get chatRoomPollCreate => 'Create';
+
+  @override
+  String get chatRoomCreatePollFailed => 'Failed to create poll';
+
+  @override
+  String get chatRoomMicrophonePermissionRequired =>
+      'Microphone permission is required to record audio.';
+
+  @override
+  String chatRoomStartRecordingFailed(String error) {
+    return 'Failed to start recording: $error';
+  }
+
+  @override
+  String get chatRoomRecordingTooShort => 'Recording was too short.';
+
+  @override
+  String get chatRoomSendRecordingFailed => 'Failed to send recording';
+
+  @override
+  String chatRoomSendRecordingFailedWithError(String error) {
+    return 'Failed to send recording: $error';
+  }
+
+  @override
+  String get chatRoomSendMessageFailed => 'Failed to send message';
+
+  @override
+  String get chatRoomEditMessageFailed => 'Failed to edit message';
+
+  @override
+  String chatRoomMessagesCopied(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Messages copied',
+      one: 'Message copied',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String chatRoomMessagesDeleted(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages deleted',
+      one: 'Message deleted',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String chatRoomMessagesDeleteFailed(int total, int failures) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: 'Couldn\'t delete $failures of $total messages',
+      one: 'Couldn\'t delete the message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRoomSendStickerFailed => 'Failed to send sticker';
+
+  @override
+  String get chatRoomSendImageFailed => 'Failed to send image';
+
+  @override
+  String chatRoomSendImageFailedWithError(String error) {
+    return 'Failed to send image: $error';
+  }
+
+  @override
+  String chatRoomSelectFileFailed(String error) {
+    return 'Could not select file: $error';
+  }
+
+  @override
+  String get chatRoomSavedToGallery => 'Saved to gallery';
+
+  @override
+  String get chatRoomGalleryUnsupported =>
+      'This platform cannot save to gallery';
+
+  @override
+  String chatRoomSaveImageFailed(String error) {
+    return 'Could not save image: $error';
+  }
+
+  @override
+  String chatRoomSavedToPath(String path) {
+    return 'Saved to $path';
+  }
+
+  @override
+  String chatRoomMarkAsReadFailed(String error) {
+    return 'Could not mark chat as read, retrying. $error';
+  }
+
+  @override
+  String get chatRoomUndecryptableTitle => 'Some messages cannot be decrypted';
+
+  @override
+  String get chatRoomDismiss => 'Dismiss';
+
+  @override
+  String chatRoomSenderPreview(String sender, String preview) {
+    return '$sender: $preview';
+  }
+
+  @override
+  String get chatHeaderRoomDetails => 'Room details';
+
+  @override
+  String get chatHeaderLeavingRoom => 'Leaving room…';
+
+  @override
+  String get chatHeaderLeaveRoom => 'Leave room';
+
+  @override
+  String get chatHeaderCloseThread => 'Close thread';
+
+  @override
+  String get chatHeaderThreadTitle => 'Thread';
+
+  @override
+  String get messageListToday => 'Today';
+
+  @override
+  String messageListTypingOne(String name) {
+    return '$name is typing';
+  }
+
+  @override
+  String messageListTypingTwo(String first, String second) {
+    return '$first and $second are typing';
+  }
+
+  @override
+  String messageListTypingMany(int count, String first, String second) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$first, $second, and $count more are typing',
+      one: '$first, $second, and 1 more are typing',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get messageListBeginningOfRoom => 'Beginning of room';
+
+  @override
+  String get messageListBeginningOfThread => 'Beginning of thread';
+
+  @override
+  String get messageSearchTitle => 'Search messages';
+
+  @override
+  String get messageSearchFailed => 'Message search failed';
+
+  @override
+  String get messageSearchClear => 'Clear search';
+
+  @override
+  String get messageSearchRange => 'Search range';
+
+  @override
+  String messageSearchLookBack(String range) {
+    return 'Look back: $range';
+  }
+
+  @override
+  String messageSearchMessageCount(String count) {
+    return '$count messages';
+  }
+
+  @override
+  String get messageSearchNoResults => 'No messages found';
+
+  @override
+  String get selectionExit => 'Exit selection';
+
+  @override
+  String selectionCount(int count) {
+    return '$count selected';
+  }
+
+  @override
+  String get selectionCopyText => 'Copy text';
+
+  @override
+  String get selectionForward => 'Forward';
+
+  @override
+  String get selectionCannotForward =>
+      'Some selected messages can\'t be forwarded';
+
+  @override
+  String get selectionCannotDelete =>
+      'You can\'t delete some selected messages';
+
+  @override
+  String get pinnedMessagesTitle => 'Pinned messages';
+
+  @override
+  String pinnedMessagesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pinned messages',
+      one: '1 pinned message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pinnedMessagesEmptyTitle => 'No pinned messages';
+
+  @override
+  String get pinnedMessagesEmptyDetail =>
+      'Pin important messages from their menu so everyone in the room can find them here.';
+
+  @override
+  String get pinnedMessageFallbackTitle => 'Pinned message';
+
+  @override
+  String pinnedMessageDateTime(String date, String time) {
+    return '$date $time';
+  }
+
+  @override
+  String get pinnedUnpin => 'Unpin';
+
+  @override
+  String pinnedBannerTitle(int position, int total) {
+    return 'Pinned message $position of $total';
+  }
+
+  @override
+  String get pinnedViewAll => 'View all';
+
+  @override
+  String get pinnedMessageDeleted => 'Message deleted';
+
+  @override
+  String get pinnedMessageLoading => 'Loading message…';
+
+  @override
+  String get pinnedMessageUnavailable => 'Message unavailable';
+
+  @override
+  String threadReplyCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count replies',
+      one: '1 reply',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String threadOpenSemantics(String replies) {
+    return 'Open thread, $replies';
+  }
+
+  @override
+  String get threadListTitle => 'Threads';
+
+  @override
+  String get threadListRefresh => 'Refresh';
+
+  @override
+  String get threadListLoadFailed => 'Could not load threads';
+
+  @override
+  String get threadListEmptyTitle => 'No threads yet';
+
+  @override
+  String get threadListEmptyDetail =>
+      'Start one with \"Reply in thread\" from the menu of any message.';
+
+  @override
+  String get verificationFailedTitle => 'Verification failed';
+
+  @override
+  String get verificationCancelledTitle => 'Verification cancelled';
+
+  @override
+  String get verificationCancelledByYou => 'You cancelled the verification.';
+
+  @override
+  String verificationCancelledByOther(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Your other device',
+      'other': '$userId',
+    });
+    return '$_temp0 cancelled the verification.';
+  }
+
+  @override
+  String get verificationEmojiMismatchByYou =>
+      'You reported that the emoji didn\'t match. The session was not verified.';
+
+  @override
+  String verificationEmojiMismatchByOther(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Your other device',
+      'other': '$userId',
+    });
+    return '$_temp0 reported that the emoji didn\'t match. The session was not verified.';
+  }
+
+  @override
+  String get verificationTimedOut => 'The verification timed out.';
+
+  @override
+  String get verificationAnsweredElsewhere =>
+      'The request was answered on another device.';
+
+  @override
+  String get verificationKeyMismatch =>
+      'The keys didn\'t match. Someone may be interfering with the verification.';
+
+  @override
+  String get verificationUserMismatch =>
+      'The verified user did not match the expected user.';
+
+  @override
+  String verificationUnsupportedMethodOffered(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Your other device',
+      'other': '$userId',
+    });
+    return '$_temp0 offered a verification method this app does not support.';
+  }
+
+  @override
+  String verificationEmojiUnsupported(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'The app on your other device',
+      'other': '$userId\'s app',
+    });
+    return '$_temp0 does not support emoji verification.';
+  }
+
+  @override
+  String verificationUnexpectedMessageReceived(
+    String party,
+    String userId,
+    String reason,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'your other device',
+      'other': '$userId',
+    });
+    return 'This app received an unexpected message from $_temp0. ($reason)';
+  }
+
+  @override
+  String verificationOtherAppUnexpectedMessage(
+    String party,
+    String userId,
+    String reason,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'The app on your other device',
+      'other': '$userId\'s app',
+    });
+    return '$_temp0 received an unexpected message. ($reason)';
+  }
+
+  @override
+  String verificationCancelledWithReason(
+    String party,
+    String userId,
+    String reason,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Your other device',
+      'other': '$userId',
+    });
+    return '$_temp0 cancelled: $reason';
+  }
+
+  @override
+  String get accentColorRed => 'Red';
+
+  @override
+  String get accentColorRose => 'Rose';
+
+  @override
+  String get accentColorPink => 'Pink';
+
+  @override
+  String get accentColorPurple => 'Purple';
+
+  @override
+  String get accentColorViolet => 'Violet';
+
+  @override
+  String get accentColorIndigo => 'Indigo';
+
+  @override
+  String get accentColorBlue => 'Blue';
+
+  @override
+  String get accentColorSky => 'Sky';
+
+  @override
+  String get accentColorCyan => 'Cyan';
+
+  @override
+  String get accentColorTeal => 'Teal';
+
+  @override
+  String get accentColorGreen => 'Green';
+
+  @override
+  String get accentColorLime => 'Lime';
+
+  @override
+  String get accentColorAmber => 'Amber';
+
+  @override
+  String get accentColorOrange => 'Orange';
+
+  @override
+  String get accentColorDeepOrange => 'Deep orange';
+
+  @override
+  String get accentColorSlate => 'Slate';
+
+  @override
+  String accentColorSemanticLabel(String color) {
+    return '$color accent color';
+  }
+
+  @override
+  String get settingsPushProviderDisabled => 'Disabled';
+
+  @override
+  String get settingsTitle => 'Settings';
+
+  @override
+  String get settingsAccountGroup => 'Account';
+
+  @override
+  String get settingsProfile => 'Profile';
+
+  @override
+  String get settingsAccount => 'Account';
+
+  @override
+  String get settingsDevices => 'Devices';
+
+  @override
+  String get settingsEncryption => 'Encryption';
+
+  @override
+  String get settingsIgnoredUsers => 'Blocked users';
+
+  @override
+  String get settingsAppGroup => 'App';
+
+  @override
+  String get settingsGeneral => 'General';
+
+  @override
+  String get settingsNotifications => 'Notifications';
+
+  @override
+  String get settingsAbout => 'About';
+
+  @override
+  String get settingsLogout => 'Logout';
+
+  @override
+  String get settingsLogoutConfirmation =>
+      'Are you sure you want to logout? Your local chat history will be cleared.';
+
+  @override
+  String get settingsLogoutFailed => 'Logout failed';
+
+  @override
+  String get settingsNotificationSaveFailed =>
+      'Could not save notification setting';
+
+  @override
+  String get settingsPushSaveFailed => 'Could not save push setting';
+
+  @override
+  String get settingsEnableNotifications => 'Enable notifications';
+
+  @override
+  String get settingsEnableNotificationsDescription =>
+      'Show system notifications for new messages';
+
+  @override
+  String get settingsWhenToNotify => 'When to notify';
+
+  @override
+  String get settingsNotifyInForeground => 'Notify while using the app';
+
+  @override
+  String get settingsNotifyInForegroundDescription =>
+      'Also notify for rooms you are not currently viewing';
+
+  @override
+  String get settingsMentionsOnly => 'Mentions only';
+
+  @override
+  String get settingsMentionsOnlyDescription =>
+      'Only notify for messages that mention you';
+
+  @override
+  String get settingsPushProviderDisabledDescription =>
+      'Notifications only while Meteor is running';
+
+  @override
+  String get settingsPushProviderFcmDescription =>
+      'Deliver notifications through Google/Apple push services while Meteor is closed';
+
+  @override
+  String get settingsPushService => 'Push service';
+
+  @override
+  String get settingsPushUnavailable =>
+      'Push delivery is not available on this platform yet.';
+
+  @override
+  String get settingsThemeSaveFailed => 'Could not save theme setting';
+
+  @override
+  String get settingsAccentColorSaveFailed => 'Could not save accent color';
+
+  @override
+  String get settingsBackgroundSaveFailed =>
+      'Could not save background setting';
+
+  @override
+  String get settingsOnlineStatusSaveFailed =>
+      'Could not save online status setting';
+
+  @override
+  String get settingsFontSizeSaveFailed => 'Could not save font size setting';
+
+  @override
+  String get settingsMarkdownSaveFailed => 'Could not save Markdown setting';
+
+  @override
+  String get settingsTheme => 'Theme';
+
+  @override
+  String get settingsThemeSystem => 'System';
+
+  @override
+  String get settingsThemeLight => 'Light';
+
+  @override
+  String get settingsThemeDark => 'Dark';
+
+  @override
+  String get settingsPureBackground => 'Pure background';
+
+  @override
+  String get settingsPureBackgroundDescription =>
+      'Use white or black instead of a tinted background';
+
+  @override
+  String get settingsAccentColor => 'Accent color';
+
+  @override
+  String get settingsChat => 'Chat';
+
+  @override
+  String get settingsTreatMessagesAsMarkdown => 'Treat messages as Markdown';
+
+  @override
+  String get settingsTreatMessagesAsMarkdownDescription =>
+      'Format **bold**, _italic_, `code` and more when sending';
+
+  @override
+  String get settingsPrivacy => 'Privacy';
+
+  @override
+  String get settingsShareOnlineStatus => 'Share online status';
+
+  @override
+  String get settingsShareOnlineStatusDescription =>
+      'Let people see when you are online or idle. When off, you appear offline';
+
+  @override
+  String get settingsTitleBarSaveFailed => 'Could not save title bar setting';
+
+  @override
+  String get settingsWindow => 'Window';
+
+  @override
+  String get settingsUseSystemTitleBar => 'Use system title bar';
+
+  @override
+  String get settingsRestartToApply => 'Restart Meteor to apply this change';
+
+  @override
+  String get settingsUseSystemTitleBarDescription =>
+      'Let the desktop draw the title bar instead of matching the app colors. Applies after restart';
+
+  @override
+  String get settingsChatFontSize => 'Chat font size';
+
+  @override
+  String get settingsChatFontSizeDescription =>
+      'Multiplies the system text size in chat rooms';
+
+  @override
+  String get settingsFontPreviewTitle => 'Message preview';
+
+  @override
+  String get settingsFontPreviewText =>
+      'The quick brown fox jumps over the lazy dog.';
+
+  @override
+  String get settingsFontSizeSmall => 'Small';
+
+  @override
+  String get settingsFontSizeDefault => 'Default';
+
+  @override
+  String get settingsFontSizeLarge => 'Large';
+
+  @override
+  String get settingsFontSizeReset => 'Reset';
+
+  @override
+  String get settingsIdCopied => 'ID copied to clipboard';
+
+  @override
+  String get settingsLoading => 'Loading...';
+
+  @override
+  String get settingsUnavailable => 'Unavailable';
+
+  @override
+  String get settingsAccountUnavailable => 'Account unavailable';
+
+  @override
+  String get settingsCopyId => 'Copy ID';
+
+  @override
+  String get sasVerificationConfirmed => 'Emoji verification confirmed';
+
+  @override
+  String get sasCompareEmojis => 'Compare emojis';
+
+  @override
+  String get sasTheyDontMatch => 'They Don\'t Match';
+
+  @override
+  String get sasTheyMatch => 'They Match';
+
+  @override
+  String get sasWaiting => 'Waiting';
+
+  @override
+  String get sasAcceptOnOtherDevice =>
+      'Accept the verification request on your other device.';
+
+  @override
+  String sasDevice(String deviceId) {
+    return 'Device: $deviceId';
+  }
+
+  @override
+  String sasUser(String userId) {
+    return 'User: $userId';
+  }
+
+  @override
+  String get sasWaitingForOtherDevice =>
+      'Waiting for the other device to confirm.';
+
+  @override
+  String get sasWaitingForEmojis => 'Waiting for emoji comparison to be ready.';
+
+  @override
+  String get verificationWaitingTitle => 'Waiting for verification';
+
+  @override
+  String verificationRequestsTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Verification requests',
+      one: 'Verification request',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String verificationWaitingForUser(String userId) {
+    return 'Waiting for $userId to accept the emoji verification request.';
+  }
+
+  @override
+  String verificationIncomingRequest(String userId, String deviceId) {
+    return '$userId wants to verify with emojis from device $deviceId.';
+  }
+
+  @override
+  String get verificationDecline => 'Decline';
+
+  @override
+  String get verificationAccept => 'Accept';
+
+  @override
+  String get devicesTitle => 'Devices';
+
+  @override
+  String get devicesSort => 'Sort';
+
+  @override
+  String get devicesSortByName => 'Sort by name';
+
+  @override
+  String get devicesSortByLastActive => 'Sort by last active';
+
+  @override
+  String get devicesRefresh => 'Refresh';
+
+  @override
+  String get devicesThisDevice => 'This device';
+
+  @override
+  String get devicesNoOtherDevices => 'No other devices';
+
+  @override
+  String get devicesOtherDevices => 'Other devices';
+
+  @override
+  String get devicesRenameTitle => 'Rename device';
+
+  @override
+  String get devicesNameLabel => 'Device name';
+
+  @override
+  String get devicesRenamed => 'Device renamed';
+
+  @override
+  String get devicesLogOutDeviceTitle => 'Log out device';
+
+  @override
+  String devicesLogOutDeviceMessage(String device) {
+    return 'Log out \"$device\"? It will need to sign in again and will lose access to encrypted messages it has not backed up.';
+  }
+
+  @override
+  String get devicesLoggedOut => 'Device logged out';
+
+  @override
+  String get devicesConfirmPasswordTitle => 'Confirm your password';
+
+  @override
+  String get devicesPasswordLabel => 'Password';
+
+  @override
+  String get devicesContinue => 'Continue';
+
+  @override
+  String get devicesManageOnlineTitle => 'Manage sessions online';
+
+  @override
+  String get devicesManageOnlineNoLinkMessage =>
+      'Your homeserver requires logging out devices from its account management page, but did not provide a link.';
+
+  @override
+  String get devicesManageOnlineMessage =>
+      'Your homeserver requires logging out devices from its account management page.';
+
+  @override
+  String get devicesOpen => 'Open';
+
+  @override
+  String get devicesOpenAccountManagementFailed =>
+      'Could not open the account management page';
+
+  @override
+  String get devicesLogOut => 'Log out';
+
+  @override
+  String get devicesLogOutCurrentMessage =>
+      'Log out of this device? Your local chat history will be cleared.';
+
+  @override
+  String get devicesSasInProgress => 'Emoji verification in progress';
+
+  @override
+  String get devicesSasCompare => 'Compare';
+
+  @override
+  String get devicesActiveNow => 'Active now';
+
+  @override
+  String get devicesVerify => 'Verify';
+
+  @override
+  String get devicesOptions => 'Device options';
+
+  @override
+  String get devicesRename => 'Rename';
+
+  @override
+  String get devicesNoEncryption => 'No encryption';
+
+  @override
+  String get devicesVerified => 'Verified';
+
+  @override
+  String get devicesUnverified => 'Unverified';
+
+  @override
+  String get devicesActiveJustNow => 'Active just now';
+
+  @override
+  String devicesActiveMinutesAgo(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: 'Active $minutes min ago',
+      one: 'Active 1 min ago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String devicesActiveHoursAgo(int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: 'Active $hours h ago',
+      one: 'Active 1 h ago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get devicesActiveYesterday => 'Active yesterday';
+
+  @override
+  String devicesActiveDaysAgo(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Active $days days ago',
+      one: 'Active 1 day ago',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String devicesActiveOnDate(DateTime date) {
+    final intl.DateFormat dateDateFormat = intl.DateFormat.yMMMd(localeName);
+    final String dateString = dateDateFormat.format(date);
+
+    return 'Active $dateString';
+  }
+
+  @override
+  String get accountTitle => 'Account';
+
+  @override
+  String get accountPasswordChanged => 'Password changed';
+
+  @override
+  String get accountChangePassword => 'Change password';
+
+  @override
+  String get accountChangePasswordDescription =>
+      'Your homeserver may sign out your other sessions after the password changes.';
+
+  @override
+  String get accountCurrentPassword => 'Current password';
+
+  @override
+  String get accountEnterCurrentPassword => 'Enter your current password';
+
+  @override
+  String get accountNewPassword => 'New password';
+
+  @override
+  String get accountEnterNewPassword => 'Enter a new password';
+
+  @override
+  String get accountPasswordMustDiffer =>
+      'Choose a password different from the current one';
+
+  @override
+  String get accountConfirmNewPassword => 'Confirm new password';
+
+  @override
+  String get accountPasswordsDoNotMatch => 'Passwords do not match';
+
+  @override
+  String get accountChangingPassword => 'Changing...';
+
+  @override
+  String get accountDeactivate => 'Deactivate account';
+
+  @override
+  String get accountDeactivateDescription =>
+      'Permanently disables your account. You will be signed out everywhere, leave all rooms, and nobody will be able to log in with this account again. This cannot be undone.';
+
+  @override
+  String get accountDeactivateDialogTitle => 'Deactivate account?';
+
+  @override
+  String get accountDeactivateDialogMessage =>
+      'This permanently deactivates your account. You cannot reactivate it, and your user ID cannot be registered again.';
+
+  @override
+  String accountDeactivateTypeToConfirm(String matrixId) {
+    return 'Type $matrixId to confirm.';
+  }
+
+  @override
+  String get accountMatrixIdLabel => 'Matrix ID';
+
+  @override
+  String get accountPasswordLabel => 'Password';
+
+  @override
+  String get accountDeactivateConfirm => 'Deactivate';
+
+  @override
+  String get profileTitle => 'Profile';
+
+  @override
+  String get profileDisplayName => 'Display name';
+
+  @override
+  String get profileDisplayNameHint => 'How others see you';
+
+  @override
+  String get profileTipTitle => 'Make it recognisable';
+
+  @override
+  String get profileTipBody =>
+      'Your profile is synced to Matrix, so friends and rooms can show your latest avatar and display name.';
+
+  @override
+  String get profileSaving => 'Saving...';
+
+  @override
+  String get profileSaveChanges => 'Save changes';
+
+  @override
+  String get profileImageTooLarge => 'Choose an image smaller than 10 MB';
+
+  @override
+  String get profileImageUnreadable => 'Could not read the selected image';
+
+  @override
+  String get profileImageUnsupported => 'Choose a JPG, PNG, GIF, or WebP image';
+
+  @override
+  String get profileAvatarSelectedHint =>
+      'Avatar selected. Tap Save changes to upload it.';
+
+  @override
+  String profileImagePickerFailed(String error) {
+    return 'Could not open image picker: $error';
+  }
+
+  @override
+  String get profileAvatarRemovalHint =>
+      'Avatar will be removed when you tap Save changes.';
+
+  @override
+  String profileUpdateFailed(String error) {
+    return 'Could not update profile: $error';
+  }
+
+  @override
+  String get profileLoading => 'Loading...';
+
+  @override
+  String get profileUnknownUser => 'Unknown user';
+
+  @override
+  String get profileMatrixProfile => 'Matrix profile';
+
+  @override
+  String get profileOpeningPicker => 'Opening picker...';
+
+  @override
+  String get profileChangeAvatar => 'Change avatar';
+
+  @override
+  String get profileAvatarSelected => 'Avatar selected';
+
+  @override
+  String get profileRemoveAvatar => 'Remove avatar';
+
+  @override
+  String get profileChangeAvatarSemanticLabel => 'Change profile avatar';
+
+  @override
+  String get encryptionTitle => 'Encryption';
+
+  @override
+  String get encryptionRefresh => 'Refresh';
+
+  @override
+  String get encryptionEnterRecoveryKey => 'Enter your recovery key';
+
+  @override
+  String get encryptionRecoveryKeyAccepted => 'Recovery key accepted';
+
+  @override
+  String get encryptionEnableBackup => 'Enable backup';
+
+  @override
+  String get encryptionEnableBackupMessage =>
+      'Create a recovery key for this account.';
+
+  @override
+  String get encryptionEnablingBackup => 'Generating encrypted backup...';
+
+  @override
+  String get encryptionSaveRecoveryKey =>
+      'Save this recovery key now. It will not be shown again.';
+
+  @override
+  String get encryptionResetBackup => 'Reset backup';
+
+  @override
+  String get encryptionResetBackupMessage =>
+      'Replace your current backup and create a new recovery key.';
+
+  @override
+  String get encryptionResettingBackup => 'Resetting encrypted backup...';
+
+  @override
+  String get encryptionSaveNewRecoveryKey =>
+      'Save this new recovery key now. It will not be shown again.';
+
+  @override
+  String get encryptionCopyKey => 'Copy key';
+
+  @override
+  String get encryptionRecoveryKeyCopied => 'Recovery key copied';
+
+  @override
+  String get encryptionBackup => 'Backup';
+
+  @override
+  String get encryptionBackupEnabledDescription =>
+      'Backup is enabled for this account.';
+
+  @override
+  String get encryptionBackupDisabledDescription =>
+      'Create a recovery key for new devices.';
+
+  @override
+  String get encryptionBackupEnabled => 'Backup enabled';
+
+  @override
+  String get encryptionDeviceVerified => 'This device is verified';
+
+  @override
+  String get encryptionDeviceUnverified => 'This device is unverified';
+
+  @override
+  String encryptionRecoveryState(String state) {
+    String _temp0 = intl.Intl.selectLogic(state, {
+      'enabled': 'enabled',
+      'disabled': 'disabled',
+      'incomplete': 'incomplete',
+      'other': 'unknown',
+    });
+    return 'Recovery: $_temp0';
+  }
+
+  @override
+  String get encryptionVerifyWithRecoveryKey => 'Verify with recovery key';
+
+  @override
+  String get encryptionVerifyWithRecoveryKeyDescription =>
+      'Enter your recovery key to verify this device.';
+
+  @override
+  String get encryptionRecoveryKey => 'Recovery key';
+
+  @override
+  String get encryptionVerify => 'Verify';
+
+  @override
+  String get encryptionVerifyWithAnotherDevice => 'Verify with another device';
+
+  @override
+  String get encryptionVerifyWithAnotherDeviceDescription =>
+      'Compare emojis with one of your other sessions to verify this device, and manage all your sessions from the Devices page.';
+
+  @override
+  String get encryptionDevices => 'Devices';
+
+  @override
+  String encryptionUnverifiedDevices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unverified devices',
+      one: '1 unverified device',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get encryptionAllDevicesVerified => 'All other devices are verified';
+
+  @override
+  String get ignoredUsersUnblocked => 'User unblocked';
+
+  @override
+  String get ignoredUsersTitle => 'Blocked users';
+
+  @override
+  String get ignoredUsersRefresh => 'Refresh';
+
+  @override
+  String get ignoredUsersEmpty => 'No blocked users';
+
+  @override
+  String get ignoredUsersEmptyDescription =>
+      'Users you block from their profile will appear here.';
+
+  @override
+  String get ignoredUsersUnblock => 'Unblock';
+
+  @override
+  String get roomListNewChat => 'New Chat';
+
+  @override
+  String get roomListChats => 'Chats';
+
+  @override
+  String get roomListSpaces => 'Spaces';
+
+  @override
+  String roomListAcceptInviteFailed(String error) {
+    return 'Failed to accept invite: $error';
+  }
+
+  @override
+  String roomListRejectInviteFailed(String error) {
+    return 'Failed to reject invite: $error';
+  }
+
+  @override
+  String get roomListLeaveRoomTitle => 'Leave room?';
+
+  @override
+  String roomListLeaveRoomMessage(String roomName) {
+    return 'You will stop receiving messages from $roomName.';
+  }
+
+  @override
+  String get roomListLeave => 'Leave';
+
+  @override
+  String roomListLeaveRoomFailed(String error) {
+    return 'Failed to leave room: $error';
+  }
+
+  @override
+  String roomListPinFailed(String error) {
+    return 'Failed to update pinned room: $error';
+  }
+
+  @override
+  String roomListDirectFlagFailed(String error) {
+    return 'Failed to update direct message flag: $error';
+  }
+
+  @override
+  String get roomListDiscover => 'Discover';
+
+  @override
+  String get roomListDiscoverSubtitle => 'Find and join public rooms';
+
+  @override
+  String get roomListDirectChat => 'Direct Chat';
+
+  @override
+  String get roomListDirectChatSubtitle => 'Start a private conversation';
+
+  @override
+  String get roomListNewRoom => 'New Room';
+
+  @override
+  String get roomListNewRoomSubtitle => 'Create a new group space';
+
+  @override
+  String get roomListSelectRoomTitle => 'Select a room';
+
+  @override
+  String get roomListSelectRoomMessage =>
+      'Choose a conversation from the room list to preview the chat here.';
+
+  @override
+  String get roomListEmptyTitle => 'No chats yet';
+
+  @override
+  String get roomListEmptyMessage => 'Join a room to start chatting';
+
+  @override
+  String get roomListNoResults => 'No rooms found';
+
+  @override
+  String roomListNoResultsForQuery(String query) {
+    return 'No rooms match “$query”';
+  }
+
+  @override
+  String get roomListNoResultsHint => 'Try a different room name.';
+
+  @override
+  String get roomSearchHint => 'Search rooms';
+
+  @override
+  String get roomSearchClear => 'Clear search';
+
+  @override
+  String get roomTileInvitedYou => 'Invited you to this room';
+
+  @override
+  String get roomTileAcceptInvite => 'Accept';
+
+  @override
+  String get roomTileRejectInvite => 'Reject';
+
+  @override
+  String get roomTilePin => 'Pin';
+
+  @override
+  String get roomTileUnpin => 'Unpin';
+
+  @override
+  String get roomTilePinning => 'Pinning…';
+
+  @override
+  String get roomTileUnpinning => 'Unpinning…';
+
+  @override
+  String get roomTileMarkDirect => 'Mark as DM';
+
+  @override
+  String get roomTileUnmarkDirect => 'Unmark as DM';
+
+  @override
+  String get roomTileMarkingDirect => 'Marking as DM…';
+
+  @override
+  String get roomTileUnmarkingDirect => 'Unmarking as DM…';
+
+  @override
+  String get roomTileLeaveRoom => 'Leave room';
+
+  @override
+  String get roomTileLeavingRoom => 'Leaving room…';
+
+  @override
+  String roomTileSenderPrefix(String sender) {
+    return '$sender: ';
+  }
+
+  @override
+  String get roomTileSenderYou => 'You';
+
+  @override
+  String get syncConnectingTitle => 'Connecting…';
+
+  @override
+  String get syncUpdatingTitle => 'Updating…';
+
+  @override
+  String get syncNotSyncing => 'Not syncing';
+
+  @override
+  String get syncShowDetails => 'Show sync details';
+
+  @override
+  String syncNextAttemptIn(int seconds) {
+    return 'Next attempt in ${seconds}s';
+  }
+
+  @override
+  String get syncRetrying => 'Retrying…';
+
+  @override
+  String get syncNotSyncingSummary =>
+      'Meteor cannot sync with this homeserver.';
+
+  @override
+  String get syncUpdatingDetailsTitle => 'Updating';
+
+  @override
+  String get syncUpdatingSummary =>
+      'Fetching the latest changes from your homeserver.';
+
+  @override
+  String get syncConnectingDetailsTitle => 'Connecting';
+
+  @override
+  String get syncConnectingSummary =>
+      'Your chats may be out of date until Meteor reconnects. It keeps trying automatically.';
+
+  @override
+  String get syncCheckAgain => 'Check again';
+
+  @override
+  String get syncRetryNow => 'Retry now';
+
+  @override
+  String spaceMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String spaceRoomCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rooms',
+      one: '1 room',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get spaceFactSeparator => ' · ';
+
+  @override
+  String get spaceRoomFactSpace => 'Space';
+
+  @override
+  String get spaceRoomFactSuggested => 'Suggested';
+
+  @override
+  String get spaceRoomAcceptInvite => 'Accept';
+
+  @override
+  String get spaceRoomRequested => 'Requested';
+
+  @override
+  String get spaceRoomBanned => 'Banned';
+
+  @override
+  String get spaceRoomJoin => 'Join';
+
+  @override
+  String get spaceRoomAskToJoin => 'Ask to join';
+
+  @override
+  String get spaceRoomInviteOnly => 'Invite only';
+
+  @override
+  String get spaceJoinSpace => 'Join space';
+
+  @override
+  String get spaceAskToJoinSpace => 'Ask to join space';
+
+  @override
+  String get spaceDeclineInvite => 'Decline';
+
+  @override
+  String get spaceMembers => 'Members';
+
+  @override
+  String get spaceLeave => 'Leave space';
+
+  @override
+  String get spaceJoinRulePublic => 'Public';
+
+  @override
+  String get spaceJoinRuleInvite => 'Invite only';
+
+  @override
+  String get spaceJoinRuleKnock => 'Ask to join';
+
+  @override
+  String get spaceJoinRuleRestricted => 'Space members';
+
+  @override
+  String get spaceJoinRuleKnockRestricted => 'Space members or ask';
+
+  @override
+  String get spaceJoinRuleUnknown => 'Unknown access';
+
+  @override
+  String get spaceKindPublic => 'Public space';
+
+  @override
+  String get spaceKindInvite => 'Invite-only space';
+
+  @override
+  String get spaceKindKnock => 'Ask-to-join space';
+
+  @override
+  String get spaceKindRestricted => 'Space for space members';
+
+  @override
+  String get spaceKindKnockRestricted =>
+      'Space for space members or by request';
+
+  @override
+  String get spaceKindUnknown => 'Space with unknown access';
+
+  @override
+  String spaceLeaveTitle(String spaceName) {
+    return 'Leave $spaceName?';
+  }
+
+  @override
+  String get spaceLeaveLastAdminWarning =>
+      'You\'re the only admin of this space. Nobody will be able to manage it after you leave.';
+
+  @override
+  String get spaceLeaveNoRoomsMessage =>
+      'You\'ll stop seeing this space and its rooms you haven\'t joined.';
+
+  @override
+  String spaceLeaveWithRooms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Leave space and $count rooms',
+      one: 'Leave space and 1 room',
+      zero: 'Leave space',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get spaceLeaveAlsoLeaveRooms => 'Also leave these rooms:';
+
+  @override
+  String get spaceSelectAll => 'Select all';
+
+  @override
+  String get spaceDeselectAll => 'Deselect all';
+
+  @override
+  String get spaceLastAdmin => 'You\'re the only admin';
+
+  @override
+  String spaceAskedToJoin(String roomName) {
+    return 'Asked to join $roomName';
+  }
+
+  @override
+  String spaceLeft(String spaceName) {
+    return 'Left $spaceName';
+  }
+
+  @override
+  String get spaceInfo => 'Space info';
+
+  @override
+  String get spaceNoRooms => 'This space has no rooms yet';
+
+  @override
+  String get spacesSettingsTooltip => 'Settings';
+
+  @override
+  String get spacesInvites => 'Invites';
+
+  @override
+  String get spacesYourSpaces => 'Your spaces';
+
+  @override
+  String get spacesInvitedYou => 'Invited you to join this space';
+
+  @override
+  String get spacesEmptyTitle => 'No spaces yet';
+
+  @override
+  String get spacesEmptyMessage =>
+      'Spaces group rooms and people. Spaces you join or are invited to appear here.';
+
+  @override
+  String get discoverTitle => 'Discover';
+
+  @override
+  String get discoverJoinedRoom => 'Joined room';
+
+  @override
+  String get discoverServerHint => 'e.g. matrix.org';
+
+  @override
+  String get discoverCurrentServer => 'Current server';
+
+  @override
+  String get discoverJoin => 'Join';
+
+  @override
+  String get directChatTitle => 'New Direct Chat';
+
+  @override
+  String get directChatSearchHint => '@user:example.com or display name';
+
+  @override
+  String get directChatSearchPrompt =>
+      'Search by Matrix ID or display name to start a DM.';
+
+  @override
+  String get directChatNoUsersFound => 'No users found.';
+
+  @override
+  String get newRoomNameRequired => 'Room name is required';
+
+  @override
+  String get newRoomTitle => 'New Room';
+
+  @override
+  String get newRoomName => 'Room Name';
+
+  @override
+  String get newRoomAddress => 'Room Address';
+
+  @override
+  String get newRoomAddressHint => 'local-part or #local-part:server';
+
+  @override
+  String get newRoomDescription => 'Room Description';
+
+  @override
+  String get newRoomPublish => 'Publish in room directory';
+
+  @override
+  String get newRoomPublishSubtitle =>
+      'Private rooms are invite-only by default.';
+
+  @override
+  String get newRoomEncrypt => 'Encrypt messages';
+
+  @override
+  String get newRoomEncryptSubtitle =>
+      'Encryption cannot usually be disabled after room creation.';
+
+  @override
+  String get newRoomCreating => 'Creating…';
+
+  @override
+  String get newRoomCreate => 'Create Room';
+
+  @override
+  String get newRoomInviteUsers => 'Invite users';
+
+  @override
+  String get newRoomSearchInvitee => 'Search user to invite';
+
+  @override
+  String get loginSubtitle => 'Sign in to your Matrix account';
+
+  @override
+  String get loginOr => 'or';
+
+  @override
+  String get loginServerLabel => 'Server Name or URL';
+
+  @override
+  String get loginServerRequired => 'Please enter a server name or URL';
+
+  @override
+  String get loginContinue => 'Continue';
+
+  @override
+  String get loginSignIn => 'Sign In';
+
+  @override
+  String get loginServer => 'Server';
+
+  @override
+  String get loginNoMethodsTitle => 'No supported login methods found';
+
+  @override
+  String get loginNoMethodsMessage =>
+      'This server does not support password or single sign-on login.';
+
+  @override
+  String get loginPasswordSection => 'Password';
+
+  @override
+  String get loginUsername => 'Username';
+
+  @override
+  String get loginUsernameRequired => 'Please enter your username';
+
+  @override
+  String get loginPassword => 'Password';
+
+  @override
+  String get loginPasswordRequired => 'Please enter your password';
+
+  @override
+  String get loginFailed => 'Login failed';
+
+  @override
+  String get loginBrowserLaunchFailed =>
+      'Could not open browser for OAuth login';
+
+  @override
+  String get loginSsoSection => 'Single Sign-On';
+
+  @override
+  String get loginListSeparator => ', ';
+
+  @override
+  String get loginWaitingForBrowser => 'Waiting for browser…';
+
+  @override
+  String get loginContinueWithSso => 'Continue with Single Sign-On';
+
+  @override
+  String get loginCompleteInBrowser =>
+      'Complete the login in your browser, then return to Meteor.';
+
+  @override
+  String get notificationNewMessage => 'New message';
+
+  @override
+  String notificationMentionBody(String body) {
+    return '@ $body';
+  }
+
+  @override
+  String notificationSenderBody(String sender, String message) {
+    return '$sender: $message';
+  }
+
+  @override
+  String get notificationGenericBody => 'You have a new message';
+
+  @override
+  String get notificationChannelName => 'Messages';
+
+  @override
+  String get notificationChannelDescription => 'New chat messages';
+
+  @override
+  String get notificationOpenAction => 'Open';
+
+  @override
+  String messageReadBy(int count) {
+    return 'Read by $count';
+  }
+
+  @override
+  String get messageAddedToStickers => 'Added to your stickers';
+
+  @override
+  String get messageCopied => 'Message copied';
+
+  @override
+  String get messageActionReply => 'Reply';
+
+  @override
+  String get messageActionReplyInThread => 'Reply in thread';
+
+  @override
+  String get messageActionCopy => 'Copy message';
+
+  @override
+  String get messageActionSelectText => 'Select text';
+
+  @override
+  String get messageActionForward => 'Forward';
+
+  @override
+  String get messageActionSelect => 'Select';
+
+  @override
+  String get messageActionPin => 'Pin';
+
+  @override
+  String get messageActionUnpin => 'Unpin';
+
+  @override
+  String get messageActionAddToStickers => 'Add to my stickers';
+
+  @override
+  String get messageActionTranscribe => 'Transcribe audio';
+
+  @override
+  String get messageActionReport => 'Report message';
+
+  @override
+  String get messageActionDelete => 'Delete message';
+
+  @override
+  String get messageReportTitle => 'Report message?';
+
+  @override
+  String get messageReportExplanation =>
+      'This sends the message and your reason to your homeserver administrators.';
+
+  @override
+  String get messageReportReasonLabel => 'Reason (optional)';
+
+  @override
+  String get messageReportReasonHint =>
+      'Describe why this message is inappropriate';
+
+  @override
+  String get messageReportConfirm => 'Report';
+
+  @override
+  String get messageReported => 'Message reported';
+
+  @override
+  String get messageCopyEntire => 'Copy entire message';
+
+  @override
+  String get messageSelectTextHint =>
+      'Long press a word, then drag the handles.';
+
+  @override
+  String get messagePollEnd => 'End poll';
+
+  @override
+  String messagePollVotes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count votes',
+      one: '1 vote',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String messagePollEnded(String votes) {
+    return 'Poll ended · $votes';
+  }
+
+  @override
+  String get messagePollResultsHidden => 'Results hidden until poll ends';
+
+  @override
+  String get messageMoreEmojis => 'More emojis';
+
+  @override
+  String get messageReactWithEmoji => 'React with emoji';
+
+  @override
+  String get messageCustomEmojiTab => 'Custom';
+
+  @override
+  String get messageSending => 'Sending';
+
+  @override
+  String get messageNotDeliveredShowOptions => 'Not delivered. Show options.';
+
+  @override
+  String get messageNotDeliveredTapToRetry => 'Not delivered · Tap to retry';
+
+  @override
+  String messageDeleteTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Delete $count messages?',
+      one: 'Delete message?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String messageDeleteExplanation(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'These messages will be removed for everyone in this room. This cannot be undone.',
+      one: 'The message will be removed for everyone in this room. This cannot be undone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String messageReadIndicator(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count read. Show readers.',
+      one: 'Read. Show readers.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get messagePinned => 'Pinned';
+
+  @override
+  String get messageEdited => 'Edited';
+
+  @override
+  String get messageOriginal => 'Original message';
+
+  @override
+  String get messageNotLoaded => 'Message not loaded';
+
+  @override
+  String get messageJumpToReplied => 'Jump to replied message';
+
+  @override
+  String get transcriptionUnavailable => 'Transcription unavailable';
+
+  @override
+  String get transcriptionTitle => 'Transcript';
+
+  @override
+  String get audioUnableToLoad => 'Unable to load';
+
+  @override
+  String get audioLoading => 'Loading audio…';
+
+  @override
+  String messageOpenProfileOf(String name) {
+    return 'Open $name profile';
+  }
+
+  @override
+  String get messageAvatarProfile => 'Profile';
+
+  @override
+  String get messageAvatarMention => 'Mention';
+
+  @override
+  String get emojiCategorySmileys => 'Smileys';
+
+  @override
+  String get emojiCategoryPeople => 'People';
+
+  @override
+  String get emojiCategoryHeart => 'Heart';
+
+  @override
+  String get emojiCategoryAnimals => 'Animals';
+
+  @override
+  String get emojiCategoryFood => 'Food';
+
+  @override
+  String get emojiCategoryActivities => 'Activities';
+
+  @override
+  String get emojiCategoryObjects => 'Objects';
+
+  @override
+  String messageFileSendFailed(String error) {
+    return 'Could not send file: $error';
+  }
+
+  @override
+  String get messageFileEmpty => 'Empty files cannot be sent';
+
+  @override
+  String get messageFileSendTitle => 'Send file';
+
+  @override
+  String messageFileReplyingTo(String name) {
+    return 'Replying to $name';
+  }
+
+  @override
+  String messageFileSending(String fileName) {
+    return 'Sending $fileName…';
+  }
+
+  @override
+  String get messageFileSend => 'Send';
+
+  @override
+  String get messageFileSaved => 'File saved';
+
+  @override
+  String messageFileSavedTo(String path) {
+    return 'Saved to $path';
+  }
+
+  @override
+  String messageFileSaveFailed(String error) {
+    return 'Could not save file: $error';
+  }
+
+  @override
+  String messageFileChooseLocationFailed(String error) {
+    return 'Could not choose a save location: $error';
+  }
+
+  @override
+  String get messageFileChoosingLocation => 'Choosing save location…';
+
+  @override
+  String get messageFileDownloading => 'Downloading…';
+
+  @override
+  String get messageFileSavedStatus => 'Saved';
+
+  @override
+  String get messageFileTapToRetry => 'Tap to retry';
+
+  @override
+  String messageFileDownload(String fileName) {
+    return 'Download $fileName';
+  }
+
+  @override
+  String messageFileTypeByExtension(String extension) {
+    return '$extension file';
+  }
+
+  @override
+  String get messageFileTypeText => 'Text file';
+
+  @override
+  String get messageFileTypeAudio => 'Audio file';
+
+  @override
+  String get messageFileTypeVideo => 'Video file';
+
+  @override
+  String get messageFileTypeImage => 'Image file';
+
+  @override
+  String get messageFileTypeGeneric => 'File';
+
+  @override
+  String get imageEditorSend => 'Send';
+
+  @override
+  String get imageEditorDiscardTitle => 'Discard edits?';
+
+  @override
+  String get imageEditorDiscardMessage =>
+      'Your changes will be lost if you leave.';
+
+  @override
+  String get imageEditorStay => 'Stay';
+
+  @override
+  String get imageEditorExit => 'Exit';
+
+  @override
+  String imageEditorExportFailed(String error) {
+    return 'Could not export image: $error';
+  }
+
+  @override
+  String imageEditorRestoreFailed(String error) {
+    return 'Could not restore edit history: $error';
+  }
+
+  @override
+  String imageEditorEditFailed(String error) {
+    return 'Could not edit image: $error';
+  }
+
+  @override
+  String imageEditorCropFailed(String error) {
+    return 'Could not crop image: $error';
+  }
+
+  @override
+  String get imageEditorBack => 'Back';
+
+  @override
+  String get imageEditorMoveCanvas => 'Move canvas';
+
+  @override
+  String get imageEditorDoodle => 'Doodle';
+
+  @override
+  String get imageEditorCrop => 'Crop';
+
+  @override
+  String get imageEditorApplyCrop => 'Apply crop';
+
+  @override
+  String get imageEditorUndo => 'Undo';
+
+  @override
+  String get imageEditorRedo => 'Redo';
+
+  @override
+  String get imageEditorRotateRight => 'Rotate right';
+
+  @override
+  String get imageEditorFlipHorizontal => 'Flip horizontal';
+
+  @override
+  String get imageEditorFlipVertical => 'Flip vertical';
+
+  @override
+  String get imageEditorZoomOut => 'Zoom out';
+
+  @override
+  String get imageEditorFitToViewport => 'Fit to viewport';
+
+  @override
+  String get imageEditorZoomIn => 'Zoom in';
+
+  @override
+  String get imageEditorDoodleColor => 'Doodle color';
+
+  @override
+  String get imagePackUnsupportedFormat => 'This image format is not supported';
+
+  @override
+  String imagePackRemoveTitle(String shortcode) {
+    return 'Remove :$shortcode:?';
+  }
+
+  @override
+  String get imagePackRemoveMessage =>
+      'It will no longer appear in your stickers and emoji. Messages that already use it are not affected.';
+
+  @override
+  String get imagePackStickers => 'Stickers';
+
+  @override
+  String get imagePackEmoji => 'Emoji';
+
+  @override
+  String get imagePackSticker => 'Sticker';
+
+  @override
+  String get imagePackDismiss => 'Dismiss';
+
+  @override
+  String get imagePackSourceUser => 'Your personal pack · long-press to remove';
+
+  @override
+  String get imagePackSourceRoom => 'Room pack';
+
+  @override
+  String get imagePackSourceGlobal => 'Room pack enabled in all rooms';
+
+  @override
+  String get imagePackAllRooms => 'All rooms';
+
+  @override
+  String get imagePackAddToMyPack => 'Add to my pack';
+
+  @override
+  String imagePackEmptyTitle(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'stickers': 'No stickers yet',
+      'other': 'No custom emoji yet',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get imagePackEmptyEditable =>
+      'Add images from your device, or long-press a sticker someone sent and choose \"Add to my stickers\". Room packs show up here too.';
+
+  @override
+  String imagePackEmptyReadOnly(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'stickers': 'This pack has no stickers.',
+      'other': 'This pack has no custom emoji.',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get imagePackAddSticker => 'Add sticker';
+
+  @override
+  String get imagePackAddEmoji => 'Add emoji';
+
+  @override
+  String get imagePackShortcode => 'Shortcode';
+
+  @override
+  String get imagePackShortcodeHelper =>
+      'Type it between colons to use it as emoji';
+
+  @override
+  String get imagePackAdd => 'Add';
+
+  @override
+  String get imagePackSearchCustomEmoji => 'Search custom emoji';
+
+  @override
+  String get imagePackSearchHint => ':shortcode:';
+
+  @override
+  String get imagePackNoCustomEmoji =>
+      'No custom emoji yet. Image packs of this room, your own pack, and packs you enabled everywhere show up here.';
+
+  @override
+  String imagePackNoCustomEmojiMatch(String query) {
+    return 'No custom emoji match \"$query\".';
+  }
+
+  @override
+  String get transcriptionPreparing => 'Preparing audio…';
+
+  @override
+  String get transcriptionInProgress => 'Transcribing with Apple Speech…';
+
+  @override
+  String get transcriptionNoSpeech => 'No speech was detected.';
+
+  @override
+  String get transcriptionFailed => 'Could not transcribe this audio.';
+
+  @override
+  String get transcriptionAudioUnavailable => 'Audio could not be loaded.';
+
+  @override
+  String get transcriptionAudioTimeout => 'Audio took too long to load.';
+
+  @override
+  String get transcriptionPermissionDenied =>
+      'Speech recognition permission was denied.';
+
+  @override
+  String get transcriptionSpeechUnavailable =>
+      'Speech recognition is not available right now.';
+
+  @override
+  String get transcriptionUnsupported =>
+      'Speech recognition is not supported on this device.';
+
+  @override
+  String get galleryImageStillLoading => 'Image is still loading';
+
+  @override
+  String get galleryBack => 'Back';
+
+  @override
+  String get galleryShare => 'Share';
+
+  @override
+  String get spoilerTapToReveal => 'Spoiler, tap to reveal';
+
+  @override
+  String spoilerWithReasonTapToReveal(String reason) {
+    return 'Spoiler: $reason, tap to reveal';
+  }
+
+  @override
+  String get spoilerImageTapToReveal => 'Spoiler image, tap to reveal';
+
+  @override
+  String spoilerImageWithReasonTapToReveal(String reason) {
+    return 'Spoiler image: $reason, tap to reveal';
+  }
+
+  @override
+  String get spoilerLabel => 'Spoiler';
+
+  @override
+  String spoilerLabelWithReason(String reason) {
+    return 'Spoiler: $reason';
+  }
+
+  @override
+  String messageTableSemantics(int rows, int columns) {
+    String _temp0 = intl.Intl.pluralLogic(
+      rows,
+      locale: localeName,
+      other: '$rows rows',
+      one: '1 row',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      columns,
+      locale: localeName,
+      other: '$columns columns',
+      one: '1 column',
+    );
+    return 'Table with $_temp0 and $_temp1';
+  }
+
+  @override
+  String get messageCustomEmoji => 'Custom emoji';
+
+  @override
+  String get messagePreviewSticker => 'Sticker';
+
+  @override
+  String get messagePreviewImage => 'Image';
+
+  @override
+  String get messagePreviewVoiceMessage => 'Voice message';
+
+  @override
+  String get messagePreviewAudio => 'Audio';
+
+  @override
+  String messagePreviewFile(String fileName) {
+    return 'File: $fileName';
+  }
+
+  @override
+  String get messagePreviewAttachment => 'Attachment';
+
+  @override
+  String messagePreviewPoll(String question) {
+    return 'Poll: $question';
+  }
+
+  @override
+  String get messagePreviewGeneric => 'Message';
+}

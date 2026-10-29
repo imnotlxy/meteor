@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/spaces/space_info_sheet.dart';
 import 'package:meteor/pages/spaces/space_room_tile.dart';
@@ -161,7 +162,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
         case JoinSpaceRoomOutcome.joined:
           _openJoinedRoom(room);
         case JoinSpaceRoomOutcome.knocked:
-          _showMessage('Asked to join ${room.name}');
+          _showMessage(context.l10n.spaceAskedToJoin(room.name));
       }
     } on HubException catch (exception) {
       _showMessage(exception.message);
@@ -202,7 +203,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     if (!mounted || !left) {
       return;
     }
-    _showMessage('Left ${space.name}');
+    _showMessage(context.l10n.spaceLeft(space.name));
     widget.onLeftSpace();
   }
 
@@ -236,7 +237,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
           onBack: widget.onBack,
           actions: [
             IconButton(
-              tooltip: 'Space info',
+              tooltip: context.l10n.spaceInfo,
               icon: const Icon(Icons.info_outline),
               onPressed: _showInfo,
             ),
@@ -299,7 +300,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       return _ListMessage(
         icon: Icons.error_outline,
         text: error,
-        action: TextButton(onPressed: _retry, child: const Text('Retry')),
+        action: TextButton(onPressed: _retry, child: Text(context.l10n.retry)),
       );
     }
     if (isLoading) {
@@ -317,9 +318,9 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       return const SizedBox(height: 48);
     }
     if (isEmpty) {
-      return const _ListMessage(
+      return _ListMessage(
         icon: Icons.meeting_room_outlined,
-        text: 'This space has no rooms yet',
+        text: context.l10n.spaceNoRooms,
       );
     }
     return const SizedBox.shrink();
@@ -345,8 +346,14 @@ class _SpaceHeaderCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final topic = space.topic;
     final isInvited = space.membership == SpaceRoomMembership.invited;
-    final joinLabel = spaceRoomJoinLabel(space);
+    final l10n = context.l10n;
+    final joinLabel = spaceRoomJoinLabel(space, l10n);
     final canJoin = canActOnSpaceRoomMembership(space);
+    final joinButtonLabel = canJoin && !isInvited
+        ? space.joinAction == SpaceJoinAction.knock
+              ? l10n.spaceAskToJoinSpace
+              : l10n.spaceJoinSpace
+        : joinLabel;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -387,12 +394,12 @@ class _SpaceHeaderCard extends StatelessWidget {
                         Flexible(
                           child: Text(
                             [
-                              '${joinRuleLabel(space.joinRule)} space',
+                              spaceKindLabel(space.joinRule, l10n),
                               // Invites only carry stripped state, which has
                               // no member count.
                               if (space.joinedMembersCount > 0)
-                                space.membersLabel,
-                            ].join(' · '),
+                                space.membersLabel(l10n),
+                            ].join(l10n.spaceFactSeparator),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.bodyMedium?.copyWith(
@@ -422,15 +429,13 @@ class _SpaceHeaderCard extends StatelessWidget {
               children: [
                 FilledButton(
                   onPressed: canJoin && !isActionPending ? onJoin : null,
-                  child: Text(
-                    canJoin && !isInvited ? '$joinLabel space' : joinLabel,
-                  ),
+                  child: Text(joinButtonLabel!),
                 ),
                 if (isInvited) ...[
                   const SizedBox(width: 8),
                   OutlinedButton(
                     onPressed: isActionPending ? null : onDeclineInvite,
-                    child: const Text('Decline'),
+                    child: Text(l10n.spaceDeclineInvite),
                   ),
                 ],
                 if (isActionPending) ...[

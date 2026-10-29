@@ -136,12 +136,23 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   late _MessageParagraphContent _content;
   late TextSpan _span;
   Set<int> _revealedSpoilers = const {};
+  AppLocalizations? _l10n;
 
   @override
   void initState() {
     super.initState();
     _SpoilerReveals.instance.addListener(_handleSpoilerRevealsChanged);
-    _rebuild();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Spoiler labels in the cached span are localized.
+    final l10n = context.l10n;
+    if (l10n != _l10n) {
+      _l10n = l10n;
+      _rebuild();
+    }
   }
 
   @override
@@ -341,7 +352,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
               mouseCursor: SystemMouseCursors.click,
               recognizer: _spoilerRecognizer(spoilerIndex),
               semanticsLabel: spoilerLabels.add(spoilerIndex)
-                  ? spoiler.semanticsLabel
+                  ? spoiler.semanticsLabel(context.l10n)
                   : '',
             ),
           );
@@ -987,9 +998,10 @@ class _MessageTable extends StatelessWidget {
 
         return Semantics(
           container: true,
-          label:
-              'Table with ${table.rows.length} rows and '
-              '${table.columnCount} columns',
+          label: context.l10n.messageTableSemantics(
+            table.rows.length,
+            table.columnCount,
+          ),
           child: Scrollbar(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,

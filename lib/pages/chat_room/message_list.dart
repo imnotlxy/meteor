@@ -1153,7 +1153,11 @@ class _MessageListState extends State<_MessageList> {
           ? null
           : nextMessage.id,
       daySeparatorLabel: startsNewDay
-          ? formatDaySeparatorLabel(message.timestamp, DateTime.now())
+          ? formatDaySeparatorLabel(
+              message.timestamp,
+              DateTime.now(),
+              context.l10n,
+            )
           : null,
     );
   }
@@ -1210,46 +1214,26 @@ bool _isSameLocalDay(DateTime a, DateTime b) {
       localA.day == localB.day;
 }
 
-const _daySeparatorWeekdayNames = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-];
-
-const _daySeparatorMonthNames = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
-
 /// Formats the calendar day of [timestamp] for a timeline day separator,
 /// relative to [now].
-String formatDaySeparatorLabel(DateTime timestamp, DateTime now) {
+String formatDaySeparatorLabel(
+  DateTime timestamp,
+  DateTime now,
+  AppLocalizations l10n,
+) {
   final local = timestamp.toLocal();
   final day = DateTime(local.year, local.month, local.day);
   final today = DateTime(now.year, now.month, now.day);
   final daysAgo = today.difference(day).inDays;
+  final locale = l10n.localeName;
 
-  if (daysAgo == 0) return 'Today';
-  if (daysAgo == 1) return 'Yesterday';
-  final weekday = _daySeparatorWeekdayNames[local.weekday - 1];
-  if (daysAgo > 1 && daysAgo < 7) return weekday;
-  final monthDay = '${_daySeparatorMonthNames[local.month - 1]} ${local.day}';
-  if (local.year == today.year) return '$weekday, $monthDay';
-  return '$monthDay, ${local.year}';
+  if (daysAgo == 0) return l10n.messageListToday;
+  if (daysAgo == 1) return l10n.yesterday;
+  if (daysAgo > 1 && daysAgo < 7) return DateFormat.EEEE(locale).format(local);
+  if (local.year == today.year) {
+    return DateFormat.MMMMEEEEd(locale).format(local);
+  }
+  return DateFormat.yMMMMd(locale).format(local);
 }
 
 /// Formats the wall-clock time of [timestamp] for a message bubble footer.
@@ -1943,6 +1927,7 @@ class _HistoryExtentEstimator {
   static const double _replyPreviewBottomGap = 8;
 
   late TextScaler _textScaler;
+  late AppLocalizations _l10n;
   late TextStyle _bodyStyle;
   late TextStyle _incomingBodyStyle;
   late TextStyle _senderStyle;
@@ -1982,6 +1967,7 @@ class _HistoryExtentEstimator {
     this.contentWidth = contentWidth;
     this.maxBubbleWidth = maxBubbleWidth;
     _textScaler = textScaler;
+    _l10n = context.l10n;
     _bodyStyle = bodyBaseStyle.copyWith(
       color: colorScheme.onPrimary,
       height: 1.3,
@@ -2037,7 +2023,12 @@ class _HistoryExtentEstimator {
 
   double get daySeparatorExtent {
     final labelHeight = _estimateTextHeight(
-      'Wednesday, September 16',
+      // The longest same-year label: a weekday with a full month name.
+      formatDaySeparatorLabel(
+        DateTime(2026, 9, 16),
+        DateTime(2026, 12, 31),
+        _l10n,
+      ),
       _daySeparatorStyle,
       maxWidth: contentWidth,
       maxLines: 1,
@@ -2048,7 +2039,7 @@ class _HistoryExtentEstimator {
   }
 
   double typingIndicatorExtent(List<String> typingUsers) {
-    final text = _buildTypingText(typingUsers);
+    final text = _formatTypingText(_l10n, typingUsers);
     final contentHeight = text == null
         ? 0.0
         : _estimateTextHeight(text, _typingStyle, maxWidth: contentWidth);
@@ -2065,7 +2056,7 @@ class _HistoryExtentEstimator {
 
     return _historyVerticalPadding +
         _estimateTextHeight(
-          'Beginning of room',
+          _l10n.messageListBeginningOfRoom,
           _historyStyle,
           maxWidth: contentWidth,
         );
@@ -2098,7 +2089,7 @@ class _HistoryExtentEstimator {
     final transcriptMaxWidth = bodyMaxWidth
         .clamp(_audioTranscriptionMinWidth, _audioTranscriptionMaxWidth)
         .toDouble();
-    final text = snapshot.text ?? snapshot.message ?? '';
+    final text = snapshot.text ?? snapshot.message(_l10n) ?? '';
     final textHeight = _estimateTextHeight(
       text,
       _bodyStyle.copyWith(height: 1.35),
@@ -2397,19 +2388,19 @@ class _HistoryExtentEstimator {
       style.locale,
     ]);
   }
+}
 
-  String? _buildTypingText(List<String> typingUsers) {
-    if (typingUsers.isEmpty) {
-      return null;
-    }
-    if (typingUsers.length == 1) {
-      return '${typingUsers[0]} is typing';
-    }
-    if (typingUsers.length == 2) {
-      return '${typingUsers[0]} and ${typingUsers[1]} are typing';
-    }
-    return '${typingUsers[0]}, ${typingUsers[1]}, and ${typingUsers.length - 2} more are typing';
-  }
+String? _formatTypingText(AppLocalizations l10n, List<String> typingUsers) {
+  return switch (typingUsers) {
+    [] => null,
+    [final name] => l10n.messageListTypingOne(name),
+    [final first, final second] => l10n.messageListTypingTwo(first, second),
+    [final first, final second, ...final others] => l10n.messageListTypingMany(
+      others.length,
+      first,
+      second,
+    ),
+  };
 }
 
 class _HistoryPaginationIndicator extends StatelessWidget {
@@ -2439,7 +2430,9 @@ class _HistoryPaginationIndicator extends StatelessWidget {
                 ),
               )
             : Text(
-                isThread ? 'Beginning of thread' : 'Beginning of room',
+                isThread
+                    ? context.l10n.messageListBeginningOfThread
+                    : context.l10n.messageListBeginningOfRoom,
                 style: _scaledChatTextStyleOrNull(
                   Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
@@ -2485,7 +2478,7 @@ class _TypingIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = _buildTypingText();
+    final text = _formatTypingText(context.l10n, typingUsers);
     final colorScheme = Theme.of(context).colorScheme;
 
     return Container(
@@ -2506,19 +2499,6 @@ class _TypingIndicator extends StatelessWidget {
               ),
             ),
     );
-  }
-
-  String? _buildTypingText() {
-    if (typingUsers.isEmpty) {
-      return null;
-    }
-    if (typingUsers.length == 1) {
-      return '${typingUsers[0]} is typing';
-    }
-    if (typingUsers.length == 2) {
-      return '${typingUsers[0]} and ${typingUsers[1]} are typing';
-    }
-    return '${typingUsers[0]}, ${typingUsers[1]}, and ${typingUsers.length - 2} more are typing';
   }
 }
 

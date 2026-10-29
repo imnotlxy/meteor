@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -101,7 +102,7 @@ class _ThreadListPageState extends State<ThreadListPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Threads'),
+            Text(context.l10n.threadListTitle),
             Text(
               widget.roomName,
               maxLines: 1,
@@ -115,7 +116,7 @@ class _ThreadListPageState extends State<ThreadListPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh',
+            tooltip: context.l10n.threadListRefresh,
             onPressed: _isLoading ? null : () => unawaited(_reload()),
           ),
         ],
@@ -128,24 +129,24 @@ class _ThreadListPageState extends State<ThreadListPage> {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
+    final l10n = context.l10n;
     final error = _error;
     if (error != null && _threads.isEmpty) {
       return _ThreadsMessage(
         icon: Icons.error_outline,
-        title: 'Could not load threads',
+        title: l10n.threadListLoadFailed,
         detail: error,
         action: FilledButton.tonal(
           onPressed: () => unawaited(_reload()),
-          child: const Text('Retry'),
+          child: Text(l10n.retry),
         ),
       );
     }
     if (_threads.isEmpty) {
-      return const _ThreadsMessage(
+      return _ThreadsMessage(
         icon: Icons.forum_outlined,
-        title: 'No threads yet',
-        detail:
-            'Start one with "Reply in thread" from the menu of any message.',
+        title: l10n.threadListEmptyTitle,
+        detail: l10n.threadListEmptyDetail,
       );
     }
 
@@ -230,7 +231,11 @@ class _ThreadListTile extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        formatRoomListTimestamp(thread.latestActivity, today),
+                        formatRoomListTimestamp(
+                          thread.latestActivity,
+                          today,
+                          context.l10n,
+                        ),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: colorScheme.outline,
                         ),
@@ -254,7 +259,7 @@ class _ThreadListTile extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        thread.summary.replyCountLabel,
+                        thread.summary.replyCountLabel(context.l10n),
                         style: theme.textTheme.labelLarge?.copyWith(
                           color: colorScheme.primary,
                         ),
@@ -263,7 +268,10 @@ class _ThreadListTile extends StatelessWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            '${latestReply.senderName}: ${latestReply.body}',
+                            context.l10n.chatRoomSenderPreview(
+                              latestReply.senderName,
+                              latestReply.body,
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(

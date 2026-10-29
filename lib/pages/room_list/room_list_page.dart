@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -195,6 +196,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
   Widget _buildSinglePaneList() {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final isChats = _section == _RoomListSection.chats;
 
     return Scaffold(
@@ -229,17 +231,17 @@ class _RoomListPageState extends State<RoomListPage> {
               heroTag: null,
               onPressed: _openNewChatActions,
               icon: const Icon(Icons.add),
-              label: const Text('New Chat'),
+              label: Text(l10n.roomListNewChat),
             )
           : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _section.index,
         onDestinationSelected: _selectSection,
         destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
-            label: 'Chats',
+          NavigationDestination(
+            icon: const Icon(Icons.chat_bubble_outline),
+            selectedIcon: const Icon(Icons.chat_bubble),
+            label: l10n.roomListChats,
           ),
           NavigationDestination(
             icon: _SpacesIcon(inviteCount: _spaceInvites.length),
@@ -247,7 +249,7 @@ class _RoomListPageState extends State<RoomListPage> {
               inviteCount: _spaceInvites.length,
               isSelected: true,
             ),
-            label: 'Spaces',
+            label: l10n.roomListSpaces,
           ),
         ],
       ),
@@ -276,6 +278,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
   Widget _buildTwoPaneLayout() {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return Scaffold(
       backgroundColor: colorScheme.surfaceContainer,
@@ -288,10 +291,10 @@ class _RoomListPageState extends State<RoomListPage> {
             labelType: NavigationRailLabelType.all,
             groupAlignment: -1,
             destinations: [
-              const NavigationRailDestination(
-                icon: Icon(Icons.chat_bubble_outline),
-                selectedIcon: Icon(Icons.chat_bubble),
-                label: Text('Chats'),
+              NavigationRailDestination(
+                icon: const Icon(Icons.chat_bubble_outline),
+                selectedIcon: const Icon(Icons.chat_bubble),
+                label: Text(l10n.roomListChats),
               ),
               NavigationRailDestination(
                 icon: _SpacesIcon(inviteCount: _spaceInvites.length),
@@ -299,7 +302,7 @@ class _RoomListPageState extends State<RoomListPage> {
                   inviteCount: _spaceInvites.length,
                   isSelected: true,
                 ),
-                label: const Text('Spaces'),
+                label: Text(l10n.roomListSpaces),
               ),
             ],
           ),
@@ -327,7 +330,7 @@ class _RoomListPageState extends State<RoomListPage> {
                         heroTag: null,
                         onPressed: _openNewChatActions,
                         icon: const Icon(Icons.add),
-                        label: const Text('New Chat'),
+                        label: Text(l10n.roomListNewChat),
                       ),
                     ),
                   ],
@@ -425,19 +428,19 @@ class _RoomListPageState extends State<RoomListPage> {
   Future<void> _acceptInvite(String roomId) => _runInviteAction(
     roomId,
     Hub.acceptRoomInvite,
-    failurePrefix: 'Failed to accept invite',
+    failureMessage: (l10n, error) => l10n.roomListAcceptInviteFailed(error),
   );
 
   Future<void> _rejectInvite(String roomId) => _runInviteAction(
     roomId,
     Hub.rejectRoomInvite,
-    failurePrefix: 'Failed to reject invite',
+    failureMessage: (l10n, error) => l10n.roomListRejectInviteFailed(error),
   );
 
   Future<void> _runInviteAction(
     String roomId,
     Future<void> Function(String roomId) action, {
-    required String failurePrefix,
+    required _FailureMessage failureMessage,
   }) async {
     if (_pendingInviteRoomIds.contains(roomId)) {
       return;
@@ -455,7 +458,7 @@ class _RoomListPageState extends State<RoomListPage> {
     _handleInviteActionResponse(
       roomId: roomId,
       error: error,
-      failurePrefix: failurePrefix,
+      failureMessage: failureMessage,
     );
   }
 
@@ -470,16 +473,16 @@ class _RoomListPageState extends State<RoomListPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Leave room?'),
-        content: Text('You will stop receiving messages from ${room.name}.'),
+        title: Text(context.l10n.roomListLeaveRoomTitle),
+        content: Text(context.l10n.roomListLeaveRoomMessage(room.name)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Leave'),
+            child: Text(context.l10n.roomListLeave),
           ),
         ],
       ),
@@ -771,51 +774,7 @@ class _RoomListPageState extends State<RoomListPage> {
     final action = await showModalBottomSheet<_NewChatAction>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 8,
-                ),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    'New Chat',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-              ),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                leading: const Icon(Icons.explore_outlined),
-                title: const Text('Discover'),
-                subtitle: const Text('Find and join public rooms'),
-                onTap: () => Navigator.of(context).pop(_NewChatAction.discover),
-              ),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                leading: const Icon(Icons.person_add_outlined),
-                title: const Text('Direct Chat'),
-                subtitle: const Text('Start a private conversation'),
-                onTap: () =>
-                    Navigator.of(context).pop(_NewChatAction.newDirectChat),
-              ),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                leading: const Icon(Icons.group_add_outlined),
-                title: const Text('New Room'),
-                subtitle: const Text('Create a new group space'),
-                onTap: () => Navigator.of(context).pop(_NewChatAction.newRoom),
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (context) => const _NewChatActionsSheet(),
     );
 
     if (!mounted || action == null) {
@@ -908,14 +867,15 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('Failed to leave room: $error')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.roomListLeaveRoomFailed(error))),
+    );
   }
 
   void _handleInviteActionResponse({
     required String roomId,
     required String? error,
-    required String failurePrefix,
+    required _FailureMessage failureMessage,
   }) {
     if (!mounted) {
       return;
@@ -929,8 +889,9 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$failurePrefix: $error')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(failureMessage(context.l10n, error))),
+    );
   }
 
   void _handleSetRoomPinnedResponse(String roomId, {required String? error}) {
@@ -955,7 +916,7 @@ class _RoomListPageState extends State<RoomListPage> {
     }
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Failed to update pinned room: $error')),
+      SnackBar(content: Text(context.l10n.roomListPinFailed(error))),
     );
   }
 
@@ -1055,7 +1016,7 @@ class _RoomListPageState extends State<RoomListPage> {
     }
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Failed to update direct message flag: $error')),
+      SnackBar(content: Text(context.l10n.roomListDirectFlagFailed(error))),
     );
   }
 }
@@ -1064,7 +1025,62 @@ class _RoomListPageState extends State<RoomListPage> {
 // Private widgets
 // =============================================================================
 
+typedef _FailureMessage = String Function(AppLocalizations l10n, String error);
+
 enum _NewChatAction { discover, newDirectChat, newRoom }
+
+/// Bottom sheet offering the ways to start a new conversation.
+class _NewChatActionsSheet extends StatelessWidget {
+  const _NewChatActionsSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  l10n.roomListNewChat,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.explore_outlined),
+              title: Text(l10n.roomListDiscover),
+              subtitle: Text(l10n.roomListDiscoverSubtitle),
+              onTap: () => Navigator.of(context).pop(_NewChatAction.discover),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.person_add_outlined),
+              title: Text(l10n.roomListDirectChat),
+              subtitle: Text(l10n.roomListDirectChatSubtitle),
+              onTap: () =>
+                  Navigator.of(context).pop(_NewChatAction.newDirectChat),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const Icon(Icons.group_add_outlined),
+              title: Text(l10n.roomListNewRoom),
+              subtitle: Text(l10n.roomListNewRoomSubtitle),
+              onTap: () => Navigator.of(context).pop(_NewChatAction.newRoom),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 enum _RoomListSection { chats, spaces }
 
@@ -1219,14 +1235,14 @@ class _ChatPlaceholder extends StatelessWidget {
               ),
               const SizedBox(height: 24),
               Text(
-                'Select a room',
+                context.l10n.roomListSelectRoomTitle,
                 style: Theme.of(context).textTheme.headlineSmall
                     ?.copyWith(fontWeight: FontWeight.w600),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 12),
               Text(
-                'Choose a conversation from the room list to preview the chat here.',
+                context.l10n.roomListSelectRoomMessage,
                 style: Theme.of(context).textTheme.bodyLarge
                     ?.copyWith(color: colorScheme.onSurfaceVariant),
                 textAlign: TextAlign.center,
@@ -1255,14 +1271,14 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'No chats yet',
+            context.l10n.roomListEmptyTitle,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: 8),
           Text(
-            'Join a room to start chatting',
+            context.l10n.roomListEmptyMessage,
             style: Theme.of(context).textTheme.bodyMedium
                 ?.copyWith(color: Theme.of(context).colorScheme.outline),
           ),
@@ -1290,15 +1306,15 @@ class _NoSearchResultsState extends StatelessWidget {
           const SizedBox(height: 16),
           Text(
             trimmedQuery.isEmpty
-                ? 'No rooms found'
-                : 'No rooms match “$trimmedQuery”',
+                ? context.l10n.roomListNoResults
+                : context.l10n.roomListNoResultsForQuery(trimmedQuery),
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(color: colorScheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
           Text(
-            'Try a different room name.',
+            context.l10n.roomListNoResultsHint,
             style: Theme.of(context).textTheme.bodyMedium
                 ?.copyWith(color: colorScheme.outline),
             textAlign: TextAlign.center,

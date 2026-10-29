@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
 
@@ -93,8 +94,9 @@ class _NewRoomPageState extends State<NewRoomPage> {
   Future<void> _createRoom() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Room name is required')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.l10n.newRoomNameRequired)));
       return;
     }
 
@@ -136,9 +138,10 @@ class _NewRoomPageState extends State<NewRoomPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('New Room')),
+      appBar: AppBar(title: Text(l10n.newRoomTitle)),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -156,15 +159,15 @@ class _NewRoomPageState extends State<NewRoomPage> {
             TextField(
               controller: _nameController,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(labelText: 'Room Name'),
+              decoration: InputDecoration(labelText: l10n.newRoomName),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _aliasController,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'Room Address',
-                hintText: 'local-part or #local-part:server',
+              decoration: InputDecoration(
+                labelText: l10n.newRoomAddress,
+                hintText: l10n.newRoomAddressHint,
               ),
             ),
             const SizedBox(height: 12),
@@ -172,16 +175,16 @@ class _NewRoomPageState extends State<NewRoomPage> {
               controller: _topicController,
               minLines: 4,
               maxLines: 6,
-              decoration: const InputDecoration(
-                labelText: 'Room Description',
+              decoration: InputDecoration(
+                labelText: l10n.newRoomDescription,
                 alignLabelWithHint: true,
               ),
             ),
             const SizedBox(height: 12),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Publish in room directory'),
-              subtitle: const Text('Private rooms are invite-only by default.'),
+              title: Text(l10n.newRoomPublish),
+              subtitle: Text(l10n.newRoomPublishSubtitle),
               value: _isPublic,
               onChanged: (value) {
                 setState(() {
@@ -191,10 +194,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Encrypt messages'),
-              subtitle: const Text(
-                'Encryption cannot usually be disabled after room creation.',
-              ),
+              title: Text(l10n.newRoomEncrypt),
+              subtitle: Text(l10n.newRoomEncryptSubtitle),
               value: _isEncrypted,
               onChanged: (value) {
                 setState(() {
@@ -221,7 +222,9 @@ class _NewRoomPageState extends State<NewRoomPage> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.add),
-              label: Text(_isCreating ? 'Creating…' : 'Create Room'),
+              label: Text(
+                _isCreating ? l10n.newRoomCreating : l10n.newRoomCreate,
+              ),
             ),
           ],
         ),
@@ -251,10 +254,15 @@ class _InviteeSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Invite users', style: Theme.of(context).textTheme.titleSmall),
+        Text(
+          l10n.newRoomInviteUsers,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
         const SizedBox(height: 8),
         if (invitees.isNotEmpty) ...[
           Wrap(
@@ -274,9 +282,9 @@ class _InviteeSection extends StatelessWidget {
         TextField(
           controller: controller,
           onChanged: onSearchChanged,
-          decoration: const InputDecoration(
-            labelText: 'Search user to invite',
-            hintText: '@user:example.com or display name',
+          decoration: InputDecoration(
+            labelText: l10n.newRoomSearchInvitee,
+            hintText: l10n.directChatSearchHint,
           ),
         ),
         const SizedBox(height: 8),

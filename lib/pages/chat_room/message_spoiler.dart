@@ -38,11 +38,20 @@ bool _isMediaSpoilerHidden({
       !_SpoilerReveals.instance.isRevealed(_mediaSpoilerKey(messageId));
 }
 
-String _spoilerSemanticsLabel(String? reason, {String subject = 'Spoiler'}) {
+String _spoilerSemanticsLabel(
+  AppLocalizations l10n,
+  String? reason, {
+  bool isImage = false,
+}) {
   final trimmed = reason?.trim() ?? '';
+  if (isImage) {
+    return trimmed.isEmpty
+        ? l10n.spoilerImageTapToReveal
+        : l10n.spoilerImageWithReasonTapToReveal(trimmed);
+  }
   return trimmed.isEmpty
-      ? '$subject, tap to reveal'
-      : '$subject: $trimmed, tap to reveal';
+      ? l10n.spoilerTapToReveal
+      : l10n.spoilerWithReasonTapToReveal(trimmed);
 }
 
 class _MessageSpoilerRange {
@@ -58,7 +67,8 @@ class _MessageSpoilerRange {
     required this.reason,
   });
 
-  String get semanticsLabel => _spoilerSemanticsLabel(reason);
+  String semanticsLabel(AppLocalizations l10n) =>
+      _spoilerSemanticsLabel(l10n, reason);
 }
 
 /// Paints a speckled mask over the line boxes of hidden spoiler text.
@@ -173,7 +183,7 @@ class _MediaSpoilerCoverState extends State<_MediaSpoilerCover> {
     final reason = widget.reason?.trim() ?? '';
     return Semantics(
       button: true,
-      label: _spoilerSemanticsLabel(reason, subject: 'Spoiler image'),
+      label: _spoilerSemanticsLabel(context.l10n, reason, isImage: true),
       excludeSemantics: true,
       onTap: _reveal,
       child: MouseRegion(
@@ -208,7 +218,9 @@ class _MediaSpoilerCoverState extends State<_MediaSpoilerCover> {
                     color: colorScheme.onSecondaryContainer,
                   ),
                   label: Text(
-                    reason.isEmpty ? 'Spoiler' : 'Spoiler: $reason',
+                    reason.isEmpty
+                        ? context.l10n.spoilerLabel
+                        : context.l10n.spoilerLabelWithReason(reason),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),

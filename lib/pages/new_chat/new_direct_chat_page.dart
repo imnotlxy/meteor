@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -91,8 +92,10 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('New Direct Chat')),
+      appBar: AppBar(title: Text(l10n.directChatTitle)),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -101,29 +104,27 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
               enabled: !_isCreating,
               onChanged: _onQueryChanged,
               leading: const Icon(Icons.search),
-              hintText: '@user:example.com or display name',
+              hintText: l10n.directChatSearchHint,
             ),
             const SizedBox(height: 16),
-            Expanded(child: _buildResults()),
+            Expanded(child: _buildResults(l10n)),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildResults() {
+  Widget _buildResults(AppLocalizations l10n) {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
 
     if (_query.trim().isEmpty) {
-      return const Center(
-        child: Text('Search by Matrix ID or display name to start a DM.'),
-      );
+      return Center(child: Text(l10n.directChatSearchPrompt));
     }
 
     if (_items.isEmpty) {
-      return const Center(child: Text('No users found.'));
+      return Center(child: Text(l10n.directChatNoUsersFound));
     }
 
     return ListView.separated(

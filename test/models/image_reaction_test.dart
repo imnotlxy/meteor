@@ -1,6 +1,11 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/image_pack.dart';
+
+final l10n = lookupAppLocalizations(const Locale('en'));
 
 void main() {
   group('ChatMessageReaction', () {
@@ -14,7 +19,7 @@ void main() {
 
       expect(reaction.isImage, isTrue);
       expect(reaction.shortcode, ':party:');
-      expect(reaction.label, ':party:');
+      expect(reaction.label(l10n), ':party:');
       expect(reaction.count, 2);
       expect(reaction.isMe, isTrue);
     });
@@ -27,7 +32,7 @@ void main() {
       });
 
       expect(reaction.shortcode, isNull);
-      expect(reaction.label, 'Custom emoji');
+      expect(reaction.label(l10n), 'Custom emoji');
     });
 
     test('wraps a bare shortcode in colons for display', () {
@@ -37,7 +42,7 @@ void main() {
         count: 1,
       );
 
-      expect(reaction.label, ':cool:');
+      expect(reaction.label(l10n), ':cool:');
     });
 
     test('labels emoji reactions with the emoji itself', () {
@@ -48,7 +53,7 @@ void main() {
       );
 
       expect(reaction.isImage, isFalse);
-      expect(reaction.label, '👍');
+      expect(reaction.label(l10n), '👍');
     });
   });
 

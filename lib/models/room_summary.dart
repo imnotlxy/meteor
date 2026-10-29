@@ -1,3 +1,4 @@
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
 
 /// A summary of a Matrix room's current state.
@@ -60,7 +61,8 @@ class RoomSummary {
   }
 
   /// Whether the `m.direct` flag can be toggled for this room.
-  bool get canToggleDirect => !isInvited && (isDirect || activeMembersCount == 2);
+  bool get canToggleDirect =>
+      !isInvited && (isDirect || activeMembersCount == 2);
 
   RoomSummary copyWith({
     String? id,
@@ -115,9 +117,9 @@ class RoomMessageBrief {
 
   /// Short label of who sent this message, or null for system events whose
   /// content already names the actor (e.g. "Alice joined the room").
-  String? get senderLabel {
+  String? senderLabel(AppLocalizations l10n) {
     if (isSystem) return null;
-    return isOwnMessage ? 'You' : senderName;
+    return isOwnMessage ? l10n.roomTileSenderYou : senderName;
   }
 
   factory RoomMessageBrief.fromJson(JsonMap json) {

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/notification_coordinator.dart'
@@ -38,8 +39,8 @@ Future<void> main() async {
   MeteorNative.initialize();
   await NotificationService.instance.init();
   await FcmPushProvider.registerBackgroundHandler();
-  // Loaded before the first frame so it already uses the saved theme instead
-  // of flashing the default one.
+  // Loaded before the first frame so it already uses the saved theme and
+  // language instead of flashing the defaults.
   final settings = AppSettingsController(dataDir: dataDir);
   await settings.load();
   runApp(MainApp(dataDir: dataDir, settings: settings));
@@ -82,6 +83,7 @@ class _MainAppState extends State<MainApp> {
   late ThemeMode _themeMode;
   late AppAccentColor _themeAccentColor;
   late bool _themeUsePureBackground;
+  late AppLanguage _language;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _pageDepthObserver = PageDepthObserver();
   final _pendingOpenRoomIdNotifier = ValueNotifier<String?>(null);
@@ -106,7 +108,8 @@ class _MainAppState extends State<MainApp> {
     _themeMode = _settings.themeMode;
     _themeAccentColor = _settings.accentColor;
     _themeUsePureBackground = _settings.usePureBackground;
-    _settings.addListener(_handleThemeSettingsChanged);
+    _language = _settings.language;
+    _settings.addListener(_handleAppearanceSettingsChanged);
     unawaited(_pushManager.start());
     unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
@@ -157,7 +160,7 @@ class _MainAppState extends State<MainApp> {
     _pendingSasRequestsNotifier.dispose();
     _incomingSasNotifier.dispose();
     _pageDepthObserver.depth.dispose();
-    _settings.removeListener(_handleThemeSettingsChanged);
+    _settings.removeListener(_handleAppearanceSettingsChanged);
     _settings.dispose();
     super.dispose();
   }
@@ -184,13 +187,15 @@ class _MainAppState extends State<MainApp> {
     });
   }
 
-  void _handleThemeSettingsChanged() {
+  void _handleAppearanceSettingsChanged() {
     final themeMode = _settings.themeMode;
     final accentColor = _settings.accentColor;
     final usePureBackground = _settings.usePureBackground;
+    final language = _settings.language;
     if (_themeMode == themeMode &&
         _themeAccentColor == accentColor &&
-        _themeUsePureBackground == usePureBackground) {
+        _themeUsePureBackground == usePureBackground &&
+        _language == language) {
       return;
     }
 
@@ -201,6 +206,7 @@ class _MainAppState extends State<MainApp> {
       _themeMode = themeMode;
       _themeAccentColor = accentColor;
       _themeUsePureBackground = usePureBackground;
+      _language = language;
     });
   }
 
@@ -285,12 +291,12 @@ class _MainAppState extends State<MainApp> {
         context: dialogContext,
         useRootNavigator: true,
         builder: (context) => AlertDialog(
-          title: Text(cancellation.title),
-          content: Text(cancellation.description),
+          title: Text(cancellation.title(context.l10n)),
+          content: Text(cancellation.description(context.l10n)),
           actions: [
             FilledButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('OK'),
+              child: Text(context.l10n.ok),
             ),
           ],
         ),
@@ -375,8 +381,9 @@ class _MainAppState extends State<MainApp> {
                   didFinishVerification = true;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (!context.mounted) return;
+                    final message = context.l10n.sasVerificationConfirmed;
                     closeDialogRoute(context);
-                    _showRootSnackBar('Emoji verification confirmed');
+                    _showRootSnackBar(message);
                   });
                 }
 
@@ -387,7 +394,7 @@ class _MainAppState extends State<MainApp> {
                     !isConfirming;
 
                 return AlertDialog(
-                  title: const Text('Compare emojis'),
+                  title: Text(context.l10n.sasCompareEmojis),
                   content: SasVerificationDialogContent(
                     sas: sas,
                     error: error,
@@ -400,7 +407,7 @@ class _MainAppState extends State<MainApp> {
                         unawaited(Hub.cancelSasVerification());
                         closeDialogRoute(context);
                       },
-                      child: const Text('Cancel'),
+                      child: Text(context.l10n.cancel),
                     ),
                     TextButton(
                       onPressed: canCompare
@@ -412,7 +419,7 @@ class _MainAppState extends State<MainApp> {
                               setDialogState(() => error = mismatchError);
                             }
                           : null,
-                      child: const Text("They Don't Match"),
+                      child: Text(context.l10n.sasTheyDontMatch),
                     ),
                     FilledButton(
                       onPressed: canCompare
@@ -447,8 +454,8 @@ class _MainAppState extends State<MainApp> {
                             )
                           : Text(
                               isWaitingForOtherDevice
-                                  ? 'Waiting'
-                                  : 'They Match',
+                                  ? context.l10n.sasWaiting
+                                  : context.l10n.sasTheyMatch,
                             ),
                     ),
                   ],
@@ -541,6 +548,9 @@ class _MainAppState extends State<MainApp> {
               usePureBackground: _themeUsePureBackground,
             ),
             themeMode: _themeMode,
+            locale: _language.locale,
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: appSupportedLocales,
             debugShowCheckedModeBanner: false,
           ),
         ),

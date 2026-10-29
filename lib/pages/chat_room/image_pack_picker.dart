@@ -158,7 +158,7 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
       return;
     }
     if (size == null) {
-      setState(() => _error = 'This image format is not supported');
+      setState(() => _error = context.l10n.imagePackUnsupportedFormat);
       return;
     }
 
@@ -200,19 +200,16 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
     final shouldRemove = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Remove :${image.shortcode}:?'),
-        content: const Text(
-          'It will no longer appear in your stickers and emoji. Messages '
-          'that already use it are not affected.',
-        ),
+        title: Text(context.l10n.imagePackRemoveTitle(image.shortcode)),
+        content: Text(context.l10n.imagePackRemoveMessage),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Remove'),
+            child: Text(context.l10n.remove),
           ),
         ],
       ),
@@ -266,13 +263,13 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
                 ButtonSegment(
                   value: _ImagePackPickerTab.stickers,
                   icon: const Icon(Icons.sticky_note_2_outlined),
-                  label: const Text('Stickers'),
+                  label: Text(context.l10n.imagePackStickers),
                   enabled: widget.canSendStickers,
                 ),
-                const ButtonSegment(
+                ButtonSegment(
                   value: _ImagePackPickerTab.emoticons,
-                  icon: Icon(Icons.emoji_emotions_outlined),
-                  label: Text('Emoji'),
+                  icon: const Icon(Icons.emoji_emotions_outlined),
+                  label: Text(context.l10n.imagePackEmoji),
                 ),
               ],
               selected: {_tab},
@@ -461,7 +458,7 @@ class _ImagePackErrorBanner extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: 'Dismiss',
+              tooltip: context.l10n.imagePackDismiss,
               icon: const Icon(Icons.close),
               color: colorScheme.onErrorContainer,
               onPressed: onDismiss,
@@ -559,10 +556,11 @@ class _ImagePackHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final subtitle = switch (pack.source) {
-      ImagePackSource.user => 'Your personal pack · long-press to remove',
-      ImagePackSource.room => 'Room pack',
-      ImagePackSource.global => 'Room pack enabled in all rooms',
+      ImagePackSource.user => l10n.imagePackSourceUser,
+      ImagePackSource.room => l10n.imagePackSourceRoom,
+      ImagePackSource.global => l10n.imagePackSourceGlobal,
     };
 
     return Padding(
@@ -589,7 +587,7 @@ class _ImagePackHeader extends StatelessWidget {
             ),
           ),
           if (!pack.isEditable) ...[
-            Text('All rooms', style: textTheme.labelMedium),
+            Text(l10n.imagePackAllRooms, style: textTheme.labelMedium),
             const SizedBox(width: 8),
             Switch(
               value: pack.isEnabledGlobally,
@@ -657,7 +655,7 @@ class _AddPackImageTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: Tooltip(
-            message: 'Add to my pack',
+            message: context.l10n.imagePackAddToMyPack,
             child: Icon(
               Icons.add_photo_alternate_outlined,
               color: colorScheme.onSurfaceVariant,
@@ -684,7 +682,8 @@ class _ImagePackEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final colorScheme = Theme.of(context).colorScheme;
-    final kind = isStickers ? 'stickers' : 'custom emoji';
+    final l10n = context.l10n;
+    final kind = isStickers ? 'stickers' : 'emoticons';
 
     return Center(
       child: SingleChildScrollView(
@@ -700,14 +699,12 @@ class _ImagePackEmptyState extends StatelessWidget {
               color: colorScheme.primary,
             ),
             const SizedBox(height: 12),
-            Text('No $kind yet', style: textTheme.titleMedium),
+            Text(l10n.imagePackEmptyTitle(kind), style: textTheme.titleMedium),
             const SizedBox(height: 8),
             Text(
               isEditable
-                  ? 'Add images from your device, or long-press a sticker '
-                        'someone sent and choose "Add to my stickers". Room '
-                        'packs show up here too.'
-                  : 'This pack has no $kind.',
+                  ? l10n.imagePackEmptyEditable
+                  : l10n.imagePackEmptyReadOnly(kind),
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
@@ -718,7 +715,11 @@ class _ImagePackEmptyState extends StatelessWidget {
               FilledButton.tonalIcon(
                 onPressed: onAdd,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
-                label: Text(isStickers ? 'Add sticker' : 'Add emoji'),
+                label: Text(
+                  isStickers
+                      ? l10n.imagePackAddSticker
+                      : l10n.imagePackAddEmoji,
+                ),
               ),
             ],
           ],
@@ -788,9 +789,10 @@ class _NewPackImageDialogState extends State<_NewPackImageDialog> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return AlertDialog(
-      title: const Text('Add to my pack'),
+      title: Text(l10n.imagePackAddToMyPack),
       content: SizedBox(
         width: 360,
         child: Column(
@@ -810,25 +812,25 @@ class _NewPackImageDialogState extends State<_NewPackImageDialog> {
             TextField(
               controller: _shortcodeController,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Shortcode',
+              decoration: InputDecoration(
+                labelText: l10n.imagePackShortcode,
                 prefixText: ':',
                 suffixText: ':',
-                helperText: 'Type it between colons to use it as emoji',
+                helperText: l10n.imagePackShortcodeHelper,
               ),
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: 16),
             SegmentedButton<_ImagePackPickerTab>(
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: _ImagePackPickerTab.stickers,
-                  label: Text('Sticker'),
+                  label: Text(l10n.imagePackSticker),
                 ),
                 ButtonSegment(
                   value: _ImagePackPickerTab.emoticons,
-                  label: Text('Emoji'),
+                  label: Text(l10n.imagePackEmoji),
                 ),
               ],
               selected: _usages,
@@ -842,11 +844,11 @@ class _NewPackImageDialogState extends State<_NewPackImageDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: _shortcode.isEmpty ? null : _submit,
-          child: const Text('Add'),
+          child: Text(l10n.imagePackAdd),
         ),
       ],
     );
@@ -922,12 +924,12 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
           child: TextField(
             controller: _searchController,
-            decoration: const InputDecoration(
-              labelText: 'Search custom emoji',
-              hintText: ':shortcode:',
-              prefixIcon: Icon(Icons.search_rounded),
+            decoration: InputDecoration(
+              labelText: context.l10n.imagePackSearchCustomEmoji,
+              hintText: context.l10n.imagePackSearchHint,
+              prefixIcon: const Icon(Icons.search_rounded),
               isDense: true,
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
             ),
             onChanged: (_) => setState(() {}),
           ),
@@ -941,10 +943,8 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
               message:
                   _error ??
                   (query.trim().isEmpty
-                      ? 'No custom emoji yet. Image packs of this room, your '
-                            'own pack, and packs you enabled everywhere show '
-                            'up here.'
-                      : 'No custom emoji match "${query.trim()}".'),
+                      ? context.l10n.imagePackNoCustomEmoji
+                      : context.l10n.imagePackNoCustomEmojiMatch(query.trim())),
             ),
             _ => CustomScrollView(
               slivers: [

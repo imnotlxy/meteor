@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_thread.dart';
 
@@ -12,9 +14,17 @@ Map<String, Object?> _preview(String eventId, String body, int millis) => {
 };
 
 void main() {
+  final l10n = lookupAppLocalizations(const Locale('en'));
+
   test('reply count label is singular for one reply', () {
-    expect(const ChatThreadSummary(replyCount: 1).replyCountLabel, '1 reply');
-    expect(const ChatThreadSummary(replyCount: 3).replyCountLabel, '3 replies');
+    expect(
+      const ChatThreadSummary(replyCount: 1).replyCountLabel(l10n),
+      '1 reply',
+    );
+    expect(
+      const ChatThreadSummary(replyCount: 3).replyCountLabel(l10n),
+      '3 replies',
+    );
   });
 
   test('decodes a thread summary on a timeline message', () {

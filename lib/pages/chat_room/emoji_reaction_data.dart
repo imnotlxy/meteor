@@ -3,7 +3,7 @@ part of 'chat_room_page.dart';
 const List<String> _quickReactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 const List<_EmojiCategory> _emojiCategories = [
-  _EmojiCategory('Smileys', [
+  _EmojiCategory(_EmojiCategoryKind.smileys, [
     '😀',
     '😃',
     '😄',
@@ -76,7 +76,7 @@ const List<_EmojiCategory> _emojiCategories = [
     '🤓',
     '🧐',
   ]),
-  _EmojiCategory('People', [
+  _EmojiCategory(_EmojiCategoryKind.people, [
     '👋',
     '🤚',
     '🖐️',
@@ -138,7 +138,7 @@ const List<_EmojiCategory> _emojiCategories = [
     '🧒',
     '👦',
   ]),
-  _EmojiCategory('Heart', [
+  _EmojiCategory(_EmojiCategoryKind.heart, [
     '❤️',
     '🧡',
     '💛',
@@ -188,7 +188,7 @@ const List<_EmojiCategory> _emojiCategories = [
     '♒',
     '♓',
   ]),
-  _EmojiCategory('Animals', [
+  _EmojiCategory(_EmojiCategoryKind.animals, [
     '🐶',
     '🐱',
     '🐭',
@@ -249,7 +249,7 @@ const List<_EmojiCategory> _emojiCategories = [
     '🦐',
     '🦞',
   ]),
-  _EmojiCategory('Food', [
+  _EmojiCategory(_EmojiCategoryKind.food, [
     '🍏',
     '🍎',
     '🍐',
@@ -310,7 +310,7 @@ const List<_EmojiCategory> _emojiCategories = [
     '🌮',
     '🌯',
   ]),
-  _EmojiCategory('Activities', [
+  _EmojiCategory(_EmojiCategoryKind.activities, [
     '⚽',
     '🏀',
     '🏈',
@@ -360,7 +360,7 @@ const List<_EmojiCategory> _emojiCategories = [
     '🏊',
     '🤽',
   ]),
-  _EmojiCategory('Objects', [
+  _EmojiCategory(_EmojiCategoryKind.objects, [
     '⌚',
     '📱',
     '💻',
@@ -424,8 +424,28 @@ const List<_EmojiCategory> _emojiCategories = [
 ];
 
 class _EmojiCategory {
-  final String label;
+  final _EmojiCategoryKind kind;
   final List<String> emojis;
 
-  const _EmojiCategory(this.label, this.emojis);
+  const _EmojiCategory(this.kind, this.emojis);
+}
+
+enum _EmojiCategoryKind {
+  smileys,
+  people,
+  heart,
+  animals,
+  food,
+  activities,
+  objects;
+
+  String label(AppLocalizations l10n) => switch (this) {
+    smileys => l10n.emojiCategorySmileys,
+    people => l10n.emojiCategoryPeople,
+    heart => l10n.emojiCategoryHeart,
+    animals => l10n.emojiCategoryAnimals,
+    food => l10n.emojiCategoryFood,
+    activities => l10n.emojiCategoryActivities,
+    objects => l10n.emojiCategoryObjects,
+  };
 }

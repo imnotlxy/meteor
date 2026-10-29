@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_manager.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 /// Account-level security actions: changing the password and permanently
 /// deactivating the account. Both are confirmed with the current password
@@ -44,7 +45,7 @@ class _AccountPageState extends State<AccountPage> {
     final horizontalPadding = pageWidth >= 720 ? 32.0 : 20.0;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Account')),
+      appBar: AppBar(title: Text(context.l10n.accountTitle)),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -141,13 +142,16 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
     });
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Password changed')));
+      ..showSnackBar(
+        SnackBar(content: Text(context.l10n.accountPasswordChanged)),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final errorMessage = _errorMessage;
+    final l10n = context.l10n;
 
     return Card.outlined(
       margin: EdgeInsets.zero,
@@ -158,34 +162,33 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _SectionTitle('Change password'),
+              _SectionTitle(l10n.accountChangePassword),
               const SizedBox(height: 4),
               Text(
-                'Your homeserver may sign out your other sessions after the '
-                'password changes.',
+                l10n.accountChangePasswordDescription,
                 style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 16),
               _PasswordField(
                 controller: _currentPasswordController,
-                label: 'Current password',
+                label: l10n.accountCurrentPassword,
                 enabled: !_isSaving,
                 validator: (value) => (value ?? '').isEmpty
-                    ? 'Enter your current password'
+                    ? l10n.accountEnterCurrentPassword
                     : null,
               ),
               const SizedBox(height: 12),
               _PasswordField(
                 controller: _newPasswordController,
-                label: 'New password',
+                label: l10n.accountNewPassword,
                 enabled: !_isSaving,
                 validator: (value) {
                   if ((value ?? '').isEmpty) {
-                    return 'Enter a new password';
+                    return l10n.accountEnterNewPassword;
                   }
                   if (value == _currentPasswordController.text) {
-                    return 'Choose a password different from the current one';
+                    return l10n.accountPasswordMustDiffer;
                   }
                   return null;
                 },
@@ -193,10 +196,10 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
               const SizedBox(height: 12),
               _PasswordField(
                 controller: _confirmPasswordController,
-                label: 'Confirm new password',
+                label: l10n.accountConfirmNewPassword,
                 enabled: !_isSaving,
                 validator: (value) => value != _newPasswordController.text
-                    ? 'Passwords do not match'
+                    ? l10n.accountPasswordsDoNotMatch
                     : null,
                 onSubmitted: (_) => _changePassword(),
               ),
@@ -218,7 +221,11 @@ class _ChangePasswordCardState extends State<_ChangePasswordCard> {
                           ),
                         )
                       : const Icon(Icons.password_rounded),
-                  label: Text(_isSaving ? 'Changing...' : 'Change password'),
+                  label: Text(
+                    _isSaving
+                        ? l10n.accountChangingPassword
+                        : l10n.accountChangePassword,
+                  ),
                 ),
               ),
             ],
@@ -298,12 +305,13 @@ class _DeactivateAccountCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _SectionTitle('Deactivate account', color: colorScheme.error),
+            _SectionTitle(
+              context.l10n.accountDeactivate,
+              color: colorScheme.error,
+            ),
             const SizedBox(height: 4),
             Text(
-              'Permanently disables your account. You will be signed out '
-              'everywhere, leave all rooms, and nobody will be able to log in '
-              'with this account again. This cannot be undone.',
+              context.l10n.accountDeactivateDescription,
               style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
@@ -315,7 +323,7 @@ class _DeactivateAccountCard extends StatelessWidget {
                     ? null
                     : () => _openDeactivateDialog(context),
                 icon: const Icon(Icons.no_accounts_outlined),
-                label: const Text('Deactivate account'),
+                label: Text(context.l10n.accountDeactivate),
                 style: FilledButton.styleFrom(
                   backgroundColor: colorScheme.error,
                   foregroundColor: colorScheme.onError,
@@ -405,29 +413,30 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final errorMessage = _errorMessage;
+    final l10n = context.l10n;
+    final confirmPrompt = l10n.accountDeactivateTypeToConfirm(widget.matrixId);
+    final matrixIdStart = confirmPrompt.indexOf(widget.matrixId);
+    final matrixIdEnd = matrixIdStart + widget.matrixId.length;
 
     return AlertDialog(
       icon: Icon(Icons.warning_amber_rounded, color: colorScheme.error),
-      title: const Text('Deactivate account?'),
+      title: Text(l10n.accountDeactivateDialogTitle),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'This permanently deactivates your account. You cannot '
-              'reactivate it, and your user ID cannot be registered again.',
-            ),
+            Text(l10n.accountDeactivateDialogMessage),
             const SizedBox(height: 16),
             Text.rich(
               TextSpan(
                 children: [
-                  const TextSpan(text: 'Type '),
+                  TextSpan(text: confirmPrompt.substring(0, matrixIdStart)),
                   TextSpan(
                     text: widget.matrixId,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  const TextSpan(text: ' to confirm.'),
+                  TextSpan(text: confirmPrompt.substring(matrixIdEnd)),
                 ],
               ),
             ),
@@ -437,7 +446,7 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
               enabled: !_isDeactivating,
               autocorrect: false,
               enableSuggestions: false,
-              decoration: const InputDecoration(labelText: 'Matrix ID'),
+              decoration: InputDecoration(labelText: l10n.accountMatrixIdLabel),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -445,7 +454,7 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
               enabled: !_isDeactivating,
               obscureText: true,
               maxLines: 1,
-              decoration: const InputDecoration(labelText: 'Password'),
+              decoration: InputDecoration(labelText: l10n.accountPasswordLabel),
               onSubmitted: (_) => _deactivate(),
             ),
             if (errorMessage != null) ...[
@@ -458,7 +467,7 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
       actions: [
         TextButton(
           onPressed: _isDeactivating ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: _canDeactivate ? _deactivate : null,
@@ -474,7 +483,7 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
                     color: colorScheme.onError,
                   ),
                 )
-              : const Text('Deactivate'),
+              : Text(l10n.accountDeactivateConfirm),
         ),
       ],
     );

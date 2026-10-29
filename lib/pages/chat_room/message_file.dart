@@ -133,7 +133,7 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
       if (mounted) {
         setState(() {
           _isSending = false;
-          _error = 'Could not send file: $error';
+          _error = context.l10n.messageFileSendFailed('$error');
         });
       }
     }
@@ -142,7 +142,8 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final sizeError = widget.size == 0 ? 'Empty files cannot be sent' : null;
+    final l10n = context.l10n;
+    final sizeError = widget.size == 0 ? l10n.messageFileEmpty : null;
 
     return PopScope(
       canPop: !_isSending,
@@ -159,7 +160,10 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Send file', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                l10n.messageFileSendTitle,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 20),
               _FileSummary(
                 fileName: _fileName,
@@ -180,7 +184,9 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
                       color: colorScheme.primary,
                     ),
                     const SizedBox(width: 8),
-                    Expanded(child: Text('Replying to $replyingToName')),
+                    Expanded(
+                      child: Text(l10n.messageFileReplyingTo(replyingToName)),
+                    ),
                   ],
                 ),
               ],
@@ -189,7 +195,7 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
                 const LinearProgressIndicator(),
                 const SizedBox(height: 8),
                 Text(
-                  'Sending $_fileName…',
+                  l10n.messageFileSending(_fileName),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -206,13 +212,15 @@ class _FileSendConfirmationState extends State<_FileSendConfirmation> {
                     onPressed: _isSending
                         ? null
                         : () => Navigator.of(context).pop(false),
-                    child: const Text('Cancel'),
+                    child: Text(l10n.cancel),
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
                     onPressed: _canSend ? _send : null,
                     icon: const Icon(Icons.send_outlined),
-                    label: Text(_error == null ? 'Send' : 'Retry'),
+                    label: Text(
+                      _error == null ? l10n.messageFileSend : l10n.retry,
+                    ),
                   ),
                 ],
               ),
@@ -293,7 +301,9 @@ class _FileMessageContentState extends State<_FileMessageContent> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              _usesTemporaryDownload ? 'File saved' : 'Saved to $path',
+              _usesTemporaryDownload
+                  ? context.l10n.messageFileSaved
+                  : context.l10n.messageFileSavedTo(path),
             ),
           ),
         );
@@ -302,7 +312,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
       if (mounted) {
         setState(() {
           _status = _FileDownloadStatus.failed;
-          _error = 'Could not save file: $error';
+          _error = context.l10n.messageFileSaveFailed('$error');
         });
       }
     } finally {
@@ -361,7 +371,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
       } else {
         final location = await file_selector.getSaveLocation(
           suggestedName: _safeFileName(widget.message.fileName),
-          confirmButtonText: 'Save',
+          confirmButtonText: context.l10n.save,
           canCreateDirectories: true,
         );
         if (!mounted) {
@@ -405,7 +415,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
       if (mounted) {
         setState(() {
           _status = _FileDownloadStatus.failed;
-          _error = 'Could not choose a save location: $error';
+          _error = context.l10n.messageFileChooseLocationFailed('$error');
         });
       }
     }
@@ -426,11 +436,12 @@ class _FileMessageContentState extends State<_FileMessageContent> {
         ? colorScheme.onPrimary
         : colorScheme.onPrimaryContainer;
     final fileName = _safeFileName(widget.message.fileName);
+    final l10n = context.l10n;
     final statusLabel = switch (_status) {
-      _FileDownloadStatus.choosingLocation => 'Choosing save location…',
-      _FileDownloadStatus.downloading => 'Downloading…',
-      _FileDownloadStatus.saved => 'Saved',
-      _FileDownloadStatus.failed => 'Tap to retry',
+      _FileDownloadStatus.choosingLocation => l10n.messageFileChoosingLocation,
+      _FileDownloadStatus.downloading => l10n.messageFileDownloading,
+      _FileDownloadStatus.saved => l10n.messageFileSavedStatus,
+      _FileDownloadStatus.failed => l10n.messageFileTapToRetry,
       _FileDownloadStatus.idle => null,
     };
 
@@ -440,7 +451,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
       children: [
         Semantics(
           button: true,
-          label: 'Download $fileName',
+          label: l10n.messageFileDownload(fileName),
           child: Tooltip(
             message: _error ?? fileName,
             child: MouseRegion(
@@ -516,7 +527,7 @@ class _FileSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final typeLabel = _fileTypeLabel(fileName, mimeType);
+    final typeLabel = _fileTypeLabel(context.l10n, fileName, mimeType);
     final subtitle =
         subtitleOverride ??
         (size == null ? typeLabel : '$typeLabel · ${_formatFileSize(size!)}');
@@ -628,18 +639,22 @@ String _fileExtension(String fileName) {
       : fileName.substring(dot + 1).toLowerCase();
 }
 
-String _fileTypeLabel(String fileName, String? mimeType) {
+String _fileTypeLabel(
+  AppLocalizations l10n,
+  String fileName,
+  String? mimeType,
+) {
   final extension = _fileExtension(fileName);
   if (extension.isNotEmpty) {
-    return '${extension.toUpperCase()} file';
+    return l10n.messageFileTypeByExtension(extension.toUpperCase());
   }
   final category = mimeType?.split('/').first;
   return switch (category) {
-    'text' => 'Text file',
-    'audio' => 'Audio file',
-    'video' => 'Video file',
-    'image' => 'Image file',
-    _ => 'File',
+    'text' => l10n.messageFileTypeText,
+    'audio' => l10n.messageFileTypeAudio,
+    'video' => l10n.messageFileTypeVideo,
+    'image' => l10n.messageFileTypeImage,
+    _ => l10n.messageFileTypeGeneric,
   };
 }
 

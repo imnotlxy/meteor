@@ -1,3 +1,4 @@
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
 
 enum SpaceRoomMembership { joined, invited, knocked, left, banned, none }
@@ -101,11 +102,11 @@ class SpaceRoom {
       membership != SpaceRoomMembership.none &&
       membership != SpaceRoomMembership.left;
 
-  String get membersLabel =>
-      joinedMembersCount == 1 ? '1 member' : '$joinedMembersCount members';
+  String membersLabel(AppLocalizations l10n) =>
+      l10n.spaceMemberCount(joinedMembersCount);
 
-  String get childrenLabel =>
-      childrenCount == 1 ? '1 room' : '$childrenCount rooms';
+  String childrenLabel(AppLocalizations l10n) =>
+      l10n.spaceRoomCount(childrenCount);
 }
 
 /// A snapshot of an opened space room list (`SpaceRoomListData`).

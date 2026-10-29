@@ -1,4 +1,6 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/forward_message_page.dart';
@@ -18,6 +20,7 @@ void main() {
   });
 
   group('describeForwardResult', () {
+    final l10n = lookupAppLocalizations(const Locale('en'));
     const names = {'!family': 'Family', '!club': 'Photography Club'};
 
     test('names the chat when forwarding to a single one', () {
@@ -28,7 +31,10 @@ void main() {
         'skippedEventIds': <Object>[],
       });
 
-      expect(describeForwardResult(result, names), 'Forwarded to Family.');
+      expect(
+        describeForwardResult(l10n, result, names),
+        'Forwarded to Family.',
+      );
     });
 
     test('reports chats that failed alongside the successful ones', () {
@@ -45,7 +51,7 @@ void main() {
       );
 
       expect(
-        describeForwardResult(result, names),
+        describeForwardResult(l10n, result, names),
         "Forwarded to 1 of 2 chats. Couldn't forward to Photography Club. "
         '1 message could not be forwarded.',
       );
@@ -63,7 +69,7 @@ void main() {
       );
 
       expect(
-        describeForwardResult(result, names),
+        describeForwardResult(l10n, result, names),
         "Couldn't forward to Photography Club: Forbidden",
       );
     });

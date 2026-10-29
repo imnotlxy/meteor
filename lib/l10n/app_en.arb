@@ -1,0 +1,1988 @@
+{
+  "@@locale": "en",
+  "ok": "OK",
+  "cancel": "Cancel",
+  "close": "Close",
+  "save": "Save",
+  "delete": "Delete",
+  "remove": "Remove",
+  "retry": "Retry",
+  "copy": "Copy",
+  "edit": "Edit",
+  "done": "Done",
+  "settingsLanguage": "Language",
+  "settingsLanguageFollowSystem": "Follow system",
+  "@settingsLanguageFollowSystem": {
+    "description": "Language option that uses the operating system language."
+  },
+  "settingsLanguageSaveFailed": "Could not save language setting",
+  "yesterday": "Yesterday",
+  "presenceOnline": "Online",
+  "presenceIdle": "Idle",
+  "presenceOffline": "Offline",
+  "presenceWithStatusMessage": "{presence} · {statusMessage}",
+  "@presenceWithStatusMessage": {
+    "description": "Presence followed by the user's custom status message.",
+    "placeholders": {
+      "presence": {
+        "type": "String"
+      },
+      "statusMessage": {
+        "type": "String"
+      }
+    }
+  },
+  "presenceLastSeenJustNow": "Last seen just now",
+  "presenceLastSeenMinutesAgo": "{minutes, plural, =1{Last seen 1 min ago} other{Last seen {minutes} min ago}}",
+  "@presenceLastSeenMinutesAgo": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "presenceLastSeenHoursAgo": "{hours, plural, =1{Last seen 1 h ago} other{Last seen {hours} h ago}}",
+  "@presenceLastSeenHoursAgo": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "presenceLastSeenYesterday": "Last seen yesterday",
+  "presenceLastSeenDaysAgo": "{days, plural, =1{Last seen 1 day ago} other{Last seen {days} days ago}}",
+  "@presenceLastSeenDaysAgo": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "presenceLastSeenOverAMonthAgo": "Last seen over a month ago",
+  "formattingBold": "Bold",
+  "formattingItalic": "Italic",
+  "formattingUnderline": "Underline",
+  "formattingStrikethrough": "Strikethrough",
+  "formattingMonospace": "Monospace",
+  "formattingSpoiler": "Spoiler",
+  "formattingLink": "Link",
+  "formattingQuote": "Quote",
+  "formattingClear": "Clear formatting",
+  "formattingActionTooltip": "{action} ({shortcut})",
+  "@formattingActionTooltip": {
+    "description": "Tooltip of a formatting toolbar button: action name and its keyboard shortcut.",
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "shortcut": {
+        "type": "String",
+        "example": "Ctrl+B"
+      }
+    }
+  },
+  "formattingFormatMenuItem": "Format",
+  "@formattingFormatMenuItem": {
+    "description": "Text selection menu entry that reveals the formatting actions."
+  },
+  "formattingInvalidUrl": "Enter a valid URL",
+  "formattingEditLink": "Edit link",
+  "formattingAddLink": "Add link",
+  "formattingUrlLabel": "URL",
+  "formattingApplyLink": "Apply",
+  "clearSearch": "Clear search",
+  "forwardTitle": "Forward",
+  "forwardSearchHint": "Search chats",
+  "forwardRecentChats": "Recent chats",
+  "forwardSearchResults": "Results",
+  "forwardSkippedMessages": "{count, plural, =1{1 message could not be forwarded.} other{{count} messages could not be forwarded.}}",
+  "@forwardSkippedMessages": {
+    "description": "Appended to a forward result when some selected messages could not be forwarded.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardResultWithSkipped": "{summary} {skippedNote}",
+  "@forwardResultWithSkipped": {
+    "description": "Joins a forward result with the note about messages that could not be forwarded.",
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      },
+      "skippedNote": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardedToChat": "Forwarded to {chat}.",
+  "@forwardedToChat": {
+    "placeholders": {
+      "chat": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardedToChats": "{count, plural, =1{Forwarded to 1 chat.} other{Forwarded to {count} chats.}}",
+  "@forwardedToChats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardFailed": "Couldn't forward to {chats}",
+  "@forwardFailed": {
+    "placeholders": {
+      "chats": {
+        "type": "String",
+        "example": "Family, Photography Club"
+      }
+    }
+  },
+  "forwardFailedWithReason": "Couldn't forward to {chats}: {error}",
+  "@forwardFailedWithReason": {
+    "placeholders": {
+      "chats": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardPartiallyFailed": "{total, plural, =1{Forwarded to {forwarded} of 1 chat. Couldn't forward to {failedChats}.} other{Forwarded to {forwarded} of {total} chats. Couldn't forward to {failedChats}.}}",
+  "@forwardPartiallyFailed": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "forwarded": {
+        "type": "int"
+      },
+      "failedChats": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardChatListSeparator": ", ",
+  "@forwardChatListSeparator": {
+    "description": "Separator between chat names in a list of chats that could not be forwarded to."
+  },
+  "forwardMessageCount": "{count, plural, =1{1 message} other{{count} messages}}",
+  "@forwardMessageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardYourMessage": "Your message",
+  "forwardMessageFrom": "Message from {sender}",
+  "@forwardMessageFrom": {
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardPreviewWithSender": "{sender}: {preview}",
+  "@forwardPreviewWithSender": {
+    "description": "Preview of the first of several forwarded messages, prefixed with its sender.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "preview": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardRemoveChat": "Remove {chat}",
+  "@forwardRemoveChat": {
+    "placeholders": {
+      "chat": {
+        "type": "String"
+      }
+    }
+  },
+  "forwardDirectChat": "Direct chat",
+  "forwardMemberCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@forwardMemberCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardToChats": "{count, plural, =1{Forward to 1 chat} other{Forward to {count} chats}}",
+  "@forwardToChats": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forwardInProgress": "Forwarding…",
+  "forwardNoMatchingChats": "No matching chats",
+  "forwardNoChats": "No chats available",
+  "roomDetailsTitle": "Room details",
+  "roomDetailsLoadFailed": "Failed to load room details.",
+  "roomDetailsYouInThisRoom": "You in this room",
+  "roomDetailsRoomSection": "Room",
+  "@roomDetailsRoomSection": {
+    "description": "Section title for room-wide entries such as members and invites."
+  },
+  "roomDetailsMembers": "Members",
+  "roomDetailsMemberCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@roomDetailsMemberCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "roomDetailsInviteUsers": "Invite users",
+  "roomDetailsEncrypted": "Encrypted",
+  "roomDetailsDirectChat": "Direct chat",
+  "roomDetailsMyNickname": "My nickname in this room",
+  "roomDetailsNicknameHint": "Your account name",
+  "@roomDetailsNicknameHint": {
+    "description": "Hint of the per-room nickname field when the global display name is unknown."
+  },
+  "roomDetailsNicknameHelp": "Only visible in this room. Leave empty to use your account name.",
+  "roomDetailsClearNickname": "Clear nickname",
+  "membersUnbanned": "Unbanned {name}",
+  "@membersUnbanned": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersTitle": "Members",
+  "membersInviteUsers": "Invite users",
+  "membersRefresh": "Refresh members",
+  "membersSearchResults": "Search results",
+  "membersRoomMembers": "Room members",
+  "membersBanned": "Banned",
+  "membersLeft": "Left",
+  "membersMemberCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@membersMemberCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "membersUserCount": "{count, plural, =1{1 user} other{{count} users}}",
+  "@membersUserCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "membersPeopleInRoom": "{count, plural, =1{1 person in this room} other{{count} people in this room}}",
+  "@membersPeopleInRoom": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "membersJoined": "Joined",
+  "membersInvited": "Invited",
+  "membersStaff": "Staff",
+  "@membersStaff": {
+    "description": "Counts members with a moderator or higher role."
+  },
+  "membersSearchHint": "Search member",
+  "membersUnban": "Unban",
+  "memberBadgeYou": "You",
+  "@memberBadgeYou": {
+    "description": "Badge next to the current user in the member list."
+  },
+  "memberRoleCreator": "Creator",
+  "memberRoleAdmin": "Admin",
+  "memberRoleModerator": "Moderator",
+  "memberRoleMember": "Member",
+  "membersLoading": "Loading members…",
+  "membersEmptyTitle": "No members found.",
+  "membersEmptyDescription": "This room has no active members to display yet.",
+  "membersNoMatches": "No matches for \"{query}\"",
+  "@membersNoMatches": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "membersNoMatchesHint": "Try searching by display name or Matrix ID.",
+  "membersUnbanTitle": "Unban {name}?",
+  "@membersUnbanTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersUnbanDescription": "{userId} will be able to join this room again if invited or if the room is public.",
+  "@membersUnbanDescription": {
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "userProfileVerificationRequestSent": "Verification request sent",
+  "userProfileBlockTitle": "Block user?",
+  "userProfileBlockDescription": "Messages and invitations from {name} will be ignored. This does not remove them from shared rooms.",
+  "@userProfileBlockDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "userProfileBlock": "Block",
+  "userProfileUserBlocked": "User blocked",
+  "userProfileUserUnblocked": "User unblocked",
+  "userProfileMatrixIdCopied": "Matrix ID copied",
+  "userProfileShareComingSoon": "Share is coming soon",
+  "userProfileTitle": "Profile",
+  "userProfileShare": "Share",
+  "userProfileUnblockUser": "Unblock user",
+  "userProfileBlockUser": "Block user",
+  "userProfileOpening": "Opening…",
+  "userProfileMessage": "Message",
+  "@userProfileMessage": {
+    "description": "Button that opens a direct chat with the user."
+  },
+  "userProfileStartingVerification": "Starting…",
+  "userProfileVerified": "Verified",
+  "userProfileVerify": "Verify",
+  "inviteSentTo": "Invite sent to {userId}",
+  "@inviteSentTo": {
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "inviteToRoomTitle": "Invite to {roomName}",
+  "@inviteToRoomTitle": {
+    "placeholders": {
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
+  "inviteSearchHint": "@user:example.com or display name",
+  "@inviteSearchHint": {
+    "description": "Hint of the user search field; keep the example Matrix ID as is."
+  },
+  "inviteSearchEmpty": "Search for a Matrix user to invite.",
+  "composeEditingCaption": "Editing caption",
+  "@composeEditingCaption": {
+    "description": "Title above the compose field while editing the caption of an image or file."
+  },
+  "composeEditingMessage": "Editing message",
+  "@composeEditingMessage": {
+    "description": "Title above the compose field while editing a text message."
+  },
+  "composeReplyingTo": "Replying to {name}",
+  "@composeReplyingTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "composeCancelEdit": "Cancel edit",
+  "composeCancelReply": "Cancel reply",
+  "composeAttachImage": "Image",
+  "@composeAttachImage": {
+    "description": "Attachment menu item that picks images."
+  },
+  "composeAttachVideo": "Video",
+  "@composeAttachVideo": {
+    "description": "Attachment menu item that picks a video."
+  },
+  "composeAttachFile": "File",
+  "@composeAttachFile": {
+    "description": "Attachment menu item that picks a file."
+  },
+  "composeAttachCamera": "Camera",
+  "@composeAttachCamera": {
+    "description": "Attachment menu item that opens the camera."
+  },
+  "composeAttachPoll": "Poll",
+  "@composeAttachPoll": {
+    "description": "Attachment menu item that creates a poll."
+  },
+  "composeStickersAndEmoji": "Stickers and emoji",
+  "composeEditMessageHint": "Edit message",
+  "@composeEditMessageHint": {
+    "description": "Hint text of the compose field while editing a message."
+  },
+  "composeMessageHint": "Write a message",
+  "@composeMessageHint": {
+    "description": "Hint text of the compose field in a room."
+  },
+  "composeThreadReplyHint": "Reply in thread",
+  "@composeThreadReplyHint": {
+    "description": "Hint text of the compose field inside a thread."
+  },
+  "composeRecording": "Recording…",
+  "composeClearRecording": "Clear recording",
+  "composeUnableToPlay": "Unable to play",
+  "@composeUnableToPlay": {
+    "description": "Shown instead of the playback time when a pending voice recording cannot be played."
+  },
+  "composeSaveEdit": "Save edit",
+  "composeSendMessage": "Send message",
+  "voiceRecordLabel": "Voice message",
+  "@voiceRecordLabel": {
+    "description": "Accessibility label of the voice record button."
+  },
+  "voiceRecordValueRecording": "Recording",
+  "@voiceRecordValueRecording": {
+    "description": "Accessibility value of the voice record button while recording."
+  },
+  "voiceRecordValueNotRecording": "Not recording",
+  "@voiceRecordValueNotRecording": {
+    "description": "Accessibility value of the voice record button while idle."
+  },
+  "voiceRecordHintStop": "Activate to stop recording.",
+  "@voiceRecordHintStop": {
+    "description": "Accessibility hint of the voice record button while recording."
+  },
+  "voiceRecordHintStart": "Press and hold to record, or activate to start recording.",
+  "@voiceRecordHintStart": {
+    "description": "Accessibility hint of the voice record button while idle."
+  },
+  "voiceRecordTooltipStop": "Stop recording",
+  "voiceRecordTooltipHold": "Hold to record a voice message",
+  "chatRoomMarkAsSpoiler": "Mark as spoiler",
+  "chatRoomSpoilerDescription": "Blurred until tapped",
+  "@chatRoomSpoilerDescription": {
+    "description": "Subtitle of the spoiler switch when sending an image."
+  },
+  "chatRoomSend": "Send",
+  "chatRoomPngImageFileType": "PNG image",
+  "@chatRoomPngImageFileType": {
+    "description": "File type filter name in the save dialog."
+  },
+  "chatRoomOriginalMessageUnavailable": "Original message is unavailable",
+  "@chatRoomOriginalMessageUnavailable": {
+    "description": "Shown when jumping to the message a reply refers to fails."
+  },
+  "chatRoomPinnedMessageUnavailable": "Pinned message is unavailable",
+  "chatRoomLoadPreviousFailed": "Failed to load previous messages",
+  "chatRoomVoteFailed": "Failed to vote",
+  "chatRoomEndPollTitle": "End poll?",
+  "chatRoomEndPollMessage": "This closes the poll and prevents more votes. For hidden-result polls, results become visible after ending.",
+  "chatRoomEndPoll": "End poll",
+  "chatRoomEndPollFailed": "Failed to end poll",
+  "chatRoomCreatePollTitle": "Create poll",
+  "chatRoomPollQuestion": "Question",
+  "@chatRoomPollQuestion": {
+    "description": "Label of the question field when creating a poll."
+  },
+  "chatRoomPollOption": "Option {number}",
+  "@chatRoomPollOption": {
+    "description": "Label of an answer field when creating a poll.",
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRoomPollRemoveOption": "Remove option",
+  "chatRoomPollAddOption": "Add option",
+  "chatRoomPollHideResults": "Show results after poll ends",
+  "chatRoomPollHideResultsDescription": "Votes are hidden while the poll is open",
+  "chatRoomPollCreate": "Create",
+  "@chatRoomPollCreate": {
+    "description": "Confirms creating a poll."
+  },
+  "chatRoomCreatePollFailed": "Failed to create poll",
+  "chatRoomMicrophonePermissionRequired": "Microphone permission is required to record audio.",
+  "chatRoomStartRecordingFailed": "Failed to start recording: {error}",
+  "@chatRoomStartRecordingFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoomRecordingTooShort": "Recording was too short.",
+  "chatRoomSendRecordingFailed": "Failed to send recording",
+  "chatRoomSendRecordingFailedWithError": "Failed to send recording: {error}",
+  "@chatRoomSendRecordingFailedWithError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoomSendMessageFailed": "Failed to send message",
+  "chatRoomEditMessageFailed": "Failed to edit message",
+  "chatRoomMessagesCopied": "{count, plural, =1{Message copied} other{Messages copied}}",
+  "@chatRoomMessagesCopied": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRoomMessagesDeleted": "{count, plural, =1{Message deleted} other{{count} messages deleted}}",
+  "@chatRoomMessagesDeleted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRoomMessagesDeleteFailed": "{total, plural, =1{Couldn't delete the message} other{Couldn't delete {failures} of {total} messages}}",
+  "@chatRoomMessagesDeleteFailed": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "failures": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRoomSendStickerFailed": "Failed to send sticker",
+  "chatRoomSendImageFailed": "Failed to send image",
+  "chatRoomSendImageFailedWithError": "Failed to send image: {error}",
+  "@chatRoomSendImageFailedWithError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoomSelectFileFailed": "Could not select file: {error}",
+  "@chatRoomSelectFileFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoomSavedToGallery": "Saved to gallery",
+  "chatRoomGalleryUnsupported": "This platform cannot save to gallery",
+  "chatRoomSaveImageFailed": "Could not save image: {error}",
+  "@chatRoomSaveImageFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoomSavedToPath": "Saved to {path}",
+  "@chatRoomSavedToPath": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoomMarkAsReadFailed": "Could not mark chat as read, retrying. {error}",
+  "@chatRoomMarkAsReadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRoomUndecryptableTitle": "Some messages cannot be decrypted",
+  "chatRoomDismiss": "Dismiss",
+  "chatRoomSenderPreview": "{sender}: {preview}",
+  "@chatRoomSenderPreview": {
+    "description": "A message preview prefixed with its sender's name.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "preview": {
+        "type": "String"
+      }
+    }
+  },
+  "chatHeaderRoomDetails": "Room details",
+  "chatHeaderLeavingRoom": "Leaving room…",
+  "chatHeaderLeaveRoom": "Leave room",
+  "chatHeaderCloseThread": "Close thread",
+  "chatHeaderThreadTitle": "Thread",
+  "@chatHeaderThreadTitle": {
+    "description": "Title of the header of an open thread."
+  },
+  "messageListToday": "Today",
+  "@messageListToday": {
+    "description": "Day separator label for messages sent today."
+  },
+  "messageListTypingOne": "{name} is typing",
+  "@messageListTypingOne": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "messageListTypingTwo": "{first} and {second} are typing",
+  "@messageListTypingTwo": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "messageListTypingMany": "{count, plural, =1{{first}, {second}, and 1 more are typing} other{{first}, {second}, and {count} more are typing}}",
+  "@messageListTypingMany": {
+    "description": "Typing indicator for more than two people; count is the number of people not named.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "messageListBeginningOfRoom": "Beginning of room",
+  "messageListBeginningOfThread": "Beginning of thread",
+  "messageSearchTitle": "Search messages",
+  "messageSearchFailed": "Message search failed",
+  "messageSearchClear": "Clear search",
+  "messageSearchRange": "Search range",
+  "messageSearchLookBack": "Look back: {range}",
+  "@messageSearchLookBack": {
+    "description": "Selected search range, e.g. \"Look back: 1K messages\".",
+    "placeholders": {
+      "range": {
+        "type": "String"
+      }
+    }
+  },
+  "messageSearchMessageCount": "{count} messages",
+  "@messageSearchMessageCount": {
+    "description": "A search range option; count is an already formatted compact number like 1K.",
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "messageSearchNoResults": "No messages found",
+  "selectionExit": "Exit selection",
+  "selectionCount": "{count} selected",
+  "@selectionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectionCopyText": "Copy text",
+  "selectionForward": "Forward",
+  "selectionCannotForward": "Some selected messages can't be forwarded",
+  "selectionCannotDelete": "You can't delete some selected messages",
+  "pinnedMessagesTitle": "Pinned messages",
+  "pinnedMessagesCount": "{count, plural, =1{1 pinned message} other{{count} pinned messages}}",
+  "@pinnedMessagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pinnedMessagesEmptyTitle": "No pinned messages",
+  "pinnedMessagesEmptyDetail": "Pin important messages from their menu so everyone in the room can find them here.",
+  "pinnedMessageFallbackTitle": "Pinned message",
+  "@pinnedMessageFallbackTitle": {
+    "description": "Title of a pinned message whose sender is not known yet."
+  },
+  "pinnedMessageDateTime": "{date} {time}",
+  "@pinnedMessageDateTime": {
+    "description": "When a pinned message was sent: a day label and a clock time.",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "pinnedUnpin": "Unpin",
+  "pinnedBannerTitle": "Pinned message {position} of {total}",
+  "@pinnedBannerTitle": {
+    "placeholders": {
+      "position": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "pinnedViewAll": "View all",
+  "pinnedMessageDeleted": "Message deleted",
+  "pinnedMessageLoading": "Loading message…",
+  "pinnedMessageUnavailable": "Message unavailable",
+  "threadReplyCount": "{count, plural, =1{1 reply} other{{count} replies}}",
+  "@threadReplyCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "threadOpenSemantics": "Open thread, {replies}",
+  "@threadOpenSemantics": {
+    "description": "Accessibility label of a thread summary; replies is the reply count text.",
+    "placeholders": {
+      "replies": {
+        "type": "String"
+      }
+    }
+  },
+  "threadListTitle": "Threads",
+  "threadListRefresh": "Refresh",
+  "threadListLoadFailed": "Could not load threads",
+  "threadListEmptyTitle": "No threads yet",
+  "threadListEmptyDetail": "Start one with \"Reply in thread\" from the menu of any message.",
+  "verificationFailedTitle": "Verification failed",
+  "verificationCancelledTitle": "Verification cancelled",
+  "verificationCancelledByYou": "You cancelled the verification.",
+  "verificationCancelledByOther": "{party, select, self{Your other device} other{{userId}}} cancelled the verification.",
+  "@verificationCancelledByOther": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationEmojiMismatchByYou": "You reported that the emoji didn't match. The session was not verified.",
+  "verificationEmojiMismatchByOther": "{party, select, self{Your other device} other{{userId}}} reported that the emoji didn't match. The session was not verified.",
+  "@verificationEmojiMismatchByOther": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationTimedOut": "The verification timed out.",
+  "verificationAnsweredElsewhere": "The request was answered on another device.",
+  "verificationKeyMismatch": "The keys didn't match. Someone may be interfering with the verification.",
+  "verificationUserMismatch": "The verified user did not match the expected user.",
+  "verificationUnsupportedMethodOffered": "{party, select, self{Your other device} other{{userId}}} offered a verification method this app does not support.",
+  "@verificationUnsupportedMethodOffered": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationEmojiUnsupported": "{party, select, self{The app on your other device} other{{userId}'s app}} does not support emoji verification.",
+  "@verificationEmojiUnsupported": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "verificationUnexpectedMessageReceived": "This app received an unexpected message from {party, select, self{your other device} other{{userId}}}. ({reason})",
+  "@verificationUnexpectedMessageReceived": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      },
+      "reason": {
+        "type": "String",
+        "description": "English reason from the Matrix SDK."
+      }
+    }
+  },
+  "verificationOtherAppUnexpectedMessage": "{party, select, self{The app on your other device} other{{userId}'s app}} received an unexpected message. ({reason})",
+  "@verificationOtherAppUnexpectedMessage": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      },
+      "reason": {
+        "type": "String",
+        "description": "English reason from the Matrix SDK."
+      }
+    }
+  },
+  "verificationCancelledWithReason": "{party, select, self{Your other device} other{{userId}}} cancelled: {reason}",
+  "@verificationCancelledWithReason": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      },
+      "reason": {
+        "type": "String",
+        "description": "English reason from the Matrix SDK."
+      }
+    }
+  },
+  "accentColorRed": "Red",
+  "accentColorRose": "Rose",
+  "accentColorPink": "Pink",
+  "accentColorPurple": "Purple",
+  "accentColorViolet": "Violet",
+  "accentColorIndigo": "Indigo",
+  "accentColorBlue": "Blue",
+  "accentColorSky": "Sky",
+  "accentColorCyan": "Cyan",
+  "accentColorTeal": "Teal",
+  "accentColorGreen": "Green",
+  "accentColorLime": "Lime",
+  "accentColorAmber": "Amber",
+  "accentColorOrange": "Orange",
+  "accentColorDeepOrange": "Deep orange",
+  "accentColorSlate": "Slate",
+  "accentColorSemanticLabel": "{color} accent color",
+  "@accentColorSemanticLabel": {
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "example": "Blue"
+      }
+    }
+  },
+  "settingsPushProviderDisabled": "Disabled",
+  "@settingsPushProviderDisabled": {
+    "description": "Push service option that turns off push delivery."
+  },
+  "settingsTitle": "Settings",
+  "settingsAccountGroup": "Account",
+  "@settingsAccountGroup": {
+    "description": "Heading of the account-related group on the settings page."
+  },
+  "settingsProfile": "Profile",
+  "settingsAccount": "Account",
+  "settingsDevices": "Devices",
+  "settingsEncryption": "Encryption",
+  "settingsIgnoredUsers": "Blocked users",
+  "settingsAppGroup": "App",
+  "@settingsAppGroup": {
+    "description": "Heading of the app preferences group on the settings page."
+  },
+  "settingsGeneral": "General",
+  "settingsNotifications": "Notifications",
+  "settingsAbout": "About",
+  "settingsLogout": "Logout",
+  "settingsLogoutConfirmation": "Are you sure you want to logout? Your local chat history will be cleared.",
+  "settingsLogoutFailed": "Logout failed",
+  "settingsNotificationSaveFailed": "Could not save notification setting",
+  "settingsPushSaveFailed": "Could not save push setting",
+  "settingsEnableNotifications": "Enable notifications",
+  "settingsEnableNotificationsDescription": "Show system notifications for new messages",
+  "settingsWhenToNotify": "When to notify",
+  "settingsNotifyInForeground": "Notify while using the app",
+  "settingsNotifyInForegroundDescription": "Also notify for rooms you are not currently viewing",
+  "settingsMentionsOnly": "Mentions only",
+  "settingsMentionsOnlyDescription": "Only notify for messages that mention you",
+  "settingsPushProviderDisabledDescription": "Notifications only while Meteor is running",
+  "settingsPushProviderFcmDescription": "Deliver notifications through Google/Apple push services while Meteor is closed",
+  "settingsPushService": "Push service",
+  "settingsPushUnavailable": "Push delivery is not available on this platform yet.",
+  "settingsThemeSaveFailed": "Could not save theme setting",
+  "settingsAccentColorSaveFailed": "Could not save accent color",
+  "settingsBackgroundSaveFailed": "Could not save background setting",
+  "settingsOnlineStatusSaveFailed": "Could not save online status setting",
+  "settingsFontSizeSaveFailed": "Could not save font size setting",
+  "settingsMarkdownSaveFailed": "Could not save Markdown setting",
+  "settingsTheme": "Theme",
+  "settingsThemeSystem": "System",
+  "@settingsThemeSystem": {
+    "description": "Theme option that follows the system light/dark mode."
+  },
+  "settingsThemeLight": "Light",
+  "settingsThemeDark": "Dark",
+  "settingsPureBackground": "Pure background",
+  "settingsPureBackgroundDescription": "Use white or black instead of a tinted background",
+  "settingsAccentColor": "Accent color",
+  "settingsChat": "Chat",
+  "settingsTreatMessagesAsMarkdown": "Treat messages as Markdown",
+  "settingsTreatMessagesAsMarkdownDescription": "Format **bold**, _italic_, `code` and more when sending",
+  "settingsPrivacy": "Privacy",
+  "settingsShareOnlineStatus": "Share online status",
+  "settingsShareOnlineStatusDescription": "Let people see when you are online or idle. When off, you appear offline",
+  "settingsTitleBarSaveFailed": "Could not save title bar setting",
+  "settingsWindow": "Window",
+  "settingsUseSystemTitleBar": "Use system title bar",
+  "settingsRestartToApply": "Restart Meteor to apply this change",
+  "settingsUseSystemTitleBarDescription": "Let the desktop draw the title bar instead of matching the app colors. Applies after restart",
+  "settingsChatFontSize": "Chat font size",
+  "settingsChatFontSizeDescription": "Multiplies the system text size in chat rooms",
+  "settingsFontPreviewTitle": "Message preview",
+  "settingsFontPreviewText": "The quick brown fox jumps over the lazy dog.",
+  "@settingsFontPreviewText": {
+    "description": "Sample message used to preview the chat font size; any short sentence works."
+  },
+  "settingsFontSizeSmall": "Small",
+  "settingsFontSizeDefault": "Default",
+  "settingsFontSizeLarge": "Large",
+  "settingsFontSizeReset": "Reset",
+  "settingsIdCopied": "ID copied to clipboard",
+  "settingsLoading": "Loading...",
+  "settingsUnavailable": "Unavailable",
+  "settingsAccountUnavailable": "Account unavailable",
+  "settingsCopyId": "Copy ID",
+  "sasVerificationConfirmed": "Emoji verification confirmed",
+  "sasCompareEmojis": "Compare emojis",
+  "sasTheyDontMatch": "They Don't Match",
+  "sasTheyMatch": "They Match",
+  "sasWaiting": "Waiting",
+  "@sasWaiting": {
+    "description": "Button label while waiting for the other device to confirm the emoji comparison."
+  },
+  "sasAcceptOnOtherDevice": "Accept the verification request on your other device.",
+  "sasDevice": "Device: {deviceId}",
+  "@sasDevice": {
+    "placeholders": {
+      "deviceId": {
+        "type": "String"
+      }
+    }
+  },
+  "sasUser": "User: {userId}",
+  "@sasUser": {
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "sasWaitingForOtherDevice": "Waiting for the other device to confirm.",
+  "sasWaitingForEmojis": "Waiting for emoji comparison to be ready.",
+  "verificationWaitingTitle": "Waiting for verification",
+  "verificationRequestsTitle": "{count, plural, =1{Verification request} other{Verification requests}}",
+  "@verificationRequestsTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "verificationWaitingForUser": "Waiting for {userId} to accept the emoji verification request.",
+  "@verificationWaitingForUser": {
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "verificationIncomingRequest": "{userId} wants to verify with emojis from device {deviceId}.",
+  "@verificationIncomingRequest": {
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      },
+      "deviceId": {
+        "type": "String"
+      }
+    }
+  },
+  "verificationDecline": "Decline",
+  "verificationAccept": "Accept",
+  "devicesTitle": "Devices",
+  "devicesSort": "Sort",
+  "devicesSortByName": "Sort by name",
+  "devicesSortByLastActive": "Sort by last active",
+  "devicesRefresh": "Refresh",
+  "devicesThisDevice": "This device",
+  "devicesNoOtherDevices": "No other devices",
+  "devicesOtherDevices": "Other devices",
+  "devicesRenameTitle": "Rename device",
+  "devicesNameLabel": "Device name",
+  "devicesRenamed": "Device renamed",
+  "devicesLogOutDeviceTitle": "Log out device",
+  "devicesLogOutDeviceMessage": "Log out \"{device}\"? It will need to sign in again and will lose access to encrypted messages it has not backed up.",
+  "@devicesLogOutDeviceMessage": {
+    "placeholders": {
+      "device": {
+        "type": "String",
+        "description": "Device display name or ID."
+      }
+    }
+  },
+  "devicesLoggedOut": "Device logged out",
+  "devicesConfirmPasswordTitle": "Confirm your password",
+  "devicesPasswordLabel": "Password",
+  "devicesContinue": "Continue",
+  "devicesManageOnlineTitle": "Manage sessions online",
+  "devicesManageOnlineNoLinkMessage": "Your homeserver requires logging out devices from its account management page, but did not provide a link.",
+  "devicesManageOnlineMessage": "Your homeserver requires logging out devices from its account management page.",
+  "devicesOpen": "Open",
+  "devicesOpenAccountManagementFailed": "Could not open the account management page",
+  "devicesLogOut": "Log out",
+  "devicesLogOutCurrentMessage": "Log out of this device? Your local chat history will be cleared.",
+  "devicesSasInProgress": "Emoji verification in progress",
+  "devicesSasCompare": "Compare",
+  "devicesActiveNow": "Active now",
+  "devicesVerify": "Verify",
+  "devicesOptions": "Device options",
+  "devicesRename": "Rename",
+  "devicesNoEncryption": "No encryption",
+  "devicesVerified": "Verified",
+  "devicesUnverified": "Unverified",
+  "devicesActiveJustNow": "Active just now",
+  "devicesActiveMinutesAgo": "{minutes, plural, =1{Active 1 min ago} other{Active {minutes} min ago}}",
+  "@devicesActiveMinutesAgo": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "devicesActiveHoursAgo": "{hours, plural, =1{Active 1 h ago} other{Active {hours} h ago}}",
+  "@devicesActiveHoursAgo": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "devicesActiveYesterday": "Active yesterday",
+  "devicesActiveDaysAgo": "{days, plural, =1{Active 1 day ago} other{Active {days} days ago}}",
+  "@devicesActiveDaysAgo": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "devicesActiveOnDate": "Active {date}",
+  "@devicesActiveOnDate": {
+    "placeholders": {
+      "date": {
+        "type": "DateTime",
+        "format": "yMMMd"
+      }
+    }
+  },
+  "accountTitle": "Account",
+  "accountPasswordChanged": "Password changed",
+  "accountChangePassword": "Change password",
+  "accountChangePasswordDescription": "Your homeserver may sign out your other sessions after the password changes.",
+  "accountCurrentPassword": "Current password",
+  "accountEnterCurrentPassword": "Enter your current password",
+  "accountNewPassword": "New password",
+  "accountEnterNewPassword": "Enter a new password",
+  "accountPasswordMustDiffer": "Choose a password different from the current one",
+  "accountConfirmNewPassword": "Confirm new password",
+  "accountPasswordsDoNotMatch": "Passwords do not match",
+  "accountChangingPassword": "Changing...",
+  "accountDeactivate": "Deactivate account",
+  "accountDeactivateDescription": "Permanently disables your account. You will be signed out everywhere, leave all rooms, and nobody will be able to log in with this account again. This cannot be undone.",
+  "accountDeactivateDialogTitle": "Deactivate account?",
+  "accountDeactivateDialogMessage": "This permanently deactivates your account. You cannot reactivate it, and your user ID cannot be registered again.",
+  "accountDeactivateTypeToConfirm": "Type {matrixId} to confirm.",
+  "@accountDeactivateTypeToConfirm": {
+    "description": "The Matrix ID is shown in bold.",
+    "placeholders": {
+      "matrixId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
+  "accountMatrixIdLabel": "Matrix ID",
+  "accountPasswordLabel": "Password",
+  "accountDeactivateConfirm": "Deactivate",
+  "profileTitle": "Profile",
+  "profileDisplayName": "Display name",
+  "profileDisplayNameHint": "How others see you",
+  "profileTipTitle": "Make it recognisable",
+  "profileTipBody": "Your profile is synced to Matrix, so friends and rooms can show your latest avatar and display name.",
+  "profileSaving": "Saving...",
+  "profileSaveChanges": "Save changes",
+  "profileImageTooLarge": "Choose an image smaller than 10 MB",
+  "profileImageUnreadable": "Could not read the selected image",
+  "profileImageUnsupported": "Choose a JPG, PNG, GIF, or WebP image",
+  "profileAvatarSelectedHint": "Avatar selected. Tap Save changes to upload it.",
+  "profileImagePickerFailed": "Could not open image picker: {error}",
+  "@profileImagePickerFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "profileAvatarRemovalHint": "Avatar will be removed when you tap Save changes.",
+  "profileUpdateFailed": "Could not update profile: {error}",
+  "@profileUpdateFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "profileLoading": "Loading...",
+  "profileUnknownUser": "Unknown user",
+  "profileMatrixProfile": "Matrix profile",
+  "profileOpeningPicker": "Opening picker...",
+  "profileChangeAvatar": "Change avatar",
+  "profileAvatarSelected": "Avatar selected",
+  "profileRemoveAvatar": "Remove avatar",
+  "profileChangeAvatarSemanticLabel": "Change profile avatar",
+  "encryptionTitle": "Encryption",
+  "encryptionRefresh": "Refresh",
+  "encryptionEnterRecoveryKey": "Enter your recovery key",
+  "encryptionRecoveryKeyAccepted": "Recovery key accepted",
+  "encryptionEnableBackup": "Enable backup",
+  "encryptionEnableBackupMessage": "Create a recovery key for this account.",
+  "encryptionEnablingBackup": "Generating encrypted backup...",
+  "encryptionSaveRecoveryKey": "Save this recovery key now. It will not be shown again.",
+  "encryptionResetBackup": "Reset backup",
+  "encryptionResetBackupMessage": "Replace your current backup and create a new recovery key.",
+  "encryptionResettingBackup": "Resetting encrypted backup...",
+  "encryptionSaveNewRecoveryKey": "Save this new recovery key now. It will not be shown again.",
+  "encryptionCopyKey": "Copy key",
+  "encryptionRecoveryKeyCopied": "Recovery key copied",
+  "encryptionBackup": "Backup",
+  "encryptionBackupEnabledDescription": "Backup is enabled for this account.",
+  "encryptionBackupDisabledDescription": "Create a recovery key for new devices.",
+  "encryptionBackupEnabled": "Backup enabled",
+  "encryptionDeviceVerified": "This device is verified",
+  "encryptionDeviceUnverified": "This device is unverified",
+  "encryptionRecoveryState": "Recovery: {state, select, enabled{enabled} disabled{disabled} incomplete{incomplete} other{unknown}}",
+  "@encryptionRecoveryState": {
+    "placeholders": {
+      "state": {
+        "type": "String",
+        "description": "RecoveryState enum name."
+      }
+    }
+  },
+  "encryptionVerifyWithRecoveryKey": "Verify with recovery key",
+  "encryptionVerifyWithRecoveryKeyDescription": "Enter your recovery key to verify this device.",
+  "encryptionRecoveryKey": "Recovery key",
+  "encryptionVerify": "Verify",
+  "encryptionVerifyWithAnotherDevice": "Verify with another device",
+  "encryptionVerifyWithAnotherDeviceDescription": "Compare emojis with one of your other sessions to verify this device, and manage all your sessions from the Devices page.",
+  "encryptionDevices": "Devices",
+  "encryptionUnverifiedDevices": "{count, plural, =1{1 unverified device} other{{count} unverified devices}}",
+  "@encryptionUnverifiedDevices": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "encryptionAllDevicesVerified": "All other devices are verified",
+  "ignoredUsersUnblocked": "User unblocked",
+  "ignoredUsersTitle": "Blocked users",
+  "ignoredUsersRefresh": "Refresh",
+  "ignoredUsersEmpty": "No blocked users",
+  "ignoredUsersEmptyDescription": "Users you block from their profile will appear here.",
+  "ignoredUsersUnblock": "Unblock",
+  "roomListNewChat": "New Chat",
+  "roomListChats": "Chats",
+  "@roomListChats": {
+    "description": "Navigation destination listing the user's chats."
+  },
+  "roomListSpaces": "Spaces",
+  "@roomListSpaces": {
+    "description": "Navigation destination listing the user's spaces."
+  },
+  "roomListAcceptInviteFailed": "Failed to accept invite: {error}",
+  "@roomListAcceptInviteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListRejectInviteFailed": "Failed to reject invite: {error}",
+  "@roomListRejectInviteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListLeaveRoomTitle": "Leave room?",
+  "roomListLeaveRoomMessage": "You will stop receiving messages from {roomName}.",
+  "@roomListLeaveRoomMessage": {
+    "placeholders": {
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListLeave": "Leave",
+  "@roomListLeave": {
+    "description": "Confirms leaving a room."
+  },
+  "roomListLeaveRoomFailed": "Failed to leave room: {error}",
+  "@roomListLeaveRoomFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListPinFailed": "Failed to update pinned room: {error}",
+  "@roomListPinFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListDirectFlagFailed": "Failed to update direct message flag: {error}",
+  "@roomListDirectFlagFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListDiscover": "Discover",
+  "roomListDiscoverSubtitle": "Find and join public rooms",
+  "roomListDirectChat": "Direct Chat",
+  "roomListDirectChatSubtitle": "Start a private conversation",
+  "roomListNewRoom": "New Room",
+  "roomListNewRoomSubtitle": "Create a new group space",
+  "roomListSelectRoomTitle": "Select a room",
+  "roomListSelectRoomMessage": "Choose a conversation from the room list to preview the chat here.",
+  "roomListEmptyTitle": "No chats yet",
+  "roomListEmptyMessage": "Join a room to start chatting",
+  "roomListNoResults": "No rooms found",
+  "roomListNoResultsForQuery": "No rooms match “{query}”",
+  "@roomListNoResultsForQuery": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "roomListNoResultsHint": "Try a different room name.",
+  "roomSearchHint": "Search rooms",
+  "roomSearchClear": "Clear search",
+  "roomTileInvitedYou": "Invited you to this room",
+  "roomTileAcceptInvite": "Accept",
+  "roomTileRejectInvite": "Reject",
+  "roomTilePin": "Pin",
+  "roomTileUnpin": "Unpin",
+  "roomTilePinning": "Pinning…",
+  "roomTileUnpinning": "Unpinning…",
+  "roomTileMarkDirect": "Mark as DM",
+  "roomTileUnmarkDirect": "Unmark as DM",
+  "roomTileMarkingDirect": "Marking as DM…",
+  "roomTileUnmarkingDirect": "Unmarking as DM…",
+  "roomTileLeaveRoom": "Leave room",
+  "roomTileLeavingRoom": "Leaving room…",
+  "roomTileSenderPrefix": "{sender}: ",
+  "@roomTileSenderPrefix": {
+    "description": "Prefix naming the sender before the last message preview in the room list.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "roomTileSenderYou": "You",
+  "@roomTileSenderYou": {
+    "description": "Sender label of the user's own last message in the room list."
+  },
+  "syncConnectingTitle": "Connecting…",
+  "@syncConnectingTitle": {
+    "description": "Room list header while sync is connecting."
+  },
+  "syncUpdatingTitle": "Updating…",
+  "@syncUpdatingTitle": {
+    "description": "Room list header while sync is catching up."
+  },
+  "syncNotSyncing": "Not syncing",
+  "syncShowDetails": "Show sync details",
+  "syncNextAttemptIn": "Next attempt in {seconds}s",
+  "@syncNextAttemptIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "syncRetrying": "Retrying…",
+  "syncNotSyncingSummary": "Meteor cannot sync with this homeserver.",
+  "syncUpdatingDetailsTitle": "Updating",
+  "syncUpdatingSummary": "Fetching the latest changes from your homeserver.",
+  "syncConnectingDetailsTitle": "Connecting",
+  "syncConnectingSummary": "Your chats may be out of date until Meteor reconnects. It keeps trying automatically.",
+  "syncCheckAgain": "Check again",
+  "syncRetryNow": "Retry now",
+  "spaceMemberCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@spaceMemberCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "spaceRoomCount": "{count, plural, =1{1 room} other{{count} rooms}}",
+  "@spaceRoomCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "spaceFactSeparator": " · ",
+  "@spaceFactSeparator": {
+    "description": "Separator between short facts about a space, e.g. its room and member counts."
+  },
+  "spaceRoomFactSpace": "Space",
+  "@spaceRoomFactSpace": {
+    "description": "Marks an entry of a space's hierarchy as a subspace."
+  },
+  "spaceRoomFactSuggested": "Suggested",
+  "@spaceRoomFactSuggested": {
+    "description": "Marks a room the space admins suggest joining."
+  },
+  "spaceRoomAcceptInvite": "Accept",
+  "spaceRoomRequested": "Requested",
+  "@spaceRoomRequested": {
+    "description": "The user has asked to join this room and awaits approval."
+  },
+  "spaceRoomBanned": "Banned",
+  "spaceRoomJoin": "Join",
+  "spaceRoomAskToJoin": "Ask to join",
+  "spaceRoomInviteOnly": "Invite only",
+  "spaceJoinSpace": "Join space",
+  "spaceAskToJoinSpace": "Ask to join space",
+  "spaceDeclineInvite": "Decline",
+  "spaceMembers": "Members",
+  "spaceLeave": "Leave space",
+  "spaceJoinRulePublic": "Public",
+  "spaceJoinRuleInvite": "Invite only",
+  "spaceJoinRuleKnock": "Ask to join",
+  "spaceJoinRuleRestricted": "Space members",
+  "spaceJoinRuleKnockRestricted": "Space members or ask",
+  "spaceJoinRuleUnknown": "Unknown access",
+  "spaceKindPublic": "Public space",
+  "spaceKindInvite": "Invite-only space",
+  "spaceKindKnock": "Ask-to-join space",
+  "spaceKindRestricted": "Space for space members",
+  "spaceKindKnockRestricted": "Space for space members or by request",
+  "spaceKindUnknown": "Space with unknown access",
+  "spaceLeaveTitle": "Leave {spaceName}?",
+  "@spaceLeaveTitle": {
+    "placeholders": {
+      "spaceName": {
+        "type": "String"
+      }
+    }
+  },
+  "spaceLeaveLastAdminWarning": "You're the only admin of this space. Nobody will be able to manage it after you leave.",
+  "spaceLeaveNoRoomsMessage": "You'll stop seeing this space and its rooms you haven't joined.",
+  "spaceLeaveWithRooms": "{count, plural, =0{Leave space} =1{Leave space and 1 room} other{Leave space and {count} rooms}}",
+  "@spaceLeaveWithRooms": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "spaceLeaveAlsoLeaveRooms": "Also leave these rooms:",
+  "spaceSelectAll": "Select all",
+  "spaceDeselectAll": "Deselect all",
+  "spaceLastAdmin": "You're the only admin",
+  "spaceAskedToJoin": "Asked to join {roomName}",
+  "@spaceAskedToJoin": {
+    "placeholders": {
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
+  "spaceLeft": "Left {spaceName}",
+  "@spaceLeft": {
+    "placeholders": {
+      "spaceName": {
+        "type": "String"
+      }
+    }
+  },
+  "spaceInfo": "Space info",
+  "spaceNoRooms": "This space has no rooms yet",
+  "spacesSettingsTooltip": "Settings",
+  "spacesInvites": "Invites",
+  "spacesYourSpaces": "Your spaces",
+  "spacesInvitedYou": "Invited you to join this space",
+  "spacesEmptyTitle": "No spaces yet",
+  "spacesEmptyMessage": "Spaces group rooms and people. Spaces you join or are invited to appear here.",
+  "discoverTitle": "Discover",
+  "discoverJoinedRoom": "Joined room",
+  "discoverServerHint": "e.g. matrix.org",
+  "@discoverServerHint": {
+    "description": "Hint of the field choosing which server's room directory to browse."
+  },
+  "discoverCurrentServer": "Current server",
+  "discoverJoin": "Join",
+  "directChatTitle": "New Direct Chat",
+  "directChatSearchHint": "@user:example.com or display name",
+  "directChatSearchPrompt": "Search by Matrix ID or display name to start a DM.",
+  "directChatNoUsersFound": "No users found.",
+  "newRoomNameRequired": "Room name is required",
+  "newRoomTitle": "New Room",
+  "newRoomName": "Room Name",
+  "newRoomAddress": "Room Address",
+  "newRoomAddressHint": "local-part or #local-part:server",
+  "newRoomDescription": "Room Description",
+  "newRoomPublish": "Publish in room directory",
+  "newRoomPublishSubtitle": "Private rooms are invite-only by default.",
+  "newRoomEncrypt": "Encrypt messages",
+  "newRoomEncryptSubtitle": "Encryption cannot usually be disabled after room creation.",
+  "newRoomCreating": "Creating…",
+  "newRoomCreate": "Create Room",
+  "newRoomInviteUsers": "Invite users",
+  "newRoomSearchInvitee": "Search user to invite",
+  "loginSubtitle": "Sign in to your Matrix account",
+  "loginOr": "or",
+  "@loginOr": {
+    "description": "Separates the password form from the single sign-on option."
+  },
+  "loginServerLabel": "Server Name or URL",
+  "loginServerRequired": "Please enter a server name or URL",
+  "loginContinue": "Continue",
+  "loginSignIn": "Sign In",
+  "loginServer": "Server",
+  "loginNoMethodsTitle": "No supported login methods found",
+  "loginNoMethodsMessage": "This server does not support password or single sign-on login.",
+  "loginPasswordSection": "Password",
+  "@loginPasswordSection": {
+    "description": "Heading of the password login form."
+  },
+  "loginUsername": "Username",
+  "loginUsernameRequired": "Please enter your username",
+  "loginPassword": "Password",
+  "loginPasswordRequired": "Please enter your password",
+  "loginFailed": "Login failed",
+  "loginBrowserLaunchFailed": "Could not open browser for OAuth login",
+  "loginSsoSection": "Single Sign-On",
+  "loginListSeparator": ", ",
+  "@loginListSeparator": {
+    "description": "Separator between the names of the identity providers."
+  },
+  "loginWaitingForBrowser": "Waiting for browser…",
+  "loginContinueWithSso": "Continue with Single Sign-On",
+  "loginCompleteInBrowser": "Complete the login in your browser, then return to Meteor.",
+  "notificationNewMessage": "New message",
+  "@notificationNewMessage": {
+    "description": "Notification text when a message has no previewable content."
+  },
+  "notificationMentionBody": "@ {body}",
+  "@notificationMentionBody": {
+    "description": "Notification text of a message that mentions the user.",
+    "placeholders": {
+      "body": {
+        "type": "String"
+      }
+    }
+  },
+  "notificationSenderBody": "{sender}: {message}",
+  "@notificationSenderBody": {
+    "description": "Notification text naming the sender in a group room.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "notificationGenericBody": "You have a new message",
+  "@notificationGenericBody": {
+    "description": "Notification text when the pushed message could not be loaded."
+  },
+  "notificationChannelName": "Messages",
+  "@notificationChannelName": {
+    "description": "Name of the Android notification channel for chat messages."
+  },
+  "notificationChannelDescription": "New chat messages",
+  "@notificationChannelDescription": {
+    "description": "Description of the Android notification channel for chat messages."
+  },
+  "notificationOpenAction": "Open",
+  "@notificationOpenAction": {
+    "description": "Default action of a desktop notification, opening its room."
+  },
+  "messageReadBy": "Read by {count}",
+  "@messageReadBy": {
+    "description": "Title of the sheet listing who has read a message.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messageAddedToStickers": "Added to your stickers",
+  "messageCopied": "Message copied",
+  "messageActionReply": "Reply",
+  "messageActionReplyInThread": "Reply in thread",
+  "messageActionCopy": "Copy message",
+  "messageActionSelectText": "Select text",
+  "messageActionForward": "Forward",
+  "messageActionSelect": "Select",
+  "@messageActionSelect": {
+    "description": "Context menu action that enters multi-message selection mode."
+  },
+  "messageActionPin": "Pin",
+  "messageActionUnpin": "Unpin",
+  "messageActionAddToStickers": "Add to my stickers",
+  "messageActionTranscribe": "Transcribe audio",
+  "messageActionReport": "Report message",
+  "messageActionDelete": "Delete message",
+  "messageReportTitle": "Report message?",
+  "messageReportExplanation": "This sends the message and your reason to your homeserver administrators.",
+  "messageReportReasonLabel": "Reason (optional)",
+  "messageReportReasonHint": "Describe why this message is inappropriate",
+  "messageReportConfirm": "Report",
+  "messageReported": "Message reported",
+  "messageCopyEntire": "Copy entire message",
+  "messageSelectTextHint": "Long press a word, then drag the handles.",
+  "messagePollEnd": "End poll",
+  "messagePollVotes": "{count, plural, =1{1 vote} other{{count} votes}}",
+  "@messagePollVotes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messagePollEnded": "Poll ended · {votes}",
+  "@messagePollEnded": {
+    "description": "Status of a closed poll; votes is the localized vote count.",
+    "placeholders": {
+      "votes": {
+        "type": "String"
+      }
+    }
+  },
+  "messagePollResultsHidden": "Results hidden until poll ends",
+  "messageMoreEmojis": "More emojis",
+  "messageReactWithEmoji": "React with emoji",
+  "messageCustomEmojiTab": "Custom",
+  "@messageCustomEmojiTab": {
+    "description": "Tab of custom emoji from image packs in the reaction picker."
+  },
+  "messageSending": "Sending",
+  "messageNotDeliveredShowOptions": "Not delivered. Show options.",
+  "messageNotDeliveredTapToRetry": "Not delivered · Tap to retry",
+  "messageDeleteTitle": "{count, plural, =1{Delete message?} other{Delete {count} messages?}}",
+  "@messageDeleteTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messageDeleteExplanation": "{count, plural, =1{The message will be removed for everyone in this room. This cannot be undone.} other{These messages will be removed for everyone in this room. This cannot be undone.}}",
+  "@messageDeleteExplanation": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messageReadIndicator": "{count, plural, =1{Read. Show readers.} other{{count} read. Show readers.}}",
+  "@messageReadIndicator": {
+    "description": "Accessibility label of the read receipt avatars under a message.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messagePinned": "Pinned",
+  "messageEdited": "Edited",
+  "messageOriginal": "Original message",
+  "@messageOriginal": {
+    "description": "Shown in a reply preview when the replied-to sender is unknown."
+  },
+  "messageNotLoaded": "Message not loaded",
+  "messageJumpToReplied": "Jump to replied message",
+  "transcriptionUnavailable": "Transcription unavailable",
+  "transcriptionTitle": "Transcript",
+  "audioUnableToLoad": "Unable to load",
+  "audioLoading": "Loading audio…",
+  "messageOpenProfileOf": "Open {name} profile",
+  "@messageOpenProfileOf": {
+    "description": "Accessibility label of a sender avatar.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "messageAvatarProfile": "Profile",
+  "messageAvatarMention": "Mention",
+  "emojiCategorySmileys": "Smileys",
+  "@emojiCategorySmileys": {
+    "description": "Tab of an emoji category in the reaction picker."
+  },
+  "emojiCategoryPeople": "People",
+  "@emojiCategoryPeople": {
+    "description": "Tab of an emoji category in the reaction picker."
+  },
+  "emojiCategoryHeart": "Heart",
+  "@emojiCategoryHeart": {
+    "description": "Tab of an emoji category in the reaction picker."
+  },
+  "emojiCategoryAnimals": "Animals",
+  "@emojiCategoryAnimals": {
+    "description": "Tab of an emoji category in the reaction picker."
+  },
+  "emojiCategoryFood": "Food",
+  "@emojiCategoryFood": {
+    "description": "Tab of an emoji category in the reaction picker."
+  },
+  "emojiCategoryActivities": "Activities",
+  "@emojiCategoryActivities": {
+    "description": "Tab of an emoji category in the reaction picker."
+  },
+  "emojiCategoryObjects": "Objects",
+  "@emojiCategoryObjects": {
+    "description": "Tab of an emoji category in the reaction picker."
+  },
+  "messageFileSendFailed": "Could not send file: {error}",
+  "@messageFileSendFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileEmpty": "Empty files cannot be sent",
+  "messageFileSendTitle": "Send file",
+  "messageFileReplyingTo": "Replying to {name}",
+  "@messageFileReplyingTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileSending": "Sending {fileName}…",
+  "@messageFileSending": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileSend": "Send",
+  "messageFileSaved": "File saved",
+  "messageFileSavedTo": "Saved to {path}",
+  "@messageFileSavedTo": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileSaveFailed": "Could not save file: {error}",
+  "@messageFileSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileChooseLocationFailed": "Could not choose a save location: {error}",
+  "@messageFileChooseLocationFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileChoosingLocation": "Choosing save location…",
+  "messageFileDownloading": "Downloading…",
+  "messageFileSavedStatus": "Saved",
+  "messageFileTapToRetry": "Tap to retry",
+  "messageFileDownload": "Download {fileName}",
+  "@messageFileDownload": {
+    "description": "Accessibility label of a file attachment.",
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileTypeByExtension": "{extension} file",
+  "@messageFileTypeByExtension": {
+    "description": "File type label built from the uppercase file extension, e.g. \"PDF file\".",
+    "placeholders": {
+      "extension": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileTypeText": "Text file",
+  "messageFileTypeAudio": "Audio file",
+  "messageFileTypeVideo": "Video file",
+  "messageFileTypeImage": "Image file",
+  "messageFileTypeGeneric": "File",
+  "imageEditorSend": "Send",
+  "imageEditorDiscardTitle": "Discard edits?",
+  "imageEditorDiscardMessage": "Your changes will be lost if you leave.",
+  "imageEditorStay": "Stay",
+  "imageEditorExit": "Exit",
+  "imageEditorExportFailed": "Could not export image: {error}",
+  "@imageEditorExportFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "imageEditorRestoreFailed": "Could not restore edit history: {error}",
+  "@imageEditorRestoreFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "imageEditorEditFailed": "Could not edit image: {error}",
+  "@imageEditorEditFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "imageEditorCropFailed": "Could not crop image: {error}",
+  "@imageEditorCropFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "imageEditorBack": "Back",
+  "imageEditorMoveCanvas": "Move canvas",
+  "imageEditorDoodle": "Doodle",
+  "imageEditorCrop": "Crop",
+  "imageEditorApplyCrop": "Apply crop",
+  "imageEditorUndo": "Undo",
+  "imageEditorRedo": "Redo",
+  "imageEditorRotateRight": "Rotate right",
+  "imageEditorFlipHorizontal": "Flip horizontal",
+  "imageEditorFlipVertical": "Flip vertical",
+  "imageEditorZoomOut": "Zoom out",
+  "imageEditorFitToViewport": "Fit to viewport",
+  "imageEditorZoomIn": "Zoom in",
+  "imageEditorDoodleColor": "Doodle color",
+  "imagePackUnsupportedFormat": "This image format is not supported",
+  "imagePackRemoveTitle": "Remove :{shortcode}:?",
+  "@imagePackRemoveTitle": {
+    "description": "Title of the dialog removing an image from the personal pack.",
+    "placeholders": {
+      "shortcode": {
+        "type": "String"
+      }
+    }
+  },
+  "imagePackRemoveMessage": "It will no longer appear in your stickers and emoji. Messages that already use it are not affected.",
+  "imagePackStickers": "Stickers",
+  "imagePackEmoji": "Emoji",
+  "imagePackSticker": "Sticker",
+  "imagePackDismiss": "Dismiss",
+  "imagePackSourceUser": "Your personal pack · long-press to remove",
+  "imagePackSourceRoom": "Room pack",
+  "imagePackSourceGlobal": "Room pack enabled in all rooms",
+  "imagePackAllRooms": "All rooms",
+  "@imagePackAllRooms": {
+    "description": "Label of the switch enabling a room image pack in every room."
+  },
+  "imagePackAddToMyPack": "Add to my pack",
+  "imagePackEmptyTitle": "{kind, select, stickers{No stickers yet} other{No custom emoji yet}}",
+  "@imagePackEmptyTitle": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "imagePackEmptyEditable": "Add images from your device, or long-press a sticker someone sent and choose \"Add to my stickers\". Room packs show up here too.",
+  "imagePackEmptyReadOnly": "{kind, select, stickers{This pack has no stickers.} other{This pack has no custom emoji.}}",
+  "@imagePackEmptyReadOnly": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "imagePackAddSticker": "Add sticker",
+  "imagePackAddEmoji": "Add emoji",
+  "imagePackShortcode": "Shortcode",
+  "imagePackShortcodeHelper": "Type it between colons to use it as emoji",
+  "imagePackAdd": "Add",
+  "imagePackSearchCustomEmoji": "Search custom emoji",
+  "imagePackSearchHint": ":shortcode:",
+  "@imagePackSearchHint": {
+    "description": "Hint of the custom emoji search field; keep the ASCII colons."
+  },
+  "imagePackNoCustomEmoji": "No custom emoji yet. Image packs of this room, your own pack, and packs you enabled everywhere show up here.",
+  "imagePackNoCustomEmojiMatch": "No custom emoji match \"{query}\".",
+  "@imagePackNoCustomEmojiMatch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "transcriptionPreparing": "Preparing audio…",
+  "transcriptionInProgress": "Transcribing with Apple Speech…",
+  "transcriptionNoSpeech": "No speech was detected.",
+  "transcriptionFailed": "Could not transcribe this audio.",
+  "transcriptionAudioUnavailable": "Audio could not be loaded.",
+  "transcriptionAudioTimeout": "Audio took too long to load.",
+  "transcriptionPermissionDenied": "Speech recognition permission was denied.",
+  "transcriptionSpeechUnavailable": "Speech recognition is not available right now.",
+  "transcriptionUnsupported": "Speech recognition is not supported on this device.",
+  "galleryImageStillLoading": "Image is still loading",
+  "galleryBack": "Back",
+  "galleryShare": "Share",
+  "spoilerTapToReveal": "Spoiler, tap to reveal",
+  "@spoilerTapToReveal": {
+    "description": "Accessibility label of hidden spoiler text."
+  },
+  "spoilerWithReasonTapToReveal": "Spoiler: {reason}, tap to reveal",
+  "@spoilerWithReasonTapToReveal": {
+    "description": "Accessibility label of hidden spoiler text.",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "spoilerImageTapToReveal": "Spoiler image, tap to reveal",
+  "spoilerImageWithReasonTapToReveal": "Spoiler image: {reason}, tap to reveal",
+  "@spoilerImageWithReasonTapToReveal": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "spoilerLabel": "Spoiler",
+  "@spoilerLabel": {
+    "description": "Chip over a hidden spoiler image."
+  },
+  "spoilerLabelWithReason": "Spoiler: {reason}",
+  "@spoilerLabelWithReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "messageTableSemantics": "Table with {rows, plural, =1{1 row} other{{rows} rows}} and {columns, plural, =1{1 column} other{{columns} columns}}",
+  "@messageTableSemantics": {
+    "description": "Accessibility label of a table in a message.",
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "columns": {
+        "type": "int"
+      }
+    }
+  },
+  "messageCustomEmoji": "Custom emoji",
+  "@messageCustomEmoji": {
+    "description": "Names a custom image reaction that has no shortcode."
+  },
+  "messagePreviewSticker": "Sticker",
+  "@messagePreviewSticker": {
+    "description": "One-line preview of a sticker message."
+  },
+  "messagePreviewImage": "Image",
+  "@messagePreviewImage": {
+    "description": "One-line preview of an image message."
+  },
+  "messagePreviewVoiceMessage": "Voice message",
+  "messagePreviewAudio": "Audio",
+  "messagePreviewFile": "File: {fileName}",
+  "@messagePreviewFile": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "messagePreviewAttachment": "Attachment",
+  "@messagePreviewAttachment": {
+    "description": "Stands in for the name of a file message without one."
+  },
+  "messagePreviewPoll": "Poll: {question}",
+  "@messagePreviewPoll": {
+    "placeholders": {
+      "question": {
+        "type": "String"
+      }
+    }
+  },
+  "messagePreviewGeneric": "Message",
+  "@messagePreviewGeneric": {
+    "description": "One-line preview of a message without text or attachment."
+  }
+}

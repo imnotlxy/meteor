@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 
 void main() {
@@ -132,6 +133,7 @@ void main() {
       final theme = ThemeData(colorSchemeSeed: Colors.indigo);
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
           theme: theme,
           home: Scaffold(
             body: Builder(
@@ -252,6 +254,7 @@ void main() {
     }) async {
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
           home: Scaffold(
             body: Builder(
               builder: (context) => messageTextForTesting(
@@ -353,6 +356,7 @@ void main() {
       var opened = 0;
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
           home: Scaffold(
             body: Center(
               child: mediaSpoilerCoverForTesting(
@@ -384,6 +388,7 @@ void main() {
     testWidgets('non-spoiler media is shown as is', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
           home: mediaSpoilerCoverForTesting(
             messageId: 'plain-media',
             isSpoiler: false,

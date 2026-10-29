@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/theme/app_theme.dart';
@@ -94,18 +95,19 @@ class PresenceStatusText extends StatelessWidget {
     // Only a last-seen time goes stale, so only it subscribes to the clock.
     if (presence.state != PresenceState.offline ||
         presence.lastActive == null) {
-      return _buildText(DateTime.now());
+      return _buildText(context, DateTime.now());
     }
     return ValueListenableBuilder(
       valueListenable: PresenceClock.instance,
-      builder: (context, now, _) => _buildText(now),
+      builder: (context, now, _) => _buildText(context, now),
     );
   }
 
-  Widget _buildText(DateTime now) {
+  Widget _buildText(BuildContext context, DateTime now) {
+    final l10n = context.l10n;
     final label = withStatusMessage
-        ? presence.summary(now)
-        : presence.stateLabel(now);
+        ? presence.summary(l10n, now)
+        : presence.stateLabel(l10n, now);
     return Text(
       label ?? '',
       maxLines: maxLines,

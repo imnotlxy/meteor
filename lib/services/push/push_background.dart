@@ -1,5 +1,6 @@
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/push/fcm_push_provider.dart';
@@ -44,10 +45,12 @@ Future<void> handleBackgroundPushMessage(RemoteMessage message) async {
     return;
   }
 
+  final l10n = appLocalizationsFor(settings.language);
+  await NotificationService.instance.setLocalizations(l10n);
   await NotificationService.instance.showMessage(
     roomId: content.roomId,
     roomName: content.displayTitle,
-    body: content.displayBody,
+    body: content.displayBody(l10n),
     isMention: content.isMention,
   );
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
@@ -99,19 +100,20 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      appBar: AppBar(title: const Text('Room details')),
+      appBar: AppBar(title: Text(context.l10n.roomDetailsTitle)),
       body: _buildBody(),
     );
   }
 
   Widget _buildBody() {
+    final l10n = context.l10n;
     final details = _details;
     if (details == null) {
       if (_isLoading) {
         return const Center(child: CircularProgressIndicator());
       }
       return _RoomDetailsErrorState(
-        error: _error ?? 'Failed to load room details.',
+        error: _error ?? l10n.roomDetailsLoadFailed,
         onRetry: _requestDetails,
       );
     }
@@ -123,32 +125,28 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
         children: [
           _RoomDetailsHero(details: details),
           const SizedBox(height: 20),
-          const _SectionTitle('You in this room'),
+          _SectionTitle(l10n.roomDetailsYouInThisRoom),
           _MyNicknameField(
             details: details,
             isSaving: _isSavingNickname,
             onSave: (nickname) => unawaited(_saveNickname(nickname)),
           ),
           const SizedBox(height: 20),
-          const _SectionTitle('Room'),
+          _SectionTitle(l10n.roomDetailsRoomSection),
           _NavigationTile(
             icon: Icons.group_outlined,
-            title: 'Members',
-            subtitle: _pluralize(details.joinedMembersCount, 'member'),
+            title: l10n.roomDetailsMembers,
+            subtitle: l10n.roomDetailsMemberCount(details.joinedMembersCount),
             onTap: _openMembers,
           ),
           _NavigationTile(
             icon: Icons.person_add_alt_1_outlined,
-            title: 'Invite users',
+            title: l10n.roomDetailsInviteUsers,
             onTap: _openInviteUsers,
           ),
         ],
       ),
     );
-  }
-
-  String _pluralize(int count, String label) {
-    return count == 1 ? '1 $label' : '$count ${label}s';
   }
 }
 
@@ -245,11 +243,14 @@ class _RoomDetailsHero extends StatelessWidget {
                   label: details.joinedMembersCount.toString(),
                 ),
                 if (details.isEncrypted)
-                  const _HeroChip(icon: Icons.lock_outline, label: 'Encrypted'),
+                  _HeroChip(
+                    icon: Icons.lock_outline,
+                    label: context.l10n.roomDetailsEncrypted,
+                  ),
                 if (details.isDirect)
-                  const _HeroChip(
+                  _HeroChip(
                     icon: Icons.person_outline,
-                    label: 'Direct chat',
+                    label: context.l10n.roomDetailsDirectChat,
                   ),
               ],
             ),
@@ -380,6 +381,7 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final fallbackName = widget.details.myGlobalDisplayName;
+    final l10n = context.l10n;
 
     return _SettingsCard(
       child: Padding(
@@ -392,7 +394,7 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
                 Icon(Icons.badge_outlined, color: colorScheme.onSurfaceVariant),
                 const SizedBox(width: 12),
                 Text(
-                  'My nickname in this room',
+                  l10n.roomDetailsMyNickname,
                   style: Theme.of(context).textTheme.bodyLarge,
                 ),
               ],
@@ -406,14 +408,13 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
               onSubmitted: (_) => _submit(),
               decoration: InputDecoration(
                 isDense: true,
-                hintText: fallbackName ?? 'Your account name',
+                hintText: fallbackName ?? l10n.roomDetailsNicknameHint,
                 suffixIcon: _buildSuffix(),
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Only visible in this room. '
-              'Leave empty to use your account name.',
+              l10n.roomDetailsNicknameHelp,
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
@@ -435,14 +436,14 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
     }
     if (_hasChanges) {
       return IconButton(
-        tooltip: 'Save',
+        tooltip: context.l10n.save,
         icon: const Icon(Icons.check),
         onPressed: _submit,
       );
     }
     if (_controller.text.isNotEmpty) {
       return IconButton(
-        tooltip: 'Clear nickname',
+        tooltip: context.l10n.roomDetailsClearNickname,
         icon: const Icon(Icons.close),
         onPressed: _clear,
       );
@@ -524,7 +525,7 @@ class _RoomDetailsErrorState extends StatelessWidget {
             FilledButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
-              label: const Text('Try again'),
+              label: Text(context.l10n.retry),
             ),
           ],
         ),

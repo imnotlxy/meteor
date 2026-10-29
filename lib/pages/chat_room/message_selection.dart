@@ -200,6 +200,7 @@ class _SelectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final count = selection.count;
+    final l10n = context.l10n;
 
     return Material(
       color: colorScheme.surfaceContainer,
@@ -211,7 +212,7 @@ class _SelectionHeader extends StatelessWidget {
             children: [
               IconButton(
                 icon: const Icon(Icons.close),
-                tooltip: 'Exit selection',
+                tooltip: l10n.selectionExit,
                 onPressed: onClose,
               ),
               const SizedBox(width: 4),
@@ -223,7 +224,7 @@ class _SelectionHeader extends StatelessWidget {
                     children: [...previous, ?current],
                   ),
                   child: Text(
-                    '$count selected',
+                    l10n.selectionCount(count),
                     key: ValueKey(count),
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
@@ -232,21 +233,21 @@ class _SelectionHeader extends StatelessWidget {
               if (selection.hasText)
                 IconButton(
                   icon: const Icon(Icons.copy_outlined),
-                  tooltip: 'Copy text',
+                  tooltip: l10n.selectionCopyText,
                   onPressed: onCopy,
                 ),
               IconButton(
                 icon: const Icon(Icons.forward_outlined),
                 tooltip: selection.canForwardAll
-                    ? 'Forward'
-                    : "Some selected messages can't be forwarded",
+                    ? l10n.selectionForward
+                    : l10n.selectionCannotForward,
                 onPressed: selection.canForwardAll ? onForward : null,
               ),
               IconButton(
                 icon: const Icon(Icons.delete_outline),
                 tooltip: selection.canDeleteAll
-                    ? 'Delete'
-                    : "You can't delete some selected messages",
+                    ? l10n.delete
+                    : l10n.selectionCannotDelete,
                 onPressed: selection.canDeleteAll ? onDelete : null,
               ),
               const SizedBox(width: 4),

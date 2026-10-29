@@ -13,3 +13,9 @@ flatpak-install:
 flatpak-bundle:
     {{ flatpak_builder }} --repo=flatpak-repo flatpak-build {{ flatpak_manifest }}
     flatpak build-bundle flatpak-repo meteor.flatpak cc.lxy.meteor
+
+# Regenerate localizations and fail if any message lacks a translation
+l10n:
+    @mkdir -p .dart_tool
+    flutter gen-l10n
+    dart run tool/check_untranslated_messages.dart .dart_tool/l10n_untranslated_messages.json

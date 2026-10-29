@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
@@ -47,6 +48,8 @@ class NotificationCoordinator {
     _started = true;
 
     await _notifications.init();
+    _settings.addListener(_applyNotificationLanguage);
+    _applyNotificationLanguage();
     _tapSubscription = _notifications.onNotificationTapped.listen((roomId) {
       onOpenRoom?.call(roomId);
     });
@@ -56,6 +59,7 @@ class NotificationCoordinator {
 
   Future<void> stop() async {
     _started = false;
+    _settings.removeListener(_applyNotificationLanguage);
     _isAuthenticated = false;
     _baselineReady = false;
     _activeRoomId = null;
@@ -91,6 +95,12 @@ class NotificationCoordinator {
     // replay every unread room as a fresh message.
     _baselineReady = false;
     unawaited(_notifications.requestPermission());
+  }
+
+  AppLocalizations get _l10n => appLocalizationsFor(_settings.language);
+
+  void _applyNotificationLanguage() {
+    unawaited(_notifications.setLocalizations(_l10n));
   }
 
   void setLifecycle(AppLifecycleState state) {
@@ -262,19 +272,22 @@ class NotificationCoordinator {
     required RoomMessageBrief lastMessage,
     required bool isMention,
   }) {
+    final l10n = _l10n;
     final content = lastMessage.content.trim();
-    final preview = content.isEmpty ? 'New message' : content;
+    final preview = content.isEmpty ? l10n.notificationNewMessage : content;
     final sender = lastMessage.senderName.trim();
 
+    // `System` and `You` are sender names the native layer uses for events
+    // without a human sender, not UI text.
     if (sender.isEmpty ||
         sender == roomName ||
         sender == 'System' ||
         sender == 'You') {
-      return isMention ? '@ $preview' : preview;
+      return isMention ? l10n.notificationMentionBody(preview) : preview;
     }
 
-    final body = '$sender: $preview';
-    return isMention ? '@ $body' : body;
+    final body = l10n.notificationSenderBody(sender, preview);
+    return isMention ? l10n.notificationMentionBody(body) : body;
   }
 }
 

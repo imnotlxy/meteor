@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 
 void main() {
@@ -25,8 +27,14 @@ void main() {
     expect(room.joinRule, SpaceJoinRule.knockRestricted);
     expect(room.joinAction, SpaceJoinAction.joinOrKnock);
     expect(room.via, ['localhost']);
-    expect(room.membersLabel, '1 member');
-    expect(room.childrenLabel, '3 rooms');
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(room.membersLabel(en), '1 member');
+    expect(room.childrenLabel(en), '3 rooms');
+    final zh = lookupAppLocalizations(
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+    );
+    expect(room.membersLabel(zh), '1 位成员');
+    expect(room.childrenLabel(zh), '3 个房间');
   });
 
   test('decodes a space room list snapshot', () {

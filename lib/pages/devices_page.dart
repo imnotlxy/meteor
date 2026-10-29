@@ -7,6 +7,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 enum _DeviceSort { name, lastSeen }
 
@@ -112,28 +113,29 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Devices'),
+        title: Text(l10n.devicesTitle),
         actions: [
           PopupMenuButton<_DeviceSort>(
-            tooltip: 'Sort',
+            tooltip: l10n.devicesSort,
             icon: const Icon(Icons.sort),
             initialValue: _sort,
             onSelected: (sort) => setState(() => _sort = sort),
-            itemBuilder: (context) => const [
+            itemBuilder: (context) => [
               PopupMenuItem(
                 value: _DeviceSort.name,
-                child: Text('Sort by name'),
+                child: Text(l10n.devicesSortByName),
               ),
               PopupMenuItem(
                 value: _DeviceSort.lastSeen,
-                child: Text('Sort by last active'),
+                child: Text(l10n.devicesSortByLastActive),
               ),
             ],
           ),
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: l10n.devicesRefresh,
             onPressed: _loadDevices,
             icon: const Icon(Icons.refresh),
           ),
@@ -173,7 +175,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
                   ),
           ),
           if (currentDevice != null) ...[
-            const _SectionHeader('This device'),
+            _SectionHeader(context.l10n.devicesThisDevice),
             _DeviceTile(
               device: currentDevice,
               isBusy: _busyDeviceIds.contains(currentDevice.deviceId),
@@ -184,7 +186,9 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
             const Divider(),
           ],
           _SectionHeader(
-            otherDevices.isEmpty ? 'No other devices' : 'Other devices',
+            otherDevices.isEmpty
+                ? context.l10n.devicesNoOtherDevices
+                : context.l10n.devicesOtherDevices,
           ),
           for (final device in otherDevices)
             _DeviceTile(
@@ -203,17 +207,18 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   Future<void> _showRenameDialog(DeviceInfo device) async {
+    final l10n = context.l10n;
     final controller = TextEditingController(text: device.displayName ?? '');
     final newName = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Rename device'),
+        title: Text(context.l10n.devicesRenameTitle),
         content: TextField(
           controller: controller,
           autofocus: true,
           maxLines: 1,
           decoration: InputDecoration(
-            labelText: 'Device name',
+            labelText: context.l10n.devicesNameLabel,
             helperText: device.deviceId,
           ),
           onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
@@ -221,11 +226,11 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: const Text('Save'),
+            child: Text(context.l10n.save),
           ),
         ],
       ),
@@ -238,16 +243,14 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     }
     await _runDeviceAction(device.deviceId, () async {
       await Hub.renameDevice(deviceId: device.deviceId, displayName: trimmed);
-      _showSnackBar('Device renamed');
+      _showSnackBar(l10n.devicesRenamed);
     });
   }
 
   Future<void> _logoutDevice(DeviceInfo device) async {
     final confirmed = await _confirmLogout(
-      title: 'Log out device',
-      message:
-          'Log out "${device.label}"? It will need to sign in again and will '
-          'lose access to encrypted messages it has not backed up.',
+      title: context.l10n.devicesLogOutDeviceTitle,
+      message: context.l10n.devicesLogOutDeviceMessage(device.label),
     );
     if (!confirmed) return;
 
@@ -263,7 +266,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   ) async {
     switch (outcome) {
       case DeviceDeleted():
-        _showSnackBar('Device logged out');
+        if (mounted) _showSnackBar(context.l10n.devicesLoggedOut);
       case DevicePasswordRequired():
         final password = await _promptPassword();
         if (password == null || !mounted) return;
@@ -282,23 +285,25 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Confirm your password'),
+        title: Text(context.l10n.devicesConfirmPasswordTitle),
         content: TextField(
           controller: controller,
           autofocus: true,
           obscureText: true,
           maxLines: 1,
-          decoration: const InputDecoration(labelText: 'Password'),
+          decoration: InputDecoration(
+            labelText: context.l10n.devicesPasswordLabel,
+          ),
           onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: const Text('Continue'),
+            child: Text(context.l10n.devicesContinue),
           ),
         ],
       ),
@@ -306,27 +311,26 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   Future<void> _showAccountManagementDialog(String? url) async {
+    final l10n = context.l10n;
     final open = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Manage sessions online'),
+        title: Text(context.l10n.devicesManageOnlineTitle),
         content: Text(
           url == null
-              ? 'Your homeserver requires logging out devices from its '
-                    'account management page, but did not provide a link.'
-              : 'Your homeserver requires logging out devices from its '
-                    'account management page.',
+              ? context.l10n.devicesManageOnlineNoLinkMessage
+              : context.l10n.devicesManageOnlineMessage,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Close'),
+            child: Text(context.l10n.close),
           ),
           if (url != null)
             FilledButton.icon(
               onPressed: () => Navigator.of(dialogContext).pop(true),
               icon: const Icon(Icons.open_in_new),
-              label: const Text('Open'),
+              label: Text(context.l10n.devicesOpen),
             ),
         ],
       ),
@@ -337,15 +341,14 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       mode: LaunchMode.externalApplication,
     );
     if (!launched) {
-      _showSnackBar('Could not open the account management page');
+      _showSnackBar(l10n.devicesOpenAccountManagementFailed);
     }
   }
 
   Future<void> _logoutCurrentDevice() async {
     final confirmed = await _confirmLogout(
-      title: 'Log out',
-      message:
-          'Log out of this device? Your local chat history will be cleared.',
+      title: context.l10n.devicesLogOut,
+      message: context.l10n.devicesLogOutCurrentMessage,
     );
     if (!confirmed) return;
     // Navigation on success is handled by main.dart via `HubEvents.loggedOut`.
@@ -369,11 +372,14 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text('Log out', style: TextStyle(color: colorScheme.error)),
+            child: Text(
+              context.l10n.devicesLogOut,
+              style: TextStyle(color: colorScheme.error),
+            ),
           ),
         ],
       ),
@@ -427,7 +433,9 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
         builder: (dialogContext) => _SasVerificationDialog(
           activeSas: _activeSasNotifier,
           isStarting: _isStartingSasNotifier,
-          onDone: () => _showSnackBar('Emoji verification confirmed'),
+          onDone: () {
+            if (mounted) _showSnackBar(context.l10n.sasVerificationConfirmed);
+          },
         ),
       );
     } finally {
@@ -540,7 +548,7 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
               !_isConfirming;
 
           return AlertDialog(
-            title: const Text('Compare emojis'),
+            title: Text(context.l10n.sasCompareEmojis),
             content: SasVerificationDialogContent(
               sas: sas,
               error: _error,
@@ -553,11 +561,11 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
                   unawaited(Hub.cancelSasVerification());
                   Navigator.of(context).pop();
                 },
-                child: const Text('Cancel'),
+                child: Text(context.l10n.cancel),
               ),
               TextButton(
                 onPressed: canCompare ? _reportMismatch : null,
-                child: const Text("They Don't Match"),
+                child: Text(context.l10n.sasTheyDontMatch),
               ),
               FilledButton(
                 onPressed: canCompare ? _confirm : null,
@@ -567,7 +575,11 @@ class _SasVerificationDialogState extends State<_SasVerificationDialog> {
                         width: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : Text(_isWaitingForOtherDevice ? 'Waiting' : 'They Match'),
+                    : Text(
+                        _isWaitingForOtherDevice
+                            ? context.l10n.sasWaiting
+                            : context.l10n.sasTheyMatch,
+                      ),
               ),
             ],
           );
@@ -594,9 +606,12 @@ class _ActiveSasBanner extends StatelessWidget {
           Icons.verified_user,
           color: colorScheme.onPrimaryContainer,
         ),
-        title: const Text('Emoji verification in progress'),
-        subtitle: Text('Device: ${sas.deviceId}'),
-        trailing: FilledButton(onPressed: onOpen, child: const Text('Compare')),
+        title: Text(context.l10n.devicesSasInProgress),
+        subtitle: Text(context.l10n.sasDevice(sas.deviceId)),
+        trailing: FilledButton(
+          onPressed: onOpen,
+          child: Text(context.l10n.devicesSasCompare),
+        ),
       ),
     );
   }
@@ -642,9 +657,10 @@ class _DeviceTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final activity = device.isCurrentDevice
-        ? 'Active now'
-        : _formatLastSeen(device.lastSeenAt);
+        ? l10n.devicesActiveNow
+        : _formatLastSeen(l10n, device.lastSeenAt);
 
     return ListTile(
       isThreeLine: activity != null,
@@ -672,22 +688,22 @@ class _DeviceTile extends StatelessWidget {
           else if (onVerify != null)
             FilledButton.tonal(
               onPressed: onVerify,
-              child: const Text('Verify'),
+              child: Text(l10n.devicesVerify),
             ),
           PopupMenuButton<_DeviceAction>(
             enabled: !isBusy,
-            tooltip: 'Device options',
+            tooltip: l10n.devicesOptions,
             onSelected: (action) => switch (action) {
               _DeviceAction.rename => onRename(),
               _DeviceAction.logout => onLogout(),
             },
             itemBuilder: (context) => [
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: _DeviceAction.rename,
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.edit_outlined),
-                  title: Text('Rename'),
+                  leading: const Icon(Icons.edit_outlined),
+                  title: Text(l10n.devicesRename),
                 ),
               ),
               PopupMenuItem(
@@ -696,7 +712,7 @@ class _DeviceTile extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.logout, color: colorScheme.error),
                   title: Text(
-                    'Log out',
+                    l10n.devicesLogOut,
                     style: TextStyle(color: colorScheme.error),
                   ),
                 ),
@@ -717,11 +733,16 @@ class _VerificationIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final (icon, color, tooltip) = !device.hasEncryptionKeys
-        ? (Icons.no_encryption_outlined, colorScheme.outline, 'No encryption')
+        ? (
+            Icons.no_encryption_outlined,
+            colorScheme.outline,
+            l10n.devicesNoEncryption,
+          )
         : device.isVerified
-        ? (Icons.verified_user, colorScheme.primary, 'Verified')
-        : (Icons.gpp_maybe_outlined, colorScheme.error, 'Unverified');
+        ? (Icons.verified_user, colorScheme.primary, l10n.devicesVerified)
+        : (Icons.gpp_maybe_outlined, colorScheme.error, l10n.devicesUnverified);
     return Tooltip(
       message: tooltip,
       child: Icon(icon, color: color),
@@ -750,7 +771,7 @@ class _ErrorView extends StatelessWidget {
             FilledButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Retry'),
+              label: Text(context.l10n.retry),
             ),
           ],
         ),
@@ -759,19 +780,21 @@ class _ErrorView extends StatelessWidget {
   }
 }
 
-String? _formatLastSeen(DateTime? time) {
+String? _formatLastSeen(AppLocalizations l10n, DateTime? time) {
   if (time == null) return null;
   final now = DateTime.now();
   final difference = now.difference(time);
-  if (difference.inMinutes < 1) return 'Active just now';
-  if (difference.inHours < 1) return 'Active ${difference.inMinutes} min ago';
-  if (difference.inHours < 24) return 'Active ${difference.inHours} h ago';
+  if (difference.inMinutes < 1) return l10n.devicesActiveJustNow;
+  if (difference.inHours < 1) {
+    return l10n.devicesActiveMinutesAgo(difference.inMinutes);
+  }
+  if (difference.inHours < 24) {
+    return l10n.devicesActiveHoursAgo(difference.inHours);
+  }
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(time.year, time.month, time.day);
   final days = today.difference(day).inDays;
-  if (days == 1) return 'Active yesterday';
-  if (days < 7) return 'Active $days days ago';
-  final month = time.month.toString().padLeft(2, '0');
-  final dayOfMonth = time.day.toString().padLeft(2, '0');
-  return 'Active ${time.year}-$month-$dayOfMonth';
+  if (days == 1) return l10n.devicesActiveYesterday;
+  if (days < 7) return l10n.devicesActiveDaysAgo(days);
+  return l10n.devicesActiveOnDate(time);
 }

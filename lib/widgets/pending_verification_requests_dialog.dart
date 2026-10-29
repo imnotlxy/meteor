@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 /// Lists every pending emoji verification request: incoming ones can be
 /// accepted or declined, our own outgoing ones can be withdrawn. Closes itself
@@ -106,10 +107,10 @@ class _PendingVerificationRequestsDialogState
   @override
   Widget build(BuildContext context) {
     final requests = widget.requests.value;
+    final l10n = context.l10n;
     final title = switch (requests) {
-      [final request] when request.weStarted => 'Waiting for verification',
-      [_] => 'Verification request',
-      _ => 'Verification requests',
+      [final request] when request.weStarted => l10n.verificationWaitingTitle,
+      _ => l10n.verificationRequestsTitle(requests.length),
     };
 
     return AlertDialog(
@@ -158,6 +159,7 @@ class _PendingRequestEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final error = this.error;
+    final l10n = context.l10n;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -165,10 +167,11 @@ class _PendingRequestEntry extends StatelessWidget {
       children: [
         Text(
           request.weStarted
-              ? 'Waiting for ${request.userId} to accept the emoji '
-                    'verification request.'
-              : '${request.userId} wants to verify with emojis from device '
-                    '${request.deviceId}.',
+              ? l10n.verificationWaitingForUser(request.userId)
+              : l10n.verificationIncomingRequest(
+                  request.userId,
+                  request.deviceId,
+                ),
         ),
         if (error != null) ...[
           const SizedBox(height: 8),
@@ -181,7 +184,9 @@ class _PendingRequestEntry extends StatelessWidget {
           children: [
             TextButton(
               onPressed: isBusy ? null : onCancel,
-              child: Text(request.weStarted ? 'Cancel' : 'Decline'),
+              child: Text(
+                request.weStarted ? l10n.cancel : l10n.verificationDecline,
+              ),
             ),
             if (!request.weStarted)
               FilledButton(
@@ -192,7 +197,7 @@ class _PendingRequestEntry extends StatelessWidget {
                         width: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Accept'),
+                    : Text(l10n.verificationAccept),
               ),
           ],
         ),

@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/pinned_messages.dart';
 
 Map<String, Object?> _messageJson(String eventId, String body) => {
@@ -25,6 +27,8 @@ Map<String, Object?> _messageJson(String eventId, String body) => {
 };
 
 void main() {
+  final l10n = lookupAppLocalizations(const Locale('en'));
+
   final pinned = PinnedMessages.fromJson({
     'roomId': '!room:localhost',
     'canPin': true,
@@ -58,9 +62,12 @@ void main() {
   });
 
   test('previews redacted, unavailable and loading pins', () {
-    expect(pinned.previewTextOf(pinned.messages[0]), 'first pin');
-    expect(pinned.previewTextOf(pinned.messages[1]), 'Message deleted');
-    expect(pinned.previewTextOf(pinned.messages[2]), 'Message unavailable');
+    expect(pinned.previewTextOf(pinned.messages[0], l10n), 'first pin');
+    expect(pinned.previewTextOf(pinned.messages[1], l10n), 'Message deleted');
+    expect(
+      pinned.previewTextOf(pinned.messages[2], l10n),
+      'Message unavailable',
+    );
 
     final loading = PinnedMessages(
       roomId: pinned.roomId,
@@ -68,6 +75,6 @@ void main() {
       isLoading: true,
       messages: pinned.messages,
     );
-    expect(loading.previewTextOf(pinned.messages[2]), 'Loading message…');
+    expect(loading.previewTextOf(pinned.messages[2], l10n), 'Loading message…');
   });
 }

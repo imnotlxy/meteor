@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -102,8 +103,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
     setState(() {
       _pendingJoinIdentifiers.remove(identifier);
     });
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(error ?? 'Joined room')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? context.l10n.discoverJoinedRoom)),
+    );
   }
 
   String _joinIdentifier(DiscoverRoomEntry room) {
@@ -115,19 +117,22 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Discover')),
+      appBar: AppBar(title: Text(l10n.discoverTitle)),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
             SearchBar(
               controller: _queryController,
-              hintText: 'Search rooms',
+              hintText: l10n.roomSearchHint,
               leading: const Icon(Icons.search),
               trailing: [
                 IconButton(
                   icon: Icon(Icons.close),
+                  tooltip: l10n.roomSearchClear,
                   onPressed: () {
                     _queryController.clear();
                   },
@@ -145,7 +150,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       autofocus: true,
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.dns_outlined),
-                        hintText: 'e.g. matrix.org',
+                        hintText: l10n.discoverServerHint,
                         filled: true,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(28),
@@ -168,7 +173,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         avatar: const Icon(Icons.dns_outlined),
                         label: Text(
                           _homeserverController.text.isEmpty
-                              ? 'Current server'
+                              ? l10n.discoverCurrentServer
                               : _homeserverController.text,
                         ),
                         selected: _homeserverController.text.isNotEmpty,
@@ -211,7 +216,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : const Text('Join'),
+                                : Text(l10n.discoverJoin),
                           ),
                         );
                       },

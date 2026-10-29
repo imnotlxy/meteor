@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
 
@@ -17,8 +19,6 @@ class NotificationService {
   static final NotificationService instance = NotificationService._();
 
   static const _androidChannelId = 'messages';
-  static const _androidChannelName = 'Messages';
-  static const _androidChannelDescription = 'New chat messages';
   static const _windowsAppUserModelId = 'cc.lxy.meteor';
   // Stable GUID used by Windows toast activation callbacks.
   static const _windowsGuid = 'a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c';
@@ -30,6 +30,10 @@ class NotificationService {
 
   bool _initialized = false;
   Completer<void>? _initCompleter;
+
+  /// Starts in the system language, as notifications may initialize before
+  /// the app settings are loaded.
+  AppLocalizations _l10n = appLocalizationsFor(AppLanguage.system);
 
   Stream<String> get onNotificationTapped => _tappedRoomIds.stream;
 
@@ -53,8 +57,8 @@ class NotificationService {
         requestBadgePermission: false,
         requestSoundPermission: false,
       );
-      const linuxSettings = LinuxInitializationSettings(
-        defaultActionName: 'Open',
+      final linuxSettings = LinuxInitializationSettings(
+        defaultActionName: _l10n.notificationOpenAction,
       );
       const windowsSettings = WindowsInitializationSettings(
         appName: 'Meteor',
@@ -75,20 +79,7 @@ class NotificationService {
         onDidReceiveNotificationResponse: _handleNotificationResponse,
       );
 
-      if (!kIsWeb && Platform.isAndroid) {
-        final androidPlugin = _plugin
-            .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin
-            >();
-        await androidPlugin?.createNotificationChannel(
-          const AndroidNotificationChannel(
-            _androidChannelId,
-            _androidChannelName,
-            description: _androidChannelDescription,
-            importance: Importance.high,
-          ),
-        );
-      }
+      await _createAndroidChannel();
 
       // Linux does not implement getNotificationAppLaunchDetails in
       // flutter_local_notifications. Show/cancel and in-process tap callbacks
@@ -112,6 +103,37 @@ class NotificationService {
         _initCompleter = null;
       }
     }
+  }
+
+  /// Switches notification texts owned by the app, such as the Android
+  /// channel name, to the language of [l10n].
+  Future<void> setLocalizations(AppLocalizations l10n) async {
+    if (_l10n.localeName == l10n.localeName) {
+      return;
+    }
+    _l10n = l10n;
+    if (_initialized) {
+      // Re-creating an existing channel only renames it.
+      await _createAndroidChannel();
+    }
+  }
+
+  Future<void> _createAndroidChannel() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      return;
+    }
+    final androidPlugin = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    await androidPlugin?.createNotificationChannel(
+      AndroidNotificationChannel(
+        _androidChannelId,
+        _l10n.notificationChannelName,
+        description: _l10n.notificationChannelDescription,
+        importance: Importance.high,
+      ),
+    );
   }
 
   Future<bool> requestPermission() async {
@@ -183,8 +205,8 @@ class NotificationService {
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
         _androidChannelId,
-        _androidChannelName,
-        channelDescription: _androidChannelDescription,
+        _l10n.notificationChannelName,
+        channelDescription: _l10n.notificationChannelDescription,
         importance: Importance.high,
         priority: Priority.high,
         category: AndroidNotificationCategory.message,

@@ -7,6 +7,7 @@ import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 /// Lets the signed-in user update their Matrix profile name and avatar.
 class ProfileSettingsPage extends StatefulWidget {
@@ -75,9 +76,10 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     final colorScheme = Theme.of(context).colorScheme;
     final pageWidth = MediaQuery.sizeOf(context).width;
     final horizontalPadding = pageWidth >= 720 ? 32.0 : 20.0;
+    final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile')),
+      appBar: AppBar(title: Text(l10n.profileTitle)),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -108,8 +110,8 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                   textInputAction: TextInputAction.done,
                   textCapitalization: TextCapitalization.words,
                   decoration: InputDecoration(
-                    labelText: 'Display name',
-                    hintText: 'How others see you',
+                    labelText: l10n.profileDisplayName,
+                    hintText: l10n.profileDisplayNameHint,
                     prefixIcon: const Icon(Icons.badge_outlined),
                     filled: true,
                     fillColor: colorScheme.surfaceContainerHighest,
@@ -123,8 +125,8 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                 const SizedBox(height: 12),
                 _ProfileTipCard(
                   icon: Icons.auto_awesome_outlined,
-                  title: 'Make it recognisable',
-                  body: 'Your profile is synced to Matrix, so friends and rooms can show your latest avatar and display name.',
+                  title: l10n.profileTipTitle,
+                  body: l10n.profileTipBody,
                 ),
                 const SizedBox(height: 24),
                 FilledButton.icon(
@@ -138,7 +140,9 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                           ),
                         )
                       : const Icon(Icons.check_rounded),
-                  label: Text(_isSaving ? 'Saving...' : 'Save changes'),
+                  label: Text(
+                    _isSaving ? l10n.profileSaving : l10n.profileSaveChanges,
+                  ),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(52),
                     shape: RoundedRectangleBorder(
@@ -186,6 +190,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       return;
     }
 
+    final l10n = context.l10n;
     setState(() {
       _isPickingAvatar = true;
     });
@@ -201,23 +206,23 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
       final imageSize = await image.length();
       if (imageSize > _maxAvatarBytes) {
-        _showSnackBar('Choose an image smaller than 10 MB');
+        _showSnackBar(l10n.profileImageTooLarge);
         return;
       }
 
       final bytes = await image.readAsBytes();
       if (bytes.isEmpty) {
-        _showSnackBar('Could not read the selected image');
+        _showSnackBar(l10n.profileImageUnreadable);
         return;
       }
       if (bytes.length > _maxAvatarBytes) {
-        _showSnackBar('Choose an image smaller than 10 MB');
+        _showSnackBar(l10n.profileImageTooLarge);
         return;
       }
 
       final contentType = _contentTypeForImage(image, bytes);
       if (contentType == null) {
-        _showSnackBar('Choose a JPG, PNG, GIF, or WebP image');
+        _showSnackBar(l10n.profileImageUnsupported);
         return;
       }
 
@@ -226,12 +231,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         _selectedAvatarContentType = contentType;
         _isAvatarRemovalPending = false;
       });
-      _showSnackBar('Avatar selected. Tap Save changes to upload it.');
+      _showSnackBar(l10n.profileAvatarSelectedHint);
     } catch (error) {
       if (!mounted) {
         return;
       }
-      _showSnackBar('Could not open image picker: $error');
+      _showSnackBar(l10n.profileImagePickerFailed(error.toString()));
     } finally {
       if (mounted) {
         setState(() {
@@ -249,7 +254,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       _isAvatarRemovalPending = hasServerAvatar;
     });
     if (hasServerAvatar) {
-      _showSnackBar('Avatar will be removed when you tap Save changes.');
+      _showSnackBar(context.l10n.profileAvatarRemovalHint);
     }
   }
 
@@ -277,7 +282,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       setState(() {
         _isSaving = false;
       });
-      _showSnackBar('Could not update profile: ${error.message}');
+      _showSnackBar(context.l10n.profileUpdateFailed(error.message));
       return;
     }
     if (!mounted) return;
@@ -400,9 +405,11 @@ class _ProfileHeroCard extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final profile = this.profile;
+    final l10n = context.l10n;
     final displayName =
-        profile?.displayName ?? (isLoading ? 'Loading...' : 'Unknown user');
-    final matrixId = profile?.matrixId ?? 'Matrix profile';
+        profile?.displayName ??
+        (isLoading ? l10n.profileLoading : l10n.profileUnknownUser);
+    final matrixId = profile?.matrixId ?? l10n.profileMatrixProfile;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -464,10 +471,10 @@ class _ProfileHeroCard extends StatelessWidget {
                       : const Icon(Icons.add_photo_alternate_outlined),
                   label: Text(
                     isPickingAvatar
-                        ? 'Opening picker...'
+                        ? l10n.profileOpeningPicker
                         : selectedAvatarBytes == null
-                        ? 'Change avatar'
-                        : 'Avatar selected',
+                        ? l10n.profileChangeAvatar
+                        : l10n.profileAvatarSelected,
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: colorScheme.onPrimaryContainer,
@@ -485,7 +492,7 @@ class _ProfileHeroCard extends StatelessWidget {
                   TextButton.icon(
                     onPressed: onRemoveAvatar,
                     icon: const Icon(Icons.delete_outline),
-                    label: const Text('Remove avatar'),
+                    label: Text(l10n.profileRemoveAvatar),
                     style: TextButton.styleFrom(
                       foregroundColor: colorScheme.onPrimaryContainer,
                       shape: RoundedRectangleBorder(
@@ -524,7 +531,7 @@ class _EditableAvatar extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'Change profile avatar',
+      label: context.l10n.profileChangeAvatarSemanticLabel,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: isPickingAvatar ? null : onTap,

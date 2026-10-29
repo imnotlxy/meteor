@@ -211,10 +211,15 @@ class _ComposeModePreview extends StatelessWidget {
     final isEditing = mode == _ComposeMode.edit;
     final accentColor = isEditing ? colorScheme.tertiary : colorScheme.primary;
     final icon = isEditing ? Icons.edit_rounded : Icons.reply_rounded;
+    final l10n = context.l10n;
     final title = isEditing
-        ? (message.hasAttachment ? 'Editing caption' : 'Editing message')
-        : 'Replying to ${message.senderName}';
-    final tooltip = isEditing ? 'Cancel edit' : 'Cancel reply';
+        ? (message.hasAttachment
+              ? l10n.composeEditingCaption
+              : l10n.composeEditingMessage)
+        : l10n.composeReplyingTo(message.senderName);
+    final tooltip = isEditing
+        ? l10n.composeCancelEdit
+        : l10n.composeCancelReply;
 
     return Container(
       width: double.infinity,
@@ -255,7 +260,7 @@ class _ComposeModePreview extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  message.previewText,
+                  message.previewText(context.l10n),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: _scaledChatTextStyleOrNull(
@@ -323,6 +328,7 @@ class _AttachmentButton extends StatelessWidget {
   Future<void> _showAttachmentMenu(BuildContext context) async {
     final renderBox = context.findRenderObject() as RenderBox;
     final offset = renderBox.localToGlobal(Offset.zero);
+    final l10n = context.l10n;
 
     final action = await showPopDialogMenu<_AttachmentAction>(
       context: context,
@@ -332,31 +338,31 @@ class _AttachmentButton extends StatelessWidget {
         offset.dx + renderBox.size.width,
         offset.dy,
       ),
-      items: const [
+      items: [
         PopDialogMenuItem(
           value: _AttachmentAction.image,
           icon: Icons.image_outlined,
-          label: 'Image',
+          label: l10n.composeAttachImage,
         ),
         PopDialogMenuItem(
           value: _AttachmentAction.video,
           icon: Icons.videocam_outlined,
-          label: 'Video',
+          label: l10n.composeAttachVideo,
         ),
         PopDialogMenuItem(
           value: _AttachmentAction.file,
           icon: Icons.insert_drive_file_outlined,
-          label: 'File',
+          label: l10n.composeAttachFile,
         ),
         PopDialogMenuItem(
           value: _AttachmentAction.camera,
           icon: Icons.photo_camera_outlined,
-          label: 'Camera',
+          label: l10n.composeAttachCamera,
         ),
         PopDialogMenuItem(
           value: _AttachmentAction.poll,
           icon: Icons.poll_outlined,
-          label: 'Poll',
+          label: l10n.composeAttachPoll,
         ),
       ],
     );
@@ -454,7 +460,7 @@ class _ComposeInputField extends StatelessWidget {
           ),
           if (isTyping)
             IconButton(
-              tooltip: 'Stickers and emoji',
+              tooltip: context.l10n.composeStickersAndEmoji,
               onPressed: onOpenImagePacks,
               icon: const Icon(Icons.emoji_emotions_outlined),
               color: colorScheme.onSurfaceVariant,
@@ -509,7 +515,7 @@ class _MessageTextField extends StatelessWidget {
         onAction: onFormatAction,
       ),
       decoration: InputDecoration(
-        hintText: isEditing ? 'Edit message' : hintText,
+        hintText: isEditing ? context.l10n.composeEditMessageHint : hintText,
         border: InputBorder.none,
         isCollapsed: true,
         contentPadding: const EdgeInsets.symmetric(
@@ -546,7 +552,7 @@ class _RecordingVoicePanel extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Recording…',
+              context.l10n.composeRecording,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: _scaledChatTextStyleOrNull(
@@ -703,7 +709,7 @@ class _PendingVoiceRecordingControls extends StatelessWidget {
             IconButton(
               onPressed: onClear,
               icon: const Icon(Icons.close_rounded),
-              tooltip: 'Clear recording',
+              tooltip: context.l10n.composeClearRecording,
               visualDensity: VisualDensity.compact,
               style: IconButton.styleFrom(
                 foregroundColor: clearButtonForeground,
@@ -863,7 +869,7 @@ class _PendingVoiceStatus extends StatelessWidget {
         Flexible(
           child: Text(
             state.hasError
-                ? 'Unable to play'
+                ? context.l10n.composeUnableToPlay
                 : _formatAudioTime(state.position, state.duration),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -987,17 +993,20 @@ class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final isRecordingVoice = widget.isRecordingVoice;
+    final l10n = context.l10n;
 
     return Padding(
       padding: const EdgeInsets.only(right: 2),
       child: Semantics(
         button: true,
         enabled: true,
-        label: 'Voice message',
-        value: isRecordingVoice ? 'Recording' : 'Not recording',
+        label: l10n.voiceRecordLabel,
+        value: isRecordingVoice
+            ? l10n.voiceRecordValueRecording
+            : l10n.voiceRecordValueNotRecording,
         hint: isRecordingVoice
-            ? 'Activate to stop recording.'
-            : 'Press and hold to record, or activate to start recording.',
+            ? l10n.voiceRecordHintStop
+            : l10n.voiceRecordHintStart,
         onTap: _toggleRecording,
         child: FocusableActionDetector(
           actions: _activationActions,
@@ -1005,8 +1014,8 @@ class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
           onShowFocusHighlight: _onShowFocusHighlight,
           child: Tooltip(
             message: isRecordingVoice
-                ? 'Stop recording'
-                : 'Hold to record a voice message',
+                ? l10n.voiceRecordTooltipStop
+                : l10n.voiceRecordTooltipHold,
             // Long-press tooltips would steal the press-and-hold gesture.
             triggerMode: TooltipTriggerMode.manual,
             excludeFromSemantics: true,
@@ -1080,7 +1089,9 @@ class _SendMessageButton extends StatelessWidget {
         icon: Icon(
           isEditing ? Icons.check_rounded : Icons.arrow_upward_rounded,
         ),
-        tooltip: isEditing ? 'Save edit' : 'Send message',
+        tooltip: isEditing
+            ? context.l10n.composeSaveEdit
+            : context.l10n.composeSendMessage,
         style: IconButton.styleFrom(
           backgroundColor: canSend ? colorScheme.primary : Colors.transparent,
           foregroundColor: canSend

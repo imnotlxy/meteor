@@ -8,29 +8,68 @@ typedef _MessageAudioTranscriptionGlobalChangeListener = void Function(
 
 enum _AudioTranscriptionStatus { idle, loading, success, error }
 
+/// What a loading or failed transcription tells the user; resolved to text
+/// only when shown, so it follows the current UI language.
+enum _AudioTranscriptionNotice {
+  preparing,
+  transcribing,
+  noSpeech,
+  failed,
+  audioUnavailable,
+  audioTimeout,
+  permissionDenied,
+  speechUnavailable,
+  unsupported;
+
+  String message(AppLocalizations l10n) => switch (this) {
+    preparing => l10n.transcriptionPreparing,
+    transcribing => l10n.transcriptionInProgress,
+    noSpeech => l10n.transcriptionNoSpeech,
+    failed => l10n.transcriptionFailed,
+    audioUnavailable => l10n.transcriptionAudioUnavailable,
+    audioTimeout => l10n.transcriptionAudioTimeout,
+    permissionDenied => l10n.transcriptionPermissionDenied,
+    speechUnavailable => l10n.transcriptionSpeechUnavailable,
+    unsupported => l10n.transcriptionUnsupported,
+  };
+}
+
 class _AudioTranscriptionSnapshot {
   final _AudioTranscriptionStatus status;
   final String? text;
-  final String? message;
+  final _AudioTranscriptionNotice? notice;
+
+  /// The platform's own error message, preferred over a generic [notice].
+  final String? errorDetail;
 
   const _AudioTranscriptionSnapshot._({
     required this.status,
     this.text,
-    this.message,
+    this.notice,
+    this.errorDetail,
   });
 
   static const idle = _AudioTranscriptionSnapshot._(
     status: _AudioTranscriptionStatus.idle,
   );
 
-  const _AudioTranscriptionSnapshot.loading(String message)
-    : this._(status: _AudioTranscriptionStatus.loading, message: message);
+  const _AudioTranscriptionSnapshot.loading(_AudioTranscriptionNotice notice)
+    : this._(status: _AudioTranscriptionStatus.loading, notice: notice);
 
   const _AudioTranscriptionSnapshot.success(String text)
     : this._(status: _AudioTranscriptionStatus.success, text: text);
 
-  const _AudioTranscriptionSnapshot.error(String message)
-    : this._(status: _AudioTranscriptionStatus.error, message: message);
+  const _AudioTranscriptionSnapshot.error(
+    _AudioTranscriptionNotice notice, {
+    String? detail,
+  }) : this._(
+         status: _AudioTranscriptionStatus.error,
+         notice: notice,
+         errorDetail: detail,
+       );
+
+  String? message(AppLocalizations l10n) =>
+      errorDetail ?? notice?.message(l10n);
 }
 
 class _MessageAudioTranscriptionRepository {
@@ -116,7 +155,9 @@ class _MessageAudioTranscriptionRepository {
     _activeRequests.add(key);
     _setSnapshot(
       key,
-      const _AudioTranscriptionSnapshot.loading('Preparing audio…'),
+      const _AudioTranscriptionSnapshot.loading(
+        _AudioTranscriptionNotice.preparing,
+      ),
     );
 
     try {
@@ -128,7 +169,7 @@ class _MessageAudioTranscriptionRepository {
       _setSnapshot(
         key,
         const _AudioTranscriptionSnapshot.loading(
-          'Transcribing with Apple Speech…',
+          _AudioTranscriptionNotice.transcribing,
         ),
       );
 
@@ -141,18 +182,20 @@ class _MessageAudioTranscriptionRepository {
       if (normalizedText.isEmpty) {
         _setSnapshot(
           key,
-          const _AudioTranscriptionSnapshot.error('No speech was detected.'),
+          const _AudioTranscriptionSnapshot.error(
+            _AudioTranscriptionNotice.noSpeech,
+          ),
         );
       } else {
         _setSnapshot(key, _AudioTranscriptionSnapshot.success(normalizedText));
       }
     } on PlatformException catch (error) {
-      _setSnapshot(key, _AudioTranscriptionSnapshot.error(_messageFor(error)));
+      _setSnapshot(key, _errorSnapshotFor(error));
     } catch (_) {
       _setSnapshot(
         key,
         const _AudioTranscriptionSnapshot.error(
-          'Could not transcribe this audio.',
+          _AudioTranscriptionNotice.failed,
         ),
       );
     } finally {
@@ -185,12 +228,7 @@ class _MessageAudioTranscriptionRepository {
       if (bytes != null && !completer.isCompleted) {
         completer.complete(bytes);
       } else if (repository.isUnavailable(key) && !completer.isCompleted) {
-        completer.completeError(
-          PlatformException(
-            code: 'audio_unavailable',
-            message: 'Audio could not be loaded.',
-          ),
-        );
+        completer.completeError(PlatformException(code: 'audio_unavailable'));
       }
     });
 
@@ -198,29 +236,34 @@ class _MessageAudioTranscriptionRepository {
     try {
       return await completer.future.timeout(_audioLoadTimeout);
     } on TimeoutException {
-      throw PlatformException(
-        code: 'audio_timeout',
-        message: 'Audio took too long to load.',
-      );
+      throw PlatformException(code: 'audio_timeout');
     } finally {
       subscription.cancel();
     }
   }
 
-  String _messageFor(PlatformException error) {
-    switch (error.code) {
-      case 'permission_denied':
-        return 'Speech recognition permission was denied.';
-      case 'speech_unavailable':
-        return 'Speech recognition is not available right now.';
-      case 'unsupported_platform':
-        return 'Speech recognition is not supported on this device.';
-      case 'audio_unavailable':
-      case 'audio_timeout':
-        return error.message ?? 'Audio could not be loaded.';
-      default:
-        return error.message ?? 'Could not transcribe this audio.';
-    }
+  _AudioTranscriptionSnapshot _errorSnapshotFor(PlatformException error) {
+    return switch (error.code) {
+      'permission_denied' => const _AudioTranscriptionSnapshot.error(
+        _AudioTranscriptionNotice.permissionDenied,
+      ),
+      'speech_unavailable' => const _AudioTranscriptionSnapshot.error(
+        _AudioTranscriptionNotice.speechUnavailable,
+      ),
+      'unsupported_platform' => const _AudioTranscriptionSnapshot.error(
+        _AudioTranscriptionNotice.unsupported,
+      ),
+      'audio_unavailable' => const _AudioTranscriptionSnapshot.error(
+        _AudioTranscriptionNotice.audioUnavailable,
+      ),
+      'audio_timeout' => const _AudioTranscriptionSnapshot.error(
+        _AudioTranscriptionNotice.audioTimeout,
+      ),
+      _ => _AudioTranscriptionSnapshot.error(
+        _AudioTranscriptionNotice.failed,
+        detail: error.message,
+      ),
+    };
   }
 
   void _setSnapshot(String key, _AudioTranscriptionSnapshot snapshot) {

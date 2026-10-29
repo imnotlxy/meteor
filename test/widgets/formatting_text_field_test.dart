@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 
@@ -69,12 +70,15 @@ Future<FormattingTextEditingController> _pumpComposer(
   addTearDown(controller.dispose);
   await tester.pumpWidget(
     MaterialApp(
+      localizationsDelegates: appLocalizationsDelegates,
       home: Scaffold(body: _Composer(controller: controller)),
     ),
   );
   await tester.pump();
   return controller;
 }
+
+final l10n = lookupAppLocalizations(const Locale('en'));
 
 void main() {
   group('FormattingTextEditingController', () {
@@ -110,6 +114,7 @@ void main() {
       late TextSpan span;
       await tester.pumpWidget(
         MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
           home: Builder(
             builder: (context) {
               span = controller.buildTextSpan(
@@ -139,7 +144,7 @@ void main() {
     await tester.tap(find.text('Format'));
     await tester.pumpAndSettle();
     for (final action in FormatAction.values) {
-      expect(find.text(action.label), findsOneWidget);
+      expect(find.text(action.label(l10n)), findsOneWidget);
     }
 
     await tester.tap(find.text('Bold'));
@@ -226,7 +231,7 @@ void main() {
     IconButton button(String label) => tester.widget<IconButton>(
       find.ancestor(
         of: find.byIcon(
-          FormatAction.values.firstWhere((a) => a.label == label).icon,
+          FormatAction.values.firstWhere((a) => a.label(l10n) == label).icon,
         ),
         matching: find.byType(IconButton),
       ),

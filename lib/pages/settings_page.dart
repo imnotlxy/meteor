@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/pages/account_page.dart';
@@ -59,7 +60,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(context.l10n.settingsTitle)),
       body: SettingsListView(
         children: [
           _AccountHeader(
@@ -78,18 +79,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _buildSettingsGroups(BuildContext context) {
+    final l10n = context.l10n;
     return [
       SettingsGroup(
-        title: 'Account',
+        title: l10n.settingsAccountGroup,
         children: [
           _SettingsTile(
             icon: Icons.person_outline,
-            title: 'Profile',
+            title: l10n.settingsProfile,
             onTap: () => _openProfileSettings(context),
           ),
           _SettingsTile(
             icon: Icons.manage_accounts_outlined,
-            title: 'Account',
+            title: l10n.settingsAccount,
             onTap: () {
               Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const AccountPage()));
@@ -97,7 +99,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _SettingsTile(
             icon: Icons.devices_outlined,
-            title: 'Devices',
+            title: l10n.settingsDevices,
             onTap: () {
               Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const DevicesPage()));
@@ -105,7 +107,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _SettingsTile(
             icon: Icons.lock_outline,
-            title: 'Encryption',
+            title: l10n.settingsEncryption,
             onTap: () {
               Navigator.of(
                 context,
@@ -114,7 +116,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _SettingsTile(
             icon: Icons.block_outlined,
-            title: 'Blocked users',
+            title: l10n.settingsIgnoredUsers,
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const IgnoredUsersPage()),
@@ -124,11 +126,11 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
       SettingsGroup(
-        title: 'App',
+        title: l10n.settingsAppGroup,
         children: [
           _SettingsTile(
             icon: Icons.settings_outlined,
-            title: 'General',
+            title: l10n.settingsGeneral,
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const _GeneralSettingsPage()),
@@ -137,7 +139,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _SettingsTile(
             icon: Icons.notifications_outlined,
-            title: 'Notifications',
+            title: l10n.settingsNotifications,
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
@@ -148,7 +150,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           _SettingsTile(
             icon: Icons.info_outline,
-            title: 'About',
+            title: l10n.settingsAbout,
             onTap: () {
               // TODO: Implement About page
             },
@@ -180,19 +182,17 @@ class _SettingsPageState extends State<SettingsPage> {
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Logout'),
-        content: const Text(
-          'Are you sure you want to logout? Your local chat history will be cleared.',
-        ),
+        title: Text(context.l10n.settingsLogout),
+        content: Text(context.l10n.settingsLogoutConfirmation),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
             child: Text(
-              'Logout',
+              context.l10n.settingsLogout,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
@@ -216,8 +216,9 @@ class _SettingsPageState extends State<SettingsPage> {
         setState(() {
           _isLoggingOut = false;
         });
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Logout failed')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.settingsLogoutFailed)),
+        );
       }
     }
   }
@@ -239,7 +240,7 @@ class _NotificationSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save notification setting')),
+        SnackBar(content: Text(context.l10n.settingsNotificationSaveFailed)),
       );
     }
   }
@@ -256,7 +257,7 @@ class _NotificationSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save notification setting')),
+        SnackBar(content: Text(context.l10n.settingsNotificationSaveFailed)),
       );
     }
   }
@@ -273,7 +274,7 @@ class _NotificationSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save notification setting')),
+        SnackBar(content: Text(context.l10n.settingsNotificationSaveFailed)),
       );
     }
   }
@@ -290,7 +291,7 @@ class _NotificationSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save push setting')),
+        SnackBar(content: Text(context.l10n.settingsPushSaveFailed)),
       );
     }
   }
@@ -298,19 +299,18 @@ class _NotificationSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.of(context);
+    final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Notifications')),
+      appBar: AppBar(title: Text(l10n.settingsNotifications)),
       body: SettingsListView(
         children: [
           SettingsGroup(
             children: [
               SwitchListTile(
                 secondary: const Icon(Icons.notifications_outlined),
-                title: const Text('Enable notifications'),
-                subtitle: const Text(
-                  'Show system notifications for new messages',
-                ),
+                title: Text(l10n.settingsEnableNotifications),
+                subtitle: Text(l10n.settingsEnableNotificationsDescription),
                 value: settings.notificationsEnabled,
                 onChanged: (value) =>
                     _setNotificationsEnabled(context, settings, value),
@@ -324,14 +324,12 @@ class _NotificationSettingsPage extends StatelessWidget {
             ],
           ),
           SettingsGroup(
-            title: 'When to notify',
+            title: l10n.settingsWhenToNotify,
             children: [
               SwitchListTile(
                 secondary: const Icon(Icons.phone_android_outlined),
-                title: const Text('Notify while using the app'),
-                subtitle: const Text(
-                  'Also notify for rooms you are not currently viewing',
-                ),
+                title: Text(l10n.settingsNotifyInForeground),
+                subtitle: Text(l10n.settingsNotifyInForegroundDescription),
                 value: settings.notifyWhenAppInForeground,
                 onChanged: settings.notificationsEnabled
                     ? (value) => _setNotifyWhenAppInForeground(
@@ -343,10 +341,8 @@ class _NotificationSettingsPage extends StatelessWidget {
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.alternate_email),
-                title: const Text('Mentions only'),
-                subtitle: const Text(
-                  'Only notify for messages that mention you',
-                ),
+                title: Text(l10n.settingsMentionsOnly),
+                subtitle: Text(l10n.settingsMentionsOnlyDescription),
                 value: settings.notifyMentionsOnly,
                 onChanged: settings.notificationsEnabled
                     ? (value) =>
@@ -374,12 +370,17 @@ class _PushProviderSection extends StatelessWidget {
   final bool enabled;
   final ValueChanged<PushProviderKind> onSelected;
 
-  static String _description(PushProviderKind kind) {
+  static String _label(AppLocalizations l10n, PushProviderKind kind) {
     return switch (kind) {
-      PushProviderKind.disabled => 'Notifications only while Meteor is running',
-      PushProviderKind.fcm =>
-        'Deliver notifications through Google/Apple push services while '
-            'Meteor is closed',
+      PushProviderKind.disabled => l10n.settingsPushProviderDisabled,
+      PushProviderKind.fcm => 'Firebase Cloud Messaging',
+    };
+  }
+
+  static String _description(AppLocalizations l10n, PushProviderKind kind) {
+    return switch (kind) {
+      PushProviderKind.disabled => l10n.settingsPushProviderDisabledDescription,
+      PushProviderKind.fcm => l10n.settingsPushProviderFcmDescription,
     };
   }
 
@@ -387,6 +388,7 @@ class _PushProviderSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final kinds = PushProviderKind.supportedOnThisPlatform;
+    final l10n = context.l10n;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -394,7 +396,7 @@ class _PushProviderSection extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
           child: Text(
-            'Push service',
+            l10n.settingsPushService,
             style: Theme.of(context).textTheme.titleSmall
                 ?.copyWith(color: colorScheme.primary),
           ),
@@ -412,8 +414,8 @@ class _PushProviderSection extends StatelessWidget {
                 RadioListTile<PushProviderKind>(
                   value: kind,
                   enabled: enabled && kinds.length > 1,
-                  title: Text(kind.label),
-                  subtitle: Text(_description(kind)),
+                  title: Text(_label(l10n, kind)),
+                  subtitle: Text(_description(l10n, kind)),
                 ),
             ],
           ),
@@ -422,7 +424,7 @@ class _PushProviderSection extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Text(
-              'Push delivery is not available on this platform yet.',
+              l10n.settingsPushUnavailable,
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
@@ -448,7 +450,24 @@ class _GeneralSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save theme setting')),
+        SnackBar(content: Text(context.l10n.settingsThemeSaveFailed)),
+      );
+    }
+  }
+
+  Future<void> _selectLanguage(
+    BuildContext context,
+    AppSettingsController settings,
+    AppLanguage language,
+  ) async {
+    try {
+      await settings.setLanguage(language);
+    } catch (_) {
+      if (!context.mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.settingsLanguageSaveFailed)),
       );
     }
   }
@@ -465,7 +484,7 @@ class _GeneralSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save accent color')),
+        SnackBar(content: Text(context.l10n.settingsAccentColorSaveFailed)),
       );
     }
   }
@@ -482,7 +501,7 @@ class _GeneralSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save background setting')),
+        SnackBar(content: Text(context.l10n.settingsBackgroundSaveFailed)),
       );
     }
   }
@@ -499,7 +518,7 @@ class _GeneralSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save online status setting')),
+        SnackBar(content: Text(context.l10n.settingsOnlineStatusSaveFailed)),
       );
     }
   }
@@ -516,7 +535,7 @@ class _GeneralSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save font size setting')),
+        SnackBar(content: Text(context.l10n.settingsFontSizeSaveFailed)),
       );
     }
   }
@@ -533,7 +552,7 @@ class _GeneralSettingsPage extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save Markdown setting')),
+        SnackBar(content: Text(context.l10n.settingsMarkdownSaveFailed)),
       );
     }
   }
@@ -542,32 +561,33 @@ class _GeneralSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.of(context);
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('General')),
+      appBar: AppBar(title: Text(l10n.settingsGeneral)),
       body: SettingsListView(
         children: [
           SettingsGroup(
-            title: 'Theme',
+            title: l10n.settingsTheme,
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                 child: SegmentedButton<ThemeMode>(
-                  segments: const [
+                  segments: [
                     ButtonSegment(
                       value: ThemeMode.system,
-                      icon: Icon(Icons.brightness_auto_outlined),
-                      label: Text('System'),
+                      icon: const Icon(Icons.brightness_auto_outlined),
+                      label: Text(l10n.settingsThemeSystem),
                     ),
                     ButtonSegment(
                       value: ThemeMode.light,
-                      icon: Icon(Icons.light_mode_outlined),
-                      label: Text('Light'),
+                      icon: const Icon(Icons.light_mode_outlined),
+                      label: Text(l10n.settingsThemeLight),
                     ),
                     ButtonSegment(
                       value: ThemeMode.dark,
-                      icon: Icon(Icons.dark_mode_outlined),
-                      label: Text('Dark'),
+                      icon: const Icon(Icons.dark_mode_outlined),
+                      label: Text(l10n.settingsThemeDark),
                     ),
                   ],
                   selected: {settings.themeMode},
@@ -577,10 +597,8 @@ class _GeneralSettingsPage extends StatelessWidget {
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.layers_outlined),
-                title: const Text('Pure background'),
-                subtitle: const Text(
-                  'Use white or black instead of a tinted background',
-                ),
+                title: Text(l10n.settingsPureBackground),
+                subtitle: Text(l10n.settingsPureBackgroundDescription),
                 value: settings.usePureBackground,
                 onChanged: (value) =>
                     _setUsePureBackground(context, settings, value),
@@ -588,7 +606,7 @@ class _GeneralSettingsPage extends StatelessWidget {
             ],
           ),
           SettingsGroup(
-            title: 'Accent color',
+            title: l10n.settingsAccentColor,
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -608,9 +626,14 @@ class _GeneralSettingsPage extends StatelessWidget {
               ),
             ],
           ),
+          _LanguageSettingsGroup(
+            selected: settings.language,
+            onSelected: (language) =>
+                _selectLanguage(context, settings, language),
+          ),
           const _WindowSettingsGroup(),
           SettingsGroup(
-            title: 'Chat',
+            title: l10n.settingsChat,
             children: [
               _ChatFontScaleCard(
                 value: settings.chatFontScale,
@@ -619,10 +642,8 @@ class _GeneralSettingsPage extends StatelessWidget {
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.code_rounded),
-                title: const Text('Treat messages as Markdown'),
-                subtitle: const Text(
-                  'Format **bold**, _italic_, `code` and more when sending',
-                ),
+                title: Text(l10n.settingsTreatMessagesAsMarkdown),
+                subtitle: Text(l10n.settingsTreatMessagesAsMarkdownDescription),
                 value: settings.treatMessagesAsMarkdown,
                 onChanged: (value) =>
                     _setTreatMessagesAsMarkdown(context, settings, value),
@@ -630,15 +651,12 @@ class _GeneralSettingsPage extends StatelessWidget {
             ],
           ),
           SettingsGroup(
-            title: 'Privacy',
+            title: l10n.settingsPrivacy,
             children: [
               SwitchListTile(
                 secondary: const Icon(Icons.visibility_outlined),
-                title: const Text('Share online status'),
-                subtitle: const Text(
-                  'Let people see when you are online or idle. '
-                  'When off, you appear offline',
-                ),
+                title: Text(l10n.settingsShareOnlineStatus),
+                subtitle: Text(l10n.settingsShareOnlineStatusDescription),
                 value: settings.shareOnlineStatus,
                 onChanged: (value) =>
                     _setShareOnlineStatus(context, settings, value),
@@ -652,6 +670,50 @@ class _GeneralSettingsPage extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Picks the UI language; each language is named in its own language so it
+/// stays recognizable whatever the current one is.
+class _LanguageSettingsGroup extends StatelessWidget {
+  const _LanguageSettingsGroup({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final AppLanguage selected;
+  final ValueChanged<AppLanguage> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
+    return SettingsGroup(
+      title: l10n.settingsLanguage,
+      children: [
+        RadioGroup<AppLanguage>(
+          groupValue: selected,
+          onChanged: (value) {
+            if (value != null) {
+              onSelected(value);
+            }
+          },
+          child: Column(
+            children: [
+              for (final language in AppLanguage.values)
+                RadioListTile<AppLanguage>(
+                  value: language,
+                  title: Text(switch (language) {
+                    AppLanguage.system => l10n.settingsLanguageFollowSystem,
+                    AppLanguage.english => 'English',
+                    AppLanguage.simplifiedChinese => '简体中文',
+                  }),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -671,7 +733,7 @@ class _WindowSettingsGroup extends StatelessWidget {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save title bar setting')),
+        SnackBar(content: Text(context.l10n.settingsTitleBarSaveFailed)),
       );
     }
   }
@@ -686,16 +748,15 @@ class _WindowSettingsGroup extends StatelessWidget {
         }
 
         return SettingsGroup(
-          title: 'Window',
+          title: context.l10n.settingsWindow,
           children: [
             SwitchListTile(
               secondary: const Icon(Icons.web_asset_outlined),
-              title: const Text('Use system title bar'),
+              title: Text(context.l10n.settingsUseSystemTitleBar),
               subtitle: Text(
                 state.needsRestart
-                    ? 'Restart Meteor to apply this change'
-                    : 'Let the desktop draw the title bar instead of '
-                          'matching the app colors. Applies after restart',
+                    ? context.l10n.settingsRestartToApply
+                    : context.l10n.settingsUseSystemTitleBarDescription,
               ),
               value: state.useSystemTitleBar,
               onChanged: (value) => _setUseSystemTitleBar(context, value),
@@ -735,6 +796,7 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final percent = (_draftScale * 100).round();
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
       child: Column(
@@ -760,14 +822,14 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Chat font size',
+                      l10n.settingsChatFontSize,
                       style: textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Multiplies the system text size in chat rooms',
+                      l10n.settingsChatFontSizeDescription,
                       style: textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -828,7 +890,7 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Message preview',
+                        l10n.settingsFontPreviewTitle,
                         style: _scaledPreviewTextStyle(
                           textTheme.labelMedium?.copyWith(
                             color: colorScheme.onSurfaceVariant,
@@ -838,7 +900,7 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'The quick brown fox jumps over the lazy dog.',
+                        l10n.settingsFontPreviewText,
                         style: _scaledPreviewTextStyle(
                           textTheme.bodyMedium?.copyWith(
                             height: 1.3,
@@ -883,7 +945,7 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'Small',
+                    l10n.settingsFontSizeSmall,
                     style: textTheme.labelSmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),
@@ -901,7 +963,7 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
                       child: FractionalTranslation(
                         translation: const Offset(0.5, 0),
                         child: Text(
-                          'Default',
+                          l10n.settingsFontSizeDefault,
                           style: textTheme.labelSmall?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                           ),
@@ -913,7 +975,7 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: Text(
-                    'Large',
+                    l10n.settingsFontSizeLarge,
                     style: textTheme.labelSmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),
@@ -933,7 +995,7 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
                   ? null
                   : _resetScale,
               icon: const Icon(Icons.restart_alt_rounded),
-              label: const Text('Reset'),
+              label: Text(l10n.settingsFontSizeReset),
             ),
           ),
         ],
@@ -1002,12 +1064,15 @@ class _AccentColorButton extends StatelessWidget {
         ? Colors.white
         : Colors.black;
 
+    final l10n = context.l10n;
+    final label = accentColor.label(l10n);
+
     return Tooltip(
-      message: accentColor.label,
+      message: label,
       child: Semantics(
         button: true,
         selected: isSelected,
-        label: '${accentColor.label} accent color',
+        label: l10n.accentColorSemanticLabel(label),
         child: InkResponse(
           onTap: onTap,
           customBorder: const CircleBorder(),
@@ -1046,20 +1111,21 @@ class _AccountHeader extends StatelessWidget {
   void _copyToClipboard(BuildContext context, String text) {
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('ID copied to clipboard')));
+        .showSnackBar(SnackBar(content: Text(context.l10n.settingsIdCopied)));
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final matrixId = switch ((isLoading, accountInfo)) {
-      (true, _) => 'Loading...',
+      (true, _) => l10n.settingsLoading,
       (false, final AccountProfile info) => info.matrixId,
-      (false, null) => 'Unavailable',
+      (false, null) => l10n.settingsUnavailable,
     };
     final displayName = switch ((isLoading, accountInfo)) {
-      (true, _) => 'Loading...',
+      (true, _) => l10n.settingsLoading,
       (false, final AccountProfile info) => info.displayName,
-      (false, null) => 'Account unavailable',
+      (false, null) => l10n.settingsAccountUnavailable,
     };
 
     return Padding(
@@ -1097,7 +1163,7 @@ class _AccountHeader extends StatelessWidget {
                       onPressed: accountInfo == null
                           ? null
                           : () => _copyToClipboard(context, matrixId),
-                      tooltip: 'Copy ID',
+                      tooltip: l10n.settingsCopyId,
                     ),
                   ],
                 ),
@@ -1143,7 +1209,7 @@ class _LogoutButton extends StatelessWidget {
     return ListTile(
       leading: Icon(Icons.logout, color: Theme.of(context).colorScheme.error),
       title: Text(
-        'Logout',
+        context.l10n.settingsLogout,
         style: TextStyle(color: Theme.of(context).colorScheme.error),
       ),
       trailing: isLoading

@@ -1,3 +1,4 @@
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/json.dart';
 
 /// Snapshot of the encryption verification state pushed by the Rust hub.
@@ -175,45 +176,41 @@ class VerificationCancellation {
       !(cancelledByUs && code == VerificationCancelCode.user) &&
       code != VerificationCancelCode.accepted;
 
-  String get title => code == VerificationCancelCode.failed
-      ? 'Verification failed'
-      : 'Verification cancelled';
+  String title(AppLocalizations l10n) => code == VerificationCancelCode.failed
+      ? l10n.verificationFailedTitle
+      : l10n.verificationCancelledTitle;
 
-  String get description {
-    final other = isSelfVerification ? 'Your other device' : userId;
+  String description(AppLocalizations l10n) {
+    final party = isSelfVerification ? 'self' : 'user';
     return switch (code) {
       VerificationCancelCode.user =>
         cancelledByUs
-            ? 'You cancelled the verification.'
-            : '$other cancelled the verification.',
+            ? l10n.verificationCancelledByYou
+            : l10n.verificationCancelledByOther(party, userId),
       VerificationCancelCode.mismatchedSas =>
         cancelledByUs
-            ? "You reported that the emoji didn't match. The session was not "
-                  'verified.'
-            : "$other reported that the emoji didn't match. The session was "
-                  'not verified.',
-      VerificationCancelCode.timeout => 'The verification timed out.',
-      VerificationCancelCode.accepted =>
-        'The request was answered on another device.',
+            ? l10n.verificationEmojiMismatchByYou
+            : l10n.verificationEmojiMismatchByOther(party, userId),
+      VerificationCancelCode.timeout => l10n.verificationTimedOut,
+      VerificationCancelCode.accepted => l10n.verificationAnsweredElsewhere,
       VerificationCancelCode.keyMismatch ||
       VerificationCancelCode.mismatchedCommitment =>
-        "The keys didn't match. Someone may be interfering with the "
-            'verification.',
-      VerificationCancelCode.userMismatch =>
-        'The verified user did not match the expected user.',
+        l10n.verificationKeyMismatch,
+      VerificationCancelCode.userMismatch => l10n.verificationUserMismatch,
       VerificationCancelCode.unknownMethod =>
         cancelledByUs
-            ? '$other offered a verification method this app does not '
-                  'support.'
-            : "$other's app does not support emoji verification.",
+            ? l10n.verificationUnsupportedMethodOffered(party, userId)
+            : l10n.verificationEmojiUnsupported(party, userId),
       VerificationCancelCode.unknownTransaction ||
       VerificationCancelCode.unexpectedMessage ||
       VerificationCancelCode.invalidMessage =>
         cancelledByUs
-            ? 'This app received an unexpected message from $other. ($reason)'
-            : "$other's app received an unexpected message. ($reason)",
+            ? l10n.verificationUnexpectedMessageReceived(party, userId, reason)
+            : l10n.verificationOtherAppUnexpectedMessage(party, userId, reason),
       VerificationCancelCode.other =>
-        cancelledByUs ? reason : '$other cancelled: $reason',
+        cancelledByUs
+            ? reason
+            : l10n.verificationCancelledWithReason(party, userId, reason),
       VerificationCancelCode.failed => reason,
     };
   }

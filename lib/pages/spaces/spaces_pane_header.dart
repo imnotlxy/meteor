@@ -29,7 +29,7 @@ class SpacesPaneHeader extends StatelessWidget {
           children: [
             if (onBack != null)
               IconButton(
-                tooltip: 'Back',
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                 icon: const BackButtonIcon(),
                 onPressed: onBack,
               ),

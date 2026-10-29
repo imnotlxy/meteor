@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/native/hub.dart';
 
@@ -94,14 +95,16 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
       }
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? 'Invite sent to ${user.mxid}')),
+      SnackBar(content: Text(error ?? context.l10n.inviteSentTo(user.mxid))),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Scaffold(
-      appBar: AppBar(title: Text('Invite to ${widget.roomName}')),
+      appBar: AppBar(title: Text(l10n.inviteToRoomTitle(widget.roomName))),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -109,12 +112,12 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
             SearchBar(
               controller: _searchController,
               onChanged: _onSearchChanged,
-              hintText: '@user:example.com or display name',
+              hintText: l10n.inviteSearchHint,
               leading: const Icon(Icons.search),
               trailing: [
                 IconButton(
                   icon: const Icon(Icons.close),
-                  tooltip: 'Clear search',
+                  tooltip: l10n.clearSearch,
                   onPressed: () {
                     _searchController.clear();
                     _onSearchChanged('');
@@ -193,7 +196,7 @@ class _EmptyInviteSearchState extends StatelessWidget {
 
     return Center(
       child: Text(
-        'Search for a Matrix user to invite.',
+        context.l10n.inviteSearchEmpty,
         textAlign: TextAlign.center,
         style: Theme.of(context).textTheme.bodyMedium
             ?.copyWith(color: colorScheme.onSurfaceVariant),

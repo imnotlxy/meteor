@@ -17,8 +17,10 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/image_pack.dart';
@@ -107,6 +109,7 @@ class _SingleImageSendDialogState extends State<_SingleImageSendDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final preview = Image.memory(widget.bytes, fit: BoxFit.contain);
     return AlertDialog(
       clipBehavior: Clip.antiAlias,
@@ -134,8 +137,8 @@ class _SingleImageSendDialogState extends State<_SingleImageSendDialog> {
               value: _isSpoiler,
               onChanged: (value) => setState(() => _isSpoiler = value),
               secondary: const Icon(Icons.visibility_off_outlined),
-              title: const Text('Mark as spoiler'),
-              subtitle: const Text('Blurred until tapped'),
+              title: Text(l10n.chatRoomMarkAsSpoiler),
+              subtitle: Text(l10n.chatRoomSpoilerDescription),
               contentPadding: EdgeInsets.zero,
             ),
           ],
@@ -144,12 +147,12 @@ class _SingleImageSendDialogState extends State<_SingleImageSendDialog> {
       actions: [
         TextButton.icon(
           icon: const Icon(Icons.edit_outlined),
-          label: const Text('Edit'),
+          label: Text(l10n.edit),
           onPressed: () => _close(_SingleImageSendAction.edit),
         ),
         FilledButton.icon(
           icon: const Icon(Icons.send_outlined),
-          label: const Text('Send'),
+          label: Text(l10n.chatRoomSend),
           onPressed: () => _close(_SingleImageSendAction.send),
         ),
       ],
@@ -242,13 +245,6 @@ class ChatRoomPage extends StatefulWidget {
 }
 
 class _ChatRoomPageState extends State<ChatRoomPage> {
-  static const file_selector.XTypeGroup _pngImageTypeGroup =
-      file_selector.XTypeGroup(
-        label: 'PNG image',
-        extensions: <String>['png'],
-        mimeTypes: <String>['image/png'],
-        uniformTypeIdentifiers: <String>['public.png'],
-      );
   static const int _defaultPreviousMessagesPageSize = 80;
   static const int _expandedPreviousMessagesPageSize = 100;
   static const int _viewportFillPreviousMessagesPageLimit = 4;
@@ -259,8 +255,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   static const double _previousMessagesHighWatermarkMultiplier = 1.5;
   static const double _historyBoundaryViewportFraction = 0.25;
   static const double _jumpToBottomButtonViewportThreshold = 1;
-  static const String _replyTargetUnavailableText =
-      'Original message is unavailable';
   static const Duration _previousMessagesBacklogGrowthCooldown = Duration(
     seconds: 4,
   );
@@ -295,7 +289,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   bool _isRetryingDecryption = false;
   String? _pendingSearchJumpMessageId;
   String? _pendingReplyJumpEventId;
-  String _pendingReplyJumpUnavailableText = _replyTargetUnavailableText;
+  String _pendingReplyJumpUnavailableText = '';
   bool _isTracingPendingReplyPath = false;
   bool _canSend = false;
   bool _hasHandledTwoPaneTransition = false;
@@ -733,7 +727,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _jumpToReplyTarget(String eventId) {
-    _jumpToEvent(eventId, unavailableText: _replyTargetUnavailableText);
+    _jumpToEvent(
+      eventId,
+      unavailableText: context.l10n.chatRoomOriginalMessageUnavailable,
+    );
   }
 
   /// Scrolls to the message, paginating back through history when it has not
@@ -975,7 +972,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
   }
 
   void _jumpToPinnedMessage(String eventId) {
-    _jumpToEvent(eventId, unavailableText: 'Pinned message is unavailable');
+    _jumpToEvent(
+      eventId,
+      unavailableText: context.l10n.chatRoomPinnedMessageUnavailable,
+    );
   }
 
   Future<void> _openPinnedMessages() async {
@@ -1132,7 +1132,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _isBackfillingMissingReplies = false;
     _clearPendingReplyJump();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? 'Failed to load previous messages')),
+      SnackBar(content: Text(error ?? context.l10n.chatRoomLoadPreviousFailed)),
     );
   }
 
@@ -1458,7 +1458,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           pollEventId: pollEventId,
           answerId: answerId,
         ),
-        'Failed to vote',
+        context.l10n.chatRoomVoteFailed,
       ),
     );
   }
@@ -1467,18 +1467,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     final shouldEnd = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('End poll?'),
-        content: const Text(
-          'This closes the poll and prevents more votes. For hidden-result polls, results become visible after ending.',
-        ),
+        title: Text(context.l10n.chatRoomEndPollTitle),
+        content: Text(context.l10n.chatRoomEndPollMessage),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.l10n.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('End poll'),
+            child: Text(context.l10n.chatRoomEndPoll),
           ),
         ],
       ),
@@ -1494,7 +1492,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           pollEventId,
           threadRootEventId: widget.threadRootEventId,
         ),
-        'Failed to end poll',
+        context.l10n.chatRoomEndPollFailed,
       ),
     );
   }
@@ -1515,8 +1513,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           builder: (context) => StatefulBuilder(
             builder: (context, setDialogState) {
               final colorScheme = Theme.of(context).colorScheme;
+              final l10n = context.l10n;
               return AlertDialog(
-                title: const Text('Create poll'),
+                title: Text(l10n.chatRoomCreatePollTitle),
                 content: SizedBox(
                   width: 420,
                   child: SingleChildScrollView(
@@ -1526,8 +1525,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                         TextField(
                           controller: questionController,
                           autofocus: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Question',
+                          decoration: InputDecoration(
+                            labelText: l10n.chatRoomPollQuestion,
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -1544,13 +1543,15 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                                   child: TextField(
                                     controller: answerControllers[index],
                                     decoration: InputDecoration(
-                                      labelText: 'Option ${index + 1}',
+                                      labelText: l10n.chatRoomPollOption(
+                                        index + 1,
+                                      ),
                                     ),
                                   ),
                                 ),
                                 if (answerControllers.length > 2)
                                   IconButton(
-                                    tooltip: 'Remove option',
+                                    tooltip: l10n.chatRoomPollRemoveOption,
                                     color: colorScheme.error,
                                     icon: const Icon(
                                       Icons.remove_circle_outline,
@@ -1577,14 +1578,14 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                                     setDialogState(() {});
                                   },
                             icon: const Icon(Icons.add),
-                            label: const Text('Add option'),
+                            label: Text(l10n.chatRoomPollAddOption),
                           ),
                         ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Show results after poll ends'),
-                          subtitle: const Text(
-                            'Votes are hidden while the poll is open',
+                          title: Text(l10n.chatRoomPollHideResults),
+                          subtitle: Text(
+                            l10n.chatRoomPollHideResultsDescription,
                           ),
                           value: hideResultsUntilClosed,
                           onChanged: (value) {
@@ -1600,7 +1601,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
+                    child: Text(l10n.cancel),
                   ),
                   FilledButton(
                     onPressed: () {
@@ -1618,7 +1619,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                         hideResultsUntilClosed: hideResultsUntilClosed,
                       ));
                     },
-                    child: const Text('Create'),
+                    child: Text(l10n.chatRoomPollCreate),
                   ),
                 ],
               );
@@ -1643,7 +1644,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           answers: poll.answers,
           hideResultsUntilClosed: poll.hideResultsUntilClosed,
         ),
-        'Failed to create poll',
+        context.l10n.chatRoomCreatePollFailed,
       ),
     );
   }
@@ -1676,8 +1677,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
     if (!hasPermission) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Microphone permission is required to record audio.'),
+        SnackBar(
+          content: Text(context.l10n.chatRoomMicrophonePermissionRequired),
         ),
       );
       return;
@@ -1717,7 +1718,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to start recording: $error')),
+        SnackBar(
+          content: Text(context.l10n.chatRoomStartRecordingFailed('$error')),
+        ),
       );
     }
   }
@@ -1794,9 +1797,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     }
     if (!exists || size == 0 || duration < const Duration(milliseconds: 300)) {
       unawaited(_deleteFileIfExists(path));
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Recording was too short.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.chatRoomRecordingTooShort)),
+      );
       return;
     }
 
@@ -1849,7 +1852,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             durationMillis: pending.duration.inMilliseconds,
             replyToEventId: _replyingToMessage?.eventId,
           ),
-          'Failed to send recording',
+          context.l10n.chatRoomSendRecordingFailed,
         ),
       );
       unawaited(_deleteFileIfExists(pending.path));
@@ -1864,7 +1867,11 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to send recording: $error')),
+        SnackBar(
+          content: Text(
+            context.l10n.chatRoomSendRecordingFailedWithError('$error'),
+          ),
+        ),
       );
     }
   }
@@ -1887,7 +1894,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           mentions: processed.mentionUserIds,
           replyToEventId: replyToEventId,
         ),
-        'Failed to send message',
+        context.l10n.chatRoomSendMessageFailed,
       ),
     );
     _textController.clear();
@@ -1923,7 +1930,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
             formattedBody: processed.formattedBody,
             mentions: processed.mentionUserIds,
           ),
-          'Failed to edit message',
+          context.l10n.chatRoomEditMessageFailed,
         ),
       );
     }
@@ -1991,9 +1998,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            messages.length == 1 ? 'Message copied' : 'Messages copied',
-          ),
+          content: Text(context.l10n.chatRoomMessagesCopied(messages.length)),
         ),
       );
     }
@@ -2049,8 +2054,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       SnackBar(
         content: Text(
           failures == 0
-              ? (total == 1 ? 'Message deleted' : '$total messages deleted')
-              : "Couldn't delete $failures of $total messages",
+              ? context.l10n.chatRoomMessagesDeleted(total)
+              : context.l10n.chatRoomMessagesDeleteFailed(total, failures),
         ),
       ),
     );
@@ -2160,7 +2165,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           image: sticker,
           replyToEventId: replyToEventId,
         ),
-        'Failed to send sticker',
+        context.l10n.chatRoomSendStickerFailed,
       ),
     );
     if (replyToEventId != null) {
@@ -2221,9 +2226,13 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to send image: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.l10n.chatRoomSendImageFailedWithError('$error'),
+          ),
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -2263,7 +2272,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not select file: $error')),
+          SnackBar(
+            content: Text(context.l10n.chatRoomSelectFileFailed('$error')),
+          ),
         );
       }
     } finally {
@@ -2333,7 +2344,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               replyToEventId: replyToEventId,
               isSpoiler: choice.isSpoiler,
             ),
-            'Failed to send image',
+            context.l10n.chatRoomSendImageFailed,
           ),
         );
         return true;
@@ -2346,6 +2357,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     required String? replyToEventId,
     bool isSpoiler = false,
   }) async {
+    final failureText = context.l10n.chatRoomSendImageFailed;
     final imageSize = await _decodeImageSize(bytes);
     unawaited(
       _runRoomCommand(
@@ -2360,7 +2372,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           replyToEventId: replyToEventId,
           isSpoiler: isSpoiler,
         ),
-        'Failed to send image',
+        failureText,
       ),
     );
   }
@@ -2437,22 +2449,23 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Saved to gallery')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.chatRoomSavedToGallery)),
+      );
     } on PlatformException catch (error) {
       if (!mounted) {
         return;
       }
-      final message = error.message ?? 'This platform cannot save to gallery';
+      final message = error.message ?? context.l10n.chatRoomGalleryUnsupported;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not save image: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.chatRoomSaveImageFailed('$error'))),
+      );
     }
   }
 
@@ -2473,12 +2486,18 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
 
   Future<void> _saveEditedImageToFile(Uint8List bytes) async {
     try {
+      final l10n = context.l10n;
       final location = await file_selector.getSaveLocation(
-        acceptedTypeGroups: const <file_selector.XTypeGroup>[
-          _pngImageTypeGroup,
+        acceptedTypeGroups: <file_selector.XTypeGroup>[
+          file_selector.XTypeGroup(
+            label: l10n.chatRoomPngImageFileType,
+            extensions: const <String>['png'],
+            mimeTypes: const <String>['image/png'],
+            uniformTypeIdentifiers: const <String>['public.png'],
+          ),
         ],
         suggestedName: _defaultEditedImageSaveName(),
-        confirmButtonText: 'Save',
+        confirmButtonText: l10n.save,
         canCreateDirectories: true,
       );
       if (location == null) {
@@ -2495,15 +2514,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Saved to $path')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.chatRoomSavedToPath(path))),
+      );
     } catch (error) {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not save image: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.chatRoomSaveImageFailed('$error'))),
+      );
     }
   }
 
@@ -2563,9 +2583,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     if (!_hasReportedReadReceiptFailure) {
       _hasReportedReadReceiptFailure = true;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not mark chat as read, retrying. $error'),
-        ),
+        SnackBar(content: Text(context.l10n.chatRoomMarkAsReadFailed(error))),
       );
     }
     final delay = _readReceiptRetryDelay;
@@ -2998,7 +3016,9 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 pendingVoiceRecording: _pendingVoiceRecording,
                 replyingToMessage: _replyingToMessage,
                 editingMessage: _editingMessage,
-                hintText: _isThread ? 'Reply in thread' : 'Write a message',
+                hintText: _isThread
+                    ? context.l10n.composeThreadReplyHint
+                    : context.l10n.composeMessageHint,
                 chatFontScale: chatFontScale,
                 onSend: _submitComposeAction,
                 onPickImages: _pickAndSendImages,
@@ -3056,7 +3076,7 @@ class _KeyDownloadErrorBanner extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Some messages cannot be decrypted',
+                    context.l10n.chatRoomUndecryptableTitle,
                     style: textTheme.titleSmall?.copyWith(
                       color: colorScheme.onErrorContainer,
                     ),
@@ -3077,10 +3097,10 @@ class _KeyDownloadErrorBanner extends StatelessWidget {
                       dimension: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Retry'),
+                  : Text(context.l10n.retry),
             ),
             IconButton(
-              tooltip: 'Dismiss',
+              tooltip: context.l10n.chatRoomDismiss,
               icon: const Icon(Icons.close),
               color: colorScheme.onErrorContainer,
               onPressed: onDismiss,

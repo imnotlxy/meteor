@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/verification.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 /// Closes the dialog route that hosts [context], even when another dialog was
 /// pushed on top of it in the meantime (a plain `pop` would close that one).
@@ -33,6 +34,7 @@ class SasVerificationDialogContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final currentSas = sas;
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     if (currentSas == null) {
       return Row(
@@ -46,11 +48,7 @@ class SasVerificationDialogContent extends StatelessWidget {
             ),
             const SizedBox(width: 12),
           ],
-          const Flexible(
-            child: Text(
-              'Accept the verification request on your other device.',
-            ),
-          ),
+          Flexible(child: Text(l10n.sasAcceptOnOtherDevice)),
         ],
       );
     }
@@ -60,12 +58,15 @@ class SasVerificationDialogContent extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (currentSas.userId == currentSas.deviceId)
-          Text('Device: ${currentSas.deviceId}')
+          Text(l10n.sasDevice(currentSas.deviceId))
         else
-          Text('User: ${currentSas.userId}\nDevice: ${currentSas.deviceId}'),
+          Text(
+            '${l10n.sasUser(currentSas.userId)}\n'
+            '${l10n.sasDevice(currentSas.deviceId)}',
+          ),
         if (isWaitingForOtherDevice) ...[
           const SizedBox(height: 12),
-          const Text('Waiting for the other device to confirm.'),
+          Text(l10n.sasWaitingForOtherDevice),
         ],
         if (error != null) ...[
           const SizedBox(height: 12),
@@ -75,8 +76,8 @@ class SasVerificationDialogContent extends StatelessWidget {
         if (currentSas.emojis.isEmpty)
           Text(
             currentSas.weStarted
-                ? 'Accept the verification request on your other device.'
-                : 'Waiting for emoji comparison to be ready.',
+                ? l10n.sasAcceptOnOtherDevice
+                : l10n.sasWaitingForEmojis,
           )
         else
           Wrap(

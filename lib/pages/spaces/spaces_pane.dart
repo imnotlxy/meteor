@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/spaces/space_room_list_view.dart';
@@ -188,25 +189,27 @@ class _SpaceListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Column(
       children: [
         if (isTwoPane) const SizedBox(height: 8),
         SpacesPaneHeader(
-          title: 'Spaces',
+          title: l10n.roomListSpaces,
           actions: [
             IconButton(
-              tooltip: 'Settings',
+              tooltip: l10n.spacesSettingsTooltip,
               icon: const Icon(Icons.settings),
               onPressed: onOpenSettings,
             ),
           ],
         ),
-        Expanded(child: _buildBody()),
+        Expanded(child: _buildBody(l10n)),
       ],
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(AppLocalizations l10n) {
     final spaces = this.spaces;
     if (spaces == null) {
       return const Center(child: CircularProgressIndicator());
@@ -219,7 +222,7 @@ class _SpaceListView extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 16),
       children: [
         if (invites.isNotEmpty) ...[
-          const _SectionLabel('Invites'),
+          _SectionLabel(l10n.spacesInvites),
           for (final invite in invites)
             _SpaceInviteTile(
               key: ValueKey(invite.id),
@@ -229,7 +232,7 @@ class _SpaceListView extends StatelessWidget {
               onAccept: () => onAcceptInvite(invite),
               onDecline: () => onDeclineInvite(invite),
             ),
-          if (spaces.isNotEmpty) const _SectionLabel('Your spaces'),
+          if (spaces.isNotEmpty) _SectionLabel(l10n.spacesYourSpaces),
         ],
         for (final space in spaces)
           _SpaceTile(
@@ -282,6 +285,7 @@ class _SpaceTile extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final topic = space.topic;
+    final l10n = context.l10n;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -316,7 +320,10 @@ class _SpaceTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${space.childrenLabel} · ${space.membersLabel}',
+                        [
+                          space.childrenLabel(l10n),
+                          space.membersLabel(l10n),
+                        ].join(l10n.spaceFactSeparator),
                         style: textTheme.bodySmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -398,7 +405,7 @@ class _SpaceInviteTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Invited you to join this space',
+                        context.l10n.spacesInvitedYou,
                         style: textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -408,12 +415,12 @@ class _SpaceInviteTile extends StatelessWidget {
                         children: [
                           FilledButton.tonal(
                             onPressed: isPending ? null : onAccept,
-                            child: const Text('Accept'),
+                            child: Text(context.l10n.spaceRoomAcceptInvite),
                           ),
                           const SizedBox(width: 8),
                           OutlinedButton(
                             onPressed: isPending ? null : onDecline,
-                            child: const Text('Decline'),
+                            child: Text(context.l10n.spaceDeclineInvite),
                           ),
                           if (isPending) ...[
                             const SizedBox(width: 12),
@@ -457,15 +464,14 @@ class _NoSpacesState extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'No spaces yet',
+              context.l10n.spacesEmptyTitle,
               style: textTheme.titleMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Spaces group rooms and people. Spaces you join or are invited '
-              'to appear here.',
+              context.l10n.spacesEmptyMessage,
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
             ),

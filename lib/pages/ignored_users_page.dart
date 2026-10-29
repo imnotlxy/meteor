@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 /// Lists account-wide ignored Matrix users and allows restoring them.
 class IgnoredUsersPage extends StatefulWidget {
@@ -81,18 +82,19 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
             .toList(growable: false);
       }
     });
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(error ?? 'User unblocked')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(error ?? context.l10n.ignoredUsersUnblocked)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Blocked users'),
+        title: Text(context.l10n.ignoredUsersTitle),
         actions: [
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: context.l10n.ignoredUsersRefresh,
             onPressed: _isLoading ? null : _requestIgnoredUsers,
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -122,7 +124,7 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
               FilledButton.icon(
                 onPressed: _requestIgnoredUsers,
                 icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Retry'),
+                label: Text(context.l10n.retry),
               ),
             ],
           ),
@@ -131,18 +133,18 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
     }
 
     if (_userIds.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.person_off_outlined, size: 52),
-              SizedBox(height: 14),
-              Text('No blocked users'),
-              SizedBox(height: 6),
+              const Icon(Icons.person_off_outlined, size: 52),
+              const SizedBox(height: 14),
+              Text(context.l10n.ignoredUsersEmpty),
+              const SizedBox(height: 6),
               Text(
-                'Users you block from their profile will appear here.',
+                context.l10n.ignoredUsersEmptyDescription,
                 textAlign: TextAlign.center,
               ),
             ],
@@ -168,7 +170,7 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
                 )
               : TextButton(
                   onPressed: () => _unblock(userId),
-                  child: const Text('Unblock'),
+                  child: Text(context.l10n.ignoredUsersUnblock),
                 ),
         );
       },

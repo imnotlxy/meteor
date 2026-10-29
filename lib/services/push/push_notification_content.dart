@@ -1,3 +1,4 @@
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
 
 /// Mirrors `PushNotificationStatus` in `native/hub/src/dto/push.rs`.
@@ -87,15 +88,16 @@ class PushNotificationContent {
 
   /// Notification body matching `NotificationCoordinator`'s formatting: the
   /// sender is prefixed in group rooms, omitted in direct chats.
-  String get displayBody {
+  String displayBody(AppLocalizations l10n) {
     if (status != PushNotificationStatus.event) {
-      return 'You have a new message';
+      return l10n.notificationGenericBody;
     }
-    final preview = (body ?? '').trim().isEmpty ? 'New message' : body!.trim();
+    final text = (body ?? '').trim();
+    final preview = text.isEmpty ? l10n.notificationNewMessage : text;
     final sender = (senderName ?? senderId ?? '').trim();
     final withSender = isDirect || sender.isEmpty || sender == roomName?.trim()
         ? preview
-        : '$sender: $preview';
-    return isMention ? '@ $withSender' : withSender;
+        : l10n.notificationSenderBody(sender, preview);
+    return isMention ? l10n.notificationMentionBody(withSender) : withSender;
   }
 }

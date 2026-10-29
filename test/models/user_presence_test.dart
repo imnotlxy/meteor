@@ -1,8 +1,11 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/user_presence.dart';
 
 void main() {
   final now = DateTime(2026, 10, 28, 12);
+  final l10n = lookupAppLocalizations(const Locale('en'));
 
   group('UserPresence.fromJson', () {
     test('decodes every field', () {
@@ -47,9 +50,9 @@ void main() {
         state: PresenceState.unavailable,
       );
 
-      expect(online.stateLabel(now), 'Online');
-      expect(online.summary(now), 'Online · Working on Meteor');
-      expect(idle.summary(now), 'Idle');
+      expect(online.stateLabel(l10n, now), 'Online');
+      expect(online.summary(l10n, now), 'Online · Working on Meteor');
+      expect(idle.summary(l10n, now), 'Idle');
     });
 
     test('describe offline users by when they were last active', () {
@@ -63,20 +66,20 @@ void main() {
         state: PresenceState.offline,
       );
 
-      expect(lastSeen.stateLabel(now), 'Last seen 5 min ago');
-      expect(offline.stateLabel(now), 'Offline');
+      expect(lastSeen.stateLabel(l10n, now), 'Last seen 5 min ago');
+      expect(offline.stateLabel(l10n, now), 'Offline');
     });
 
     test('show nothing for unknown presence', () {
       const unknown = UserPresence.unknown('@eve:localhost');
 
-      expect(unknown.stateLabel(now), isNull);
-      expect(unknown.summary(now), isNull);
+      expect(unknown.stateLabel(l10n, now), isNull);
+      expect(unknown.summary(l10n, now), isNull);
     });
   });
 
   group('lastSeenLabel', () {
-    String label(Duration ago) => lastSeenLabel(now.subtract(ago), now);
+    String label(Duration ago) => lastSeenLabel(l10n, now.subtract(ago), now);
 
     test('uses coarse units', () {
       expect(label(const Duration(seconds: 59)), 'Last seen just now');
@@ -87,6 +90,14 @@ void main() {
       expect(label(const Duration(days: 1)), 'Last seen yesterday');
       expect(label(const Duration(days: 6)), 'Last seen 6 days ago');
       expect(label(const Duration(days: 45)), 'Last seen over a month ago');
+    });
+
+    test('is localized', () {
+      final zh = lookupAppLocalizations(const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'));
+      expect(
+        lastSeenLabel(zh, now.subtract(const Duration(minutes: 5)), now),
+        '5 分钟前在线',
+      );
     });
 
     test('treats a clock slightly behind the server as just now', () {

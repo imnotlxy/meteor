@@ -41,7 +41,7 @@ class _ChatHeader extends StatelessWidget {
               Expanded(child: _buildRoomTitle(context)),
               IconButton(
                 icon: const Icon(Icons.search),
-                tooltip: 'Search messages',
+                tooltip: context.l10n.messageSearchTitle,
                 onPressed: onSearch,
               ),
               _ChatHeaderMenu(
@@ -197,18 +197,19 @@ class _ChatHeaderMenu extends StatelessWidget {
   }
 
   List<PopupMenuEntry<_ChatRoomAction>> _buildMenuItems(BuildContext context) {
+    final l10n = context.l10n;
     return [
       _buildMenuItem(
         context: context,
         value: _ChatRoomAction.roomDetails,
         icon: Icons.info_outline,
-        label: 'Room details',
+        label: l10n.chatHeaderRoomDetails,
       ),
       _buildMenuItem(
         context: context,
         value: _ChatRoomAction.threads,
         icon: Icons.forum_outlined,
-        label: 'Threads',
+        label: l10n.threadListTitle,
       ),
       if (onLeaveRoom != null) ...[
         const PopupMenuDivider(),
@@ -247,7 +248,9 @@ class _ChatHeaderMenu extends StatelessWidget {
       child: ListTile(
         leading: Icon(Icons.logout, color: colorScheme.error),
         title: Text(
-          isLeaveRoomPending ? 'Leaving room...' : 'Leave room',
+          isLeaveRoomPending
+              ? context.l10n.chatHeaderLeavingRoom
+              : context.l10n.chatHeaderLeaveRoom,
           style: _scaledChatTextStyle(
             TextStyle(color: colorScheme.error),
             chatFontScale,
@@ -293,7 +296,7 @@ class _ThreadHeader extends StatelessWidget {
               else
                 IconButton(
                   icon: Icon(backIcon),
-                  tooltip: 'Close thread',
+                  tooltip: context.l10n.chatHeaderCloseThread,
                   onPressed: onBack,
                 ),
               Expanded(
@@ -302,7 +305,7 @@ class _ThreadHeader extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Thread',
+                      context.l10n.chatHeaderThreadTitle,
                       style: _scaledChatTextStyleOrNull(
                         theme.textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.w600,

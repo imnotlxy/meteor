@@ -7,14 +7,13 @@ import 'package:flutter/foundation.dart';
 /// [PushProvider] implementation; everything else in the app only talks to the
 /// abstraction.
 enum PushProviderKind {
-  disabled(id: 'disabled', label: 'Disabled'),
-  fcm(id: 'fcm', label: 'Firebase Cloud Messaging');
+  disabled(id: 'disabled'),
+  fcm(id: 'fcm');
 
-  const PushProviderKind({required this.id, required this.label});
+  const PushProviderKind({required this.id});
 
   /// Stable identifier persisted in settings.
   final String id;
-  final String label;
 
   bool get isSupportedOnThisPlatform {
     if (kIsWeb) {

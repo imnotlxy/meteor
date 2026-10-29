@@ -1,17 +1,14 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 /// A search bar for filtering rooms with built-in debounce functionality.
 class RoomSearchBar extends StatefulWidget {
   final ValueChanged<String> onChanged;
-  final String hintText;
+  final String? hintText;
 
-  const RoomSearchBar({
-    super.key,
-    required this.onChanged,
-    this.hintText = 'Search rooms...',
-  });
+  const RoomSearchBar({super.key, required this.onChanged, this.hintText});
 
   @override
   State<RoomSearchBar> createState() => _RoomSearchBarState();
@@ -50,12 +47,12 @@ class _RoomSearchBarState extends State<RoomSearchBar> {
       child: SearchBar(
         controller: _controller,
         onChanged: _onTextChanged,
-        hintText: 'Search Rooms',
+        hintText: widget.hintText ?? context.l10n.roomSearchHint,
         leading: const Icon(Icons.search),
         trailing: [
           IconButton(
             icon: Icon(Icons.close),
-            tooltip: 'Clear search',
+            tooltip: context.l10n.roomSearchClear,
             onPressed: _clearSearch,
           ),
         ],

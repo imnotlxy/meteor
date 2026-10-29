@@ -1,3 +1,4 @@
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/json.dart';
 
@@ -56,14 +57,16 @@ class PinnedMessages {
   }
 
   /// Short text for a pin in the banner and the pinned messages page.
-  String previewTextOf(PinnedMessage pinned) {
+  String previewTextOf(PinnedMessage pinned, AppLocalizations l10n) {
     final message = pinned.message;
     if (message != null) {
-      return message.previewText;
+      return message.previewText(l10n);
     }
     if (pinned.isRedacted) {
-      return 'Message deleted';
+      return l10n.pinnedMessageDeleted;
     }
-    return isLoading ? 'Loading message…' : 'Message unavailable';
+    return isLoading
+        ? l10n.pinnedMessageLoading
+        : l10n.pinnedMessageUnavailable;
   }
 }

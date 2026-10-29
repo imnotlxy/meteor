@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/l10n/l10n.dart';
 
 /// Shows the encryption status, manages key backup and lets the user verify
 /// this device with a recovery key. Device-to-device verification lives in
@@ -76,12 +77,12 @@ class _EncryptionPageState extends State<EncryptionPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Encryption'),
+        title: Text(context.l10n.encryptionTitle),
         actions: [
           IconButton(
             onPressed: _refresh,
             icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh',
+            tooltip: context.l10n.encryptionRefresh,
           ),
         ],
       ),
@@ -151,7 +152,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
   Future<void> _recoverWithKey() async {
     final recoveryKey = _recoveryKeyController.text.trim();
     if (recoveryKey.isEmpty) {
-      _showSnackBar('Enter your recovery key');
+      _showSnackBar(context.l10n.encryptionEnterRecoveryKey);
       return;
     }
 
@@ -170,7 +171,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
     });
     if (error == null) {
       _recoveryKeyController.clear();
-      _showSnackBar('Recovery key accepted');
+      _showSnackBar(context.l10n.encryptionRecoveryKeyAccepted);
     } else {
       _showSnackBar(error);
     }
@@ -178,25 +179,26 @@ class _EncryptionPageState extends State<EncryptionPage> {
   }
 
   Future<void> _showEnableBackupDialog() async {
+    final l10n = context.l10n;
     await _showBackupDialog(
-      title: 'Enable backup',
-      idleMessage: 'Create a recovery key for this account.',
-      loadingMessage: 'Generating encrypted backup...',
-      successMessage: 'Save this recovery key now. It will not be shown again.',
-      actionLabel: 'Enable backup',
+      title: l10n.encryptionEnableBackup,
+      idleMessage: l10n.encryptionEnableBackupMessage,
+      loadingMessage: l10n.encryptionEnablingBackup,
+      successMessage: l10n.encryptionSaveRecoveryKey,
+      actionLabel: l10n.encryptionEnableBackup,
       destructive: false,
       run: _enableBackup,
     );
   }
 
   Future<void> _showResetBackupDialog() async {
+    final l10n = context.l10n;
     await _showBackupDialog(
-      title: 'Reset backup',
-      idleMessage: 'Replace your current backup and create a new recovery key.',
-      loadingMessage: 'Resetting encrypted backup...',
-      successMessage:
-          'Save this new recovery key now. It will not be shown again.',
-      actionLabel: 'Reset backup',
+      title: l10n.encryptionResetBackup,
+      idleMessage: l10n.encryptionResetBackupMessage,
+      loadingMessage: l10n.encryptionResettingBackup,
+      successMessage: l10n.encryptionSaveNewRecoveryKey,
+      actionLabel: l10n.encryptionResetBackup,
       destructive: true,
       run: _resetBackup,
     );
@@ -233,13 +235,17 @@ class _EncryptionPageState extends State<EncryptionPage> {
                 onPressed: isLoading
                     ? null
                     : () => Navigator.of(dialogContext).pop(),
-                child: Text(result?.success == true ? 'Close' : 'Cancel'),
+                child: Text(
+                  result?.success == true
+                      ? context.l10n.close
+                      : context.l10n.cancel,
+                ),
               ),
               if (result?.recoveryKey != null)
                 FilledButton.tonalIcon(
                   onPressed: () => _copyRecoveryKey(result!.recoveryKey!),
                   icon: const Icon(Icons.copy),
-                  label: const Text('Copy key'),
+                  label: Text(context.l10n.encryptionCopyKey),
                 )
               else
                 FilledButton(
@@ -312,7 +318,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
 
   void _copyRecoveryKey(String recoveryKey) {
     Clipboard.setData(ClipboardData(text: recoveryKey));
-    _showSnackBar('Recovery key copied');
+    _showSnackBar(context.l10n.encryptionRecoveryKeyCopied);
   }
 
   void _showSnackBar(String message) {
@@ -415,18 +421,22 @@ class _BackupSection extends StatelessWidget {
     final backupEnabled = recoveryState == RecoveryState.enabled;
     final isBusy = isEnabling || isResetting;
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Backup', style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            l10n.encryptionBackup,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           const SizedBox(height: 8),
           Text(
             backupEnabled
-                ? 'Backup is enabled for this account.'
-                : 'Create a recovery key for new devices.',
+                ? l10n.encryptionBackupEnabledDescription
+                : l10n.encryptionBackupDisabledDescription,
           ),
           const SizedBox(height: 12),
           if (backupEnabled) ...[
@@ -434,7 +444,7 @@ class _BackupSection extends StatelessWidget {
               children: [
                 Icon(Icons.check_circle, color: colorScheme.primary),
                 const SizedBox(width: 8),
-                const Text('Backup enabled'),
+                Text(l10n.encryptionBackupEnabled),
               ],
             ),
             const SizedBox(height: 12),
@@ -450,7 +460,7 @@ class _BackupSection extends StatelessWidget {
                       width: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Reset backup'),
+                  : Text(l10n.encryptionResetBackup),
             ),
           ] else
             FilledButton(
@@ -461,7 +471,7 @@ class _BackupSection extends StatelessWidget {
                       width: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Enable backup'),
+                  : Text(l10n.encryptionEnableBackup),
             ),
         ],
       ),
@@ -479,6 +489,7 @@ class _StatusSection extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final verified =
         status.ownDeviceStatus == OwnDeviceVerificationStatus.verified;
+    final l10n = context.l10n;
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -494,26 +505,17 @@ class _StatusSection extends StatelessWidget {
               const SizedBox(width: 12),
               Text(
                 verified
-                    ? 'This device is verified'
-                    : 'This device is unverified',
+                    ? l10n.encryptionDeviceVerified
+                    : l10n.encryptionDeviceUnverified,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Text('Recovery: ${_recoveryStateLabel(status.recoveryState)}'),
+          Text(l10n.encryptionRecoveryState(status.recoveryState.name)),
         ],
       ),
     );
-  }
-
-  String _recoveryStateLabel(RecoveryState state) {
-    return switch (state) {
-      RecoveryState.enabled => 'enabled',
-      RecoveryState.disabled => 'disabled',
-      RecoveryState.incomplete => 'incomplete',
-      RecoveryState.unknown => 'unknown',
-    };
   }
 }
 
@@ -530,22 +532,23 @@ class _RecoveryKeySection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Verify with recovery key',
+            l10n.encryptionVerifyWithRecoveryKey,
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          const Text('Enter your recovery key to verify this device.'),
+          Text(l10n.encryptionVerifyWithRecoveryKeyDescription),
           const SizedBox(height: 12),
           TextField(
             controller: controller,
             enabled: !isLoading,
-            decoration: const InputDecoration(labelText: 'Recovery key'),
+            decoration: InputDecoration(labelText: l10n.encryptionRecoveryKey),
             obscureText: true,
             maxLines: 1,
           ),
@@ -558,7 +561,7 @@ class _RecoveryKeySection extends StatelessWidget {
                     width: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Verify'),
+                : Text(l10n.encryptionVerify),
           ),
         ],
       ),
@@ -579,6 +582,7 @@ class _DevicesLinkSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final hasUnverified = unverifiedOtherDeviceCount > 0;
+    final l10n = context.l10n;
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -586,14 +590,11 @@ class _DevicesLinkSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Verify with another device',
+            l10n.encryptionVerifyWithAnotherDevice,
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Compare emojis with one of your other sessions to verify this '
-            'device, and manage all your sessions from the Devices page.',
-          ),
+          Text(l10n.encryptionVerifyWithAnotherDeviceDescription),
           const SizedBox(height: 12),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -601,12 +602,11 @@ class _DevicesLinkSection extends StatelessWidget {
               hasUnverified ? Icons.gpp_maybe_outlined : Icons.devices_outlined,
               color: hasUnverified ? colorScheme.error : null,
             ),
-            title: const Text('Devices'),
+            title: Text(l10n.encryptionDevices),
             subtitle: Text(
               hasUnverified
-                  ? '$unverifiedOtherDeviceCount unverified '
-                        '${unverifiedOtherDeviceCount == 1 ? 'device' : 'devices'}'
-                  : 'All other devices are verified',
+                  ? l10n.encryptionUnverifiedDevices(unverifiedOtherDeviceCount)
+                  : l10n.encryptionAllDevicesVerified,
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: onOpen,

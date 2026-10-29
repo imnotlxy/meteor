@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 
 /// Holds the composer text together with its [FormattedText] spans.
@@ -193,25 +194,34 @@ class FormattingTextEditingController extends TextEditingController {
 /// A formatting command offered by the selection menu, toolbar and keyboard
 /// shortcuts.
 enum FormatAction {
-  bold('Bold', Icons.format_bold_rounded, TextFormat.bold),
-  italic('Italic', Icons.format_italic_rounded, TextFormat.italic),
-  underline('Underline', Icons.format_underlined_rounded, TextFormat.underline),
-  strikethrough(
-    'Strikethrough',
-    Icons.format_strikethrough_rounded,
-    TextFormat.strikethrough,
-  ),
-  code('Monospace', Icons.code_rounded, TextFormat.code),
-  spoiler('Spoiler', Icons.visibility_off_rounded, TextFormat.spoiler),
-  link('Link', Icons.link_rounded, TextFormat.link),
-  quote('Quote', Icons.format_quote_rounded, TextFormat.quote),
-  clear('Clear formatting', Icons.format_clear_rounded, null);
+  bold(Icons.format_bold_rounded, TextFormat.bold),
+  italic(Icons.format_italic_rounded, TextFormat.italic),
+  underline(Icons.format_underlined_rounded, TextFormat.underline),
+  strikethrough(Icons.format_strikethrough_rounded, TextFormat.strikethrough),
+  code(Icons.code_rounded, TextFormat.code),
+  spoiler(Icons.visibility_off_rounded, TextFormat.spoiler),
+  link(Icons.link_rounded, TextFormat.link),
+  quote(Icons.format_quote_rounded, TextFormat.quote),
+  clear(Icons.format_clear_rounded, null);
 
-  const FormatAction(this.label, this.icon, this.format);
+  const FormatAction(this.icon, this.format);
 
-  final String label;
   final IconData icon;
   final TextFormat? format;
+
+  String label(AppLocalizations l10n) {
+    return switch (this) {
+      bold => l10n.formattingBold,
+      italic => l10n.formattingItalic,
+      underline => l10n.formattingUnderline,
+      strikethrough => l10n.formattingStrikethrough,
+      code => l10n.formattingMonospace,
+      spoiler => l10n.formattingSpoiler,
+      link => l10n.formattingLink,
+      quote => l10n.formattingQuote,
+      clear => l10n.formattingClear,
+    };
+  }
 
   String shortcutLabel(TargetPlatform platform) {
     final isApple =
@@ -352,7 +362,7 @@ class _LinkDialogState extends State<_LinkDialog> {
   void _submit() {
     final url = normalizeLinkUrl(_urlController.text);
     if (url == null) {
-      setState(() => _error = 'Enter a valid URL');
+      setState(() => _error = context.l10n.formattingInvalidUrl);
       return;
     }
     Navigator.of(context).pop(url);
@@ -360,16 +370,20 @@ class _LinkDialogState extends State<_LinkDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return AlertDialog(
       icon: const Icon(Icons.link_rounded),
-      title: Text(widget.canRemove ? 'Edit link' : 'Add link'),
+      title: Text(
+        widget.canRemove ? l10n.formattingEditLink : l10n.formattingAddLink,
+      ),
       content: TextField(
         controller: _urlController,
         autofocus: true,
         keyboardType: TextInputType.url,
         textInputAction: TextInputAction.done,
         decoration: InputDecoration(
-          labelText: 'URL',
+          labelText: l10n.formattingUrlLabel,
           hintText: 'https://example.com',
           errorText: _error,
           border: const OutlineInputBorder(),
@@ -383,13 +397,13 @@ class _LinkDialogState extends State<_LinkDialog> {
         if (widget.canRemove)
           TextButton(
             onPressed: () => Navigator.of(context).pop(''),
-            child: const Text('Remove'),
+            child: Text(l10n.remove),
           ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
-        FilledButton(onPressed: _submit, child: const Text('Apply')),
+        FilledButton(onPressed: _submit, child: Text(l10n.formattingApplyLink)),
       ],
     );
   }
@@ -419,12 +433,13 @@ class _FormattingContextMenuState extends State<FormattingContextMenu> {
     final editableTextState = widget.editableTextState;
     final selection = editableTextState.textEditingValue.selection;
     final canFormat = selection.isValid && !selection.isCollapsed;
+    final l10n = context.l10n;
 
     final buttonItems = _showFormats && canFormat
         ? [
             for (final action in FormatAction.values)
               ContextMenuButtonItem(
-                label: action.label,
+                label: action.label(l10n),
                 onPressed: () {
                   editableTextState.hideToolbar();
                   widget.onAction(action);
@@ -435,7 +450,7 @@ class _FormattingContextMenuState extends State<FormattingContextMenu> {
             ...editableTextState.contextMenuButtonItems,
             if (canFormat)
               ContextMenuButtonItem(
-                label: 'Format',
+                label: l10n.formattingFormatMenuItem,
                 onPressed: () => setState(() => _showFormats = true),
               ),
           ];
@@ -463,6 +478,7 @@ class FormattingToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final platform = Theme.of(context).platform;
+    final l10n = context.l10n;
 
     // Taps on the toolbar must neither unfocus the composer nor move focus to
     // the buttons, or the selection being formatted would be lost.
@@ -493,8 +509,10 @@ class FormattingToolbar extends StatelessWidget {
                       ),
                     IconButton(
                       icon: Icon(action.icon),
-                      tooltip:
-                          '${action.label} (${action.shortcutLabel(platform)})',
+                      tooltip: l10n.formattingActionTooltip(
+                        action.label(l10n),
+                        action.shortcutLabel(platform),
+                      ),
                       isSelected: action == FormatAction.link
                           ? controller.selectedLink != null
                           : action.format != null &&

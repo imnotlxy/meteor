@@ -73,4 +73,32 @@ void main() {
     await restored.load();
     expect(restored.shareOnlineStatus, isFalse);
   });
+
+  test('language follows the system by default and is persisted', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.language, AppLanguage.system);
+    expect(settings.language.locale, isNull);
+
+    await settings.setLanguage(AppLanguage.simplifiedChinese);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['language'], 'zh_Hans');
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.language, AppLanguage.simplifiedChinese);
+    expect(
+      restored.language.locale,
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+    );
+  });
+
+  test('unknown language falls back to the system language', () async {
+    await settingsFile().writeAsString(jsonEncode({'language': 'klingon'}));
+
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+
+    expect(settings.language, AppLanguage.system);
+  });
 }

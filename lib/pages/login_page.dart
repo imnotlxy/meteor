@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -64,7 +65,7 @@ class _Header extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'Sign in to your Matrix account',
+          context.l10n.loginSubtitle,
           style: Theme.of(context).textTheme.bodyLarge
               ?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
@@ -84,7 +85,7 @@ class _Divider extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text(
-            'or',
+            context.l10n.loginOr,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
@@ -121,6 +122,8 @@ class _ServerInputStepState extends State<_ServerInputStep> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -134,17 +137,17 @@ class _ServerInputStepState extends State<_ServerInputStep> {
             children: [
               TextFormField(
                 controller: _serverController,
-                decoration: const InputDecoration(
-                  labelText: 'Server Name or URL',
+                decoration: InputDecoration(
+                  labelText: l10n.loginServerLabel,
                   hintText: 'matrix.org',
-                  prefixIcon: Icon(Icons.dns),
+                  prefixIcon: const Icon(Icons.dns),
                 ),
                 keyboardType: TextInputType.url,
                 autofillHints: const [AutofillHints.url],
                 enabled: !_isProbing,
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
-                    return 'Please enter a server name or URL';
+                    return l10n.loginServerRequired;
                   }
                   return null;
                 },
@@ -174,7 +177,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
                             color: Theme.of(context).colorScheme.onPrimary,
                           ),
                         )
-                      : const Text('Continue'),
+                      : Text(l10n.loginContinue),
                 ),
               ),
             ],
@@ -237,7 +240,7 @@ class _LoginMethodsPage extends StatelessWidget {
     final hasAnyMethod = showPassword || showSso;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Sign In')),
+      appBar: AppBar(title: Text(context.l10n.loginSignIn)),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -302,7 +305,7 @@ class _ServerInfoCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Server',
+                  context.l10n.loginServer,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -336,13 +339,13 @@ class _NoMethodsMessage extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'No supported login methods found',
+            context.l10n.loginNoMethodsTitle,
             style: Theme.of(context).textTheme.titleMedium,
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
           Text(
-            'This server does not support password or single sign-on login.',
+            context.l10n.loginNoMethodsMessage,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
@@ -382,29 +385,31 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Form(
       key: _formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Password',
+            l10n.loginPasswordSection,
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 16),
           TextFormField(
             controller: _usernameController,
-            decoration: const InputDecoration(
-              labelText: 'Username',
+            decoration: InputDecoration(
+              labelText: l10n.loginUsername,
               hintText: 'alice',
-              prefixIcon: Icon(Icons.person),
+              prefixIcon: const Icon(Icons.person),
             ),
             autofillHints: const [AutofillHints.username],
             enabled: !_isLoading,
             validator: (value) {
               if (value == null || value.trim().isEmpty) {
-                return 'Please enter your username';
+                return l10n.loginUsernameRequired;
               }
               return null;
             },
@@ -412,16 +417,16 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _passwordController,
-            decoration: const InputDecoration(
-              labelText: 'Password',
-              prefixIcon: Icon(Icons.lock),
+            decoration: InputDecoration(
+              labelText: l10n.loginPassword,
+              prefixIcon: const Icon(Icons.lock),
             ),
             obscureText: true,
             autofillHints: const [AutofillHints.password],
             enabled: !_isLoading,
             validator: (value) {
               if (value == null || value.isEmpty) {
-                return 'Please enter your password';
+                return l10n.loginPasswordRequired;
               }
               return null;
             },
@@ -451,7 +456,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
                         color: Theme.of(context).colorScheme.onPrimary,
                       ),
                     )
-                  : const Text('Sign In'),
+                  : Text(l10n.loginSignIn),
             ),
           ),
         ],
@@ -517,7 +522,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
       if (result.success || !mounted) return;
       setState(() {
         _isLoading = false;
-        _errorMessage = result.error ?? 'Login failed';
+        _errorMessage = result.error ?? context.l10n.loginFailed;
       });
     });
   }
@@ -552,25 +557,29 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
     if (!launched && mounted) {
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Could not open browser for OAuth login';
+        _errorMessage = context.l10n.loginBrowserLaunchFailed;
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Single Sign-On',
+          l10n.loginSsoSection,
           style: Theme.of(context).textTheme.titleMedium
               ?.copyWith(fontWeight: FontWeight.bold),
         ),
         if (widget.identityProviders.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(
-            widget.identityProviders.map((p) => p.name).join(', '),
+            widget.identityProviders
+                .map((p) => p.name)
+                .join(l10n.loginListSeparator),
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
@@ -602,21 +611,21 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
               : const Icon(Icons.login),
           label: Text(
             _isLoading
-                ? 'Waiting for browser...'
-                : 'Continue with Single Sign-On',
+                ? l10n.loginWaitingForBrowser
+                : l10n.loginContinueWithSso,
           ),
         ),
         if (_isLoading) ...[
           const SizedBox(height: 12),
           Text(
-            'Complete the login in your browser, then return to Meteor.',
+            l10n.loginCompleteInBrowser,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: 8),
-          TextButton(onPressed: _cancelSsoLogin, child: const Text('Cancel')),
+          TextButton(onPressed: _cancelSsoLogin, child: Text(l10n.cancel)),
         ],
       ],
     );
@@ -700,7 +709,7 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
             Navigator.of(context).pop();
           },
         ),
-        title: const Text('Sign In'),
+        title: Text(context.l10n.loginSignIn),
       ),
       body: WebViewWidget(controller: _controller),
     );

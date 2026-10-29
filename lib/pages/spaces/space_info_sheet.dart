@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -31,6 +32,7 @@ class _SpaceInfoSheet extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final alias = space.canonicalAlias;
     final topic = space.topic;
+    final l10n = context.l10n;
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -74,12 +76,12 @@ class _SpaceInfoSheet extends StatelessWidget {
               children: [
                 _FactChip(
                   icon: Icons.group_outlined,
-                  label: space.membersLabel,
+                  label: space.membersLabel(l10n),
                 ),
-                _FactChip(icon: Icons.tag, label: space.childrenLabel),
+                _FactChip(icon: Icons.tag, label: space.childrenLabel(l10n)),
                 _FactChip(
                   icon: joinRuleIcon(space.joinRule),
-                  label: joinRuleLabel(space.joinRule),
+                  label: joinRuleLabel(space.joinRule, l10n),
                 ),
               ],
             ),
@@ -97,7 +99,7 @@ class _SpaceInfoSheet extends StatelessWidget {
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                 leading: const Icon(Icons.group_outlined),
-                title: const Text('Members'),
+                title: Text(l10n.spaceMembers),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () {
                   Navigator.of(context).pop();
@@ -115,7 +117,7 @@ class _SpaceInfoSheet extends StatelessWidget {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                 leading: Icon(Icons.logout, color: colorScheme.error),
                 title: Text(
-                  'Leave space',
+                  l10n.spaceLeave,
                   style: TextStyle(color: colorScheme.error),
                 ),
                 onTap: () => Navigator.of(context).pop(SpaceInfoAction.leave),
@@ -144,14 +146,26 @@ class _FactChip extends StatelessWidget {
   }
 }
 
-String joinRuleLabel(SpaceJoinRule joinRule) {
+String joinRuleLabel(SpaceJoinRule joinRule, AppLocalizations l10n) {
   return switch (joinRule) {
-    SpaceJoinRule.public => 'Public',
-    SpaceJoinRule.invite || SpaceJoinRule.private => 'Invite only',
-    SpaceJoinRule.knock => 'Ask to join',
-    SpaceJoinRule.restricted => 'Space members',
-    SpaceJoinRule.knockRestricted => 'Space members or ask',
-    SpaceJoinRule.unknown => 'Unknown access',
+    SpaceJoinRule.public => l10n.spaceJoinRulePublic,
+    SpaceJoinRule.invite || SpaceJoinRule.private => l10n.spaceJoinRuleInvite,
+    SpaceJoinRule.knock => l10n.spaceJoinRuleKnock,
+    SpaceJoinRule.restricted => l10n.spaceJoinRuleRestricted,
+    SpaceJoinRule.knockRestricted => l10n.spaceJoinRuleKnockRestricted,
+    SpaceJoinRule.unknown => l10n.spaceJoinRuleUnknown,
+  };
+}
+
+/// Describes the kind of space by its join rule, e.g. "Public space".
+String spaceKindLabel(SpaceJoinRule joinRule, AppLocalizations l10n) {
+  return switch (joinRule) {
+    SpaceJoinRule.public => l10n.spaceKindPublic,
+    SpaceJoinRule.invite || SpaceJoinRule.private => l10n.spaceKindInvite,
+    SpaceJoinRule.knock => l10n.spaceKindKnock,
+    SpaceJoinRule.restricted => l10n.spaceKindRestricted,
+    SpaceJoinRule.knockRestricted => l10n.spaceKindKnockRestricted,
+    SpaceJoinRule.unknown => l10n.spaceKindUnknown,
   };
 }
 
@@ -251,9 +265,10 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
     final colorScheme = Theme.of(context).colorScheme;
     final childRooms = _childRooms;
     final error = _error;
+    final l10n = context.l10n;
 
     return AlertDialog(
-      title: Text('Leave ${widget.space.name}?'),
+      title: Text(l10n.spaceLeaveTitle(widget.space.name)),
       content: SizedBox(
         width: 420,
         child: childRooms == null && error == null
@@ -267,11 +282,7 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (_isLastSpaceOwner)
-                      _LeaveWarning(
-                        text:
-                            "You're the only admin of this space. Nobody will "
-                            'be able to manage it after you leave.',
-                      ),
+                      _LeaveWarning(text: l10n.spaceLeaveLastAdminWarning),
                     if (childRooms != null && childRooms.isNotEmpty)
                       _LeaveRoomSelection(
                         rooms: childRooms,
@@ -296,10 +307,7 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
                         }),
                       )
                     else if (childRooms != null)
-                      const Text(
-                        "You'll stop seeing this space and its rooms you "
-                        "haven't joined.",
-                      ),
+                      Text(l10n.spaceLeaveNoRoomsMessage),
                     if (error != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 12),
@@ -315,7 +323,7 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
       actions: [
         TextButton(
           onPressed: _isLeaving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -331,12 +339,7 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
                     color: colorScheme.onError,
                   ),
                 )
-              : Text(
-                  _selectedRoomIds.isEmpty
-                      ? 'Leave space'
-                      : 'Leave space and ${_selectedRoomIds.length} '
-                            '${_selectedRoomIds.length == 1 ? 'room' : 'rooms'}',
-                ),
+              : Text(l10n.spaceLeaveWithRooms(_selectedRoomIds.length)),
         ),
       ],
     );
@@ -399,6 +402,7 @@ class _LeaveRoomSelection extends StatelessWidget {
     final selectableCount = rooms.where((entry) => !entry.isLastOwner).length;
     final allSelected =
         selectableCount > 0 && selectedRoomIds.length == selectableCount;
+    final l10n = context.l10n;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -406,11 +410,13 @@ class _LeaveRoomSelection extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(child: Text('Also leave these rooms:')),
+            Expanded(child: Text(l10n.spaceLeaveAlsoLeaveRooms)),
             if (selectableCount > 0)
               TextButton(
                 onPressed: enabled ? () => onSelectAll(!allSelected) : null,
-                child: Text(allSelected ? 'Deselect all' : 'Select all'),
+                child: Text(
+                  allSelected ? l10n.spaceDeselectAll : l10n.spaceSelectAll,
+                ),
               ),
           ],
         ),
@@ -436,7 +442,7 @@ class _LeaveRoomSelection extends StatelessWidget {
             ),
             subtitle: entry.isLastOwner
                 ? Text(
-                    "You're the only admin",
+                    l10n.spaceLastAdmin,
                     style: TextStyle(color: colorScheme.error),
                   )
                 : null,

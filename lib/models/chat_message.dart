@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/room_thread.dart';
 
@@ -24,12 +25,12 @@ class ChatMessageReaction {
 
   /// How the reaction is named in text: the emoji itself, or the shortcode of
   /// a custom image.
-  String get label {
+  String label(AppLocalizations l10n) {
     if (!isImage) {
       return key;
     }
     final name = shortcode?.trim().replaceAll(RegExp(r'^:+|:+$'), '');
-    return name == null || name.isEmpty ? 'Custom emoji' : ':$name:';
+    return name == null || name.isEmpty ? l10n.messageCustomEmoji : ':$name:';
   }
 
   factory ChatMessageReaction.fromJson(JsonMap json) {
@@ -196,26 +197,28 @@ class ChatMessage {
       ? null
       : Duration(milliseconds: audioDurationMillis!);
 
-  String get previewText {
+  String previewText(AppLocalizations l10n) {
     if (isSticker) {
-      return 'Sticker';
+      return l10n.messagePreviewSticker;
     }
     if (body.trim().isNotEmpty) {
       return body.trim().replaceAll(RegExp(r'\s+'), ' ');
     }
     if (hasImage) {
-      return 'Image';
+      return l10n.messagePreviewImage;
     }
     if (hasAudio) {
-      return isVoiceMessage ? 'Voice message' : 'Audio';
+      return isVoiceMessage
+          ? l10n.messagePreviewVoiceMessage
+          : l10n.messagePreviewAudio;
     }
     if (hasFile) {
-      return 'File: ${fileName ?? 'Attachment'}';
+      return l10n.messagePreviewFile(fileName ?? l10n.messagePreviewAttachment);
     }
     if (hasPoll) {
-      return 'Poll: ${poll!.question}';
+      return l10n.messagePreviewPoll(poll!.question);
     }
-    return 'Message';
+    return l10n.messagePreviewGeneric;
   }
 
   const ChatMessage({

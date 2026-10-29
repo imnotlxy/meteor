@@ -1,5 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/verification.dart';
+
+final l10n = lookupAppLocalizations(const Locale('en'));
 
 VerificationCancellation _cancellation({
   required String code,
@@ -23,9 +27,9 @@ void main() {
       final cancellation = _cancellation(code: 'mismatchedSas');
 
       expect(cancellation.code, VerificationCancelCode.mismatchedSas);
-      expect(cancellation.title, 'Verification cancelled');
+      expect(cancellation.title(l10n), 'Verification cancelled');
       expect(
-        cancellation.description,
+        cancellation.description(l10n),
         startsWith("@bob:example.org reported that the emoji didn't match."),
       );
       expect(cancellation.isWorthReporting, isTrue);
@@ -38,7 +42,7 @@ void main() {
       );
 
       expect(
-        cancellation.description,
+        cancellation.description(l10n),
         startsWith("You reported that the emoji didn't match."),
       );
       expect(cancellation.isWorthReporting, isTrue);
@@ -51,8 +55,25 @@ void main() {
       );
 
       expect(
-        cancellation.description,
+        cancellation.description(l10n),
         'Your other device cancelled the verification.',
+      );
+      expect(
+        cancellation.description(lookupAppLocalizations(const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'))),
+        '你的另一台设备取消了验证。',
+      );
+    });
+
+    test('localizes the other party with natural spacing', () {
+      final zh = lookupAppLocalizations(const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'));
+
+      expect(
+        _cancellation(code: 'user').description(zh),
+        '@bob:example.org 取消了验证。',
+      );
+      expect(
+        _cancellation(code: 'unknownMethod').description(l10n),
+        "@bob:example.org's app does not support emoji verification.",
       );
     });
 
@@ -72,9 +93,9 @@ void main() {
         reason: 'The other device does not support emoji verification',
       );
 
-      expect(cancellation.title, 'Verification failed');
+      expect(cancellation.title(l10n), 'Verification failed');
       expect(
-        cancellation.description,
+        cancellation.description(l10n),
         'The other device does not support emoji verification',
       );
     });

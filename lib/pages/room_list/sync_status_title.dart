@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/sync_indicator.dart';
@@ -77,11 +78,12 @@ class _SyncIndicatorLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final style = this.style ?? Theme.of(context).appBarTheme.titleTextStyle;
+    final l10n = context.l10n;
     final label = Text(switch (indicator) {
-      SyncIndicator.chats => 'Chats',
-      SyncIndicator.connecting => 'Connecting…',
-      SyncIndicator.updating => 'Updating…',
-      SyncIndicator.notSyncing => 'Not syncing',
+      SyncIndicator.chats => l10n.roomListChats,
+      SyncIndicator.connecting => l10n.syncConnectingTitle,
+      SyncIndicator.updating => l10n.syncUpdatingTitle,
+      SyncIndicator.notSyncing => l10n.syncNotSyncing,
     }, style: style);
     if (indicator == SyncIndicator.chats) {
       return label;
@@ -102,7 +104,7 @@ class _SyncIndicatorLabel extends StatelessWidget {
             ),
           );
     return Tooltip(
-      message: 'Show sync details',
+      message: l10n.syncShowDetails,
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () => _showDetails(context),
@@ -162,13 +164,13 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
     super.dispose();
   }
 
-  String? _retryLabel(SyncStatus status) {
+  String? _retryLabel(SyncStatus status, AppLocalizations l10n) {
     final retryAt = status.retryAt;
     if (status.persistent || retryAt == null) {
       return null;
     }
     final seconds = retryAt.difference(DateTime.now()).inSeconds;
-    return seconds > 0 ? 'Next attempt in ${seconds}s' : 'Retrying…';
+    return seconds > 0 ? l10n.syncNextAttemptIn(seconds) : l10n.syncRetrying;
   }
 
   @override
@@ -177,27 +179,25 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
     final colorScheme = Theme.of(context).colorScheme;
     final status = _syncIndicator.value;
     final indicator = SyncIndicator.of(status);
+    final l10n = context.l10n;
     final (title, summary) = switch (indicator) {
       SyncIndicator.notSyncing => (
-        'Not syncing',
-        status.errorDetails ??
-            status.error ??
-            'Meteor cannot sync with this homeserver.',
+        l10n.syncNotSyncing,
+        status.errorDetails ?? status.error ?? l10n.syncNotSyncingSummary,
       ),
       SyncIndicator.updating => (
-        'Updating',
-        'Fetching the latest changes from your homeserver.',
+        l10n.syncUpdatingDetailsTitle,
+        l10n.syncUpdatingSummary,
       ),
       SyncIndicator.connecting || SyncIndicator.chats => (
-        'Connecting',
-        'Your chats may be out of date until Meteor reconnects. It keeps '
-            'trying automatically.',
+        l10n.syncConnectingDetailsTitle,
+        l10n.syncConnectingSummary,
       ),
     };
     final details = indicator == SyncIndicator.notSyncing
         ? null
         : status.errorDetails ?? status.error;
-    final retryLabel = _retryLabel(status);
+    final retryLabel = _retryLabel(status, l10n);
     final mutedStyle = textTheme.bodySmall?.copyWith(
       color: colorScheme.onSurfaceVariant,
     );
@@ -222,12 +222,14 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(l10n.close),
         ),
         TextButton(
           onPressed: () => unawaited(Hub.retrySyncNow()),
           child: Text(
-            indicator == SyncIndicator.notSyncing ? 'Check again' : 'Retry now',
+            indicator == SyncIndicator.notSyncing
+                ? l10n.syncCheckAgain
+                : l10n.syncRetryNow,
           ),
         ),
       ],

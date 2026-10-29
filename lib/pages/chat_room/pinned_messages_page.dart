@@ -53,9 +53,10 @@ class _PinnedMessagesPageState extends State<_PinnedMessagesPage> {
   @override
   Widget build(BuildContext context) {
     final pins = _pinnedMessages.newestFirst;
+    final l10n = context.l10n;
     final title = pins.isEmpty
-        ? 'Pinned messages'
-        : '${pins.length} pinned ${pins.length == 1 ? 'message' : 'messages'}';
+        ? l10n.pinnedMessagesTitle
+        : l10n.pinnedMessagesCount(pins.length);
 
     return Scaffold(
       appBar: AppBar(title: Text(title)),
@@ -70,7 +71,7 @@ class _PinnedMessagesPageState extends State<_PinnedMessagesPage> {
                 return _PinnedMessageTile(
                   roomId: widget.roomId,
                   pinned: pinned,
-                  preview: _pinnedMessages.previewTextOf(pinned),
+                  preview: _pinnedMessages.previewTextOf(pinned, l10n),
                   canUnpin: _pinnedMessages.canPin,
                   isUnpinning: _unpinningEventIds.contains(pinned.eventId),
                   onTap: pinned.message == null
@@ -104,11 +105,13 @@ class _PinnedMessagesEmptyState extends StatelessWidget {
               color: colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: 16),
-            Text('No pinned messages', style: textTheme.titleMedium),
+            Text(
+              context.l10n.pinnedMessagesEmptyTitle,
+              style: textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             Text(
-              'Pin important messages from their menu so everyone in the '
-              'room can find them here.',
+              context.l10n.pinnedMessagesEmptyDetail,
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,
@@ -168,15 +171,21 @@ class _PinnedMessageTile extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              message?.senderName ?? 'Pinned message',
+              message?.senderName ?? context.l10n.pinnedMessageFallbackTitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
           if (message != null)
             Text(
-              '${formatDaySeparatorLabel(message.timestamp, DateTime.now())} '
-              '${formatMessageTime(message.timestamp)}',
+              context.l10n.pinnedMessageDateTime(
+                formatDaySeparatorLabel(
+                  message.timestamp,
+                  DateTime.now(),
+                  context.l10n,
+                ),
+                formatMessageTime(message.timestamp),
+              ),
               style: Theme.of(context).textTheme.labelSmall
                   ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
@@ -214,7 +223,7 @@ class _PinnedMessageTile extends StatelessWidget {
           : TextButton.icon(
               onPressed: onUnpin,
               icon: const Icon(Icons.push_pin_outlined, size: 18),
-              label: const Text('Unpin'),
+              label: Text(context.l10n.pinnedUnpin),
             ),
     );
   }

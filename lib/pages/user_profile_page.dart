@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
@@ -172,7 +173,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     setState(() {
       _isStartingVerification = false;
     });
-    _showSnackBar(error ?? 'Verification request sent');
+    _showSnackBar(error ?? context.l10n.userProfileVerificationRequestSent);
     _refreshVerificationStatus();
   }
 
@@ -197,19 +198,16 @@ class _UserProfilePageState extends State<UserProfilePage> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Block user?'),
-          content: Text(
-            'Messages and invitations from $_profileName will be ignored. '
-            'This does not remove them from shared rooms.',
-          ),
+          title: Text(context.l10n.userProfileBlockTitle),
+          content: Text(context.l10n.userProfileBlockDescription(_profileName)),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.l10n.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Block'),
+              child: Text(context.l10n.userProfileBlock),
             ),
           ],
         ),
@@ -236,18 +234,19 @@ class _UserProfilePageState extends State<UserProfilePage> {
         _isIgnored = ignored;
       }
     });
-    _showSnackBar(error ?? (ignored ? 'User blocked' : 'User unblocked'));
+    _showSnackBar(
+      error ??
+          (ignored
+              ? context.l10n.userProfileUserBlocked
+              : context.l10n.userProfileUserUnblocked),
+    );
   }
 
   Future<void> _copyMatrixId() async {
     await Clipboard.setData(ClipboardData(text: widget.userId));
     if (mounted) {
-      _showSnackBar('Matrix ID copied');
+      _showSnackBar(context.l10n.userProfileMatrixIdCopied);
     }
-  }
-
-  void _showUnavailableAction(String label) {
-    _showSnackBar('$label is coming soon');
   }
 
   void _showSnackBar(String message) {
@@ -258,16 +257,17 @@ class _UserProfilePageState extends State<UserProfilePage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        title: const Text('Profile'),
+        title: Text(l10n.userProfileTitle),
         actions: [
           IconButton(
-            tooltip: 'Share',
+            tooltip: l10n.userProfileShare,
             icon: const Icon(Icons.ios_share_rounded),
-            onPressed: () => _showUnavailableAction('Share'),
+            onPressed: () => _showSnackBar(l10n.userProfileShareComingSoon),
           ),
         ],
       ),
@@ -584,7 +584,11 @@ class _IgnoredUserAction extends StatelessWidget {
               : Icons.person_off_outlined,
           color: colorScheme.onSurfaceVariant,
         ),
-        title: Text(isIgnored ? 'Unblock user' : 'Block user'),
+        title: Text(
+          isIgnored
+              ? context.l10n.userProfileUnblockUser
+              : context.l10n.userProfileBlockUser,
+        ),
         trailing: isLoading || isChanging
             ? const SizedBox.square(
                 dimension: 20,
@@ -619,6 +623,7 @@ class _ProfileActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isVerified = verificationStatus == UserVerificationStatus.verified;
+    final l10n = context.l10n;
 
     return Row(
       children: [
@@ -633,7 +638,11 @@ class _ProfileActionRow extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.chat_bubble_rounded),
-              label: Text(isOpeningDirectChat ? 'Opening…' : 'Message'),
+              label: Text(
+                isOpeningDirectChat
+                    ? l10n.userProfileOpening
+                    : l10n.userProfileMessage,
+              ),
             ),
           ),
         ),
@@ -655,10 +664,10 @@ class _ProfileActionRow extends StatelessWidget {
                     ),
               label: Text(
                 isStartingVerification
-                    ? 'Starting…'
+                    ? l10n.userProfileStartingVerification
                     : isVerified
-                    ? 'Verified'
-                    : 'Verify',
+                    ? l10n.userProfileVerified
+                    : l10n.userProfileVerify,
               ),
             ),
           ),

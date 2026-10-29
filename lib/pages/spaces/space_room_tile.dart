@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/widgets/avatar.dart';
 
@@ -98,11 +99,12 @@ class _RoomFacts extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final facts = [
-      if (room.isSpace) 'Space',
-      if (room.isSpace) room.childrenLabel,
-      room.membersLabel,
-      if (room.suggested) 'Suggested',
+      if (room.isSpace) l10n.spaceRoomFactSpace,
+      if (room.isSpace) room.childrenLabel(l10n),
+      room.membersLabel(l10n),
+      if (room.suggested) l10n.spaceRoomFactSuggested,
     ];
 
     return Row(
@@ -115,7 +117,7 @@ class _RoomFacts extends StatelessWidget {
         const SizedBox(width: 4),
         Expanded(
           child: Text(
-            facts.join(' · '),
+            facts.join(l10n.spaceFactSeparator),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall
@@ -149,7 +151,7 @@ class _SpaceRoomTrailing extends StatelessWidget {
       );
     }
 
-    final label = spaceRoomJoinLabel(room);
+    final label = spaceRoomJoinLabel(room, context.l10n);
     if (label == null) {
       return room.isSpace
           ? Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant)
@@ -170,17 +172,17 @@ class _SpaceRoomTrailing extends StatelessWidget {
 
 /// The label of the membership action for a room the user is not in, or null
 /// when they already are.
-String? spaceRoomJoinLabel(SpaceRoom room) {
+String? spaceRoomJoinLabel(SpaceRoom room, AppLocalizations l10n) {
   return switch (room.membership) {
     SpaceRoomMembership.joined => null,
-    SpaceRoomMembership.invited => 'Accept',
-    SpaceRoomMembership.knocked => 'Requested',
-    SpaceRoomMembership.banned => 'Banned',
+    SpaceRoomMembership.invited => l10n.spaceRoomAcceptInvite,
+    SpaceRoomMembership.knocked => l10n.spaceRoomRequested,
+    SpaceRoomMembership.banned => l10n.spaceRoomBanned,
     SpaceRoomMembership.left ||
     SpaceRoomMembership.none => switch (room.joinAction) {
-      SpaceJoinAction.join || SpaceJoinAction.joinOrKnock => 'Join',
-      SpaceJoinAction.knock => 'Ask to join',
-      SpaceJoinAction.unavailable => 'Invite only',
+      SpaceJoinAction.join || SpaceJoinAction.joinOrKnock => l10n.spaceRoomJoin,
+      SpaceJoinAction.knock => l10n.spaceRoomAskToJoin,
+      SpaceJoinAction.unavailable => l10n.spaceRoomInviteOnly,
     },
   };
 }
