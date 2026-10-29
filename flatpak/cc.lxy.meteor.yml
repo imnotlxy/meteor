@@ -72,6 +72,9 @@ modules:
         PUB_CACHE: /run/build/meteor/.pub-cache
         CARGO_HOME: /run/build/meteor/.cargo
     build-commands:
+      # The shallow clone carries no tags, so Flutter would report its version
+      # as 0.0.0-unknown and fail SDK constraints; keep in sync with the source tag.
+      - git -C flutter-sdk tag -f 3.47.8
       - flutter --suppress-analytics build linux --release
       - cp -r build/linux/*/release/bundle /app/meteor
       - install -d /app/bin
@@ -100,4 +103,3 @@ modules:
         tag: 3.47.8
         commit: 737ba8f885dc774b53b442759999a312c9461e4e
         dest: flutter-sdk
-        disable-shallow-clone: true
