@@ -147,6 +147,65 @@ void main() {
       expect(decode({'type': 'somethingNew'}).describe(en), 'Message');
     });
 
+    test('words media previews from their caption or kind', () {
+      MessagePreview decode(Map<String, Object?> json) =>
+          MessagePreview.fromJson(json);
+      const thumbnail = {
+        'source': '{"url":"mxc://localhost/a"}',
+        'thumbnailSource': null,
+        'blurhash': null,
+        'isSpoiler': true,
+      };
+
+      final captioned = decode({
+        'type': 'image',
+        'caption': 'Sunset',
+        'thumbnail': thumbnail,
+      });
+      expect(captioned.describe(en), 'Sunset');
+      expect(captioned.thumbnail?.source, '{"url":"mxc://localhost/a"}');
+      expect(captioned.thumbnail?.isSpoiler, isTrue);
+      expect(
+        decode({'type': 'image', 'caption': null, 'thumbnail': null}).thumbnail,
+        isNull,
+      );
+      expect(decode({'type': 'image', 'caption': null}).describe(zh), '图片');
+      expect(decode({'type': 'video', 'caption': null}).describe(en), 'Video');
+      expect(decode({'type': 'video', 'caption': null}).describe(zh), '视频');
+      expect(
+        decode({'type': 'sticker', 'body': '😺', 'thumbnail': thumbnail})
+            .describe(en),
+        '😺 Sticker',
+      );
+      expect(decode({'type': 'sticker', 'body': null}).describe(zh), '贴纸');
+    });
+
+    test('decodes custom emoticon spans of a text preview', () {
+      final preview = MessagePreview.fromJson({
+        'type': 'text',
+        'body': 'Party :party:',
+        'spans': [
+          {'type': 'text', 'text': 'Party '},
+          {
+            'type': 'emoticon',
+            'url': 'mxc://localhost/party',
+            'shortcode': ':party:',
+          },
+        ],
+      });
+
+      expect(preview.describe(en), 'Party :party:');
+      expect(preview.spans.map((span) => span.text), ['Party ', ':party:']);
+      expect(preview.spans.map((span) => span.emoticonUrl), [
+        null,
+        'mxc://localhost/party',
+      ]);
+      expect(
+        MessagePreview.fromJson({'type': 'text', 'body': 'hi'}).spans,
+        isEmpty,
+      );
+    });
+
     test('decodes a room list preview of a room event', () {
       final brief = RoomMessageBrief.fromJson({
         'preview': {

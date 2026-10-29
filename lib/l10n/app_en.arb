@@ -1918,6 +1918,19 @@
   "@messagePreviewImage": {
     "description": "One-line preview of an image message."
   },
+  "messagePreviewVideo": "Video",
+  "@messagePreviewVideo": {
+    "description": "One-line preview of a video message without a caption."
+  },
+  "messagePreviewStickerWithDescription": "{description} Sticker",
+  "@messagePreviewStickerWithDescription": {
+    "description": "One-line preview of a sticker that has a description, usually an emoji.",
+    "placeholders": {
+      "description": {
+        "type": "String"
+      }
+    }
+  },
   "messagePreviewVoiceMessage": "Voice message",
   "messagePreviewAudio": "Audio",
   "messagePreviewFile": "File: {fileName}",

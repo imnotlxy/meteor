@@ -9,6 +9,7 @@ mod media;
 mod messages;
 mod pinned_messages;
 mod presence;
+mod preview_emoticons;
 mod push;
 mod reaction_shortcodes;
 mod room_events;

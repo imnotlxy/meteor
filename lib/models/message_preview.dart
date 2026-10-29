@@ -230,6 +230,7 @@ class RoomEvent {
 enum MessagePreviewType {
   text,
   image,
+  video,
   audio,
   voiceMessage,
   file,
@@ -246,13 +247,76 @@ enum MessagePreviewType {
   unknown,
 }
 
+/// Media drawn as a small thumbnail in front of a preview, decoded from
+/// `PreviewThumbnailData`.
+class PreviewThumbnail {
+  /// `MediaSource` JSON, loaded like `ChatMessage.imageSource`.
+  final String source;
+  final String? thumbnailSource;
+  final String? blurhash;
+
+  /// The media is behind a spoiler and must not be shown in the clear.
+  final bool isSpoiler;
+
+  const PreviewThumbnail({
+    required this.source,
+    this.thumbnailSource,
+    this.blurhash,
+    this.isSpoiler = false,
+  });
+
+  factory PreviewThumbnail.fromJson(JsonMap json) => PreviewThumbnail(
+    source: json.string('source'),
+    thumbnailSource: json.stringOrNull('thumbnailSource'),
+    blurhash: json.stringOrNull('blurhash'),
+    isSpoiler: json.boolean('isSpoiler'),
+  );
+}
+
+/// A run of a text preview, decoded from `PreviewTextSpanData`: plain text
+/// when [emoticonUrl] is null, otherwise a custom emoticon whose [text] is
+/// its shortcode.
+class PreviewTextSpan {
+  final String text;
+  final String? emoticonUrl;
+
+  const PreviewTextSpan.text(this.text) : emoticonUrl = null;
+
+  const PreviewTextSpan.emoticon({
+    required String url,
+    required String shortcode,
+  }) : text = shortcode,
+       emoticonUrl = url;
+
+  factory PreviewTextSpan.fromJson(JsonMap json) {
+    if (json.string('type') == 'emoticon') {
+      return PreviewTextSpan.emoticon(
+        url: json.string('url'),
+        shortcode: json.string('shortcode'),
+      );
+    }
+    return PreviewTextSpan.text(json.stringOrNull('text') ?? '');
+  }
+}
+
 /// Single-line summary of an event for the room list, thread previews and
 /// notifications. Rust only describes the event; [describe] words it.
 class MessagePreview {
   final MessagePreviewType type;
 
-  /// Text of a [MessagePreviewType.text] preview.
+  /// Text of a [MessagePreviewType.text] preview, or the description of a
+  /// [MessagePreviewType.sticker].
   final String? body;
+
+  /// Runs of a [MessagePreviewType.text] preview with custom emoticons;
+  /// empty for plain text.
+  final List<PreviewTextSpan> spans;
+
+  /// Caption of a [MessagePreviewType.image] or [MessagePreviewType.video].
+  final String? caption;
+
+  /// Picture of an image, video or sticker preview.
+  final PreviewThumbnail? thumbnail;
 
   /// File name of a [MessagePreviewType.file] preview.
   final String? fileName;
@@ -266,13 +330,18 @@ class MessagePreview {
   const MessagePreview({
     required this.type,
     this.body,
+    this.spans = const [],
+    this.caption,
+    this.thumbnail,
     this.fileName,
     this.question,
     this.event,
   });
 
-  const MessagePreview.text(String this.body)
+  const MessagePreview.text(String this.body, {this.spans = const []})
     : type = MessagePreviewType.text,
+      caption = null,
+      thumbnail = null,
       fileName = null,
       question = null,
       event = null;
@@ -280,18 +349,29 @@ class MessagePreview {
   const MessagePreview.roomEvent(RoomEvent this.event)
     : type = MessagePreviewType.roomEvent,
       body = null,
+      spans = const [],
+      caption = null,
+      thumbnail = null,
       fileName = null,
       question = null;
 
   factory MessagePreview.fromJson(JsonMap json) {
     final type = json.string('type');
     final event = json.mapOrNull('event');
+    final thumbnail = json.mapOrNull('thumbnail');
     return MessagePreview(
       type: MessagePreviewType.values.firstWhere(
         (value) => value.name == type,
         orElse: () => MessagePreviewType.unknown,
       ),
       body: json.stringOrNull('body'),
+      spans: json['spans'] == null
+          ? const []
+          : json.list('spans', PreviewTextSpan.fromJson),
+      caption: json.stringOrNull('caption'),
+      thumbnail: thumbnail == null
+          ? null
+          : PreviewThumbnail.fromJson(thumbnail),
       fileName: json.stringOrNull('name'),
       question: json.stringOrNull('question'),
       event: event == null ? null : RoomEvent.fromJson(event),
@@ -303,13 +383,19 @@ class MessagePreview {
   String describe(AppLocalizations l10n) {
     return switch (type) {
       MessagePreviewType.text => body ?? '',
-      MessagePreviewType.image => l10n.messagePreviewImage,
+      MessagePreviewType.image => caption ?? l10n.messagePreviewImage,
+      MessagePreviewType.video => caption ?? l10n.messagePreviewVideo,
       MessagePreviewType.audio => l10n.messagePreviewAudio,
       MessagePreviewType.voiceMessage => l10n.messagePreviewVoiceMessage,
       MessagePreviewType.file => l10n.messagePreviewFile(
         fileName ?? l10n.messagePreviewAttachment,
       ),
-      MessagePreviewType.sticker => l10n.messagePreviewSticker,
+      MessagePreviewType.sticker => switch (body) {
+        final description? => l10n.messagePreviewStickerWithDescription(
+          description,
+        ),
+        null => l10n.messagePreviewSticker,
+      },
       MessagePreviewType.poll => l10n.messagePreviewPoll(question ?? ''),
       MessagePreviewType.unableToDecrypt => l10n.messagePreviewUnableToDecrypt,
       MessagePreviewType.encrypted => l10n.messagePreviewEncrypted,

@@ -1,7 +1,8 @@
 //! Paginated list of a room's threads, backed by the SDK's `ThreadListService`.
 
 use super::{
-    room_latest_message::room_preview_from_msgtype, session::current_client,
+    room_latest_message::{MediaPreviewHints, room_preview_from_msgtype},
+    session::current_client,
     timeline_projection::thread_event_preview,
 };
 use crate::dto::{MessagePreviewData, RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
@@ -164,7 +165,11 @@ async fn fetch_latest_reply(
         SyncMessageLikeEvent::Original(message),
     ))) = event.raw().deserialize()
     {
-        preview.preview = room_preview_from_msgtype(&message.content.msgtype, false);
+        preview.preview = room_preview_from_msgtype(
+            &message.content.msgtype,
+            false,
+            &MediaPreviewHints::from_raw_event(event.raw()),
+        );
     }
     Some(preview)
 }

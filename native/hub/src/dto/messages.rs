@@ -82,6 +82,10 @@ pub struct ChatMessageData {
     pub send_state: Option<ChatMessageSendState>,
     /// Identifies a local echo for retry/discard until the remote echo arrives.
     pub transaction_id: Option<String>,
+    /// The room list preview when this is the room's last message; Dart
+    /// renders bubbles from the fields above instead.
+    #[serde(skip)]
+    pub preview: MessagePreviewData,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

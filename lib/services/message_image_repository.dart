@@ -1,21 +1,37 @@
-part of 'chat_room_page.dart';
+import 'package:flutter/foundation.dart';
+import 'package:meteor/services/native/hub.dart';
 
-typedef _MessageImageChangeListener = void Function();
+typedef MessageImageChangeListener = void Function();
 
-class _MessageImageRepository {
+/// In-memory cache of message images (timeline bubbles, the gallery, pinned
+/// messages and room list thumbnails), keyed by room and media source, with
+/// request deduplication and a retry backoff for failed downloads.
+class MessageImageRepository {
   static const Duration retryDelay = Duration(seconds: 10);
   static const Duration pendingTimeout = Duration(seconds: 25);
-  static final _MessageImageRepository instance = _MessageImageRepository._();
+  static final MessageImageRepository instance = MessageImageRepository._();
 
   final Map<String, Uint8List> _cache = <String, Uint8List>{};
   final Map<String, int> _cacheLongSideByKey = <String, int>{};
   final Map<String, DateTime> _pendingAtByKey = <String, DateTime>{};
   final Map<String, int> _pendingLongSideByKey = <String, int>{};
   final Map<String, DateTime> _failedAtByKey = <String, DateTime>{};
-  final Map<String, Set<_MessageImageChangeListener>> _listeners =
-      <String, Set<_MessageImageChangeListener>>{};
+  final Map<String, Set<MessageImageChangeListener>> _listeners =
+      <String, Set<MessageImageChangeListener>>{};
 
-  _MessageImageRepository._();
+  /// Downloads an image; replaceable so widget tests can run without Rust.
+  @visibleForTesting
+  Future<Uint8List?> Function({
+    required String roomId,
+    required String imageSource,
+    required String? imageThumbnailSource,
+    required int width,
+    required int height,
+    required bool original,
+  })
+  fetcher = Hub.messageImage;
+
+  MessageImageRepository._();
 
   String buildKey(String roomId, String imageSource) {
     return '$roomId|$imageSource';
@@ -45,12 +61,12 @@ class _MessageImageRepository {
     return _failedAtByKey.containsKey(key);
   }
 
-  _MessageImageSubscription watch(
+  MessageImageSubscription watch(
     String key,
-    _MessageImageChangeListener listener,
+    MessageImageChangeListener listener,
   ) {
-    (_listeners[key] ??= <_MessageImageChangeListener>{}).add(listener);
-    return _MessageImageSubscription(() {
+    (_listeners[key] ??= <MessageImageChangeListener>{}).add(listener);
+    return MessageImageSubscription(() {
       final listeners = _listeners[key];
       if (listeners == null) {
         return;
@@ -98,7 +114,7 @@ class _MessageImageRepository {
 
     Uint8List? bytes;
     try {
-      bytes = await Hub.messageImage(
+      bytes = await fetcher(
         roomId: roomId,
         imageSource: imageSource,
         imageThumbnailSource: imageThumbnailSource,
@@ -134,16 +150,16 @@ class _MessageImageRepository {
       return;
     }
 
-    for (final listener in List<_MessageImageChangeListener>.of(listeners)) {
+    for (final listener in List<MessageImageChangeListener>.of(listeners)) {
       listener();
     }
   }
 }
 
-class _MessageImageSubscription {
+class MessageImageSubscription {
   final VoidCallback _cancel;
 
-  _MessageImageSubscription(this._cancel);
+  MessageImageSubscription(this._cancel);
 
   void cancel() {
     _cancel();

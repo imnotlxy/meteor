@@ -107,7 +107,7 @@ class _PinnedMessagesBanner extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               if (message != null && imageSource != null) ...[
-                _MessageImagePreview(
+                MessageImagePreview(
                   roomId: roomId,
                   imageSource: imageSource,
                   imageThumbnailSource: message.imageThumbnailSource,

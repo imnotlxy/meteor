@@ -193,7 +193,7 @@ class _PinnedMessageTile extends StatelessWidget {
       subtitle: Row(
         children: [
           if (message != null && imageSource != null) ...[
-            _MessageImagePreview(
+            MessageImagePreview(
               roomId: roomId,
               imageSource: imageSource,
               imageThumbnailSource: message.imageThumbnailSource,

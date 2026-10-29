@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/services/message_image_repository.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
@@ -21,12 +22,21 @@ void main() {
     tester.view.physicalSize = const Size(720, 1280);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
+    const roomId = '!gallery-gestures:test';
+    const imageCount = 5;
+    final repository = MessageImageRepository.instance;
+    for (var i = 0; i < imageCount; i++) {
+      repository.seedForTesting(
+        repository.buildKey(roomId, 'mxc://test/$i'),
+        _transparentPng,
+      );
+    }
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: appLocalizationsDelegates,
         home: imageGalleryForTesting(
-          roomId: '!gallery-gestures:test',
-          images: List.filled(5, _transparentPng),
+          roomId: roomId,
+          imageCount: imageCount,
           initialIndex: 2,
         ),
       ),

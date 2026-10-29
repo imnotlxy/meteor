@@ -5,7 +5,7 @@ use super::{
     messages::{is_forwardable, message_type_supports_edit},
     reaction_shortcodes::reaction_group_shortcode,
     room_events::{RoomEventDraft, membership_event, other_state_event, profile_event},
-    room_latest_message::room_preview_from_msgtype,
+    room_latest_message::{MediaPreviewHints, room_preview_from_msgtype, sticker_preview},
     spoilers::{
         MediaSpoiler, forget_pending_media_spoiler, media_spoiler_from_event_json,
         pending_media_spoiler, spoiler_safe_body,
@@ -13,7 +13,7 @@ use super::{
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
-    ChatPollData, ChatThreadSummaryData, MessagePreviewData, ThreadEventPreviewData,
+    ChatPollData, ChatThreadSummaryData, MessagePreviewData, RoomEventData, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -260,6 +260,7 @@ pub(super) fn timeline_item_to_chat_message(
         .map(ToString::to_string)
         .collect();
     let reply_to_event_id = reply_to_event_id(event);
+    let is_poll = poll_state.is_some() || poll_preview.is_some();
     let poll = poll_state
         .map(|poll_state| chat_poll_data_from_state(poll_state, own_user_id))
         .or_else(|| {
@@ -279,6 +280,16 @@ pub(super) fn timeline_item_to_chat_message(
                 .or_else(|| event.original_json().and_then(blurhash_from_raw_event))
         })
     });
+
+    let preview = chat_message_preview(
+        content,
+        room_event.as_ref(),
+        is_poll.then_some(body.as_str()),
+        &MediaPreviewHints {
+            is_spoiler: media_spoiler.is_some(),
+            blurhash: image_blurhash.clone(),
+        },
+    );
 
     Some(ChatMessageData {
         id,
@@ -339,7 +350,38 @@ pub(super) fn timeline_item_to_chat_message(
             .send_state()
             .and_then(|state| chat_message_send_state(state, send_queue_paused)),
         transaction_id: event.transaction_id().map(ToString::to_string),
+        preview,
     })
+}
+
+/// Must agree with the event cache scan in `room_latest_message`, which
+/// previews rooms whose timeline is not open.
+fn chat_message_preview(
+    content: &TimelineItemContent,
+    room_event: Option<&RoomEventData>,
+    poll_question: Option<&str>,
+    hints: &MediaPreviewHints,
+) -> MessagePreviewData {
+    if let Some(event) = room_event {
+        return MessagePreviewData::RoomEvent {
+            event: event.clone(),
+        };
+    }
+    if content.is_unable_to_decrypt() {
+        return MessagePreviewData::UnableToDecrypt;
+    }
+    if let Some(message) = content.as_message() {
+        return room_preview_from_msgtype(message.msgtype(), message.is_edited(), hints);
+    }
+    if let Some(sticker) = content.as_sticker() {
+        return sticker_preview(sticker.content());
+    }
+    if let Some(question) = poll_question {
+        return MessagePreviewData::Poll {
+            question: question.to_owned(),
+        };
+    }
+    MessagePreviewData::Message
 }
 
 /// A recoverable failure keeps the request queued and the room's send queue
@@ -426,7 +468,11 @@ pub(super) fn thread_event_preview(
 /// Preview of an event shown outside the timeline, like the room list preview.
 fn content_preview(content: &TimelineItemContent) -> MessagePreviewData {
     if let Some(message) = content.as_message() {
-        room_preview_from_msgtype(message.msgtype(), message.is_edited())
+        room_preview_from_msgtype(
+            message.msgtype(),
+            message.is_edited(),
+            &MediaPreviewHints::default(),
+        )
     } else if let Some(poll) = content.as_poll() {
         MessagePreviewData::Poll {
             question: poll.results().question,
@@ -435,8 +481,8 @@ fn content_preview(content: &TimelineItemContent) -> MessagePreviewData {
         MessagePreviewData::UnableToDecrypt
     } else if content.is_redacted() {
         MessagePreviewData::Deleted
-    } else if content.as_sticker().is_some() {
-        MessagePreviewData::Sticker
+    } else if let Some(sticker) = content.as_sticker() {
+        sticker_preview(sticker.content())
     } else {
         MessagePreviewData::Message
     }

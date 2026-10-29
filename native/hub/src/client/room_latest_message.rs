@@ -7,11 +7,13 @@
 //! cache is scanned with the same visibility rules as the timeline projection,
 //! and the SDK `latest_event` is only a fallback for rooms without cached events.
 
+use super::blurhash::{blurhash_from_raw_event, valid_blurhash};
+use super::preview_emoticons::{emoticon_spans, spans_plain_text};
 use super::room_events::{RoomEventDraft, sync_state_event};
-use super::spoilers::spoiler_safe_body;
+use super::spoilers::{media_spoiler_from_event_json, spoiler_safe_body};
 use super::timeline::cached_last_message;
 use super::timeline_projection::poll_question_from_event_json;
-use crate::dto::{ChatMessageData, MessagePreviewData, RoomMessageBriefData};
+use crate::dto::{MessagePreviewData, PreviewThumbnailData, RoomMessageBriefData};
 use matrix_sdk::{
     Room,
     deserialized_responses::TimelineEvent,
@@ -21,13 +23,35 @@ use matrix_sdk::{
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
             room::{
-                message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
+                MediaSource,
+                message::{FormattedBody, MessageType, OriginalSyncRoomMessageEvent, Relation},
                 redaction::SyncRoomRedactionEvent,
             },
+            sticker::StickerEventContent,
         },
+        serde::Raw,
     },
 };
 use std::collections::{HashMap, HashSet};
+
+/// What a media thumbnail needs beyond the message content: ruma models
+/// neither MSC4193 spoilers nor the stable blurhash field.
+#[derive(Default)]
+pub(super) struct MediaPreviewHints {
+    pub(super) is_spoiler: bool,
+    pub(super) blurhash: Option<String>,
+}
+
+impl MediaPreviewHints {
+    /// The spoiler flag belongs to the media, so callers pass the original
+    /// event even when previewing an edit.
+    pub(super) fn from_raw_event(raw: &Raw<AnySyncTimelineEvent>) -> Self {
+        Self {
+            is_spoiler: media_spoiler_from_event_json(raw.json().get()).is_some(),
+            blurhash: blurhash_from_raw_event(raw),
+        }
+    }
+}
 
 struct LatestVisibleEvent {
     preview: LatestPreview,
@@ -113,7 +137,7 @@ fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
 async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMessageBriefData> {
     let latest_message = cached_last_message(room_id).await?;
     Some(RoomMessageBriefData {
-        preview: room_preview_from_chat_message(&latest_message),
+        preview: latest_message.preview.clone(),
         timestamp_millis: latest_message.timestamp_millis,
         sender_id: latest_message.sender_id.clone(),
         sender_name: latest_message.sender_name.clone(),
@@ -142,7 +166,11 @@ fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleE
     }
     let (_, edited_msgtype) = scan_state.latest_edit_for_event.into_iter().next()?;
     Some(LatestVisibleEvent {
-        preview: LatestPreview::Message(room_preview_from_msgtype(&edited_msgtype, true)),
+        preview: LatestPreview::Message(room_preview_from_msgtype(
+            &edited_msgtype,
+            true,
+            &MediaPreviewHints::from_raw_event(event.raw()),
+        )),
         sender_id: event.sender()?.to_string(),
         timestamp_millis: event_timestamp_millis(event),
     })
@@ -208,11 +236,11 @@ fn visible_message_like_content(
 ) -> Option<MessagePreviewData> {
     match message_like {
         AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
-            visible_room_message_content(message, scan_state)
+            visible_room_message_content(message, event.raw(), scan_state)
         }
         AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
             (!scan_state.redacted_event_ids.contains(&sticker.event_id))
-                .then_some(MessagePreviewData::Sticker)
+                .then(|| sticker_preview(&sticker.content))
         }
         AnySyncMessageLikeEvent::RoomRedaction(SyncRoomRedactionEvent::Original(redaction)) => {
             if let Some(redacts) = redaction.redacts.or(redaction.content.redacts) {
@@ -230,6 +258,7 @@ fn visible_message_like_content(
 
 fn visible_room_message_content(
     message: OriginalSyncRoomMessageEvent,
+    raw: &Raw<AnySyncTimelineEvent>,
     scan_state: &mut ScanState,
 ) -> Option<MessagePreviewData> {
     if scan_state.redacted_event_ids.contains(&message.event_id) {
@@ -254,17 +283,52 @@ fn visible_room_message_content(
     let edited_msgtype = scan_state.latest_edit_for_event.remove(&message.event_id);
     let is_edited = edited_msgtype.is_some();
     let msgtype = edited_msgtype.unwrap_or(message.content.msgtype);
-    Some(room_preview_from_msgtype(&msgtype, is_edited))
+    Some(room_preview_from_msgtype(
+        &msgtype,
+        is_edited,
+        &MediaPreviewHints::from_raw_event(raw),
+    ))
 }
 
-/// Mirrors `room_preview_from_chat_message` for a message that has not been
-/// projected into a `ChatMessageData`.
+/// The preview of a message's content, shared by the room list (from both
+/// the open timeline and the event cache), thread previews and notifications.
 pub(super) fn room_preview_from_msgtype(
     msgtype: &MessageType,
     is_edited: bool,
+    hints: &MediaPreviewHints,
 ) -> MessagePreviewData {
+    match msgtype {
+        MessageType::Image(image) => {
+            let info = image.info.as_deref();
+            return MessagePreviewData::Image {
+                caption: media_caption(image.caption(), image.formatted_caption(), is_edited),
+                thumbnail: preview_thumbnail(
+                    &image.source,
+                    info.and_then(|info| info.thumbnail_source.as_ref()),
+                    info.and_then(|info| info.blurhash.as_deref()),
+                    hints,
+                ),
+            };
+        }
+        MessageType::Video(video) => {
+            let info = video.info.as_deref();
+            return MessagePreviewData::Video {
+                caption: media_caption(video.caption(), video.formatted_caption(), is_edited),
+                thumbnail: info
+                    .and_then(|info| info.thumbnail_source.as_ref())
+                    .and_then(|thumbnail| {
+                        preview_thumbnail(
+                            thumbnail,
+                            None,
+                            info.and_then(|info| info.blurhash.as_deref()),
+                            hints,
+                        )
+                    }),
+            };
+        }
+        _ => {}
+    }
     let (body, formatted) = match msgtype {
-        MessageType::Image(image) => (image.caption().unwrap_or(""), image.formatted_caption()),
         MessageType::Audio(audio) => (audio.caption().unwrap_or(""), audio.formatted_caption()),
         MessageType::File(file) => (file.caption().unwrap_or(""), file.formatted_caption()),
         MessageType::Text(text) => (text.body.as_str(), text.formatted.as_ref()),
@@ -272,16 +336,19 @@ pub(super) fn room_preview_from_msgtype(
         MessageType::Emote(emote) => (emote.body.as_str(), emote.formatted.as_ref()),
         other => (other.body(), None),
     };
-    let html = formatted
-        .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
-        .map(|formatted| formatted.body.as_str());
+    let html = html_body(formatted);
+    if let Some(spans) = html.and_then(emoticon_spans) {
+        let body = spans_plain_text(&spans);
+        if !body.is_empty() {
+            return MessagePreviewData::Text { body, spans };
+        }
+    }
     let body = spoiler_safe_body(body, html);
     let body = body.trim();
     if !body.is_empty() {
         return text_preview(body, is_edited);
     }
     match msgtype {
-        MessageType::Image(_) => MessagePreviewData::Image,
         MessageType::Audio(audio) => audio_preview(audio.voice.is_some()),
         MessageType::File(file) => MessagePreviewData::File {
             name: file.filename().to_owned(),
@@ -290,45 +357,55 @@ pub(super) fn room_preview_from_msgtype(
     }
 }
 
-fn room_preview_from_chat_message(message: &ChatMessageData) -> MessagePreviewData {
-    if let Some(event) = &message.room_event {
-        return MessagePreviewData::RoomEvent {
-            event: event.clone(),
-        };
+/// Thumbnails would flatten animated stickers, but a still frame is all a
+/// preview needs, so the server is asked for one like for any image.
+pub(super) fn sticker_preview(sticker: &StickerEventContent) -> MessagePreviewData {
+    let body = collapse_whitespace(&sticker.body);
+    MessagePreviewData::Sticker {
+        body: (!body.is_empty()).then_some(body),
+        thumbnail: preview_thumbnail(
+            &MediaSource::from(sticker.source.clone()),
+            None,
+            sticker.info.blurhash.as_deref(),
+            &MediaPreviewHints::default(),
+        ),
     }
-    if message.is_unable_to_decrypt {
-        return MessagePreviewData::UnableToDecrypt;
-    }
-    if message.is_sticker {
-        return MessagePreviewData::Sticker;
-    }
-    let body = message.body.trim();
-    if !body.is_empty() {
-        return text_preview(body, message.is_edited);
-    }
-    if message.image_source.is_some() {
-        return MessagePreviewData::Image;
-    }
-    if message.audio_source.is_some() {
-        return audio_preview(message.is_voice_message);
-    }
-    if let Some(file_name) = message.file_name.as_deref() {
-        return MessagePreviewData::File {
-            name: file_name.to_owned(),
-        };
-    }
-    if let Some(poll) = message.poll.as_ref() {
-        return MessagePreviewData::Poll {
-            question: poll.question.clone(),
-        };
-    }
+}
 
-    MessagePreviewData::Message
+fn preview_thumbnail(
+    source: &MediaSource,
+    thumbnail_source: Option<&MediaSource>,
+    blurhash: Option<&str>,
+    hints: &MediaPreviewHints,
+) -> Option<PreviewThumbnailData> {
+    Some(PreviewThumbnailData {
+        source: serde_json::to_string(source).ok()?,
+        thumbnail_source: thumbnail_source.and_then(|source| serde_json::to_string(source).ok()),
+        blurhash: valid_blurhash(blurhash).or_else(|| hints.blurhash.clone()),
+        is_spoiler: hints.is_spoiler,
+    })
+}
+
+fn media_caption(
+    caption: Option<&str>,
+    formatted: Option<&FormattedBody>,
+    is_edited: bool,
+) -> Option<String> {
+    let caption = spoiler_safe_body(caption?, html_body(formatted));
+    let caption = collapse_whitespace(room_preview_body(caption.trim(), is_edited));
+    (!caption.is_empty()).then_some(caption)
+}
+
+fn html_body(formatted: Option<&FormattedBody>) -> Option<&str> {
+    formatted
+        .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
+        .map(|formatted| formatted.body.as_str())
 }
 
 fn text_preview(body: &str, is_edited: bool) -> MessagePreviewData {
     MessagePreviewData::Text {
         body: collapse_whitespace(room_preview_body(body, is_edited)),
+        spans: Vec::new(),
     }
 }
 
@@ -363,4 +440,238 @@ async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
         .ok()
         .flatten()
         .and_then(|m| m.display_name().map(|d| d.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LatestPreview, ScanState, latest_visible_event};
+    use crate::dto::{MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData};
+    use matrix_sdk::{deserialized_responses::TimelineEvent, ruma::serde::Raw};
+    use serde_json::{Value, json};
+
+    const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+
+    fn event(event_type: &str, content: Value) -> TimelineEvent {
+        let raw = Raw::new(&json!({
+            "type": event_type,
+            "event_id": "$event",
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1,
+            "content": content,
+        }))
+        .map(Raw::cast_unchecked)
+        .unwrap_or_else(|_| unreachable!("static JSON serializes"));
+        TimelineEvent::from_plaintext(raw)
+    }
+
+    fn preview(event: &TimelineEvent) -> Option<MessagePreviewData> {
+        match latest_visible_event(event, &mut ScanState::default())?.preview {
+            LatestPreview::Message(preview) => Some(preview),
+            LatestPreview::RoomEvent(_) => None,
+        }
+    }
+
+    #[test]
+    fn image_previews_carry_caption_and_thumbnail() {
+        let image = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.image",
+                "body": "Sunset over the bay",
+                "filename": "sunset.jpg",
+                "url": "mxc://localhost/sunset",
+                "info": {
+                    "thumbnail_url": "mxc://localhost/sunset-thumb",
+                    "blurhash": BLURHASH,
+                },
+            }),
+        );
+        assert_eq!(
+            preview(&image),
+            Some(MessagePreviewData::Image {
+                caption: Some("Sunset over the bay".to_owned()),
+                thumbnail: Some(PreviewThumbnailData {
+                    source: r#"{"url":"mxc://localhost/sunset"}"#.to_owned(),
+                    thumbnail_source: Some(r#"{"url":"mxc://localhost/sunset-thumb"}"#.to_owned()),
+                    blurhash: Some(BLURHASH.to_owned()),
+                    is_spoiler: false,
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn image_without_caption_has_none_and_spoilers_are_flagged() {
+        let image = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "url": "mxc://localhost/cat",
+                "m.spoiler": {},
+                "info": { "blurhash": BLURHASH },
+            }),
+        );
+        assert_eq!(
+            preview(&image),
+            Some(MessagePreviewData::Image {
+                caption: None,
+                thumbnail: Some(PreviewThumbnailData {
+                    source: r#"{"url":"mxc://localhost/cat"}"#.to_owned(),
+                    thumbnail_source: None,
+                    blurhash: Some(BLURHASH.to_owned()),
+                    is_spoiler: true,
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn encrypted_thumbnails_are_kept() {
+        let encrypted_file = |url: &str| {
+            json!({
+                "url": url,
+                "key": {
+                    "kty": "oct",
+                    "key_ops": ["encrypt", "decrypt"],
+                    "alg": "A256CTR",
+                    "k": "qcHVMSgYg-71CauWBezXI5qkaRb0LuIy-Wx5kIaHMIA",
+                    "ext": true,
+                },
+                "iv": "X85+XgHN+HEAAAAAAAAAAA",
+                "hashes": { "sha256": "5qG4fFnbbVdlAB1Q72JDKwCagV6Dbkx9uds4rSak37c" },
+                "v": "v2",
+            })
+        };
+        let image = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.image",
+                "body": "secret.png",
+                "file": encrypted_file("mxc://localhost/secret"),
+                "info": { "thumbnail_file": encrypted_file("mxc://localhost/secret-thumb") },
+            }),
+        );
+        let Some(MessagePreviewData::Image {
+            thumbnail: Some(thumbnail),
+            ..
+        }) = preview(&image)
+        else {
+            panic!("expected an image preview with a thumbnail");
+        };
+        assert!(thumbnail.source.contains("mxc://localhost/secret"));
+        assert!(
+            thumbnail
+                .thumbnail_source
+                .is_some_and(|source| source.contains("mxc://localhost/secret-thumb"))
+        );
+    }
+
+    #[test]
+    fn videos_only_use_their_own_thumbnail() {
+        let with_thumbnail = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.video",
+                "body": "clip.mp4",
+                "url": "mxc://localhost/clip",
+                "info": { "thumbnail_url": "mxc://localhost/clip-thumb" },
+            }),
+        );
+        assert_eq!(
+            preview(&with_thumbnail),
+            Some(MessagePreviewData::Video {
+                caption: None,
+                thumbnail: Some(PreviewThumbnailData {
+                    source: r#"{"url":"mxc://localhost/clip-thumb"}"#.to_owned(),
+                    thumbnail_source: None,
+                    blurhash: None,
+                    is_spoiler: false,
+                }),
+            })
+        );
+        let without_thumbnail = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.video",
+                "body": "Look at this",
+                "filename": "clip.mp4",
+                "url": "mxc://localhost/clip",
+            }),
+        );
+        assert_eq!(
+            preview(&without_thumbnail),
+            Some(MessagePreviewData::Video {
+                caption: Some("Look at this".to_owned()),
+                thumbnail: None,
+            })
+        );
+    }
+
+    #[test]
+    fn stickers_carry_their_description_and_image() {
+        let sticker = event(
+            "m.sticker",
+            json!({
+                "body": "😺",
+                "url": "mxc://localhost/cat-sticker",
+                "info": {},
+            }),
+        );
+        assert_eq!(
+            preview(&sticker),
+            Some(MessagePreviewData::Sticker {
+                body: Some("😺".to_owned()),
+                thumbnail: Some(PreviewThumbnailData {
+                    source: r#"{"url":"mxc://localhost/cat-sticker"}"#.to_owned(),
+                    thumbnail_source: None,
+                    blurhash: None,
+                    is_spoiler: false,
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn text_with_custom_emoticons_has_spans() {
+        let text = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": "Party :party:",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "Party <img data-mx-emoticon src=\"mxc://localhost/party\" alt=\":party:\" title=\":party:\" height=\"32\" />",
+            }),
+        );
+        assert_eq!(
+            preview(&text),
+            Some(MessagePreviewData::Text {
+                body: "Party :party:".to_owned(),
+                spans: vec![
+                    PreviewTextSpanData::Text {
+                        text: "Party ".to_owned()
+                    },
+                    PreviewTextSpanData::Emoticon {
+                        url: "mxc://localhost/party".to_owned(),
+                        shortcode: ":party:".to_owned(),
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn plain_text_has_no_spans() {
+        let text = event(
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "hello\n  world" }),
+        );
+        assert_eq!(
+            preview(&text),
+            Some(MessagePreviewData::Text {
+                body: "hello world".to_owned(),
+                spans: Vec::new(),
+            })
+        );
+    }
 }

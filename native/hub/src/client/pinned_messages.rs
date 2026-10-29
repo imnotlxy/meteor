@@ -254,7 +254,7 @@ fn resolve_pinned_messages(
 #[cfg(test)]
 mod tests {
     use super::resolve_pinned_messages;
-    use crate::dto::{ChatMessageData, PinnedMessageData};
+    use crate::dto::{ChatMessageData, MessagePreviewData, PinnedMessageData};
     use std::collections::HashMap;
 
     fn message(event_id: &str, body: &str) -> ChatMessageData {
@@ -302,6 +302,7 @@ mod tests {
             thread_summary: None,
             send_state: None,
             transaction_id: None,
+            preview: MessagePreviewData::Message,
         }
     }
 

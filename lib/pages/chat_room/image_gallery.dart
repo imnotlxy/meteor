@@ -50,34 +50,28 @@ class _GalleryImageItem {
   }
 }
 
+/// Gallery over `mxc://test/0` … `mxc://test/<imageCount - 1>`; tests seed
+/// [MessageImageRepository] with the bytes for those sources.
 @visibleForTesting
 Widget imageGalleryForTesting({
   required String roomId,
-  required List<Uint8List> images,
+  required int imageCount,
   int initialIndex = 0,
 }) {
-  final repository = _MessageImageRepository.instance;
-  final items = [
-    for (var i = 0; i < images.length; i++)
-      _GalleryImageItem(
-        messageId: '$i',
-        imageSource: 'mxc://test/$i',
-        imageThumbnailSource: null,
-        imageBlurhash: null,
-        imageWidth: null,
-        imageHeight: null,
-        timestamp: DateTime(2026),
-      ),
-  ];
-  for (var i = 0; i < images.length; i++) {
-    repository.seedForTesting(
-      repository.buildKey(roomId, items[i].imageSource),
-      images[i],
-    );
-  }
   return _ImageGalleryPage(
     roomId: roomId,
-    images: items,
+    images: [
+      for (var i = 0; i < imageCount; i++)
+        _GalleryImageItem(
+          messageId: '$i',
+          imageSource: 'mxc://test/$i',
+          imageThumbnailSource: null,
+          imageBlurhash: null,
+          imageWidth: null,
+          imageHeight: null,
+          timestamp: DateTime(2026),
+        ),
+    ],
     initialIndex: initialIndex,
     onSaveEditedImage: (_) async {},
   );
@@ -102,8 +96,8 @@ class _ImageGalleryPage extends StatefulWidget {
 
 class _ImageGalleryPageState extends State<_ImageGalleryPage> {
   static const int _mediaPageSize = 40;
-  static final _MessageImageRepository _imageRepository =
-      _MessageImageRepository.instance;
+  static final MessageImageRepository _imageRepository =
+      MessageImageRepository.instance;
 
   late final PageController _pageController;
   late final FocusNode _focusNode;
@@ -626,15 +620,15 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   static const double _doubleTapScale = 2.5;
   static const double _zoomedScale = 1.01;
   static const double _edgeTolerance = 8;
-  static final _MessageImageRepository _repository =
-      _MessageImageRepository.instance;
+  static final MessageImageRepository _repository =
+      MessageImageRepository.instance;
 
   final TransformationController _transformationController =
       TransformationController();
   late final AnimationController _zoomAnimationController;
   Animation<Matrix4>? _zoomAnimation;
 
-  _MessageImageSubscription? _subscription;
+  MessageImageSubscription? _subscription;
   Timer? _retryTimer;
   String? _activeKey;
   Uint8List? _bytes;
@@ -713,7 +707,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
       return;
     }
 
-    _retryTimer = Timer(_MessageImageRepository.retryDelay, () {
+    _retryTimer = Timer(MessageImageRepository.retryDelay, () {
       if (mounted) {
         setState(_syncImageRequest);
       }

@@ -3062,6 +3062,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messagePreviewImage => 'Image';
 
   @override
+  String get messagePreviewVideo => 'Video';
+
+  @override
+  String messagePreviewStickerWithDescription(String description) {
+    return '$description Sticker';
+  }
+
+  @override
   String get messagePreviewVoiceMessage => 'Voice message';
 
   @override
@@ -6345,6 +6353,14 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messagePreviewImage => '图片';
+
+  @override
+  String get messagePreviewVideo => '视频';
+
+  @override
+  String messagePreviewStickerWithDescription(String description) {
+    return '$description 贴纸';
+  }
 
   @override
   String get messagePreviewVoiceMessage => '语音消息';

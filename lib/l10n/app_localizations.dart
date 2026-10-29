@@ -5097,6 +5097,18 @@ abstract class AppLocalizations {
   /// **'Image'**
   String get messagePreviewImage;
 
+  /// One-line preview of a video message without a caption.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get messagePreviewVideo;
+
+  /// One-line preview of a sticker that has a description, usually an emoji.
+  ///
+  /// In en, this message translates to:
+  /// **'{description} Sticker'**
+  String messagePreviewStickerWithDescription(String description);
+
   /// No description provided for @messagePreviewVoiceMessage.
   ///
   /// In en, this message translates to:

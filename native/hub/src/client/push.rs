@@ -9,7 +9,7 @@
 //! `NotificationClient` takes care of fetching missing room keys.
 
 use super::room_events::{RoomEventDraft, sync_state_event};
-use super::room_latest_message::room_preview_from_msgtype;
+use super::room_latest_message::{MediaPreviewHints, room_preview_from_msgtype, sticker_preview};
 use super::session::{build_standalone_client, current_client, running_client};
 use super::timeline_projection::poll_question_from_event_json;
 use crate::dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
@@ -26,7 +26,7 @@ use matrix_sdk::{
         },
         events::room::MediaSource,
         events::{
-            AnySyncMessageLikeEvent, AnySyncTimelineEvent,
+            AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
             room::{encrypted::OriginalSyncRoomEncryptedEvent, message::SyncRoomMessageEvent},
         },
         push::{Action, HttpPusherData, PushFormat},
@@ -542,10 +542,20 @@ fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Opti
     let preview = match event {
         AnySyncTimelineEvent::MessageLike(message_like) => match message_like {
             AnySyncMessageLikeEvent::RoomMessage(SyncRoomMessageEvent::Original(message)) => {
-                room_preview_from_msgtype(&message.content.msgtype, false)
+                room_preview_from_msgtype(
+                    &message.content.msgtype,
+                    false,
+                    &MediaPreviewHints::default(),
+                )
             }
             AnySyncMessageLikeEvent::RoomEncrypted(_) => MessagePreviewData::Encrypted,
-            AnySyncMessageLikeEvent::Sticker(_) => MessagePreviewData::Sticker,
+            AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
+                sticker_preview(&sticker.content)
+            }
+            AnySyncMessageLikeEvent::Sticker(_) => MessagePreviewData::Sticker {
+                body: None,
+                thumbnail: None,
+            },
             AnySyncMessageLikeEvent::CallInvite(_) | AnySyncMessageLikeEvent::CallNotify(_) => {
                 MessagePreviewData::IncomingCall
             }

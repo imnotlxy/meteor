@@ -3062,6 +3062,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messagePreviewImage => 'Image';
 
   @override
+  String get messagePreviewVideo => 'Video';
+
+  @override
+  String messagePreviewStickerWithDescription(String description) {
+    return '$description Sticker';
+  }
+
+  @override
   String get messagePreviewVoiceMessage => 'Voice message';
 
   @override

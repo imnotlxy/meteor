@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
 /// Shape shared by a room tile's selected background and its hover, focus
@@ -334,18 +338,25 @@ class _Content extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 2),
-        _LastMessageText(message: room.lastMessage),
+        _LastMessageText(roomId: room.id, message: room.lastMessage),
       ],
     );
   }
 }
 
 /// Single-line preview of the last message, prefixed with the sender's name
-/// unless the message is a system event.
+/// unless the message is a system event. Like Telegram, media shows a small
+/// thumbnail before its caption and custom emoticons are drawn inline.
 class _LastMessageText extends StatelessWidget {
+  /// Fits within the 20 px line of `bodyMedium`, so a thumbnail never makes the
+  /// tile taller than a text-only one.
+  static const double _thumbnailExtent = 20;
+  static const double _emoticonExtent = 18;
+
+  final String roomId;
   final RoomMessageBrief? message;
 
-  const _LastMessageText({required this.message});
+  const _LastMessageText({required this.roomId, required this.message});
 
   @override
   Widget build(BuildContext context) {
@@ -354,6 +365,8 @@ class _LastMessageText extends StatelessWidget {
         ?.copyWith(color: colorScheme.onSurfaceVariant);
     final l10n = context.l10n;
     final senderLabel = message?.senderLabel(l10n);
+    final preview = message?.preview;
+    final thumbnail = preview?.thumbnail;
 
     return Text.rich(
       TextSpan(
@@ -363,12 +376,87 @@ class _LastMessageText extends StatelessWidget {
               text: l10n.roomTileSenderPrefix(senderLabel),
               style: TextStyle(color: colorScheme.onSurface),
             ),
-          TextSpan(text: message?.preview.describe(l10n) ?? ''),
+          if (thumbnail != null)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 4),
+                child: _PreviewThumbnail(
+                  roomId: roomId,
+                  thumbnail: thumbnail,
+                  extent: _thumbnailExtent,
+                  isSticker: preview?.type == MessagePreviewType.sticker,
+                ),
+              ),
+            ),
+          if (preview != null && preview.spans.isNotEmpty)
+            for (final span in preview.spans)
+              switch (span.emoticonUrl) {
+                final url? => WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: MxcImage(
+                    url: url,
+                    height: _emoticonExtent,
+                    original: true,
+                    semanticLabel: span.text,
+                  ),
+                ),
+                null => TextSpan(text: span.text),
+              }
+          else
+            TextSpan(text: preview?.describe(l10n) ?? ''),
         ],
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: baseStyle,
+    );
+  }
+}
+
+/// The picture of an image, video or sticker preview. Spoilers stay blurred,
+/// and failed downloads fall back to the image's placeholder silently.
+class _PreviewThumbnail extends StatelessWidget {
+  static const double _spoilerBlurSigma = 3;
+
+  final String roomId;
+  final PreviewThumbnail thumbnail;
+  final double extent;
+  final bool isSticker;
+
+  const _PreviewThumbnail({
+    required this.roomId,
+    required this.thumbnail,
+    required this.extent,
+    required this.isSticker,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final borderRadius = BorderRadius.circular(4);
+    final image = MessageImagePreview(
+      roomId: roomId,
+      imageSource: thumbnail.source,
+      imageThumbnailSource: thumbnail.thumbnailSource,
+      blurhash: thumbnail.blurhash,
+      width: extent,
+      height: extent,
+      borderRadius: thumbnail.isSpoiler ? BorderRadius.zero : borderRadius,
+      fit: isSticker ? BoxFit.contain : BoxFit.cover,
+      isSticker: isSticker,
+    );
+    if (!thumbnail.isSpoiler) {
+      return image;
+    }
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: ImageFiltered(
+        imageFilter: ImageFilter.blur(
+          sigmaX: _spoilerBlurSigma,
+          sigmaY: _spoilerBlurSigma,
+        ),
+        child: image,
+      ),
     );
   }
 }

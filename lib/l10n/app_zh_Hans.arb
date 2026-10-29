@@ -831,6 +831,8 @@
   "messageCustomEmoji": "自定义表情",
   "messagePreviewSticker": "贴纸",
   "messagePreviewImage": "图片",
+  "messagePreviewVideo": "视频",
+  "messagePreviewStickerWithDescription": "{description} 贴纸",
   "messagePreviewVoiceMessage": "语音消息",
   "messagePreviewAudio": "音频",
   "messagePreviewFile": "文件：{fileName}",

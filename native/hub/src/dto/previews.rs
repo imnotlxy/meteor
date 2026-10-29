@@ -54,21 +54,65 @@ pub struct RoomEventData {
     pub previous_value: Option<String>,
 }
 
+/// Media drawn as a small thumbnail in front of a preview.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewThumbnailData {
+    /// `MediaSource` JSON, loaded like `ChatMessageData::image_source`.
+    pub source: String,
+    pub thumbnail_source: Option<String>,
+    /// Already validated, so Dart can decode it without further checks.
+    pub blurhash: Option<String>,
+    /// MSC4193: the thumbnail must not show the media in the clear.
+    pub is_spoiler: bool,
+}
+
+/// A run of a text preview whose formatted body has custom emoticons.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PreviewTextSpanData {
+    Text {
+        text: String,
+    },
+    /// An MSC2545 `<img data-mx-emoticon>`.
+    Emoticon {
+        url: String,
+        shortcode: String,
+    },
+}
+
 /// Single-line summary of an event for the room list, thread previews and
 /// notifications.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum MessagePreviewData {
     Text {
+        /// Plain text, with emoticons written as their shortcode.
         body: String,
+        /// Empty unless the text has custom emoticons; then the runs spell
+        /// out `body` with the emoticons as images.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        spans: Vec<PreviewTextSpanData>,
     },
-    Image,
+    Image {
+        caption: Option<String>,
+        thumbnail: Option<PreviewThumbnailData>,
+    },
+    Video {
+        caption: Option<String>,
+        /// Only the event's own thumbnail: servers cannot thumbnail videos.
+        thumbnail: Option<PreviewThumbnailData>,
+    },
     Audio,
     VoiceMessage,
     File {
         name: String,
     },
-    Sticker,
+    Sticker {
+        /// The sticker's description, often its emoji.
+        body: Option<String>,
+        thumbnail: Option<PreviewThumbnailData>,
+    },
     Poll {
         question: String,
     },
@@ -87,7 +131,9 @@ pub enum MessagePreviewData {
 
 #[cfg(test)]
 mod tests {
-    use super::{MessagePreviewData, RoomEventData, RoomEventKind};
+    use super::{
+        MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData, RoomEventData, RoomEventKind,
+    };
     use serde_json::json;
 
     #[test]
@@ -127,6 +173,66 @@ mod tests {
                 name: "a.pdf".to_owned()
             })?,
             json!({ "type": "file", "name": "a.pdf" })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn text_previews_only_carry_spans_with_emoticons() -> Result<(), serde_json::Error> {
+        assert_eq!(
+            serde_json::to_value(MessagePreviewData::Text {
+                body: "hi".to_owned(),
+                spans: Vec::new(),
+            })?,
+            json!({ "type": "text", "body": "hi" })
+        );
+        assert_eq!(
+            serde_json::to_value(MessagePreviewData::Text {
+                body: "hi :wave:".to_owned(),
+                spans: vec![
+                    PreviewTextSpanData::Text {
+                        text: "hi ".to_owned()
+                    },
+                    PreviewTextSpanData::Emoticon {
+                        url: "mxc://localhost/wave".to_owned(),
+                        shortcode: ":wave:".to_owned(),
+                    },
+                ],
+            })?,
+            json!({
+                "type": "text",
+                "body": "hi :wave:",
+                "spans": [
+                    { "type": "text", "text": "hi " },
+                    { "type": "emoticon", "url": "mxc://localhost/wave", "shortcode": ":wave:" },
+                ],
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn media_previews_carry_their_thumbnail() -> Result<(), serde_json::Error> {
+        assert_eq!(
+            serde_json::to_value(MessagePreviewData::Image {
+                caption: Some("Sunset".to_owned()),
+                thumbnail: Some(PreviewThumbnailData {
+                    source: "\"mxc://localhost/a\"".to_owned(),
+                    thumbnail_source: None,
+                    blurhash: None,
+                    is_spoiler: true,
+                }),
+            })?,
+            json!({
+                "type": "image",
+                "caption": "Sunset",
+                "thumbnail": {
+                    "source": "\"mxc://localhost/a\"",
+                    "thumbnailSource": null,
+                    "blurhash": null,
+                    "isSpoiler": true,
+                },
+            })
         );
         Ok(())
     }
