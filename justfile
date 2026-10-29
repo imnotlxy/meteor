@@ -19,3 +19,8 @@ l10n:
     @mkdir -p .dart_tool
     flutter gen-l10n
     dart run tool/check_untranslated_messages.dart .dart_tool/l10n_untranslated_messages.json
+
+# Regenerate every platform's app icon from the SVG layers in assets/icon
+icons:
+    @command -v resvg >/dev/null || { echo "resvg not found; install it with: cargo install resvg --locked" >&2; exit 1; }
+    dart run tool/icons.dart

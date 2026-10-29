@@ -81,11 +81,8 @@ modules:
       - ln -s ../meteor/meteor /app/bin/meteor
       - install -Dm644 flatpak/cc.lxy.meteor.desktop -t /app/share/applications
       - install -Dm644 flatpak/cc.lxy.meteor.metainfo.xml -t /app/share/metainfo
-      - |
-        for size in 128 256 512; do
-          install -Dm644 macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png \
-            /app/share/icons/hicolor/${size}x$size/apps/cc.lxy.meteor.png
-        done
+      - install -d /app/share/icons
+      - cp -r linux/icons/hicolor /app/share/icons
     sources:
       - type: dir
         path: ..

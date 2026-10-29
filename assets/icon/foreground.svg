@@ -1,0 +1,21 @@
+<!--
+  Meteor app icon, foreground layer: Matrix-style brackets around a meteor.
+
+  The viewBox is the 108dp Android adaptive-icon canvas. The square 0..1024 is
+  the 72dp area a launcher mask can show, and the glyph stays inside the 66dp
+  safe-zone circle. Other platforms crop this canvas; see tool/icons.dart.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-256 -256 1536 1536">
+  <defs>
+    <linearGradient id="meteor-tail" gradientUnits="userSpaceOnUse" x1="700" y1="290" x2="470" y2="620">
+      <stop offset="0" stop-color="#FFE0B2"/>
+      <stop offset="1" stop-color="#F57C00"/>
+    </linearGradient>
+  </defs>
+  <g fill="#212121">
+    <path d="M340 184 H220 A36 36 0 0 0 184 220 V804 A36 36 0 0 0 220 840 H340 V768 H256 V256 H340 Z"/>
+    <path d="M684 184 H804 A36 36 0 0 1 840 220 V804 A36 36 0 0 1 804 840 H684 V768 H768 V256 H684 Z"/>
+  </g>
+  <!-- A circle (470, 610, r 86) joined by its tangents to the tip at (720, 270). -->
+  <path d="M720 270 L548.2 645.8 A86 86 0 1 1 412.5 546 Z" fill="url(#meteor-tail)"/>
+</svg>

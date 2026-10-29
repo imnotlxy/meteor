@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<defs><clipPath id="icon-body"><rect x="8" y="8" width="112" height="112" rx="25.200"/></clipPath></defs>
+<g clip-path="url(#icon-body)"><svg x="8" y="8" width="112" height="112" viewBox="0 0 1024 1024">
+<rect x="-256" y="-256" width="1536" height="1536" fill="#FAFAFA"/>
+<defs>
+    <linearGradient id="meteor-tail" gradientUnits="userSpaceOnUse" x1="700" y1="290" x2="470" y2="620">
+      <stop offset="0" stop-color="#FFE0B2"/>
+      <stop offset="1" stop-color="#F57C00"/>
+    </linearGradient>
+  </defs>
+  <g fill="#212121">
+    <path d="M340 184 H220 A36 36 0 0 0 184 220 V804 A36 36 0 0 0 220 840 H340 V768 H256 V256 H340 Z"/>
+    <path d="M684 184 H804 A36 36 0 0 1 840 220 V804 A36 36 0 0 1 804 840 H684 V768 H768 V256 H684 Z"/>
+  </g>
+  <!-- A circle (470, 610, r 86) joined by its tangents to the tip at (720, 270). -->
+  <path d="M720 270 L548.2 645.8 A86 86 0 1 1 412.5 546 Z" fill="url(#meteor-tail)"/>
+</svg></g>
+<rect x="8.500" y="8.500" width="111" height="111" rx="24.700" fill="none" stroke="#000000" stroke-opacity="0.14" stroke-width="1"/>
+</svg>
