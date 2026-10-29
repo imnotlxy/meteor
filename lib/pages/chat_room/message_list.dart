@@ -1054,6 +1054,8 @@ class _MessageListState extends State<_MessageList> {
             key: ValueKey('selectable-${message.id}'),
             message: message,
             selection: widget.selection,
+            previousRowMessageId: messageMetrics.highlightJoinsPreviousId,
+            nextRowMessageId: messageMetrics.highlightJoinsNextId,
             child: _SwipeToReply(
               key: ValueKey('swipe-to-reply-${message.id}'),
               enabled: message.eventId != null,
@@ -1132,11 +1134,24 @@ class _MessageListState extends State<_MessageList> {
     final startsNewDay =
         previousMessage == null ||
         !_isSameLocalDay(previousMessage.timestamp, message.timestamp);
+    // A day separator or a system event between two rows sits outside both
+    // selection highlights, so it splits them into separate blocks.
+    final nextStartsNewDay =
+        nextMessage != null &&
+        !_isSameLocalDay(message.timestamp, nextMessage.timestamp);
 
     return _MessageMetrics(
       message: message,
       isFirstInGroup: isFirstInGroup,
       isLastInGroup: isLastInGroup,
+      highlightJoinsPreviousId:
+          previousMessage == null || previousMessage.isSystem || startsNewDay
+          ? null
+          : previousMessage.id,
+      highlightJoinsNextId:
+          nextMessage == null || nextMessage.isSystem || nextStartsNewDay
+          ? null
+          : nextMessage.id,
       daySeparatorLabel: startsNewDay
           ? formatDaySeparatorLabel(message.timestamp, DateTime.now())
           : null,
@@ -1169,6 +1184,11 @@ class _MessageMetrics {
   final bool isFirstInGroup;
   final bool isLastInGroup;
 
+  /// Ids of the directly adjacent message rows whose selection highlight can
+  /// merge with this one, or null when something else separates them.
+  final String? highlightJoinsPreviousId;
+  final String? highlightJoinsNextId;
+
   /// Non-null when this message is the first one of its calendar day.
   final String? daySeparatorLabel;
 
@@ -1176,6 +1196,8 @@ class _MessageMetrics {
     required this.message,
     required this.isFirstInGroup,
     required this.isLastInGroup,
+    required this.highlightJoinsPreviousId,
+    required this.highlightJoinsNextId,
     required this.daySeparatorLabel,
   });
 }

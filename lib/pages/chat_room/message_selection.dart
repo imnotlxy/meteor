@@ -2,7 +2,8 @@ part of 'chat_room_page.dart';
 
 /// Wraps a message row so that, in selection mode, tapping anywhere on the row
 /// toggles it, a check indicator appears at the leading edge and selected rows
-/// get a tonal highlight.
+/// get a tonal highlight. Highlights of directly adjacent selected rows merge
+/// into one block with rounded corners only at its outer ends.
 ///
 /// The tree shape is the same in and out of selection mode, and the shift that
 /// makes room for the indicator is paint-only, so entering selection mode
@@ -13,39 +14,63 @@ class _SelectableMessageRow extends StatelessWidget {
 
   final ChatMessage message;
   final MessageSelectionController selection;
+
+  /// Ids of the rows directly above and below whose highlight may merge with
+  /// this one; null when a day separator, system event or list end is there.
+  final String? previousRowMessageId;
+  final String? nextRowMessageId;
   final Widget child;
 
   const _SelectableMessageRow({
     super.key,
     required this.message,
     required this.selection,
+    this.previousRowMessageId,
+    this.nextRowMessageId,
     required this.child,
   });
+
+  bool _isSelected(String? messageId) =>
+      messageId != null && selection.isSelected(messageId);
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: selection,
       builder: (context, child) {
-        final isActive = selection.isActive;
         final isSelected = selection.isSelected(message.id);
-        return _buildRow(context, isActive, isSelected, child!);
+        return _buildRow(
+          context,
+          isActive: selection.isActive,
+          isSelected: isSelected,
+          joinsPrevious: isSelected && _isSelected(previousRowMessageId),
+          joinsNext: isSelected && _isSelected(nextRowMessageId),
+          child: child!,
+        );
       },
       child: child,
     );
   }
 
   Widget _buildRow(
-    BuildContext context,
-    bool isActive,
-    bool isSelected,
-    Widget child,
-  ) {
+    BuildContext context, {
+    required bool isActive,
+    required bool isSelected,
+    required bool joinsPrevious,
+    required bool joinsNext,
+    required Widget child,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
     final direction = Directionality.of(context) == TextDirection.rtl ? -1 : 1;
     // Outgoing bubbles sit at the trailing edge and leave the leading space
     // free; incoming ones start there, so they slide over to make room.
     final shift = message.isMe ? 0.0 : _indicatorSlotWidth * direction;
+    // Opaque so that merged highlights can overlap at their shared edge
+    // without a darker or anti-aliased seam showing where rows meet.
+    final highlightColor = Color.alphaBlend(
+      colorScheme.secondaryContainer.withValues(alpha: 0.7),
+      colorScheme.surface,
+    );
 
     return Semantics(
       checked: isActive ? isSelected : null,
@@ -59,15 +84,19 @@ class _SelectableMessageRow extends StatelessWidget {
             Positioned.fill(
               left: -8,
               right: -8,
-              top: 1,
+              top: joinsPrevious ? 0 : 1,
               bottom: -1,
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
                   color: isSelected
-                      ? colorScheme.secondaryContainer.withValues(alpha: 0.7)
-                      : colorScheme.secondaryContainer.withValues(alpha: 0),
-                  borderRadius: BorderRadius.circular(16),
+                      ? highlightColor
+                      : highlightColor.withValues(alpha: 0),
+                  borderRadius: selectionHighlightRadius(
+                    joinsPrevious: joinsPrevious,
+                    joinsNext: joinsNext,
+                  ),
                 ),
               ),
             ),
@@ -99,6 +128,22 @@ class _SelectableMessageRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Corner radii of a selected row's highlight. Within a run of adjacent
+/// selected rows only the top of the first and the bottom of the last are
+/// rounded, so the run reads as a single block. Rows only stack vertically,
+/// so the result is the same for either text direction.
+@visibleForTesting
+BorderRadius selectionHighlightRadius({
+  required bool joinsPrevious,
+  required bool joinsNext,
+}) {
+  const rounded = Radius.circular(16);
+  return BorderRadius.vertical(
+    top: joinsPrevious ? Radius.zero : rounded,
+    bottom: joinsNext ? Radius.zero : rounded,
+  );
 }
 
 /// M3 style round check: an outlined ring that fills with the primary color
@@ -217,11 +262,15 @@ class _SelectionHeader extends StatelessWidget {
 Widget selectableMessageRowForTesting({
   required ChatMessage message,
   required MessageSelectionController selection,
+  String? previousRowMessageId,
+  String? nextRowMessageId,
   required Widget child,
 }) {
   return _SelectableMessageRow(
     message: message,
     selection: selection,
+    previousRowMessageId: previousRowMessageId,
+    nextRowMessageId: nextRowMessageId,
     child: child,
   );
 }
