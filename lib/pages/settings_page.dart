@@ -520,6 +520,25 @@ class _GeneralSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setFollowSystemAccentColor(
+    BuildContext context,
+    AppSettingsController settings,
+    bool followSystemAccentColor,
+  ) async {
+    try {
+      await settings.setFollowSystemAccentColor(followSystemAccentColor);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsFollowSystemAccentColorSaveFailed,
+        details: '$error',
+      );
+    }
+  }
+
   Future<void> _setUsePureBackground(
     BuildContext context,
     AppSettingsController settings,
@@ -666,21 +685,24 @@ class _GeneralSettingsPage extends StatelessWidget {
           SettingsGroup(
             title: l10n.settingsAccentColor,
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    for (final accentColor in AppAccentColor.values)
-                      _AccentColorButton(
-                        accentColor: accentColor,
-                        isSelected: settings.accentColor == accentColor,
-                        onTap: () =>
-                            _selectAccentColor(context, settings, accentColor),
-                      ),
-                  ],
+              if (settings.systemAccentColor != null)
+                SwitchListTile(
+                  secondary: const Icon(Icons.palette_outlined),
+                  title: Text(l10n.settingsFollowSystemAccentColor),
+                  subtitle: Text(
+                    l10n.settingsFollowSystemAccentColorDescription,
+                  ),
+                  value: settings.followSystemAccentColor,
+                  onChanged: (value) =>
+                      _setFollowSystemAccentColor(context, settings, value),
                 ),
+              _AccentColorPalette(
+                selected: settings.accentColor,
+                isEnabled:
+                    !settings.followSystemAccentColor ||
+                    settings.systemAccentColor == null,
+                onSelected: (accentColor) =>
+                    _selectAccentColor(context, settings, accentColor),
               ),
             ],
           ),
@@ -1117,6 +1139,44 @@ class _ChatFontScaleCardState extends State<_ChatFontScaleCard> {
   }
 }
 
+/// The preset accent colors. It stays visible but disabled while the system
+/// colors are followed, so the manual choice that comes back when turning
+/// that off is still apparent.
+class _AccentColorPalette extends StatelessWidget {
+  const _AccentColorPalette({
+    required this.selected,
+    required this.isEnabled,
+    required this.onSelected,
+  });
+
+  final AppAccentColor selected;
+  final bool isEnabled;
+  final ValueChanged<AppAccentColor> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 150),
+        opacity: isEnabled ? 1 : 0.38,
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final accentColor in AppAccentColor.values)
+              _AccentColorButton(
+                accentColor: accentColor,
+                isSelected: selected == accentColor,
+                onTap: isEnabled ? () => onSelected(accentColor) : null,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AccentColorButton extends StatelessWidget {
   const _AccentColorButton({
     required this.accentColor,
@@ -1126,7 +1186,7 @@ class _AccentColorButton extends StatelessWidget {
 
   final AppAccentColor accentColor;
   final bool isSelected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1144,6 +1204,7 @@ class _AccentColorButton extends StatelessWidget {
       message: label,
       child: Semantics(
         button: true,
+        enabled: onTap != null,
         selected: isSelected,
         label: l10n.accentColorSemanticLabel(label),
         child: InkResponse(

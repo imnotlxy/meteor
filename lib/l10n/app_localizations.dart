@@ -2121,6 +2121,24 @@ abstract class AppLocalizations {
   /// **'Accent color'**
   String get settingsAccentColor;
 
+  /// No description provided for @settingsFollowSystemAccentColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow system colors'**
+  String get settingsFollowSystemAccentColor;
+
+  /// No description provided for @settingsFollowSystemAccentColorDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the accent color from your wallpaper or system settings'**
+  String get settingsFollowSystemAccentColorDescription;
+
+  /// No description provided for @settingsFollowSystemAccentColorSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save system color setting'**
+  String get settingsFollowSystemAccentColorSaveFailed;
+
   /// No description provided for @settingsChat.
   ///
   /// In en, this message translates to:

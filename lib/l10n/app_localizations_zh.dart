@@ -1319,6 +1319,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAccentColor => 'Accent color';
 
   @override
+  String get settingsFollowSystemAccentColor => 'Follow system colors';
+
+  @override
+  String get settingsFollowSystemAccentColorDescription =>
+      'Use the accent color from your wallpaper or system settings';
+
+  @override
+  String get settingsFollowSystemAccentColorSaveFailed =>
+      'Could not save system color setting';
+
+  @override
   String get settingsChat => 'Chat';
 
   @override
@@ -4666,6 +4677,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsAccentColor => '强调色';
+
+  @override
+  String get settingsFollowSystemAccentColor => '跟随系统配色';
+
+  @override
+  String get settingsFollowSystemAccentColorDescription => '使用壁纸或系统设置中的强调色';
+
+  @override
+  String get settingsFollowSystemAccentColorSaveFailed => '无法保存系统配色设置';
 
   @override
   String get settingsChat => '聊天';

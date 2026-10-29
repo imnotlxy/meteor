@@ -44,6 +44,12 @@ Future<void> main() async {
   // language instead of flashing the defaults.
   final settings = AppSettingsController(dataDir: dataDir);
   await settings.load();
+  // The system color is only awaited when it is the theme seed, so other
+  // launches do not wait on a platform channel round trip.
+  final systemAccentColorLoad = settings.refreshSystemAccentColor();
+  if (settings.followSystemAccentColor) {
+    await systemAccentColorLoad;
+  }
   runApp(MainApp(dataDir: dataDir, settings: settings));
 }
 
@@ -82,7 +88,7 @@ class _MainAppState extends State<MainApp> {
   late final PushManager _pushManager;
   late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
-  late AppAccentColor _themeAccentColor;
+  late Color _themeSeedColor;
   late bool _themeUsePureBackground;
   late AppLanguage _language;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -107,7 +113,7 @@ class _MainAppState extends State<MainApp> {
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     PresenceStore.instance.start();
     _themeMode = _settings.themeMode;
-    _themeAccentColor = _settings.accentColor;
+    _themeSeedColor = _settings.themeSeedColor;
     _themeUsePureBackground = _settings.usePureBackground;
     _language = _settings.language;
     _settings.addListener(_handleAppearanceSettingsChanged);
@@ -118,7 +124,10 @@ class _MainAppState extends State<MainApp> {
         _notificationCoordinator.setLifecycle(state);
         _ownPresenceReporter.setLifecycle(state);
       },
-      onResume: () => unawaited(_reconnectSyncIfNeeded()),
+      onResume: () {
+        unawaited(_reconnectSyncIfNeeded());
+        unawaited(_settings.refreshSystemAccentColor());
+      },
       onExitRequested: () async {
         await _notificationCoordinator.stop();
         return AppExitResponse.exit;
@@ -190,11 +199,11 @@ class _MainAppState extends State<MainApp> {
 
   void _handleAppearanceSettingsChanged() {
     final themeMode = _settings.themeMode;
-    final accentColor = _settings.accentColor;
+    final seedColor = _settings.themeSeedColor;
     final usePureBackground = _settings.usePureBackground;
     final language = _settings.language;
     if (_themeMode == themeMode &&
-        _themeAccentColor == accentColor &&
+        _themeSeedColor == seedColor &&
         _themeUsePureBackground == usePureBackground &&
         _language == language) {
       return;
@@ -205,7 +214,7 @@ class _MainAppState extends State<MainApp> {
     }
     setState(() {
       _themeMode = themeMode;
-      _themeAccentColor = accentColor;
+      _themeSeedColor = seedColor;
       _themeUsePureBackground = usePureBackground;
       _language = language;
     });
@@ -524,7 +533,7 @@ class _MainAppState extends State<MainApp> {
 
   @override
   Widget build(BuildContext context) {
-    final colorSchemeSeed = _themeAccentColor.seedColor;
+    final colorSchemeSeed = _themeSeedColor;
 
     return AppSettingsScope(
       controller: _settings,

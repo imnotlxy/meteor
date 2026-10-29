@@ -1319,6 +1319,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAccentColor => 'Accent color';
 
   @override
+  String get settingsFollowSystemAccentColor => 'Follow system colors';
+
+  @override
+  String get settingsFollowSystemAccentColorDescription =>
+      'Use the accent color from your wallpaper or system settings';
+
+  @override
+  String get settingsFollowSystemAccentColorSaveFailed =>
+      'Could not save system color setting';
+
+  @override
   String get settingsChat => 'Chat';
 
   @override

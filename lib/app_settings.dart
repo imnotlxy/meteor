@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/services/push/push_provider.dart';
+import 'package:meteor/services/system_accent_color.dart';
 
 /// Describes one selectable application accent color.
 class AppAccentColor {
@@ -142,6 +144,11 @@ class AppSettingsController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   AppLanguage _language = AppLanguage.system;
   AppAccentColor _accentColor = AppAccentColor.blue;
+
+  /// `null` until the user flips the switch, so the platform default keeps
+  /// applying to installs that never chose.
+  bool? _followSystemAccentColorChoice;
+  Color? _systemAccentColor;
   bool _usePureBackground = false;
   double _chatFontScale = defaultChatFontScale;
   bool _notificationsEnabled = true;
@@ -157,6 +164,22 @@ class AppSettingsController extends ChangeNotifier {
   ThemeMode get themeMode => _themeMode;
   AppLanguage get language => _language;
   AppAccentColor get accentColor => _accentColor;
+  bool get followSystemAccentColor =>
+      _followSystemAccentColorChoice ?? _followSystemAccentColorByDefault;
+
+  /// Android derives its palette from the wallpaper, so following it is the
+  /// native look; desktop accent colors are a less expected theme source.
+  static bool get _followSystemAccentColorByDefault =>
+      defaultTargetPlatform == TargetPlatform.android;
+
+  /// The OS accent color, or `null` where the platform has none; only then is
+  /// the "follow system colors" option hidden.
+  Color? get systemAccentColor => _systemAccentColor;
+
+  /// The seed the app theme is built from.
+  Color get themeSeedColor =>
+      (followSystemAccentColor ? _systemAccentColor : null) ??
+      _accentColor.seedColor;
   bool get usePureBackground => _usePureBackground;
   double get chatFontScale => _chatFontScale;
   bool get notificationsEnabled => _notificationsEnabled;
@@ -192,6 +215,8 @@ class AppSettingsController extends ChangeNotifier {
         _accentColor = AppAccentColor.byId(
           settingsJson['accentColor'] as String?,
         );
+        _followSystemAccentColorChoice =
+            settingsJson['followSystemAccentColor'] as bool?;
         _usePureBackground =
             settingsJson['usePureBackground'] as bool? ?? false;
         _chatFontScale = _chatFontScaleFromJson(settingsJson['chatFontScale']);
@@ -214,6 +239,7 @@ class AppSettingsController extends ChangeNotifier {
       _themeMode = ThemeMode.system;
       _language = AppLanguage.system;
       _accentColor = AppAccentColor.blue;
+      _followSystemAccentColorChoice = null;
       _usePureBackground = false;
       _chatFontScale = defaultChatFontScale;
       _notificationsEnabled = true;
@@ -281,6 +307,39 @@ class AppSettingsController extends ChangeNotifier {
       _notifySettingsChanged();
       rethrow;
     }
+  }
+
+  Future<void> setFollowSystemAccentColor(bool followSystemAccentColor) async {
+    if (this.followSystemAccentColor == followSystemAccentColor) {
+      return;
+    }
+
+    final previousChoice = _followSystemAccentColorChoice;
+    _followSystemAccentColorChoice = followSystemAccentColor;
+    _notifySettingsChanged();
+
+    try {
+      await _save();
+    } catch (_) {
+      _followSystemAccentColorChoice = previousChoice;
+      _notifySettingsChanged();
+      rethrow;
+    }
+  }
+
+  /// Re-reads the OS accent color, which changes with the wallpaper or the
+  /// desktop's appearance settings while the app keeps running.
+  Future<void> refreshSystemAccentColor() async {
+    if (!SystemAccentColor.isSupported) {
+      return;
+    }
+    final systemAccentColor = await SystemAccentColor.load();
+    if (_systemAccentColor == systemAccentColor) {
+      return;
+    }
+
+    _systemAccentColor = systemAccentColor;
+    _notifySettingsChanged();
   }
 
   Future<void> setUsePureBackground(bool usePureBackground) async {
@@ -480,6 +539,7 @@ class AppSettingsController extends ChangeNotifier {
         'themeMode': _themeMode.name,
         'language': _language.id,
         'accentColor': _accentColor.id,
+        'followSystemAccentColor': ?_followSystemAccentColorChoice,
         'usePureBackground': _usePureBackground,
         'chatFontScale': _chatFontScale,
         'notificationsEnabled': _notificationsEnabled,
