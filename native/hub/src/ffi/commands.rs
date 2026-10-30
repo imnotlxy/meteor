@@ -142,9 +142,27 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .unit()
         }
-        "unban_user_from_room" => {
+        "kick_room_member" => {
+            let a: RoomMemberModerationArgs = parse(args)?;
+            client::kick_room_member(&a.room_id, &a.user_id, a.reason)
+                .await
+                .unit()
+        }
+        "ban_room_member" => {
+            let a: RoomMemberModerationArgs = parse(args)?;
+            client::ban_room_member(&a.room_id, &a.user_id, a.reason)
+                .await
+                .unit()
+        }
+        "unban_room_member" => {
             let a: RoomUserArgs = parse(args)?;
-            client::unban_user_from_room(&a.room_id, &a.user_id)
+            client::unban_room_member(&a.room_id, &a.user_id)
+                .await
+                .unit()
+        }
+        "set_room_member_power_level" => {
+            let a: SetRoomMemberPowerLevelArgs = parse(args)?;
+            client::set_room_member_power_level(&a.room_id, &a.user_id, a.power_level)
                 .await
                 .unit()
         }
@@ -985,6 +1003,22 @@ struct QueryArgs {
 struct RoomUserArgs {
     room_id: String,
     user_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomMemberModerationArgs {
+    room_id: String,
+    user_id: String,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomMemberPowerLevelArgs {
+    room_id: String,
+    user_id: String,
+    power_level: i64,
 }
 
 #[derive(Deserialize)]

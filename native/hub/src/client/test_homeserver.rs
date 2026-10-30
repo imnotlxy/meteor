@@ -24,6 +24,8 @@ pub(super) const ROOM_ID: &str = "!room:localhost";
 pub(super) const RECORDED_ROOM_ID: &str = "!recorded:localhost";
 /// The room of [`profile_client`].
 pub(super) const PROFILE_ROOM_ID: &str = "!profile:localhost";
+/// The room of [`moderation_client`].
+pub(super) const MODERATION_ROOM_ID: &str = "!moderation:localhost";
 pub(super) const OWN_USER_ID: &str = "@me:localhost";
 
 /// How the homeserver answers `PUT /state/...`.
@@ -205,6 +207,45 @@ pub(super) async fn profile_client(
     (client, requests)
 }
 
+/// A client joined to [`MODERATION_ROOM_ID`] whose state also holds `state`
+/// (other members, power levels). Its homeserver lists the members in
+/// `state` on `/members` and lets `routes` answer the moderation requests,
+/// recording every request it receives.
+pub(super) async fn moderation_client(
+    state: Vec<Value>,
+    state_writes: StateWrites,
+    routes: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> (Client, Requests) {
+    let mut members = vec![own_member_event()];
+    members.extend(
+        state
+            .iter()
+            .filter(|event| event["type"] == "m.room.member")
+            .cloned(),
+    );
+    let members = json!({ "chunk": members });
+    let requests = Requests::default();
+    let client = start(Server {
+        room_id: MODERATION_ROOM_ID,
+        state,
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "MODERATION",
+        requests: requests.clone(),
+        state_writes,
+        routes: Some(Arc::new(move |line: &str| {
+            if line.starts_with("GET") && line.contains("/members") {
+                Some(Route::ok(members.clone()))
+            } else {
+                routes(line)
+            }
+        })),
+    })
+    .await;
+    (client, requests)
+}
+
 struct Server<'a> {
     room_id: &'a str,
     state: Vec<Value>,
@@ -296,14 +337,7 @@ fn sync_response(
             "origin_server_ts": 1,
             "content": { "creator": OWN_USER_ID, "room_version": "10" },
         }),
-        json!({
-            "type": "m.room.member",
-            "state_key": OWN_USER_ID,
-            "sender": OWN_USER_ID,
-            "event_id": "$member",
-            "origin_server_ts": 2,
-            "content": { "membership": "join" },
-        }),
+        own_member_event(),
     ];
     state.extend(extra_state);
     json!({
@@ -313,6 +347,17 @@ fn sync_response(
             "timeline": { "events": timeline, "limited": true, "prev_batch": "p0" },
             "ephemeral": { "events": ephemeral },
         } } },
+    })
+}
+
+fn own_member_event() -> Value {
+    json!({
+        "type": "m.room.member",
+        "state_key": OWN_USER_ID,
+        "sender": OWN_USER_ID,
+        "event_id": "$member",
+        "origin_server_ts": 2,
+        "content": { "membership": "join" },
     })
 }
 

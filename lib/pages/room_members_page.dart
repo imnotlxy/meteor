@@ -5,13 +5,17 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/invite_users_page.dart';
+import 'package:meteor/pages/member_moderation_dialogs.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
-/// left) along with their room-level roles, and lets moderators lift bans.
+/// left) along with their room-level roles, and offers moderators the
+/// actions their power level allows on each member: removing, banning,
+/// lifting bans and changing roles. The list follows sync, so changes made
+/// here or elsewhere show up once the server has applied them.
 class RoomMembersPage extends StatefulWidget {
   final String roomId;
   final String roomName;
@@ -28,20 +32,27 @@ class RoomMembersPage extends StatefulWidget {
 
 class _RoomMembersPageState extends State<RoomMembersPage> {
   final TextEditingController _searchController = TextEditingController();
-  List<RoomMember> _members = const [];
+  late final StreamSubscription<String> _stateChanges;
+  RoomMembers _roomMembers = const RoomMembers(members: []);
   String _query = '';
   HubException? _error;
   bool _isLoading = true;
-  final Set<String> _unbanningUserIds = {};
+  int _latestRequest = 0;
+
+  List<RoomMember> get _members => _roomMembers.members;
 
   @override
   void initState() {
     super.initState();
+    _stateChanges = HubEvents.roomDetailsChanged
+        .where((roomId) => roomId == widget.roomId)
+        .listen((_) => unawaited(_requestMembers(showLoading: false)));
     _requestMembers();
   }
 
   @override
   void dispose() {
+    unawaited(_stateChanges.cancel());
     _searchController.dispose();
     super.dispose();
   }
@@ -101,18 +112,23 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
         _error = null;
       });
     }
-    List<RoomMember> members = const [];
+    final request = ++_latestRequest;
+    RoomMembers? roomMembers;
     HubException? error;
     try {
-      members = await Hub.roomMembers(widget.roomId);
+      roomMembers = await Hub.roomMembers(widget.roomId);
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    // Refreshes overlap when sync reports changes in quick succession; an
+    // earlier one finishing last must not bring back an older list.
+    if (!mounted || request != _latestRequest) return;
+    // A failed background refresh keeps showing the last known list.
+    if (roomMembers == null && !_isLoading && _error == null) return;
     setState(() {
       _isLoading = false;
       _error = error;
-      _members = members;
+      _roomMembers = roomMembers ?? const RoomMembers(members: []);
     });
   }
 
@@ -128,38 +144,33 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     }
   }
 
-  Future<void> _unbanMember(RoomMember member) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => _UnbanConfirmationDialog(member: member),
-    );
-    if (confirmed != true || !mounted) return;
-
-    setState(() {
-      _unbanningUserIds.add(member.userId);
-    });
-    HubException? error;
-    try {
-      await Hub.unbanUserFromRoom(widget.roomId, member.userId);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!mounted) return;
-    setState(() {
-      _unbanningUserIds.remove(member.userId);
-    });
-    if (error != null) {
-      showHubErrorSnackBar(
+  Future<void> _moderate(RoomMember member, _MemberAction action) async {
+    final roomId = widget.roomId;
+    final Future<bool> dialog;
+    if (action == _MemberAction.changeRole) {
+      if (!_roomMembers.canChangePowerLevels) return;
+      dialog = showChangeMemberRoleDialog(
         context,
-        context.l10n.membersUnbanFailed(member.displayName),
-        error,
+        roomId: roomId,
+        member: member,
+        maxGrantablePowerLevel: _roomMembers.maxGrantablePowerLevel,
+        defaultPowerLevel: _roomMembers.defaultPowerLevel,
       );
-      return;
+    } else {
+      dialog = showMemberModerationDialog(
+        context,
+        roomId: roomId,
+        member: member,
+        action: switch (action) {
+          _MemberAction.kick => MemberModerationAction.kick,
+          _MemberAction.ban => MemberModerationAction.ban,
+          _ => MemberModerationAction.unban,
+        },
+      );
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.membersUnbanned(member.displayName))),
-    );
-    await _requestMembers(showLoading: false);
+    if (await dialog && mounted) {
+      await _requestMembers(showLoading: false);
+    }
   }
 
   void _onSearchChanged(String value) {
@@ -242,8 +253,8 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
               : _MemberList(
                   roomId: widget.roomId,
                   sections: _memberSections(filteredMembers),
-                  unbanningUserIds: _unbanningUserIds,
-                  onUnban: _unbanMember,
+                  onAction: (member, action) =>
+                      unawaited(_moderate(member, action)),
                 ),
         ),
       ],
@@ -520,14 +531,12 @@ class _MemberSection {
 class _MemberList extends StatelessWidget {
   final String roomId;
   final List<_MemberSection> sections;
-  final Set<String> unbanningUserIds;
-  final ValueChanged<RoomMember> onUnban;
+  final void Function(RoomMember member, _MemberAction action) onAction;
 
   const _MemberList({
     required this.roomId,
     required this.sections,
-    required this.unbanningUserIds,
-    required this.onUnban,
+    required this.onAction,
   });
 
   @override
@@ -554,8 +563,7 @@ class _MemberList extends StatelessWidget {
                 return _MemberCard(
                   roomId: roomId,
                   member: member,
-                  isUnbanning: unbanningUserIds.contains(member.userId),
-                  onUnban: member.canUnban ? () => onUnban(member) : null,
+                  onAction: (action) => onAction(member, action),
                 );
               },
             ),
@@ -570,20 +578,17 @@ class _MemberList extends StatelessWidget {
 class _MemberCard extends StatelessWidget {
   final String roomId;
   final RoomMember member;
-  final bool isUnbanning;
-  final VoidCallback? onUnban;
+  final ValueChanged<_MemberAction> onAction;
 
   const _MemberCard({
     required this.roomId,
     required this.member,
-    this.isUnbanning = false,
-    this.onUnban,
+    required this.onAction,
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final onUnban = this.onUnban;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -605,19 +610,166 @@ class _MemberCard extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             Expanded(child: _MemberDetails(member: member)),
-            if (onUnban != null) ...[
-              const SizedBox(width: 8),
-              isUnbanning
-                  ? const SizedBox.square(
-                      dimension: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    )
-                  : OutlinedButton.icon(
-                      onPressed: onUnban,
-                      icon: const Icon(Icons.lock_open_outlined),
-                      label: Text(context.l10n.membersUnban),
-                    ),
+            if (member.hasModerationActions) ...[
+              const SizedBox(width: 4),
+              _MemberActionsButton(
+                key: ValueKey('member-actions-${member.userId}'),
+                roomId: roomId,
+                member: member,
+                onAction: onAction,
+              ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+enum _MemberAction { changeRole, kick, ban, unban }
+
+/// The moderation actions [member] is open to, in the order offered.
+List<_MemberAction> _actionsFor(RoomMember member) => [
+  if (member.canChangePowerLevel) _MemberAction.changeRole,
+  if (member.canKick) _MemberAction.kick,
+  if (member.canBan) _MemberAction.ban,
+  if (member.canUnban) _MemberAction.unban,
+];
+
+/// Opens a member's moderation actions: a menu on desktop, a bottom sheet
+/// that also names the member on touch devices.
+class _MemberActionsButton extends StatelessWidget {
+  final String roomId;
+  final RoomMember member;
+  final ValueChanged<_MemberAction> onAction;
+
+  const _MemberActionsButton({
+    super.key,
+    required this.roomId,
+    required this.member,
+    required this.onAction,
+  });
+
+  Future<void> _open(BuildContext context, MenuController menu) async {
+    if (isDesktopPlatform(Theme.of(context).platform)) {
+      menu.isOpen ? menu.close() : menu.open();
+      return;
+    }
+    final action = await showModalBottomSheet<_MemberAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => _MemberActionsSheet(roomId: roomId, member: member),
+    );
+    if (action != null) onAction(action);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MenuAnchor(
+      menuChildren: [
+        for (final action in _actionsFor(member))
+          _MemberActionMenuItem(
+            member: member,
+            action: action,
+            onPressed: () => onAction(action),
+          ),
+      ],
+      builder: (context, menu, child) => IconButton(
+        tooltip: context.l10n.membersActions,
+        icon: const Icon(Icons.more_vert),
+        onPressed: () => unawaited(_open(context, menu)),
+      ),
+    );
+  }
+}
+
+(IconData, String) _actionPresentation(
+  AppLocalizations l10n,
+  RoomMember member,
+  _MemberAction action,
+) {
+  return switch (action) {
+    _MemberAction.changeRole => (
+      Icons.admin_panel_settings_outlined,
+      l10n.membersChangeRole,
+    ),
+    _MemberAction.kick when member.membership == RoomMemberMembership.invited =>
+      (Icons.cancel_schedule_send_outlined, l10n.membersRevokeInvite),
+    _MemberAction.kick => (Icons.person_remove_outlined, l10n.membersKick),
+    _MemberAction.ban => (Icons.block, l10n.membersBan),
+    _MemberAction.unban => (Icons.lock_open_outlined, l10n.membersUnban),
+  };
+}
+
+bool _isDestructive(_MemberAction action) =>
+    action == _MemberAction.kick || action == _MemberAction.ban;
+
+class _MemberActionMenuItem extends StatelessWidget {
+  final RoomMember member;
+  final _MemberAction action;
+  final VoidCallback onPressed;
+
+  const _MemberActionMenuItem({
+    required this.member,
+    required this.action,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final (icon, label) = _actionPresentation(context.l10n, member, action);
+    final color = _isDestructive(action) ? colorScheme.error : null;
+
+    return MenuItemButton(
+      leadingIcon: Icon(icon, color: color),
+      onPressed: onPressed,
+      child: Text(label, style: TextStyle(color: color)),
+    );
+  }
+}
+
+class _MemberActionsSheet extends StatelessWidget {
+  final String roomId;
+  final RoomMember member;
+
+  const _MemberActionsSheet({required this.roomId, required this.member});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: MemberIdentity(roomId: roomId, member: member),
+            ),
+            for (final action in _actionsFor(member))
+              Builder(
+                builder: (context) {
+                  final (icon, label) = _actionPresentation(
+                    l10n,
+                    member,
+                    action,
+                  );
+                  final color = _isDestructive(action)
+                      ? colorScheme.error
+                      : null;
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                    leading: Icon(icon, color: color),
+                    title: Text(label, style: TextStyle(color: color)),
+                    onTap: () => Navigator.of(context).pop(action),
+                  );
+                },
+              ),
           ],
         ),
       ),
@@ -973,32 +1125,6 @@ class _NoMemberSearchResultsState extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _UnbanConfirmationDialog extends StatelessWidget {
-  final RoomMember member;
-
-  const _UnbanConfirmationDialog({required this.member});
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-
-    return AlertDialog(
-      title: Text(l10n.membersUnbanTitle(member.displayName)),
-      content: Text(l10n.membersUnbanDescription(member.userId)),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: Text(l10n.membersUnban),
-        ),
-      ],
     );
   }
 }

@@ -73,8 +73,28 @@ pub struct RoomMemberData {
     pub membership: RoomMemberMembershipData,
     pub role: RoomMemberRoleData,
     pub is_current_user: bool,
-    /// Whether the current user's power level allows lifting this member's ban.
+    /// `None` for the creators of a v12 room, who rank above every level.
+    pub power_level: Option<i64>,
+    /// What the current user's power level allows doing to this member.
+    pub can_kick: bool,
+    pub can_ban: bool,
     pub can_unban: bool,
+    pub can_change_power_level: bool,
+}
+
+/// A room's member list together with the room-wide limits on changing
+/// members' power levels.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMembersData {
+    pub members: Vec<RoomMemberData>,
+    /// Whether the current user's power level allows changing anyone's.
+    pub can_change_power_levels: bool,
+    /// The highest level the current user may grant, which is their own;
+    /// `None` for the creators of a v12 room, who may grant any.
+    pub max_grantable_power_level: Option<i64>,
+    /// The level of everyone the power levels do not list.
+    pub default_power_level: i64,
 }
 
 /// Room-level metadata shown on the room details page.

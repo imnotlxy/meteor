@@ -330,14 +330,6 @@
       }
     }
   },
-  "membersUnbanned": "Unbanned {name}",
-  "@membersUnbanned": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "membersUnbanFailed": "Could not unban {name}",
   "@membersUnbanFailed": {
     "placeholders": {
@@ -414,10 +406,149 @@
       }
     }
   },
-  "membersUnbanDescription": "{userId} will be able to join this room again if invited or if the room is public.",
-  "@membersUnbanDescription": {
+  "membersUnbanDescription": "They will be able to join this room again if invited or if the room is public.",
+  "membersActions": "Member actions",
+  "membersKick": "Remove from room",
+  "membersRevokeInvite": "Revoke invitation",
+  "membersBan": "Ban",
+  "membersChangeRole": "Change role",
+  "membersKickTitle": "Remove {name} from this room?",
+  "@membersKickTitle": {
     "placeholders": {
-      "userId": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersKickDescription": "They can join again if invited or if the room is public. Their messages stay in the room.",
+  "membersKickConfirm": "Remove",
+  "membersKickFailed": "Could not remove {name}",
+  "@membersKickFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersRevokeInviteTitle": "Revoke the invitation for {name}?",
+  "@membersRevokeInviteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersRevokeInviteDescription": "They will no longer be able to join with this invitation.",
+  "membersRevokeInviteConfirm": "Revoke",
+  "membersRevokeInviteFailed": "Could not revoke the invitation for {name}",
+  "@membersRevokeInviteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersBanTitle": "Ban {name}?",
+  "@membersBanTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersBanDescription": "They will be removed from the room and cannot join again until someone lifts the ban.",
+  "membersBanFailed": "Could not ban {name}",
+  "@membersBanFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersReason": "Reason (optional)",
+  "membersReasonHelp": "Everyone in the room can see it",
+  "membersApplying": "Applying…",
+  "membersActionForbidden": "{action}: your role in this room does not allow it any more.",
+  "@membersActionForbidden": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      }
+    },
+    "description": "Shown in a moderation dialog when the user's power level is too low, e.g. because it was lowered while the dialog was open."
+  },
+  "membersChangeRoleTitle": "Change the role of {name}",
+  "@membersChangeRoleTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "membersChangeOwnRoleTitle": "Change your role",
+  "membersRoleChangeFailed": "Could not change the role of {name}",
+  "@membersRoleChangeFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "memberRoleCustom": "Custom level",
+  "memberRoleWithLevel": "{role} ({level})",
+  "@memberRoleWithLevel": {
+    "placeholders": {
+      "role": {
+        "type": "String"
+      },
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "membersPowerLevel": "Power level {level}",
+  "@membersPowerLevel": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "membersCustomLevel": "Power level",
+  "membersCustomLevelHelp": "At most {max}",
+  "@membersCustomLevelHelp": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "membersCustomLevelInvalid": "Enter a whole number no higher than {max}",
+  "@membersCustomLevelInvalid": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "membersCustomLevelNotANumber": "Enter a whole number",
+  "membersRoleChange": "{from} → {to}",
+  "@membersRoleChange": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    },
+    "description": "Summarizes a role change before it is applied."
+  },
+  "membersDemoteSelfWarning": "You are lowering your own role. You cannot undo this yourself: only someone with a higher role can raise it again.",
+  "membersPromoteToOwnLevelWarning": "{name} will have the same level as you. You will no longer be able to change their role, remove or ban them.",
+  "@membersPromoteToOwnLevelWarning": {
+    "placeholders": {
+      "name": {
         "type": "String"
       }
     }

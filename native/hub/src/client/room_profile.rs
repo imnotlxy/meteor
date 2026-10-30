@@ -222,7 +222,7 @@ async fn ensure_can_send_state(room: &Room, event_type: StateEventType) -> HubRe
 
 /// The server accepted the change, but the room only shows it once sync
 /// delivers the event; if sync is slow the change still shows up later.
-async fn wait_for_state_echo(
+pub(super) async fn wait_for_state_echo(
     room: &Room,
     updates: &mut tokio::sync::broadcast::Receiver<matrix_sdk::sync::RoomUpdate>,
     event_type: StateEventType,

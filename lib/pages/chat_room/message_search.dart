@@ -9,6 +9,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/chat_room/message_search_filters.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -53,7 +54,7 @@ class RoomMessageSearchPage extends StatefulWidget {
     required this.roomId,
     this.searchMessages = Hub.searchMessages,
     this.cancelSearch = Hub.cancelMessageSearch,
-    this.loadMembers = Hub.roomMembers,
+    this.loadMembers = _loadRoomMembers,
     this.prepareResult,
     this.discardPreparedResult,
   });
@@ -860,6 +861,9 @@ class _ResultThumbnail extends StatelessWidget {
 }
 
 /// Spoiler videos keep their still frame, and even its blurhash, hidden.
+Future<List<RoomMember>> _loadRoomMembers(String roomId) async =>
+    (await Hub.roomMembers(roomId)).members;
+
 bool _showsVideoStill(ChatMessage message) =>
     message.video?.thumbnailSource != null && !message.isSpoiler;
 

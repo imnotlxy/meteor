@@ -13,17 +13,13 @@ use super::{
     timeline::{TimelineTarget, cached_latest_event_id, remove_room_timeline, try_ensure_timeline},
     unread_marks::{forget_unread_mark_writes, write_unread_mark},
 };
-use crate::dto::{
-    CreatedRoomData, RoomDetailsData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData,
-    RoomSummaryData,
-};
+use crate::dto::{CreatedRoomData, RoomDetailsData, RoomSummaryData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
     deserialized_responses::MemberEvent,
     notification_settings::NotificationSettings,
-    room::RoomMemberRole,
     ruma::{
         OwnedEventId, UserId,
         api::client::{
@@ -49,14 +45,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::{
-    sync::{Notify, RwLock, broadcast::error::RecvError},
+    sync::{Notify, RwLock},
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
 static ROOM_LIST_REFRESH: Lazy<Notify> = Lazy::new(Notify::new);
 const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
-const UNBAN_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Latest event id per room for which a read receipt was sent locally.
 ///
@@ -633,115 +628,6 @@ pub async fn invite_user_to_room(room_id: &str, user_id: &str) -> HubResult<()> 
     Ok(())
 }
 
-pub async fn unban_user_from_room(room_id: &str, user_id: &str) -> HubResult<()> {
-    let client = current_client().await?;
-    let room = joined_room(&client, room_id, "unban users")?;
-    let user_id_parsed = UserId::parse(user_id.trim())
-        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
-
-    let mut room_updates = room.subscribe_to_updates();
-    room.unban_user(&user_id_parsed, None)
-        .await
-        .map_err(|error| HubError::sdk("Failed to unban user", &error))?;
-
-    // The server accepted the unban, but the local member list only changes once
-    // sync delivers the new membership; wait briefly so a refresh reflects it.
-    let _ = tokio::time::timeout(UNBAN_SYNC_TIMEOUT, async {
-        while member_is_banned(&room, &user_id_parsed).await {
-            if let Err(RecvError::Closed) = room_updates.recv().await {
-                break;
-            }
-        }
-    })
-    .await;
-    Ok(())
-}
-
-async fn member_is_banned(room: &Room, user_id: &UserId) -> bool {
-    room.get_member_no_sync(user_id)
-        .await
-        .ok()
-        .flatten()
-        .is_some_and(|member| matches!(member.membership(), MembershipState::Ban))
-}
-
-pub async fn get_room_members(room_id: &str) -> HubResult<Vec<RoomMemberData>> {
-    let client = current_client().await?;
-    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = client
-        .get_room(&room_id_parsed)
-        .ok_or_else(|| "Room not found".to_string())?;
-
-    if !matches!(room.state(), RoomState::Joined) {
-        return Err("You must be joined to the room to view members".into());
-    }
-
-    let current_user_id = client.user_id().map(|user_id| user_id.to_owned());
-    let power_levels = room.power_levels().await.ok();
-    let mut members = room
-        .members(
-            RoomMemberships::JOIN
-                | RoomMemberships::INVITE
-                | RoomMemberships::BAN
-                | RoomMemberships::LEAVE,
-        )
-        .await
-        .map_err(|error| HubError::sdk("Failed to load room members", &error))?
-        .into_iter()
-        .filter_map(|member| {
-            let membership = match member.membership() {
-                MembershipState::Join => RoomMemberMembershipData::Joined,
-                MembershipState::Invite => RoomMemberMembershipData::Invited,
-                MembershipState::Ban => RoomMemberMembershipData::Banned,
-                MembershipState::Leave => RoomMemberMembershipData::Left,
-                _ => return None,
-            };
-            let is_current_user = current_user_id
-                .as_ref()
-                .is_some_and(|user_id| user_id == member.user_id());
-            let can_unban = matches!(membership, RoomMemberMembershipData::Banned)
-                && current_user_id
-                    .as_ref()
-                    .zip(power_levels.as_ref())
-                    .is_some_and(|(own_user_id, power_levels)| {
-                        power_levels.user_can_unban_user(own_user_id, member.user_id())
-                    });
-
-            Some(RoomMemberData {
-                user_id: member.user_id().to_string(),
-                display_name: member.name().to_string(),
-                avatar_url: member.avatar_url().map(|url| url.to_string()),
-                membership,
-                role: room_member_role_data(member.suggested_role_for_power_level()),
-                is_current_user,
-                can_unban,
-            })
-        })
-        .collect::<Vec<_>>();
-
-    members.sort_by(|left, right| {
-        let left_name = left.display_name.to_lowercase();
-        let right_name = right.display_name.to_lowercase();
-        (
-            !left.is_current_user,
-            room_member_role_sort_order(&left.role),
-            room_member_membership_sort_order(&left.membership),
-            left_name,
-            &left.user_id,
-        )
-            .cmp(&(
-                !right.is_current_user,
-                room_member_role_sort_order(&right.role),
-                room_member_membership_sort_order(&right.membership),
-                right_name,
-                &right.user_id,
-            ))
-    });
-
-    Ok(members)
-}
-
 pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
     let client = current_client().await?;
     let room = joined_room(&client, room_id, "view room details")?;
@@ -856,33 +742,6 @@ async fn own_room_member(
     room.get_member(user_id)
         .await
         .map_err(|error| HubError::sdk("Failed to load your room membership", &error))
-}
-
-fn room_member_role_data(role: RoomMemberRole) -> RoomMemberRoleData {
-    match role {
-        RoomMemberRole::Creator => RoomMemberRoleData::Creator,
-        RoomMemberRole::Administrator => RoomMemberRoleData::Administrator,
-        RoomMemberRole::Moderator => RoomMemberRoleData::Moderator,
-        RoomMemberRole::User => RoomMemberRoleData::User,
-    }
-}
-
-fn room_member_role_sort_order(role: &RoomMemberRoleData) -> u8 {
-    match role {
-        RoomMemberRoleData::Creator => 0,
-        RoomMemberRoleData::Administrator => 1,
-        RoomMemberRoleData::Moderator => 2,
-        RoomMemberRoleData::User => 3,
-    }
-}
-
-fn room_member_membership_sort_order(membership: &RoomMemberMembershipData) -> u8 {
-    match membership {
-        RoomMemberMembershipData::Joined => 0,
-        RoomMemberMembershipData::Invited => 1,
-        RoomMemberMembershipData::Banned => 2,
-        RoomMemberMembershipData::Left => 3,
-    }
 }
 
 fn non_empty_string(value: Option<String>) -> Option<String> {

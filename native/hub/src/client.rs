@@ -20,6 +20,7 @@ mod redactions;
 mod room_events;
 mod room_latest_message;
 mod room_media_history;
+mod room_members;
 mod room_profile;
 mod rooms;
 mod send_queue;
@@ -74,12 +75,15 @@ pub use pinned_messages::{pin_room_message, room_pinned_messages, unpin_room_mes
 pub use presence::{set_own_presence, user_presence, user_presences};
 pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};
 pub use room_media_history::load_room_media_history;
+pub use room_members::{
+    ban_room_member, get_room_members, kick_room_member, set_room_member_power_level,
+    unban_room_member,
+};
 pub use room_profile::{remove_room_avatar, set_room_avatar, set_room_name, set_room_topic};
 pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_details,
-    get_room_members, invite_user_to_room, leave_joined_room, mark_room_as_read,
-    reject_room_invite, set_my_room_nickname, set_room_direct, set_room_marked_unread,
-    set_room_pinned, unban_user_from_room,
+    invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite,
+    set_my_room_nickname, set_room_direct, set_room_marked_unread, set_room_pinned,
 };
 pub use session::{
     configure_app_data_dir, current_session, login, logout, oauth_abort_login,

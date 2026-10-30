@@ -795,12 +795,6 @@ abstract class AppLocalizations {
   /// **'{action}: your role in this room no longer allows it. Your edits are kept.'**
   String roomProfileSaveForbidden(String action);
 
-  /// No description provided for @membersUnbanned.
-  ///
-  /// In en, this message translates to:
-  /// **'Unbanned {name}'**
-  String membersUnbanned(String name);
-
   /// No description provided for @membersUnbanFailed.
   ///
   /// In en, this message translates to:
@@ -972,8 +966,206 @@ abstract class AppLocalizations {
   /// No description provided for @membersUnbanDescription.
   ///
   /// In en, this message translates to:
-  /// **'{userId} will be able to join this room again if invited or if the room is public.'**
-  String membersUnbanDescription(String userId);
+  /// **'They will be able to join this room again if invited or if the room is public.'**
+  String get membersUnbanDescription;
+
+  /// No description provided for @membersActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Member actions'**
+  String get membersActions;
+
+  /// No description provided for @membersKick.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from room'**
+  String get membersKick;
+
+  /// No description provided for @membersRevokeInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke invitation'**
+  String get membersRevokeInvite;
+
+  /// No description provided for @membersBan.
+  ///
+  /// In en, this message translates to:
+  /// **'Ban'**
+  String get membersBan;
+
+  /// No description provided for @membersChangeRole.
+  ///
+  /// In en, this message translates to:
+  /// **'Change role'**
+  String get membersChangeRole;
+
+  /// No description provided for @membersKickTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name} from this room?'**
+  String membersKickTitle(String name);
+
+  /// No description provided for @membersKickDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'They can join again if invited or if the room is public. Their messages stay in the room.'**
+  String get membersKickDescription;
+
+  /// No description provided for @membersKickConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get membersKickConfirm;
+
+  /// No description provided for @membersKickFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not remove {name}'**
+  String membersKickFailed(String name);
+
+  /// No description provided for @membersRevokeInviteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke the invitation for {name}?'**
+  String membersRevokeInviteTitle(String name);
+
+  /// No description provided for @membersRevokeInviteDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'They will no longer be able to join with this invitation.'**
+  String get membersRevokeInviteDescription;
+
+  /// No description provided for @membersRevokeInviteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke'**
+  String get membersRevokeInviteConfirm;
+
+  /// No description provided for @membersRevokeInviteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not revoke the invitation for {name}'**
+  String membersRevokeInviteFailed(String name);
+
+  /// No description provided for @membersBanTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Ban {name}?'**
+  String membersBanTitle(String name);
+
+  /// No description provided for @membersBanDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'They will be removed from the room and cannot join again until someone lifts the ban.'**
+  String get membersBanDescription;
+
+  /// No description provided for @membersBanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not ban {name}'**
+  String membersBanFailed(String name);
+
+  /// No description provided for @membersReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Reason (optional)'**
+  String get membersReason;
+
+  /// No description provided for @membersReasonHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone in the room can see it'**
+  String get membersReasonHelp;
+
+  /// No description provided for @membersApplying.
+  ///
+  /// In en, this message translates to:
+  /// **'Applying…'**
+  String get membersApplying;
+
+  /// Shown in a moderation dialog when the user's power level is too low, e.g. because it was lowered while the dialog was open.
+  ///
+  /// In en, this message translates to:
+  /// **'{action}: your role in this room does not allow it any more.'**
+  String membersActionForbidden(String action);
+
+  /// No description provided for @membersChangeRoleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Change the role of {name}'**
+  String membersChangeRoleTitle(String name);
+
+  /// No description provided for @membersChangeOwnRoleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Change your role'**
+  String get membersChangeOwnRoleTitle;
+
+  /// No description provided for @membersRoleChangeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the role of {name}'**
+  String membersRoleChangeFailed(String name);
+
+  /// No description provided for @memberRoleCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom level'**
+  String get memberRoleCustom;
+
+  /// No description provided for @memberRoleWithLevel.
+  ///
+  /// In en, this message translates to:
+  /// **'{role} ({level})'**
+  String memberRoleWithLevel(String role, int level);
+
+  /// No description provided for @membersPowerLevel.
+  ///
+  /// In en, this message translates to:
+  /// **'Power level {level}'**
+  String membersPowerLevel(int level);
+
+  /// No description provided for @membersCustomLevel.
+  ///
+  /// In en, this message translates to:
+  /// **'Power level'**
+  String get membersCustomLevel;
+
+  /// No description provided for @membersCustomLevelHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'At most {max}'**
+  String membersCustomLevelHelp(int max);
+
+  /// No description provided for @membersCustomLevelInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a whole number no higher than {max}'**
+  String membersCustomLevelInvalid(int max);
+
+  /// No description provided for @membersCustomLevelNotANumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a whole number'**
+  String get membersCustomLevelNotANumber;
+
+  /// Summarizes a role change before it is applied.
+  ///
+  /// In en, this message translates to:
+  /// **'{from} → {to}'**
+  String membersRoleChange(String from, String to);
+
+  /// No description provided for @membersDemoteSelfWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'You are lowering your own role. You cannot undo this yourself: only someone with a higher role can raise it again.'**
+  String get membersDemoteSelfWarning;
+
+  /// No description provided for @membersPromoteToOwnLevelWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} will have the same level as you. You will no longer be able to change their role, remove or ban them.'**
+  String membersPromoteToOwnLevelWarning(String name);
 
   /// No description provided for @userProfileVerificationRequestSent.
   ///

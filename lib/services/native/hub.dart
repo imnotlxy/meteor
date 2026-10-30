@@ -196,11 +196,47 @@ abstract final class Hub {
   static Future<void> inviteUserToRoom(String roomId, String userId) =>
       _call('invite_user_to_room', {'roomId': roomId, 'userId': userId});
 
-  static Future<void> unbanUserFromRoom(String roomId, String userId) =>
-      _call('unban_user_from_room', {'roomId': roomId, 'userId': userId});
+  static Future<RoomMembers> roomMembers(String roomId) =>
+      _decode('room_members', {'roomId': roomId}, RoomMembers.fromJson);
 
-  static Future<List<RoomMember>> roomMembers(String roomId) =>
-      _decodeList('room_members', {'roomId': roomId}, RoomMember.fromJson);
+  /// Each moderation command throws a [HubErrorCode.forbidden] error when
+  /// the caller's power level does not allow it, checked against the latest
+  /// synced power levels before anything is sent, and resolves once sync has
+  /// delivered the change. A null or blank [reason] sends none.
+  static Future<void> kickRoomMember(
+    String roomId,
+    String userId, {
+    String? reason,
+  }) => _call('kick_room_member', {
+    'roomId': roomId,
+    'userId': userId,
+    'reason': reason,
+  });
+
+  static Future<void> banRoomMember(
+    String roomId,
+    String userId, {
+    String? reason,
+  }) => _call('ban_room_member', {
+    'roomId': roomId,
+    'userId': userId,
+    'reason': reason,
+  });
+
+  static Future<void> unbanRoomMember(String roomId, String userId) =>
+      _call('unban_room_member', {'roomId': roomId, 'userId': userId});
+
+  /// Lowering the caller's own level is allowed; raising anyone above it is
+  /// not.
+  static Future<void> setRoomMemberPowerLevel(
+    String roomId,
+    String userId,
+    int powerLevel,
+  ) => _call('set_room_member_power_level', {
+    'roomId': roomId,
+    'userId': userId,
+    'powerLevel': powerLevel,
+  });
 
   static Future<RoomDetails> roomDetails(String roomId) =>
       _decode('room_details', {'roomId': roomId}, RoomDetails.fromJson);

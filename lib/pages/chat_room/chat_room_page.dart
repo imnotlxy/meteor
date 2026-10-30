@@ -898,7 +898,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _roomMembersRequested = true;
     final roomId = widget.roomId;
     try {
-      final members = await Hub.roomMembers(roomId);
+      final members = (await Hub.roomMembers(roomId)).members;
       if (!mounted || roomId != widget.roomId) {
         return;
       }

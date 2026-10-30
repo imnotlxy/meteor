@@ -472,11 +472,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String membersUnbanned(String name) {
-    return 'Unbanned $name';
-  }
-
-  @override
   String membersUnbanFailed(String name) {
     return 'Could not unban $name';
   }
@@ -593,8 +588,140 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String membersUnbanDescription(String userId) {
-    return '$userId will be able to join this room again if invited or if the room is public.';
+  String get membersUnbanDescription =>
+      'They will be able to join this room again if invited or if the room is public.';
+
+  @override
+  String get membersActions => 'Member actions';
+
+  @override
+  String get membersKick => 'Remove from room';
+
+  @override
+  String get membersRevokeInvite => 'Revoke invitation';
+
+  @override
+  String get membersBan => 'Ban';
+
+  @override
+  String get membersChangeRole => 'Change role';
+
+  @override
+  String membersKickTitle(String name) {
+    return 'Remove $name from this room?';
+  }
+
+  @override
+  String get membersKickDescription =>
+      'They can join again if invited or if the room is public. Their messages stay in the room.';
+
+  @override
+  String get membersKickConfirm => 'Remove';
+
+  @override
+  String membersKickFailed(String name) {
+    return 'Could not remove $name';
+  }
+
+  @override
+  String membersRevokeInviteTitle(String name) {
+    return 'Revoke the invitation for $name?';
+  }
+
+  @override
+  String get membersRevokeInviteDescription =>
+      'They will no longer be able to join with this invitation.';
+
+  @override
+  String get membersRevokeInviteConfirm => 'Revoke';
+
+  @override
+  String membersRevokeInviteFailed(String name) {
+    return 'Could not revoke the invitation for $name';
+  }
+
+  @override
+  String membersBanTitle(String name) {
+    return 'Ban $name?';
+  }
+
+  @override
+  String get membersBanDescription =>
+      'They will be removed from the room and cannot join again until someone lifts the ban.';
+
+  @override
+  String membersBanFailed(String name) {
+    return 'Could not ban $name';
+  }
+
+  @override
+  String get membersReason => 'Reason (optional)';
+
+  @override
+  String get membersReasonHelp => 'Everyone in the room can see it';
+
+  @override
+  String get membersApplying => 'Applying…';
+
+  @override
+  String membersActionForbidden(String action) {
+    return '$action: your role in this room does not allow it any more.';
+  }
+
+  @override
+  String membersChangeRoleTitle(String name) {
+    return 'Change the role of $name';
+  }
+
+  @override
+  String get membersChangeOwnRoleTitle => 'Change your role';
+
+  @override
+  String membersRoleChangeFailed(String name) {
+    return 'Could not change the role of $name';
+  }
+
+  @override
+  String get memberRoleCustom => 'Custom level';
+
+  @override
+  String memberRoleWithLevel(String role, int level) {
+    return '$role ($level)';
+  }
+
+  @override
+  String membersPowerLevel(int level) {
+    return 'Power level $level';
+  }
+
+  @override
+  String get membersCustomLevel => 'Power level';
+
+  @override
+  String membersCustomLevelHelp(int max) {
+    return 'At most $max';
+  }
+
+  @override
+  String membersCustomLevelInvalid(int max) {
+    return 'Enter a whole number no higher than $max';
+  }
+
+  @override
+  String get membersCustomLevelNotANumber => 'Enter a whole number';
+
+  @override
+  String membersRoleChange(String from, String to) {
+    return '$from → $to';
+  }
+
+  @override
+  String get membersDemoteSelfWarning =>
+      'You are lowering your own role. You cannot undo this yourself: only someone with a higher role can raise it again.';
+
+  @override
+  String membersPromoteToOwnLevelWarning(String name) {
+    return '$name will have the same level as you. You will no longer be able to change their role, remove or ban them.';
   }
 
   @override
@@ -4652,11 +4779,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String membersUnbanned(String name) {
-    return '已解除对 $name 的封禁';
-  }
-
-  @override
   String membersUnbanFailed(String name) {
     return '无法解除对 $name 的封禁';
   }
@@ -4768,8 +4890,136 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String membersUnbanDescription(String userId) {
-    return '$userId 收到邀请或房间公开时，可以再次加入此房间。';
+  String get membersUnbanDescription => '对方收到邀请或房间公开时，可以再次加入此房间。';
+
+  @override
+  String get membersActions => '成员操作';
+
+  @override
+  String get membersKick => '移出房间';
+
+  @override
+  String get membersRevokeInvite => '撤回邀请';
+
+  @override
+  String get membersBan => '封禁';
+
+  @override
+  String get membersChangeRole => '调整角色';
+
+  @override
+  String membersKickTitle(String name) {
+    return '将 $name 移出房间？';
+  }
+
+  @override
+  String get membersKickDescription => '对方收到邀请或房间公开时可以再次加入，已发送的消息会保留。';
+
+  @override
+  String get membersKickConfirm => '移出';
+
+  @override
+  String membersKickFailed(String name) {
+    return '无法将 $name 移出房间';
+  }
+
+  @override
+  String membersRevokeInviteTitle(String name) {
+    return '撤回对 $name 的邀请？';
+  }
+
+  @override
+  String get membersRevokeInviteDescription => '对方将无法再通过这次邀请加入房间。';
+
+  @override
+  String get membersRevokeInviteConfirm => '撤回';
+
+  @override
+  String membersRevokeInviteFailed(String name) {
+    return '无法撤回对 $name 的邀请';
+  }
+
+  @override
+  String membersBanTitle(String name) {
+    return '封禁 $name？';
+  }
+
+  @override
+  String get membersBanDescription => '对方会被移出房间，在解除封禁之前无法再次加入。';
+
+  @override
+  String membersBanFailed(String name) {
+    return '无法封禁 $name';
+  }
+
+  @override
+  String get membersReason => '原因（可选）';
+
+  @override
+  String get membersReasonHelp => '房间内所有人都能看到';
+
+  @override
+  String get membersApplying => '正在执行…';
+
+  @override
+  String membersActionForbidden(String action) {
+    return '$action：你在此房间的权限已不允许此操作。';
+  }
+
+  @override
+  String membersChangeRoleTitle(String name) {
+    return '调整 $name 的角色';
+  }
+
+  @override
+  String get membersChangeOwnRoleTitle => '调整你的角色';
+
+  @override
+  String membersRoleChangeFailed(String name) {
+    return '无法调整 $name 的角色';
+  }
+
+  @override
+  String get memberRoleCustom => '自定义等级';
+
+  @override
+  String memberRoleWithLevel(String role, int level) {
+    return '$role（$level）';
+  }
+
+  @override
+  String membersPowerLevel(int level) {
+    return '权限等级 $level';
+  }
+
+  @override
+  String get membersCustomLevel => '权限等级';
+
+  @override
+  String membersCustomLevelHelp(int max) {
+    return '最高 $max';
+  }
+
+  @override
+  String membersCustomLevelInvalid(int max) {
+    return '请输入不高于 $max 的整数';
+  }
+
+  @override
+  String get membersCustomLevelNotANumber => '请输入整数';
+
+  @override
+  String membersRoleChange(String from, String to) {
+    return '$from → $to';
+  }
+
+  @override
+  String get membersDemoteSelfWarning =>
+      '你正在降低自己的角色。降级后你无法自行恢复，只有角色比你高的人才能把它调回来。';
+
+  @override
+  String membersPromoteToOwnLevelWarning(String name) {
+    return '$name 将与你同级。之后你无法再调整对方的角色，也无法将其移出或封禁。';
   }
 
   @override

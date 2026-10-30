@@ -9,6 +9,7 @@
 
 use super::{
     describe_error,
+    room_members::forget_changed_members,
     room_profile::emit_room_details_changes,
     rooms::{request_room_list_refresh, retry_failed_read_receipts},
     root_cause,
@@ -190,12 +191,16 @@ pub(super) async fn subscribe_to_room(room_id: &RoomId) {
 /// sliding sync counterpart of the old "after each `/sync`" hook.
 fn spawn_room_update_listener(client: &Client, cancel: CancellationToken) {
     let mut updates = client.subscribe_to_all_room_updates();
+    let client = client.clone();
     tokio::spawn(async move {
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
                 update = updates.recv() => match update {
                     Ok(updates) => {
+                        // Before telling open member lists to reload, so that
+                        // they fetch the changed members.
+                        forget_changed_members(&client, &updates);
                         emit_room_details_changes(&updates);
                         request_room_list_refresh();
                         retry_failed_read_receipts(false);
