@@ -47,6 +47,9 @@ import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/attachments/attachment_transfer.dart';
+import 'package:meteor/services/attachments/file_transfer.dart';
+import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/byte_budget_cache.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
@@ -63,6 +66,8 @@ import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/anchored_context_menu.dart';
+import 'package:meteor/widgets/attachment_drop_region.dart';
+import 'package:meteor/widgets/attachment_paste_actions.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/blurhash_placeholder.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
@@ -81,6 +86,7 @@ part 'image_gallery.dart';
 part 'image_editor.dart';
 part 'message_audio_repository.dart';
 part 'message_file.dart';
+part 'attachment_send_sheet.dart';
 part 'message_audio_transcription.dart';
 part 'message_text.dart';
 part 'message_selection.dart';
@@ -117,84 +123,6 @@ TextStyle? _scaledChatTextStyleOrNull(TextStyle? style, double fontScale) {
     return null;
   }
   return _scaledChatTextStyle(style, fontScale);
-}
-
-enum _SingleImageSendAction { edit, send }
-
-typedef _SingleImageSendChoice = ({
-  _SingleImageSendAction action,
-  bool isSpoiler,
-});
-
-/// Previews a picked image before sending, with a toggle that sends it as an
-/// MSC4193 spoiler.
-class _SingleImageSendDialog extends StatefulWidget {
-  final Uint8List bytes;
-
-  const _SingleImageSendDialog({required this.bytes});
-
-  @override
-  State<_SingleImageSendDialog> createState() => _SingleImageSendDialogState();
-}
-
-class _SingleImageSendDialogState extends State<_SingleImageSendDialog> {
-  bool _isSpoiler = false;
-
-  void _close(_SingleImageSendAction action) {
-    Navigator.of(context).pop((action: action, isSpoiler: _isSpoiler));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final preview = Image.memory(widget.bytes, fit: BoxFit.contain);
-    return AlertDialog(
-      clipBehavior: Clip.antiAlias,
-      contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420, maxHeight: 420),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: ClipRect(
-                child: _isSpoiler
-                    ? ImageFiltered(
-                        imageFilter: ui.ImageFilter.blur(
-                          sigmaX: 24,
-                          sigmaY: 24,
-                          tileMode: TileMode.decal,
-                        ),
-                        child: preview,
-                      )
-                    : preview,
-              ),
-            ),
-            SwitchListTile(
-              value: _isSpoiler,
-              onChanged: (value) => setState(() => _isSpoiler = value),
-              secondary: const Icon(Icons.visibility_off_outlined),
-              title: Text(l10n.chatRoomMarkAsSpoiler),
-              subtitle: Text(l10n.chatRoomSpoilerDescription),
-              contentPadding: EdgeInsets.zero,
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton.icon(
-          icon: const Icon(Icons.edit_outlined),
-          label: Text(l10n.edit),
-          onPressed: () => _close(_SingleImageSendAction.edit),
-        ),
-        FilledButton.icon(
-          icon: const Icon(Icons.send_outlined),
-          label: Text(l10n.chatRoomSend),
-          onPressed: () => _close(_SingleImageSendAction.send),
-        ),
-      ],
-    );
-  }
 }
 
 class _PendingVoiceRecording {
@@ -418,8 +346,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   int _previousMessagesTargetBacklog = _initialPreviousMessagesTargetBacklog;
   bool _isFillingPreviousMessagesBacklog = false;
   bool _queuedPreviousMessagesLoad = false;
-  bool _isPickingImages = false;
-  bool _isPickingFile = false;
+  bool _isPreparingAttachments = false;
+  bool _isPreviewingAttachments = false;
+
+  /// The last attempt to add attachments, if it failed. Shown above the
+  /// composer, where it happened, with a way to try it again.
+  _AttachmentFailure? _attachmentFailure;
   bool _isRecordingVoice = false;
   bool _isBackfillingMissingReplies = false;
   bool _showJumpToBottomButton = false;
@@ -2843,197 +2775,258 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _inputFocusNode.requestFocus();
   }
 
-  Future<void> _pickAndSendImages() async {
-    if (_isPickingImages || _editingMessage != null) {
+  bool get _canAddAttachments =>
+      _editingMessage == null &&
+      !_isPreparingAttachments &&
+      !_isPreviewingAttachments;
+
+  Future<void> _pickAndSendImages() => _addAttachments(() async {
+    final images = await _imagePicker.pickMultiImage();
+    return [
+      for (final image in images)
+        await inspectAttachmentPath(image.path, mimeType: image.mimeType),
+    ];
+  });
+
+  Future<void> _pickAndSendFile() => _addAttachments(() async {
+    final files = await file_selector.openFiles();
+    return [
+      for (final file in files)
+        await inspectAttachmentPath(file.path, mimeType: file.mimeType),
+    ];
+  });
+
+  void _dropAttachments(TransferredFiles files) {
+    if (!_canAddAttachments) {
       return;
     }
+    unawaited(_addAttachments(() => inspectTransferredFiles(files)));
+  }
 
-    setState(() {
-      _isPickingImages = true;
-    });
-
-    var sentAnyImage = false;
-    String? replyToEventId;
-    try {
-      final images = await _imagePicker.pickMultiImage();
-      if (!mounted || images.isEmpty) {
-        return;
-      }
-
-      replyToEventId = _replyingToMessage?.eventId;
-      if (images.length == 1) {
-        sentAnyImage = await _confirmAndSendSingleImage(
-          images.single,
-          replyToEventId: replyToEventId,
-        );
-      } else {
-        for (final image in images) {
-          await _sendPickedImage(
-            image,
-            size: await _decodeImageFileSize(image.path),
-            replyToEventId: replyToEventId,
+  /// Takes a paste in the composer when the clipboard holds an image or
+  /// copied files; with only text there, the composer pastes as usual.
+  Future<bool> _pasteAttachments() async {
+    if (!_canAddAttachments) {
+      return false;
+    }
+    final clipboard = await AttachmentTransfer.instance.readClipboard();
+    if (!mounted) {
+      return true;
+    }
+    switch (clipboard) {
+      case ClipboardText():
+        return false;
+      case ClipboardImageFailure(:final error):
+        setState(() {
+          _attachmentFailure = _AttachmentFailure(
+            _clipboardImageErrorText(context.l10n, error),
+            retry: () {
+              _dismissAttachmentFailure();
+              unawaited(_pasteAttachments());
+            },
           );
-          sentAnyImage = true;
-        }
-      }
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomSendImageFailed,
-        details: '$error',
-        kind: ErrorVisibility.essential,
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isPickingImages = false;
         });
-        if (sentAnyImage) {
-          _endReplyAfterSending(replyToEventId);
-        }
-      }
+      case ClipboardImage(:final bytes, :final mimeType):
+        unawaited(
+          _addAttachments(
+            () async => [
+              PendingAttachment(
+                name: _pastedImageFileName(mimeType),
+                mimeType: mimeType,
+                data: AttachmentBytes(bytes),
+              ),
+            ],
+          ),
+        );
+      case ClipboardFiles(:final files):
+        unawaited(_addAttachments(() => inspectTransferredFiles(files)));
     }
+    return true;
   }
 
-  Future<void> _pickAndSendFile() async {
-    if (_isPickingFile || _editingMessage != null) {
+  void _dismissAttachmentFailure() {
+    setState(() {
+      _attachmentFailure = null;
+    });
+  }
+
+  String _pastedImageFileName(String mimeType) {
+    final extension = switch (mimeType) {
+      'image/jpeg' => 'jpg',
+      final type => type.split('/').last,
+    };
+    final timestamp = DateFormat('yyyyMMdd-HHmmss').format(DateTime.now());
+    return 'pasted-$timestamp.$extension';
+  }
+
+  /// Collects attachments from one source and previews them. Cancelling a
+  /// picker or the preview leaves the composer as it was.
+  Future<void> _addAttachments(
+    Future<List<PendingAttachment>> Function() collect,
+  ) async {
+    if (!_canAddAttachments) {
       return;
     }
-
     setState(() {
-      _isPickingFile = true;
+      _isPreparingAttachments = true;
+      _attachmentFailure = null;
     });
-    var sent = false;
-    String? replyToEventId;
+    List<PendingAttachment> attachments;
     try {
-      final file = await file_selector.openFile();
-      if (!mounted || file == null) {
-        return;
-      }
-      final size = await file.length();
-      if (!mounted) {
-        return;
-      }
-      replyToEventId = _replyingToMessage?.eventId;
-      sent = await _showFileSendConfirmation(
-        file: file,
-        size: size,
-        replyToEventId: replyToEventId,
-        replyingToName: _replyingToMessage?.senderName,
-      );
-      if (sent && mounted) {
-        _returnToLive();
-      }
-    } catch (error) {
+      attachments = await collect();
+    } catch (_) {
       if (mounted) {
-        showErrorSnackBar(
-          context,
-          context.l10n.chatRoomSelectFileFailed,
-          details: '$error',
-          kind: ErrorVisibility.essential,
-        );
+        setState(() {
+          _attachmentFailure = _AttachmentFailure(
+            context.l10n.attachmentAddFailed,
+            retry: () => unawaited(_addAttachments(collect)),
+          );
+        });
       }
+      return;
     } finally {
       if (mounted) {
         setState(() {
-          _isPickingFile = false;
+          _isPreparingAttachments = false;
         });
-        if (sent) {
-          _endReplyAfterSending(replyToEventId);
-        }
       }
     }
+    if (!mounted || attachments.isEmpty || _editingMessage != null) {
+      return;
+    }
+    await _previewAttachments(attachments);
   }
 
-  Future<bool> _confirmAndSendSingleImage(
-    XFile image, {
+  Future<void> _previewAttachments(List<PendingAttachment> attachments) async {
+    final replyingTo = _replyingToMessage;
+    final replyToEventId = replyingTo?.eventId;
+    var sentAny = false;
+    setState(() {
+      _isPreviewingAttachments = true;
+    });
+    try {
+      await _showAttachmentSheet(
+        context,
+        _AttachmentSendSheet(
+          attachments: attachments,
+          replyingToName: replyingTo?.senderName,
+          onSend: (attachment, {required caption, required isSpoiler}) async {
+            await _sendAttachment(
+              attachment,
+              caption: caption,
+              isSpoiler: isSpoiler,
+              replyToEventId: replyToEventId,
+            );
+            sentAny = true;
+          },
+          onEditImage: _editAttachmentImage,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isPreviewingAttachments = false;
+        });
+      }
+    }
+    if (!mounted || !sentAny) {
+      return;
+    }
+    _returnToLive();
+    _endReplyAfterSending(replyToEventId);
+  }
+
+  /// Returns once the attachment waits in the room's send queue; upload
+  /// failures after that show on its local echo, where it can be retried.
+  Future<void> _sendAttachment(
+    PendingAttachment attachment, {
+    required String? caption,
+    required bool isSpoiler,
     required String? replyToEventId,
   }) async {
-    final bytes = await image.readAsBytes();
-    if (!mounted) {
-      return false;
+    final data = attachment.data;
+    if (attachment.isImage) {
+      final size = switch ((attachment.width, attachment.height)) {
+        (final width?, final height?) => Size(
+          width.toDouble(),
+          height.toDouble(),
+        ),
+        _ => switch (data) {
+          AttachmentFile(:final path) => await _decodeImageFileSize(path),
+          AttachmentBytes(:final bytes) => await _decodeImageSize(bytes),
+        },
+      };
+      await Hub.sendImage(
+        roomId: widget.roomId,
+        threadRootEventId: widget.threadRootEventId,
+        fileName: attachment.name,
+        mimeType: attachment.mimeType,
+        sourcePath: data is AttachmentFile ? data.path : null,
+        bytes: data is AttachmentBytes ? data.bytes : null,
+        width: size?.width.round() ?? 0,
+        height: size?.height.round() ?? 0,
+        replyToEventId: replyToEventId,
+        isSpoiler: isSpoiler,
+        caption: caption,
+      );
+      return;
     }
-
-    final choice = await showDialog<_SingleImageSendChoice>(
-      context: context,
-      builder: (context) => _SingleImageSendDialog(bytes: bytes),
-    );
-
-    if (!mounted || choice == null) {
-      return false;
-    }
-
-    switch (choice.action) {
-      case _SingleImageSendAction.send:
-        await _sendPickedImage(
-          image,
-          size: await _decodeImageSize(bytes),
+    switch (data) {
+      case AttachmentFile(:final path, :final size):
+        await Hub.sendFile(
+          roomId: widget.roomId,
+          threadRootEventId: widget.threadRootEventId,
+          fileName: attachment.name,
+          mimeType: attachment.mimeType,
+          sourcePath: path,
+          fileSize: size,
+          caption: caption,
           replyToEventId: replyToEventId,
-          isSpoiler: choice.isSpoiler,
         );
-        return true;
-      case _SingleImageSendAction.edit:
-        final result = await Navigator.of(context).push<_ImageEditorResult>(
+      case AttachmentBytes():
+        throw ArgumentError.value(
+          attachment.mimeType,
+          'attachment',
+          'only images are sent from memory',
+        );
+    }
+  }
+
+  Future<PendingAttachment?> _editAttachmentImage(
+    PendingAttachment attachment, {
+    required bool Function() isStillWanted,
+  }) async {
+    final Uint8List bytes;
+    try {
+      bytes = switch (attachment.data) {
+        AttachmentFile(:final path) => await File(path).readAsBytes(),
+        AttachmentBytes(:final bytes) => bytes,
+      };
+    } on FileSystemException {
+      return null;
+    }
+    if (!mounted || !isStillWanted()) {
+      return null;
+    }
+    // The preview is a dialog on the root navigator; the editor goes above it.
+    final result = await Navigator.of(context, rootNavigator: true)
+        .push<_ImageEditorResult>(
           MaterialPageRoute(
             builder: (context) => _ImageEditorPage(
               bytes: bytes,
-              entryPoint: _ImageEditorEntryPoint.send,
+              entryPoint: _ImageEditorEntryPoint.attachment,
             ),
           ),
         );
-        if (!mounted ||
-            result == null ||
-            result.action != _ImageEditorAction.send) {
-          return false;
-        }
-
-        _returnToLive();
-        unawaited(
-          _runRoomCommand(
-            () => Hub.sendImage(
-              roomId: widget.roomId,
-              threadRootEventId: widget.threadRootEventId,
-              fileName: _editedImageFileName(image),
-              mimeType: 'image/png',
-              bytes: result.bytes,
-              width: result.width,
-              height: result.height,
-              replyToEventId: replyToEventId,
-              isSpoiler: choice.isSpoiler,
-            ),
-            context.l10n.chatRoomSendImageFailed,
-          ),
-        );
-        return true;
+    if (result == null || result.action != _ImageEditorAction.apply) {
+      return null;
     }
-  }
-
-  Future<void> _sendPickedImage(
-    XFile image, {
-    required Size? size,
-    required String? replyToEventId,
-    bool isSpoiler = false,
-  }) async {
-    final failureText = context.l10n.chatRoomSendImageFailed;
-    _returnToLive();
-    unawaited(
-      _runRoomCommand(
-        () => Hub.sendImage(
-          roomId: widget.roomId,
-          threadRootEventId: widget.threadRootEventId,
-          fileName: _imageFileName(image),
-          mimeType: _imageMimeType(image),
-          sourcePath: image.path,
-          width: size?.width.round() ?? 0,
-          height: size?.height.round() ?? 0,
-          replyToEventId: replyToEventId,
-          isSpoiler: isSpoiler,
-        ),
-        failureText,
-      ),
+    return PendingAttachment(
+      name: _editedImageFileName(attachment.name),
+      mimeType: 'image/png',
+      data: AttachmentBytes(result.bytes),
+      width: result.width,
+      height: result.height,
     );
   }
 
@@ -3067,46 +3060,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
-  String _imageFileName(XFile image) {
-    final name = image.name.trim();
-    if (name.isNotEmpty) {
-      return name;
-    }
-
-    final pathSegments = image.path.split(RegExp(r'[/\\]'));
-    final pathName = pathSegments.isEmpty ? '' : pathSegments.last.trim();
-    if (pathName.isNotEmpty) {
-      return pathName;
-    }
-
-    return 'image.jpg';
-  }
-
-  String _imageMimeType(XFile image) {
-    final mimeType = image.mimeType;
-    if (mimeType != null && mimeType.startsWith('image/')) {
-      return mimeType;
-    }
-
-    final name = _imageFileName(image).toLowerCase();
-    if (name.endsWith('.png')) {
-      return 'image/png';
-    }
-    if (name.endsWith('.gif')) {
-      return 'image/gif';
-    }
-    if (name.endsWith('.webp')) {
-      return 'image/webp';
-    }
-    if (name.endsWith('.bmp')) {
-      return 'image/bmp';
-    }
-
-    return 'image/jpeg';
-  }
-
-  String _editedImageFileName(XFile image) {
-    final fileName = _imageFileName(image);
+  String _editedImageFileName(String fileName) {
     final dotIndex = fileName.lastIndexOf('.');
     final baseName = dotIndex <= 0 ? fileName : fileName.substring(0, dotIndex);
     return '${baseName}_edited.png';
@@ -3454,177 +3408,187 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     return Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: colorScheme.surface,
-      body: Material(
-        color: colorScheme.surface,
-        child: Column(
-          children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: isSelecting
-                  ? _SelectionHeader(
-                      key: const ValueKey('selection-header'),
-                      selection: _selection,
-                      onClose: _selection.clear,
-                      onCopy: () => unawaited(_copySelectedMessages()),
-                      onForward: () => unawaited(_forwardSelectedMessages()),
-                      onDelete: () => unawaited(_deleteSelectedMessages()),
-                    )
-                  : _isThread
-                  ? _ThreadHeader(
-                      key: const ValueKey('thread-header'),
-                      roomName: widget.roomName,
-                      chatFontScale: chatFontScale,
-                      onBack: widget.onBack,
-                      backIcon: widget.backIcon,
-                    )
-                  : _ChatHeader(
-                      key: const ValueKey('room-header'),
-                      roomName: widget.roomName,
-                      directUserId: widget.directUserId,
-                      chatFontScale: chatFontScale,
-                      onBack: widget.onBack,
-                      onSearch: () => unawaited(_openMessageSearch()),
-                      onOpenRoomDetails: _openRoomDetails,
-                      onOpenThreads: () => unawaited(_openThreadsList()),
-                      onLeaveRoom: widget.onLeaveRoom,
-                      isLeaveRoomPending: widget.isLeaveRoomPending,
-                    ),
-            ),
-            if (_keyDownload case final keyDownload?)
-              KeyDownloadBanner(
-                result: keyDownload,
-                isRetrying: _isRetryingDecryption,
-                onRetry: _retryDecryption,
-                onOpenEncryptionSettings: _openEncryptionSettings,
-                onDismiss: () => setState(() {
-                  _keyDownload = null;
-                }),
+      body: AttachmentDropRegion(
+        enabled: _canAddAttachments && !isSelecting,
+        onDrop: _dropAttachments,
+        child: Material(
+          color: colorScheme.surface,
+          child: Column(
+            children: [
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: isSelecting
+                    ? _SelectionHeader(
+                        key: const ValueKey('selection-header'),
+                        selection: _selection,
+                        onClose: _selection.clear,
+                        onCopy: () => unawaited(_copySelectedMessages()),
+                        onForward: () => unawaited(_forwardSelectedMessages()),
+                        onDelete: () => unawaited(_deleteSelectedMessages()),
+                      )
+                    : _isThread
+                    ? _ThreadHeader(
+                        key: const ValueKey('thread-header'),
+                        roomName: widget.roomName,
+                        chatFontScale: chatFontScale,
+                        onBack: widget.onBack,
+                        backIcon: widget.backIcon,
+                      )
+                    : _ChatHeader(
+                        key: const ValueKey('room-header'),
+                        roomName: widget.roomName,
+                        directUserId: widget.directUserId,
+                        chatFontScale: chatFontScale,
+                        onBack: widget.onBack,
+                        onSearch: () => unawaited(_openMessageSearch()),
+                        onOpenRoomDetails: _openRoomDetails,
+                        onOpenThreads: () => unawaited(_openThreadsList()),
+                        onLeaveRoom: widget.onLeaveRoom,
+                        isLeaveRoomPending: widget.isLeaveRoomPending,
+                      ),
               ),
-            if (_pinnedMessages case final pinnedMessages?
-                when !_pinnedBannerSelection.isEmpty)
-              _PinnedMessagesBanner(
-                roomId: widget.roomId,
-                pinnedMessages: pinnedMessages,
-                selection: _pinnedBannerSelection,
-                onTap: _showNextPinnedMessage,
-                onViewAll: () => unawaited(_openPinnedMessages()),
-              ),
-            Expanded(
-              child: _hasTimelineOpenFailed && _messages.isEmpty
-                  ? _TimelineUnavailable(onRetry: _reopenTimeline)
-                  : _isLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : Stack(
-                      children: [
-                        _MessageList(
-                          key: _messageListKey,
-                          roomId: widget.roomId,
-                          threadRootEventId: widget.threadRootEventId,
-                          focusedEventId: _focusedTimeline?.focusedEventId,
-                          messages: _messages,
-                          extentRevision: _messageExtentRevision,
-                          messageRevision: _messageDataRevision,
-                          interactionRevision: _messageInteractionRevision,
-                          readReceiptsByMessageId: _readReceiptsByMessageId(),
-                          typingUsers: _typingUsers,
-                          scrollController: _scrollController,
-                          isLoadingPreviousMessages: _isLoadingPreviousMessages,
-                          hasMorePreviousMessages: _hasMorePreviousMessages,
-                          hasPreviousMessagesLoadFailed:
-                              _hasPreviousMessagesLoadFailed,
-                          onRetryPreviousMessages: _retryPreviousMessages,
-                          chatFontScale: chatFontScale,
-                          onOpenUserProfile: _openUserProfile,
-                          onOpenUserProfileByUserId: _openUserProfileByUserId,
-                          onMention: _onMentionMessage,
-                          onOpenImage: _openImageGallery,
-                          onReplyToMessage: _replyToMessage,
-                          onEditMessage: _editMessage,
-                          selection: _selection,
-                          onSelectMessage: _startSelection,
-                          onOpenReplyTarget: _jumpToEvent,
-                          onMissingReplyReferences:
-                              _requestMissingReplyMessages,
-                          isReactionTogglePending: _isReactionTogglePending,
-                          onToggleReaction: _toggleMessageReaction,
-                          onVotePoll: _votePoll,
-                          onEndPoll: _confirmEndPoll,
-                          onOpenThread: _isThread ? null : _openThread,
-                          onReplyInThread: _isThread
-                              ? null
-                              : (rootEventId) => _openThread(
-                                  rootEventId,
-                                  focusComposer: true,
-                                ),
-                        ),
-                        PositionedDirectional(
-                          end: 16,
-                          bottom: 16,
-                          child: AnimatedScale(
-                            scale: _showJumpToBottomButton ? 1 : 0.85,
-                            duration: const Duration(milliseconds: 160),
-                            curve: Curves.easeOutCubic,
-                            child: AnimatedOpacity(
-                              opacity: _showJumpToBottomButton ? 1 : 0,
+              if (_keyDownload case final keyDownload?)
+                KeyDownloadBanner(
+                  result: keyDownload,
+                  isRetrying: _isRetryingDecryption,
+                  onRetry: _retryDecryption,
+                  onOpenEncryptionSettings: _openEncryptionSettings,
+                  onDismiss: () => setState(() {
+                    _keyDownload = null;
+                  }),
+                ),
+              if (_pinnedMessages case final pinnedMessages?
+                  when !_pinnedBannerSelection.isEmpty)
+                _PinnedMessagesBanner(
+                  roomId: widget.roomId,
+                  pinnedMessages: pinnedMessages,
+                  selection: _pinnedBannerSelection,
+                  onTap: _showNextPinnedMessage,
+                  onViewAll: () => unawaited(_openPinnedMessages()),
+                ),
+              Expanded(
+                child: _hasTimelineOpenFailed && _messages.isEmpty
+                    ? _TimelineUnavailable(onRetry: _reopenTimeline)
+                    : _isLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : Stack(
+                        children: [
+                          _MessageList(
+                            key: _messageListKey,
+                            roomId: widget.roomId,
+                            threadRootEventId: widget.threadRootEventId,
+                            focusedEventId: _focusedTimeline?.focusedEventId,
+                            messages: _messages,
+                            extentRevision: _messageExtentRevision,
+                            messageRevision: _messageDataRevision,
+                            interactionRevision: _messageInteractionRevision,
+                            readReceiptsByMessageId: _readReceiptsByMessageId(),
+                            typingUsers: _typingUsers,
+                            scrollController: _scrollController,
+                            isLoadingPreviousMessages:
+                                _isLoadingPreviousMessages,
+                            hasMorePreviousMessages: _hasMorePreviousMessages,
+                            hasPreviousMessagesLoadFailed:
+                                _hasPreviousMessagesLoadFailed,
+                            onRetryPreviousMessages: _retryPreviousMessages,
+                            chatFontScale: chatFontScale,
+                            onOpenUserProfile: _openUserProfile,
+                            onOpenUserProfileByUserId: _openUserProfileByUserId,
+                            onMention: _onMentionMessage,
+                            onOpenImage: _openImageGallery,
+                            onReplyToMessage: _replyToMessage,
+                            onEditMessage: _editMessage,
+                            selection: _selection,
+                            onSelectMessage: _startSelection,
+                            onOpenReplyTarget: _jumpToEvent,
+                            onMissingReplyReferences:
+                                _requestMissingReplyMessages,
+                            isReactionTogglePending: _isReactionTogglePending,
+                            onToggleReaction: _toggleMessageReaction,
+                            onVotePoll: _votePoll,
+                            onEndPoll: _confirmEndPoll,
+                            onOpenThread: _isThread ? null : _openThread,
+                            onReplyInThread: _isThread
+                                ? null
+                                : (rootEventId) => _openThread(
+                                    rootEventId,
+                                    focusComposer: true,
+                                  ),
+                          ),
+                          PositionedDirectional(
+                            end: 16,
+                            bottom: 16,
+                            child: AnimatedScale(
+                              scale: _showJumpToBottomButton ? 1 : 0.85,
                               duration: const Duration(milliseconds: 160),
                               curve: Curves.easeOutCubic,
-                              child: IgnorePointer(
-                                ignoring: !_showJumpToBottomButton,
-                                child: FloatingActionButton.small(
-                                  heroTag:
-                                      'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                                  tooltip: _isFocused
-                                      ? context.l10n.chatRoomJumpToLatest
-                                      : context.l10n.chatRoomScrollToBottom,
-                                  onPressed: _isFocused
-                                      ? _returnToLive
-                                      : _animateToBottom,
-                                  child: const Icon(Icons.arrow_downward),
+                              child: AnimatedOpacity(
+                                opacity: _showJumpToBottomButton ? 1 : 0,
+                                duration: const Duration(milliseconds: 160),
+                                curve: Curves.easeOutCubic,
+                                child: IgnorePointer(
+                                  ignoring: !_showJumpToBottomButton,
+                                  child: FloatingActionButton.small(
+                                    heroTag:
+                                        'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
+                                    tooltip: _isFocused
+                                        ? context.l10n.chatRoomJumpToLatest
+                                        : context.l10n.chatRoomScrollToBottom,
+                                    onPressed: _isFocused
+                                        ? _returnToLive
+                                        : _animateToBottom,
+                                    child: const Icon(Icons.arrow_downward),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-            ),
-            // Kept mounted while hidden so a half-written draft, reply or
-            // voice recording survives a round trip through selection mode.
-            Visibility(
-              visible: !isSelecting,
-              maintainState: true,
-              child: _ComposeBar(
-                textController: _textController,
-                focusNode: _inputFocusNode,
-                canSend: _canSend,
-                isPickingImages: _isPickingImages || _isPickingFile,
-                isRecordingVoice: _isRecordingVoice,
-                pendingVoiceRecording: _pendingVoiceRecording,
-                replyingToMessage: _replyingToMessage,
-                editingMessage: _editingMessage,
-                hintText: _isThread
-                    ? context.l10n.composeThreadReplyHint
-                    : context.l10n.composeMessageHint,
-                chatFontScale: chatFontScale,
-                onSend: _submitComposeAction,
-                onPickImages: _pickAndSendImages,
-                onPickFile: _pickAndSendFile,
-                onStartVoiceRecording: _startVoiceRecording,
-                onFinishVoiceRecording: _finishVoiceRecording,
-                onClearPendingVoiceRecording: _clearPendingVoiceRecording,
-                onCreatePoll: _showCreatePollDialog,
-                onOpenImagePacks: _openImagePackPicker,
-                onCancelReply: _cancelReply,
-                onCancelEdit: _cancelEdit,
-                onResumePendingEdit: _isShowingPendingEdit
-                    ? _resumePendingEdit
-                    : null,
-                mentionSuggestions: _filteredMentionSuggestions,
-                onSelectMention: _selectMention,
-                onFormatAction: _applyFormatAction,
+                        ],
+                      ),
               ),
-            ),
-          ],
+              // Kept mounted while hidden so a half-written draft, reply or
+              // voice recording survives a round trip through selection mode.
+              Visibility(
+                visible: !isSelecting,
+                maintainState: true,
+                child: _ComposeBar(
+                  textController: _textController,
+                  focusNode: _inputFocusNode,
+                  canSend: _canSend,
+                  isPickingImages: _isPreparingAttachments,
+                  attachmentFailure: _attachmentFailure,
+                  onDismissAttachmentFailure: _dismissAttachmentFailure,
+                  isRecordingVoice: _isRecordingVoice,
+                  pendingVoiceRecording: _pendingVoiceRecording,
+                  replyingToMessage: _replyingToMessage,
+                  editingMessage: _editingMessage,
+                  hintText: _isThread
+                      ? context.l10n.composeThreadReplyHint
+                      : context.l10n.composeMessageHint,
+                  chatFontScale: chatFontScale,
+                  onSend: _submitComposeAction,
+                  onPickImages: _pickAndSendImages,
+                  onPickFile: _pickAndSendFile,
+                  onPasteAttachments: AttachmentTransfer.instance.isSupported
+                      ? _pasteAttachments
+                      : null,
+                  onStartVoiceRecording: _startVoiceRecording,
+                  onFinishVoiceRecording: _finishVoiceRecording,
+                  onClearPendingVoiceRecording: _clearPendingVoiceRecording,
+                  onCreatePoll: _showCreatePollDialog,
+                  onOpenImagePacks: _openImagePackPicker,
+                  onCancelReply: _cancelReply,
+                  onCancelEdit: _cancelEdit,
+                  onResumePendingEdit: _isShowingPendingEdit
+                      ? _resumePendingEdit
+                      : null,
+                  mentionSuggestions: _filteredMentionSuggestions,
+                  onSelectMention: _selectMention,
+                  onFormatAction: _applyFormatAction,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

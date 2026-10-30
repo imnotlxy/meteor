@@ -2807,16 +2807,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageFileEmpty => 'Empty files cannot be sent';
 
   @override
-  String get messageFileSendTitle => 'Send file';
-
-  @override
   String messageFileReplyingTo(String name) {
     return 'Replying to $name';
-  }
-
-  @override
-  String messageFileSending(String fileName) {
-    return 'Sending $fileName…';
   }
 
   @override
@@ -2873,9 +2865,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messageFileTypeGeneric => 'File';
-
-  @override
-  String get imageEditorSend => 'Send';
 
   @override
   String get imageEditorDiscardTitle => 'Discard edits?';
@@ -3919,4 +3908,75 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get emojiSkinToneDark => 'Dark';
+
+  @override
+  String attachmentSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Send $count attachments',
+      one: 'Send attachment',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get attachmentCaptionHint => 'Add a caption';
+
+  @override
+  String attachmentRemove(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String get attachmentEditImage => 'Edit image';
+
+  @override
+  String get attachmentUnnamed => 'Files from another app';
+
+  @override
+  String get attachmentRemoveUnusable =>
+      'Remove the attachments that cannot be sent to continue';
+
+  @override
+  String get attachmentDropHint => 'Drop files to send them';
+
+  @override
+  String get attachmentProblemMissing => 'This file no longer exists';
+
+  @override
+  String get attachmentProblemStale =>
+      'Access to this file has expired. Add it again.';
+
+  @override
+  String get attachmentProblemNotShared =>
+      'Meteor was not given access to this file. Drop it from a file manager or pick it again.';
+
+  @override
+  String get attachmentProblemPortalFailed =>
+      'The files could not be received through the desktop portal. Try again or pick them instead.';
+
+  @override
+  String get attachmentProblemPermission => 'No permission to read this file';
+
+  @override
+  String get attachmentProblemFolder => 'Folders cannot be sent';
+
+  @override
+  String get attachmentProblemUnreadable => 'This file cannot be read';
+
+  @override
+  String get attachmentAddFailed => 'The attachments could not be added';
+
+  @override
+  String get attachmentPasteUnreadable =>
+      'The copied image could not be read from the clipboard';
+
+  @override
+  String get attachmentPasteUndecodable =>
+      'The copied image is damaged or in an unsupported format';
+
+  @override
+  String get attachmentPasteUnencodable =>
+      'The copied image could not be converted for sending';
 }

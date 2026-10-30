@@ -1761,19 +1761,10 @@
   "messageAvatarMention": "Mention",
   "messageFileSendFailed": "Could not send file",
   "messageFileEmpty": "Empty files cannot be sent",
-  "messageFileSendTitle": "Send file",
   "messageFileReplyingTo": "Replying to {name}",
   "@messageFileReplyingTo": {
     "placeholders": {
       "name": {
-        "type": "String"
-      }
-    }
-  },
-  "messageFileSending": "Sending {fileName}…",
-  "@messageFileSending": {
-    "placeholders": {
-      "fileName": {
         "type": "String"
       }
     }
@@ -1817,7 +1808,6 @@
   "messageFileTypeVideo": "Video file",
   "messageFileTypeImage": "Image file",
   "messageFileTypeGeneric": "File",
-  "imageEditorSend": "Send",
   "imageEditorDiscardTitle": "Discard edits?",
   "imageEditorDiscardMessage": "Your changes will be lost if you leave.",
   "imageEditorStay": "Stay",
@@ -2698,5 +2688,40 @@
   "emojiSkinToneMediumLight": "Medium-light",
   "emojiSkinToneMedium": "Medium",
   "emojiSkinToneMediumDark": "Medium-dark",
-  "emojiSkinToneDark": "Dark"
+  "emojiSkinToneDark": "Dark",
+  "attachmentSendTitle": "{count, plural, =1{Send attachment} other{Send {count} attachments}}",
+  "@attachmentSendTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "attachmentCaptionHint": "Add a caption",
+  "attachmentRemove": "Remove {name}",
+  "@attachmentRemove": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "attachmentEditImage": "Edit image",
+  "attachmentUnnamed": "Files from another app",
+  "@attachmentUnnamed": {
+    "description": "Stands in for dropped or pasted files whose names are unknown because the desktop portal did not hand them over"
+  },
+  "attachmentRemoveUnusable": "Remove the attachments that cannot be sent to continue",
+  "attachmentDropHint": "Drop files to send them",
+  "attachmentProblemMissing": "This file no longer exists",
+  "attachmentProblemStale": "Access to this file has expired. Add it again.",
+  "attachmentProblemNotShared": "Meteor was not given access to this file. Drop it from a file manager or pick it again.",
+  "attachmentProblemPortalFailed": "The files could not be received through the desktop portal. Try again or pick them instead.",
+  "attachmentProblemPermission": "No permission to read this file",
+  "attachmentProblemFolder": "Folders cannot be sent",
+  "attachmentProblemUnreadable": "This file cannot be read",
+  "attachmentAddFailed": "The attachments could not be added",
+  "attachmentPasteUnreadable": "The copied image could not be read from the clipboard",
+  "attachmentPasteUndecodable": "The copied image is damaged or in an unsupported format",
+  "attachmentPasteUnencodable": "The copied image could not be converted for sending"
 }

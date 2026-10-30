@@ -5,6 +5,8 @@ class _ComposeBar extends StatelessWidget {
   final FocusNode focusNode;
   final bool canSend;
   final bool isPickingImages;
+  final _AttachmentFailure? attachmentFailure;
+  final VoidCallback onDismissAttachmentFailure;
   final bool isRecordingVoice;
   final _PendingVoiceRecording? pendingVoiceRecording;
   final ChatMessage? replyingToMessage;
@@ -17,6 +19,7 @@ class _ComposeBar extends StatelessWidget {
   final VoidCallback onSend;
   final Future<void> Function() onPickImages;
   final Future<void> Function() onPickFile;
+  final Future<bool> Function()? onPasteAttachments;
   final Future<void> Function() onStartVoiceRecording;
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
   final VoidCallback onClearPendingVoiceRecording;
@@ -33,6 +36,8 @@ class _ComposeBar extends StatelessWidget {
     required this.focusNode,
     required this.canSend,
     required this.isPickingImages,
+    required this.attachmentFailure,
+    required this.onDismissAttachmentFailure,
     required this.isRecordingVoice,
     required this.pendingVoiceRecording,
     required this.replyingToMessage,
@@ -45,6 +50,7 @@ class _ComposeBar extends StatelessWidget {
     required this.onSend,
     required this.onPickImages,
     required this.onPickFile,
+    required this.onPasteAttachments,
     required this.onStartVoiceRecording,
     required this.onFinishVoiceRecording,
     required this.onClearPendingVoiceRecording,
@@ -72,6 +78,13 @@ class _ComposeBar extends StatelessWidget {
                 _MentionSuggestionsList(
                   suggestions: mentionSuggestions,
                   onSelected: onSelectMention,
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (attachmentFailure case final failure?) ...[
+                _AttachmentFailureBanner(
+                  failure: failure,
+                  onDismiss: onDismissAttachmentFailure,
                 ),
                 const SizedBox(height: 8),
               ],
@@ -127,6 +140,7 @@ class _ComposeBar extends StatelessWidget {
                       chatFontScale: chatFontScale,
                       onFormatAction: onFormatAction,
                       onSend: onSend,
+                      onPasteAttachments: onPasteAttachments,
                       onStartVoiceRecording: onStartVoiceRecording,
                       onFinishVoiceRecording: onFinishVoiceRecording,
                       onClearPendingVoiceRecording:
@@ -360,6 +374,63 @@ class _PendingEditBanner extends StatelessWidget {
   }
 }
 
+/// Why the attachments just picked, dropped or pasted did not open in the
+/// preview, kept beside the composer until retried or dismissed.
+class _AttachmentFailureBanner extends StatelessWidget {
+  final _AttachmentFailure failure;
+  final VoidCallback onDismiss;
+
+  const _AttachmentFailureBanner({
+    required this.failure,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+
+    return Material(
+      color: colorScheme.errorContainer,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
+        child: Row(
+          children: [
+            Icon(
+              Icons.error_outline_rounded,
+              size: 18,
+              color: colorScheme.onErrorContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                failure.message,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colorScheme.onErrorContainer),
+              ),
+            ),
+            TextButton(
+              onPressed: failure.retry,
+              style: TextButton.styleFrom(
+                foregroundColor: colorScheme.onErrorContainer,
+              ),
+              child: Text(l10n.retry),
+            ),
+            IconButton(
+              tooltip: l10n.close,
+              onPressed: onDismiss,
+              color: colorScheme.onErrorContainer,
+              iconSize: 18,
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AttachmentButton extends StatelessWidget {
   final bool isPickingImages;
   final bool isEditing;
@@ -460,6 +531,7 @@ class _ComposeInputField extends StatelessWidget {
   final double chatFontScale;
   final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
+  final Future<bool> Function()? onPasteAttachments;
   final Future<void> Function() onStartVoiceRecording;
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
   final VoidCallback onClearPendingVoiceRecording;
@@ -476,6 +548,7 @@ class _ComposeInputField extends StatelessWidget {
     required this.chatFontScale,
     required this.onFormatAction,
     required this.onSend,
+    required this.onPasteAttachments,
     required this.onStartVoiceRecording,
     required this.onFinishVoiceRecording,
     required this.onClearPendingVoiceRecording,
@@ -523,6 +596,7 @@ class _ComposeInputField extends StatelessWidget {
                       hintText: hintText,
                       chatFontScale: chatFontScale,
                       onFormatAction: onFormatAction,
+                      onPasteAttachments: isEditing ? null : onPasteAttachments,
                     ),
             ),
           ),
@@ -556,6 +630,7 @@ class _MessageTextField extends StatelessWidget {
   final String hintText;
   final double chatFontScale;
   final ValueChanged<FormatAction> onFormatAction;
+  final Future<bool> Function()? onPasteAttachments;
 
   const _MessageTextField({
     super.key,
@@ -565,39 +640,44 @@ class _MessageTextField extends StatelessWidget {
     required this.hintText,
     required this.chatFontScale,
     required this.onFormatAction,
+    required this.onPasteAttachments,
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return TextField(
-      controller: textController,
-      focusNode: focusNode,
-      minLines: 1,
-      maxLines: 3,
-      keyboardType: TextInputType.multiline,
-      textInputAction: TextInputAction.newline,
-      contextMenuBuilder: (context, editableTextState) => FormattingContextMenu(
-        editableTextState: editableTextState,
-        onAction: onFormatAction,
-      ),
-      decoration: InputDecoration(
-        hintText: isEditing ? context.l10n.composeEditMessageHint : hintText,
-        border: InputBorder.none,
-        isCollapsed: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 14,
+    return AttachmentPasteActions(
+      onPasteAttachments: onPasteAttachments,
+      child: TextField(
+        controller: textController,
+        focusNode: focusNode,
+        minLines: 1,
+        maxLines: 3,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        contextMenuBuilder: (context, editableTextState) =>
+            FormattingContextMenu(
+              editableTextState: editableTextState,
+              onAction: onFormatAction,
+            ),
+        decoration: InputDecoration(
+          hintText: isEditing ? context.l10n.composeEditMessageHint : hintText,
+          border: InputBorder.none,
+          isCollapsed: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
+          ),
+          hintStyle: _scaledChatTextStyle(
+            TextStyle(color: colorScheme.onSurfaceVariant),
+            chatFontScale,
+          ),
         ),
-        hintStyle: _scaledChatTextStyle(
-          TextStyle(color: colorScheme.onSurfaceVariant),
+        style: _scaledChatTextStyleOrNull(
+          Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.3),
           chatFontScale,
         ),
-      ),
-      style: _scaledChatTextStyleOrNull(
-        Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.3),
-        chatFontScale,
       ),
     );
   }

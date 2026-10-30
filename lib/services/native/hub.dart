@@ -501,6 +501,7 @@ abstract final class Hub {
     String? replyToEventId,
     bool isSpoiler = false,
     String? spoilerReason,
+    String? caption,
   }) {
     assert((sourcePath == null) != (bytes == null));
     return _call('send_image', {
@@ -514,6 +515,7 @@ abstract final class Hub {
       'replyToEventId': replyToEventId,
       'isSpoiler': isSpoiler,
       'spoilerReason': spoilerReason,
+      'caption': caption,
     }, bytes);
   }
 
@@ -542,6 +544,7 @@ abstract final class Hub {
     required String mimeType,
     required String sourcePath,
     required int fileSize,
+    String? caption,
     String? replyToEventId,
   }) => _call('send_file', {
     'roomId': roomId,
@@ -550,6 +553,7 @@ abstract final class Hub {
     'mimeType': mimeType,
     'sourcePath': sourcePath,
     'fileSize': fileSize,
+    'caption': caption,
     'replyToEventId': replyToEventId,
   });
 

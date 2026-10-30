@@ -1,10 +1,10 @@
 part of 'chat_room_page.dart';
 
-enum _ImageEditorEntryPoint { send, gallery }
+enum _ImageEditorEntryPoint { attachment, gallery }
 
 enum _ImageEditorTool { pan, doodle, mosaic, crop }
 
-enum _ImageEditorAction { send, save }
+enum _ImageEditorAction { apply, save }
 
 enum _CropDragTarget {
   none,
@@ -270,21 +270,21 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   }
 
   _ImageEditorAction get _completionAction {
-    return widget.entryPoint == _ImageEditorEntryPoint.send
-        ? _ImageEditorAction.send
+    return widget.entryPoint == _ImageEditorEntryPoint.attachment
+        ? _ImageEditorAction.apply
         : _ImageEditorAction.save;
   }
 
   String get _completionLabel {
     final l10n = context.l10n;
-    return widget.entryPoint == _ImageEditorEntryPoint.send
-        ? l10n.imageEditorSend
+    return widget.entryPoint == _ImageEditorEntryPoint.attachment
+        ? l10n.done
         : l10n.save;
   }
 
   IconData get _completionIcon {
-    return widget.entryPoint == _ImageEditorEntryPoint.send
-        ? Icons.send_outlined
+    return widget.entryPoint == _ImageEditorEntryPoint.attachment
+        ? Icons.check
         : Icons.save_alt_outlined;
   }
 

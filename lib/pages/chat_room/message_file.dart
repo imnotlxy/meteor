@@ -36,206 +36,6 @@ int _nextFileTransferRequestId() {
   return requestId;
 }
 
-extension _ChatRoomFileSending on _ChatRoomPageState {
-  Future<bool> _showFileSendConfirmation({
-    required file_selector.XFile file,
-    required int size,
-    required String? replyToEventId,
-    required String? replyingToName,
-  }) async {
-    final content = _FileSendConfirmation(
-      roomId: widget.roomId,
-      threadRootEventId: widget.threadRootEventId,
-      file: file,
-      size: size,
-      replyToEventId: replyToEventId,
-      replyingToName: replyingToName,
-    );
-    final isMobile = switch (defaultTargetPlatform) {
-      TargetPlatform.android || TargetPlatform.iOS => true,
-      _ => false,
-    };
-    if (isMobile) {
-      return await showModalBottomSheet<bool>(
-            context: context,
-            isScrollControlled: true,
-            useSafeArea: true,
-            builder: (context) => content,
-          ) ??
-          false;
-    }
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => Dialog(child: content),
-        ) ??
-        false;
-  }
-}
-
-class _FileSendConfirmation extends StatefulWidget {
-  final String roomId;
-  final String? threadRootEventId;
-  final file_selector.XFile file;
-  final int size;
-  final String? replyToEventId;
-  final String? replyingToName;
-
-  const _FileSendConfirmation({
-    required this.roomId,
-    required this.threadRootEventId,
-    required this.file,
-    required this.size,
-    required this.replyToEventId,
-    required this.replyingToName,
-  });
-
-  @override
-  State<_FileSendConfirmation> createState() => _FileSendConfirmationState();
-}
-
-class _FileSendConfirmationState extends State<_FileSendConfirmation> {
-  bool _isSending = false;
-  String? _error;
-
-  String get _fileName => _safeFileName(widget.file.name);
-  String get _mimeType => _fileMimeType(widget.file, _fileName);
-  bool get _canSend => widget.size > 0 && !_isSending;
-
-  Future<void> _send() async {
-    if (!_canSend) {
-      return;
-    }
-    setState(() {
-      _isSending = true;
-      _error = null;
-    });
-    try {
-      await Hub.sendFile(
-        roomId: widget.roomId,
-        threadRootEventId: widget.threadRootEventId,
-        fileName: _fileName,
-        mimeType: _mimeType,
-        sourcePath: widget.file.path,
-        fileSize: widget.size,
-        replyToEventId: widget.replyToEventId,
-      );
-      if (mounted) {
-        Navigator.of(context).pop(true);
-      }
-    } on HubException catch (error) {
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-          _error = hubErrorMessage(
-            context.l10n,
-            context.l10n.messageFileSendFailed,
-            error,
-          );
-        });
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _isSending = false;
-          _error = context.l10n.messageFileSendFailed;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final l10n = context.l10n;
-    final sizeError = widget.size == 0 ? l10n.messageFileEmpty : null;
-
-    return PopScope(
-      canPop: !_isSending,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            22,
-            24,
-            18 + MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                l10n.messageFileSendTitle,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 20),
-              _FileSummary(
-                fileName: _fileName,
-                mimeType: _mimeType,
-                size: widget.size,
-                foreground: colorScheme.onSurface,
-                secondary: colorScheme.onSurfaceVariant,
-                iconBackground: colorScheme.primaryContainer,
-                iconForeground: colorScheme.onPrimaryContainer,
-              ),
-              if (widget.replyingToName case final replyingToName?) ...[
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.reply_rounded,
-                      size: 18,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(l10n.messageFileReplyingTo(replyingToName)),
-                    ),
-                  ],
-                ),
-              ],
-              if (_isSending) ...[
-                const SizedBox(height: 18),
-                const LinearProgressIndicator(),
-                const SizedBox(height: 8),
-                Text(
-                  l10n.messageFileSending(_fileName),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-              if (_error ?? sizeError case final error?) ...[
-                const SizedBox(height: 16),
-                Text(error, style: TextStyle(color: colorScheme.error)),
-              ],
-              const SizedBox(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: _isSending
-                        ? null
-                        : () => Navigator.of(context).pop(false),
-                    child: Text(l10n.cancel),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: _canSend ? _send : null,
-                    icon: const Icon(Icons.send_outlined),
-                    label: Text(
-                      _error == null ? l10n.messageFileSend : l10n.retry,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _FileMessageContent extends StatefulWidget {
   final String roomId;
   final ChatMessage message;
@@ -594,6 +394,9 @@ class _FileSummary extends StatelessWidget {
   final Color iconForeground;
   final String? subtitleOverride;
 
+  /// Replaces the file type icon, e.g. with an image thumbnail.
+  final Widget? leading;
+
   const _FileSummary({
     required this.fileName,
     required this.mimeType,
@@ -603,6 +406,7 @@ class _FileSummary extends StatelessWidget {
     required this.iconBackground,
     required this.iconForeground,
     this.subtitleOverride,
+    this.leading,
   });
 
   @override
@@ -614,16 +418,20 @@ class _FileSummary extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: iconBackground,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          alignment: Alignment.center,
-          child: Icon(_fileTypeIcon(fileName, mimeType), color: iconForeground),
-        ),
+        leading ??
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: iconBackground,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                _fileTypeIcon(fileName, mimeType),
+                color: iconForeground,
+              ),
+            ),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -688,28 +496,6 @@ String _safeFileName(String? value) {
   return candidate.length <= 180
       ? candidate
       : candidate.substring(candidate.length - 180);
-}
-
-String _fileMimeType(file_selector.XFile file, String fileName) {
-  final provided = file.mimeType?.trim();
-  if (provided != null && provided.isNotEmpty) {
-    return provided;
-  }
-  return switch (_fileExtension(fileName)) {
-    'pdf' => 'application/pdf',
-    'zip' => 'application/zip',
-    'json' => 'application/json',
-    'txt' || 'md' || 'csv' => 'text/plain',
-    'doc' => 'application/msword',
-    'docx' =>
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'xls' => 'application/vnd.ms-excel',
-    'xlsx' =>
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'ppt' => 'application/vnd.ms-powerpoint',
-    'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    _ => 'application/octet-stream',
-  };
 }
 
 String _fileExtension(String fileName) {

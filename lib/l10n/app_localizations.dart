@@ -4677,23 +4677,11 @@ abstract class AppLocalizations {
   /// **'Empty files cannot be sent'**
   String get messageFileEmpty;
 
-  /// No description provided for @messageFileSendTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Send file'**
-  String get messageFileSendTitle;
-
   /// No description provided for @messageFileReplyingTo.
   ///
   /// In en, this message translates to:
   /// **'Replying to {name}'**
   String messageFileReplyingTo(String name);
-
-  /// No description provided for @messageFileSending.
-  ///
-  /// In en, this message translates to:
-  /// **'Sending {fileName}…'**
-  String messageFileSending(String fileName);
 
   /// No description provided for @messageFileSend.
   ///
@@ -4790,12 +4778,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'File'**
   String get messageFileTypeGeneric;
-
-  /// No description provided for @imageEditorSend.
-  ///
-  /// In en, this message translates to:
-  /// **'Send'**
-  String get imageEditorSend;
 
   /// No description provided for @imageEditorDiscardTitle.
   ///
@@ -6278,6 +6260,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Dark'**
   String get emojiSkinToneDark;
+
+  /// No description provided for @attachmentSendTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Send attachment} other{Send {count} attachments}}'**
+  String attachmentSendTitle(int count);
+
+  /// No description provided for @attachmentCaptionHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a caption'**
+  String get attachmentCaptionHint;
+
+  /// No description provided for @attachmentRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name}'**
+  String attachmentRemove(String name);
+
+  /// No description provided for @attachmentEditImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit image'**
+  String get attachmentEditImage;
+
+  /// Stands in for dropped or pasted files whose names are unknown because the desktop portal did not hand them over
+  ///
+  /// In en, this message translates to:
+  /// **'Files from another app'**
+  String get attachmentUnnamed;
+
+  /// No description provided for @attachmentRemoveUnusable.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove the attachments that cannot be sent to continue'**
+  String get attachmentRemoveUnusable;
+
+  /// No description provided for @attachmentDropHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop files to send them'**
+  String get attachmentDropHint;
+
+  /// No description provided for @attachmentProblemMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'This file no longer exists'**
+  String get attachmentProblemMissing;
+
+  /// No description provided for @attachmentProblemStale.
+  ///
+  /// In en, this message translates to:
+  /// **'Access to this file has expired. Add it again.'**
+  String get attachmentProblemStale;
+
+  /// No description provided for @attachmentProblemNotShared.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor was not given access to this file. Drop it from a file manager or pick it again.'**
+  String get attachmentProblemNotShared;
+
+  /// No description provided for @attachmentProblemPortalFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The files could not be received through the desktop portal. Try again or pick them instead.'**
+  String get attachmentProblemPortalFailed;
+
+  /// No description provided for @attachmentProblemPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'No permission to read this file'**
+  String get attachmentProblemPermission;
+
+  /// No description provided for @attachmentProblemFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Folders cannot be sent'**
+  String get attachmentProblemFolder;
+
+  /// No description provided for @attachmentProblemUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'This file cannot be read'**
+  String get attachmentProblemUnreadable;
+
+  /// No description provided for @attachmentAddFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The attachments could not be added'**
+  String get attachmentAddFailed;
+
+  /// No description provided for @attachmentPasteUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'The copied image could not be read from the clipboard'**
+  String get attachmentPasteUnreadable;
+
+  /// No description provided for @attachmentPasteUndecodable.
+  ///
+  /// In en, this message translates to:
+  /// **'The copied image is damaged or in an unsupported format'**
+  String get attachmentPasteUndecodable;
+
+  /// No description provided for @attachmentPasteUnencodable.
+  ///
+  /// In en, this message translates to:
+  /// **'The copied image could not be converted for sending'**
+  String get attachmentPasteUnencodable;
 }
 
 class _AppLocalizationsDelegate

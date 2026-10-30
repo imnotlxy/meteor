@@ -40,6 +40,7 @@ use matrix_sdk::{
             room::message::{
                 AddMentions, FormattedBody, MessageType, ReplyWithinThread,
                 RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+                TextMessageEventContent,
             },
             sticker::StickerEventContent,
         },
@@ -130,21 +131,26 @@ async fn read_attachment_file(path: PathBuf, file_name: &str) -> HubResult<Vec<u
         .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))
 }
 
+pub struct ImageAttachment {
+    pub file_name: String,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub caption: Option<String>,
+}
+
 pub async fn send_room_image(
     target: TimelineTarget<'_>,
-    file_name: String,
-    mime_type: String,
+    image: ImageAttachment,
     source: AttachmentBytes,
-    width: u32,
-    height: u32,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     current_client().await?;
-    let (bytes, blurhash) = compute_image_blurhash(source.load(&file_name).await?).await;
+    let (bytes, blurhash) = compute_image_blurhash(source.load(&image.file_name).await?).await;
     let image_info = BaseImageInfo {
-        width: positive_uint(width),
-        height: positive_uint(height),
+        width: positive_uint(image.width),
+        height: positive_uint(image.height),
         size: UInt::new(bytes.len() as u64),
         blurhash,
         is_animated: None,
@@ -152,10 +158,11 @@ pub async fn send_room_image(
     queue_attachment(
         target,
         QueuedAttachment {
-            file_name,
-            mime_type: mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
+            file_name: image.file_name,
+            mime_type: image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
             bytes,
             info: AttachmentInfo::Image(image_info),
+            caption: image.caption,
         },
         relations,
         "Failed to send image",
@@ -168,6 +175,8 @@ struct QueuedAttachment {
     mime_type: mime::Mime,
     bytes: Vec<u8>,
     info: AttachmentInfo,
+    /// Sent as the event body, with the file name moved to `filename`.
+    caption: Option<String>,
 }
 
 /// Parsed before any other work, so invalid ids fail fast instead of after
@@ -214,6 +223,7 @@ async fn queue_attachment(
     };
     let config = matrix_sdk::attachment::AttachmentConfig {
         info: Some(attachment.info),
+        caption: attachment.caption.map(TextMessageEventContent::plain),
         reply: attachment_reply(thread_root, in_reply_to, latest_event_id),
         ..Default::default()
     };
@@ -263,6 +273,7 @@ pub struct SpoilerImage {
     pub mime_type: String,
     pub width: u32,
     pub height: u32,
+    pub caption: Option<String>,
     pub spoiler: MediaSpoiler,
 }
 
@@ -364,7 +375,7 @@ fn spoiler_image_content(
     }
     let mut content = serde_json::json!({
         "msgtype": "m.image",
-        "body": image.file_name,
+        "body": image.caption.as_deref().unwrap_or(&image.file_name),
         "filename": image.file_name,
         "info": info,
         "m.mentions": {},
@@ -411,6 +422,7 @@ pub async fn send_room_file(
     mime_type: String,
     source_path: String,
     expected_file_size: u64,
+    caption: Option<String>,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
@@ -452,6 +464,7 @@ pub async fn send_room_file(
             info: AttachmentInfo::File(BaseFileInfo {
                 size: UInt::new(file_size),
             }),
+            caption,
         },
         relations,
         "Failed to send file",
@@ -499,6 +512,7 @@ pub async fn send_room_audio(
             mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
             bytes,
             info: AttachmentInfo::Voice(audio_info),
+            caption: None,
         },
         relations,
         "Failed to send voice message",
@@ -1153,6 +1167,16 @@ mod tests {
     use crate::client::session::{current_session, replace_session_for_tests, run_in_session};
     use matrix_sdk::Client;
 
+    fn test_image() -> ImageAttachment {
+        ImageAttachment {
+            file_name: "a.png".into(),
+            mime_type: "image/png".into(),
+            width: 1,
+            height: 1,
+            caption: None,
+        }
+    }
+
     fn main_timeline() -> TimelineTarget<'static> {
         TimelineTarget {
             room_id: "!room:example.org",
@@ -1214,6 +1238,7 @@ mod tests {
             "/nonexistent/a.txt".into(),
             1,
             None,
+            None,
         )
         .await;
 
@@ -1233,11 +1258,8 @@ mod tests {
             send_room_message(main_timeline(), "hi".into(), None, vec![], invalid_reply()).await;
         let image = send_room_image(
             main_timeline(),
-            "a.png".into(),
-            "image/png".into(),
+            test_image(),
             AttachmentBytes::Memory(vec![1]),
-            1,
-            1,
             invalid_reply(),
         )
         .await;
@@ -1256,6 +1278,7 @@ mod tests {
             "text/plain".into(),
             "/nonexistent/a.txt".into(),
             1,
+            None,
             invalid_reply(),
         )
         .await;
@@ -1381,11 +1404,8 @@ mod tests {
             issued,
             send_room_image(
                 main_timeline(),
-                "a.png".into(),
-                "image/png".into(),
+                test_image(),
                 AttachmentBytes::File(path.clone()),
-                1,
-                1,
                 None,
             ),
         )
@@ -1399,6 +1419,7 @@ mod tests {
                     mime_type: "image/png".to_owned(),
                     width: 1,
                     height: 1,
+                    caption: None,
                     spoiler: MediaSpoiler::default(),
                 },
                 AttachmentBytes::File(path.clone()),
@@ -1414,6 +1435,7 @@ mod tests {
                 "text/plain".into(),
                 source_path(),
                 5,
+                None,
                 None,
             ),
         )
@@ -1439,6 +1461,7 @@ mod tests {
                     mime_type: mime::APPLICATION_OCTET_STREAM,
                     bytes: b"voice".to_vec(),
                     info: AttachmentInfo::File(BaseFileInfo { size: None }),
+                    caption: None,
                 },
                 AttachmentRelations::parse(main_timeline(), None).unwrap_or_else(|error| {
                     unreachable!("the main timeline has valid relations: {error:?}")
@@ -1470,6 +1493,7 @@ mod tests {
             mime_type: "image/png".to_owned(),
             width: 40,
             height: 30,
+            caption: None,
             spoiler: MediaSpoiler {
                 reason: Some("ending".to_owned()),
             },
@@ -1508,6 +1532,7 @@ mod tests {
             mime_type: "image/png".to_owned(),
             width: 0,
             height: 0,
+            caption: None,
             spoiler: MediaSpoiler::default(),
         };
         let content =
@@ -1515,6 +1540,28 @@ mod tests {
         assert!(content.get(MSC4193_SPOILER_REASON_KEY).is_none());
         assert!(content["info"].get("w").is_none());
         assert!(content.get("m.relates_to").is_none());
+    }
+
+    #[test]
+    fn spoiler_image_caption_is_the_body_and_keeps_the_file_name() {
+        let image = SpoilerImage {
+            file_name: "x.png".to_owned(),
+            mime_type: "image/png".to_owned(),
+            width: 0,
+            height: 0,
+            caption: Some("Look at this".to_owned()),
+            spoiler: MediaSpoiler::default(),
+        };
+        let content =
+            spoiler_image_content(&image, "image/png", 1, "url", "mxc://a/b".into(), None);
+        assert_eq!(content["body"], "Look at this");
+        assert_eq!(content["filename"], "x.png");
+        let parsed = serde_json::from_value::<RoomMessageEventContent>(content);
+        let caption = match parsed.map(|content| content.msgtype) {
+            Ok(MessageType::Image(image)) => image.caption().map(str::to_owned),
+            other => panic!("not an image: {other:?}"),
+        };
+        assert_eq!(caption.as_deref(), Some("Look at this"));
     }
 
     #[test]

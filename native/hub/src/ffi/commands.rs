@@ -341,6 +341,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "send_image" => {
             let a: SendImageArgs = parse(args)?;
+            let caption = non_blank(a.caption);
             let source = match a.source_path {
                 Some(path) => client::AttachmentBytes::File(path.into()),
                 None => client::AttachmentBytes::Memory(payload),
@@ -351,8 +352,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                     mime_type: a.mime_type,
                     width: a.width,
                     height: a.height,
+                    caption,
                     spoiler: client::MediaSpoiler {
-                        reason: a.spoiler_reason.filter(|reason| !reason.trim().is_empty()),
+                        reason: non_blank(a.spoiler_reason),
                     },
                 };
                 return client::send_room_spoiler_image(
@@ -366,11 +368,14 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             }
             client::send_room_image(
                 a.timeline.target(),
-                a.file_name,
-                a.mime_type,
+                client::ImageAttachment {
+                    file_name: a.file_name,
+                    mime_type: a.mime_type,
+                    width: a.width,
+                    height: a.height,
+                    caption,
+                },
                 source,
-                a.width,
-                a.height,
                 a.reply_to_event_id,
             )
             .await
@@ -397,6 +402,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.mime_type,
                 a.source_path,
                 a.file_size,
+                non_blank(a.caption),
                 a.reply_to_event_id,
             )
             .await
@@ -752,6 +758,10 @@ fn parse<T: DeserializeOwned>(args: &str) -> Result<T, HubError> {
     let args = if args.is_empty() { "{}" } else { args };
     serde_json::from_str(args)
         .map_err(|error| HubError::invalid(format!("Invalid command arguments: {error}")))
+}
+
+fn non_blank(text: Option<String>) -> Option<String> {
+    text.filter(|text| !text.trim().is_empty())
 }
 
 fn unit() -> CommandResult {
@@ -1240,6 +1250,7 @@ struct SendImageArgs {
     #[serde(default)]
     is_spoiler: bool,
     spoiler_reason: Option<String>,
+    caption: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1263,6 +1274,7 @@ struct SendFileArgs {
     mime_type: String,
     source_path: String,
     file_size: u64,
+    caption: Option<String>,
     reply_to_event_id: Option<String>,
 }
 

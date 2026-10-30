@@ -2807,16 +2807,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageFileEmpty => 'Empty files cannot be sent';
 
   @override
-  String get messageFileSendTitle => 'Send file';
-
-  @override
   String messageFileReplyingTo(String name) {
     return 'Replying to $name';
-  }
-
-  @override
-  String messageFileSending(String fileName) {
-    return 'Sending $fileName…';
   }
 
   @override
@@ -2873,9 +2865,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messageFileTypeGeneric => 'File';
-
-  @override
-  String get imageEditorSend => 'Send';
 
   @override
   String get imageEditorDiscardTitle => 'Discard edits?';
@@ -3919,6 +3908,77 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get emojiSkinToneDark => 'Dark';
+
+  @override
+  String attachmentSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Send $count attachments',
+      one: 'Send attachment',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get attachmentCaptionHint => 'Add a caption';
+
+  @override
+  String attachmentRemove(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String get attachmentEditImage => 'Edit image';
+
+  @override
+  String get attachmentUnnamed => 'Files from another app';
+
+  @override
+  String get attachmentRemoveUnusable =>
+      'Remove the attachments that cannot be sent to continue';
+
+  @override
+  String get attachmentDropHint => 'Drop files to send them';
+
+  @override
+  String get attachmentProblemMissing => 'This file no longer exists';
+
+  @override
+  String get attachmentProblemStale =>
+      'Access to this file has expired. Add it again.';
+
+  @override
+  String get attachmentProblemNotShared =>
+      'Meteor was not given access to this file. Drop it from a file manager or pick it again.';
+
+  @override
+  String get attachmentProblemPortalFailed =>
+      'The files could not be received through the desktop portal. Try again or pick them instead.';
+
+  @override
+  String get attachmentProblemPermission => 'No permission to read this file';
+
+  @override
+  String get attachmentProblemFolder => 'Folders cannot be sent';
+
+  @override
+  String get attachmentProblemUnreadable => 'This file cannot be read';
+
+  @override
+  String get attachmentAddFailed => 'The attachments could not be added';
+
+  @override
+  String get attachmentPasteUnreadable =>
+      'The copied image could not be read from the clipboard';
+
+  @override
+  String get attachmentPasteUndecodable =>
+      'The copied image is damaged or in an unsupported format';
+
+  @override
+  String get attachmentPasteUnencodable =>
+      'The copied image could not be converted for sending';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -6615,16 +6675,8 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageFileEmpty => '无法发送空文件';
 
   @override
-  String get messageFileSendTitle => '发送文件';
-
-  @override
   String messageFileReplyingTo(String name) {
     return '回复 $name';
-  }
-
-  @override
-  String messageFileSending(String fileName) {
-    return '正在发送 $fileName…';
   }
 
   @override
@@ -6680,9 +6732,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageFileTypeGeneric => '文件';
-
-  @override
-  String get imageEditorSend => '发送';
 
   @override
   String get imageEditorDiscardTitle => '要放弃编辑吗？';
@@ -7697,4 +7746,69 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get emojiSkinToneDark => '深肤色';
+
+  @override
+  String attachmentSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '发送 $count 个附件',
+      one: '发送附件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get attachmentCaptionHint => '添加说明';
+
+  @override
+  String attachmentRemove(String name) {
+    return '移除 $name';
+  }
+
+  @override
+  String get attachmentEditImage => '编辑图片';
+
+  @override
+  String get attachmentUnnamed => '来自其他应用的文件';
+
+  @override
+  String get attachmentRemoveUnusable => '移除无法发送的附件后才能继续';
+
+  @override
+  String get attachmentDropHint => '松开即可发送文件';
+
+  @override
+  String get attachmentProblemMissing => '此文件已不存在';
+
+  @override
+  String get attachmentProblemStale => '对此文件的访问已失效，请重新添加。';
+
+  @override
+  String get attachmentProblemNotShared =>
+      'Meteor 未获得访问此文件的授权。请从文件管理器拖入，或重新选择。';
+
+  @override
+  String get attachmentProblemPortalFailed => '无法通过桌面门户接收这些文件。请重试，或改为手动选择。';
+
+  @override
+  String get attachmentProblemPermission => '没有读取此文件的权限';
+
+  @override
+  String get attachmentProblemFolder => '不能发送文件夹';
+
+  @override
+  String get attachmentProblemUnreadable => '无法读取此文件';
+
+  @override
+  String get attachmentAddFailed => '无法添加附件';
+
+  @override
+  String get attachmentPasteUnreadable => '无法从剪贴板读取复制的图片';
+
+  @override
+  String get attachmentPasteUndecodable => '复制的图片已损坏或格式不受支持';
+
+  @override
+  String get attachmentPasteUnencodable => '复制的图片无法转换成可发送的格式';
 }
