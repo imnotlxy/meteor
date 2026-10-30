@@ -689,15 +689,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatRoomPngImageFileType => 'PNG image';
 
   @override
-  String get chatRoomOriginalMessageUnavailable =>
-      'Original message is unavailable';
+  String get chatRoomJumpTargetUnavailable => 'Couldn\'t load this message';
 
   @override
-  String get chatRoomPinnedMessageUnavailable =>
-      'Pinned message is unavailable';
+  String get chatRoomJumpToLatest => 'Jump to latest messages';
+
+  @override
+  String get chatRoomScrollToBottom => 'Scroll to bottom';
 
   @override
   String get chatRoomLoadPreviousFailed => 'Failed to load previous messages';
+
+  @override
+  String get chatRoomLoadNewerFailed => 'Failed to load newer messages';
 
   @override
   String get chatRoomOpenTimelineFailed => 'Failed to open chat';
@@ -4222,13 +4226,19 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get chatRoomPngImageFileType => 'PNG 图片';
 
   @override
-  String get chatRoomOriginalMessageUnavailable => '原消息不可用';
+  String get chatRoomJumpTargetUnavailable => '无法加载这条消息';
 
   @override
-  String get chatRoomPinnedMessageUnavailable => '置顶消息不可用';
+  String get chatRoomJumpToLatest => '回到最新消息';
+
+  @override
+  String get chatRoomScrollToBottom => '滚动到底部';
 
   @override
   String get chatRoomLoadPreviousFailed => '加载更早的消息失败';
+
+  @override
+  String get chatRoomLoadNewerFailed => '加载更新的消息失败';
 
   @override
   String get chatRoomOpenTimelineFailed => '无法打开聊天';

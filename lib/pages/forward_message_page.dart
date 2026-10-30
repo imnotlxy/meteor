@@ -18,11 +18,13 @@ Future<String?> showForwardMessagePage(
   BuildContext context, {
   required String sourceRoomId,
   String? sourceThreadRootEventId,
+  String? sourceFocusedEventId,
   required List<ChatMessage> messages,
 }) {
   final page = ForwardMessagePage(
     sourceRoomId: sourceRoomId,
     sourceThreadRootEventId: sourceThreadRootEventId,
+    sourceFocusedEventId: sourceFocusedEventId,
     messages: messages,
   );
   if (MediaQuery.widthOf(context) < kTwoPaneBreakpoint) {
@@ -50,6 +52,7 @@ class ForwardMessagePage extends StatefulWidget {
     super.key,
     required this.sourceRoomId,
     this.sourceThreadRootEventId,
+    this.sourceFocusedEventId,
     required this.messages,
   });
 
@@ -57,6 +60,9 @@ class ForwardMessagePage extends StatefulWidget {
 
   /// Set when forwarding from a thread view.
   final String? sourceThreadRootEventId;
+
+  /// Set when forwarding from a focused timeline.
+  final String? sourceFocusedEventId;
   final List<ChatMessage> messages;
 
   @override
@@ -138,6 +144,7 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
       final result = await Hub.forwardMessages(
         sourceRoomId: widget.sourceRoomId,
         sourceThreadRootEventId: widget.sourceThreadRootEventId,
+        sourceFocusedEventId: widget.sourceFocusedEventId,
         sourceEventIds: eventIds,
         targetRoomIds: _selectedRooms.keys.toList(),
       );

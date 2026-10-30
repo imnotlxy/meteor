@@ -14,7 +14,9 @@ use super::{
     },
     timeline_snapshot::{self, MessageListDiff, SnapshotItems},
 };
-use crate::dto::{ChatMessageData, RoomKeyDownloadData, RoomKeyDownloadStatus};
+use crate::dto::{
+    ChatMessageData, FocusedTimelineData, RoomKeyDownloadData, RoomKeyDownloadStatus,
+};
 use crate::error::{HubError, HubResult};
 use eyeball_im::VectorDiff;
 use futures_util::{
@@ -22,7 +24,10 @@ use futures_util::{
     future::{BoxFuture, FutureExt, Shared},
 };
 use matrix_sdk::ruma::{OwnedEventId, UserId, api::error::ErrorKind};
-use matrix_sdk_ui::timeline::{Timeline, TimelineFocus, TimelineItem, TimelineReadReceiptTracking};
+use matrix_sdk_ui::timeline::{
+    Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem,
+    TimelineReadReceiptTracking,
+};
 use once_cell::sync::Lazy;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -33,17 +38,28 @@ use std::{
 };
 use tokio::{spawn, sync::RwLock, task::JoinHandle};
 
-/// Keyed by [`TimelineTarget::key`], so a room's main timeline and its open
-/// thread timelines live side by side.
+/// Keyed by [`TimelineTarget::key`], so a room's main timeline, its open
+/// thread timelines and any focused timelines live side by side.
 static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 const THREAD_KEY_SEPARATOR: &str = "|thread|";
+const FOCUS_KEY_SEPARATOR: &str = "|focus|";
+/// Events loaded on each side of a focused event. Element X uses the same
+/// amount; it fills a screen in both directions with a single `/context`.
+const FOCUSED_TIMELINE_CONTEXT_EVENTS: u16 = 20;
 
-/// Selects a room's main timeline, or the timeline of one of its threads.
+/// Selects a room's main timeline or the timeline of one of its threads,
+/// either following the live end or, with `focused_event_id`, loaded around
+/// that event.
 #[derive(Clone, Copy)]
 pub struct TimelineTarget<'a> {
     pub room_id: &'a str,
     pub thread_root_event_id: Option<&'a str>,
+    /// Focused timelines are fetched with `/context`, a single request no
+    /// matter how old the event is, and paginate in both directions. They
+    /// don't receive sync updates, so Dart switches back to the live timeline
+    /// once it has paginated forwards to the end.
+    pub focused_event_id: Option<&'a str>,
 }
 
 impl<'a> TimelineTarget<'a> {
@@ -51,18 +67,75 @@ impl<'a> TimelineTarget<'a> {
         Self {
             room_id,
             thread_root_event_id: None,
+            focused_event_id: None,
         }
+    }
+
+    pub fn thread(room_id: &'a str, thread_root_event_id: &'a str) -> Self {
+        Self {
+            room_id,
+            thread_root_event_id: Some(thread_root_event_id),
+            focused_event_id: None,
+        }
+    }
+
+    fn is_live_main(&self) -> bool {
+        self.thread_root_event_id.is_none() && self.focused_event_id.is_none()
     }
 
     /// Also identifies the published snapshot and the `timeline_changed`
     /// events, which is how Dart tells the timelines apart. Mirrored by
     /// `NativeTimeline` on the Dart side.
     pub(super) fn key(&self) -> String {
-        match self.thread_root_event_id {
-            Some(root) => format!("{}{THREAD_KEY_SEPARATOR}{root}", self.room_id),
-            None => self.room_id.to_owned(),
+        let mut key = self.room_id.to_owned();
+        if let Some(root) = self.thread_root_event_id {
+            key.push_str(THREAD_KEY_SEPARATOR);
+            key.push_str(root);
         }
+        if let Some(event_id) = self.focused_event_id {
+            key.push_str(FOCUS_KEY_SEPARATOR);
+            key.push_str(event_id);
+        }
+        key
     }
+
+    fn focus(&self) -> HubResult<TimelineFocus> {
+        let parse_event_id = |event_id: &str| {
+            OwnedEventId::try_from(event_id)
+                .map_err(|error| HubError::sdk("Invalid event id", &error))
+        };
+        Ok(match (self.focused_event_id, self.thread_root_event_id) {
+            (Some(target), thread_root) => TimelineFocus::Event {
+                target: parse_event_id(target)?,
+                num_context_events: FOCUSED_TIMELINE_CONTEXT_EVENTS,
+                // Inside a thread view the focused timeline must stay on that
+                // thread. In the room view an in-thread target is detected
+                // and handed over to its thread view instead, see
+                // `open_focused_timeline`.
+                thread_mode: if thread_root.is_some() {
+                    TimelineEventFocusThreadMode::ForceThread
+                } else {
+                    TimelineEventFocusThreadMode::Automatic {
+                        hide_threaded_events: true,
+                    }
+                },
+            },
+            // In-thread replies are only shown in their thread's own
+            // timeline, with a summary on the root in the main one, as in
+            // Element.
+            (None, Some(root)) => TimelineFocus::Thread {
+                root_event_id: parse_event_id(root)?,
+            },
+            (None, None) => TimelineFocus::Live {
+                hide_threaded_events: true,
+            },
+        })
+    }
+}
+
+fn is_room_timeline_key(room_id: &str, key: &str) -> bool {
+    key.strip_prefix(room_id)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('|'))
 }
 static IS_RETRYING_TIMELINE_DECRYPTION: AtomicBool = AtomicBool::new(false);
 
@@ -73,6 +146,10 @@ pub(super) struct RoomTimelineState {
     is_downloading_room_keys: AtomicBool,
     pub(super) reached_start: AtomicBool,
     pub(super) is_paginating_backwards: AtomicBool,
+    /// Live timelines are always at the end; only focused ones paginate
+    /// forwards.
+    reached_end: AtomicBool,
+    is_paginating_forwards: AtomicBool,
     pub(super) pinned_messages: pinned_messages::PinnedMessagesCache,
     subscription: JoinHandle<()>,
     /// Only the main timeline tracks the pins; they belong to the room.
@@ -96,7 +173,7 @@ impl Drop for RoomTimelineState {
 
 enum RoomTimelineEntry {
     Ready(Arc<RoomTimelineState>),
-    Creating(Shared<BoxFuture<'static, Option<Arc<RoomTimelineState>>>>),
+    Creating(Shared<BoxFuture<'static, HubResult<Arc<RoomTimelineState>>>>),
 }
 
 pub(super) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData> {
@@ -137,17 +214,16 @@ pub(super) async fn clear_room_timelines() {
 }
 
 pub(super) async fn remove_room_timeline(room_id: &str) {
-    let thread_key_prefix = format!("{room_id}{THREAD_KEY_SEPARATOR}");
     let removed_keys = {
         let mut timelines = ROOM_TIMELINES.write().await;
         let keys = timelines
             .keys()
-            .filter(|key| *key == room_id || key.starts_with(&thread_key_prefix))
+            .filter(|key| is_room_timeline_key(room_id, key))
             .cloned()
             .collect::<Vec<_>>();
         for key in &keys {
             if let Some(RoomTimelineEntry::Ready(timeline)) = timelines.remove(key) {
-                timeline.subscription.abort();
+                timeline.abort_subscriptions();
             }
         }
         keys
@@ -158,14 +234,14 @@ pub(super) async fn remove_room_timeline(room_id: &str) {
     }
 }
 
-/// Drops a thread timeline once its view is closed; the room's main timeline
-/// is kept alive for the room list and is unaffected.
-pub async fn close_thread_timeline(room_id: &str, thread_root_event_id: &str) {
-    let key = TimelineTarget {
-        room_id,
-        thread_root_event_id: Some(thread_root_event_id),
+/// Drops a thread or focused timeline once its view no longer shows it. The
+/// room's live main timeline is kept alive for the room list and is never
+/// closed here.
+pub async fn close_timeline(target: TimelineTarget<'_>) {
+    if target.is_live_main() {
+        return;
     }
-    .key();
+    let key = target.key();
     let entry = ROOM_TIMELINES.write().await.remove(&key);
     if let Some(RoomTimelineEntry::Ready(timeline)) = entry {
         timeline.abort_subscriptions();
@@ -180,10 +256,53 @@ pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
     if let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(target.room_id) {
         subscribe_to_room(&room_id).await;
     }
-    match ensure_timeline(target).await {
-        Some(_) => Ok(()),
-        None => Err("Room timeline is not available".into()),
+    try_ensure_timeline(target).await.map(|_| ())
+}
+
+/// Loads the timeline around `target.focused_event_id` with one `/context`
+/// request and publishes its snapshot.
+///
+/// In a room's main view, an event that belongs to a thread can only be shown
+/// in that thread's view. Its root is returned instead, and the already
+/// loaded timeline is kept as the thread's focused timeline so the thread view
+/// opens it without another request.
+pub async fn open_focused_timeline(target: TimelineTarget<'_>) -> HubResult<FocusedTimelineData> {
+    let Some(focused_event_id) = target.focused_event_id else {
+        return Err(HubError::invalid("No event to focus on"));
+    };
+    let room_timeline = try_ensure_timeline(target).await?;
+    if target.thread_root_event_id.is_some() || !room_timeline.timeline.is_threaded() {
+        return Ok(FocusedTimelineData::default());
     }
+
+    let thread_root_event_id = match OwnedEventId::try_from(focused_event_id) {
+        Ok(event_id) => room_timeline
+            .timeline
+            .item_by_event_id(&event_id)
+            .await
+            .and_then(|item| item.content().thread_root()),
+        Err(_) => None,
+    };
+    let key = target.key();
+    if let Some(RoomTimelineEntry::Ready(timeline)) = ROOM_TIMELINES.write().await.remove(&key) {
+        timeline.abort_subscriptions();
+    }
+    timeline_snapshot::remove(&key);
+    let Some(thread_root_event_id) = thread_root_event_id else {
+        return Err(HubError::not_found("The event's thread could not be found"));
+    };
+    let thread_target = TimelineTarget {
+        thread_root_event_id: Some(thread_root_event_id.as_str()),
+        ..target
+    };
+    let thread_timeline = rehome_timeline(&room_timeline, thread_target).await;
+    ROOM_TIMELINES.write().await.insert(
+        thread_target.key(),
+        RoomTimelineEntry::Ready(thread_timeline),
+    );
+    Ok(FocusedTimelineData {
+        thread_root_event_id: Some(thread_root_event_id.to_string()),
+    })
 }
 
 pub(super) async fn ensure_room_timeline(room_id: &str) -> Option<Arc<RoomTimelineState>> {
@@ -191,17 +310,21 @@ pub(super) async fn ensure_room_timeline(room_id: &str) -> Option<Arc<RoomTimeli
 }
 
 pub(super) async fn ensure_timeline(target: TimelineTarget<'_>) -> Option<Arc<RoomTimelineState>> {
+    try_ensure_timeline(target).await.ok()
+}
+
+async fn try_ensure_timeline(target: TimelineTarget<'_>) -> HubResult<Arc<RoomTimelineState>> {
     let key = target.key();
     let creation = {
         let mut timelines = ROOM_TIMELINES.write().await;
         match timelines.get(&key) {
-            Some(RoomTimelineEntry::Ready(timeline)) => return Some(timeline.clone()),
+            Some(RoomTimelineEntry::Ready(timeline)) => return Ok(timeline.clone()),
             Some(RoomTimelineEntry::Creating(creation)) => creation.clone(),
             None => {
                 let creation = create_room_timeline(
                     target.room_id.to_owned(),
                     target.thread_root_event_id.map(str::to_owned),
-                    key.clone(),
+                    target.focused_event_id.map(str::to_owned),
                 )
                 .boxed()
                 .shared();
@@ -215,15 +338,14 @@ pub(super) async fn ensure_timeline(target: TimelineTarget<'_>) -> Option<Arc<Ro
 
     let mut timelines = ROOM_TIMELINES.write().await;
     match timelines.get(&key) {
-        Some(RoomTimelineEntry::Ready(existing)) => Some(existing.clone()),
+        Some(RoomTimelineEntry::Ready(existing)) => Ok(existing.clone()),
         Some(RoomTimelineEntry::Creating(_)) => {
-            if let Some(timeline) = timeline {
+            if let Ok(timeline) = &timeline {
                 timelines.insert(key, RoomTimelineEntry::Ready(timeline.clone()));
-                Some(timeline)
             } else {
                 timelines.remove(&key);
-                None
             }
+            timeline
         }
         None => timeline,
     }
@@ -232,36 +354,57 @@ pub(super) async fn ensure_timeline(target: TimelineTarget<'_>) -> Option<Arc<Ro
 async fn create_room_timeline(
     room_id: String,
     thread_root_event_id: Option<String>,
-    key: String,
-) -> Option<Arc<RoomTimelineState>> {
-    let client = current_client().await.ok()?;
-
-    let room_id_parsed = match matrix_sdk::ruma::RoomId::parse(&room_id) {
-        Ok(id) => id,
-        Err(_) => return None,
+    focused_event_id: Option<String>,
+) -> HubResult<Arc<RoomTimelineState>> {
+    let target = TimelineTarget {
+        room_id: &room_id,
+        thread_root_event_id: thread_root_event_id.as_deref(),
+        focused_event_id: focused_event_id.as_deref(),
     };
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(&room_id)
+        .map_err(|error| HubError::sdk("Invalid room id", &error))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| HubError::not_found("Room not found"))?;
 
-    let room = client.get_room(&room_id_parsed)?;
-    let is_thread = thread_root_event_id.is_some();
-    // In-thread replies are only shown in their thread's own timeline, with a
-    // summary on the root in the main one, as in Element.
-    let focus = match thread_root_event_id {
-        Some(root) => TimelineFocus::Thread {
-            root_event_id: OwnedEventId::try_from(root).ok()?,
-        },
-        None => TimelineFocus::Live {
-            hide_threaded_events: true,
-        },
-    };
+    let timeline = matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
+        .with_focus(target.focus()?)
+        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+        .build()
+        .await
+        .map_err(|error| HubError::sdk("Could not load the timeline", &error))?;
+    Ok(track_timeline(Arc::new(timeline), target).await)
+}
 
-    let timeline = Arc::new(
-        matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
-            .with_focus(focus)
-            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
-            .build()
-            .await
-            .ok()?,
+/// Gives an already built timeline a new identity, e.g. a focused timeline
+/// that turned out to show a thread.
+async fn rehome_timeline(
+    room_timeline: &RoomTimelineState,
+    target: TimelineTarget<'_>,
+) -> Arc<RoomTimelineState> {
+    let state = track_timeline(room_timeline.timeline.clone(), target).await;
+    state.reached_start.store(
+        room_timeline.reached_start.load(Ordering::Acquire),
+        Ordering::Release,
     );
+    state.reached_end.store(
+        room_timeline.reached_end.load(Ordering::Acquire),
+        Ordering::Release,
+    );
+    state
+}
+
+/// Mirrors the timeline into `ChatMessageData` and publishes it as the
+/// snapshot of `target`'s key whenever it changes.
+async fn track_timeline(
+    timeline: Arc<Timeline>,
+    target: TimelineTarget<'_>,
+) -> Arc<RoomTimelineState> {
+    let room = timeline.room().clone();
+    let room_id = target.room_id.to_owned();
+    let key = target.key();
+    let is_live_main = target.is_live_main();
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
     let mut room_info_stream = room.subscribe_info();
     let mut send_queue_pause_changes = subscribe_to_send_queue_pause_changes();
@@ -367,7 +510,7 @@ async fn create_room_timeline(
                 snapshot_items.publish(&stream_key);
             }
 
-            if !is_thread {
+            if is_live_main {
                 push_room_summary_update(&stream_room_id).await;
             }
         }
@@ -375,7 +518,7 @@ async fn create_room_timeline(
 
     let has_unable_to_decrypt_messages = !unable_to_decrypt_session_ids.read().await.is_empty();
     let pinned_messages = pinned_messages::PinnedMessagesCache::default();
-    let pinned_messages_subscription = (!is_thread).then(|| {
+    let pinned_messages_subscription = is_live_main.then(|| {
         pinned_messages::spawn_pinned_messages_task(
             room.clone(),
             messages.clone(),
@@ -389,6 +532,8 @@ async fn create_room_timeline(
         is_downloading_room_keys: AtomicBool::new(false),
         reached_start: AtomicBool::new(false),
         is_paginating_backwards: AtomicBool::new(false),
+        reached_end: AtomicBool::new(target.focused_event_id.is_none()),
+        is_paginating_forwards: AtomicBool::new(false),
         pinned_messages,
         subscription,
         pinned_messages_subscription,
@@ -402,7 +547,7 @@ async fn create_room_timeline(
             let _ = download_missing_room_keys(&room_timeline).await;
         });
     }
-    Some(room_timeline)
+    room_timeline
 }
 
 /// The items a diff batch adds or replaces.
@@ -849,5 +994,153 @@ pub async fn load_previous_room_messages(
             Ok(reached_start)
         }
         Err(error) => Err(format!("Failed to load previous messages: {error}").into()),
+    }
+}
+
+/// Returns whether the newest event of the room (or thread) has been reached,
+/// which is always the case for live timelines.
+pub async fn load_next_room_messages(target: TimelineTarget<'_>, limit: u32) -> HubResult<bool> {
+    let room_timeline = try_ensure_timeline(target).await?;
+
+    if room_timeline.reached_end.load(Ordering::Acquire) {
+        return Ok(true);
+    }
+
+    if room_timeline
+        .is_paginating_forwards
+        .swap(true, Ordering::AcqRel)
+    {
+        return Ok(room_timeline.reached_end.load(Ordering::Acquire));
+    }
+
+    let event_limit = limit.clamp(1, 100) as u16;
+    let result = room_timeline.timeline.paginate_forwards(event_limit).await;
+    room_timeline
+        .is_paginating_forwards
+        .store(false, Ordering::Release);
+
+    let reached_end =
+        result.map_err(|error| HubError::sdk("Failed to load newer messages", &error))?;
+    if reached_end {
+        room_timeline.reached_end.store(true, Ordering::Release);
+    }
+    Ok(reached_end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROOM: &str = "!room:localhost";
+    const ROOT: &str = "$root";
+    const EVENT: &str = "$event";
+
+    fn focused(thread_root_event_id: Option<&'static str>) -> TimelineTarget<'static> {
+        TimelineTarget {
+            room_id: ROOM,
+            thread_root_event_id,
+            focused_event_id: Some(EVENT),
+        }
+    }
+
+    #[test]
+    fn keys_tell_live_thread_and_focused_timelines_apart() {
+        assert_eq!(TimelineTarget::room(ROOM).key(), ROOM);
+        assert_eq!(
+            TimelineTarget::thread(ROOM, ROOT).key(),
+            "!room:localhost|thread|$root"
+        );
+        assert_eq!(focused(None).key(), "!room:localhost|focus|$event");
+        assert_eq!(
+            focused(Some(ROOT)).key(),
+            "!room:localhost|thread|$root|focus|$event"
+        );
+    }
+
+    #[test]
+    fn room_timeline_keys_cover_every_timeline_of_the_room_only() {
+        for target in [
+            TimelineTarget::room(ROOM),
+            TimelineTarget::thread(ROOM, ROOT),
+            focused(None),
+            focused(Some(ROOT)),
+        ] {
+            assert!(is_room_timeline_key(ROOM, &target.key()));
+        }
+        assert!(!is_room_timeline_key(ROOM, "!room:localhost.other"));
+        assert!(!is_room_timeline_key(ROOM, "!other:localhost|focus|$event"));
+    }
+
+    #[test]
+    fn only_the_live_main_timeline_is_kept_open() {
+        assert!(TimelineTarget::room(ROOM).is_live_main());
+        assert!(!TimelineTarget::thread(ROOM, ROOT).is_live_main());
+        assert!(!focused(None).is_live_main());
+        assert!(!focused(Some(ROOT)).is_live_main());
+    }
+
+    #[test]
+    fn focused_room_timeline_hands_threaded_events_over() {
+        let Ok(TimelineFocus::Event {
+            target,
+            num_context_events,
+            thread_mode,
+        }) = focused(None).focus()
+        else {
+            panic!("expected an event focus");
+        };
+        assert_eq!(target, EVENT);
+        assert_eq!(num_context_events, FOCUSED_TIMELINE_CONTEXT_EVENTS);
+        assert_eq!(
+            thread_mode,
+            TimelineEventFocusThreadMode::Automatic {
+                hide_threaded_events: true
+            }
+        );
+    }
+
+    #[test]
+    fn focused_thread_timeline_stays_on_the_thread() {
+        let Ok(TimelineFocus::Event { thread_mode, .. }) = focused(Some(ROOT)).focus() else {
+            panic!("expected an event focus");
+        };
+        assert_eq!(thread_mode, TimelineEventFocusThreadMode::ForceThread);
+    }
+
+    #[test]
+    fn live_targets_keep_their_focus() {
+        assert!(matches!(
+            TimelineTarget::room(ROOM).focus(),
+            Ok(TimelineFocus::Live {
+                hide_threaded_events: true
+            })
+        ));
+        assert!(matches!(
+            TimelineTarget::thread(ROOM, ROOT).focus(),
+            Ok(TimelineFocus::Thread { root_event_id }) if root_event_id == ROOT
+        ));
+    }
+
+    #[test]
+    fn invalid_focused_event_id_is_rejected() {
+        let target = TimelineTarget {
+            focused_event_id: Some("not an event id"),
+            ..TimelineTarget::room(ROOM)
+        };
+        assert_eq!(
+            target.focus().err().map(|error| error.code),
+            Some(crate::error::ErrorCode::Invalid)
+        );
+    }
+
+    #[test]
+    fn focused_timeline_data_is_camel_case() {
+        let data = FocusedTimelineData {
+            thread_root_event_id: Some(ROOT.to_owned()),
+        };
+        assert_eq!(
+            serde_json::to_string(&data).ok().as_deref(),
+            Some(r#"{"threadRootEventId":"$root"}"#)
+        );
     }
 }

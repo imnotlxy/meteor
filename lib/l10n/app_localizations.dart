@@ -1155,23 +1155,35 @@ abstract class AppLocalizations {
   /// **'PNG image'**
   String get chatRoomPngImageFileType;
 
-  /// Shown when jumping to the message a reply refers to fails.
+  /// Shown when jumping to a message (reply quote, pinned message, search result) fails, e.g. offline, no access or deleted.
   ///
   /// In en, this message translates to:
-  /// **'Original message is unavailable'**
-  String get chatRoomOriginalMessageUnavailable;
+  /// **'Couldn\'t load this message'**
+  String get chatRoomJumpTargetUnavailable;
 
-  /// No description provided for @chatRoomPinnedMessageUnavailable.
+  /// Tooltip of the button that leaves an older part of the history, opened by jumping to a message, for the latest messages.
   ///
   /// In en, this message translates to:
-  /// **'Pinned message is unavailable'**
-  String get chatRoomPinnedMessageUnavailable;
+  /// **'Jump to latest messages'**
+  String get chatRoomJumpToLatest;
+
+  /// No description provided for @chatRoomScrollToBottom.
+  ///
+  /// In en, this message translates to:
+  /// **'Scroll to bottom'**
+  String get chatRoomScrollToBottom;
 
   /// No description provided for @chatRoomLoadPreviousFailed.
   ///
   /// In en, this message translates to:
   /// **'Failed to load previous messages'**
   String get chatRoomLoadPreviousFailed;
+
+  /// No description provided for @chatRoomLoadNewerFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load newer messages'**
+  String get chatRoomLoadNewerFailed;
 
   /// No description provided for @chatRoomOpenTimelineFailed.
   ///

@@ -689,15 +689,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRoomPngImageFileType => 'PNG image';
 
   @override
-  String get chatRoomOriginalMessageUnavailable =>
-      'Original message is unavailable';
+  String get chatRoomJumpTargetUnavailable => 'Couldn\'t load this message';
 
   @override
-  String get chatRoomPinnedMessageUnavailable =>
-      'Pinned message is unavailable';
+  String get chatRoomJumpToLatest => 'Jump to latest messages';
+
+  @override
+  String get chatRoomScrollToBottom => 'Scroll to bottom';
 
   @override
   String get chatRoomLoadPreviousFailed => 'Failed to load previous messages';
+
+  @override
+  String get chatRoomLoadNewerFailed => 'Failed to load newer messages';
 
   @override
   String get chatRoomOpenTimelineFailed => 'Failed to open chat';

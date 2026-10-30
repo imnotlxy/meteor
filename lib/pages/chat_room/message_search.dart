@@ -10,7 +10,8 @@ import 'package:meteor/models/room_media.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 
-/// Provides full-screen message search for a single Matrix room.
+/// Provides full-screen message search for a single Matrix room. Pops the
+/// chosen result.
 class RoomMessageSearchPage extends StatefulWidget {
   final String roomId;
 
@@ -274,7 +275,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
               chatFontScale: chatFontScale,
               scrollController: _scrollController,
               onRetry: _retry,
-              onOpenResult: (message) => Navigator.of(context).pop(message.id),
+              onOpenResult: (message) => Navigator.of(context).pop(message),
             ),
           ),
         ],

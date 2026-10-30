@@ -5,6 +5,9 @@ part of 'chat_room_page.dart';
 /// get a tonal highlight. Highlights of directly adjacent selected rows merge
 /// into one block with rounded corners only at its outer ends.
 ///
+/// A message the user jumped to flashes underneath the selection highlight,
+/// so a selected row keeps its selected look throughout.
+///
 /// The tree shape is the same in and out of selection mode, and the shift that
 /// makes room for the indicator is paint-only, so entering selection mode
 /// neither remounts bubbles (audio players, images) nor invalidates the
@@ -14,6 +17,7 @@ class _SelectableMessageRow extends StatelessWidget {
 
   final ChatMessage message;
   final MessageSelectionController selection;
+  final _JumpHighlightController? jumpHighlight;
 
   /// Ids of the rows directly above and below whose highlight may merge with
   /// this one; null when a day separator, system event or list end is there.
@@ -25,6 +29,7 @@ class _SelectableMessageRow extends StatelessWidget {
     super.key,
     required this.message,
     required this.selection,
+    this.jumpHighlight,
     this.previousRowMessageId,
     this.nextRowMessageId,
     required this.child,
@@ -81,6 +86,17 @@ class _SelectableMessageRow extends StatelessWidget {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
+            if (jumpHighlight case final jumpHighlight?)
+              Positioned.fill(
+                left: -8,
+                right: -8,
+                top: 1,
+                bottom: -1,
+                child: _JumpHighlightBackground(
+                  controller: jumpHighlight,
+                  messageId: message.id,
+                ),
+              ),
             Positioned.fill(
               left: -8,
               right: -8,

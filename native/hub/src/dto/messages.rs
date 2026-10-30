@@ -203,3 +203,14 @@ pub struct PinnedMessageData {
     pub message: Option<ChatMessageData>,
     pub is_redacted: bool,
 }
+
+/// Result of `focused_timeline_open`. Mirrored by `FocusedTimelineOpening` in
+/// `lib/models/focused_timeline.dart`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusedTimelineData {
+    /// Set when the event belongs to this thread, which a room's main view
+    /// cannot show. Its focused timeline was then opened for that thread's
+    /// view instead.
+    pub thread_root_event_id: Option<String>,
+}

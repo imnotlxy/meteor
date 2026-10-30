@@ -3,6 +3,9 @@ part of 'chat_room_page.dart';
 class _MessageList extends StatefulWidget {
   final String roomId;
   final String? threadRootEventId;
+
+  /// The event the shown focused timeline was loaded around, if any.
+  final String? focusedEventId;
   final List<ChatMessage> messages;
   final int extentRevision;
   final int messageRevision;
@@ -39,6 +42,7 @@ class _MessageList extends StatefulWidget {
     super.key,
     required this.roomId,
     required this.threadRootEventId,
+    this.focusedEventId,
     required this.messages,
     required this.extentRevision,
     required this.messageRevision,
@@ -118,35 +122,112 @@ class _MessageListState extends State<_MessageList> {
   int? _replyLookupRevision;
   Map<String, ChatMessage> _replyLookupByEventId = const {};
   Set<String> _lastReportedMissingReplyEventIds = const {};
+  static const int _maxRevealAttempts = 3;
+  int _revealGeneration = 0;
 
-  bool scrollToMessageWithEventId(String eventId, {bool tracePath = false}) {
+  /// Flashes the message the user jumped to; see [scrollToMessage].
+  final _JumpHighlightController jumpHighlight = _JumpHighlightController();
+
+  bool scrollToMessageWithEventId(String eventId, {bool animate = true}) {
     final message = _messagesByEventId()[eventId];
     if (message == null) {
       return false;
     }
-    return scrollToMessage(message.id, tracePath: tracePath);
+    return scrollToMessage(message.id, animate: animate);
   }
 
-  bool scrollToMessage(String messageId, {bool tracePath = false}) {
-    final messageIndex = widget.messages.indexWhere(
-      (message) => message.id == messageId,
-    );
-    if (messageIndex < 0 ||
+  /// Brings the message into view and then briefly highlights it, so the
+  /// user can tell which one they jumped to. A fully visible message is only
+  /// highlighted; any other is centered, or aligned to the top of the
+  /// viewport when it is taller. Returns false when the message is not in the
+  /// list (yet).
+  bool scrollToMessage(String messageId, {bool animate = true}) {
+    if (_messageIndexOf(messageId) < 0 ||
         !widget.scrollController.hasClients ||
         _geometry.itemCount <= 0) {
       return false;
     }
+    final generation = ++_revealGeneration;
+    unawaited(_revealMessage(messageId, animate: animate, generation));
+    return true;
+  }
 
+  Future<void> _revealMessage(
+    String messageId,
+    int generation, {
+    required bool animate,
+  }) async {
+    final controller = widget.scrollController;
+    // Rows far from the viewport only have estimated extents until they are
+    // laid out, so the first scroll can land a little off; a couple of jumps
+    // after the rows got measured settle it.
+    for (var attempt = 0; attempt < _maxRevealAttempts; attempt++) {
+      final target = _revealOffsetOf(messageId);
+      if (target == null || !controller.hasClients) {
+        break;
+      }
+      _geometry.requestWindowRefresh();
+      _scheduleViewportMaintenance();
+      if (animate && attempt == 0) {
+        await _animateRevealScroll(target);
+        if (!mounted || generation != _revealGeneration) {
+          return;
+        }
+        // The user grabbed the list during the animation; leave it there.
+        if (!controller.hasClients ||
+            (controller.position.pixels - target).abs() > 1) {
+          break;
+        }
+      } else {
+        controller.jumpTo(target);
+      }
+      await SchedulerBinding.instance.endOfFrame;
+      if (!mounted || generation != _revealGeneration) {
+        return;
+      }
+    }
+    jumpHighlight.flash(messageId);
+  }
+
+  Future<void> _animateRevealScroll(double target) async {
+    final controller = widget.scrollController;
+    final viewportHeight = _effectiveViewportHeight;
+    final distance = target - controller.position.pixels;
+    // Animating across many screens would lay out every message in between;
+    // skipping to a screen away keeps the motion without that cost.
+    if (distance.abs() > viewportHeight * 2) {
+      controller.jumpTo(target - viewportHeight * distance.sign);
+      await SchedulerBinding.instance.endOfFrame;
+      if (!mounted || !controller.hasClients) {
+        return;
+      }
+    }
+    await controller.animateTo(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  double get _effectiveViewportHeight => _viewportHeight > 0
+      ? _viewportHeight
+      : widget.scrollController.position.viewportDimension;
+
+  int _messageIndexOf(String messageId) =>
+      widget.messages.indexWhere((message) => message.id == messageId);
+
+  /// The scroll offset that reveals the message, or null when it is already
+  /// fully visible or no longer in the list.
+  double? _revealOffsetOf(String messageId) {
+    final messageIndex = _messageIndexOf(messageId);
+    if (messageIndex < 0) {
+      return null;
+    }
     final viewportIndex = widget.messages.length - messageIndex + 1;
-    final viewportHeight = _viewportHeight > 0
-        ? _viewportHeight
-        : widget.scrollController.position.viewportDimension;
+    final viewportHeight = _effectiveViewportHeight;
     final itemStart = _geometry.offsetOf(viewportIndex);
     final itemEnd = _geometry.offsetOf(viewportIndex + 1);
     final itemExtent = itemEnd - itemStart;
-    final maxScroll = (_geometry.estimatedTotalExtent - viewportHeight)
-        .clamp(0.0, double.infinity)
-        .toDouble();
     final currentPixels = widget.scrollController.position.pixels;
     if (_isMessageFullyVisible(
       itemStart: itemStart,
@@ -154,26 +235,18 @@ class _MessageListState extends State<_MessageList> {
       viewportStart: currentPixels,
       viewportHeight: viewportHeight,
     )) {
-      return true;
+      return null;
     }
 
-    final target = (itemStart - (viewportHeight - itemExtent) / 2)
-        .clamp(0.0, maxScroll)
+    final maxScroll = (_geometry.estimatedTotalExtent - viewportHeight)
+        .clamp(0.0, double.infinity)
         .toDouble();
-
-    _geometry.requestWindowRefresh();
-    _scheduleViewportMaintenance();
-    final distance = (target - currentPixels).abs();
-    unawaited(
-      widget.scrollController.animateTo(
-        target,
-        duration: tracePath
-            ? _traceScrollDuration(distance, viewportHeight)
-            : const Duration(milliseconds: 220),
-        curve: tracePath ? Curves.easeInOutCubic : Curves.easeOutCubic,
-      ),
-    );
-    return true;
+    // Offsets grow upwards from the newest message, so aligning the top of
+    // a tall message means putting its far end at the viewport's far edge.
+    final target = itemExtent > viewportHeight
+        ? itemEnd - viewportHeight
+        : itemStart - (viewportHeight - itemExtent) / 2;
+    return target.clamp(0.0, maxScroll).toDouble();
   }
 
   bool _isMessageFullyVisible({
@@ -186,16 +259,6 @@ class _MessageListState extends State<_MessageList> {
     final viewportEnd = viewportStart + viewportHeight;
     return itemStart >= viewportStart - visibilityTolerance &&
         itemEnd <= viewportEnd + visibilityTolerance;
-  }
-
-  Duration _traceScrollDuration(double distance, double viewportHeight) {
-    if (distance <= 1 || viewportHeight <= 0) {
-      return const Duration(milliseconds: 220);
-    }
-
-    final screenCount = distance / viewportHeight;
-    final milliseconds = (280 + screenCount * 190).clamp(360, 1800).round();
-    return Duration(milliseconds: milliseconds);
   }
 
   @override
@@ -230,6 +293,7 @@ class _MessageListState extends State<_MessageList> {
     );
     _geometry.dispose();
     _materializedRevision.dispose();
+    jumpHighlight.dispose();
     super.dispose();
   }
 
@@ -238,6 +302,7 @@ class _MessageListState extends State<_MessageList> {
   /// individually in [_reuseCachedItem].
   bool _itemInputsChanged(_MessageList old) {
     return old.roomId != widget.roomId ||
+        old.focusedEventId != widget.focusedEventId ||
         old.interactionRevision != widget.interactionRevision ||
         old.chatFontScale != widget.chatFontScale ||
         old.onOpenUserProfile != widget.onOpenUserProfile ||
@@ -340,6 +405,9 @@ class _MessageListState extends State<_MessageList> {
               _estimateExtentForIndex(index, showHistoryStatus),
           previousIndexOf: _previousViewportIndexOf,
         );
+        if (messagesChanged) {
+          _keepPositionOnNewestInsertions();
+        }
         if (messagesChanged || _geometryDataToken != dataToken) {
           _syncGeometryMessagesSnapshot(dataToken);
         }
@@ -362,6 +430,39 @@ class _MessageListState extends State<_MessageList> {
         );
       },
     );
+  }
+
+  /// Scroll offsets count from the newest message, so messages added at the
+  /// newest end push everything else up. Unless the viewport follows the
+  /// newest message (see [_RenderHistoryViewport.followsNewest]), the offset
+  /// moves along before the rows are materialized: the viewport's layout
+  /// anchor cannot do it, as the rows it would anchor to are no longer in
+  /// the window by then. This happens when a focused timeline loads a page of
+  /// newer messages.
+  void _keepPositionOnNewestInsertions() {
+    final previous = _geometryMessagesSnapshot;
+    final offset = _viewportOffset;
+    if (previous.isEmpty ||
+        offset == null ||
+        !offset.hasPixels ||
+        (widget.focusedEventId == null && offset.pixels <= 0.5)) {
+      return;
+    }
+    final previousNewestId = previous.last.id;
+    final messages = widget.messages;
+    final previousNewestIndex = messages.lastIndexWhere(
+      (message) => message.id == previousNewestId,
+    );
+    final insertedCount = messages.length - 1 - previousNewestIndex;
+    if (previousNewestIndex < 0 || insertedCount <= 0) {
+      return;
+    }
+    // Viewport indices 0 and 1 are the bottom padding and typing rows.
+    final correction =
+        _geometry.offsetOf(insertedCount + 2) - _geometry.offsetOf(2);
+    offset.correctBy(correction);
+    _geometry.pendingLayoutCorrection += correction;
+    _refreshVisibleRange(notify: false);
   }
 
   void _syncStableNewestMessageCount(bool messagesChanged) {
@@ -513,6 +614,7 @@ class _MessageListState extends State<_MessageList> {
       offset: offset,
       geometry: _geometry,
       cacheExtent: _materializedCacheExtent,
+      followsNewest: widget.focusedEventId == null,
       children: children,
     );
   }
@@ -1068,6 +1170,7 @@ class _MessageListState extends State<_MessageList> {
             key: ValueKey('selectable-${message.id}'),
             message: message,
             selection: widget.selection,
+            jumpHighlight: jumpHighlight,
             previousRowMessageId: messageMetrics.highlightJoinsPreviousId,
             nextRowMessageId: messageMetrics.highlightJoinsNextId,
             child: _SwipeToReply(
@@ -1077,6 +1180,7 @@ class _MessageListState extends State<_MessageList> {
               child: _MessageBubble(
                 roomId: widget.roomId,
                 threadRootEventId: widget.threadRootEventId,
+                focusedEventId: widget.focusedEventId,
                 message: message,
                 maxBubbleWidth: maxBubbleWidth,
                 textStyles: messageTextStyles,
@@ -1311,11 +1415,13 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
   final ViewportOffset offset;
   final _HistoryGeometry geometry;
   final double cacheExtent;
+  final bool followsNewest;
 
   const _HistoryViewport({
     required this.offset,
     required this.geometry,
     required this.cacheExtent,
+    required this.followsNewest,
     required super.children,
   });
 
@@ -1325,6 +1431,7 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
       offset: offset,
       geometry: geometry,
       cacheExtent: cacheExtent,
+      followsNewest: followsNewest,
     );
   }
 
@@ -1336,7 +1443,8 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
     renderObject
       ..offset = offset
       ..geometryIndex = geometry
-      ..cacheExtent = cacheExtent;
+      ..cacheExtent = cacheExtent
+      ..followsNewest = followsNewest;
   }
 }
 
@@ -1390,10 +1498,17 @@ class _RenderHistoryViewport extends RenderBox
   double _scrollMax = 0;
   double? _lastPaintScrollPixels;
 
+  /// While the newest message is shown, a live list keeps showing the newest
+  /// as messages arrive. A focused list that paginates forwards keeps the
+  /// shown messages in place instead, or loading the next page would skip
+  /// the user past it.
+  bool followsNewest;
+
   _RenderHistoryViewport({
     required this._offset,
     required this._geometry,
     required this._cacheExtent,
+    required this.followsNewest,
   });
 
   set offset(ViewportOffset value) {
@@ -1489,7 +1604,9 @@ class _RenderHistoryViewport extends RenderBox
   @override
   void performLayout() {
     _offset.applyViewportDimension(size.height);
-    final anchor = _captureLayoutAnchor();
+    final appliedCorrection = _geometry.pendingLayoutCorrection;
+    _geometry.pendingLayoutCorrection = 0;
+    final anchor = _captureLayoutAnchor(appliedCorrection);
 
     final childConstraints = BoxConstraints(
       minWidth: size.width,
@@ -1516,14 +1633,17 @@ class _RenderHistoryViewport extends RenderBox
     }
 
     _updateScrollBounds();
-    _restoreLayoutAnchor(anchor);
+    _restoreLayoutAnchor(anchor, appliedCorrection);
     _offset.applyContentDimensions(_scrollMin, _scrollMax);
     _lastPaintScrollPixels = _paintScrollPixels();
     _requestWindowRefreshIfNeeded();
   }
 
-  _HistoryLayoutAnchor? _captureLayoutAnchor() {
-    if (!_offset.hasPixels || _offset.pixels <= _scrollMin + 0.5) {
+  /// [appliedCorrection] has moved the offset since the children were last
+  /// laid out.
+  _HistoryLayoutAnchor? _captureLayoutAnchor(double appliedCorrection) {
+    if (!_offset.hasPixels ||
+        (followsNewest && _offset.pixels <= _scrollMin + 0.5)) {
       return null;
     }
 
@@ -1540,7 +1660,8 @@ class _RenderHistoryViewport extends RenderBox
         continue;
       }
 
-      final childTop = parentData.offset.dy + _offset.pixels;
+      final childTop =
+          parentData.offset.dy + _offset.pixels - appliedCorrection;
       final childBottom = childTop + child.size.height;
       final distance =
           childTop <= viewportAnchorY && childBottom >= viewportAnchorY
@@ -1564,13 +1685,16 @@ class _RenderHistoryViewport extends RenderBox
     return _HistoryLayoutAnchor(child: bestChild, offset: bestOffset);
   }
 
-  void _restoreLayoutAnchor(_HistoryLayoutAnchor? anchor) {
+  void _restoreLayoutAnchor(
+    _HistoryLayoutAnchor? anchor,
+    double appliedCorrection,
+  ) {
     if (anchor == null || anchor.child.parent != this || !_offset.hasPixels) {
       return;
     }
 
     final parentData = anchor.child.parentData! as _HistoryViewportParentData;
-    final correction = anchor.offset - parentData.offset.dy;
+    final correction = anchor.offset - parentData.offset.dy - appliedCorrection;
     if (correction.abs() <= 0.5) {
       return;
     }
@@ -1669,6 +1793,9 @@ class _RenderHistoryViewport extends RenderBox
 }
 
 class _HistoryGeometry extends ChangeNotifier {
+  /// How far the scroll offset was already moved for changes the viewport's
+  /// next layout anchors against, so they are not corrected twice.
+  double pendingLayoutCorrection = 0;
   int _itemCount = 0;
   int? _resetToken;
   int? _dataToken;

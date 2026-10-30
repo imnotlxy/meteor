@@ -166,7 +166,20 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "thread_timeline_close" => {
             let a: ThreadArgs = parse(args)?;
-            client::close_thread_timeline(&a.room_id, &a.thread_root_event_id).await;
+            client::close_timeline(client::TimelineTarget::thread(
+                &a.room_id,
+                &a.thread_root_event_id,
+            ))
+            .await;
+            unit()
+        }
+        "focused_timeline_open" => {
+            let a: FocusedTimelineArgs = parse(args)?;
+            CommandOutput::json(&client::open_focused_timeline(a.target()).await?)
+        }
+        "focused_timeline_close" => {
+            let a: FocusedTimelineArgs = parse(args)?;
+            client::close_timeline(a.target()).await;
             unit()
         }
         "room_threads" => {
@@ -184,10 +197,15 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             client::retry_room_decryption(&a.room_id).await.unit()
         }
         "timeline_load_previous" => {
-            let a: LoadPreviousArgs = parse(args)?;
+            let a: TimelinePageArgs = parse(args)?;
             let reached_start =
                 client::load_previous_room_messages(a.timeline.target(), a.limit).await?;
             CommandOutput::json(&reached_start)
+        }
+        "timeline_load_next" => {
+            let a: TimelinePageArgs = parse(args)?;
+            let reached_end = client::load_next_room_messages(a.timeline.target(), a.limit).await?;
+            CommandOutput::json(&reached_end)
         }
         "message_search" => {
             let a: MessageSearchArgs = parse(args)?;
@@ -370,6 +388,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 client::TimelineTarget {
                     room_id: &a.source_room_id,
                     thread_root_event_id: a.source_thread_root_event_id.as_deref(),
+                    focused_event_id: a.source_focused_event_id.as_deref(),
                 },
                 &a.source_event_ids,
                 &a.target_room_ids,
@@ -853,13 +872,16 @@ struct SetMyRoomNicknameArgs {
 }
 
 /// A room's main timeline, or one of its thread timelines when
-/// `threadRootEventId` is set.
+/// `threadRootEventId` is set; with `focusedEventId` the timeline loaded
+/// around that event instead of the live one.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TimelineArgs {
     room_id: String,
     #[serde(default)]
     thread_root_event_id: Option<String>,
+    #[serde(default)]
+    focused_event_id: Option<String>,
 }
 
 impl TimelineArgs {
@@ -867,6 +889,26 @@ impl TimelineArgs {
         client::TimelineTarget {
             room_id: &self.room_id,
             thread_root_event_id: self.thread_root_event_id.as_deref(),
+            focused_event_id: self.focused_event_id.as_deref(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FocusedTimelineArgs {
+    room_id: String,
+    #[serde(default)]
+    thread_root_event_id: Option<String>,
+    focused_event_id: String,
+}
+
+impl FocusedTimelineArgs {
+    fn target(&self) -> client::TimelineTarget<'_> {
+        client::TimelineTarget {
+            room_id: &self.room_id,
+            thread_root_event_id: self.thread_root_event_id.as_deref(),
+            focused_event_id: Some(&self.focused_event_id),
         }
     }
 }
@@ -963,7 +1005,7 @@ struct AddRoomsToSpaceArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct LoadPreviousArgs {
+struct TimelinePageArgs {
     #[serde(flatten)]
     timeline: TimelineArgs,
     limit: u32,
@@ -1114,6 +1156,8 @@ struct ReportMessageArgs {
 struct ForwardMessagesArgs {
     source_room_id: String,
     source_thread_root_event_id: Option<String>,
+    #[serde(default)]
+    source_focused_event_id: Option<String>,
     source_event_ids: Vec<String>,
     target_room_ids: Vec<String>,
 }

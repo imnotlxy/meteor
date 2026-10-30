@@ -69,8 +69,8 @@ pub use spoilers::MediaSpoiler;
 pub use sync::{current_sync_state, retry_sync_now};
 pub use threads::{room_threads, thread_latest_reply};
 pub use timeline::{
-    TimelineTarget, close_thread_timeline, load_previous_room_messages, open_room_timeline,
-    retry_room_decryption,
+    TimelineTarget, close_timeline, load_next_room_messages, load_previous_room_messages,
+    open_focused_timeline, open_room_timeline, retry_room_decryption,
 };
 pub use timeline_queries::{load_room_media_page, search_room_messages};
 pub use verification::{

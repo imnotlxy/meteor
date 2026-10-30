@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
@@ -211,7 +212,9 @@ abstract final class Hub {
   // Timeline
 
   // Timeline commands accept an optional `threadRootEventId`; when set they
-  // act on that thread's timeline instead of the room's main timeline.
+  // act on that thread's timeline instead of the room's main timeline. Those
+  // that act on shown messages also accept `focusedEventId`, the event a
+  // focused timeline opened with [focusedTimelineOpen] was loaded around.
 
   static Future<void> timelineOpen(
     String roomId, {
@@ -227,14 +230,57 @@ abstract final class Hub {
     String roomId,
     int limit, {
     String? threadRootEventId,
+    String? focusedEventId,
   }) async {
     final result = await _run('timeline_load_previous', {
       'roomId': roomId,
       'threadRootEventId': threadRootEventId,
+      'focusedEventId': focusedEventId,
       'limit': limit,
     });
     return result.value as bool;
   }
+
+  /// Returns whether the newest message has been reached, which a live
+  /// timeline always has.
+  static Future<bool> timelineLoadNext(
+    String roomId,
+    int limit, {
+    String? threadRootEventId,
+    String? focusedEventId,
+  }) async {
+    final result = await _run('timeline_load_next', {
+      'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
+      'focusedEventId': focusedEventId,
+      'limit': limit,
+    });
+    return result.value as bool;
+  }
+
+  /// Loads the timeline around [eventId] with a single request, however old
+  /// the event is. Fails when the event cannot be loaded (offline, no access,
+  /// deleted).
+  static Future<FocusedTimelineOpening> focusedTimelineOpen(
+    String roomId,
+    String eventId, {
+    String? threadRootEventId,
+  }) => _decode('focused_timeline_open', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'focusedEventId': eventId,
+  }, FocusedTimelineOpening.fromJson);
+
+  /// Releases a timeline opened with [focusedTimelineOpen].
+  static Future<void> focusedTimelineClose(
+    String roomId,
+    String eventId, {
+    String? threadRootEventId,
+  }) => _call('focused_timeline_close', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'focusedEventId': eventId,
+  });
 
   /// Releases a thread timeline opened with [timelineOpen].
   static Future<void> threadTimelineClose(
@@ -423,6 +469,7 @@ abstract final class Hub {
   static Future<void> editMessage({
     required String roomId,
     String? threadRootEventId,
+    String? focusedEventId,
     required String eventId,
     required String body,
     String? formattedBody,
@@ -430,6 +477,7 @@ abstract final class Hub {
   }) => _call('edit_message', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
+    'focusedEventId': focusedEventId,
     'eventId': eventId,
     'body': body,
     'formattedBody': formattedBody,
@@ -440,9 +488,11 @@ abstract final class Hub {
     String roomId,
     String eventId, {
     String? threadRootEventId,
+    String? focusedEventId,
   }) => _call('delete_message', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
+    'focusedEventId': focusedEventId,
     'eventId': eventId,
   });
 
@@ -491,11 +541,13 @@ abstract final class Hub {
   static Future<ForwardMessagesResult> forwardMessages({
     required String sourceRoomId,
     String? sourceThreadRootEventId,
+    String? sourceFocusedEventId,
     required List<String> sourceEventIds,
     required List<String> targetRoomIds,
   }) => _decode('forward_messages', {
     'sourceRoomId': sourceRoomId,
     'sourceThreadRootEventId': sourceThreadRootEventId,
+    'sourceFocusedEventId': sourceFocusedEventId,
     'sourceEventIds': sourceEventIds,
     'targetRoomIds': targetRoomIds,
   }, ForwardMessagesResult.fromJson);
@@ -506,6 +558,7 @@ abstract final class Hub {
   static Future<bool> toggleReaction({
     required String roomId,
     String? threadRootEventId,
+    String? focusedEventId,
     required String eventId,
     required String key,
     String? shortcode,
@@ -513,6 +566,7 @@ abstract final class Hub {
     final result = await _run('toggle_reaction', {
       'roomId': roomId,
       'threadRootEventId': threadRootEventId,
+      'focusedEventId': focusedEventId,
       'eventId': eventId,
       'key': key,
       'shortcode': shortcode,
@@ -600,20 +654,24 @@ abstract final class Hub {
     String roomId,
     String pollEventId, {
     String? threadRootEventId,
+    String? focusedEventId,
   }) => _call('end_poll', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
+    'focusedEventId': focusedEventId,
     'pollEventId': pollEventId,
   });
 
   static Future<void> sendPollVote({
     required String roomId,
     String? threadRootEventId,
+    String? focusedEventId,
     required String pollEventId,
     required String answerId,
   }) => _call('send_poll_vote', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
+    'focusedEventId': focusedEventId,
     'pollEventId': pollEventId,
     'answerId': answerId,
   });

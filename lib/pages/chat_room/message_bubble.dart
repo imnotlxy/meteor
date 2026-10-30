@@ -302,6 +302,10 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
 class _MessageBubble extends StatelessWidget {
   final String roomId;
   final String? threadRootEventId;
+
+  /// The event the shown focused timeline was loaded around, if any; actions
+  /// on the message go to that timeline.
+  final String? focusedEventId;
   final ChatMessage message;
   final double maxBubbleWidth;
   final _MessageTextStyles textStyles;
@@ -331,6 +335,7 @@ class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.roomId,
     required this.threadRootEventId,
+    required this.focusedEventId,
     required this.message,
     required this.maxBubbleWidth,
     required this.textStyles,
@@ -821,6 +826,7 @@ class _MessageBubble extends StatelessWidget {
           context,
           sourceRoomId: roomId,
           sourceThreadRootEventId: threadRootEventId,
+          sourceFocusedEventId: focusedEventId,
           messages: [message],
         );
         if (context.mounted && summary != null) {
@@ -852,6 +858,7 @@ class _MessageBubble extends StatelessWidget {
             roomId,
             eventId,
             threadRootEventId: threadRootEventId,
+            focusedEventId: focusedEventId,
           );
         } on HubException catch (error) {
           if (context.mounted) {

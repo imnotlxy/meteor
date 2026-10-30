@@ -520,12 +520,17 @@
   "@chatRoomPngImageFileType": {
     "description": "File type filter name in the save dialog."
   },
-  "chatRoomOriginalMessageUnavailable": "Original message is unavailable",
-  "@chatRoomOriginalMessageUnavailable": {
-    "description": "Shown when jumping to the message a reply refers to fails."
+  "chatRoomJumpTargetUnavailable": "Couldn't load this message",
+  "@chatRoomJumpTargetUnavailable": {
+    "description": "Shown when jumping to a message (reply quote, pinned message, search result) fails, e.g. offline, no access or deleted."
   },
-  "chatRoomPinnedMessageUnavailable": "Pinned message is unavailable",
+  "chatRoomJumpToLatest": "Jump to latest messages",
+  "@chatRoomJumpToLatest": {
+    "description": "Tooltip of the button that leaves an older part of the history, opened by jumping to a message, for the latest messages."
+  },
+  "chatRoomScrollToBottom": "Scroll to bottom",
   "chatRoomLoadPreviousFailed": "Failed to load previous messages",
+  "chatRoomLoadNewerFailed": "Failed to load newer messages",
   "chatRoomOpenTimelineFailed": "Failed to open chat",
   "chatRoomMessagesUnavailable": "Couldn't load messages",
   "chatRoomReactionFailed": "Failed to update reaction",

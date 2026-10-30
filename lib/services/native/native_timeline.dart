@@ -3,22 +3,52 @@ import 'dart:convert';
 import 'dart:ffi';
 
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+/// A timeline the chat page can show; [NativeTimeline] in the app.
+abstract interface class ChatTimelineSource {
+  /// Set when the timeline was loaded around this event rather than
+  /// following the live end.
+  String? get focusedEventId;
+
+  /// Emits whenever [readMessages] would return something new.
+  Stream<int> get changes;
+
+  /// For a focused timeline, the result tells whether the event turned out to
+  /// belong to a thread the view cannot show.
+  Future<FocusedTimelineOpening> open();
+
+  /// Returns whether the start of the history has been reached.
+  Future<bool> loadPrevious(int limit);
+
+  /// Returns whether the newest message has been reached.
+  Future<bool> loadNext(int limit);
+
+  /// Returns `null` until the timeline has been loaded.
+  List<ChatMessage>? readMessages();
+
+  void dispose();
+}
+
 /// Per-room (or per-thread) facade over the synchronous timeline snapshot FFI.
+///
+/// With [focusedEventId] it reads the timeline loaded around that event by
+/// [Hub.focusedTimelineOpen] instead of the live one.
 ///
 /// - [readMessages] is a synchronous pull of the current Rust-side snapshot.
 ///   Decoded [ChatMessage] objects are cached by item revision, so unchanged
 ///   messages keep their identity across reads (the list widget relies on
 ///   `identical()` to keep measurements) and only new/edited items are decoded.
-/// - [open] / [loadPrevious] are async commands completed by Rust.
+/// - [open] / [loadPrevious] / [loadNext] are async commands completed by
+///   Rust.
 /// - [changes] emits the snapshot revision whenever Rust publishes a new one;
 ///   the payload is deliberately not included, callers pull it instead.
-class NativeTimeline {
-  NativeTimeline(this.roomId, {this.threadRootEventId})
-    : _keyUtf8 = NativeUtf8(_key(roomId, threadRootEventId));
+class NativeTimeline implements ChatTimelineSource {
+  NativeTimeline(this.roomId, {this.threadRootEventId, this.focusedEventId})
+    : _keyUtf8 = NativeUtf8(_key(roomId, threadRootEventId, focusedEventId));
 
   static final _jsonUtf8 = const Utf8Decoder().fuse(const JsonDecoder());
 
@@ -27,32 +57,69 @@ class NativeTimeline {
   /// Set when this is the timeline of a thread rather than the room's main
   /// timeline.
   final String? threadRootEventId;
+
+  /// Set when this timeline was loaded around an event rather than following
+  /// the live end; it then gets no new messages from sync.
+  @override
+  final String? focusedEventId;
   final NativeUtf8 _keyUtf8;
   Map<int, ChatMessage> _decodedByRevision = {};
 
   /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline.rs`.
-  static String _key(String roomId, String? threadRootEventId) =>
-      threadRootEventId == null ? roomId : '$roomId|thread|$threadRootEventId';
+  static String _key(
+    String roomId,
+    String? threadRootEventId,
+    String? focusedEventId,
+  ) => [
+    roomId,
+    if (threadRootEventId != null) 'thread|$threadRootEventId',
+    if (focusedEventId != null) 'focus|$focusedEventId',
+  ].join('|');
 
+  @override
   Stream<int> get changes {
-    final key = _key(roomId, threadRootEventId);
+    final key = _key(roomId, threadRootEventId, focusedEventId);
     return HubEvents.timelineChanged
         .where((event) => event.timelineKey == key)
         .map((event) => event.revision);
   }
 
-  Future<void> open() =>
-      Hub.timelineOpen(roomId, threadRootEventId: threadRootEventId);
+  @override
+  Future<FocusedTimelineOpening> open() async {
+    final focusedEventId = this.focusedEventId;
+    if (focusedEventId == null) {
+      await Hub.timelineOpen(roomId, threadRootEventId: threadRootEventId);
+      return const FocusedTimelineOpening();
+    }
+    return Hub.focusedTimelineOpen(
+      roomId,
+      focusedEventId,
+      threadRootEventId: threadRootEventId,
+    );
+  }
 
   /// Returns whether the start of the room (or thread) history has been
   /// reached.
+  @override
   Future<bool> loadPrevious(int limit) => Hub.timelineLoadPrevious(
     roomId,
     limit,
     threadRootEventId: threadRootEventId,
+    focusedEventId: focusedEventId,
+  );
+
+  /// Returns whether the newest message has been reached, which a live
+  /// timeline always has.
+  @override
+  Future<bool> loadNext(int limit) => Hub.timelineLoadNext(
+    roomId,
+    limit,
+    threadRootEventId: threadRootEventId,
+    focusedEventId: focusedEventId,
   );
 
   /// Returns `null` until Rust has published a snapshot for this room.
+  @override
   List<ChatMessage>? readMessages() {
     final native = MeteorNative.instance;
     final snapshot = native.timelineSnapshot(_keyUtf8.pointer, _keyUtf8.length);
@@ -86,10 +153,20 @@ class NativeTimeline {
     return ChatMessage.fromJson(_jsonUtf8.convert(bytes) as JsonMap);
   }
 
+  @override
   void dispose() {
     _keyUtf8.dispose();
     final threadRootEventId = this.threadRootEventId;
-    if (threadRootEventId != null) {
+    final focusedEventId = this.focusedEventId;
+    if (focusedEventId != null) {
+      unawaited(
+        Hub.focusedTimelineClose(
+          roomId,
+          focusedEventId,
+          threadRootEventId: threadRootEventId,
+        ),
+      );
+    } else if (threadRootEventId != null) {
       unawaited(Hub.threadTimelineClose(roomId, threadRootEventId));
     }
   }

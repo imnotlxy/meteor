@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:meta/meta.dart';
 
 /// Low-level FFI bindings to the `hub` Rust crate (`native/hub/src/ffi`).
 ///
@@ -24,11 +25,23 @@ class MeteorNative {
     _init(NativeApi.postCObject, _port.sendPort.nativePort);
   }
 
+  /// A stand-in for widget tests, which run without the Rust library;
+  /// subclasses override [command] and [events].
+  @visibleForTesting
+  MeteorNative.forTesting() : _library = DynamicLibrary.process() {
+    _port.close();
+  }
+
   static MeteorNative? _instance;
 
   /// Must be called once before any use, typically from `main()`.
   static void initialize() {
     _instance ??= MeteorNative._(_openLibrary());
+  }
+
+  @visibleForTesting
+  static set instanceForTesting(MeteorNative? instance) {
+    _instance = instance;
   }
 
   static MeteorNative get instance {
