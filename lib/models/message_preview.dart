@@ -380,6 +380,22 @@ class MessagePreview {
 
   bool get isRoomEvent => event != null;
 
+  /// Text that follows a shown [thumbnail]: only the caption, or a sticker's
+  /// description, since the picture already says what kind of media it is.
+  String? get captionBesideThumbnail => switch (type) {
+    MessagePreviewType.image || MessagePreviewType.video => caption,
+    MessagePreviewType.sticker => body,
+    _ => null,
+  };
+
+  /// Names the kind of media a [thumbnail] shows, for screen readers.
+  String? mediaLabel(AppLocalizations l10n) => switch (type) {
+    MessagePreviewType.image => l10n.messagePreviewImage,
+    MessagePreviewType.video => l10n.messagePreviewVideo,
+    MessagePreviewType.sticker => l10n.messagePreviewSticker,
+    _ => null,
+  };
+
   String describe(AppLocalizations l10n) {
     return switch (type) {
       MessagePreviewType.text => body ?? '',

@@ -190,25 +190,21 @@ class _PinnedMessageTile extends StatelessWidget {
             ),
         ],
       ),
-      subtitle: Row(
-        children: [
-          if (message != null && imageSource != null) ...[
-            MessageImagePreview(
+      subtitle: message != null && imageSource != null
+          ? _PinnedPicturePreview(
               roomId: roomId,
+              message: message,
               imageSource: imageSource,
-              imageThumbnailSource: message.imageThumbnailSource,
-              blurhash: message.imageBlurhash,
-              width: 40,
-              height: 40,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
-          ),
-        ],
-      ),
+              extent: 40,
+              gap: 8,
+              fallbackText: preview,
+              textBuilder: (text) => Text(
+                text ?? '',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            )
+          : Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis),
       trailing: !canUnpin
           ? null
           : isUnpinning
@@ -224,6 +220,65 @@ class _PinnedMessageTile extends StatelessWidget {
               icon: const Icon(Icons.push_pin_outlined, size: 18),
               label: Text(context.l10n.pinnedUnpin),
             ),
+    );
+  }
+}
+
+/// A pin's picture followed by its text, for the banner and the pinned
+/// messages page. While the picture shows, it stands in for "Image" or
+/// "Sticker", so [textBuilder] gets only the caption, or null without one;
+/// once it has failed to load, [fallbackText] names the media again.
+class _PinnedPicturePreview extends StatelessWidget {
+  final String roomId;
+  final ChatMessage message;
+  final String imageSource;
+  final double extent;
+  final double gap;
+  final String fallbackText;
+  final Widget Function(String? text) textBuilder;
+
+  const _PinnedPicturePreview({
+    required this.roomId,
+    required this.message,
+    required this.imageSource,
+    required this.extent,
+    required this.gap,
+    required this.fallbackText,
+    required this.textBuilder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return MessageImageFailureBuilder(
+      roomId: roomId,
+      imageSource: imageSource,
+      builder: (context, hasFailed) => Row(
+        children: [
+          Semantics(
+            // The fallback text names the kind of picture only when there
+            // is no caption to show instead.
+            label: hasFailed && fallbackText == message.imageLabel(context.l10n)
+                ? null
+                : message.imageLabel(context.l10n),
+            excludeSemantics: true,
+            child: MessageImagePreview(
+              roomId: roomId,
+              imageSource: imageSource,
+              imageThumbnailSource: message.imageThumbnailSource,
+              blurhash: message.imageBlurhash,
+              width: extent,
+              height: extent,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+          SizedBox(width: gap),
+          Expanded(
+            child: textBuilder(
+              hasFailed ? fallbackText : message.captionBesideImage,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

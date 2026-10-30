@@ -76,7 +76,6 @@ class _PinnedMessagesBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
     final selectedEventId = selection.selectedEventId;
     final pinned = pinnedMessages.messages
         .where((pinned) => pinned.eventId == selectedEventId)
@@ -106,42 +105,32 @@ class _PinnedMessagesBanner extends StatelessWidget {
                 color: colorScheme.primary,
               ),
               const SizedBox(width: 10),
-              if (message != null && imageSource != null) ...[
-                MessageImagePreview(
-                  roomId: roomId,
-                  imageSource: imageSource,
-                  imageThumbnailSource: message.imageThumbnailSource,
-                  blurhash: message.imageBlurhash,
-                  width: 32,
-                  height: 32,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                const SizedBox(width: 10),
-              ],
               Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      context.l10n.pinnedBannerTitle(
-                        selection.position,
-                        selection.eventIds.length,
+                child: message != null && imageSource != null
+                    ? _PinnedPicturePreview(
+                        roomId: roomId,
+                        message: message,
+                        imageSource: imageSource,
+                        extent: 32,
+                        gap: 10,
+                        fallbackText: pinnedMessages.previewTextOf(
+                          pinned,
+                          context.l10n,
+                        ),
+                        textBuilder: (text) => _PinnedBannerText(
+                          selection: selection,
+                          preview: text == null
+                              ? message.senderName
+                              : context.l10n.chatRoomSenderPreview(
+                                  message.senderName,
+                                  text,
+                                ),
+                        ),
+                      )
+                    : _PinnedBannerText(
+                        selection: selection,
+                        preview: _bannerPreview(context.l10n, pinned),
                       ),
-                      style: textTheme.labelMedium?.copyWith(
-                        color: colorScheme.primary,
-                      ),
-                    ),
-                    Text(
-                      _bannerPreview(context.l10n, pinned),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
               ),
               TextButton(
                 onPressed: onViewAll,
@@ -160,6 +149,39 @@ class _PinnedMessagesBanner extends StatelessWidget {
     return message == null
         ? preview
         : l10n.chatRoomSenderPreview(message.senderName, preview);
+  }
+}
+
+/// The banner's position line above the selected pin's preview.
+class _PinnedBannerText extends StatelessWidget {
+  final PinnedBannerSelection selection;
+  final String preview;
+
+  const _PinnedBannerText({required this.selection, required this.preview});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          context.l10n.pinnedBannerTitle(
+            selection.position,
+            selection.eventIds.length,
+          ),
+          style: textTheme.labelMedium?.copyWith(color: colorScheme.primary),
+        ),
+        Text(
+          preview,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurface),
+        ),
+      ],
+    );
   }
 }
 

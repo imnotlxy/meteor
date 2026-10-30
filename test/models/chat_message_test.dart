@@ -101,6 +101,29 @@ void main() {
     expect(message.plainImageUrl, 'mxc://localhost/cat');
   });
 
+  test('beside its picture, a message keeps only its caption', () {
+    ChatMessage picture({String body = '', bool isSticker = false}) =>
+        ChatMessage(
+          id: 'id',
+          senderId: '@a:localhost',
+          senderName: 'a',
+          body: body,
+          imageSource: '{"url":"mxc://localhost/a"}',
+          isSticker: isSticker,
+          timestamp: DateTime(2026),
+        );
+
+    expect(picture().captionBesideImage, isNull);
+    expect(picture(body: '  ').captionBesideImage, isNull);
+    expect(picture(body: 'Sunset\nat sea').captionBesideImage, 'Sunset at sea');
+    expect(
+      picture(body: 'A waving cat', isSticker: true).captionBesideImage,
+      'A waving cat',
+    );
+    expect(picture().imageLabel(l10n), 'Image');
+    expect(picture(isSticker: true).imageLabel(l10n), 'Sticker');
+  });
+
   test('decodes the image blurhash', () {
     final message = ChatMessage.fromJson({
       'id': 'image',

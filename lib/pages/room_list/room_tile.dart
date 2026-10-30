@@ -441,8 +441,33 @@ class _DraftText extends StatelessWidget {
 
 /// Single-line preview of the last message, prefixed with the sender's name
 /// unless the message is a system event. Like Telegram, media shows a small
-/// thumbnail before its caption and custom emoticons are drawn inline.
+/// thumbnail followed by only its caption, and custom emoticons are drawn
+/// inline.
 class _LastMessageText extends StatelessWidget {
+  final String roomId;
+  final RoomMessageBrief? message;
+
+  const _LastMessageText({required this.roomId, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final thumbnail = message?.preview.thumbnail;
+    if (thumbnail == null) {
+      return _LastMessageLine(roomId: roomId, message: message);
+    }
+    return MessageImageFailureBuilder(
+      roomId: roomId,
+      imageSource: thumbnail.source,
+      builder: (context, hasFailed) => _LastMessageLine(
+        roomId: roomId,
+        message: message,
+        thumbnailHasFailed: hasFailed,
+      ),
+    );
+  }
+}
+
+class _LastMessageLine extends StatelessWidget {
   /// Fits within the 20 px line of `bodyMedium`, so a thumbnail never makes the
   /// tile taller than a text-only one.
   static const double _thumbnailExtent = 20;
@@ -451,7 +476,15 @@ class _LastMessageText extends StatelessWidget {
   final String roomId;
   final RoomMessageBrief? message;
 
-  const _LastMessageText({required this.roomId, required this.message});
+  /// A broken thumbnail no longer shows the kind of media, so the preview
+  /// names it in text as if there were no thumbnail.
+  final bool thumbnailHasFailed;
+
+  const _LastMessageLine({
+    required this.roomId,
+    required this.message,
+    this.thumbnailHasFailed = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -462,6 +495,14 @@ class _LastMessageText extends StatelessWidget {
     final senderLabel = message?.senderLabel(l10n);
     final preview = message?.preview;
     final thumbnail = preview?.thumbnail;
+    final showsThumbnailOnly = thumbnail != null && !thumbnailHasFailed;
+    final text = showsThumbnailOnly
+        ? preview?.captionBesideThumbnail ?? ''
+        : preview?.describe(l10n) ?? '';
+    final textNamesMedia =
+        !showsThumbnailOnly &&
+        (preview?.type == MessagePreviewType.sticker ||
+            preview?.captionBesideThumbnail == null);
 
     final previewSpan = TextSpan(
       children: [
@@ -475,11 +516,15 @@ class _LastMessageText extends StatelessWidget {
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsetsDirectional.only(end: 4),
-              child: _PreviewThumbnail(
-                roomId: roomId,
-                thumbnail: thumbnail,
-                extent: _thumbnailExtent,
-                isSticker: preview?.type == MessagePreviewType.sticker,
+              child: Semantics(
+                label: textNamesMedia ? null : preview?.mediaLabel(l10n),
+                excludeSemantics: true,
+                child: _PreviewThumbnail(
+                  roomId: roomId,
+                  thumbnail: thumbnail,
+                  extent: _thumbnailExtent,
+                  isSticker: preview?.type == MessagePreviewType.sticker,
+                ),
               ),
             ),
           ),
@@ -498,7 +543,7 @@ class _LastMessageText extends StatelessWidget {
               null => TextSpan(text: span.text),
             }
         else
-          TextSpan(text: preview?.describe(l10n) ?? ''),
+          TextSpan(text: text),
       ],
     );
 

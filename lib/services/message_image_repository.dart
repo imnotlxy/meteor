@@ -92,6 +92,22 @@ class MessageImageRepository {
   @visibleForTesting
   int get cachedBytesTotalForTesting => _cache.totalBytes;
 
+  /// Downloaded bytes the engine could not decode. Kept by identity, so a
+  /// fresh download starts out trusted again.
+  final Expando<bool> _undecodable = Expando<bool>();
+
+  /// Records that [bytes] of [key] did not decode, so whatever stands in for
+  /// a broken picture can show.
+  void markUndecodable(String key, Uint8List bytes) {
+    if (_undecodable[bytes] ?? false) {
+      return;
+    }
+    _undecodable[bytes] = true;
+    _notify(key);
+  }
+
+  bool isUndecodable(Uint8List bytes) => _undecodable[bytes] ?? false;
+
   /// Whether the last download failed and none is still running, so the
   /// image cannot appear without a retry.
   bool isUnavailable(String key) {

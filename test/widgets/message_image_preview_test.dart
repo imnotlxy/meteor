@@ -47,4 +47,65 @@ void main() {
     expect(requestedSizes, [20, 200]);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('reports a failed picture until its bytes arrive', (
+    tester,
+  ) async {
+    final repository = MessageImageRepository.instance;
+    const roomId = '!r:localhost';
+    const source = '{"url":"mxc://localhost/failing"}';
+    final key = repository.buildKey(roomId, source);
+    var now = DateTime(2026);
+    Uint8List? nextResult;
+    repository.clear();
+    repository.now = () => now;
+    repository.fetcher = ({
+      required roomId,
+      required imageSource,
+      required imageThumbnailSource,
+      required width,
+      required height,
+      required original,
+    }) async => nextResult;
+    final reports = <bool>[];
+
+    await tester.pumpWidget(
+      MessageImageFailureBuilder(
+        roomId: roomId,
+        imageSource: source,
+        builder: (context, hasFailed) {
+          reports.add(hasFailed);
+          return const SizedBox();
+        },
+      ),
+    );
+    expect(reports.last, isFalse);
+
+    await repository.request(
+      roomId: roomId,
+      imageSource: source,
+      imageThumbnailSource: null,
+      width: 20,
+      height: 20,
+    );
+    await tester.pump();
+    expect(repository.isUnavailable(key), isTrue);
+    expect(reports.last, isTrue);
+
+    now = now.add(MessageImageRepository.retryDelay);
+    nextResult = Uint8List.fromList([1, 2, 3]);
+    await repository.request(
+      roomId: roomId,
+      imageSource: source,
+      imageThumbnailSource: null,
+      width: 20,
+      height: 20,
+    );
+    await tester.pump();
+    expect(reports.last, isFalse);
+
+    repository.clear();
+    repository.now = DateTime.now;
+    await tester.pumpWidget(const SizedBox());
+  });
 }

@@ -180,6 +180,42 @@ void main() {
       expect(decode({'type': 'sticker', 'body': null}).describe(zh), '贴纸');
     });
 
+    test('beside a thumbnail, keeps only the caption and names the kind for '
+        'screen readers', () {
+      expect(
+        const MessagePreview(
+          type: MessagePreviewType.image,
+          caption: 'Sunset',
+        ).captionBesideThumbnail,
+        'Sunset',
+      );
+      expect(
+        const MessagePreview(type: MessagePreviewType.video)
+            .captionBesideThumbnail,
+        isNull,
+      );
+      expect(
+        const MessagePreview(
+          type: MessagePreviewType.sticker,
+          body: '😺',
+        ).captionBesideThumbnail,
+        '😺',
+      );
+      expect(
+        const MessagePreview(type: MessagePreviewType.image).mediaLabel(zh),
+        '图片',
+      );
+      expect(
+        const MessagePreview(type: MessagePreviewType.video).mediaLabel(en),
+        'Video',
+      );
+      expect(
+        const MessagePreview(type: MessagePreviewType.sticker).mediaLabel(zh),
+        '贴纸',
+      );
+      expect(const MessagePreview.text('hi').mediaLabel(en), isNull);
+    });
+
     test('decodes custom emoticon spans of a text preview', () {
       final preview = MessagePreview.fromJson({
         'type': 'text',

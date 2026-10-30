@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -47,9 +50,13 @@ void main() {
 
   group('last message preview', () {
     final imageRequests = <String>[];
+    // Thumbnails stay loading unless a test lets the download fail.
+    var imageFetch = Completer<Uint8List?>();
 
     setUp(() {
       imageRequests.clear();
+      imageFetch = Completer<Uint8List?>();
+      MessageImageRepository.instance.clear();
       MessageImageRepository.instance.fetcher =
           ({
             required roomId,
@@ -58,9 +65,9 @@ void main() {
             required width,
             required height,
             required original,
-          }) async {
+          }) {
             imageRequests.add(imageSource);
-            return null;
+            return imageFetch.future;
           };
       MxcImageCache.instance.fetcher = (url, extent, original) async => null;
     });
@@ -78,15 +85,26 @@ void main() {
           ),
         );
 
+    MessagePreview media(
+      MessagePreviewType type, {
+      String? caption,
+      String? body,
+      bool isSpoiler = false,
+      bool hasThumbnail = true,
+    }) => MessagePreview(
+      type: type,
+      caption: caption,
+      body: body,
+      thumbnail: hasThumbnail
+          ? PreviewThumbnail(
+              source: '{"url":"mxc://localhost/$caption"}',
+              isSpoiler: isSpoiler,
+            )
+          : null,
+    );
+
     MessagePreview image({String? caption, bool isSpoiler = false}) =>
-        MessagePreview(
-          type: MessagePreviewType.image,
-          caption: caption,
-          thumbnail: PreviewThumbnail(
-            source: '{"url":"mxc://localhost/$caption"}',
-            isSpoiler: isSpoiler,
-          ),
-        );
+        media(MessagePreviewType.image, caption: caption, isSpoiler: isSpoiler);
 
     // The tile's day-rollover timer is a process-wide singleton; creating it
     // on the real clock keeps it out of the fake clock's pending timers.
@@ -133,6 +151,10 @@ void main() {
         .map((text) => text.text.toPlainText())
         .firstWhere((text) => text.startsWith('Bob: '));
 
+    // The tile merges its semantics, so the thumbnail's label is read as a
+    // line of its own right after the sender.
+    RegExp readsMedia(String label) => RegExp('Bob: \\n$label(\\n|\$)');
+
     testWidgets('puts a thumbnail before the caption', (tester) async {
       await pumpPreviewTile(tester, roomWith(image(caption: 'Sunset')));
 
@@ -143,12 +165,107 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('names uncaptioned images and blurs spoilers', (tester) async {
+    testWidgets('blurs spoiler thumbnails', (tester) async {
       await pumpPreviewTile(tester, roomWith(image(isSpoiler: true)));
 
       expect(find.byType(MessageImagePreview), findsOneWidget);
       expect(find.byType(ImageFiltered), findsOneWidget);
-      expect(previewText(tester), contains('Image'));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a thumbnail replaces the media type in text but not for '
+        'screen readers', (tester) async {
+      final semantics = tester.ensureSemantics();
+      for (final (preview, label) in [
+        (image(), 'Image'),
+        (media(MessagePreviewType.video), 'Video'),
+        (media(MessagePreviewType.sticker), 'Sticker'),
+      ]) {
+        await pumpPreviewTile(tester, roomWith(preview));
+
+        expect(previewText(tester), 'Bob: \uFFFC');
+        expect(find.bySemanticsLabel(readsMedia(label)), findsOneWidget);
+      }
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a thumbnail is followed by only the caption or sticker '
+        'description', (tester) async {
+      final semantics = tester.ensureSemantics();
+      for (final (preview, text, label) in [
+        (image(caption: 'Sunset'), 'Sunset', 'Image'),
+        (media(MessagePreviewType.video, caption: 'Waves'), 'Waves', 'Video'),
+        (
+          media(MessagePreviewType.sticker, body: 'Thumbs up'),
+          'Thumbs up',
+          'Sticker',
+        ),
+      ]) {
+        await pumpPreviewTile(tester, roomWith(preview));
+
+        expect(previewText(tester), 'Bob: \uFFFC$text');
+        expect(find.bySemanticsLabel(readsMedia(label)), findsOneWidget);
+      }
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('names the media in text when there is no thumbnail', (
+      tester,
+    ) async {
+      await pumpPreviewTile(
+        tester,
+        roomWith(media(MessagePreviewType.image, hasThumbnail: false)),
+      );
+
+      expect(find.byType(MessageImagePreview), findsNothing);
+      expect(previewText(tester), 'Bob: Image');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('names the media in text once its thumbnail fails to load', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await pumpPreviewTile(
+        tester,
+        roomWith(media(MessagePreviewType.sticker, body: 'Thumbs up')),
+      );
+      expect(previewText(tester), 'Bob: \uFFFCThumbs up');
+
+      await tester.runAsync(() async {
+        imageFetch.complete(null);
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pump();
+
+      expect(find.byType(MessageImagePreview), findsOneWidget);
+      expect(previewText(tester), 'Bob: \uFFFCThumbs up Sticker');
+      expect(find.bySemanticsLabel(readsMedia('Sticker')), findsNothing);
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('names the media in text once its thumbnail fails to decode', (
+      tester,
+    ) async {
+      await pumpPreviewTile(tester, roomWith(image()));
+      expect(previewText(tester), 'Bob: \uFFFC');
+
+      await tester.runAsync(() async {
+        imageFetch.complete(Uint8List.fromList([1, 2, 3]));
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pump();
+      // The engine reports the broken bytes asynchronously.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(previewText(tester), 'Bob: \uFFFCImage');
       await tester.pumpWidget(const SizedBox());
     });
 

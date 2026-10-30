@@ -250,6 +250,18 @@ class ChatMessage {
     return body;
   }
 
+  /// Text that follows this message's picture in a preview: only the
+  /// caption, or a sticker's description, since the picture already says
+  /// what kind of media it is.
+  String? get captionBesideImage {
+    final caption = body.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return caption.isEmpty ? null : caption;
+  }
+
+  /// Names the kind of picture this message has, for screen readers.
+  String imageLabel(AppLocalizations l10n) =>
+      isSticker ? l10n.messagePreviewSticker : l10n.messagePreviewImage;
+
   String previewText(AppLocalizations l10n) {
     if (roomEvent != null || isUnableToDecrypt) {
       return displayBody(l10n);

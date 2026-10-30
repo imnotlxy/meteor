@@ -150,6 +150,17 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     return ColoredBox(color: colorScheme.surfaceContainerHighest, child: image);
   }
 
+  /// Listeners rebuild, so they hear of it only after this frame.
+  void _reportUndecodable(Uint8List bytes) {
+    final key = _activeKey;
+    if (key == null || _repository.isUndecodable(bytes)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _repository.markUndecodable(key, bytes),
+    );
+  }
+
   void _handleRevealed() {
     if (mounted && _revealsOnLoad) {
       setState(() => _revealsOnLoad = false);
@@ -207,10 +218,13 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
                     gaplessPlayback: true,
                     semanticLabel: widget.semanticLabel,
                     frameBuilder: _revealsOnLoad ? _buildRevealingFrame : null,
-                    errorBuilder: (context, error, stackTrace) => Icon(
-                      Icons.broken_image_outlined,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                    errorBuilder: (context, error, stackTrace) {
+                      _reportUndecodable(bytes);
+                      return Icon(
+                        Icons.broken_image_outlined,
+                        color: colorScheme.onSurfaceVariant,
+                      );
+                    },
                   ),
               ],
             ),
@@ -238,4 +252,91 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
       child: child,
     );
   }
+}
+
+/// Tells [builder] whether a message's picture failed to load or decode and
+/// has no earlier copy to show, so text that a thumbnail stands in for, such
+/// as "Image", can come back when only a broken-image icon would be left.
+class MessageImageFailureBuilder extends StatefulWidget {
+  final String roomId;
+  final String imageSource;
+  final Widget Function(BuildContext context, bool hasFailed) builder;
+
+  const MessageImageFailureBuilder({
+    super.key,
+    required this.roomId,
+    required this.imageSource,
+    required this.builder,
+  });
+
+  @override
+  State<MessageImageFailureBuilder> createState() =>
+      _MessageImageFailureBuilderState();
+}
+
+class _MessageImageFailureBuilderState
+    extends State<MessageImageFailureBuilder> {
+  static final MessageImageRepository _repository =
+      MessageImageRepository.instance;
+
+  MessageImageSubscription? _subscription;
+  String? _key;
+  bool _hasFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void didUpdateWidget(covariant MessageImageFailureBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.imageSource != widget.imageSource) {
+      _watch();
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _watch() {
+    final key = _repository.buildKey(widget.roomId, widget.imageSource);
+    _subscription?.cancel();
+    _key = key;
+    _subscription = _repository.watch(key, _handleImageChanged);
+    _hasFailed = _hasNoBytes(key)
+        ? _repository.isUnavailable(key)
+        : _hasUndecodableBytes(key);
+  }
+
+  bool _hasNoBytes(String key) =>
+      _repository.bestAvailableBytesFor(key) == null;
+
+  bool _hasUndecodableBytes(String key) {
+    final bytes = _repository.bestAvailableBytesFor(key);
+    return bytes != null && _repository.isUndecodable(bytes);
+  }
+
+  void _handleImageChanged() {
+    final key = _key;
+    if (!mounted || key == null) {
+      return;
+    }
+    // Once failed, stay failed until bytes arrive: a retry or another size
+    // still in flight is no reason to hide the label again.
+    final hasFailed = _hasNoBytes(key)
+        ? _hasFailed || _repository.isUnavailable(key)
+        : _hasUndecodableBytes(key);
+    if (hasFailed != _hasFailed) {
+      setState(() => _hasFailed = hasFailed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _hasFailed);
 }
