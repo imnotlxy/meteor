@@ -27,6 +27,7 @@ use matrix_sdk::{
             error::{Error as ApiError, ErrorKind, FromHttpResponseError},
         },
     },
+    send_queue::RoomSendQueueError,
 };
 use matrix_sdk_ui::{
     spaces::Error as SpacesError,
@@ -190,6 +191,7 @@ fn categorize_typed(error: &(dyn StdError + 'static)) -> Option<ErrorCode> {
         MediaError => categorize_media,
         ReplyError => categorize_reply,
         RoomEditError => categorize_room_edit,
+        RoomSendQueueError => categorize_room_send_queue,
         TimelineError => categorize_timeline,
         TimelineEditError => categorize_timeline_edit,
         TimelineRedactError => categorize_timeline_redact,
@@ -410,6 +412,14 @@ fn categorize_reply(error: &ReplyError) -> Option<ErrorCode> {
 fn categorize_room_edit(error: &RoomEditError) -> Option<ErrorCode> {
     match error {
         RoomEditError::Fetch(error) => categorize_sdk(error),
+        _ => None,
+    }
+}
+
+fn categorize_room_send_queue(error: &RoomSendQueueError) -> Option<ErrorCode> {
+    match error {
+        RoomSendQueueError::RoomNotJoined => Some(ErrorCode::Forbidden),
+        RoomSendQueueError::RoomDisappeared => Some(ErrorCode::NotFound),
         _ => None,
     }
 }
@@ -725,6 +735,20 @@ mod tests {
         assert_eq!(
             error.message,
             "Failed to send message: the server returned an error: [403 / M_FORBIDDEN] message"
+        );
+    }
+
+    #[test]
+    fn categorizes_send_queue_errors() {
+        use matrix_sdk::send_queue::RoomSendQueueError;
+
+        assert_eq!(
+            HubError::sdk("Failed", &RoomSendQueueError::RoomNotJoined).code,
+            ErrorCode::Forbidden
+        );
+        assert_eq!(
+            HubError::sdk("Failed", &RoomSendQueueError::RoomDisappeared).code,
+            ErrorCode::NotFound
         );
     }
 

@@ -23,8 +23,13 @@ use eyeball_im::VectorDiff;
 use futures_util::{
     StreamExt,
     future::{BoxFuture, FutureExt, Shared},
+    stream::{self, BoxStream},
 };
-use matrix_sdk::ruma::{OwnedEventId, UserId, api::error::ErrorKind};
+use matrix_sdk::{
+    Room,
+    event_cache::RoomEventCacheUpdate,
+    ruma::{OwnedEventId, UserId, api::error::ErrorKind},
+};
 use matrix_sdk_ui::timeline::{
     Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem,
     TimelineReadReceiptTracking, TimelineUniqueId,
@@ -40,7 +45,7 @@ use std::{
 };
 use tokio::{
     spawn,
-    sync::{RwLock, mpsc, oneshot},
+    sync::{RwLock, broadcast::error::RecvError, mpsc, oneshot},
     task::JoinHandle,
 };
 
@@ -443,6 +448,7 @@ async fn track_timeline(
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
     let mut room_info_stream = room.subscribe_info();
     let mut send_queue_pause_changes = subscribe_to_send_queue_pause_changes();
+    let mut event_cache_clears = subscribe_to_event_cache_clears(&room, target).await;
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
     let mut permissions = room_message_permissions(&room).await;
     let mut pinned_event_ids = pinned_event_id_set(&room);
@@ -470,6 +476,8 @@ async fn track_timeline(
     let stream_own_user_id = own_user_id.clone();
     let (projection_flushes, mut flush_requests) =
         mpsc::unbounded_channel::<oneshot::Sender<Option<TimelineUniqueId>>>();
+    let stream_thread_root_event_id = target.thread_root_event_id.map(str::to_owned);
+    let stream_timeline = timeline.clone();
 
     let subscription = spawn(async move {
         loop {
@@ -495,6 +503,14 @@ async fn track_timeline(
                 }
                 Some(flushed) = flush_requests.recv() => {
                     let _ = flushed.send(items.first().map(|item| item.unique_id().clone()));
+                    continue;
+                }
+                Some(()) = event_cache_clears.next() => {
+                    spawn(rebuild_live_timeline(
+                        stream_room_id.clone(),
+                        stream_thread_root_event_id.clone(),
+                        stream_timeline.clone(),
+                    ));
                     continue;
                 }
             };
@@ -592,6 +608,110 @@ async fn track_timeline(
         });
     }
     room_timeline
+}
+
+/// Yields whenever the event cache behind a live timeline drops its loaded
+/// events, as a limited sync after reconnecting does. Focused timelines don't
+/// follow the event cache.
+async fn subscribe_to_event_cache_clears(
+    room: &Room,
+    target: TimelineTarget<'_>,
+) -> BoxStream<'static, ()> {
+    if target.focused_event_id.is_some() {
+        return stream::pending().boxed();
+    }
+    let Ok((event_cache, _drop_handles)) = room.event_cache().await else {
+        return stream::pending().boxed();
+    };
+    match target.thread_root_event_id {
+        None => {
+            let Ok((_, subscriber)) = event_cache.subscribe().await else {
+                return stream::pending().boxed();
+            };
+            stream::unfold(subscriber, |mut subscriber| async move {
+                loop {
+                    match subscriber.recv().await {
+                        Ok(RoomEventCacheUpdate::UpdateTimelineEvents(update))
+                            if diffs_clear_events(&update.diffs) =>
+                        {
+                            return Some(((), subscriber));
+                        }
+                        Ok(_) => {}
+                        Err(RecvError::Lagged(_)) => return Some(((), subscriber)),
+                        Err(RecvError::Closed) => return None,
+                    }
+                }
+            })
+            .boxed()
+        }
+        Some(thread_root_event_id) => {
+            let Ok(thread_root_event_id) = OwnedEventId::try_from(thread_root_event_id) else {
+                return stream::pending().boxed();
+            };
+            let Ok((_, receiver)) = event_cache.subscribe_to_thread(thread_root_event_id).await
+            else {
+                return stream::pending().boxed();
+            };
+            stream::unfold(receiver, |mut receiver| async move {
+                loop {
+                    match receiver.recv().await {
+                        Ok(update) if diffs_clear_events(&update.diffs) => {
+                            return Some(((), receiver));
+                        }
+                        Ok(_) => {}
+                        Err(RecvError::Lagged(_)) => return Some(((), receiver)),
+                        Err(RecvError::Closed) => return None,
+                    }
+                }
+            })
+            .boxed()
+        }
+    }
+}
+
+fn diffs_clear_events<T>(diffs: &[VectorDiff<T>]) -> bool {
+    diffs.iter().any(|diff| matches!(diff, VectorDiff::Clear))
+}
+
+/// matrix-sdk-ui 0.18 corrupts a timeline whose event cache is cleared while
+/// local echoes are shown: `TimelineStateTransaction::clear` removes the
+/// remote items one by one but keeps their entries in the event index mapping,
+/// so later removals by event cache index hit the wrong item. An image sent
+/// while offline then shows twice, because its sync echo fails to replace the
+/// copy the send queue cached. A timeline built afresh from the cleared event
+/// cache is consistent again.
+///
+/// Boxed because it re-enters `try_ensure_timeline`, which builds the
+/// timeline whose subscription spawns it.
+fn rebuild_live_timeline(
+    room_id: String,
+    thread_root_event_id: Option<String>,
+    stale_timeline: Arc<Timeline>,
+) -> BoxFuture<'static, ()> {
+    async move {
+        let target = TimelineTarget {
+            room_id: &room_id,
+            thread_root_event_id: thread_root_event_id.as_deref(),
+            focused_event_id: None,
+        };
+        let key = target.key();
+        {
+            let mut timelines = ROOM_TIMELINES.write().await;
+            let is_stale = matches!(
+                timelines.get(&key),
+                Some(RoomTimelineEntry::Ready(current))
+                    if Arc::ptr_eq(&current.timeline, &stale_timeline)
+            );
+            if !is_stale {
+                return;
+            }
+            if let Some(RoomTimelineEntry::Ready(stale)) = timelines.remove(&key) {
+                stale.abort_subscriptions();
+            }
+        }
+        let _ = try_ensure_timeline(target).await;
+    }
+    .boxed()
 }
 
 /// The items a diff batch adds or replaces.

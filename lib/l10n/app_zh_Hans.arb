@@ -920,6 +920,7 @@
   "discoverOpen": "打开",
   "discoverJoined": "已加入",
   "newRoomInSpaceTitle": "在 {spaceName} 中新建房间",
+  "newRoomNotAddedToSpace": "房间已创建，但未能添加到 {spaceName}",
   "settingsKeyboardShortcuts": "键盘快捷键",
   "shortcutsTitle": "键盘快捷键",
   "shortcutsDone": "完成",

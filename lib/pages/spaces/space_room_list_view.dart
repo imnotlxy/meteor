@@ -251,11 +251,22 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
           ),
         );
       case _AddToSpaceAction.newRoom:
-        await Navigator.of(context).push<String>(
+        final roomId = await Navigator.of(context).push<String>(
           MaterialPageRoute(
             builder: (context) => NewRoomPage(parentSpace: _space),
           ),
         );
+        // Opened by id: when linking it to the space failed, the room is
+        // not among the space's children.
+        if (roomId != null) {
+          _openJoinedRoom(
+            SpaceRoom(
+              roomId: roomId,
+              name: roomId,
+              membership: SpaceRoomMembership.joined,
+            ),
+          );
+        }
     }
   }
 

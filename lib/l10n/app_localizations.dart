@@ -5667,6 +5667,12 @@ abstract class AppLocalizations {
   /// **'New Room in {spaceName}'**
   String newRoomInSpaceTitle(String spaceName);
 
+  /// No description provided for @newRoomNotAddedToSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'The room was created, but it could not be added to {spaceName}'**
+  String newRoomNotAddedToSpace(String spaceName);
+
   /// No description provided for @settingsKeyboardShortcuts.
   ///
   /// In en, this message translates to:

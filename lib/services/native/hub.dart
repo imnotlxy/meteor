@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/composer_draft.dart';
+import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/focused_timeline.dart';
@@ -154,8 +155,7 @@ abstract final class Hub {
   static Future<void> setRoomDirect(String roomId, bool isDirect) =>
       _call('set_room_direct', {'roomId': roomId, 'isDirect': isDirect});
 
-  /// Returns the new room id.
-  static Future<String> createRoom({
+  static Future<CreatedRoom> createRoom({
     required String name,
     String? topic,
     String? roomAliasName,
@@ -163,18 +163,15 @@ abstract final class Hub {
     required bool isPublic,
     required bool isEncrypted,
     String? parentSpaceId,
-  }) async {
-    final result = await _run('create_room', {
-      'name': name,
-      'topic': topic,
-      'roomAliasName': roomAliasName,
-      'inviteUserIds': inviteUserIds,
-      'isPublic': isPublic,
-      'isEncrypted': isEncrypted,
-      'parentSpaceId': parentSpaceId,
-    });
-    return result.value as String;
-  }
+  }) => _decode('create_room', {
+    'name': name,
+    'topic': topic,
+    'roomAliasName': roomAliasName,
+    'inviteUserIds': inviteUserIds,
+    'isPublic': isPublic,
+    'isEncrypted': isEncrypted,
+    'parentSpaceId': parentSpaceId,
+  }, CreatedRoom.fromJson);
 
   /// Returns the direct chat room id.
   static Future<String> createDirectChat(String userId) async {
@@ -643,10 +640,12 @@ abstract final class Hub {
 
   static Future<void> sendSticker({
     required String roomId,
+    String? threadRootEventId,
     required ImagePackImage image,
     String? replyToEventId,
   }) => _call('send_sticker', {
     'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
     'image': image.toJson(),
     'replyToEventId': replyToEventId,
   });

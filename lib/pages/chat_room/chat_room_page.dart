@@ -399,6 +399,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   Stopwatch? _voiceRecordingStopwatch;
   String? _voiceRecordingPath;
   _PendingVoiceRecording? _pendingVoiceRecording;
+
+  /// The recording stays in the composer until the send queue has stored it,
+  /// so a recording that could not be queued is still there to send again.
+  /// Its file belongs to the send until then.
+  _PendingVoiceRecording? _queueingVoiceRecording;
   ChatMessage? _replyingToMessage;
   ChatMessage? _editingMessage;
   FormattedText? _editingOriginalText;
@@ -538,7 +543,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
-      unawaited(_deleteFileIfExists(pendingVoiceRecording.path));
+      _deleteUnqueuedVoiceRecording(pendingVoiceRecording);
     }
     final voiceRecordingPath = _voiceRecordingPath;
     if (voiceRecordingPath != null) {
@@ -2334,7 +2339,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       return;
     }
 
-    unawaited(_deleteFileIfExists(pending.path));
+    _deleteUnqueuedVoiceRecording(pending);
     setState(() {
       _pendingVoiceRecording = null;
       _canSend = _textController.text.trim().isNotEmpty;
@@ -2342,41 +2347,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _inputFocusNode.requestFocus();
   }
 
+  void _deleteUnqueuedVoiceRecording(_PendingVoiceRecording recording) {
+    if (!identical(recording, _queueingVoiceRecording)) {
+      unawaited(_deleteFileIfExists(recording.path));
+    }
+  }
+
   Future<void> _sendPendingVoiceRecording() async {
     final pending = _pendingVoiceRecording;
-    if (pending == null) {
+    if (pending == null || identical(_queueingVoiceRecording, pending)) {
       return;
     }
 
+    final Uint8List bytes;
     try {
-      final bytes = await File(pending.path).readAsBytes();
-      if (!mounted) {
-        return;
-      }
-
-      final replyToEventId = _replyingToMessage?.eventId;
-      _returnToLive();
-      unawaited(
-        _runRoomCommand(
-          () => Hub.sendAudio(
-            roomId: widget.roomId,
-            threadRootEventId: widget.threadRootEventId,
-            fileName: pending.fileName,
-            mimeType: pending.mimeType,
-            bytes: bytes,
-            durationMillis: pending.duration.inMilliseconds,
-            replyToEventId: replyToEventId,
-          ),
-          context.l10n.chatRoomSendRecordingFailed,
-        ),
-      );
-      unawaited(_deleteFileIfExists(pending.path));
-      setState(() {
-        _pendingVoiceRecording = null;
-        _canSend = false;
-      });
-      _endReplyAfterSending(replyToEventId);
-      _inputFocusNode.requestFocus();
+      bytes = await File(pending.path).readAsBytes();
     } catch (error) {
       if (!mounted) {
         return;
@@ -2387,7 +2372,44 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         details: '$error',
         kind: ErrorVisibility.essential,
       );
+      return;
     }
+    if (!mounted || !identical(_pendingVoiceRecording, pending)) {
+      return;
+    }
+
+    final replyToEventId = _replyingToMessage?.eventId;
+    final failureMessage = context.l10n.chatRoomSendRecordingFailed;
+    _returnToLive();
+    _queueingVoiceRecording = pending;
+    try {
+      await Hub.sendAudio(
+        roomId: widget.roomId,
+        threadRootEventId: widget.threadRootEventId,
+        fileName: pending.fileName,
+        mimeType: pending.mimeType,
+        bytes: bytes,
+        durationMillis: pending.duration.inMilliseconds,
+        replyToEventId: replyToEventId,
+      );
+    } on HubException catch (error) {
+      if (mounted) {
+        showHubErrorSnackBar(context, failureMessage, error);
+      }
+      return;
+    } finally {
+      _queueingVoiceRecording = null;
+    }
+    unawaited(_deleteFileIfExists(pending.path));
+    if (!mounted || !identical(_pendingVoiceRecording, pending)) {
+      return;
+    }
+    setState(() {
+      _pendingVoiceRecording = null;
+      _canSend = _textController.text.trim().isNotEmpty;
+    });
+    _endReplyAfterSending(replyToEventId);
+    _inputFocusNode.requestFocus();
   }
 
   void _sendMessage() {
@@ -2587,7 +2609,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void _discardPendingVoiceRecording() {
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
-      unawaited(_deleteFileIfExists(pendingVoiceRecording.path));
+      _deleteUnqueuedVoiceRecording(pendingVoiceRecording);
     }
     _pendingVoiceRecording = null;
   }
@@ -2672,6 +2694,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _runRoomCommand(
         () => Hub.sendSticker(
           roomId: widget.roomId,
+          threadRootEventId: widget.threadRootEventId,
           image: sticker,
           replyToEventId: replyToEventId,
         ),

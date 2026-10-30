@@ -3584,6 +3584,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String newRoomNotAddedToSpace(String spaceName) {
+    return 'The room was created, but it could not be added to $spaceName';
+  }
+
+  @override
   String get settingsKeyboardShortcuts => 'Keyboard shortcuts';
 
   @override

@@ -310,15 +310,15 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
 
         "send_message" => {
             let a: SendMessageArgs = parse(args)?;
-            let sent = client::send_room_message(
+            client::send_room_message(
                 a.timeline.target(),
                 a.body,
                 a.formatted_body,
                 a.mentions,
                 a.reply_to_event_id,
             )
-            .await;
-            flag(sent, None, "Failed to send message")
+            .await
+            .unit()
         }
         "send_image" => {
             let a: SendImageArgs = parse(args)?;
@@ -341,7 +341,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .unit();
             }
-            let sent = client::send_room_image(
+            client::send_room_image(
                 a.timeline.target(),
                 a.file_name,
                 a.mime_type,
@@ -350,12 +350,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.height,
                 a.reply_to_event_id,
             )
-            .await;
-            flag(sent, None, "Failed to send image")
+            .await
+            .unit()
         }
         "send_audio" => {
             let a: SendAudioArgs = parse(args)?;
-            let sent = client::send_room_audio(
+            client::send_room_audio(
                 a.timeline.target(),
                 a.file_name,
                 a.mime_type,
@@ -363,8 +363,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.duration_millis,
                 a.reply_to_event_id,
             )
-            .await;
-            flag(sent, None, "Failed to send audio")
+            .await
+            .unit()
         }
         "send_file" => {
             let a: SendFileArgs = parse(args)?;
@@ -462,7 +462,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "send_sticker" => {
             let a: SendStickerArgs = parse(args)?;
-            client::send_sticker(&a.room_id, a.image, a.reply_to_event_id)
+            client::send_sticker(a.timeline.target(), a.image, a.reply_to_event_id)
                 .await
                 .unit()
         }
@@ -813,7 +813,8 @@ struct SpaceArgs {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendStickerArgs {
-    room_id: String,
+    #[serde(flatten)]
+    timeline: TimelineArgs,
     image: ImagePackImageData,
     reply_to_event_id: Option<String>,
 }

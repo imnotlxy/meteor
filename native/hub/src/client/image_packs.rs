@@ -3,20 +3,23 @@
 //! Packs are read as raw JSON rather than through ruma's unstable types so
 //! that unknown fields written by other clients survive our edits.
 
-use super::{session::current_client, timeline::ensure_room_timeline};
+use super::{
+    session::current_client,
+    timeline::{TimelineTarget, ensure_timeline},
+};
 use crate::dto::{ImagePackData, ImagePackImageData, ImagePackSource};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     Client, Room,
     deserialized_responses::RawAnySyncOrStrippedState,
     ruma::{
-        OwnedMxcUri, RoomId, UInt,
+        EventId, OwnedEventId, OwnedMxcUri, RoomId, UInt,
         events::{
             AnyGlobalAccountDataEventContent, AnyMessageLikeEventContent,
             GlobalAccountDataEventType, StateEventType,
-            relation::{InReplyTo, Reply},
+            relation::{InReplyTo, Reply, Thread},
             room::{ImageInfo, message::Relation},
-            sticker::StickerEventContent,
+            sticker::{StickerEventContent, StickerEventContentWithoutRelation},
         },
         serde::Raw,
     },
@@ -44,7 +47,7 @@ pub async fn image_packs(room_id: Option<&str>) -> HubResult<Vec<ImagePackData>>
 }
 
 pub async fn send_sticker(
-    room_id: &str,
+    target: TimelineTarget<'_>,
     image: ImagePackImageData,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
@@ -52,16 +55,24 @@ pub async fn send_sticker(
     if !url.is_valid() {
         return Err("Invalid sticker URL".into());
     }
-    let room_timeline = ensure_room_timeline(room_id)
+    let parse_event_id = |event_id: &str| {
+        EventId::parse(event_id)
+            .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))
+    };
+    let thread_root_event_id = target
+        .thread_root_event_id
+        .map(parse_event_id)
+        .transpose()?;
+    let reply_to_event_id = reply_to_event_id
+        .as_deref()
+        .map(parse_event_id)
+        .transpose()?;
+    let room_timeline = ensure_timeline(target)
         .await
         .ok_or_else(|| "Room timeline is not available".to_string())?;
 
     let mut content = StickerEventContent::new(image_body(&image), image_info(&image), url);
-    if let Some(reply_to_event_id) = reply_to_event_id {
-        let event_id = matrix_sdk::ruma::EventId::parse(reply_to_event_id)
-            .map_err(|error| HubError::invalid(format!("Invalid reply event id: {error}")))?;
-        content.relates_to = Some(Relation::Reply(Reply::new(InReplyTo::new(event_id))));
-    }
+    content.relates_to = sticker_relation(thread_root_event_id, reply_to_event_id);
 
     room_timeline
         .timeline
@@ -69,6 +80,22 @@ pub async fn send_sticker(
         .await
         .map(|_| ())
         .map_err(|error| HubError::sdk("Failed to send sticker", &error))
+}
+
+/// A reply in a thread must stay in the thread, so it is a thread relation
+/// rather than a plain reply. Without a reply, a thread timeline adds the
+/// thread relation itself.
+fn sticker_relation(
+    thread_root_event_id: Option<OwnedEventId>,
+    reply_to_event_id: Option<OwnedEventId>,
+) -> Option<Relation<StickerEventContentWithoutRelation>> {
+    let reply_to_event_id = reply_to_event_id?;
+    Some(match thread_root_event_id {
+        Some(thread_root_event_id) => {
+            Relation::Thread(Thread::reply(thread_root_event_id, reply_to_event_id))
+        }
+        None => Relation::Reply(Reply::new(InReplyTo::new(reply_to_event_id))),
+    })
 }
 
 pub async fn add_image_to_user_pack(
@@ -752,6 +779,63 @@ mod tests {
         assert_eq!(
             pack,
             json!({"images": {"b": {"url": "mxc://example.org/b"}}})
+        );
+    }
+
+    #[test]
+    fn a_sticker_replying_in_a_thread_stays_in_the_thread() {
+        let root = matrix_sdk::ruma::owned_event_id!("$root:example.org");
+        let reply = matrix_sdk::ruma::owned_event_id!("$reply:example.org");
+
+        match sticker_relation(Some(root.clone()), Some(reply.clone())) {
+            Some(Relation::Thread(thread)) => {
+                assert_eq!(thread.event_id, root);
+                assert_eq!(
+                    thread.in_reply_to.map(|in_reply_to| in_reply_to.event_id),
+                    Some(reply)
+                );
+                assert!(!thread.is_falling_back);
+            }
+            other => panic!("expected a thread relation, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_sticker_reply_outside_threads_is_a_plain_reply() {
+        let reply = matrix_sdk::ruma::owned_event_id!("$reply:example.org");
+
+        match sticker_relation(None, Some(reply.clone())) {
+            Some(Relation::Reply(Reply { in_reply_to, .. })) => {
+                assert_eq!(in_reply_to.event_id, reply)
+            }
+            other => panic!("expected a reply relation, got {other:?}"),
+        }
+        assert!(sticker_relation(None, None).is_none());
+    }
+
+    #[tokio::test]
+    async fn sending_a_sticker_rejects_an_invalid_thread_root() {
+        let image = ImagePackImageData {
+            shortcode: "wave".to_owned(),
+            url: "mxc://example.org/wave".to_owned(),
+            body: None,
+            width: None,
+            height: None,
+            mime_type: None,
+            size: None,
+            is_sticker: true,
+            is_emoticon: false,
+        };
+        let target = TimelineTarget {
+            room_id: "!room:example.org",
+            thread_root_event_id: Some("not an event id"),
+            focused_event_id: None,
+        };
+
+        let result = send_sticker(target, image, None).await;
+        assert_eq!(
+            result.err().map(|error| error.code),
+            Some(crate::error::ErrorCode::Invalid)
         );
     }
 }

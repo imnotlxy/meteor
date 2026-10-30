@@ -1,6 +1,16 @@
 use super::MessagePreviewData;
 use serde::Serialize;
 
+/// A room just created. Creating it inside a space also links it from the
+/// space; that can fail after the room exists, which must not read as if no
+/// room had been created.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedRoomData {
+    pub room_id: String,
+    pub added_to_space: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomSummaryData {

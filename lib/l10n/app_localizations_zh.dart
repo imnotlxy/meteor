@@ -3584,6 +3584,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String newRoomNotAddedToSpace(String spaceName) {
+    return 'The room was created, but it could not be added to $spaceName';
+  }
+
+  @override
   String get settingsKeyboardShortcuts => 'Keyboard shortcuts';
 
   @override
@@ -7112,6 +7117,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   @override
   String newRoomInSpaceTitle(String spaceName) {
     return '在 $spaceName 中新建房间';
+  }
+
+  @override
+  String newRoomNotAddedToSpace(String spaceName) {
+    return '房间已创建，但未能添加到 $spaceName';
   }
 
   @override

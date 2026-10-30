@@ -256,7 +256,7 @@ async fn space_room_list_data(
 
 /// A space created moments ago has no synced power levels yet; its creator
 /// may manage it, and otherwise the server rejects the change anyway.
-async fn can_manage_children(client: &Client, space_id: &str) -> bool {
+pub(super) async fn can_manage_children(client: &Client, space_id: &str) -> bool {
     let (Ok(space_id), Some(user_id)) = (RoomId::parse(space_id), client.user_id()) else {
         return false;
     };

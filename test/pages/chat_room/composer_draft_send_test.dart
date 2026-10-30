@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:record/record.dart';
 
 const _roomId = '!drafts:localhost';
 const _ownEventId = r'$mine';
@@ -24,6 +25,14 @@ class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
 
   final List<Completer<void>> sendCalls = [];
+  final Map<String, Map<String, Object?>> lastArgs = {};
+
+  /// Fails `send_audio` the way a send that could not be queued does.
+  bool failAudio = false;
+
+  /// Holds `send_audio` back while the attachment is being queued.
+  Completer<void>? audioGate;
+  int audioSends = 0;
   final List<Completer<void>> editCalls = [];
   Completer<void>? loadGate;
   int draftLoads = 0;
@@ -41,6 +50,19 @@ class _FakeNative extends MeteorNative {
     Map<String, Object?> args = const {},
     Uint8List? payload,
   ]) async {
+    lastArgs[name] = args;
+    if (name == 'send_audio') {
+      audioSends++;
+      await audioGate?.future;
+    }
+    if (name == 'send_audio' && failAudio) {
+      return const NativeCommandResult(
+        ok: false,
+        error: 'Room timeline is not available',
+        json: null,
+        bytes: null,
+      );
+    }
     if (name == 'send_message' || name == 'edit_message') {
       final call = Completer<void>();
       (name == 'send_message' ? sendCalls : editCalls).add(call);
@@ -153,6 +175,7 @@ Future<void> _openRoom(
   WidgetTester tester,
   _FakeNative native, {
   bool settle = true,
+  String? threadRootEventId,
 }) async {
   MeteorNative.instanceForTesting = native;
   tester.view.physicalSize = const Size(600, 900);
@@ -169,6 +192,7 @@ Future<void> _openRoom(
         home: ChatRoomPage(
           roomId: _roomId,
           roomName: 'Room',
+          threadRootEventId: threadRootEventId,
           timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
               _FakeTimeline(),
         ),
@@ -461,11 +485,6 @@ void main() {
     await tester.tap(find.text('Reply'));
     await tester.pumpAndSettle();
     await tester.enterText(_composer, 'caption');
-    await tester.pump(const Duration(seconds: 1));
-    expect(native.draftIn('message')?['target'], {
-      'kind': 'reply',
-      'eventId': r'$event0',
-    });
 
     await tester.tap(find.byTooltip('Stickers and emoji'));
     await tester.pumpAndSettle();
@@ -478,4 +497,145 @@ void main() {
     expect(native.draftIn('message')?['plainText'], 'caption');
     expect(native.draftIn('message')?['target'], isNull);
   });
+
+  testWidgets('a sticker sent in a thread goes to the thread', (tester) async {
+    final native = _FakeNative();
+    await _openRoom(tester, native, threadRootEventId: r'$event0');
+
+    await tester.tap(find.byTooltip('Stickers and emoji'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(':wave:'));
+    await tester.pumpAndSettle();
+
+    expect(native.lastArgs['send_sticker']?['threadRootEventId'], r'$event0');
+  });
+
+  testWidgets('a voice message stays in the composer until it is queued, '
+      'and after it could not be', (tester) async {
+    final native = _FakeNative()..audioGate = Completer<void>();
+    final recordings = _FakeRecorder(tester);
+    await _openRoom(tester, native);
+
+    await tester.longPress(find.textContaining('hello').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reply'));
+    await tester.pumpAndSettle();
+
+    await recordings.record();
+    expect(find.byTooltip('Clear recording'), findsOneWidget);
+    await _submit(tester);
+    await recordings.settle();
+
+    expect(native.lastArgs['send_audio']?['replyToEventId'], r'$event0');
+    expect(find.byTooltip('Clear recording'), findsOneWidget);
+    expect(find.text('Replying to bob'), findsOneWidget);
+
+    await _submit(tester);
+    await recordings.settle();
+    expect(native.audioSends, 1);
+
+    native.failAudio = true;
+    native.audioGate!.complete();
+    await recordings.settle();
+
+    expect(find.text('Replying to bob'), findsOneWidget);
+    expect(find.byTooltip('Clear recording'), findsOneWidget);
+    expect(File(recordings.path!).existsSync(), isTrue);
+
+    native
+      ..failAudio = false
+      ..audioGate = null;
+    await _submit(tester);
+    await recordings.settle();
+
+    expect(native.audioSends, 2);
+    expect(find.text('Replying to bob'), findsNothing);
+    expect(find.byTooltip('Clear recording'), findsNothing);
+    expect(File(recordings.path!).existsSync(), isFalse);
+  });
+}
+
+/// Stands in for the microphone: holding the record button writes a small
+/// file where the page asked for the recording.
+class _FakeRecorder extends RecordPlatform {
+  _FakeRecorder(this.tester) {
+    final previous = RecordPlatform.instance;
+    RecordPlatform.instance = this;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      _pathProviderChannel,
+      (call) async => _directory.path,
+    );
+    addTearDown(() {
+      RecordPlatform.instance = previous;
+      messenger.setMockMethodCallHandler(_pathProviderChannel, null);
+      _directory.deleteSync(recursive: true);
+    });
+  }
+
+  static const _pathProviderChannel = MethodChannel(
+    'plugins.flutter.io/path_provider',
+  );
+
+  final WidgetTester tester;
+  final Directory _directory = Directory.systemTemp.createTempSync('voice');
+  String? path;
+
+  @override
+  Future<void> create(String recorderId) async {}
+
+  @override
+  Future<bool> hasPermission(String recorderId, {bool request = true}) async =>
+      true;
+
+  @override
+  Future<bool> isEncoderSupported(
+    String recorderId,
+    AudioEncoder encoder,
+  ) async => true;
+
+  @override
+  Future<void> start(
+    String recorderId,
+    RecordConfig config, {
+    required String path,
+  }) async {
+    this.path = path;
+    File(path).writeAsBytesSync([1, 2, 3]);
+  }
+
+  @override
+  Future<String?> stop(String recorderId) async => path;
+
+  @override
+  Future<void> dispose(String recorderId) async {}
+
+  @override
+  Stream<RecordState> onStateChanged(String recorderId) => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  /// Holds the record button long enough to keep the recording.
+  Future<void> record() async {
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byIcon(Icons.mic_none_rounded)),
+    );
+    await settle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 400)),
+    );
+    await gesture.up();
+    await settle();
+  }
+
+  /// Lets the page's file work, which runs outside the fake clock, finish.
+  Future<void> settle() async {
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+  }
 }

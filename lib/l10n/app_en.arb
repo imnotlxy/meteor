@@ -2469,6 +2469,14 @@
       }
     }
   },
+  "newRoomNotAddedToSpace": "The room was created, but it could not be added to {spaceName}",
+  "@newRoomNotAddedToSpace": {
+    "placeholders": {
+      "spaceName": {
+        "type": "String"
+      }
+    }
+  },
   "settingsKeyboardShortcuts": "Keyboard shortcuts",
   "shortcutsTitle": "Keyboard shortcuts",
   "shortcutsDone": "Done",

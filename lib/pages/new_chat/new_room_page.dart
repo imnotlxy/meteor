@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/services/directory_search.dart';
@@ -98,9 +99,9 @@ class _NewRoomPageState extends State<NewRoomPage> {
       _isCreating = true;
     });
 
-    final String roomId;
+    final CreatedRoom room;
     try {
-      roomId = await Hub.createRoom(
+      room = await Hub.createRoom(
         name: name,
         topic: _optionalText(_topicController),
         roomAliasName: _optionalText(_aliasController),
@@ -126,7 +127,17 @@ class _NewRoomPageState extends State<NewRoomPage> {
     setState(() {
       _isCreating = false;
     });
-    Navigator.of(context).pop(roomId);
+    final parentSpace = widget.parentSpace;
+    if (parentSpace != null && !room.addedToSpace) {
+      // The room exists, so it is opened as usual rather than offered for
+      // creating again.
+      showErrorSnackBar(
+        context,
+        context.l10n.newRoomNotAddedToSpace(parentSpace.name),
+        kind: ErrorVisibility.essential,
+      );
+    }
+    Navigator.of(context).pop(room.roomId);
   }
 
   String? _optionalText(TextEditingController controller) {

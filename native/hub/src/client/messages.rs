@@ -19,9 +19,12 @@ use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     Room, RoomState,
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
-    room::edit::EditedContent,
+    room::{
+        edit::EditedContent,
+        reply::{EnforceThread, Reply},
+    },
     ruma::{
-        EventId, MilliSecondsSinceUnixEpoch, UInt, UserId,
+        EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, UInt, UserId,
         events::{
             AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, Mentions,
             MessageLikeEventType, SyncMessageLikeEvent,
@@ -35,8 +38,8 @@ use matrix_sdk::{
                 },
             },
             room::message::{
-                FormattedBody, MessageType, RoomMessageEventContent,
-                RoomMessageEventContentWithoutRelation,
+                AddMentions, FormattedBody, MessageType, ReplyWithinThread,
+                RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
             },
             sticker::StickerEventContent,
         },
@@ -44,8 +47,7 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, EventTimelineItem, Timeline, TimelineEventItemId,
-    TimelineItemContent,
+    EventTimelineItem, Timeline, TimelineEventItemId, TimelineItemContent,
 };
 use std::{path::PathBuf, time::Duration};
 
@@ -55,23 +57,27 @@ pub async fn send_room_message(
     formatted_body: Option<String>,
     mentions: Vec<String>,
     reply_to_event_id: Option<String>,
-) -> bool {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return false;
-    };
+) -> HubResult<()> {
+    let reply_to_event_id = parse_optional_reply_to_event_id(reply_to_event_id)?;
+    let room_timeline = ensure_timeline(target)
+        .await
+        .ok_or("Room timeline is not available")?;
     let content = build_message_content(&body, formatted_body, &mentions);
-    if let Some(reply_to_event_id) = reply_to_event_id {
-        let Ok(reply_to_event_id) = matrix_sdk::ruma::EventId::parse(reply_to_event_id) else {
-            return false;
-        };
-        let content: RoomMessageEventContentWithoutRelation = content.into();
-        return room_timeline
+    let sent = match reply_to_event_id {
+        Some(reply_to_event_id) => {
+            let content: RoomMessageEventContentWithoutRelation = content.into();
+            room_timeline
+                .timeline
+                .send_reply(content, reply_to_event_id)
+                .await
+        }
+        None => room_timeline
             .timeline
-            .send_reply(content, reply_to_event_id)
+            .send(content.into())
             .await
-            .is_ok();
-    }
-    room_timeline.timeline.send(content.into()).await.is_ok()
+            .map(|_| ()),
+    };
+    sent.map_err(|error| HubError::sdk("Failed to send message", &error))
 }
 
 fn build_message_content(
@@ -104,12 +110,7 @@ pub async fn send_room_image(
     width: u32,
     height: u32,
     reply_to_event_id: Option<String>,
-) -> bool {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return false;
-    };
-
-    let parsed_mime_type = mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
+) -> HubResult<()> {
     let image_info = BaseImageInfo {
         width: positive_uint(width),
         height: positive_uint(height),
@@ -117,24 +118,116 @@ pub async fn send_room_image(
         blurhash: compute_image_blurhash(bytes.clone()).await,
         is_animated: None,
     };
-    let Some(in_reply_to) = parse_optional_reply_to_event_id(reply_to_event_id) else {
-        return false;
-    };
-    let config = AttachmentConfig {
-        info: Some(AttachmentInfo::Image(image_info)),
+    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
+    queue_attachment(
+        target,
+        QueuedAttachment {
+            file_name,
+            mime_type: mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
+            bytes,
+            info: AttachmentInfo::Image(image_info),
+        },
+        relations,
+        "Failed to send image",
+    )
+    .await
+}
+
+struct QueuedAttachment {
+    file_name: String,
+    mime_type: mime::Mime,
+    bytes: Vec<u8>,
+    info: AttachmentInfo,
+}
+
+/// Parsed before any other work, so invalid ids fail fast instead of after
+/// reading a file or opening the timeline.
+struct AttachmentRelations {
+    thread_root: Option<OwnedEventId>,
+    in_reply_to: Option<OwnedEventId>,
+}
+
+impl AttachmentRelations {
+    fn parse(target: TimelineTarget<'_>, reply_to_event_id: Option<String>) -> HubResult<Self> {
+        let in_reply_to = parse_optional_reply_to_event_id(reply_to_event_id)?;
+        let thread_root = target
+            .thread_root_event_id
+            .map(EventId::parse)
+            .transpose()
+            .map_err(|error| HubError::sdk("Invalid thread root event id", &error))?;
+        Ok(Self {
+            thread_root,
+            in_reply_to,
+        })
+    }
+}
+
+/// Goes through the room's send queue rather than `Timeline::send_attachment`
+/// so the call returns once the media is stored locally, upload and network
+/// failures show up on the local echo where they can be retried, and
+/// enqueueing failures keep their `RoomSendQueueError` type, which the
+/// timeline would collapse into `FailedSendingAttachment`.
+async fn queue_attachment(
+    target: TimelineTarget<'_>,
+    attachment: QueuedAttachment,
+    AttachmentRelations {
+        thread_root,
         in_reply_to,
+    }: AttachmentRelations,
+    failure_context: &str,
+) -> HubResult<()> {
+    let room_timeline = ensure_timeline(target)
+        .await
+        .ok_or("Room timeline is not available")?;
+    let timeline = &room_timeline.timeline;
+    let latest_event_id = match (&thread_root, &in_reply_to) {
+        (Some(_), None) => timeline.latest_event_id().await,
+        _ => None,
+    };
+    let config = matrix_sdk::attachment::AttachmentConfig {
+        info: Some(attachment.info),
+        reply: attachment_reply(thread_root, in_reply_to, latest_event_id),
         ..Default::default()
     };
-    let source = AttachmentSource::Data {
-        bytes,
-        filename: file_name,
-    };
-
-    room_timeline
-        .timeline
-        .send_attachment(source, parsed_mime_type, config)
+    timeline
+        .room()
+        .send_queue()
+        .send_attachment(
+            attachment.file_name,
+            attachment.mime_type,
+            attachment.bytes,
+            config,
+        )
         .await
-        .is_ok()
+        .map(|_| ())
+        .map_err(|error| HubError::sdk(failure_context, &error))
+}
+
+/// What `Timeline::send_attachment` infers from the timeline focus: a reply
+/// in a thread stays in the thread, and without one a thread timeline still
+/// sends into the thread, with a reply fallback to its latest event (or the
+/// root when none is known) for clients without thread support.
+fn attachment_reply(
+    thread_root: Option<OwnedEventId>,
+    in_reply_to: Option<OwnedEventId>,
+    latest_event_id: Option<OwnedEventId>,
+) -> Option<Reply> {
+    let (event_id, enforce_thread) = match (thread_root, in_reply_to) {
+        (Some(_), Some(in_reply_to)) => {
+            (in_reply_to, EnforceThread::Threaded(ReplyWithinThread::Yes))
+        }
+        (None, Some(in_reply_to)) => (in_reply_to, EnforceThread::MaybeThreaded),
+        (Some(thread_root), None) => (
+            latest_event_id.unwrap_or(thread_root),
+            EnforceThread::Threaded(ReplyWithinThread::No),
+        ),
+        (None, None) => return None,
+    };
+    Some(Reply {
+        event_id,
+        enforce_thread,
+        add_mentions: AddMentions::Yes,
+    })
 }
 
 pub struct SpoilerImage {
@@ -293,6 +386,7 @@ pub async fn send_room_file(
     expected_file_size: u64,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
+    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     let source_path = PathBuf::from(source_path);
     let metadata = std::fs::metadata(&source_path)
         .map_err(|error| HubError::sdk(&format!("Could not access {file_name}"), &error))?;
@@ -318,31 +412,27 @@ pub async fn send_room_file(
         .into());
     }
 
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is unavailable".into());
-    };
-    let parsed_mime_type = mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
-    let Some(in_reply_to) = parse_optional_reply_to_event_id(reply_to_event_id) else {
-        return Err("Invalid reply event id".into());
-    };
-    let config = AttachmentConfig {
-        info: Some(AttachmentInfo::File(BaseFileInfo {
-            size: UInt::new(file_size),
-        })),
-        in_reply_to,
-        ..Default::default()
-    };
-
-    room_timeline
-        .timeline
-        .send_attachment(
-            AttachmentSource::File(source_path),
-            parsed_mime_type,
-            config,
-        )
+    let bytes = tokio::task::spawn_blocking(move || std::fs::read(source_path))
         .await
-        .map(|_| ())
-        .map_err(|error| HubError::sdk("Failed to send file", &error))
+        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?
+        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?;
+    if bytes.len() as u64 != expected_file_size {
+        return Err("The selected file changed before it could be sent".into());
+    }
+    queue_attachment(
+        target,
+        QueuedAttachment {
+            file_name,
+            mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
+            bytes,
+            info: AttachmentInfo::File(BaseFileInfo {
+                size: UInt::new(file_size),
+            }),
+        },
+        relations,
+        "Failed to send file",
+    )
+    .await
 }
 
 fn format_file_size(bytes: u64) -> String {
@@ -367,47 +457,34 @@ pub async fn send_room_audio(
     bytes: Vec<u8>,
     duration_millis: u32,
     reply_to_event_id: Option<String>,
-) -> bool {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return false;
-    };
-
-    let parsed_mime_type = mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+) -> HubResult<()> {
     let audio_info = BaseAudioInfo {
         duration: Some(Duration::from_millis(duration_millis as u64)),
         size: UInt::new(bytes.len() as u64),
         waveform: None,
     };
-    let Some(in_reply_to) = parse_optional_reply_to_event_id(reply_to_event_id) else {
-        return false;
-    };
-    let config = AttachmentConfig {
-        info: Some(AttachmentInfo::Voice(audio_info)),
-        in_reply_to,
-        ..Default::default()
-    };
-    let source = AttachmentSource::Data {
-        bytes,
-        filename: file_name,
-    };
-
-    room_timeline
-        .timeline
-        .send_attachment(source, parsed_mime_type, config)
-        .await
-        .is_ok()
+    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
+    queue_attachment(
+        target,
+        QueuedAttachment {
+            file_name,
+            mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
+            bytes,
+            info: AttachmentInfo::Voice(audio_info),
+        },
+        relations,
+        "Failed to send voice message",
+    )
+    .await
 }
 
 fn parse_optional_reply_to_event_id(
     reply_to_event_id: Option<String>,
-) -> Option<Option<matrix_sdk::ruma::OwnedEventId>> {
-    match reply_to_event_id {
-        Some(reply_to_event_id) => match matrix_sdk::ruma::EventId::parse(reply_to_event_id) {
-            Ok(event_id) => Some(Some(event_id)),
-            Err(_) => None,
-        },
-        None => Some(None),
-    }
+) -> HubResult<Option<OwnedEventId>> {
+    reply_to_event_id
+        .map(EventId::parse)
+        .transpose()
+        .map_err(|error| HubError::sdk("Invalid reply event id", &error))
 }
 
 pub async fn edit_room_message(
@@ -1045,6 +1122,121 @@ fn image_reaction_content(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn main_timeline() -> TimelineTarget<'static> {
+        TimelineTarget {
+            room_id: "!room:example.org",
+            thread_root_event_id: None,
+            focused_event_id: None,
+        }
+    }
+
+    #[test]
+    fn attachments_reply_like_the_timeline_would() {
+        let root = matrix_sdk::ruma::owned_event_id!("$root:example.org");
+        let reply = matrix_sdk::ruma::owned_event_id!("$reply:example.org");
+        let latest = matrix_sdk::ruma::owned_event_id!("$latest:example.org");
+        let inferred = |thread_root, in_reply_to, latest_event_id| {
+            attachment_reply(thread_root, in_reply_to, latest_event_id)
+                .map(|reply| (reply.event_id, format!("{:?}", reply.enforce_thread)))
+        };
+        let threaded = |is_reply| format!("{:?}", EnforceThread::Threaded(is_reply));
+
+        assert_eq!(
+            inferred(Some(root.clone()), Some(reply.clone()), None),
+            Some((reply.clone(), threaded(ReplyWithinThread::Yes)))
+        );
+        assert_eq!(
+            inferred(None, Some(reply.clone()), None),
+            Some((reply, format!("{:?}", EnforceThread::MaybeThreaded)))
+        );
+        assert_eq!(
+            inferred(Some(root.clone()), None, Some(latest.clone())),
+            Some((latest, threaded(ReplyWithinThread::No)))
+        );
+        assert_eq!(
+            inferred(Some(root.clone()), None, None),
+            Some((root, threaded(ReplyWithinThread::No)))
+        );
+        assert_eq!(inferred(None, None, None), None);
+    }
+
+    #[tokio::test]
+    async fn attachments_reject_an_invalid_thread_root() {
+        let target = TimelineTarget {
+            room_id: "!room:example.org",
+            thread_root_event_id: Some("not an event id"),
+            focused_event_id: None,
+        };
+        let audio = send_room_audio(
+            target,
+            "a.ogg".into(),
+            "audio/ogg".into(),
+            vec![1],
+            1000,
+            None,
+        )
+        .await;
+        let file = send_room_file(
+            target,
+            "a.txt".into(),
+            "text/plain".into(),
+            "/nonexistent/a.txt".into(),
+            1,
+            None,
+        )
+        .await;
+
+        for result in [audio, file] {
+            assert_eq!(
+                result.err().map(|error| error.code),
+                Some(ErrorCode::Invalid)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sends_report_why_they_failed() {
+        let invalid_reply = || Some("not an event id".to_owned());
+
+        let message =
+            send_room_message(main_timeline(), "hi".into(), None, vec![], invalid_reply()).await;
+        let image = send_room_image(
+            main_timeline(),
+            "a.png".into(),
+            "image/png".into(),
+            vec![1],
+            1,
+            1,
+            invalid_reply(),
+        )
+        .await;
+        let audio = send_room_audio(
+            main_timeline(),
+            "a.ogg".into(),
+            "audio/ogg".into(),
+            vec![1],
+            1000,
+            invalid_reply(),
+        )
+        .await;
+        let file = send_room_file(
+            main_timeline(),
+            "a.txt".into(),
+            "text/plain".into(),
+            "/nonexistent/a.txt".into(),
+            1,
+            invalid_reply(),
+        )
+        .await;
+
+        for result in [message, image, audio, file] {
+            assert_eq!(
+                result.err().map(|error| error.code),
+                Some(ErrorCode::Invalid)
+            );
+        }
+    }
     use matrix_sdk::ruma::{
         events::room::{
             MediaSource,

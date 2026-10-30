@@ -5,14 +5,16 @@ use super::{
     room_latest_message::build_last_message,
     session::current_client,
     spaces::{
-        add_created_room_to_space, push_space_list_update_for_client, space_parent_initial_state,
+        add_created_room_to_space, can_manage_children, push_space_list_update_for_client,
+        space_parent_initial_state,
     },
     timeline::{cached_latest_event_id, ensure_room_timeline, remove_room_timeline},
 };
 use crate::dto::{
-    RoomDetailsData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData, RoomSummaryData,
+    CreatedRoomData, RoomDetailsData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData,
+    RoomSummaryData,
 };
-use crate::error::{HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
@@ -487,7 +489,7 @@ pub async fn create_group_room(
     is_public: bool,
     is_encrypted: bool,
     parent_space_id: Option<String>,
-) -> HubResult<String> {
+) -> HubResult<CreatedRoomData> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Room name cannot be empty".into());
@@ -500,6 +502,14 @@ pub async fn create_group_room(
         .transpose()?;
 
     let client = current_client().await?;
+    if let Some(space_id) = &parent_space_id
+        && !can_manage_children(&client, space_id.as_str()).await
+    {
+        return Err(HubError::new(
+            ErrorCode::Forbidden,
+            "You cannot add rooms to this space",
+        ));
+    }
     let mut request = MatrixCreateRoomRequest::new();
     request.name = Some(name.to_string());
     request.topic = non_empty_string(topic);
@@ -540,11 +550,23 @@ pub async fn create_group_room(
         .create_room(request)
         .await
         .map_err(|error| HubError::sdk("Failed to create room", &error))?;
-    if let Some(space_id) = &parent_space_id {
-        add_created_room_to_space(&client, space_id, room.room_id()).await?;
-    }
+    let added_to_space = match &parent_space_id {
+        Some(space_id) => {
+            match add_created_room_to_space(&client, space_id, room.room_id()).await {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("meteor: the new room could not be added to its space: {error}");
+                    false
+                }
+            }
+        }
+        None => true,
+    };
     push_room_list_update_for_client(&client).await;
-    Ok(room.room_id().to_string())
+    Ok(CreatedRoomData {
+        room_id: room.room_id().to_string(),
+        added_to_space,
+    })
 }
 
 pub async fn invite_user_to_room(room_id: &str, user_id: &str) -> HubResult<()> {
