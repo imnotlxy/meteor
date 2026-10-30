@@ -1501,6 +1501,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'Format **bold**, _italic_, `code` and more when sending';
 
   @override
+  String get settingsShowDeletedMessages => 'Show deleted messages';
+
+  @override
+  String get settingsShowDeletedMessagesDescription =>
+      'Leave a note in the chat where a message was deleted';
+
+  @override
+  String get settingsShowDeletedMessagesSaveFailed =>
+      'Could not save deleted messages setting';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override
@@ -3194,6 +3205,29 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messagePreviewDeleted => 'Message deleted';
+
+  @override
+  String get messageDeletedByYou => 'You deleted a message';
+
+  @override
+  String messageDeletedOthersByYou(String sender) {
+    return 'You deleted $sender\'s message';
+  }
+
+  @override
+  String messageDeletedOwnBy(String name) {
+    return '$name deleted a message';
+  }
+
+  @override
+  String messageDeletedOthersBy(String name, String sender) {
+    return '$name deleted $sender\'s message';
+  }
+
+  @override
+  String messageDeletedWithReason(String deletion, String reason) {
+    return '$deletion. Reason: $reason';
+  }
 
   @override
   String get messagePreviewIncomingCall => 'Incoming call';

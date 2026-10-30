@@ -107,6 +107,10 @@ pub struct ChatMessageData {
     pub body: String,
     pub room_event: Option<RoomEventData>,
     pub is_unable_to_decrypt: bool,
+    /// Set on deleted messages, which are system messages without a body.
+    /// Dart decides whether to show them, so the setting applies to an open
+    /// timeline without rebuilding it.
+    pub redaction: Option<ChatRedactionData>,
     pub formatted_body: Option<String>,
     pub image_source: Option<String>,
     pub image_thumbnail_source: Option<String>,
@@ -283,6 +287,19 @@ pub struct PinnedMessagesData {
     pub messages: Vec<PinnedMessageData>,
 }
 
+/// Who deleted a message, from its `redacted_because`. Mirrored by
+/// `ChatRedaction` in `lib/models/chat_message.dart`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRedactionData {
+    /// `None` when the redaction event could not be loaded.
+    pub redacted_by_id: Option<String>,
+    /// The deleter's display name in the room, or their user id.
+    pub redacted_by_name: Option<String>,
+    pub is_redacted_by_me: bool,
+    pub reason: Option<String>,
+}
+
 /// `message` is `None` while the event is still being fetched, or for good
 /// when it could not be fetched or was redacted.
 #[derive(Clone, PartialEq, Serialize)]
@@ -316,6 +333,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         body: body.to_owned(),
         room_event: None,
         is_unable_to_decrypt: false,
+        redaction: None,
         formatted_body: None,
         image_source: None,
         image_thumbnail_source: None,

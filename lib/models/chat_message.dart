@@ -120,6 +120,53 @@ class ChatMessageVideo {
   }
 }
 
+/// Who deleted a message, and why. Mirrors `ChatRedactionData` in
+/// `native/hub/src/dto/messages.rs`.
+class ChatRedaction {
+  /// `null` when the deletion could not be loaded.
+  final String? redactedById;
+  final String? redactedByName;
+  final bool isRedactedByMe;
+  final String? reason;
+
+  const ChatRedaction({
+    this.redactedById,
+    this.redactedByName,
+    this.isRedactedByMe = false,
+    this.reason,
+  });
+
+  factory ChatRedaction.fromJson(JsonMap json) {
+    return ChatRedaction(
+      redactedById: json.stringOrNull('redactedById'),
+      redactedByName: json.stringOrNull('redactedByName'),
+      isRedactedByMe: json.boolean('isRedactedByMe'),
+      reason: json.stringOrNull('reason'),
+    );
+  }
+
+  /// The note shown where [message], which this deleted, used to be.
+  String describe(AppLocalizations l10n, ChatMessage message) {
+    final deleterName = redactedByName ?? redactedById;
+    final String deletion;
+    if (deleterName == null) {
+      deletion = l10n.messagePreviewDeleted;
+    } else if (isRedactedByMe) {
+      deletion = message.isMe
+          ? l10n.messageDeletedByYou
+          : l10n.messageDeletedOthersByYou(message.senderName);
+    } else if (redactedById == message.senderId) {
+      deletion = l10n.messageDeletedOwnBy(deleterName);
+    } else {
+      deletion = l10n.messageDeletedOthersBy(deleterName, message.senderName);
+    }
+    final reason = this.reason;
+    return reason == null
+        ? deletion
+        : l10n.messageDeletedWithReason(deletion, reason);
+  }
+}
+
 /// Delivery state of an outgoing local echo; `null` on [ChatMessage] means the
 /// server has acknowledged the event.
 ///
@@ -153,6 +200,10 @@ class ChatMessage {
   /// Set on system messages ([isSystem]).
   final RoomEvent? roomEvent;
   final bool isUnableToDecrypt;
+
+  /// Set on deleted messages, which are system messages ([isSystem]) the
+  /// timeline shows only when the user asked to see them.
+  final ChatRedaction? redaction;
   final String? formattedBody;
   final String? imageSource;
   final String? imageThumbnailSource;
@@ -198,6 +249,8 @@ class ChatMessage {
   final ChatThreadSummary? threadSummary;
   final ChatMessageSendState? sendState;
   final String? transactionId;
+
+  bool get isDeleted => redaction != null;
 
   bool get isSending => sendState == ChatMessageSendState.sending;
 
@@ -247,6 +300,10 @@ class ChatMessage {
     if (isUnableToDecrypt) {
       return l10n.messagePreviewUnableToDecrypt;
     }
+    final redaction = this.redaction;
+    if (redaction != null) {
+      return redaction.describe(l10n, this);
+    }
     return body;
   }
 
@@ -263,6 +320,9 @@ class ChatMessage {
       isSticker ? l10n.messagePreviewSticker : l10n.messagePreviewImage;
 
   String previewText(AppLocalizations l10n) {
+    if (isDeleted) {
+      return l10n.messagePreviewDeleted;
+    }
     if (roomEvent != null || isUnableToDecrypt) {
       return displayBody(l10n);
     }
@@ -299,6 +359,7 @@ class ChatMessage {
     required this.body,
     this.roomEvent,
     this.isUnableToDecrypt = false,
+    this.redaction,
     this.formattedBody,
     this.imageSource,
     this.imageThumbnailSource,
@@ -342,6 +403,7 @@ class ChatMessage {
     final video = json.mapOrNull('video');
     final threadSummary = json.mapOrNull('threadSummary');
     final roomEvent = json.mapOrNull('roomEvent');
+    final redaction = json.mapOrNull('redaction');
     return ChatMessage(
       id: json.string('id'),
       eventId: json.stringOrNull('eventId'),
@@ -352,6 +414,7 @@ class ChatMessage {
       body: json.string('body'),
       roomEvent: roomEvent == null ? null : RoomEvent.fromJson(roomEvent),
       isUnableToDecrypt: json.boolean('isUnableToDecrypt'),
+      redaction: redaction == null ? null : ChatRedaction.fromJson(redaction),
       formattedBody: json.stringOrNull('formattedBody'),
       imageSource: json.stringOrNull('imageSource'),
       imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),

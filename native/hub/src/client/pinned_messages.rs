@@ -237,14 +237,20 @@ fn resolve_pinned_messages(
             }
             let live_message = live_messages
                 .iter()
-                .find(|message| message.event_id.as_deref() == Some(event_id))
-                .map(|message| ChatMessageData {
-                    is_pinned: true,
-                    ..message.clone()
-                });
+                .find(|message| message.event_id.as_deref() == Some(event_id));
+            if live_message.is_some_and(|message| message.redaction.is_some()) {
+                return PinnedMessageData {
+                    event_id: event_id.clone(),
+                    message: None,
+                    is_redacted: true,
+                };
+            }
             PinnedMessageData {
                 event_id: event_id.clone(),
-                message: live_message,
+                message: live_message.map(|message| ChatMessageData {
+                    is_pinned: true,
+                    ..message.clone()
+                }),
                 is_redacted: false,
             }
         })

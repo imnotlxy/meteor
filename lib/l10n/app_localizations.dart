@@ -2445,6 +2445,24 @@ abstract class AppLocalizations {
   /// **'Format **bold**, _italic_, `code` and more when sending'**
   String get settingsTreatMessagesAsMarkdownDescription;
 
+  /// No description provided for @settingsShowDeletedMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Show deleted messages'**
+  String get settingsShowDeletedMessages;
+
+  /// No description provided for @settingsShowDeletedMessagesDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave a note in the chat where a message was deleted'**
+  String get settingsShowDeletedMessagesDescription;
+
+  /// No description provided for @settingsShowDeletedMessagesSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save deleted messages setting'**
+  String get settingsShowDeletedMessagesSaveFailed;
+
   /// No description provided for @settingsPrivacy.
   ///
   /// In en, this message translates to:
@@ -5330,6 +5348,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Message deleted'**
   String get messagePreviewDeleted;
+
+  /// Shown in the timeline where the user deleted their own message.
+  ///
+  /// In en, this message translates to:
+  /// **'You deleted a message'**
+  String get messageDeletedByYou;
+
+  /// Shown in the timeline where the user deleted someone else's message.
+  ///
+  /// In en, this message translates to:
+  /// **'You deleted {sender}\'s message'**
+  String messageDeletedOthersByYou(String sender);
+
+  /// Shown in the timeline where someone deleted their own message.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} deleted a message'**
+  String messageDeletedOwnBy(String name);
+
+  /// Shown in the timeline where someone, usually a moderator, deleted another person's message.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} deleted {sender}\'s message'**
+  String messageDeletedOthersBy(String name, String sender);
+
+  /// A deleted message note followed by the reason the deleter gave.
+  ///
+  /// In en, this message translates to:
+  /// **'{deletion}. Reason: {reason}'**
+  String messageDeletedWithReason(String deletion, String reason);
 
   /// Notification preview of a call invitation.
   ///

@@ -4,6 +4,7 @@ use super::{
     blurhash::{blurhash_from_raw_event, valid_blurhash},
     messages::{is_forwardable, message_type_supports_edit},
     reaction_shortcodes::reaction_group_shortcode,
+    redactions::chat_redaction,
     room_events::{RoomEventDraft, membership_event, other_state_event, profile_event},
     room_latest_message::{MediaPreviewHints, room_preview_from_msgtype, sticker_preview},
     spoilers::{
@@ -125,6 +126,7 @@ pub(super) fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
         || content.is_sticker()
         || content.is_poll()
         || content.is_unable_to_decrypt()
+        || content.is_redacted()
         || poll_preview_from_event(event).is_some()
     {
         return true;
@@ -163,6 +165,7 @@ pub(super) fn timeline_item_to_chat_message(
     let poll_state = content.as_poll();
     let poll_preview = poll_preview_from_event(event);
     let mut room_event = None;
+    let mut redaction = None;
     let (body, formatted_body, image_preview, audio_preview, file_preview, is_edited) =
         if let Some(message) = content.as_message() {
             if !timeline_message_is_visible(message) {
@@ -191,6 +194,9 @@ pub(super) fn timeline_item_to_chat_message(
         } else if let Some(poll_preview) = poll_preview.as_ref() {
             (poll_preview.question.clone(), None, None, None, None, false)
         } else if content.is_unable_to_decrypt() {
+            (String::new(), None, None, None, None, false)
+        } else if content.is_redacted() {
+            redaction = Some(chat_redaction(event, own_user_id));
             (String::new(), None, None, None, None, false)
         } else {
             let draft = timeline_room_event(content)?;
@@ -306,6 +312,7 @@ pub(super) fn timeline_item_to_chat_message(
         body,
         room_event,
         is_unable_to_decrypt: content.is_unable_to_decrypt(),
+        redaction,
         formatted_body,
         image_source: image_preview.as_ref().map(|image| image.source.clone()),
         image_thumbnail_source: image_preview
@@ -412,6 +419,9 @@ fn chat_message_preview(
     }
     if content.is_unable_to_decrypt() {
         return MessagePreviewData::UnableToDecrypt;
+    }
+    if content.is_redacted() {
+        return MessagePreviewData::Deleted;
     }
     if let Some(message) = content.as_message() {
         return room_preview_from_msgtype(message.msgtype(), message.is_edited(), hints);

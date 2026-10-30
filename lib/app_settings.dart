@@ -169,6 +169,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _notifyMentionsOnly = false;
   bool _treatMessagesAsMarkdown = false;
   SendMessageShortcut _sendMessageShortcut = SendMessageShortcut.enter;
+  bool _showDeletedMessages = true;
   EmojiSkinTone _emojiSkinTone = EmojiSkinTone.none;
   bool _shareOnlineStatus = true;
   bool _showMoreErrorMessages = false;
@@ -204,6 +205,7 @@ class AppSettingsController extends ChangeNotifier {
   bool get notifyMentionsOnly => _notifyMentionsOnly;
   bool get treatMessagesAsMarkdown => _treatMessagesAsMarkdown;
   SendMessageShortcut get sendMessageShortcut => _sendMessageShortcut;
+  bool get showDeletedMessages => _showDeletedMessages;
   EmojiSkinTone get emojiSkinTone => _emojiSkinTone;
   bool get shareOnlineStatus => _shareOnlineStatus;
   bool get showMoreErrorMessages => _showMoreErrorMessages;
@@ -254,6 +256,8 @@ class AppSettingsController extends ChangeNotifier {
         _sendMessageShortcut = SendMessageShortcut.byId(
           settingsJson['sendMessageShortcut'],
         );
+        _showDeletedMessages =
+            settingsJson['showDeletedMessages'] as bool? ?? true;
         _emojiSkinTone = EmojiSkinTone.byId(settingsJson['emojiSkinTone']);
         _shareOnlineStatus = settingsJson['shareOnlineStatus'] as bool? ?? true;
         _showMoreErrorMessages =
@@ -278,6 +282,7 @@ class AppSettingsController extends ChangeNotifier {
       _notifyMentionsOnly = false;
       _treatMessagesAsMarkdown = false;
       _sendMessageShortcut = SendMessageShortcut.enter;
+      _showDeletedMessages = true;
       _emojiSkinTone = EmojiSkinTone.none;
       _shareOnlineStatus = true;
       _showMoreErrorMessages = false;
@@ -408,6 +413,15 @@ class AppSettingsController extends ChangeNotifier {
     return _changed();
   }
 
+  Future<void> setShowDeletedMessages(bool showDeletedMessages) async {
+    if (_showDeletedMessages == showDeletedMessages) {
+      return;
+    }
+
+    _showDeletedMessages = showDeletedMessages;
+    return _changed();
+  }
+
   Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) async {
     if (_emojiSkinTone == emojiSkinTone) {
       return;
@@ -503,6 +517,7 @@ class AppSettingsController extends ChangeNotifier {
       'notifyMentionsOnly': _notifyMentionsOnly,
       'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
       'sendMessageShortcut': _sendMessageShortcut.id,
+      'showDeletedMessages': _showDeletedMessages,
       'emojiSkinTone': _emojiSkinTone.id,
       'shareOnlineStatus': _shareOnlineStatus,
       'showMoreErrorMessages': _showMoreErrorMessages,

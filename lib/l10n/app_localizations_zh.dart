@@ -1501,6 +1501,17 @@ class AppLocalizationsZh extends AppLocalizations {
       'Format **bold**, _italic_, `code` and more when sending';
 
   @override
+  String get settingsShowDeletedMessages => 'Show deleted messages';
+
+  @override
+  String get settingsShowDeletedMessagesDescription =>
+      'Leave a note in the chat where a message was deleted';
+
+  @override
+  String get settingsShowDeletedMessagesSaveFailed =>
+      'Could not save deleted messages setting';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override
@@ -3194,6 +3205,29 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messagePreviewDeleted => 'Message deleted';
+
+  @override
+  String get messageDeletedByYou => 'You deleted a message';
+
+  @override
+  String messageDeletedOthersByYou(String sender) {
+    return 'You deleted $sender\'s message';
+  }
+
+  @override
+  String messageDeletedOwnBy(String name) {
+    return '$name deleted a message';
+  }
+
+  @override
+  String messageDeletedOthersBy(String name, String sender) {
+    return '$name deleted $sender\'s message';
+  }
+
+  @override
+  String messageDeletedWithReason(String deletion, String reason) {
+    return '$deletion. Reason: $reason';
+  }
 
   @override
   String get messagePreviewIncomingCall => 'Incoming call';
@@ -5606,6 +5640,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       '发送时格式化 **粗体**、_斜体_、`代码` 等';
 
   @override
+  String get settingsShowDeletedMessages => '显示已删除的消息';
+
+  @override
+  String get settingsShowDeletedMessagesDescription => '在聊天中被删除的消息处留下提示';
+
+  @override
+  String get settingsShowDeletedMessagesSaveFailed => '无法保存已删除消息设置';
+
+  @override
   String get settingsPrivacy => '隐私';
 
   @override
@@ -7228,6 +7271,29 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messagePreviewDeleted => '消息已删除';
+
+  @override
+  String get messageDeletedByYou => '你删除了一条消息';
+
+  @override
+  String messageDeletedOthersByYou(String sender) {
+    return '你删除了 $sender 的消息';
+  }
+
+  @override
+  String messageDeletedOwnBy(String name) {
+    return '$name 删除了一条消息';
+  }
+
+  @override
+  String messageDeletedOthersBy(String name, String sender) {
+    return '$name 删除了 $sender 的消息';
+  }
+
+  @override
+  String messageDeletedWithReason(String deletion, String reason) {
+    return '$deletion，原因：$reason';
+  }
 
   @override
   String get messagePreviewIncomingCall => '来电';

@@ -1073,6 +1073,9 @@
   "settingsChat": "Chat",
   "settingsTreatMessagesAsMarkdown": "Treat messages as Markdown",
   "settingsTreatMessagesAsMarkdownDescription": "Format **bold**, _italic_, `code` and more when sending",
+  "settingsShowDeletedMessages": "Show deleted messages",
+  "settingsShowDeletedMessagesDescription": "Leave a note in the chat where a message was deleted",
+  "settingsShowDeletedMessagesSaveFailed": "Could not save deleted messages setting",
   "settingsPrivacy": "Privacy",
   "settingsShareOnlineStatus": "Share online status",
   "settingsShareOnlineStatusDescription": "Let people see when you are online or idle. When off, you appear offline",
@@ -2023,6 +2026,52 @@
   "messagePreviewDeleted": "Message deleted",
   "@messagePreviewDeleted": {
     "description": "Preview of a deleted message."
+  },
+  "messageDeletedByYou": "You deleted a message",
+  "@messageDeletedByYou": {
+    "description": "Shown in the timeline where the user deleted their own message."
+  },
+  "messageDeletedOthersByYou": "You deleted {sender}'s message",
+  "@messageDeletedOthersByYou": {
+    "description": "Shown in the timeline where the user deleted someone else's message.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "messageDeletedOwnBy": "{name} deleted a message",
+  "@messageDeletedOwnBy": {
+    "description": "Shown in the timeline where someone deleted their own message.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "messageDeletedOthersBy": "{name} deleted {sender}'s message",
+  "@messageDeletedOthersBy": {
+    "description": "Shown in the timeline where someone, usually a moderator, deleted another person's message.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "sender": {
+        "type": "String"
+      }
+    }
+  },
+  "messageDeletedWithReason": "{deletion}. Reason: {reason}",
+  "@messageDeletedWithReason": {
+    "description": "A deleted message note followed by the reason the deleter gave.",
+    "placeholders": {
+      "deletion": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
   },
   "messagePreviewIncomingCall": "Incoming call",
   "@messagePreviewIncomingCall": {

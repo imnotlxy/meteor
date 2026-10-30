@@ -93,6 +93,22 @@ void main() {
 
     expect(settings.sendMessageShortcut, SendMessageShortcut.enter);
   });
+  test(
+    'deleted messages are shown by default and the choice persists',
+    () async {
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+      expect(settings.showDeletedMessages, isTrue);
+
+      await settings.setShowDeletedMessages(false);
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved['showDeletedMessages'], isFalse);
+
+      final restored = AppSettingsController(dataDir: dataDir.path);
+      await restored.load();
+      expect(restored.showDeletedMessages, isFalse);
+    },
+  );
 
   test('emoji skin tone defaults to yellow and is persisted', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);

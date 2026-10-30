@@ -4,6 +4,7 @@ use super::{
     backwards_pagination::BackwardsPagination,
     pinned_messages::{self, pinned_event_id_set},
     reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
+    redactions::{clear_redactions, resolve_redactions},
     rooms::{push_room_list_update, push_room_summary_update},
     send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
     session::{
@@ -352,7 +353,15 @@ pub(super) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData
             _ => None,
         }
     }?;
-    timeline.messages.read().await.last().cloned()
+    // The room list keeps previewing the latest message that is still there.
+    timeline
+        .messages
+        .read()
+        .await
+        .iter()
+        .rev()
+        .find(|message| message.redaction.is_none())
+        .cloned()
 }
 
 pub(super) async fn cached_latest_event_id(room_id: &str) -> Option<OwnedEventId> {
@@ -380,6 +389,7 @@ pub(super) async fn clear_room_timelines() {
     super::rooms::clear_locally_read_events().await;
     typing::forget_typing_users();
     clear_reaction_shortcodes();
+    clear_redactions();
     timeline_snapshot::clear();
 }
 
@@ -676,6 +686,7 @@ async fn track_timeline(
     let mut send_queue_paused = is_send_queue_paused(&room);
     let own_user_id = room.own_user_id().to_owned();
     resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref)).await;
+    resolve_redactions(&room, items.iter().map(AsRef::as_ref)).await;
     let initial_messages = timeline_items_to_chat_messages(
         &items,
         permissions,
@@ -741,9 +752,25 @@ async fn track_timeline(
             let next_permissions = room_message_permissions(&stream_room).await;
             let next_pinned_event_ids = pinned_event_id_set(&stream_room);
             let next_send_queue_paused = is_send_queue_paused(&stream_room);
+            // A redaction the event cache had not applied yet when its message
+            // was projected is named only now, so the shown message changes
+            // without a diff.
+            let resolved_redactions = resolve_redactions(
+                &stream_room,
+                items
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain(timeline_diff_items(&diffs)),
+            )
+            .await;
             let needs_reprojection = next_permissions != permissions
                 || next_pinned_event_ids != pinned_event_ids
-                || next_send_queue_paused != send_queue_paused;
+                || next_send_queue_paused != send_queue_paused
+                || items.iter().any(|item| {
+                    item.as_event()
+                        .and_then(|event| event.event_id())
+                        .is_some_and(|event_id| resolved_redactions.contains(event_id))
+                });
             permissions = next_permissions;
             pinned_event_ids = next_pinned_event_ids;
             send_queue_paused = next_send_queue_paused;

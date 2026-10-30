@@ -16,6 +16,7 @@ mod presence;
 mod preview_emoticons;
 mod push;
 mod reaction_shortcodes;
+mod redactions;
 mod room_events;
 mod room_latest_message;
 mod room_media_history;

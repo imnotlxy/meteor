@@ -328,7 +328,15 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   SyncState? _lastSyncState;
   PinnedMessages? _pinnedMessages;
   PinnedBannerSelection _pinnedBannerSelection = PinnedBannerSelection.empty;
+
+  /// What the list shows: [_timelineMessages] without the deleted messages
+  /// the user chose to hide.
   List<ChatMessage> _messages = [];
+
+  /// Everything the shown timeline holds. Replies and drafts are resolved
+  /// against it, so a hidden deleted message still reads as deleted there.
+  List<ChatMessage> _timelineMessages = [];
+  bool _showDeletedMessages = true;
   late final StreamSubscription<TypingUsers> _typingUsersSubscription;
   late StreamSubscription<RoomSummary> _roomUpdatesSubscription;
 
@@ -478,6 +486,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final showDeletedMessages =
+        AppSettingsScope.maybeOf(context)?.showDeletedMessages ?? true;
+    if (showDeletedMessages != _showDeletedMessages) {
+      _showDeletedMessages = showDeletedMessages;
+      // Not applied right away: it notifies the selection's listeners, which
+      // must not rebuild while this page is building.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        // A timeline still loading is filtered once its messages arrive.
+        if (mounted && !_isLoading) {
+          _applyMessagesSnapshot(_timelineMessages);
+        }
+      });
+    }
     // Showing a draft may resolve its target with localized text.
     if (!_hasShownInitialDraft) {
       _hasShownInitialDraft = true;
@@ -751,7 +772,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   /// The loaded message with [eventId], or a stand-in that keeps the reply or
   /// edit relation until the real message is known.
   ChatMessage _draftTargetMessage(String eventId) {
-    for (final message in _messages) {
+    for (final message in _timelineMessages) {
       if (message.eventId == eventId) {
         _unresolvedDraftTargetEventId = null;
         return message;
@@ -804,7 +825,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (eventId == null) {
       return;
     }
-    for (final message in _messages) {
+    for (final message in _timelineMessages) {
       if (message.eventId == eventId) {
         _replaceDraftTarget(message, isResolved: true);
         return;
@@ -1213,6 +1234,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _scrollToJump(_PendingJump.event(eventId));
       return;
     }
+    if (_timelineMessages.any(
+      (message) => message.eventId == eventId && message.isDeleted,
+    )) {
+      return;
+    }
     final liveMessages = _isFocused ? _liveTimeline.readMessages() : null;
     if (liveMessages?.any((message) => message.eventId == eventId) ?? false) {
       _returnToLive(jump: _PendingJump.event(eventId, animate: false));
@@ -1356,6 +1382,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     } else if (!_isLoading) {
       setState(() {
         _messages = [];
+        _timelineMessages = [];
         _messageExtentRevision++;
         _messageDataRevision++;
         _isLoading = true;
@@ -1515,11 +1542,23 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   /// object identity, the kind of change can be classified cheaply and the
   /// same follow-up behaviour as the old per-diff handlers is preserved.
   void _applyMessagesSnapshot(
-    List<ChatMessage> messages, {
+    List<ChatMessage> timelineMessages, {
     bool jumpToBottom = false,
   }) {
+    final previousTimelineMessages = _timelineMessages;
+    _timelineMessages = timelineMessages;
+    final messages = _showDeletedMessages
+        ? timelineMessages
+        : timelineMessages.where((message) => !message.isDeleted).toList();
     final change = _classifyMessageListChange(_messages, messages);
     if (change == _MessageListChange.unchanged && !_isLoading) {
+      // Only hidden deleted messages changed, yet replies and the draft may
+      // point at them.
+      if (!_isSameMessageList(previousTimelineMessages, timelineMessages)) {
+        setState(() => _messageDataRevision++);
+        _resolveDraftTargetFromTimeline();
+        _resolveMissingReplyBackfillTargets();
+      }
       return;
     }
 
@@ -1556,6 +1595,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
       _onFocusedTimelineScroll();
     });
+  }
+
+  static bool _isSameMessageList(
+    List<ChatMessage> previous,
+    List<ChatMessage> next,
+  ) {
+    if (previous.length != next.length) {
+      return false;
+    }
+    for (var index = 0; index < next.length; index++) {
+      if (!identical(previous[index], next[index])) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static _MessageListChange _classifyMessageListChange(
@@ -1818,7 +1872,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     bool resetBackfillBudget = false,
   }) {
     final unresolvedEventIds = eventIds
-        .where((eventId) => !_hasMessageWithEventId(eventId))
+        .where((eventId) => !_timelineHasMessageWithEventId(eventId))
         .toSet();
     if (unresolvedEventIds.isEmpty) {
       return;
@@ -1849,7 +1903,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   void _resolveMissingReplyBackfillTargets() {
-    _missingReplyEventIds.removeWhere(_hasMessageWithEventId);
+    _missingReplyEventIds.removeWhere(_timelineHasMessageWithEventId);
     if (_missingReplyEventIds.isEmpty) {
       _isBackfillingMissingReplies = false;
       _missingReplyBackfillPagesRequested = 0;
@@ -1864,6 +1918,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   bool _hasMessageWithEventId(String eventId) {
     return _messages.any((message) => message.eventId == eventId);
+  }
+
+  bool _timelineHasMessageWithEventId(String eventId) {
+    return _timelineMessages.any((message) => message.eventId == eventId);
   }
 
   int get _previousMessagesPageSize {
@@ -3513,6 +3571,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                             threadRootEventId: widget.threadRootEventId,
                             focusedEventId: _focusedTimeline?.focusedEventId,
                             messages: _messages,
+                            replyTargets: _timelineMessages,
                             extentRevision: _messageExtentRevision,
                             messageRevision: _messageDataRevision,
                             interactionRevision: _messageInteractionRevision,

@@ -641,6 +641,25 @@ class _GeneralSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setShowDeletedMessages(
+    BuildContext context,
+    AppSettingsController settings,
+    bool showDeletedMessages,
+  ) async {
+    try {
+      await settings.setShowDeletedMessages(showDeletedMessages);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsShowDeletedMessagesSaveFailed,
+        details: '$error',
+      );
+    }
+  }
+
   Future<void> _setEmojiSkinTone(
     BuildContext context,
     AppSettingsController settings,
@@ -779,6 +798,14 @@ class _GeneralSettingsPage extends StatelessWidget {
                   onSelected: (shortcut) =>
                       _setSendMessageShortcut(context, settings, shortcut),
                 ),
+              SwitchListTile(
+                secondary: const Icon(Icons.auto_delete_outlined),
+                title: Text(l10n.settingsShowDeletedMessages),
+                subtitle: Text(l10n.settingsShowDeletedMessagesDescription),
+                value: settings.showDeletedMessages,
+                onChanged: (value) =>
+                    _setShowDeletedMessages(context, settings, value),
+              ),
               _EmojiSkinToneSetting(
                 selected: settings.emojiSkinTone,
                 onSelected: (tone) =>

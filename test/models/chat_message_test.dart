@@ -16,6 +16,9 @@ ChatMessage _message({String body = '', String? fileSource}) => ChatMessage(
 );
 
 final l10n = lookupAppLocalizations(const Locale('en'));
+final zhHans = lookupAppLocalizations(
+  const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+);
 
 void main() {
   group('ChatMessage.hasAttachment', () {
@@ -195,5 +198,122 @@ void main() {
       'isSpoiler': true,
     });
     expect(item.isSpoiler, isTrue);
+  });
+
+  group('a deleted message', () {
+    ChatMessage deleted({
+      required ChatRedaction redaction,
+      bool isMe = false,
+    }) => ChatMessage(
+      id: 'deleted',
+      isSystem: true,
+      senderId: isMe ? '@me:localhost' : '@bob:localhost',
+      senderName: isMe ? 'Me' : 'Bob',
+      body: '',
+      isMe: isMe,
+      redaction: redaction,
+      timestamp: DateTime(2026),
+    );
+
+    test('names a sender who deleted their own message', () {
+      final message = deleted(
+        redaction: const ChatRedaction(
+          redactedById: '@bob:localhost',
+          redactedByName: 'Bob',
+        ),
+      );
+
+      expect(message.displayBody(l10n), 'Bob deleted a message');
+    });
+
+    test('names the moderator, the sender and the reason', () {
+      final message = deleted(
+        redaction: const ChatRedaction(
+          redactedById: '@carol:localhost',
+          redactedByName: 'Carol',
+          reason: 'Off topic',
+        ),
+      );
+
+      expect(
+        message.displayBody(l10n),
+        "Carol deleted Bob's message. Reason: Off topic",
+      );
+      expect(message.displayBody(zhHans), 'Carol 删除了 Bob 的消息，原因：Off topic');
+    });
+
+    test('speaks to the user about their own deletions', () {
+      const byMe = ChatRedaction(
+        redactedById: '@me:localhost',
+        redactedByName: 'Me',
+        isRedactedByMe: true,
+      );
+
+      expect(
+        deleted(redaction: byMe, isMe: true).displayBody(l10n),
+        'You deleted a message',
+      );
+      expect(
+        deleted(redaction: byMe, isMe: true).displayBody(zhHans),
+        '你删除了一条消息',
+      );
+      expect(
+        deleted(redaction: byMe).displayBody(l10n),
+        "You deleted Bob's message",
+      );
+    });
+
+    test('falls back to a plain note when the deleter is unknown', () {
+      final message = deleted(redaction: const ChatRedaction());
+
+      expect(message.displayBody(l10n), 'Message deleted');
+    });
+
+    test('is quoted in replies as deleted', () {
+      final message = deleted(
+        redaction: const ChatRedaction(
+          redactedById: '@bob:localhost',
+          redactedByName: 'Bob',
+        ),
+      );
+
+      expect(message.previewText(l10n), 'Message deleted');
+    });
+
+    test('decodes its redaction', () {
+      final message = ChatMessage.fromJson({
+        'id': 'deleted',
+        'eventId': r'$deleted',
+        'isSystem': true,
+        'senderId': '@bob:localhost',
+        'senderName': 'Bob',
+        'body': '',
+        'timestampMillis': 0,
+        'isMe': false,
+        'canDelete': false,
+        'canEdit': false,
+        'canForward': false,
+        'isPinned': false,
+        'canPin': false,
+        'isEdited': false,
+        'isVoiceMessage': false,
+        'isUnableToDecrypt': false,
+        'isSticker': false,
+        'isSpoiler': false,
+        'reactions': <Object>[],
+        'readReceiptUserIds': <Object>[],
+        'audioWaveform': <Object>[],
+        'redaction': {
+          'redactedById': '@carol:localhost',
+          'redactedByName': 'Carol',
+          'isRedactedByMe': false,
+          'reason': 'Spam',
+        },
+      });
+
+      expect(message.isDeleted, isTrue);
+      expect(message.redaction?.redactedById, '@carol:localhost');
+      expect(message.redaction?.reason, 'Spam');
+    });
   });
 }

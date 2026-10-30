@@ -7,6 +7,9 @@ class _MessageList extends StatefulWidget {
   /// The event the shown focused timeline was loaded around, if any.
   final String? focusedEventId;
   final List<ChatMessage> messages;
+
+  /// The messages a reply can quote, which include hidden deleted ones.
+  final List<ChatMessage> replyTargets;
   final int extentRevision;
   final int messageRevision;
   final int interactionRevision;
@@ -44,6 +47,7 @@ class _MessageList extends StatefulWidget {
     required this.threadRootEventId,
     this.focusedEventId,
     required this.messages,
+    required this.replyTargets,
     required this.extentRevision,
     required this.messageRevision,
     required this.interactionRevision,
@@ -1063,19 +1067,19 @@ class _MessageListState extends State<_MessageList> {
   }
 
   Map<String, ChatMessage> _messagesByEventId() {
-    if (identical(_replyLookupSource, widget.messages) &&
+    if (identical(_replyLookupSource, widget.replyTargets) &&
         _replyLookupRevision == widget.messageRevision) {
       return _replyLookupByEventId;
     }
 
     final lookup = <String, ChatMessage>{};
-    for (final message in widget.messages) {
+    for (final message in widget.replyTargets) {
       final eventId = message.eventId;
       if (eventId != null) {
         lookup[eventId] = message;
       }
     }
-    _replyLookupSource = widget.messages;
+    _replyLookupSource = widget.replyTargets;
     _replyLookupRevision = widget.messageRevision;
     _replyLookupByEventId = lookup;
     return lookup;
