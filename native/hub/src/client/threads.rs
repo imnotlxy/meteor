@@ -10,6 +10,7 @@ use crate::error::{HubError, HubResult};
 use futures_util::future::join_all;
 use matrix_sdk::{
     Room,
+    deserialized_responses::TimelineEvent,
     room::{IncludeRelations, RelationsOptions},
     ruma::{
         OwnedEventId, RoomId,
@@ -139,6 +140,14 @@ async fn fetch_latest_reply(
     };
     let relations = room.relations(root_event_id.clone(), options).await.ok()?;
     let event = relations.chunk.into_iter().next()?;
+    timeline_event_preview(room, &event).await
+}
+
+/// One-line preview of an event loaded outside a timeline.
+pub(super) async fn timeline_event_preview(
+    room: &Room,
+    event: &TimelineEvent,
+) -> Option<ThreadEventPreviewData> {
     let sender = event.sender()?;
     let sender_profile = match room.get_member_no_sync(&sender).await.ok().flatten() {
         Some(member) => TimelineDetails::Ready(Profile {

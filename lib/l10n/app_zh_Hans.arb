@@ -941,5 +941,9 @@
   "shortcutsImageViewerSection": "图片查看器",
   "shortcutsPreviousNextImage": "上一张或下一张图片",
   "roomSwitcherHint": "跳转到会话",
-  "roomSwitcherNoResults": "没有匹配的会话"
+  "roomSwitcherNoResults": "没有匹配的会话",
+  "composeDraftTargetSender": "一条消息",
+  "roomTileDraftPrefix": "草稿：",
+  "composePendingEdit": "有一条编辑未提交",
+  "composeContinueEdit": "继续编辑"
 }

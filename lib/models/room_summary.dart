@@ -29,6 +29,9 @@ class RoomSummary {
   /// Display names of the members the server picked to describe the room.
   final List<String> heroNames;
 
+  /// One-line preview of the unsent draft in the main timeline.
+  final String? draftPreview;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -45,6 +48,7 @@ class RoomSummary {
     this.directUserId,
     this.aliases = const [],
     this.heroNames = const [],
+    this.draftPreview,
   });
 
   /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
@@ -68,6 +72,7 @@ class RoomSummary {
       directUserId: json.stringOrNull('directUserId'),
       aliases: json.stringList('aliases'),
       heroNames: json.stringList('heroNames'),
+      draftPreview: json.stringOrNull('draftPreview'),
     );
   }
 
@@ -91,6 +96,7 @@ class RoomSummary {
     String? directUserId,
     List<String>? aliases,
     List<String>? heroNames,
+    String? draftPreview,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -108,6 +114,7 @@ class RoomSummary {
       directUserId: directUserId ?? this.directUserId,
       aliases: aliases ?? this.aliases,
       heroNames: heroNames ?? this.heroNames,
+      draftPreview: draftPreview ?? this.draftPreview,
     );
   }
 }

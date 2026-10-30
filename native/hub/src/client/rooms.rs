@@ -1,6 +1,7 @@
 //! Room summaries, membership, creation, and room-list refreshes.
 
 use super::{
+    drafts::room_draft_preview,
     room_latest_message::build_last_message,
     session::current_client,
     spaces::{
@@ -185,6 +186,11 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     let last_message = build_last_message(room, &id).await;
 
     let (unread_count, unread_mentions_count) = unread_counts(room, &id).await;
+    let draft_preview = if is_invited {
+        None
+    } else {
+        room_draft_preview(room).await
+    };
 
     let aliases = room
         .canonical_alias()
@@ -217,6 +223,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         direct_user_id,
         aliases,
         hero_names,
+        draft_preview,
     })
 }
 

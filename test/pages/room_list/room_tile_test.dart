@@ -93,6 +93,41 @@ void main() {
     Future<void> pumpPreviewTile(WidgetTester tester, RoomSummary room) =>
         tester.runAsync(() => pumpTile(tester, room));
 
+    testWidgets('a draft replaces the last message, prefixed in the error '
+        'color', (tester) async {
+      await pumpPreviewTile(
+        tester,
+        RoomSummary(
+          id: '!r:localhost',
+          name: 'Room',
+          lastMessage: RoomMessageBrief(
+            preview: const MessagePreview(
+              type: MessagePreviewType.text,
+              body: 'old',
+            ),
+            timestamp: DateTime(2026, 10, 29),
+            senderId: '@bob:localhost',
+            senderName: 'Bob',
+          ),
+          draftPreview: 'see you',
+        ),
+      );
+
+      final preview = tester
+          .widgetList<RichText>(find.byType(RichText))
+          .firstWhere((text) => text.text.toPlainText().startsWith('Draft: '));
+      expect(preview.text.toPlainText(), 'Draft: see you');
+      TextSpan? prefix;
+      preview.text.visitChildren((span) {
+        if (span is TextSpan && span.text == 'Draft: ') prefix = span;
+        return prefix == null;
+      });
+      final colorScheme = Theme.of(tester.element(find.byType(RoomTile)))
+          .colorScheme;
+      expect(prefix?.style?.color, colorScheme.error);
+      expect(find.textContaining('Bob: '), findsNothing);
+    });
+
     String previewText(WidgetTester tester) => tester
         .widgetList<RichText>(find.byType(RichText))
         .map((text) => text.text.toPlainText())

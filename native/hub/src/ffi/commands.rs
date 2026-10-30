@@ -8,8 +8,8 @@
 use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
-    ChatMessageData, ImagePackImageData, RoomMediaItemData, RoomMediaPageDirection,
-    SpaceJoinActionData,
+    ChatMessageData, ComposerDraftData, ComposerDraftSlotData, ImagePackImageData,
+    RoomMediaItemData, RoomMediaPageDirection, SpaceJoinActionData,
 };
 use crate::error::HubError;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -191,6 +191,28 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             CommandOutput::json(
                 &client::thread_latest_reply(&a.room_id, &a.thread_root_event_id).await?,
             )
+        }
+        "load_composer_draft" => {
+            let a: DraftArgs = parse(args)?;
+            CommandOutput::json(
+                &client::load_composer_draft(&a.room_id, a.thread_root_event_id.as_deref(), a.slot)
+                    .await?,
+            )
+        }
+        "save_composer_draft" => {
+            let a: SaveDraftArgs = parse(args)?;
+            client::save_composer_draft(
+                &a.location.room_id,
+                a.location.thread_root_event_id.as_deref(),
+                a.location.slot,
+                a.draft,
+            )
+            .await
+            .unit()
+        }
+        "room_event_preview" => {
+            let a: RoomEventPreviewArgs = parse(args)?;
+            CommandOutput::json(&client::room_event_preview(&a.room_id, &a.event_id).await?)
         }
         "retry_room_decryption" => {
             let a: RoomArgs = parse(args)?;
@@ -924,6 +946,31 @@ impl FocusedTimelineArgs {
 struct ThreadArgs {
     room_id: String,
     thread_root_event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftArgs {
+    room_id: String,
+    #[serde(default)]
+    thread_root_event_id: Option<String>,
+    #[serde(default)]
+    slot: ComposerDraftSlotData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveDraftArgs {
+    #[serde(flatten)]
+    location: DraftArgs,
+    draft: ComposerDraftData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomEventPreviewArgs {
+    room_id: String,
+    event_id: String,
 }
 
 #[derive(Deserialize)]

@@ -338,8 +338,39 @@ class _Content extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 2),
-        _LastMessageText(roomId: room.id, message: room.lastMessage),
+        if (room.draftPreview case final draft?)
+          _DraftText(draft: draft)
+        else
+          _LastMessageText(roomId: room.id, message: room.lastMessage),
       ],
+    );
+  }
+}
+
+/// Unsent text of the room's composer, which replaces the last message
+/// preview like in most chat apps.
+class _DraftText extends StatelessWidget {
+  final String draft;
+
+  const _DraftText({required this.draft});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: context.l10n.roomTileDraftPrefix,
+            style: TextStyle(color: colorScheme.error),
+          ),
+          TextSpan(text: draft),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: colorScheme.onSurfaceVariant),
     );
   }
 }

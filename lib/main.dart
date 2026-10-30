@@ -15,6 +15,7 @@ import 'package:meteor/services/notification_coordinator.dart'
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -129,12 +130,16 @@ class _MainAppState extends State<MainApp> {
       onStateChange: (state) {
         _notificationCoordinator.setLifecycle(state);
         _ownPresenceReporter.setLifecycle(state);
+        if (state != AppLifecycleState.resumed) {
+          unawaited(ComposerDraftRegistry.instance.flushAll());
+        }
       },
       onResume: () {
         unawaited(_reconnectSyncIfNeeded());
         unawaited(_settings.refreshSystemAccentColor());
       },
       onExitRequested: () async {
+        await ComposerDraftRegistry.instance.flushAll();
         await _notificationCoordinator.stop();
         return AppExitResponse.exit;
       },

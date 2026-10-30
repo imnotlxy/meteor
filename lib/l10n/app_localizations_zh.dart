@@ -3649,6 +3649,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomSwitcherNoResults => 'No matching rooms';
+
+  @override
+  String get composeDraftTargetSender => 'a message';
+
+  @override
+  String get roomTileDraftPrefix => 'Draft: ';
+
+  @override
+  String get composePendingEdit => 'An edit is not saved yet';
+
+  @override
+  String get composeContinueEdit => 'Continue editing';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -7164,4 +7176,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomSwitcherNoResults => '没有匹配的会话';
+
+  @override
+  String get composeDraftTargetSender => '一条消息';
+
+  @override
+  String get roomTileDraftPrefix => '草稿：';
+
+  @override
+  String get composePendingEdit => '有一条编辑未提交';
+
+  @override
+  String get composeContinueEdit => '继续编辑';
 }

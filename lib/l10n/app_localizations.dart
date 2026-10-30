@@ -5798,6 +5798,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No matching rooms'**
   String get roomSwitcherNoResults;
+
+  /// Stands in for the sender in "Replying to {name}" when a restored draft's target message is not loaded.
+  ///
+  /// In en, this message translates to:
+  /// **'a message'**
+  String get composeDraftTargetSender;
+
+  /// Prefix before an unsent draft in the room list preview.
+  ///
+  /// In en, this message translates to:
+  /// **'Draft: '**
+  String get roomTileDraftPrefix;
+
+  /// Banner above the composer when an edit failed to send while another message was being written.
+  ///
+  /// In en, this message translates to:
+  /// **'An edit is not saved yet'**
+  String get composePendingEdit;
+
+  /// Action in the pending edit banner that switches the composer to the edit.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue editing'**
+  String get composeContinueEdit;
 }
 
 class _AppLocalizationsDelegate

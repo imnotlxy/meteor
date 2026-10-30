@@ -25,6 +25,9 @@ class _ComposeBar extends StatelessWidget {
   final VoidCallback onCancelReply;
   final VoidCallback onCancelEdit;
 
+  /// Set while an edit whose send failed waits in the edit slot.
+  final VoidCallback? onResumePendingEdit;
+
   const _ComposeBar({
     required this.textController,
     required this.focusNode,
@@ -49,6 +52,7 @@ class _ComposeBar extends StatelessWidget {
     required this.onOpenImagePacks,
     required this.onCancelReply,
     required this.onCancelEdit,
+    this.onResumePendingEdit,
   });
 
   @override
@@ -69,6 +73,11 @@ class _ComposeBar extends StatelessWidget {
                   suggestions: mentionSuggestions,
                   onSelected: onSelectMention,
                 ),
+                const SizedBox(height: 8),
+              ],
+              if (onResumePendingEdit case final onResume?
+                  when editingMessage == null) ...[
+                _PendingEditBanner(onPressed: onResume),
                 const SizedBox(height: 8),
               ],
               if (editingMessage != null) ...[
@@ -287,6 +296,65 @@ class _ComposeModePreview extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A quiet reminder of an uncommitted edit, shown instead of taking over the
+/// composer while the user is writing another message.
+class _PendingEditBanner extends StatelessWidget {
+  final VoidCallback onPressed;
+
+  const _PendingEditBanner({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final l10n = context.l10n;
+
+    return Material(
+      color: colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            children: [
+              Icon(
+                Icons.edit_note_rounded,
+                size: 18,
+                color: colorScheme.tertiary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: l10n.composePendingEdit),
+                      const TextSpan(text: ' · '),
+                      TextSpan(
+                        text: l10n.composeContinueEdit,
+                        style: TextStyle(
+                          color: colorScheme.tertiary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

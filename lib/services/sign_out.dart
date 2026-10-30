@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/presence_store.dart';
@@ -83,6 +84,7 @@ void resetAccountScopedCaches() {
   MxcImageCache.instance.clear();
   Avatar.clearCache();
   clearChatRoomCaches();
+  ComposerDraftRegistry.instance.clear();
 }
 
 /// Makes the app-wide [SignOutController] available below the app root.

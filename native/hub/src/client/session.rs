@@ -20,7 +20,7 @@ use super::{
 use crate::dto::{
     LoginResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse, SsoIdentityProvider,
 };
-use crate::error::HubError;
+use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::events;
 use matrix_sdk::{
     Client, ClientBuilder, SessionChange, SessionTokens, ThreadingSupport,
@@ -44,8 +44,12 @@ use matrix_sdk::{
 };
 use once_cell::sync::Lazy;
 use std::{
+    future::Future,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -62,6 +66,9 @@ static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None
 /// Run one at a time, none of them can tear down or overwrite a session that
 /// another one just installed.
 static SESSION_SWITCH: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+/// Changes with every write to [`CLIENT`], under its write lock, so that a
+/// command can tell that the session it was issued in has been replaced.
+static SESSION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(|| RwLock::new(None));
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
@@ -393,7 +400,7 @@ async fn clear_existing_session() {
 /// way out of a session ends here, so no path can leave stale state behind.
 async fn teardown_local_session_at(dir: PathBuf) {
     stop_sync().await;
-    CLIENT.write().await.take();
+    replace_client(&mut *CLIENT.write().await, None);
     clear_room_timelines().await;
     clear_space_state();
     clear_verification_state().await;
@@ -1074,7 +1081,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     clear_presence_state();
 
     let mut client_guard = CLIENT.write().await;
-    *client_guard = Some(client.clone());
+    replace_client(&mut client_guard, Some(client.clone()));
     drop(client_guard);
 
     let cancel = CancellationToken::new();
@@ -1176,6 +1183,64 @@ pub(super) fn running_client() -> Option<Arc<Client>> {
     CLIENT.try_read().ok()?.as_ref().cloned()
 }
 
+fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {
+    *slot = client;
+    SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
+}
+
+tokio::task_local! {
+    static ISSUING_SESSION: u64;
+}
+
+/// The session commands issued right now belong to. Read it synchronously
+/// where the command is issued, not once it runs.
+pub fn current_session() -> u64 {
+    SESSION_GENERATION.load(Ordering::SeqCst)
+}
+
+/// Runs `command` as issued in `session`; see [`issuing_session_client`].
+pub async fn run_in_session<F: Future>(session: u64, command: F) -> F::Output {
+    ISSUING_SESSION.scope(session, command).await
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClientUnavailable {
+    NotLoggedIn,
+    SessionReplaced,
+}
+
+fn client_of_session(
+    slot: &Option<Arc<Client>>,
+    generation: u64,
+    issuing_session: Option<u64>,
+) -> Result<Arc<Client>, ClientUnavailable> {
+    if issuing_session.is_some_and(|session| session != generation) {
+        return Err(ClientUnavailable::SessionReplaced);
+    }
+    slot.clone().ok_or(ClientUnavailable::NotLoggedIn)
+}
+
+/// The client of the session the running command was issued in. Unlike
+/// [`current_client`], it fails once that session has been replaced, so that
+/// work queued by one account (e.g. a draft write) never lands in the store
+/// of the next.
+pub(super) async fn issuing_session_client() -> HubResult<Arc<Client>> {
+    let client_guard = CLIENT.read().await;
+    let issuing_session = ISSUING_SESSION.try_with(|session| *session).ok();
+    client_of_session(
+        &client_guard,
+        SESSION_GENERATION.load(Ordering::SeqCst),
+        issuing_session,
+    )
+    .map_err(|unavailable| match unavailable {
+        ClientUnavailable::NotLoggedIn => HubError::from("Not logged in"),
+        ClientUnavailable::SessionReplaced => HubError::new(
+            ErrorCode::Forbidden,
+            "The session the command was issued in has ended",
+        ),
+    })
+}
+
 pub(super) async fn current_client() -> Result<Arc<Client>, String> {
     let client_guard = CLIENT.read().await;
     let Some(client) = client_guard.as_ref().cloned() else {
@@ -1187,12 +1252,12 @@ pub(super) async fn current_client() -> Result<Arc<Client>, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CLIENT, DATA_DIR, SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
-        classify_restore_error, main_app_client_builder, sign_out_at,
+        CLIENT, ClientUnavailable, DATA_DIR, ISSUING_SESSION, SESSION_FILE, SESSION_SWITCH,
+        SessionValidity, classify_build_error, classify_restore_error, client_of_session,
+        current_session, main_app_client_builder, replace_client, run_in_session, sign_out_at,
     };
-    use matrix_sdk::Client;
     use matrix_sdk::{
-        SessionMeta, SessionTokens,
+        Client, SessionMeta, SessionTokens,
         authentication::matrix::MatrixSession,
         ruma::{UserId, owned_device_id, owned_user_id},
     };
@@ -1214,6 +1279,42 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("meteor-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[tokio::test]
+    async fn a_command_gets_no_client_once_its_session_was_replaced() {
+        let client = match Client::builder()
+            .homeserver_url(UNREACHABLE_HOMESERVER)
+            .build()
+            .await
+        {
+            Ok(client) => Some(Arc::new(client)),
+            Err(error) => panic!("building the client failed: {error:?}"),
+        };
+        assert!(client_of_session(&client, 5, Some(5)).is_ok());
+        assert!(client_of_session(&client, 5, None).is_ok());
+        assert_eq!(
+            client_of_session(&client, 6, Some(5)).err(),
+            Some(ClientUnavailable::SessionReplaced)
+        );
+        assert_eq!(
+            client_of_session(&None, 5, Some(5)).err(),
+            Some(ClientUnavailable::NotLoggedIn)
+        );
+    }
+
+    #[tokio::test]
+    async fn commands_carry_the_session_they_were_issued_in() {
+        let issued = current_session();
+        let mut slot = None;
+        replace_client(&mut slot, None);
+        assert!(current_session() > issued);
+        let seen = run_in_session(issued, async {
+            tokio::task::yield_now().await;
+            ISSUING_SESSION.try_with(|session| *session).ok()
+        })
+        .await;
+        assert_eq!(seen, Some(issued));
     }
 
     #[tokio::test]
@@ -1327,7 +1428,8 @@ mod tests {
         let client = signed_in_client(&dir, "leaving").await;
         let written = std::fs::write(dir.join(SESSION_FILE), "{}");
         assert!(written.is_ok(), "{written:?}");
-        *CLIENT.write().await = Some(client.clone());
+        replace_client(&mut *CLIENT.write().await, Some(client.clone()));
+        let signed_in_session = current_session();
 
         let remote_logout_attempted = Arc::new(AtomicBool::new(false));
         let attempted = remote_logout_attempted.clone();
@@ -1347,6 +1449,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(remote_logout_attempted.load(Ordering::SeqCst));
         assert!(CLIENT.read().await.is_none());
+        assert!(current_session() > signed_in_session);
         assert!(!session_file_left);
         assert!(!store_left);
         assert_eq!(LOGGED_OUT_ANNOUNCEMENTS.load(Ordering::SeqCst), 1);
@@ -1367,7 +1470,7 @@ mod tests {
         let leaving = signed_in_client(&dir, "leaving").await;
         let written = std::fs::write(dir.join(SESSION_FILE), "{}");
         assert!(written.is_ok(), "{written:?}");
-        *CLIENT.write().await = Some(leaving.clone());
+        replace_client(&mut *CLIENT.write().await, Some(leaving.clone()));
 
         let remote_logout_started = Arc::new(Notify::new());
         let homeserver_answers = Arc::new(Notify::new());
@@ -1410,7 +1513,7 @@ mod tests {
                 let stored = std::fs::create_dir_all(dir.join(DATA_DIR))
                     .and_then(|()| std::fs::write(dir.join(SESSION_FILE), "{}"));
                 assert!(stored.is_ok(), "{stored:?}");
-                *CLIENT.write().await = Some(next);
+                replace_client(&mut *CLIENT.write().await, Some(next));
             })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1419,7 +1522,12 @@ mod tests {
             assert!(task.await.is_ok());
         }
 
-        let installed = CLIENT.write().await.take();
+        let installed = {
+            let mut client_guard = CLIENT.write().await;
+            let installed = client_guard.clone();
+            replace_client(&mut client_guard, None);
+            installed
+        };
         let session_file_left = dir.join(SESSION_FILE).exists();
         let store_left = dir.join(DATA_DIR).exists();
         let _ = std::fs::remove_dir_all(&dir);

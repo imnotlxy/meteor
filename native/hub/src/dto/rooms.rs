@@ -22,6 +22,8 @@ pub struct RoomSummaryData {
     pub aliases: Vec<String>,
     /// Display names of the members the server picked to describe the room.
     pub hero_names: Vec<String>,
+    /// One-line preview of the unsent draft in the room's main timeline.
+    pub draft_preview: Option<String>,
 }
 
 #[derive(Serialize)]

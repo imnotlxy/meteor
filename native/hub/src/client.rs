@@ -4,6 +4,7 @@ mod account;
 mod blurhash;
 mod devices;
 mod discovery;
+mod drafts;
 mod image_packs;
 mod media;
 mod messages;
@@ -35,6 +36,7 @@ pub use account::{
 };
 pub use devices::{delete_device, list_devices, rename_device};
 pub use discovery::{discover_public_rooms, join_discovered_room, search_direct_chat_users};
+pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
 pub use image_packs::{
     add_image_to_user_pack, image_packs, remove_image_from_user_pack, send_sticker,
     set_image_pack_enabled_globally, upload_image_to_user_pack,
@@ -60,8 +62,8 @@ pub use rooms::{
     unban_user_from_room,
 };
 pub use session::{
-    configure_app_data_dir, login, logout, oauth_abort_login, oauth_complete_from_redirect,
-    oauth_login, probe_login_types,
+    configure_app_data_dir, current_session, login, logout, oauth_abort_login,
+    oauth_complete_from_redirect, oauth_login, probe_login_types, run_in_session,
 };
 pub use spaces::{
     add_rooms_to_space, close_space_room_list, create_space, current_space_list, join_space_room,

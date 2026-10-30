@@ -23,7 +23,8 @@ use matrix_sdk::{
     ruma::{
         EventId, MilliSecondsSinceUnixEpoch, UInt, UserId,
         events::{
-            AnyMessageLikeEventContent, Mentions, MessageLikeEventType,
+            AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, Mentions,
+            MessageLikeEventType, SyncMessageLikeEvent,
             poll::{
                 start::PollKind,
                 unstable_end::UnstablePollEndEventContent,
@@ -422,11 +423,16 @@ pub async fn edit_room_message(
 
     let event_id = matrix_sdk::ruma::EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
-    let item = room_timeline
-        .timeline
-        .item_by_event_id(&event_id)
-        .await
-        .ok_or_else(|| "Message is not available in the timeline".to_string())?;
+    let Some(item) = room_timeline.timeline.item_by_event_id(&event_id).await else {
+        return edit_event_outside_timeline(
+            &room_timeline.timeline,
+            &event_id,
+            body,
+            formatted_body,
+            &mentions,
+        )
+        .await;
+    };
     let msgtype = item
         .content()
         .as_message()
@@ -440,6 +446,45 @@ pub async fn edit_room_message(
         .edit(&item.identifier(), edited_content)
         .await
         .map_err(|error| HubError::sdk("Failed to edit message", &error))
+}
+
+/// Edits a message the timeline has not loaded, such as the target of an edit
+/// draft restored after a restart, by fetching it from the event cache or the
+/// homeserver. The edit still goes through the send queue.
+async fn edit_event_outside_timeline(
+    timeline: &Timeline,
+    event_id: &EventId,
+    body: String,
+    formatted_body: Option<String>,
+    mentions: &[String],
+) -> HubResult<()> {
+    let room = timeline.room();
+    let event = room
+        .load_or_fetch_event(event_id, None)
+        .await
+        .map_err(|error| HubError::sdk("Failed to load the message to edit", &error))?;
+    let msgtype = message_type_of(event.raw())?;
+    let edited_content =
+        edited_content_for_message_type(&msgtype, body.trim(), formatted_body, mentions)?;
+    let content = room
+        .make_edit_event(event_id, edited_content)
+        .await
+        .map_err(|error| HubError::sdk("Failed to edit message", &error))?;
+    timeline
+        .send(content)
+        .await
+        .map(|_| ())
+        .map_err(|error| HubError::sdk("Failed to edit message", &error))
+}
+
+fn message_type_of(event: &Raw<AnySyncTimelineEvent>) -> HubResult<MessageType> {
+    match event.deserialize() {
+        Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+            SyncMessageLikeEvent::Original(message),
+        ))) => Ok(message.content.msgtype),
+        Ok(_) => Err("Only messages can be edited".into()),
+        Err(error) => Err(HubError::invalid(format!("Invalid message: {error}"))),
+    }
 }
 
 /// Whether the body (text-like messages) or caption (media messages) of a
@@ -1213,5 +1258,51 @@ mod tests {
         );
         voice.voice = Some(UnstableVoiceContentBlock::new());
         assert!(!message_type_supports_edit(&MessageType::Audio(voice)));
+    }
+
+    fn sync_event(
+        content: serde_json::Value,
+        event_type: &str,
+    ) -> serde_json::Result<Raw<AnySyncTimelineEvent>> {
+        serde_json::value::to_raw_value(&serde_json::json!({
+                "type": event_type,
+                "event_id": "$history:localhost",
+                "sender": "@me:localhost",
+                "origin_server_ts": 1,
+                "content": content,
+        }))
+        .map(Raw::from_json)
+    }
+
+    #[test]
+    fn a_fetched_message_keeps_its_type_for_the_edit() -> Result<(), Box<dyn std::error::Error>> {
+        let notice = sync_event(
+            serde_json::json!({"msgtype": "m.notice", "body": "old"}),
+            "m.room.message",
+        )?;
+        let msgtype = message_type_of(&notice).map_err(|error| error.message)?;
+        assert!(matches!(msgtype, MessageType::Notice(_)));
+
+        let edit = edited_content_for_message_type(&msgtype, "new", None, &[])
+            .map_err(|error| error.message)?;
+        let EditedContent::RoomMessage(content) = edit else {
+            panic!("a notice is edited as a room message");
+        };
+        assert!(matches!(content.msgtype, MessageType::Notice(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_fetched_non_message_cannot_be_edited() -> serde_json::Result<()> {
+        let reaction = sync_event(
+            serde_json::json!({"m.relates_to": {
+                "rel_type": "m.annotation",
+                "event_id": "$target:localhost",
+                "key": "👍",
+            }}),
+            "m.reaction",
+        )?;
+        assert!(message_type_of(&reaction).is_err());
+        Ok(())
     }
 }

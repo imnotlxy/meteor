@@ -74,10 +74,11 @@ pub unsafe extern "C" fn meteor_command(
         return;
     };
     let payload = unsafe { bytes_arg(payload, payload_len) };
-    runtime::spawn(async move {
+    let session = crate::client::current_session();
+    runtime::spawn(crate::client::run_in_session(session, async move {
         let result = commands::dispatch(&name, &args, payload).await;
         runtime::post_command_result(request_id, result);
-    });
+    }));
 }
 
 /// Acquires the current snapshot for a room, or null if none is published.

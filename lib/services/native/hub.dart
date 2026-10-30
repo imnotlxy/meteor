@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/focused_timeline.dart';
@@ -308,6 +309,49 @@ abstract final class Hub {
     final result = await _run('thread_latest_reply', {
       'roomId': roomId,
       'threadRootEventId': threadRootEventId,
+    });
+    final json = result.value;
+    return json == null ? null : ThreadEventPreview.fromJson(json as JsonMap);
+  }
+
+  // Drafts
+
+  static Future<ComposerDraft?> loadComposerDraft(
+    String roomId,
+    ComposerDraftSlot slot, {
+    String? threadRootEventId,
+  }) async {
+    final result = await _run('load_composer_draft', {
+      'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
+      'slot': slot.name,
+    });
+    final json = result.value;
+    return json == null ? null : ComposerDraft.fromJson(json as JsonMap);
+  }
+
+  /// Stores [draft] in [slot], or removes the stored draft when it is empty.
+  static Future<void> saveComposerDraft(
+    String roomId,
+    ComposerDraftSlot slot,
+    ComposerDraft draft, {
+    String? threadRootEventId,
+  }) => _call('save_composer_draft', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'slot': slot.name,
+    'draft': draft.toJson(),
+  });
+
+  /// Loads one event outside any timeline, e.g. the reply target of a
+  /// restored draft that the timeline has not paginated to.
+  static Future<ThreadEventPreview?> roomEventPreview(
+    String roomId,
+    String eventId,
+  ) async {
+    final result = await _run('room_event_preview', {
+      'roomId': roomId,
+      'eventId': eventId,
     });
     final json = result.value;
     return json == null ? null : ThreadEventPreview.fromJson(json as JsonMap);

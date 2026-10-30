@@ -3649,4 +3649,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomSwitcherNoResults => 'No matching rooms';
+
+  @override
+  String get composeDraftTargetSender => 'a message';
+
+  @override
+  String get roomTileDraftPrefix => 'Draft: ';
+
+  @override
+  String get composePendingEdit => 'An edit is not saved yet';
+
+  @override
+  String get composeContinueEdit => 'Continue editing';
 }

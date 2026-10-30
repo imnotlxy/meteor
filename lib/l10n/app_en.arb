@@ -2490,5 +2490,21 @@
   "shortcutsImageViewerSection": "Image viewer",
   "shortcutsPreviousNextImage": "Previous or next image",
   "roomSwitcherHint": "Jump to a room",
-  "roomSwitcherNoResults": "No matching rooms"
+  "roomSwitcherNoResults": "No matching rooms",
+  "composeDraftTargetSender": "a message",
+  "roomTileDraftPrefix": "Draft: ",
+  "@composeDraftTargetSender": {
+    "description": "Stands in for the sender in \"Replying to {name}\" when a restored draft's target message is not loaded."
+  },
+  "@roomTileDraftPrefix": {
+    "description": "Prefix before an unsent draft in the room list preview."
+  },
+  "composePendingEdit": "An edit is not saved yet",
+  "@composePendingEdit": {
+    "description": "Banner above the composer when an edit failed to send while another message was being written."
+  },
+  "composeContinueEdit": "Continue editing",
+  "@composeContinueEdit": {
+    "description": "Action in the pending edit banner that switches the composer to the edit."
+  }
 }

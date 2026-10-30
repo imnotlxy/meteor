@@ -24,6 +24,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/pinned_messages.dart';
@@ -43,6 +44,7 @@ import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
@@ -400,6 +402,24 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   ChatMessage? _replyingToMessage;
   ChatMessage? _editingMessage;
   FormattedText? _editingOriginalText;
+
+  /// The reply or edit target of a restored draft while it is shown as a
+  /// stand-in, until the timeline loads the real message.
+  String? _unresolvedDraftTargetEventId;
+
+  /// The drafts of this room or thread live in their controller; the
+  /// composer only shows them.
+  late ComposerDraftAttachment _drafts;
+
+  /// The draft the composer shows, as last taken from or given to
+  /// [_drafts].
+  ComposerDraft _shownDraft = ComposerDraft.empty;
+  bool _isShowingDraft = false;
+  bool _hasShownInitialDraft = false;
+  bool _isShowingPendingEdit = false;
+
+  /// The message just picked for editing, which may not be in [_messages].
+  ChatMessage? _editTargetMessage;
   String? _sidePaneThreadRootEventId;
   GlobalKey? _sidePaneThreadKey;
   String? _sidePaneThreadJumpEventId;
@@ -453,6 +473,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       }
     });
     _syncStatusSubscription = HubEvents.syncState.listen(_onSyncStatus);
+    _drafts = _attachDrafts();
     _attachTimeline();
     if (widget.initialJumpEventId case final eventId?) {
       _jumpToEvent(eventId);
@@ -463,6 +484,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           _inputFocusNode.requestFocus();
         }
       });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Showing a draft may resolve its target with localized text.
+    if (!_hasShownInitialDraft) {
+      _hasShownInitialDraft = true;
+      _showDrafts();
     }
   }
 
@@ -484,6 +515,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _pinnedBannerSelection = PinnedBannerSelection.empty;
       _hasTimelineOpenFailed = false;
       _clearPreviousMessagesLoadFailure();
+      _detachDrafts();
+      _resetComposer();
+      _drafts = _attachDrafts();
+      _showDrafts();
       _detachTimeline();
       _attachTimeline();
     }
@@ -492,6 +527,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void dispose() {
     _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
+    _detachDrafts();
     _detachTimeline();
     HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
     _selection.dispose();
@@ -538,6 +574,221 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       });
     }
     _updateMentionQuery();
+    _reportComposerChange();
+  }
+
+  ComposerDraftAttachment _attachDrafts() {
+    final attachment = ComposerDraftRegistry.instance.attach(
+      widget.roomId,
+      widget.threadRootEventId,
+      isComposerBusy: () => _pendingVoiceRecording != null || _isRecordingVoice,
+    );
+    attachment.controller.addListener(_showDrafts);
+    return attachment;
+  }
+
+  void _detachDrafts() {
+    _drafts.controller.removeListener(_showDrafts);
+    unawaited(_drafts.detach());
+  }
+
+  void _reportComposerChange() {
+    if (_isShowingDraft) {
+      return;
+    }
+    final draft = _composerDraft();
+    _shownDraft = draft;
+    _drafts.controller.updateShown(draft);
+  }
+
+  /// Shows what the draft controller holds, unless the composer already does,
+  /// so that typing is not interrupted by changes it caused itself.
+  void _showDrafts() {
+    if (!mounted) {
+      return;
+    }
+    final drafts = _drafts.controller;
+    final shown = drafts.shown;
+    if (shown != _shownDraft || (_editingMessage != null) != drafts.isEditing) {
+      _isShowingDraft = true;
+      try {
+        _applyDraft(shown, targetMessage: _editTargetMessage);
+      } finally {
+        _isShowingDraft = false;
+      }
+      _shownDraft = shown;
+    }
+    if (drafts.hasPendingEdit != _isShowingPendingEdit) {
+      setState(() => _isShowingPendingEdit = drafts.hasPendingEdit);
+    }
+    _editTargetMessage = null;
+  }
+
+  ComposerDraft _composerDraft() {
+    final editEventId = _editingMessage?.eventId;
+    final replyEventId = _replyingToMessage?.eventId;
+    return composerDraftOf(
+      _textController.formattedText,
+      mentions: _mentionEntries,
+      emoticonUrlsByShortcode: _emoticonUrlsByShortcode(),
+      target: editEventId != null
+          ? ComposerDraftTarget.edit(editEventId)
+          : replyEventId != null
+          ? ComposerDraftTarget.reply(replyEventId)
+          : null,
+    );
+  }
+
+  Map<String, String> _emoticonUrlsByShortcode() => {
+    for (final emoticon in _emoticonsByShortcode.values)
+      emoticon.shortcode: emoticon.url,
+  };
+
+  void _resetComposer() {
+    _isShowingDraft = true;
+    try {
+      _textController.clear();
+    } finally {
+      _isShowingDraft = false;
+    }
+    _canSend = false;
+    _replyingToMessage = null;
+    _editingMessage = null;
+    _editingOriginalText = null;
+    _shownDraft = ComposerDraft.empty;
+    _unresolvedDraftTargetEventId = null;
+    _mentionEntries.clear();
+    _emoticonsByShortcode.clear();
+    _mentionQuery = null;
+  }
+
+  void _resumePendingEdit() {
+    _discardPendingVoiceRecording();
+    _drafts.controller.resumeEdit();
+    _inputFocusNode.requestFocus();
+  }
+
+  void _applyDraft(ComposerDraft draft, {ChatMessage? targetMessage}) {
+    _loadComposerContent(composerContentOf(draft), draft.htmlText);
+    final target = draft.target;
+    _unresolvedDraftTargetEventId = null;
+    final resolvedTarget = target == null
+        ? null
+        : targetMessage?.eventId == target.eventId
+        ? targetMessage
+        : _draftTargetMessage(target.eventId);
+    final isEditing = target?.kind == ComposerDraftTargetKind.edit;
+    setState(() {
+      _mentionQuery = null;
+      _replyingToMessage = isEditing ? null : resolvedTarget;
+      _editingMessage = isEditing ? resolvedTarget : null;
+      _editingOriginalText = isEditing && _unresolvedDraftTargetEventId == null
+          ? _editableTextOf(resolvedTarget!)
+          : null;
+      _canSend =
+          !draft.isEmpty ||
+          _pendingVoiceRecording != null ||
+          (isEditing && resolvedTarget!.hasAttachment);
+    });
+    if (_unresolvedDraftTargetEventId case final eventId?) {
+      unawaited(_fetchDraftTargetPreview(eventId));
+    }
+  }
+
+  /// Fills the composer the same way for drafts and for message edits.
+  void _loadComposerContent(ImportedMessage content, String? formattedBody) {
+    _mentionEntries.clear();
+    for (final mention in content.mentions) {
+      _addMentionEntry(mention.userId, mention.displayName);
+    }
+    _emoticonsByShortcode.clear();
+    _rememberEmoticonsIn(formattedBody);
+    _textController.formattedText = content.text;
+  }
+
+  FormattedText _editableTextOf(ChatMessage message) {
+    final imported = importFormattedBody(message.formattedBody);
+    return (imported?.text ?? FormattedText(message.body)).trimmed();
+  }
+
+  /// The loaded message with [eventId], or a stand-in that keeps the reply or
+  /// edit relation until the real message is known.
+  ChatMessage _draftTargetMessage(String eventId) {
+    for (final message in _messages) {
+      if (message.eventId == eventId) {
+        _unresolvedDraftTargetEventId = null;
+        return message;
+      }
+    }
+    _unresolvedDraftTargetEventId = eventId;
+    final l10n = context.l10n;
+    return ChatMessage(
+      id: eventId,
+      eventId: eventId,
+      senderId: '',
+      senderName: l10n.composeDraftTargetSender,
+      body: l10n.messageNotLoaded,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(0),
+      isMe: false,
+    );
+  }
+
+  Future<void> _fetchDraftTargetPreview(String eventId) async {
+    ThreadEventPreview? preview;
+    try {
+      preview = await Hub.roomEventPreview(widget.roomId, eventId);
+    } on HubException {
+      return;
+    }
+    if (!mounted ||
+        preview == null ||
+        _unresolvedDraftTargetEventId != eventId) {
+      return;
+    }
+    final l10n = context.l10n;
+    _replaceDraftTarget(
+      ChatMessage(
+        id: eventId,
+        eventId: eventId,
+        senderId: preview.senderId,
+        senderName: preview.senderName,
+        body: preview.preview.describe(l10n),
+        timestamp: preview.timestamp,
+        isMe: false,
+      ),
+      isResolved: false,
+    );
+  }
+
+  /// Swaps the stand-in of a restored draft's target for the timeline's
+  /// message once it has been loaded.
+  void _resolveDraftTargetFromTimeline() {
+    final eventId = _unresolvedDraftTargetEventId;
+    if (eventId == null) {
+      return;
+    }
+    for (final message in _messages) {
+      if (message.eventId == eventId) {
+        _replaceDraftTarget(message, isResolved: true);
+        return;
+      }
+    }
+  }
+
+  void _replaceDraftTarget(ChatMessage message, {required bool isResolved}) {
+    setState(() {
+      if (_replyingToMessage?.eventId == message.eventId) {
+        _replyingToMessage = message;
+      } else if (_editingMessage?.eventId == message.eventId) {
+        _editingMessage = message;
+        if (isResolved) {
+          _editingOriginalText = _editableTextOf(message);
+        }
+      }
+      if (isResolved) {
+        _unresolvedDraftTargetEventId = null;
+      }
+    });
   }
 
   void _updateMentionQuery() {
@@ -601,6 +852,26 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     } on HubException {
       // Read receipts and mentions degrade gracefully without members.
     }
+  }
+
+  /// Sends what the composer shows and clears it. The draft controller keeps
+  /// the content until the message is queued, and takes it back when that
+  /// fails, whether or not this page is still open.
+  Future<void> _sendComposerContent(
+    Future<void> Function() command,
+    String failureMessage,
+  ) async {
+    _reportComposerChange();
+    final send = _drafts.controller.beginSend();
+    try {
+      await command();
+    } on HubException catch (error) {
+      send.failed();
+      if (!mounted) return;
+      showHubErrorSnackBar(context, failureMessage, error);
+      return;
+    }
+    send.succeeded();
   }
 
   /// Runs a fire-and-forget hub command. Its failure is only reported when
@@ -748,6 +1019,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _mentionEntries.add(
       MentionTarget(userId: userId, displayName: displayName),
     );
+    _reportComposerChange();
   }
 
   Future<void> _applyFormatAction(FormatAction action) {
@@ -763,10 +1035,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     return composeMessage(
       _textController.formattedText,
       mentions: _mentionEntries,
-      emoticonUrlsByShortcode: {
-        for (final emoticon in _emoticonsByShortcode.values)
-          emoticon.shortcode: emoticon.url,
-      },
+      emoticonUrlsByShortcode: _emoticonUrlsByShortcode(),
       markdown: AppSettingsScope.of(context).treatMessagesAsMarkdown,
     );
   }
@@ -1156,6 +1425,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _isLoading = false;
     });
     _selection.syncWith(messages);
+    _resolveDraftTargetFromTimeline();
     _resolveMissingReplyBackfillTargets();
     _requestRoomMembersForReadReceipts();
     _markLatestLoadedMessageAsRead();
@@ -2084,6 +2354,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         return;
       }
 
+      final replyToEventId = _replyingToMessage?.eventId;
       _returnToLive();
       unawaited(
         _runRoomCommand(
@@ -2094,7 +2365,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             mimeType: pending.mimeType,
             bytes: bytes,
             durationMillis: pending.duration.inMilliseconds,
-            replyToEventId: _replyingToMessage?.eventId,
+            replyToEventId: replyToEventId,
           ),
           context.l10n.chatRoomSendRecordingFailed,
         ),
@@ -2103,8 +2374,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       setState(() {
         _pendingVoiceRecording = null;
         _canSend = false;
-        _replyingToMessage = null;
       });
+      _endReplyAfterSending(replyToEventId);
       _inputFocusNode.requestFocus();
     } catch (error) {
       if (!mounted) {
@@ -2129,7 +2400,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final processed = _composeMessage();
     final replyToEventId = _replyingToMessage?.eventId;
     unawaited(
-      _runRoomCommand(
+      _sendComposerContent(
         () => Hub.sendMessage(
           roomId: widget.roomId,
           threadRootEventId: widget.threadRootEventId,
@@ -2141,14 +2412,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         context.l10n.chatRoomSendMessageFailed,
       ),
     );
-    _textController.clear();
-    setState(() {
-      _canSend = false;
-      _replyingToMessage = null;
-      _mentionEntries.clear();
-      _emoticonsByShortcode.clear();
-      _mentionQuery = null;
-    });
     _inputFocusNode.requestFocus();
   }
 
@@ -2165,7 +2428,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (_textController.formattedText.trimmed() != _editingOriginalText) {
       final processed = _composeMessage();
       unawaited(
-        _runRoomCommand(
+        _sendComposerContent(
           () => Hub.editMessage(
             roomId: widget.roomId,
             threadRootEventId: widget.threadRootEventId,
@@ -2178,16 +2441,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           context.l10n.chatRoomEditMessageFailed,
         ),
       );
+    } else {
+      _drafts.controller.closeEdit();
     }
-    _textController.clear();
-    setState(() {
-      _canSend = false;
-      _editingMessage = null;
-      _editingOriginalText = null;
-      _mentionEntries.clear();
-      _emoticonsByShortcode.clear();
-      _mentionQuery = null;
-    });
     _inputFocusNode.requestFocus();
   }
 
@@ -2196,15 +2452,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       return;
     }
 
-    if (_editingMessage != null) {
-      _textController.clear();
-    }
+    _drafts.controller.closeEdit();
     setState(() {
       _canSend = _textController.text.trim().isNotEmpty;
       _replyingToMessage = message;
-      _editingMessage = null;
-      _editingOriginalText = null;
+      _unresolvedDraftTargetEventId = null;
     });
+    _reportComposerChange();
     _inputFocusNode.requestFocus();
   }
 
@@ -2312,60 +2566,65 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   void _editMessage(ChatMessage message) {
-    if (message.eventId == null || !message.canEdit) {
+    final eventId = message.eventId;
+    if (eventId == null || !message.canEdit) {
       return;
     }
 
+    _discardPendingVoiceRecording();
+    _editTargetMessage = message;
+    _drafts.controller.startEdit(_editDraftOf(message, eventId));
+    _inputFocusNode.requestFocus();
+  }
+
+  ComposerDraft _editDraftOf(ChatMessage message, String eventId) =>
+      ComposerDraft(
+        plainText: message.body,
+        htmlText: message.formattedBody,
+        target: ComposerDraftTarget.edit(eventId),
+      );
+
+  void _discardPendingVoiceRecording() {
     final pendingVoiceRecording = _pendingVoiceRecording;
     if (pendingVoiceRecording != null) {
       unawaited(_deleteFileIfExists(pendingVoiceRecording.path));
     }
-    final imported = importFormattedBody(message.formattedBody);
-    _mentionEntries.clear();
-    if (imported != null) {
-      _textController.formattedText = imported.text;
-      for (final mention in imported.mentions) {
-        _addMentionEntry(mention.userId, mention.displayName);
-      }
-    } else {
-      _textController.formattedText = FormattedText(message.body);
-    }
-    _editingOriginalText = _textController.formattedText.trimmed();
-    _rememberEmoticonsOf(message);
-    setState(() {
-      _canSend =
-          _textController.text.trim().isNotEmpty || message.hasAttachment;
-      _pendingVoiceRecording = null;
-      _replyingToMessage = null;
-      _editingMessage = message;
-    });
-    _inputFocusNode.requestFocus();
+    _pendingVoiceRecording = null;
   }
 
   void _cancelReply() {
+    _clearReplyTarget();
+    _inputFocusNode.requestFocus();
+  }
+
+  void _clearReplyTarget() {
     setState(() {
       _replyingToMessage = null;
+      _unresolvedDraftTargetEventId = null;
     });
-    _inputFocusNode.requestFocus();
+    _reportComposerChange();
+  }
+
+  /// Media are sent as replies of their own, so the composer stops replying
+  /// to [replyToEventId] once one went out; a reply picked meanwhile, e.g.
+  /// in another room, is kept.
+  void _endReplyAfterSending(String? replyToEventId) {
+    if (!mounted ||
+        replyToEventId == null ||
+        _replyingToMessage?.eventId != replyToEventId) {
+      return;
+    }
+    _clearReplyTarget();
   }
 
   void _cancelEdit() {
-    _textController.clear();
-    setState(() {
-      _canSend = false;
-      _editingMessage = null;
-      _editingOriginalText = null;
-      _mentionEntries.clear();
-      _emoticonsByShortcode.clear();
-      _mentionQuery = null;
-    });
+    _drafts.controller.closeEdit();
     _inputFocusNode.requestFocus();
   }
 
-  /// Editing replaces the formatted body too, so emoticons already in the
-  /// message must be known again or they would degrade to plain shortcodes.
-  void _rememberEmoticonsOf(ChatMessage message) {
-    final formattedBody = message.formattedBody;
+  /// Edits and restored drafts come back as HTML, so emoticons already in it
+  /// must be known again or they would degrade to plain shortcodes.
+  void _rememberEmoticonsIn(String? formattedBody) {
     if (formattedBody == null) {
       return;
     }
@@ -2419,11 +2678,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         context.l10n.chatRoomSendStickerFailed,
       ),
     );
-    if (replyToEventId != null) {
-      setState(() {
-        _replyingToMessage = null;
-      });
-    }
+    _endReplyAfterSending(replyToEventId);
   }
 
   void _insertEmoticon(ImagePackImage emoticon) {
@@ -2450,13 +2705,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     });
 
     var sentAnyImage = false;
+    String? replyToEventId;
     try {
       final images = await _imagePicker.pickMultiImage();
       if (!mounted || images.isEmpty) {
         return;
       }
 
-      final replyToEventId = _replyingToMessage?.eventId;
+      replyToEventId = _replyingToMessage?.eventId;
       if (images.length == 1) {
         sentAnyImage = await _confirmAndSendSingleImage(
           images.single,
@@ -2487,10 +2743,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (mounted) {
         setState(() {
           _isPickingImages = false;
-          if (sentAnyImage) {
-            _replyingToMessage = null;
-          }
         });
+        if (sentAnyImage) {
+          _endReplyAfterSending(replyToEventId);
+        }
       }
     }
   }
@@ -2504,6 +2760,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _isPickingFile = true;
     });
     var sent = false;
+    String? replyToEventId;
     try {
       final file = await file_selector.openFile();
       if (!mounted || file == null) {
@@ -2513,10 +2770,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (!mounted) {
         return;
       }
+      replyToEventId = _replyingToMessage?.eventId;
       sent = await _showFileSendConfirmation(
         file: file,
         size: size,
-        replyToEventId: _replyingToMessage?.eventId,
+        replyToEventId: replyToEventId,
         replyingToName: _replyingToMessage?.senderName,
       );
       if (sent && mounted) {
@@ -2535,10 +2793,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (mounted) {
         setState(() {
           _isPickingFile = false;
-          if (sent) {
-            _replyingToMessage = null;
-          }
         });
+        if (sent) {
+          _endReplyAfterSending(replyToEventId);
+        }
       }
     }
   }
@@ -3198,6 +3456,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 onOpenImagePacks: _openImagePackPicker,
                 onCancelReply: _cancelReply,
                 onCancelEdit: _cancelEdit,
+                onResumePendingEdit: _isShowingPendingEdit
+                    ? _resumePendingEdit
+                    : null,
                 mentionSuggestions: _filteredMentionSuggestions,
                 onSelectMention: _selectMention,
                 onFormatAction: _applyFormatAction,
