@@ -32,6 +32,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
@@ -54,6 +55,7 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/presence_store.dart';
+import 'package:meteor/services/typing_notice_sender.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/anchored_context_menu.dart';
@@ -370,8 +372,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   PinnedMessages? _pinnedMessages;
   PinnedBannerSelection _pinnedBannerSelection = PinnedBannerSelection.empty;
   List<ChatMessage> _messages = [];
-  // Typing indicators are not delivered through the snapshot channel yet.
-  final List<String> _typingUsers = const [];
+  late final StreamSubscription<TypingUsers> _typingUsersSubscription;
+  List<String> _typingUsers = const [];
+  bool _hasTypingUsersUpdate = false;
+  late TypingNoticeSender _typingNotices;
   String? _lastReadReceiptMessageId;
 
   /// The latest incomplete key backup download, or `null` once dismissed.
@@ -479,6 +483,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       }
     });
     _syncStatusSubscription = HubEvents.syncState.listen(_onSyncStatus);
+    _typingUsersSubscription = HubEvents.typingUsers.listen((typing) {
+      if (mounted && !_isThread && typing.roomId == widget.roomId) {
+        _hasTypingUsersUpdate = true;
+        setState(() => _typingUsers = typing.displayNames);
+      }
+    });
+    _typingNotices = TypingNoticeSender(widget.roomId);
+    unawaited(_loadTypingUsers());
     _drafts = _attachDrafts();
     _attachTimeline();
     if (widget.initialJumpEventId case final eventId?) {
@@ -521,6 +533,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       _pinnedBannerSelection = PinnedBannerSelection.empty;
       _hasTimelineOpenFailed = false;
       _clearPreviousMessagesLoadFailure();
+      _typingNotices.stop();
+      _typingNotices = TypingNoticeSender(widget.roomId);
+      _typingUsers = const [];
+      _hasTypingUsersUpdate = false;
+      unawaited(_loadTypingUsers());
       _detachDrafts();
       _resetComposer();
       _drafts = _attachDrafts();
@@ -540,6 +557,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _keyDownloadSubscription.cancel();
     _pinnedMessagesSubscription.cancel();
     _syncStatusSubscription.cancel();
+    _typingUsersSubscription.cancel();
+    _typingNotices.stop();
     _previousMessagesRetryTimer?.cancel();
     _audioRecorder.dispose();
     final pendingVoiceRecording = _pendingVoiceRecording;
@@ -580,7 +599,29 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       });
     }
     _updateMentionQuery();
+    if (_isShowingDraft) {
+      _typingNotices.reset(_textController.text);
+    } else {
+      _typingNotices.composerChanged(_textController.text);
+    }
     _reportComposerChange();
+  }
+
+  /// Typing is room-wide, so a thread view shows none; it would suggest a
+  /// reply in this very thread.
+  Future<void> _loadTypingUsers() async {
+    if (_isThread) {
+      return;
+    }
+    final roomId = widget.roomId;
+    try {
+      final typing = await Hub.typingUsers(roomId);
+      if (mounted && roomId == widget.roomId && !_hasTypingUsersUpdate) {
+        setState(() => _typingUsers = typing.displayNames);
+      }
+    } on HubException {
+      // The indicator appears with the next `typing_users` event instead.
+    }
   }
 
   ComposerDraftAttachment _attachDrafts() {
@@ -868,6 +909,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     String failureMessage,
   ) async {
     _reportComposerChange();
+    _typingNotices.stop();
     final send = _drafts.controller.beginSend();
     try {
       await command();

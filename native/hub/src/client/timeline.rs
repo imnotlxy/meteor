@@ -14,6 +14,7 @@ use super::{
         timeline_item_to_chat_message,
     },
     timeline_snapshot::{self, MessageListDiff, SnapshotItems},
+    typing,
 };
 use crate::dto::{
     ChatMessageData, FocusedTimelineData, RoomKeyDownloadData, RoomKeyDownloadStatus,
@@ -265,6 +266,8 @@ pub(super) struct RoomTimelineState {
     subscription: JoinHandle<()>,
     /// Only the main timeline tracks the pins; they belong to the room.
     pinned_messages_subscription: Option<JoinHandle<()>>,
+    /// Typing is room-wide too, so only the main timeline follows it.
+    typing_follower: std::sync::Mutex<Option<Arc<typing::TypingFollower>>>,
 }
 
 impl RoomTimelineState {
@@ -285,6 +288,12 @@ impl RoomTimelineState {
         if let Some(pinned_messages_subscription) = &self.pinned_messages_subscription {
             pinned_messages_subscription.abort();
         }
+        // Released rather than aborted: a rebuilt timeline or an open in
+        // progress may share the follower.
+        self.typing_follower
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
     }
 }
 
@@ -333,6 +342,7 @@ pub(super) async fn clear_room_timelines() {
     MainTimelineRetention::lock().clear();
     super::threads::clear_thread_lists().await;
     super::rooms::clear_locally_read_events().await;
+    typing::forget_typing_users();
     clear_reaction_shortcodes();
     timeline_snapshot::clear();
 }
@@ -385,8 +395,18 @@ pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
     if target.is_live_main() {
         MainTimelineRetention::lock().open(target.room_id);
     }
-    if let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(target.room_id) {
-        subscribe_to_room(&room_id).await;
+    let room_id = matrix_sdk::ruma::RoomId::parse(target.room_id).ok();
+    // Kept until the timeline holds its own, so typing that arrives with the
+    // subscription's first sync while the timeline is still being built is
+    // not missed.
+    let _typing_follower = match &room_id {
+        Some(room_id) if target.is_live_main() => live_room(room_id)
+            .await
+            .map(|room| typing::follow_room_typing(&room)),
+        _ => None,
+    };
+    if let Some(room_id) = &room_id {
+        subscribe_to_room(room_id).await;
     }
     if !target.is_live_main() {
         return try_ensure_timeline(target).await.map(|_| ());
@@ -486,6 +506,10 @@ async fn try_ensure_timeline(target: TimelineTarget<'_>) -> HubResult<Arc<RoomTi
         }
         None => timeline,
     }
+}
+
+async fn live_room(room_id: &matrix_sdk::ruma::RoomId) -> Option<matrix_sdk::Room> {
+    current_client().await.ok()?.get_room(room_id)
 }
 
 async fn create_room_timeline(
@@ -699,6 +723,7 @@ async fn track_timeline(
             pinned_messages.clone(),
         )
     });
+    let typing_follower = is_live_main.then(|| typing::follow_room_typing(&room));
     let room_timeline = Arc::new(RoomTimelineState {
         timeline,
         messages,
@@ -711,6 +736,7 @@ async fn track_timeline(
         pinned_messages,
         subscription,
         pinned_messages_subscription,
+        typing_follower: std::sync::Mutex::new(typing_follower),
     });
     // The SDK also downloads missing keys from backup on its own, but only
     // logs failures; doing it here lets the chat explain why messages stay

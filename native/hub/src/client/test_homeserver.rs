@@ -7,7 +7,10 @@ use matrix_sdk::{
     config::SyncSettings, ruma::owned_device_id, ruma::owned_user_id,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -32,6 +35,16 @@ pub(super) async fn synced_client(
     timeline: Vec<Value>,
     messages: impl Fn() -> Value + Send + Sync + 'static,
 ) -> Client {
+    synced_client_with_ephemeral(timeline, Vec::new(), messages).await
+}
+
+/// Like [`synced_client`], with `ephemeral` events such as `m.typing` in
+/// every sync response.
+pub(super) async fn synced_client_with_ephemeral(
+    timeline: Vec<Value>,
+    ephemeral: Vec<Value>,
+    messages: impl Fn() -> Value + Send + Sync + 'static,
+) -> Client {
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
         Err(error) => panic!("binding failed: {error:?}"),
@@ -40,7 +53,7 @@ pub(super) async fn synced_client(
         Ok(address) => address,
         Err(error) => panic!("reading the address failed: {error:?}"),
     };
-    let sync = Arc::new(sync_response(timeline).to_string());
+    let sync = Arc::new(sync_response(timeline, ephemeral));
     let messages: Arc<MessagesHandler> = Arc::new(messages);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -78,7 +91,7 @@ pub(super) async fn synced_client(
     client
 }
 
-fn sync_response(timeline: Vec<Value>) -> Value {
+fn sync_response(timeline: Vec<Value>, ephemeral: Vec<Value>) -> Value {
     json!({
         "next_batch": "s1",
         "rooms": { "join": { ROOM_ID: {
@@ -101,11 +114,21 @@ fn sync_response(timeline: Vec<Value>) -> Value {
                 },
             ] },
             "timeline": { "events": timeline, "limited": true, "prev_batch": "p0" },
+            "ephemeral": { "events": ephemeral },
         } } },
     })
 }
 
-async fn serve(mut stream: TcpStream, sync: Arc<String>, messages: Arc<MessagesHandler>) {
+/// The SDK skips a response whose batch token it already has, so every
+/// sync gets a fresh one.
+fn next_sync_response(sync: &Value) -> Value {
+    static BATCHES: AtomicU64 = AtomicU64::new(1);
+    let mut response = sync.clone();
+    response["next_batch"] = json!(format!("s{}", BATCHES.fetch_add(1, Ordering::Relaxed)));
+    response
+}
+
+async fn serve(mut stream: TcpStream, sync: Arc<Value>, messages: Arc<MessagesHandler>) {
     let mut buffer = Vec::new();
     loop {
         let Some(request_line) = read_request(&mut stream, &mut buffer).await else {
@@ -114,7 +137,7 @@ async fn serve(mut stream: TcpStream, sync: Arc<String>, messages: Arc<MessagesH
         let (status, body) = if request_line.contains("/_matrix/client/versions") {
             ("200 OK", json!({ "versions": ["v1.11"] }).to_string())
         } else if request_line.contains("/sync") {
-            ("200 OK", sync.to_string())
+            ("200 OK", next_sync_response(&sync).to_string())
         } else if request_line.contains("/messages") {
             ("200 OK", messages().to_string())
         } else {

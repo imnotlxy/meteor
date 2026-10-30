@@ -72,6 +72,9 @@ fn set_sync_status(status: SyncStatusData) {
     }
     *current = status.clone();
     drop(current);
+    if status.state == SyncState::Connecting {
+        super::typing::clear_typing_users();
+    }
     events::sync_state(&status);
 }
 

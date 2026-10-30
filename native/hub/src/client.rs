@@ -31,6 +31,7 @@ mod timeline;
 mod timeline_projection;
 mod timeline_queries;
 pub mod timeline_snapshot;
+mod typing;
 mod verification;
 
 pub use account::{
@@ -84,6 +85,7 @@ pub use timeline::{
     open_focused_timeline, open_room_timeline, retry_room_decryption,
 };
 pub use timeline_queries::{cancel_message_search, load_room_media_page, search_room_messages};
+pub use typing::{room_typing_users, send_typing_notice};
 pub use verification::{
     accept_pending_sas_verification, cancel_pending_sas_verification, cancel_sas_verification,
     confirm_sas_verification, current_verification_status, enable_backup,

@@ -16,6 +16,7 @@ mod previews;
 mod push;
 mod rooms;
 mod spaces;
+mod typing;
 mod users;
 mod verification;
 
@@ -31,5 +32,6 @@ pub use previews::*;
 pub use push::*;
 pub use rooms::*;
 pub use spaces::*;
+pub use typing::*;
 pub use users::*;
 pub use verification::*;

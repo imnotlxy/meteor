@@ -19,6 +19,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -569,6 +570,16 @@ abstract final class Hub {
   /// timeline is open.
   static Future<PinnedMessages> pinnedMessages(String roomId) =>
       _decode('pinned_messages', {'roomId': roomId}, PinnedMessages.fromJson);
+
+  /// Updates arrive through [HubEvents.typingUsers] while the room's
+  /// timeline is open.
+  static Future<TypingUsers> typingUsers(String roomId) =>
+      _decode('typing_users', {'roomId': roomId}, TypingUsers.fromJson);
+
+  /// Each notice that the user is typing lasts a few seconds; see
+  /// `TypingNoticeSender` for how they are renewed and throttled.
+  static Future<void> sendTypingNotice(String roomId, {required bool typing}) =>
+      _call('send_typing_notice', {'roomId': roomId, 'typing': typing});
 
   static Future<void> retryMessage(
     String roomId,
@@ -1122,6 +1133,12 @@ abstract final class HubEvents {
   static Stream<PinnedMessages> get pinnedMessages => _on(
     'pinned_messages',
     (payload) => PinnedMessages.fromJson(payload as JsonMap),
+  );
+
+  /// An empty list clears the room's indicator, e.g. while sync reconnects.
+  static Stream<TypingUsers> get typingUsers => _on(
+    'typing_users',
+    (payload) => TypingUsers.fromJson(payload as JsonMap),
   );
 
   static Stream<RoomKeyDownload> get roomKeyDownload => _on(

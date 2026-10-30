@@ -37,14 +37,16 @@ class _FakeNative extends MeteorNative {
     return NativeCommandResult(
       ok: true,
       error: null,
-      json: name == 'pinned_messages'
-          ? jsonEncode({
-              'roomId': _roomId,
-              'canPin': false,
-              'isLoading': false,
-              'messages': <Object>[],
-            })
-          : null,
+      json: switch (name) {
+        'pinned_messages' => jsonEncode({
+          'roomId': _roomId,
+          'canPin': false,
+          'isLoading': false,
+          'messages': <Object>[],
+        }),
+        'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
+        _ => null,
+      },
       bytes: null,
     );
   }

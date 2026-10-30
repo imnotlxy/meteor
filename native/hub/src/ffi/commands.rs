@@ -450,6 +450,16 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_pinned_messages(&a.room_id).await?)
         }
+        "typing_users" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::room_typing_users(&a.room_id))
+        }
+        "send_typing_notice" => {
+            let a: SendTypingNoticeArgs = parse(args)?;
+            client::send_typing_notice(&a.room_id, a.typing)
+                .await
+                .unit()
+        }
         "toggle_reaction" => {
             let a: ToggleReactionArgs = parse(args)?;
             let added = client::toggle_room_message_reaction(
@@ -801,6 +811,13 @@ struct OAuthRedirectArgs {
 #[serde(rename_all = "camelCase")]
 struct RoomArgs {
     room_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendTypingNoticeArgs {
+    room_id: String,
+    typing: bool,
 }
 
 #[derive(Deserialize)]

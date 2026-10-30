@@ -4,8 +4,8 @@
 use super::runtime::post_event;
 use crate::dto::{
     LoginResponse, PinnedMessagesData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
-    SpaceRoomListData, SyncStatusData, UserPresenceData, VerificationCancellationData,
-    VerificationStatusResponse,
+    SpaceRoomListData, SyncStatusData, TypingUsersData, UserPresenceData,
+    VerificationCancellationData, VerificationStatusResponse,
 };
 use crate::error::ErrorCode;
 use serde::Serialize;
@@ -102,6 +102,12 @@ pub fn timeline_changed(timeline_key: &str, revision: u64) {
             revision,
         },
     );
+}
+
+/// Who is typing in a room whose live timeline is open; an empty list clears
+/// the indicator.
+pub fn typing_users(typing_users: &TypingUsersData) {
+    emit("typing_users", typing_users);
 }
 
 pub fn pinned_messages(pinned_messages: &PinnedMessagesData) {
