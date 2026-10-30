@@ -103,7 +103,11 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     _isUnavailable = _repository.isUnavailable(key);
     // A smaller copy, e.g. a room list thumbnail, only stands in until one
     // large enough for this box arrives.
-    if (_repository.cachedBytesFor(key, minLongSide: math.max(width, height)) !=
+    if (_repository.cachedBytesFor(
+          key,
+          minLongSide: math.max(width, height),
+          original: widget.isSticker,
+        ) !=
         null) {
       _retryTimer?.cancel();
       return;

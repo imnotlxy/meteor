@@ -164,6 +164,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             client::open_room_timeline(a.target()).await?;
             unit()
         }
+        "timeline_close" => {
+            let a: RoomArgs = parse(args)?;
+            client::close_timeline(client::TimelineTarget::room(&a.room_id)).await;
+            unit()
+        }
         "thread_timeline_close" => {
             let a: ThreadArgs = parse(args)?;
             client::close_timeline(client::TimelineTarget::thread(

@@ -374,7 +374,9 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
 
     final image = _images[_currentIndex];
     final key = _imageRepository.buildKey(widget.roomId, image.imageSource);
-    var bytes = _imageRepository.bestAvailableBytesFor(key);
+    // The timeline's thumbnail may already be showing, but editing it would
+    // save a downscaled copy.
+    final bytes = _imageRepository.cachedBytesFor(key, original: true);
     if (bytes == null) {
       final viewportSize = MediaQuery.sizeOf(context);
       final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
@@ -384,6 +386,7 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
         imageThumbnailSource: image.imageThumbnailSource,
         width: (viewportSize.width * devicePixelRatio).ceil(),
         height: (viewportSize.height * devicePixelRatio).ceil(),
+        original: true,
       );
       if (!mounted) {
         return;
@@ -696,21 +699,20 @@ class _GalleryImageViewState extends State<_GalleryImageView>
       _resetZoom();
     }
 
-    final targetLongSide = widget.targetWidth > widget.targetHeight
-        ? widget.targetWidth
-        : widget.targetHeight;
     _bytes = _repository.bestAvailableBytesFor(key);
     _isUnavailable = _repository.isUnavailable(key);
-    if (_repository.cachedBytesFor(key, minLongSide: targetLongSide) == null) {
+    // Server thumbnails top out well below screen size and drop animation
+    // frames, so the viewer shows the timeline's copy only until the original
+    // arrives, and keeps retrying the original while it shows that copy.
+    if (_repository.cachedBytesFor(key, original: true) == null) {
       _repository.request(
         roomId: widget.roomId,
         imageSource: widget.image.imageSource,
         imageThumbnailSource: widget.image.imageThumbnailSource,
         width: widget.targetWidth,
         height: widget.targetHeight,
+        original: true,
       );
-    }
-    if (_bytes == null) {
       _scheduleRetry();
     } else {
       _retryTimer?.cancel();

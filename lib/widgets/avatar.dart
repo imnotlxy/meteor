@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/byte_budget_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/user_presence.dart';
 
@@ -39,6 +40,11 @@ class Avatar extends StatefulWidget {
 
   /// Forgets every downloaded avatar so another account never sees them.
   static void clearCache() => _AvatarState._avatarRepository.clear();
+
+  /// Replaces the avatar download so widget tests can run without Rust.
+  @visibleForTesting
+  static set fetcherForTesting(AvatarFetcher fetcher) =>
+      _AvatarState._avatarRepository.fetcher = fetcher;
 }
 
 class _AvatarState extends State<Avatar> {
@@ -143,17 +149,11 @@ class _AvatarState extends State<Avatar> {
       avatarKey,
       imageCacheSize,
     );
-    if (cachedImage != null) {
-      _updateAvatarImage(cachedImage, scheduleBuild: scheduleBuild);
+    _updateAvatarImage(cachedImage, scheduleBuild: scheduleBuild);
+    if (!_avatarRepository.needsLargerCopy(avatarKey, imageCacheSize) ||
+        _avatarRepository.isUnavailable(avatarKey)) {
       return;
     }
-
-    if (_avatarRepository.isUnavailable(avatarKey)) {
-      _updateAvatarImage(null, scheduleBuild: scheduleBuild);
-      return;
-    }
-
-    _updateAvatarImage(null, scheduleBuild: scheduleBuild);
 
     if (Scrollable.recommendDeferredLoadingForContext(context)) {
       _scheduleDeferredAvatarRetry();
@@ -233,6 +233,14 @@ class _AvatarState extends State<Avatar> {
 
 typedef _AvatarChangeListener = void Function();
 
+/// Downloads an avatar thumbnail; `roomId` is null for account avatars.
+typedef AvatarFetcher = Future<Uint8List?> Function({
+  required String? roomId,
+  required String avatarUrl,
+  required int width,
+  required int height,
+});
+
 class _AvatarImageData {
   final Uint8List bytes;
   final bool looksLikeSvg;
@@ -245,21 +253,41 @@ class _AvatarImageData {
   });
 }
 
+/// Downloaded avatars keyed by room (or account) and URL. Each key keeps the
+/// largest copy fetched so far and is fetched again when shown bigger, e.g. a
+/// list avatar later opened in a profile page.
 class _AvatarRepository {
-  final Map<String, Uint8List> _cache = <String, Uint8List>{};
-  final Map<String, bool> _svgCache = <String, bool>{};
-  final Map<String, Map<int, _AvatarImageData>> _imageDataCache =
-      <String, Map<int, _AvatarImageData>>{};
-  final Set<String> _pendingKeys = <String>{};
+  static const int _maxCachedBytes = 16 * 1024 * 1024;
+
+  late final ByteBudgetCache<_AvatarEntry> _cache =
+      ByteBudgetCache<_AvatarEntry>(
+        maxBytes: _maxCachedBytes,
+        sizeOf: (entry) => entry.bytes.lengthInBytes,
+        isRetained: _listeners.containsKey,
+      );
+  AvatarFetcher fetcher = _fetchFromHub;
+  final Map<String, int> _pendingSizeByKey = <String, int>{};
   final Set<String> _unavailableKeys = <String>{};
   final Map<String, Set<_AvatarChangeListener>> _listeners =
       <String, Set<_AvatarChangeListener>>{};
 
+  static Future<Uint8List?> _fetchFromHub({
+    required String? roomId,
+    required String avatarUrl,
+    required int width,
+    required int height,
+  }) => roomId == null
+      ? Hub.accountAvatar(avatarUrl: avatarUrl, width: width, height: height)
+      : Hub.roomAvatar(
+          roomId: roomId,
+          avatarUrl: avatarUrl,
+          width: width,
+          height: height,
+        );
+
   void clear() {
     _cache.clear();
-    _svgCache.clear();
-    _imageDataCache.clear();
-    _pendingKeys.clear();
+    _pendingSizeByKey.clear();
     _unavailableKeys.clear();
   }
 
@@ -268,18 +296,13 @@ class _AvatarRepository {
   }
 
   _AvatarImageData? cachedImageFor(String avatarKey, int imageCacheSize) {
-    final bytes = _cache[avatarKey];
-    if (bytes == null) {
-      return null;
-    }
+    return _cache.get(avatarKey)?.imageDataFor(imageCacheSize);
+  }
 
-    final imageDataBySize = _imageDataCache[avatarKey] ??=
-        <int, _AvatarImageData>{};
-    return imageDataBySize[imageCacheSize] ??= _buildImageData(
-      avatarKey,
-      bytes,
-      imageCacheSize,
-    );
+  /// Whether the cached copy, if any, is too small for [size] pixels.
+  bool needsLargerCopy(String avatarKey, int size) {
+    final entry = _cache.get(avatarKey);
+    return entry == null || !entry.covers(size);
   }
 
   bool isUnavailable(String avatarKey) {
@@ -299,6 +322,7 @@ class _AvatarRepository {
       listeners.remove(listener);
       if (listeners.isEmpty) {
         _listeners.remove(avatarKey);
+        _cache.trim();
       }
     });
   }
@@ -310,29 +334,25 @@ class _AvatarRepository {
     required int height,
   }) async {
     final avatarKey = buildKey(roomId, avatarUrl);
-    if (_cache.containsKey(avatarKey) ||
-        _pendingKeys.contains(avatarKey) ||
+    final size = width > height ? width : height;
+    final pendingSize = _pendingSizeByKey[avatarKey];
+    if (!needsLargerCopy(avatarKey, size) ||
+        (pendingSize != null && pendingSize >= size) ||
         _unavailableKeys.contains(avatarKey)) {
       return;
     }
 
-    _pendingKeys.add(avatarKey);
+    _pendingSizeByKey[avatarKey] = size;
     final session = AccountSession.current;
     Uint8List? bytes;
     var success = true;
     try {
-      bytes = roomId == null
-          ? await Hub.accountAvatar(
-              avatarUrl: avatarUrl,
-              width: width,
-              height: height,
-            )
-          : await Hub.roomAvatar(
-              roomId: roomId,
-              avatarUrl: avatarUrl,
-              width: width,
-              height: height,
-            );
+      bytes = await fetcher(
+        roomId: roomId,
+        avatarUrl: avatarUrl,
+        width: width,
+        height: height,
+      );
     } on HubException {
       // Transient failure: leave the key retryable instead of marking it
       // unavailable.
@@ -341,13 +361,16 @@ class _AvatarRepository {
     if (!session.isCurrent) {
       return;
     }
-    _pendingKeys.remove(avatarKey);
+    if (_pendingSizeByKey[avatarKey] == size) {
+      _pendingSizeByKey.remove(avatarKey);
+    }
 
+    final cached = _cache.get(avatarKey);
     if (success && bytes != null && bytes.isNotEmpty) {
-      _cache[avatarKey] = bytes;
-      _svgCache.remove(avatarKey);
-      _imageDataCache.remove(avatarKey);
-    } else if (success) {
+      if (cached == null || cached.size < size) {
+        _cache.put(avatarKey, _AvatarEntry(bytes, size: size));
+      }
+    } else if (success && cached == null) {
       _unavailableKeys.add(avatarKey);
     }
 
@@ -364,14 +387,22 @@ class _AvatarRepository {
       listener();
     }
   }
+}
 
-  _AvatarImageData _buildImageData(
-    String avatarKey,
-    Uint8List bytes,
-    int imageCacheSize,
-  ) {
-    final looksLikeSvg = _svgCache[avatarKey] ??= _looksLikeSvg(bytes);
-    return _AvatarImageData(
+class _AvatarEntry {
+  final Uint8List bytes;
+
+  /// The pixel size the copy was requested for.
+  final int size;
+  late final bool looksLikeSvg = _looksLikeSvg(bytes);
+  final Map<int, _AvatarImageData> _imageDataBySize = <int, _AvatarImageData>{};
+
+  _AvatarEntry(this.bytes, {required this.size});
+
+  bool covers(int size) => looksLikeSvg || this.size >= size;
+
+  _AvatarImageData imageDataFor(int imageCacheSize) {
+    return _imageDataBySize[imageCacheSize] ??= _AvatarImageData(
       bytes: bytes,
       looksLikeSvg: looksLikeSvg,
       imageProvider: looksLikeSvg
@@ -384,7 +415,7 @@ class _AvatarRepository {
     );
   }
 
-  bool _looksLikeSvg(Uint8List bytes) {
+  static bool _looksLikeSvg(Uint8List bytes) {
     final sampleLength = bytes.length < 512 ? bytes.length : 512;
     final sample = String.fromCharCodes(
       bytes,

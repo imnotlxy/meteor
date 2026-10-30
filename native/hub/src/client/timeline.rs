@@ -36,9 +36,9 @@ use matrix_sdk_ui::timeline::{
 };
 use once_cell::sync::Lazy;
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -53,6 +53,10 @@ use tokio::{
 /// thread timelines and any focused timelines live side by side.
 static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
+static MAIN_TIMELINE_RETENTION: Lazy<Mutex<MainTimelineRetention>> =
+    Lazy::new(|| Mutex::new(MainTimelineRetention::default()));
+/// Closed rooms whose main timeline is kept, see [`MainTimelineRetention`].
+const MAX_RETAINED_MAIN_TIMELINES: usize = 10;
 const THREAD_KEY_SEPARATOR: &str = "|thread|";
 const FOCUS_KEY_SEPARATOR: &str = "|focus|";
 /// Events loaded on each side of a focused event. Element X uses the same
@@ -144,6 +148,102 @@ impl<'a> TimelineTarget<'a> {
     }
 }
 
+fn is_main_timeline_key(key: &str) -> bool {
+    !key.contains(THREAD_KEY_SEPARATOR) && !key.contains(FOCUS_KEY_SEPARATOR)
+}
+
+/// Main timelines outlive their chat view so the room list keeps exact
+/// previews and reopening a room is instant, but each one holds its whole
+/// backfilled history. Only rooms shown in a chat view and the most recently
+/// opened ones keep theirs; the room list falls back to `room.latest_event()`
+/// for the rest.
+#[derive(Default)]
+struct MainTimelineRetention {
+    /// Most recently opened first.
+    recent: VecDeque<String>,
+    /// Opens minus closes of chat views per room. Each command runs as its own
+    /// task, so a view's close can overtake its open; the balance then dips
+    /// below zero until the open arrives instead of leaking the open.
+    open_views: HashMap<String, i64>,
+}
+
+impl MainTimelineRetention {
+    fn lock() -> std::sync::MutexGuard<'static, Self> {
+        MAIN_TIMELINE_RETENTION
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn open(&mut self, room_id: &str) {
+        self.adjust_open_views(room_id, 1);
+        self.recent.retain(|recent| recent != room_id);
+        self.recent.push_front(room_id.to_owned());
+        self.recent.truncate(MAX_RETAINED_MAIN_TIMELINES);
+    }
+
+    fn close(&mut self, room_id: &str) {
+        self.adjust_open_views(room_id, -1);
+    }
+
+    fn adjust_open_views(&mut self, room_id: &str, delta: i64) {
+        let balance = self.open_views.entry(room_id.to_owned()).or_default();
+        *balance += delta;
+        if *balance == 0 {
+            self.open_views.remove(room_id);
+        }
+    }
+
+    fn is_shown(&self, room_id: &str) -> bool {
+        self.open_views
+            .get(room_id)
+            .is_some_and(|balance| *balance > 0)
+    }
+
+    fn forget(&mut self, room_id: &str) {
+        self.recent.retain(|recent| recent != room_id);
+    }
+
+    /// Keeps the open balances: views of the old session still send their
+    /// closes, and dropping their opens would let those closes cancel the
+    /// opens of the next session's views.
+    fn clear(&mut self) {
+        self.recent.clear();
+    }
+
+    /// Main timeline keys among `keys` that are neither shown nor recent.
+    /// Timelines that other commands created for rooms never opened, e.g.
+    /// to send a read receipt from the room list, are evictable right away.
+    fn evictable<'a>(&self, keys: impl Iterator<Item = &'a String>) -> Vec<String> {
+        keys.filter(|key| {
+            is_main_timeline_key(key) && !self.is_shown(key) && !self.recent.contains(key)
+        })
+        .cloned()
+        .collect()
+    }
+}
+
+async fn evict_stale_main_timelines() {
+    let evicted = {
+        let mut timelines = ROOM_TIMELINES.write().await;
+        let keys = MainTimelineRetention::lock().evictable(timelines.keys());
+        let mut evicted = Vec::new();
+        for key in keys {
+            // Timelines still being created are left to finish; the next
+            // open evicts them if they are still stale.
+            if matches!(timelines.get(&key), Some(RoomTimelineEntry::Ready(_)))
+                && let Some(RoomTimelineEntry::Ready(timeline)) = timelines.remove(&key)
+            {
+                timeline.abort_subscriptions();
+                evicted.push(key);
+            }
+        }
+        evicted
+    };
+    for key in evicted {
+        timeline_snapshot::remove(&key);
+    }
+}
+
 fn is_room_timeline_key(room_id: &str, key: &str) -> bool {
     key.strip_prefix(room_id)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('|'))
@@ -230,6 +330,7 @@ pub(super) async fn clear_room_timelines() {
         timeline.abort_subscriptions();
     }
     drop(timelines);
+    MainTimelineRetention::lock().clear();
     super::threads::clear_thread_lists().await;
     super::rooms::clear_locally_read_events().await;
     clear_reaction_shortcodes();
@@ -237,6 +338,7 @@ pub(super) async fn clear_room_timelines() {
 }
 
 pub(super) async fn remove_room_timeline(room_id: &str) {
+    MainTimelineRetention::lock().forget(room_id);
     let removed_keys = {
         let mut timelines = ROOM_TIMELINES.write().await;
         let keys = timelines
@@ -258,10 +360,11 @@ pub(super) async fn remove_room_timeline(room_id: &str) {
 }
 
 /// Drops a thread or focused timeline once its view no longer shows it. The
-/// room's live main timeline is kept alive for the room list and is never
-/// closed here.
+/// room's live main timeline is only released here; it stays alive for the
+/// room list until [`MainTimelineRetention`] evicts it.
 pub async fn close_timeline(target: TimelineTarget<'_>) {
     if target.is_live_main() {
+        MainTimelineRetention::lock().close(target.room_id);
         return;
     }
     let key = target.key();
@@ -275,11 +378,22 @@ pub async fn close_timeline(target: TimelineTarget<'_>) {
 /// Creates the room timeline if needed so that a snapshot is published for
 /// synchronous reads from Dart, and subscribes to the room so sliding sync
 /// delivers its full recent timeline while it is open.
+///
+/// Every successful or failed open of a live main timeline must be paired
+/// with a [`close_timeline`] once the view goes away.
 pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
+    if target.is_live_main() {
+        MainTimelineRetention::lock().open(target.room_id);
+    }
     if let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(target.room_id) {
         subscribe_to_room(&room_id).await;
     }
-    try_ensure_timeline(target).await.map(|_| ())
+    if !target.is_live_main() {
+        return try_ensure_timeline(target).await.map(|_| ());
+    }
+    let opened = try_ensure_timeline(target).await.map(|_| ());
+    evict_stale_main_timelines().await;
+    opened
 }
 
 /// Loads the timeline around `target.focused_event_id` with one `/context`
@@ -1270,6 +1384,83 @@ mod tests {
             thread_root_event_id,
             focused_event_id: Some(EVENT),
         }
+    }
+
+    fn room_ids(count: usize) -> Vec<String> {
+        (0..count)
+            .map(|index| format!("!room{index}:localhost"))
+            .collect()
+    }
+
+    #[test]
+    fn retention_keeps_shown_and_recently_opened_main_timelines() {
+        let rooms = room_ids(MAX_RETAINED_MAIN_TIMELINES + 2);
+        let mut retention = MainTimelineRetention::default();
+        for room in &rooms {
+            retention.open(room);
+            retention.close(room);
+        }
+        let shown = &rooms[0];
+        retention.open(shown);
+        for room in &rooms[2..] {
+            retention.open(room);
+            retention.close(room);
+        }
+
+        let thread_key = TimelineTarget::thread(&rooms[1], ROOT).key();
+        let keys = rooms
+            .iter()
+            .cloned()
+            .chain([thread_key])
+            .collect::<Vec<_>>();
+        assert_eq!(retention.evictable(keys.iter()), vec![rooms[1].clone()]);
+
+        retention.close(shown);
+        let never_opened = "!other:localhost".to_owned();
+        let keys = [shown.clone(), never_opened.clone()];
+        assert_eq!(retention.evictable(keys.iter()), keys.to_vec());
+        assert!(retention.open_views.is_empty());
+    }
+
+    #[test]
+    fn retention_counts_every_view_of_a_room() {
+        let mut retention = MainTimelineRetention::default();
+        let room = ROOM.to_owned();
+        retention.open(ROOM);
+        retention.open(ROOM);
+        retention.close(ROOM);
+        retention.forget(ROOM);
+        assert!(retention.evictable([room.clone()].iter()).is_empty());
+
+        retention.close(ROOM);
+        assert_eq!(retention.evictable([room.clone()].iter()), vec![room]);
+    }
+
+    #[test]
+    fn retention_pairs_a_close_that_overtakes_its_open() {
+        let mut retention = MainTimelineRetention::default();
+        let room = ROOM.to_owned();
+        retention.close(ROOM);
+        retention.open(ROOM);
+        assert!(retention.open_views.is_empty());
+
+        retention.close(ROOM);
+        retention.open(ROOM);
+        retention.open(ROOM);
+        assert!(retention.evictable([room.clone()].iter()).is_empty());
+        retention.close(ROOM);
+        assert!(retention.open_views.is_empty());
+    }
+
+    #[test]
+    fn retention_clear_keeps_views_of_the_old_session_paired() {
+        let mut retention = MainTimelineRetention::default();
+        retention.open(ROOM);
+        retention.clear();
+        retention.close(ROOM);
+        retention.open(ROOM);
+        assert!(retention.is_shown(ROOM));
+        assert!(retention.recent.contains(&ROOM.to_owned()));
     }
 
     #[test]

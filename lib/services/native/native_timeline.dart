@@ -63,6 +63,7 @@ class NativeTimeline implements ChatTimelineSource {
   @override
   final String? focusedEventId;
   final NativeUtf8 _keyUtf8;
+  bool _opened = false;
   Map<int, ChatMessage> _decodedByRevision = {};
 
   /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline.rs`.
@@ -87,6 +88,7 @@ class NativeTimeline implements ChatTimelineSource {
   @override
   Future<FocusedTimelineOpening> open() async {
     final focusedEventId = this.focusedEventId;
+    _opened = true;
     if (focusedEventId == null) {
       await Hub.timelineOpen(roomId, threadRootEventId: threadRootEventId);
       return const FocusedTimelineOpening();
@@ -168,6 +170,10 @@ class NativeTimeline implements ChatTimelineSource {
       );
     } else if (threadRootEventId != null) {
       unawaited(Hub.threadTimelineClose(roomId, threadRootEventId));
+    } else if (_opened) {
+      // Rust balances every close against an open, so a view that never
+      // opened must not close.
+      unawaited(Hub.timelineClose(roomId));
     }
   }
 }

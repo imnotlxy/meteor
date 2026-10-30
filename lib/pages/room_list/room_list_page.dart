@@ -57,6 +57,8 @@ class _RoomListPageState extends State<RoomListPage> {
   List<RoomSummary> _serverRooms = [];
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
+  List<RoomSummary>? _sortedRoomsSource;
+  List<RoomSummary> _sortedRooms = const [];
   final Set<String> _pendingInviteRoomIds = <String>{};
   final Set<String> _pendingLeaveRoomIds = <String>{};
   final Set<String> _pendingPinRoomIds = <String>{};
@@ -220,7 +222,7 @@ class _RoomListPageState extends State<RoomListPage> {
   Future<void> _openRoomSwitcher() async {
     final room = await showRoomSwitcher(
       context,
-      rooms: _sortRooms(_rooms),
+      rooms: _sortedRoomsOf(_rooms),
       recentRoomIds: _recentRoomIds,
       currentRoomId: _selectedRoomId,
     );
@@ -481,7 +483,7 @@ class _RoomListPageState extends State<RoomListPage> {
   }
 
   Widget _buildRoomList({required bool isTwoPane}) {
-    final sortedRooms = _sortRooms(_filteredRooms);
+    final sortedRooms = _sortedRoomsOf(_filteredRooms);
 
     return ListView.builder(
       controller: _roomListScrollController,
@@ -1044,6 +1046,17 @@ class _RoomListPageState extends State<RoomListPage> {
     }
 
     showHubErrorSnackBar(context, context.l10n.roomListPinFailed, error);
+  }
+
+  /// Rebuilds happen on every hover, selection and sync tick, but the room
+  /// lists are only ever replaced, never mutated in place, so each new list
+  /// needs sorting just once.
+  List<RoomSummary> _sortedRoomsOf(List<RoomSummary> rooms) {
+    if (!identical(rooms, _sortedRoomsSource)) {
+      _sortedRoomsSource = rooms;
+      _sortedRooms = _sortRooms(rooms);
+    }
+    return _sortedRooms;
   }
 
   List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {

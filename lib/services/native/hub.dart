@@ -280,6 +280,11 @@ abstract final class Hub {
     'focusedEventId': eventId,
   });
 
+  /// Releases a room's main timeline opened with [timelineOpen]. Rust keeps
+  /// it for a while for the room list, but may drop it once released.
+  static Future<void> timelineClose(String roomId) =>
+      _call('timeline_close', {'roomId': roomId});
+
   /// Releases a thread timeline opened with [timelineOpen].
   static Future<void> threadTimelineClose(
     String roomId,

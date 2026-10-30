@@ -11,6 +11,9 @@ use std::{path::Path, time::Duration};
 use tokio::time::timeout;
 
 const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
+/// The gallery asks for originals directly, which can be many megabytes; they
+/// get the same budget as audio rather than the per-step thumbnail one.
+const MESSAGE_ORIGINAL_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const MESSAGE_AUDIO_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub async fn get_room_avatar(
@@ -166,12 +169,12 @@ pub async fn get_message_image(
     let mut errors = Vec::new();
 
     for (label, request) in requests.into_iter().flatten() {
-        match timeout(
-            MESSAGE_IMAGE_DOWNLOAD_TIMEOUT,
-            media.get_media_content(&request, true),
-        )
-        .await
-        {
+        let download_timeout = if original {
+            MESSAGE_ORIGINAL_IMAGE_DOWNLOAD_TIMEOUT
+        } else {
+            MESSAGE_IMAGE_DOWNLOAD_TIMEOUT
+        };
+        match timeout(download_timeout, media.get_media_content(&request, true)).await {
             Ok(Ok(bytes)) => return Ok(Some(bytes)),
             Ok(Err(error)) => errors.push(format!("{label}: {error}")),
             Err(_) => errors.push(format!("{label}: timed out")),

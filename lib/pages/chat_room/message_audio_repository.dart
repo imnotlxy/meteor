@@ -8,9 +8,14 @@ class _MessageAudioRepository {
   static const Duration retryDelay = Duration(seconds: 10);
   static const Duration pendingTimeout = Duration(seconds: 70);
   static const Duration preloadDurationLimit = Duration(minutes: 1);
+  static const int maxCachedBytes = 16 * 1024 * 1024;
   static final _MessageAudioRepository instance = _MessageAudioRepository._();
 
-  final Map<String, Uint8List> _cache = <String, Uint8List>{};
+  late final ByteBudgetCache<Uint8List> _cache = ByteBudgetCache<Uint8List>(
+    maxBytes: maxCachedBytes,
+    sizeOf: (bytes) => bytes.lengthInBytes,
+    isRetained: _listeners.containsKey,
+  );
   final Map<String, DateTime> _pendingAtByKey = <String, DateTime>{};
   final Map<String, DateTime> _failedAtByKey = <String, DateTime>{};
   final Map<String, Set<_MessageAudioChangeListener>> _listeners =
@@ -29,7 +34,7 @@ class _MessageAudioRepository {
   }
 
   Uint8List? cachedBytesFor(String key) {
-    return _cache[key];
+    return _cache.get(key);
   }
 
   bool isPending(String key) {
@@ -57,6 +62,7 @@ class _MessageAudioRepository {
       listeners.remove(listener);
       if (listeners.isEmpty) {
         _listeners.remove(key);
+        _cache.trim();
       }
     });
   }
@@ -116,7 +122,7 @@ class _MessageAudioRepository {
     _pendingAtByKey.remove(key);
 
     if (bytes != null && bytes.isNotEmpty) {
-      _cache[key] = bytes;
+      _cache.put(key, bytes);
       _failedAtByKey.remove(key);
     } else {
       _failedAtByKey[key] = DateTime.now();
