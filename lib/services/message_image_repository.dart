@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 typedef MessageImageChangeListener = void Function();
@@ -32,6 +33,15 @@ class MessageImageRepository {
   fetcher = Hub.messageImage;
 
   MessageImageRepository._();
+
+  /// Forgets every downloaded image so another account never sees them.
+  void clear() {
+    _cache.clear();
+    _cacheLongSideByKey.clear();
+    _pendingAtByKey.clear();
+    _pendingLongSideByKey.clear();
+    _failedAtByKey.clear();
+  }
 
   String buildKey(String roomId, String imageSource) {
     return '$roomId|$imageSource';
@@ -111,6 +121,7 @@ class MessageImageRepository {
     _failedAtByKey.remove(key);
     _pendingAtByKey[key] = now;
     _pendingLongSideByKey[key] = requestedLongSide;
+    final session = AccountSession.current;
 
     Uint8List? bytes;
     try {
@@ -126,8 +137,9 @@ class MessageImageRepository {
       bytes = null;
     }
 
-    // A newer request for the same key may have superseded this one.
-    if (_pendingAtByKey[key] != now) {
+    // A logout or a newer request for the same key may have superseded
+    // this one.
+    if (!session.isCurrent || _pendingAtByKey[key] != now) {
       return;
     }
     _pendingLongSideByKey.remove(key);

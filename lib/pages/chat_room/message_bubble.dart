@@ -886,6 +886,7 @@ class _MessageBubble extends StatelessWidget {
     }
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
+    final session = AccountSession.current;
     try {
       final packs = await Hub.addImageToUserPack(
         image: ImagePackImage(
@@ -898,7 +899,7 @@ class _MessageBubble extends StatelessWidget {
         ),
         roomId: roomId,
       );
-      _ImagePackStore.instance.store(roomId, packs);
+      _ImagePackStore.instance.store(roomId, packs, requestedIn: session);
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.messageAddedToStickers)),
       );

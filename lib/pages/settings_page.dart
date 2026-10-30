@@ -13,8 +13,8 @@ import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
+import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
@@ -192,7 +192,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _performLogout() async {
-    final pushManager = PushManagerScope.of(context);
+    final signOut = SignOutScope.of(context);
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -220,11 +220,7 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       // Navigation on success is handled by main.dart via `HubEvents.loggedOut`.
       try {
-        // Remove the pusher while the access token is still valid so this
-        // device stops receiving pushes for the account it just left.
-        await pushManager.unregisterForLogout();
-        await Hub.logout();
-        AccountInfoStore.instance.clear();
+        await signOut.signOut();
       } on HubException catch (error) {
         if (!mounted) return;
         setState(() {

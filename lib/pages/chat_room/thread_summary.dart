@@ -95,6 +95,11 @@ class _ThreadLatestReply extends StatelessWidget {
   static final Map<String, Future<ThreadEventPreview?>> _fetched = {};
   static final Map<String, ThreadEventPreview?> _resolved = {};
 
+  static void clearCache() {
+    _fetched.clear();
+    _resolved.clear();
+  }
+
   final String roomId;
   final String rootEventId;
   final ChatThreadSummary summary;
@@ -125,13 +130,17 @@ class _ThreadLatestReply extends StatelessWidget {
   }
 
   Future<ThreadEventPreview?> _fetch(String cacheKey) async {
+    final session = AccountSession.current;
     try {
-      return _resolved[cacheKey] = await Hub.threadLatestReply(
-        roomId,
-        rootEventId,
-      );
+      final reply = await Hub.threadLatestReply(roomId, rootEventId);
+      if (!session.isCurrent) {
+        return null;
+      }
+      return _resolved[cacheKey] = reply;
     } on HubException {
-      _fetched.remove(cacheKey);
+      if (session.isCurrent) {
+        _fetched.remove(cacheKey);
+      }
       return null;
     }
   }

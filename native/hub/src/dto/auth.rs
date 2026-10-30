@@ -6,10 +6,6 @@ pub struct LoginResponse {
     pub error: Option<HubError>,
 }
 
-pub struct LogoutResponse {
-    pub success: bool,
-}
-
 /// Coarse state of the sliding sync service, shown in the room list header.
 ///
 /// Steady-state sync is a long poll that is always in flight, so `Updating`

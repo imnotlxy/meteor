@@ -1,0 +1,296 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/pages/devices_page.dart';
+import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/sign_out.dart';
+import 'package:meteor/widgets/mxc_image.dart';
+
+/// Stands in for Rust: answers commands from [responses] and, like the real
+/// `logout`, emits `logged_out` before the command completes.
+class _FakeNative extends MeteorNative {
+  _FakeNative() : super.forTesting();
+
+  final List<String> commands = [];
+  final Map<String, Object?> responses = {};
+  final Map<String, Completer<void>> gates = {};
+  final StreamController<NativeEvent> _events = StreamController.broadcast();
+
+  @override
+  Stream<NativeEvent> get events => _events.stream;
+
+  void emit(String name) {
+    _events.add(NativeEvent(name: name, payload: null));
+  }
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    commands.add(name);
+    await gates[name]?.future;
+    if (name == 'logout') {
+      emit('logged_out');
+    }
+    final response = responses[name];
+    return NativeCommandResult(
+      ok: true,
+      error: null,
+      json: response == null ? null : jsonEncode(response),
+      bytes: null,
+    );
+  }
+}
+
+Map<String, Object?> _profile(String matrixId, String displayName) => {
+  'matrixId': matrixId,
+  'displayName': displayName,
+  'avatarUrl': null,
+};
+
+void main() {
+  late _FakeNative native;
+  late List<String> calls;
+  late SignOutController controller;
+
+  setUp(() {
+    native = _FakeNative();
+    native.responses['user_presences'] = <Object>[];
+    MeteorNative.instanceForTesting = native;
+    calls = [];
+    controller = SignOutController(
+      removePusher: () async {
+        calls.add('removePusher');
+      },
+      discardPushRegistration: () async {
+        calls.add('discardPushRegistration');
+      },
+    )..start();
+    AccountInfoStore.instance.clear();
+  });
+
+  tearDown(() {
+    controller.dispose();
+    AccountInfoStore.instance.clear();
+    MeteorNative.instanceForTesting = null;
+  });
+
+  Future<void> signInAs(String matrixId, String displayName) async {
+    native.responses['account_info'] = _profile(matrixId, displayName);
+    await AccountInfoStore.instance.fetch();
+  }
+
+  Future<void> pumpPage(WidgetTester tester, Widget page) async {
+    tester.view.physicalSize = const Size(600, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(
+      SignOutScope(
+        controller: controller,
+        child: AppSettingsScope(
+          controller: settings,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: page,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// The page keeps its logout spinner because nothing navigates away from it
+  /// here, so the frames are pumped explicitly instead of settling.
+  Future<void> settleSignOut(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  void expectSignedOutThroughTheSharedFlow() {
+    expect(calls, ['removePusher', 'discardPushRegistration']);
+    expect(native.commands.where((name) => name == 'logout'), hasLength(1));
+    expect(AccountInfoStore.instance.profile, isNull);
+  }
+
+  group('every logout entry point uses the shared flow', () {
+    testWidgets('settings page', (tester) async {
+      await signInAs('@tpl1:localhost', 'First');
+      await pumpPage(tester, const SettingsPage());
+
+      await tester.tap(find.text('Logout'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Logout'));
+      await settleSignOut(tester);
+
+      expectSignedOutThroughTheSharedFlow();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('devices page, logging out this device', (tester) async {
+      await signInAs('@tpl1:localhost', 'First');
+      native.responses['list_devices'] = [
+        {
+          'deviceId': 'CURRENT',
+          'displayName': 'This device',
+          'lastSeenIp': null,
+          'lastSeenTs': null,
+          'isCurrentDevice': true,
+          'hasEncryptionKeys': true,
+          'isVerified': true,
+          'isCrossSigned': true,
+        },
+      ];
+      native.responses['verification_status'] = {
+        'ownDeviceStatus': 'verified',
+        'recoveryState': 'enabled',
+        'devices': <Object>[],
+        'pendingSasRequests': <Object>[],
+      };
+      await pumpPage(tester, const DevicesPage());
+
+      await tester.tap(find.byTooltip('Device options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Log out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Log out'));
+      await settleSignOut(tester);
+
+      expectSignedOutThroughTheSharedFlow();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  });
+
+  test('logs out even when removing the pusher fails', () async {
+    final failingPush = SignOutController(
+      removePusher: () async => throw StateError('offline'),
+      discardPushRegistration: () async {},
+    );
+    await failingPush.signOut();
+    expect(native.commands, ['logout']);
+  });
+
+  test('a second sign-out joins the one in progress', () async {
+    final gate = native.gates['logout'] = Completer<void>();
+    final first = controller.signOut();
+    await pumpEventQueue();
+    final second = controller.signOut();
+    await pumpEventQueue();
+    gate.complete();
+    await Future.wait([first, second]);
+
+    expect(native.commands.where((name) => name == 'logout'), hasLength(1));
+    expect(calls.where((call) => call == 'removePusher'), hasLength(1));
+  });
+
+  testWidgets('logs out when removing the pusher never finishes', (
+    tester,
+  ) async {
+    final stuckPush = SignOutController(
+      removePusher: () => Completer<void>().future,
+      discardPushRegistration: () async {},
+    );
+    var signedOut = false;
+    unawaited(stuckPush.signOut().then((_) => signedOut = true));
+
+    await tester.pump(const Duration(seconds: 6));
+
+    expect(native.commands, ['logout']);
+    expect(signedOut, isTrue);
+  });
+
+  test('a logout Rust starts on its own clears the account', () async {
+    await signInAs('@tpl1:localhost', 'First');
+
+    // Emitted when the server revoked the token or the account was
+    // deactivated, without any sign-out started from Dart.
+    native.emit('logged_out');
+    await pumpEventQueue();
+
+    expect(AccountInfoStore.instance.profile, isNull);
+    expect(calls, ['discardPushRegistration']);
+    expect(native.commands, isNot(contains('logout')));
+  });
+
+  group('MxcImageCache', () {
+    final cache = MxcImageCache.instance;
+    late Future<Uint8List?> Function(String, int, bool) realFetcher;
+
+    setUp(() => realFetcher = cache.fetcher);
+    tearDown(() {
+      cache.fetcher = realFetcher;
+      cache.clear();
+    });
+
+    test('drops a download that finished after the logout', () async {
+      final firstAccount = Completer<Uint8List?>();
+      final secondAccount = Completer<Uint8List?>();
+      final responses = [firstAccount, secondAccount];
+      var fetches = 0;
+      cache.fetcher = (url, extent, original) => responses[fetches++].future;
+      const url = 'mxc://example.org/same';
+
+      final stale = cache.load(url, extent: 64, original: false);
+      native.emit('logged_out');
+      await pumpEventQueue();
+      final fresh = cache.load(url, extent: 64, original: false);
+
+      firstAccount.complete(Uint8List.fromList([1]));
+      expect(await stale, isNull);
+      expect(cache.cachedBytes(url, original: false), isNull);
+      expect(
+        cache.load(url, extent: 64, original: false),
+        same(fresh),
+        reason: 'the stale download must not drop the new one',
+      );
+
+      secondAccount.complete(Uint8List.fromList([2]));
+      expect(await fresh, [2]);
+      expect(cache.cachedBytes(url, original: false), [2]);
+      expect(fetches, 2);
+    });
+  });
+
+  group('AccountInfoStore', () {
+    test('never shows the previous account after switching', () async {
+      await signInAs('@tpl1:localhost', 'First');
+      await controller.signOut();
+      await pumpEventQueue();
+
+      native.responses['cached_account_info'] = _profile(
+        '@tpl2:localhost',
+        'Second',
+      );
+      final cached = await AccountInfoStore.instance.loadCached();
+
+      expect(cached?.matrixId, '@tpl2:localhost');
+      expect(AccountInfoStore.instance.profile?.displayName, 'Second');
+    });
+
+    test('drops a fetch that finished after the logout', () async {
+      native.responses['account_info'] = _profile('@tpl1:localhost', 'First');
+      final gate = native.gates['account_info'] = Completer<void>();
+      final staleFetch = AccountInfoStore.instance.fetch();
+      await pumpEventQueue();
+
+      native.emit('logged_out');
+      await pumpEventQueue();
+      gate.complete();
+
+      expect(await staleFetch, isNull);
+      expect(AccountInfoStore.instance.profile, isNull);
+    });
+  });
+}

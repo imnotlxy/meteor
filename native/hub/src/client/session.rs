@@ -18,8 +18,7 @@ use super::{
     },
 };
 use crate::dto::{
-    LoginResponse, LogoutResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse,
-    SsoIdentityProvider,
+    LoginResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse, SsoIdentityProvider,
 };
 use crate::error::HubError;
 use crate::ffi::events;
@@ -47,16 +46,22 @@ use once_cell::sync::Lazy;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     spawn,
-    sync::RwLock,
+    sync::{Mutex, RwLock},
 };
 use tokio_util::sync::CancellationToken;
 
 static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
+/// Held by every switch of the main session (login, restore and every way of
+/// ending a session), which replace `CLIENT` and delete or create the store.
+/// Run one at a time, none of them can tear down or overwrite a session that
+/// another one just installed.
+static SESSION_SWITCH: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(|| RwLock::new(None));
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
@@ -65,6 +70,10 @@ static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
     Lazy::new(|| RwLock::new(None));
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
+const DATA_DIR: &str = "data";
+/// A stalled connection must not keep the user waiting on the logout button;
+/// the local sign-out goes ahead once this elapses.
+const REMOTE_LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Matches the SDK's default cross-process store lock holder name, which the
 /// main app's `Client::builder()` already uses; other processes pick their own.
 const MAIN_PROCESS_LOCK_HOLDER: &str = "main";
@@ -132,12 +141,8 @@ fn app_data_dir() -> PathBuf {
         .join(APP_NAME)
 }
 
-fn session_path() -> PathBuf {
-    app_data_dir().join(SESSION_FILE)
-}
-
 fn data_path() -> PathBuf {
-    app_data_dir().join("data")
+    app_data_dir().join(DATA_DIR)
 }
 
 fn encryption_settings() -> EncryptionSettings {
@@ -196,11 +201,17 @@ fn parse_stored_session_at(dir: &Path) -> Option<Result<StoredSession, serde_jso
     Some(serde_json::from_str(&contents))
 }
 
-fn remove_stored_session() {
-    let path = session_path();
-    let _ = std::fs::remove_file(path);
-    let data = data_path();
-    let _ = std::fs::remove_dir_all(data);
+/// Deleting the store can take seconds for a large account, so it runs off the
+/// single runtime thread; callers still await it so a login that follows
+/// immediately never opens a store that is being deleted.
+async fn remove_stored_session_at(dir: PathBuf) {
+    let removal = tokio::task::spawn_blocking(move || {
+        let _ = std::fs::remove_file(dir.join(SESSION_FILE));
+        let _ = std::fs::remove_dir_all(dir.join(DATA_DIR));
+    });
+    if let Err(error) = removal.await {
+        eprintln!("meteor: removing the stored session failed: {error}");
+    }
 }
 
 fn persist_client_session(client: &Client) -> Result<(), String> {
@@ -313,10 +324,11 @@ pub(super) async fn build_standalone_client(
 }
 
 pub async fn try_restore_session() {
+    let _switch = SESSION_SWITCH.lock().await;
     let stored = match parse_stored_session_at(&app_data_dir()) {
         Some(Ok(stored)) => stored,
         Some(Err(_)) => {
-            remove_stored_session();
+            remove_stored_session_at(app_data_dir()).await;
             events::session_restored(false);
             return;
         }
@@ -338,7 +350,7 @@ pub async fn try_restore_session() {
     {
         Ok(c) => Arc::new(c),
         Err(error) => {
-            abandon_restore(classify_build_error(&error));
+            abandon_restore(classify_build_error(&error)).await;
             return;
         }
     };
@@ -348,7 +360,7 @@ pub async fn try_restore_session() {
 
     let session = stored_to_auth_session(stored.session);
     if let Err(error) = client.restore_session(session).await {
-        abandon_restore(classify_restore_error(&error));
+        abandon_restore(classify_restore_error(&error)).await;
         return;
     }
 
@@ -365,29 +377,37 @@ pub async fn try_restore_session() {
 /// A session that failed to load for a transient reason (e.g. a locked or
 /// full disk) stays on disk so the next launch can restore it; only logging
 /// in again from the login page replaces it.
-fn abandon_restore(validity: SessionValidity) {
+async fn abandon_restore(validity: SessionValidity) {
     if validity == SessionValidity::Invalid {
-        remove_stored_session();
+        remove_stored_session_at(app_data_dir()).await;
     }
     events::session_restored(false);
 }
 
 async fn clear_existing_session() {
+    teardown_local_session_at(app_data_dir()).await;
+}
+
+/// Ends the session on this device: stops sync, forgets the client and every
+/// piece of per-account state, and deletes the stored session and store. Every
+/// way out of a session ends here, so no path can leave stale state behind.
+async fn teardown_local_session_at(dir: PathBuf) {
+    stop_sync().await;
+    CLIENT.write().await.take();
+    clear_room_timelines().await;
+    clear_space_state();
+    clear_verification_state().await;
+    clear_presence_state();
+    remove_stored_session_at(dir).await;
+}
+
+async fn stop_sync() {
     let cancel_guard = SYNC_CANCEL_TOKEN.read().await;
     if let Some(token) = cancel_guard.as_ref() {
         token.cancel();
     }
     drop(cancel_guard);
     stop_sync_service().await;
-
-    {
-        let mut client_guard = CLIENT.write().await;
-        *client_guard = None;
-    }
-
-    clear_room_timelines().await;
-    clear_space_state();
-    remove_stored_session();
 }
 
 pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
@@ -492,6 +512,7 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
 }
 
 pub async fn login(homeserver_url: String, username: String, password: String) -> LoginResponse {
+    let _switch = SESSION_SWITCH.lock().await;
     clear_existing_session().await;
     let url = match url::Url::parse(&homeserver_url) {
         Ok(u) => u,
@@ -596,48 +617,80 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
     response
 }
 
-pub async fn logout() -> LogoutResponse {
-    let client_guard = CLIENT.read().await;
-    let Some(client) = client_guard.as_ref().cloned() else {
-        remove_stored_session();
-        events::logged_out();
-        return LogoutResponse { success: true };
-    };
-    drop(client_guard);
-
-    let cancel_guard = SYNC_CANCEL_TOKEN.read().await;
-    if let Some(token) = cancel_guard.as_ref() {
-        token.cancel();
-    }
-    drop(cancel_guard);
-    stop_sync_service().await;
-
-    let logout_ok = client.logout().await.is_ok();
-
-    let mut client_guard = CLIENT.write().await;
-    *client_guard = None;
-    drop(client_guard);
-
-    clear_room_timelines().await;
-    clear_space_state();
-    clear_presence_state();
-    remove_stored_session();
-
-    if logout_ok {
-        events::logged_out();
-    }
-    LogoutResponse { success: logout_ok }
+/// Always succeeds: once the user chose to leave this device, being signed out
+/// locally is what matters. When the homeserver cannot be reached the access
+/// token stays valid there until the device is removed from another session,
+/// which is only worth a log line.
+pub async fn logout() {
+    let session = CLIENT.read().await.clone();
+    sign_out_at(
+        app_data_dir(),
+        session,
+        revoke_remote_session,
+        events::logged_out,
+    )
+    .await;
 }
 
-/// Drops the local session after the server has already invalidated it (e.g.
-/// the account was deactivated), so there is nothing left to log out remotely.
-pub(super) async fn discard_invalidated_session() {
-    clear_existing_session().await;
-    events::logged_out();
+async fn revoke_remote_session(client: Arc<Client>) -> Result<(), String> {
+    match tokio::time::timeout(REMOTE_LOGOUT_TIMEOUT, client.logout()).await {
+        Ok(result) => result.map_err(|error| error.to_string()),
+        Err(_) => Err(format!("no answer within {REMOTE_LOGOUT_TIMEOUT:?}")),
+    }
+}
+
+/// Ends `session`, the one that was current when the caller decided to end
+/// it. A request that waited behind another switch finds that session already
+/// gone, possibly replaced by a new login, and must leave things as they are:
+/// it neither tears anything down nor announces a second logout.
+///
+/// The remote logout and the `logged_out` announcement are injected so tests
+/// can simulate an unreachable homeserver without a Dart port.
+async fn sign_out_at<Revoke, Revoking>(
+    dir: PathBuf,
+    session: Option<Arc<Client>>,
+    revoke_remotely: Revoke,
+    announce: fn(),
+) where
+    Revoke: FnOnce(Arc<Client>) -> Revoking,
+    Revoking: Future<Output = Result<(), String>>,
+{
+    let _switch = SESSION_SWITCH.lock().await;
+    let current = CLIENT.read().await.clone();
+    let still_current = match (&session, &current) {
+        (Some(session), Some(current)) => Arc::ptr_eq(session, current),
+        (None, None) => true,
+        _ => false,
+    };
+    if !still_current {
+        return;
+    }
+    stop_sync().await;
+    if let Some(client) = current
+        && let Err(error) = revoke_remotely(client).await
+    {
+        eprintln!("meteor: remote logout failed, signing out locally only: {error}");
+    }
+    teardown_local_session_at(dir).await;
+    announce();
+}
+
+/// Drops the local session of `client` after the server has already
+/// invalidated it (e.g. the account was deactivated), so there is nothing left
+/// to log out remotely.
+pub(super) async fn discard_invalidated_session(client: Arc<Client>) {
+    sign_out_at(
+        app_data_dir(),
+        Some(client),
+        |_| async { Ok(()) },
+        events::logged_out,
+    )
+    .await;
 }
 
 pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     clear_pending_oauth_state().await;
+    let _switch = SESSION_SWITCH.lock().await;
     clear_existing_session().await;
 
     let data_path = match ensure_data_path() {
@@ -914,6 +967,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
 }
 
 async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
+    let _switch = SESSION_SWITCH.lock().await;
     if let Err(e) = client.oauth().finish_login(url.into()).await {
         complete_oauth_login_failed(format!("OAuth login failed: {}", e)).await;
         return;
@@ -1065,8 +1119,7 @@ fn spawn_session_invalidation_listener(client: Arc<Client>, cancel: Cancellation
                         if !session_was_revoked(&client, &data).await {
                             continue;
                         }
-                        clear_existing_session().await;
-                        events::logged_out();
+                        discard_invalidated_session(client).await;
                         break;
                     }
                     Ok(SessionChange::TokensRefreshed) => {}
@@ -1134,14 +1187,25 @@ pub(super) async fn current_client() -> Result<Arc<Client>, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        SessionValidity, classify_build_error, classify_restore_error, main_app_client_builder,
+        CLIENT, DATA_DIR, SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
+        classify_restore_error, main_app_client_builder, sign_out_at,
     };
+    use matrix_sdk::Client;
     use matrix_sdk::{
         SessionMeta, SessionTokens,
         authentication::matrix::MatrixSession,
-        ruma::{owned_device_id, owned_user_id},
+        ruma::{UserId, owned_device_id, owned_user_id},
     };
-    use std::path::PathBuf;
+    use once_cell::sync::Lazy;
+    use std::{
+        path::{Path, PathBuf},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::sync::{Mutex, Notify};
 
     /// Nothing listens on port 1, so any request fails with "connection refused".
     const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1";
@@ -1215,5 +1279,154 @@ mod tests {
             Err(error) => classify_build_error(&error),
         };
         assert_eq!(validity, SessionValidity::Invalid);
+    }
+
+    /// Tests that install a main session share the global `CLIENT`.
+    static MAIN_SESSION_TESTS: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+    /// Builds a signed-in client whose store lives in `dir`'s data directory.
+    async fn signed_in_client(dir: &Path, user: &str) -> Arc<Client> {
+        let client = match main_app_client_builder(&dir.join(DATA_DIR))
+            .homeserver_url(UNREACHABLE_HOMESERVER)
+            .build()
+            .await
+        {
+            Ok(client) => Arc::new(client),
+            Err(error) => panic!("building the client failed: {error:?}"),
+        };
+        let session = MatrixSession {
+            meta: SessionMeta {
+                user_id: match UserId::parse(format!("@{user}:localhost")) {
+                    Ok(user_id) => user_id,
+                    Err(error) => panic!("invalid user id: {error:?}"),
+                },
+                device_id: owned_device_id!("DEVICE"),
+            },
+            tokens: SessionTokens {
+                access_token: "token".to_owned(),
+                refresh_token: None,
+            },
+        };
+        if let Err(error) = client.restore_session(session).await {
+            panic!("restoring the session failed: {error:?}");
+        }
+        client
+    }
+
+    static LOGGED_OUT_ANNOUNCEMENTS: AtomicUsize = AtomicUsize::new(0);
+
+    fn record_logged_out() {
+        LOGGED_OUT_ANNOUNCEMENTS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn signing_out_finishes_locally_when_the_homeserver_rejects_the_logout() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let dir = scratch_dir("sign-out");
+        let store = dir.join(DATA_DIR);
+        let client = signed_in_client(&dir, "leaving").await;
+        let written = std::fs::write(dir.join(SESSION_FILE), "{}");
+        assert!(written.is_ok(), "{written:?}");
+        *CLIENT.write().await = Some(client.clone());
+
+        let remote_logout_attempted = Arc::new(AtomicBool::new(false));
+        let attempted = remote_logout_attempted.clone();
+        sign_out_at(
+            dir.clone(),
+            Some(client),
+            move |_client| async move {
+                attempted.store(true, Ordering::SeqCst);
+                Err("connection refused".to_owned())
+            },
+            record_logged_out,
+        )
+        .await;
+
+        let session_file_left = dir.join(SESSION_FILE).exists();
+        let store_left = store.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(remote_logout_attempted.load(Ordering::SeqCst));
+        assert!(CLIENT.read().await.is_none());
+        assert!(!session_file_left);
+        assert!(!store_left);
+        assert_eq!(LOGGED_OUT_ANNOUNCEMENTS.load(Ordering::SeqCst), 1);
+    }
+
+    static REPEATED_LOGOUT_ANNOUNCEMENTS: AtomicUsize = AtomicUsize::new(0);
+
+    fn record_repeated_logout() {
+        REPEATED_LOGOUT_ANNOUNCEMENTS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A second tap on "log out" while the first is still waiting for the
+    /// homeserver, then a login as soon as the login page shows up.
+    #[tokio::test]
+    async fn a_repeated_logout_leaves_the_next_login_alone() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let dir = scratch_dir("repeated-sign-out");
+        let leaving = signed_in_client(&dir, "leaving").await;
+        let written = std::fs::write(dir.join(SESSION_FILE), "{}");
+        assert!(written.is_ok(), "{written:?}");
+        *CLIENT.write().await = Some(leaving.clone());
+
+        let remote_logout_started = Arc::new(Notify::new());
+        let homeserver_answers = Arc::new(Notify::new());
+        let first = {
+            let dir = dir.clone();
+            let session = Some(leaving.clone());
+            let started = remote_logout_started.clone();
+            let answers = homeserver_answers.clone();
+            tokio::spawn(async move {
+                sign_out_at(
+                    dir,
+                    session,
+                    move |_client| async move {
+                        started.notify_one();
+                        answers.notified().await;
+                        Ok(())
+                    },
+                    record_repeated_logout,
+                )
+                .await;
+            })
+        };
+        remote_logout_started.notified().await;
+        let second = tokio::spawn(sign_out_at(
+            dir.clone(),
+            Some(leaving),
+            |_client| async { Ok(()) },
+            record_repeated_logout,
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let next_dir = scratch_dir("repeated-sign-out-next");
+        let next = signed_in_client(&next_dir, "arriving").await;
+        let login = {
+            let dir = dir.clone();
+            let next = next.clone();
+            tokio::spawn(async move {
+                // What `login` does once its client is signed in.
+                let _switch = SESSION_SWITCH.lock().await;
+                let stored = std::fs::create_dir_all(dir.join(DATA_DIR))
+                    .and_then(|()| std::fs::write(dir.join(SESSION_FILE), "{}"));
+                assert!(stored.is_ok(), "{stored:?}");
+                *CLIENT.write().await = Some(next);
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        homeserver_answers.notify_one();
+        for task in [first, second, login] {
+            assert!(task.await.is_ok());
+        }
+
+        let installed = CLIENT.write().await.take();
+        let session_file_left = dir.join(SESSION_FILE).exists();
+        let store_left = dir.join(DATA_DIR).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&next_dir);
+        assert!(installed.is_some_and(|installed| Arc::ptr_eq(&installed, &next)));
+        assert!(session_file_left);
+        assert!(store_left);
+        assert_eq!(REPEATED_LOGOUT_ANNOUNCEMENTS.load(Ordering::SeqCst), 1);
     }
 }

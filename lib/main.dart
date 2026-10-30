@@ -22,8 +22,8 @@ import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/push/fcm_push_provider.dart';
-import 'package:meteor/services/push/push_manager.dart'
-    show PushManager, PushManagerScope;
+import 'package:meteor/services/push/push_manager.dart' show PushManager;
+import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
 import 'package:meteor/widgets/pending_verification_requests_dialog.dart';
 import 'package:meteor/theme/app_theme.dart';
@@ -86,6 +86,7 @@ class _MainAppState extends State<MainApp> {
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late final PushManager _pushManager;
+  late final SignOutController _signOut;
   late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
   late Color _themeSeedColor;
@@ -110,6 +111,10 @@ class _MainAppState extends State<MainApp> {
     _notificationCoordinator.onOpenRoom = _handleNotificationOpenRoom;
     _pushManager = PushManager(settings: _settings, dataDir: widget.dataDir);
     _pushManager.onOpenRoom = _handleNotificationOpenRoom;
+    _signOut = SignOutController(
+      removePusher: _pushManager.removePusherBeforeLogout,
+      discardPushRegistration: _pushManager.discardRegistrationAfterLogout,
+    )..start();
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     PresenceStore.instance.start();
     _themeMode = _settings.themeMode;
@@ -140,7 +145,6 @@ class _MainAppState extends State<MainApp> {
       }
     });
     _loggedOutSubscription = HubEvents.loggedOut.listen((_) {
-      PresenceStore.instance.clear();
       _showRootScreen(AppAuthState.unauthenticated);
     });
     _sessionRestoreSubscription = HubEvents.sessionRestored.listen(
@@ -164,6 +168,7 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription.cancel();
     _verificationCancelledSubscription.cancel();
     unawaited(_notificationCoordinator.stop());
+    _signOut.dispose();
     _pushManager.dispose();
     _ownPresenceReporter.dispose();
     _pendingOpenRoomIdNotifier.dispose();
@@ -535,12 +540,12 @@ class _MainAppState extends State<MainApp> {
   Widget build(BuildContext context) {
     final colorSchemeSeed = _themeSeedColor;
 
-    return AppSettingsScope(
-      controller: _settings,
-      child: NotificationCoordinatorScope(
-        coordinator: _notificationCoordinator,
-        child: PushManagerScope(
-          manager: _pushManager,
+    return SignOutScope(
+      controller: _signOut,
+      child: AppSettingsScope(
+        controller: _settings,
+        child: NotificationCoordinatorScope(
+          coordinator: _notificationCoordinator,
           child: MaterialApp(
             navigatorKey: _navigatorKey,
             navigatorObservers: [_pageDepthObserver],

@@ -13,6 +13,10 @@ class _SpoilerReveals extends ChangeNotifier {
 
   _SpoilerReveals._();
 
+  void clear() {
+    _revealed.clear();
+  }
+
   bool isRevealed(String? key) => key != null && _revealed.contains(key);
 
   void reveal(String key) {

@@ -9,10 +9,22 @@ class _ImagePackStore {
 
   _ImagePackStore._();
 
+  void clear() {
+    _packsByRoomId.clear();
+  }
+
   List<ImagePack>? cached(String roomId) => _packsByRoomId[roomId];
 
-  void store(String roomId, List<ImagePack> packs) {
-    _packsByRoomId[roomId] = packs;
+  /// [requestedIn] is the session the packs were loaded in; packs that
+  /// arrive after it ended are dropped.
+  void store(
+    String roomId,
+    List<ImagePack> packs, {
+    required AccountSession requestedIn,
+  }) {
+    if (requestedIn.isCurrent) {
+      _packsByRoomId[roomId] = packs;
+    }
   }
 }
 
@@ -82,9 +94,10 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
   }
 
   Future<void> _refresh() async {
+    final session = AccountSession.current;
     try {
       final packs = await Hub.imagePacks(roomId: widget.roomId);
-      _applyPacks(packs);
+      _applyPacks(packs, session);
     } on HubException catch (error) {
       if (mounted) {
         setState(
@@ -98,8 +111,8 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
     }
   }
 
-  void _applyPacks(List<ImagePack> packs) {
-    _ImagePackStore.instance.store(widget.roomId, packs);
+  void _applyPacks(List<ImagePack> packs, AccountSession session) {
+    _ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
     if (!mounted) {
       return;
     }
@@ -138,8 +151,9 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
       _isBusy = true;
       _error = null;
     });
+    final session = AccountSession.current;
     try {
-      _applyPacks(await edit());
+      _applyPacks(await edit(), session);
     } on HubException catch (error) {
       if (mounted) {
         setState(
@@ -903,9 +917,14 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
   }
 
   Future<void> _refresh() async {
+    final session = AccountSession.current;
     try {
       final packs = await Hub.imagePacks(roomId: widget.roomId);
-      _ImagePackStore.instance.store(widget.roomId, packs);
+      _ImagePackStore.instance.store(
+        widget.roomId,
+        packs,
+        requestedIn: session,
+      );
       if (mounted) {
         setState(() {
           _packs = packs;

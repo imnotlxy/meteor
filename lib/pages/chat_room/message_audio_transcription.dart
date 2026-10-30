@@ -90,6 +90,11 @@ class _MessageAudioTranscriptionRepository {
 
   _MessageAudioTranscriptionRepository._();
 
+  void clear() {
+    _snapshots.clear();
+    _activeRequests.clear();
+  }
+
   static bool get isSupported {
     if (kIsWeb) {
       return false;
@@ -153,6 +158,13 @@ class _MessageAudioTranscriptionRepository {
     }
 
     _activeRequests.add(key);
+    final session = AccountSession.current;
+    void updateIfCurrent(_AudioTranscriptionSnapshot snapshot) {
+      if (session.isCurrent) {
+        _setSnapshot(key, snapshot);
+      }
+    }
+
     _setSnapshot(
       key,
       const _AudioTranscriptionSnapshot.loading(
@@ -166,8 +178,7 @@ class _MessageAudioTranscriptionRepository {
         roomId: roomId,
         audioSource: audioSource,
       );
-      _setSnapshot(
-        key,
+      updateIfCurrent(
         const _AudioTranscriptionSnapshot.loading(
           _AudioTranscriptionNotice.transcribing,
         ),
@@ -180,26 +191,26 @@ class _MessageAudioTranscriptionRepository {
       });
       final normalizedText = text?.trim() ?? '';
       if (normalizedText.isEmpty) {
-        _setSnapshot(
-          key,
+        updateIfCurrent(
           const _AudioTranscriptionSnapshot.error(
             _AudioTranscriptionNotice.noSpeech,
           ),
         );
       } else {
-        _setSnapshot(key, _AudioTranscriptionSnapshot.success(normalizedText));
+        updateIfCurrent(_AudioTranscriptionSnapshot.success(normalizedText));
       }
     } on PlatformException catch (error) {
-      _setSnapshot(key, _errorSnapshotFor(error));
+      updateIfCurrent(_errorSnapshotFor(error));
     } catch (_) {
-      _setSnapshot(
-        key,
+      updateIfCurrent(
         const _AudioTranscriptionSnapshot.error(
           _AudioTranscriptionNotice.failed,
         ),
       );
     } finally {
-      _activeRequests.remove(key);
+      if (session.isCurrent) {
+        _activeRequests.remove(key);
+      }
     }
   }
 

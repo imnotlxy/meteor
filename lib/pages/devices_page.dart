@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/l10n/hub_errors.dart';
@@ -357,6 +358,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   Future<void> _logoutCurrentDevice() async {
+    final signOut = SignOutScope.of(context);
     final confirmed = await _confirmLogout(
       title: context.l10n.devicesLogOut,
       message: context.l10n.devicesLogOutCurrentMessage,
@@ -364,7 +366,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     if (!confirmed) return;
     // Navigation on success is handled by main.dart via `HubEvents.loggedOut`.
     try {
-      await Hub.logout();
+      await signOut.signOut();
     } on HubException catch (error) {
       if (!mounted) return;
       showHubErrorSnackBar(

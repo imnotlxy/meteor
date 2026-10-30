@@ -41,6 +41,7 @@ import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
@@ -79,6 +80,16 @@ part 'pinned_messages_banner.dart';
 part 'pinned_messages_page.dart';
 part 'history_pagination_backoff.dart';
 part 'room_media_page.dart';
+
+/// Forgets the media, previews and per-room state the chat room keeps across
+/// visits, so none of it outlives the account it was loaded for.
+void clearChatRoomCaches() {
+  _MessageAudioRepository.instance.clear();
+  _MessageAudioTranscriptionRepository.instance.clear();
+  _SpoilerReveals.instance.clear();
+  _ImagePackStore.instance.clear();
+  _ThreadLatestReply.clearCache();
+}
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
   final fontSize = style.fontSize;

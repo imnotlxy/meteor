@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/user_presence.dart';
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Holds one listenable per user so a presence change only rebuilds the
@@ -41,12 +42,18 @@ class PresenceStore {
     if (!_fetchesInFlight.add(userId)) {
       return;
     }
+    final session = AccountSession.current;
     try {
-      apply([await Hub.userPresence(userId)]);
+      final presence = await Hub.userPresence(userId);
+      if (session.isCurrent) {
+        apply([presence]);
+      }
     } on HubException {
       // Presence is decoration; the view keeps showing what it has.
     } finally {
-      _fetchesInFlight.remove(userId);
+      if (session.isCurrent) {
+        _fetchesInFlight.remove(userId);
+      }
     }
   }
 
@@ -67,6 +74,7 @@ class PresenceStore {
     for (final notifier in _presences.values) {
       notifier.value = UserPresence.unknown(notifier.value.userId);
     }
+    _fetchesInFlight.clear();
   }
 
   /// Looks up every watched user again once a new session is running.
@@ -88,10 +96,14 @@ class PresenceStore {
     if (userIds.isEmpty) {
       return;
     }
+    final session = AccountSession.current;
     final List<UserPresence> presences;
     try {
       presences = await Hub.userPresences(userIds);
     } on HubException {
+      return;
+    }
+    if (!session.isCurrent) {
       return;
     }
     // A sync event may have delivered fresher data while this was pending.

@@ -41,6 +41,10 @@ class PushManager {
   bool _authenticated = false;
   bool _started = false;
   bool _disposed = false;
+
+  /// Bumped when a session ends. Work queued or started for an earlier
+  /// session must not touch the registration of the next one.
+  int _session = 0;
   Future<void> _queue = Future.value();
   StreamSubscription<PushEndpoint>? _endpointSubscription;
   StreamSubscription<String>? _openedSubscription;
@@ -65,12 +69,24 @@ class PushManager {
     _enqueue(_reconcile);
   }
 
-  /// Removes the pusher and invalidates the transport token. Call before
-  /// `Hub.logout` while the session is still valid; failures are swallowed
-  /// because the homeserver drops the device's pushers on logout anyway.
-  Future<void> unregisterForLogout() {
+  /// Removes the pusher while the access token is still valid, so this device
+  /// stops receiving pushes for the account it is leaving. Failures are
+  /// swallowed because the homeserver drops the device's pushers on logout
+  /// anyway.
+  Future<void> removePusherBeforeLogout() => _enqueue(_deleteRegistration);
+
+  /// Forgets the local registration and invalidates the transport token once
+  /// the session is gone, however it ended. Work still queued for the old
+  /// session may be stuck retrying against the homeserver, so the next
+  /// session starts on a fresh queue instead of waiting behind it.
+  Future<void> discardRegistrationAfterLogout() {
+    _session++;
+    _retryTimer?.cancel();
+    _retryAttempt = 0;
+    _queue = Future.value();
     return _enqueue(() async {
-      await _deleteRegistration();
+      _registration = null;
+      await _store.clear();
       await _provider.invalidateEndpoint();
     });
   }
@@ -91,11 +107,12 @@ class PushManager {
   }
 
   Future<void> _enqueue(Future<void> Function() action) {
-    final next = _queue.then((_) => _disposed ? null : action()).catchError((
-      Object error,
-    ) {
-      debugPrint('PushManager: $error');
-    });
+    final session = _session;
+    final next = _queue
+        .then((_) => _disposed || session != _session ? null : action())
+        .catchError((Object error) {
+          debugPrint('PushManager: $error');
+        });
     _queue = next;
     return next;
   }
@@ -134,7 +151,8 @@ class PushManager {
     _openedSubscription = null;
 
     final previous = _provider;
-    if (_registration != null && _registration!.providerId == previous.kind.id) {
+    if (_registration != null &&
+        _registration!.providerId == previous.kind.id) {
       await _deleteRegistration();
     }
     await previous.invalidateEndpoint();
@@ -159,6 +177,7 @@ class PushManager {
     if (!_authenticated) {
       return;
     }
+    final session = _session;
     try {
       await Hub.setPusher(
         pushkey: endpoint.pushkey,
@@ -169,7 +188,12 @@ class PushManager {
       );
     } on HubException catch (error) {
       debugPrint('PushManager: pusher registration failed: $error');
-      _scheduleRetry(endpoint);
+      if (session == _session) {
+        _scheduleRetry(endpoint);
+      }
+      return;
+    }
+    if (session != _session) {
       return;
     }
     _retryAttempt = 0;
@@ -201,7 +225,11 @@ class PushManager {
       return;
     }
     if (_authenticated) {
+      final session = _session;
       await _deletePusher(registration.endpoint);
+      if (session != _session) {
+        return;
+      }
     }
     _registration = null;
     await _store.clear();
@@ -214,25 +242,4 @@ class PushManager {
       debugPrint('PushManager: pusher deletion failed: $error');
     }
   }
-}
-
-/// Makes the app-wide [PushManager] available below the app root.
-class PushManagerScope extends InheritedWidget {
-  const PushManagerScope({
-    required this.manager,
-    required super.child,
-    super.key,
-  });
-
-  final PushManager manager;
-
-  static PushManager of(BuildContext context) {
-    final scope = context.dependOnInheritedWidgetOfExactType<PushManagerScope>();
-    assert(scope != null, 'PushManagerScope was not found in the widget tree.');
-    return scope!.manager;
-  }
-
-  @override
-  bool updateShouldNotify(PushManagerScope oldWidget) =>
-      manager != oldWidget.manager;
 }

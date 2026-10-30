@@ -18,6 +18,12 @@ class _MessageAudioRepository {
 
   _MessageAudioRepository._();
 
+  void clear() {
+    _cache.clear();
+    _pendingAtByKey.clear();
+    _failedAtByKey.clear();
+  }
+
   String buildKey(String roomId, String audioSource) {
     return '$roomId|$audioSource';
   }
@@ -94,6 +100,7 @@ class _MessageAudioRepository {
     _pendingAtByKey[key] = now;
     _schedulePendingTimeout(key, now);
     _notify(key);
+    final session = AccountSession.current;
 
     Uint8List? bytes;
     try {
@@ -101,8 +108,9 @@ class _MessageAudioRepository {
     } on HubException {
       bytes = null;
     }
-    // The pending timeout or a newer request already resolved this key.
-    if (_pendingAtByKey[key] != now) {
+    // A logout, the pending timeout or a newer request already resolved
+    // this key.
+    if (!session.isCurrent || _pendingAtByKey[key] != now) {
       return;
     }
     _pendingAtByKey.remove(key);

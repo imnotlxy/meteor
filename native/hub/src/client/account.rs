@@ -130,7 +130,7 @@ pub async fn deactivate_account(password: String) -> HubResult<()> {
         account.deactivate(None, auth, false)
     })
     .await?;
-    discard_invalidated_session().await;
+    discard_invalidated_session(client).await;
     Ok(())
 }
 

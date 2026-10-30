@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 
@@ -291,10 +290,7 @@ class _DeactivateAccountCard extends StatelessWidget {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _DeactivateAccountDialog(
-        matrixId: matrixId,
-        pushManager: PushManagerScope.of(context),
-      ),
+      builder: (_) => _DeactivateAccountDialog(matrixId: matrixId),
     );
   }
 
@@ -348,13 +344,9 @@ class _DeactivateAccountCard extends StatelessWidget {
 /// Requires typing the full Matrix ID and the password before deactivating,
 /// so the irreversible request can't be sent by an accidental tap.
 class _DeactivateAccountDialog extends StatefulWidget {
-  const _DeactivateAccountDialog({
-    required this.matrixId,
-    required this.pushManager,
-  });
+  const _DeactivateAccountDialog({required this.matrixId});
 
   final String matrixId;
-  final PushManager pushManager;
 
   @override
   State<_DeactivateAccountDialog> createState() =>
@@ -399,8 +391,9 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
       _isDeactivating = true;
       _errorMessage = null;
     });
-    // Navigation to the login screen is handled by main.dart via
-    // `HubEvents.loggedOut`, which Rust emits once the account is gone.
+    // Rust emits `HubEvents.loggedOut` once the account is gone, which sends
+    // the app back to the login screen and clears the account's caches and
+    // push registration like any other logout.
     try {
       await Hub.deactivateAccount(password: _passwordController.text);
     } on HubException catch (error) {
@@ -413,12 +406,7 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
           error,
         );
       });
-      return;
     }
-    AccountInfoStore.instance.clear();
-    // The homeserver drops the account's pushers on deactivation; this only
-    // forgets the local registration and invalidates the transport token.
-    unawaited(widget.pushManager.unregisterForLogout());
   }
 
   @override

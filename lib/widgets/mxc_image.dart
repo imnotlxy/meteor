@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Shows an image addressed only by its mxc URI, such as a custom emoticon or
@@ -145,6 +146,11 @@ class MxcImageCache {
 
   MxcImageCache._();
 
+  void clear() {
+    _bytes.clear();
+    _pending.clear();
+  }
+
   static Future<Uint8List?> _fetchFromHub(
     String url,
     int extent,
@@ -182,8 +188,12 @@ class MxcImageCache {
     int extent,
     bool original,
   ) async {
+    final session = AccountSession.current;
     try {
       final bytes = await fetcher(url, extent, original);
+      if (!session.isCurrent) {
+        return null;
+      }
       if (bytes != null) {
         _bytes[key] = bytes;
         while (_bytes.length > _maxEntries) {
@@ -194,7 +204,9 @@ class MxcImageCache {
     } on HubException {
       return null;
     } finally {
-      _pending.remove(key);
+      if (session.isCurrent) {
+        _pending.remove(key);
+      }
     }
   }
 }

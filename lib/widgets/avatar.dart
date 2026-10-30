@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/user_presence.dart';
 
@@ -35,6 +36,9 @@ class Avatar extends StatefulWidget {
 
   @override
   State<Avatar> createState() => _AvatarState();
+
+  /// Forgets every downloaded avatar so another account never sees them.
+  static void clearCache() => _AvatarState._avatarRepository.clear();
 }
 
 class _AvatarState extends State<Avatar> {
@@ -251,6 +255,14 @@ class _AvatarRepository {
   final Map<String, Set<_AvatarChangeListener>> _listeners =
       <String, Set<_AvatarChangeListener>>{};
 
+  void clear() {
+    _cache.clear();
+    _svgCache.clear();
+    _imageDataCache.clear();
+    _pendingKeys.clear();
+    _unavailableKeys.clear();
+  }
+
   String buildKey(String? roomId, String avatarUrl) {
     return '${roomId ?? 'account'}|$avatarUrl';
   }
@@ -305,6 +317,7 @@ class _AvatarRepository {
     }
 
     _pendingKeys.add(avatarKey);
+    final session = AccountSession.current;
     Uint8List? bytes;
     var success = true;
     try {
@@ -324,6 +337,9 @@ class _AvatarRepository {
       // Transient failure: leave the key retryable instead of marking it
       // unavailable.
       success = false;
+    }
+    if (!session.isCurrent) {
+      return;
     }
     _pendingKeys.remove(avatarKey);
 

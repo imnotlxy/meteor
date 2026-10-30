@@ -40,8 +40,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             flag(response.success, response.error, "Login failed")
         }
         "logout" => {
-            let response = client::logout().await;
-            flag(response.success, None, "Logout failed")
+            client::logout().await;
+            unit()
         }
         "oauth_login" => {
             let a: ServerArgs = parse(args)?;
