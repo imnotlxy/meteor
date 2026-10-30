@@ -116,6 +116,7 @@ impl ResumeSchedule {
 /// Runs until `cancel` fires, i.e. for the lifetime of the logged-in session.
 pub(super) fn spawn_send_queue_resumer(client: Arc<Client>, cancel: CancellationToken) {
     let send_queue = client.send_queue();
+    send_queue.enable_upload_progress(true);
     let mut errors = send_queue.subscribe_errors();
     let mut updates = send_queue.subscribe();
     tokio::spawn(async move {

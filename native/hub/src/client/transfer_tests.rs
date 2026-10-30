@@ -1,0 +1,862 @@
+//! Uploads and downloads against local servers: progress, cancellation with
+//! its cleanup, retries, and encrypted files.
+
+use super::{
+    media_download::{DownloadRequest, SAVE_CHUNK_PAUSE_MS},
+    messages::{send_test_image, send_test_voice},
+    session::MAIN_SESSION_TESTS,
+    test_homeserver::{Requests, Route, routed_client},
+    transfers::{cancel_transfer, history, retry_transfer, snapshot, track_download, upload_id},
+};
+use crate::dto::{TransferData, TransferFailure, TransferPhase};
+use matrix_sdk::{
+    Client, SessionMeta, SessionTokens,
+    authentication::matrix::MatrixSession,
+    ruma::{
+        OwnedRoomId, OwnedTransactionId, events::room::MediaSource, owned_room_id, owned_user_id,
+    },
+};
+use matrix_sdk_crypto::AttachmentEncryptor;
+use serde_json::json;
+use std::{
+    io::Read,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time::{Duration, Instant, sleep},
+};
+
+/// How the media server sends a file's body.
+#[derive(Clone, Copy)]
+enum Body {
+    /// In chunks of `chunk` bytes with `pause` between them.
+    Paced { chunk: usize, pause: Duration },
+    /// Like [`Body::Paced`], without a length, as chunked responses come.
+    Unsized { chunk: usize, pause: Duration },
+    /// Half of it, then nothing until the connection is dropped.
+    Stall,
+}
+
+/// Serves `/versions` and `content` as every media download.
+async fn media_client(content: Vec<u8>, body: Body) -> Client {
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(listener) => listener,
+        Err(error) => panic!("binding failed: {error:?}"),
+    };
+    let address = match listener.local_addr() {
+        Ok(address) => address,
+        Err(error) => panic!("reading the address failed: {error:?}"),
+    };
+    let content = Arc::new(content);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let content = content.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).to_string();
+                if request.contains("/versions") {
+                    let body = json!({ "versions": ["v1.11"] }).to_string();
+                    let _ = stream
+                        .write_all(
+                            format!(
+                                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                            .as_bytes(),
+                        )
+                        .await;
+                    return;
+                }
+                let length = match body {
+                    Body::Unsized { .. } => String::new(),
+                    _ => format!("content-length: {}\r\n", content.len()),
+                };
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\n{length}connection: close\r\n\r\n"
+                );
+                if stream.write_all(header.as_bytes()).await.is_err() {
+                    return;
+                }
+                match body {
+                    Body::Paced { chunk, pause } | Body::Unsized { chunk, pause } => {
+                        for part in content.chunks(chunk) {
+                            if stream.write_all(part).await.is_err() {
+                                return;
+                            }
+                            sleep(pause).await;
+                        }
+                    }
+                    Body::Stall => {
+                        let _ = stream.write_all(&content[..content.len() / 2]).await;
+                        sleep(Duration::from_secs(600)).await;
+                    }
+                }
+            });
+        }
+    });
+
+    let client = match Client::builder()
+        .homeserver_url(format!("http://{address}"))
+        .build()
+        .await
+    {
+        Ok(client) => client,
+        Err(error) => panic!("building the client failed: {error:?}"),
+    };
+    let session = MatrixSession {
+        meta: SessionMeta {
+            user_id: owned_user_id!("@me:localhost"),
+            device_id: "DEVICE".into(),
+        },
+        tokens: SessionTokens {
+            access_token: "token".to_owned(),
+            refresh_token: None,
+        },
+    };
+    if let Err(error) = client.restore_session(session).await {
+        panic!("restoring the session failed: {error:?}");
+    }
+    client
+}
+
+/// A directory under the system temporary directory, removed on drop.
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn join(&self, path: &str) -> PathBuf {
+        self.0.join(path)
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir(name: &str) -> ScratchDir {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "meteor-transfer-{name}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        panic!("creating {dir:?} failed: {error:?}");
+    }
+    ScratchDir(dir)
+}
+
+fn test_content(len: usize) -> Vec<u8> {
+    (0..len).map(|index| (index % 251) as u8).collect()
+}
+
+fn plain_source() -> MediaSource {
+    MediaSource::Plain("mxc://localhost/media".into())
+}
+
+/// Encrypts `content` like a sender would, returning what goes over the wire
+/// and the source a message would carry.
+fn encrypted(content: &[u8]) -> (Vec<u8>, MediaSource) {
+    let mut reader = content;
+    let mut encryptor = AttachmentEncryptor::new(&mut reader);
+    let mut ciphertext = Vec::new();
+    if let Err(error) = encryptor.read_to_end(&mut ciphertext) {
+        panic!("encrypting failed: {error:?}");
+    }
+    let keys = encryptor.finish();
+    let mut file = match serde_json::to_value(&keys.encryption_info) {
+        Ok(file) => file,
+        Err(error) => panic!("encoding the keys failed: {error:?}"),
+    };
+    file["url"] = json!("mxc://localhost/encrypted");
+    file["hashes"] = json!(keys.hashes);
+    let source = match serde_json::from_value(json!({ "file": file })) {
+        Ok(source) => source,
+        Err(error) => panic!("building the source failed: {error:?}"),
+    };
+    (ciphertext, source)
+}
+
+struct Download {
+    id: String,
+    destination: PathBuf,
+    temporary_root: PathBuf,
+    _dir: ScratchDir,
+}
+
+impl Download {
+    fn start(client: Client, source: MediaSource, name: &str) -> Self {
+        Self::start_declaring(client, source, name, None)
+    }
+
+    fn start_declaring(
+        client: Client,
+        source: MediaSource,
+        name: &str,
+        declared_size: Option<u64>,
+    ) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = scratch_dir(name);
+        let download = Self {
+            id: format!(
+                "download:test-{name}-{}",
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ),
+            destination: dir.join("saved.bin"),
+            temporary_root: dir.join("temporary"),
+            _dir: dir,
+        };
+        let started = track_download(
+            download.id.clone(),
+            Arc::new(client),
+            owned_room_id!("!room:localhost"),
+            Arc::new(DownloadRequest {
+                media_source: "{}".to_owned(),
+                source,
+                destination: download.destination.clone(),
+                file_name: "saved.bin".to_owned(),
+                declared_size,
+                temporary_root: download.temporary_root.clone(),
+            }),
+        );
+        if let Err(error) = started {
+            panic!("starting the download failed: {error:?}");
+        }
+        download
+    }
+
+    fn temporary_files_left(&self) -> usize {
+        std::fs::read_dir(&self.temporary_root)
+            .map(|entries| entries.count())
+            .unwrap_or(0)
+    }
+}
+
+async fn wait_for(id: &str, done: impl Fn(&TransferData) -> bool) -> TransferData {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(data) = snapshot(id)
+            && done(&data)
+        {
+            return data;
+        }
+        if Instant::now() > deadline {
+            panic!("transfer {id} did not get there: {:?}", snapshot(id));
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn wait_for_phase(id: &str, phase: TransferPhase) -> TransferData {
+    wait_for(id, |data| data.phase == phase).await
+}
+
+fn phases(id: &str) -> Vec<TransferPhase> {
+    let mut phases: Vec<TransferPhase> = Vec::new();
+    for data in history(id) {
+        if phases.last() != Some(&data.phase) {
+            phases.push(data.phase);
+        }
+    }
+    phases
+}
+
+#[tokio::test]
+async fn a_download_reports_its_progress_and_saves_the_file() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let content = test_content(256 * 1024);
+    let client = media_client(
+        content.clone(),
+        Body::Paced {
+            chunk: 8 * 1024,
+            pause: Duration::from_millis(15),
+        },
+    )
+    .await;
+    let started = Instant::now();
+    let download = Download::start(client, plain_source(), "plain");
+
+    let done = wait_for_phase(&download.id, TransferPhase::Completed).await;
+    let elapsed = started.elapsed();
+
+    assert_eq!(
+        phases(&download.id),
+        [
+            TransferPhase::Preparing,
+            TransferPhase::Downloading,
+            TransferPhase::Saving,
+            TransferPhase::Completed,
+        ]
+    );
+    assert_eq!(done.transferred_bytes, content.len() as u64);
+    let downloading: Vec<TransferData> = history(&download.id)
+        .into_iter()
+        .filter(|data| data.phase == TransferPhase::Downloading)
+        .collect();
+    assert!(
+        downloading
+            .iter()
+            .skip(1)
+            .all(|data| data.total_bytes == Some(content.len() as u64)),
+        "{downloading:?}"
+    );
+    assert!(
+        downloading
+            .windows(2)
+            .all(|pair| pair[0].transferred_bytes <= pair[1].transferred_bytes)
+    );
+    // 32 chunks over about half a second; throttled to ten events a second.
+    let allowed = (elapsed.as_millis() / 100) as usize + 3;
+    assert!(
+        downloading.len() <= allowed,
+        "{} progress events in {elapsed:?}",
+        downloading.len()
+    );
+    assert!(downloading.len() >= 3, "{downloading:?}");
+    assert_eq!(std::fs::read(&download.destination).ok(), Some(content));
+    assert_eq!(download.temporary_files_left(), 0);
+}
+
+fn download_totals(id: &str) -> Vec<Option<u64>> {
+    history(id)
+        .into_iter()
+        .filter(|data| data.phase == TransferPhase::Downloading && data.transferred_bytes > 0)
+        .map(|data| data.total_bytes)
+        .collect()
+}
+
+#[tokio::test]
+async fn without_a_length_the_size_the_message_declares_is_the_total() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let content = test_content(64 * 1024);
+    let body = Body::Unsized {
+        chunk: 8 * 1024,
+        pause: Duration::from_millis(120),
+    };
+    let size = content.len() as u64;
+
+    let declared = Download::start_declaring(
+        media_client(content.clone(), body).await,
+        plain_source(),
+        "declared",
+        Some(size),
+    );
+    wait_for_phase(&declared.id, TransferPhase::Completed).await;
+    let totals = download_totals(&declared.id);
+    assert!(!totals.is_empty());
+    assert!(
+        totals.iter().all(|total| *total == Some(size)),
+        "{totals:?}"
+    );
+
+    let undeclared = Download::start(
+        media_client(content.clone(), body).await,
+        plain_source(),
+        "undeclared",
+    );
+    wait_for_phase(&undeclared.id, TransferPhase::Completed).await;
+    let totals = download_totals(&undeclared.id);
+    assert!(totals.iter().all(Option::is_none), "{totals:?}");
+
+    let understated = Download::start_declaring(
+        media_client(content.clone(), body).await,
+        plain_source(),
+        "understated",
+        Some(size / 2),
+    );
+    let done = wait_for_phase(&understated.id, TransferPhase::Completed).await;
+    assert_eq!(done.transferred_bytes, size);
+    assert_eq!(download_totals(&understated.id).last(), Some(&None));
+    assert_eq!(std::fs::read(&understated.destination).ok(), Some(content));
+}
+
+#[tokio::test]
+async fn cancelling_a_download_stops_it_and_removes_its_partial_files() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let client = media_client(test_content(512 * 1024), Body::Stall).await;
+    let download = Download::start(client, plain_source(), "cancel");
+    wait_for(&download.id, |data| data.transferred_bytes > 0).await;
+    assert_eq!(download.temporary_files_left(), 1);
+
+    assert!(matches!(cancel_transfer(&download.id).await, Ok(true)));
+    let cancelled = wait_for_phase(&download.id, TransferPhase::Cancelled).await;
+    assert!(cancelled.can_retry);
+    assert!(!cancelled.can_cancel);
+    assert!(matches!(cancel_transfer(&download.id).await, Ok(false)));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while download.temporary_files_left() > 0 && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(download.temporary_files_left(), 0);
+    assert!(!download.destination.exists());
+    assert_eq!(
+        snapshot(&download.id).map(|data| data.phase),
+        Some(TransferPhase::Cancelled)
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_download_can_be_retried() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let content = test_content(64 * 1024);
+    let client = media_client(
+        content.clone(),
+        Body::Paced {
+            chunk: 4 * 1024,
+            pause: Duration::from_millis(20),
+        },
+    )
+    .await;
+    let download = Download::start(client, plain_source(), "retry");
+    wait_for(&download.id, |data| data.transferred_bytes > 0).await;
+    assert!(matches!(cancel_transfer(&download.id).await, Ok(true)));
+
+    let retried = retry_transfer(&download.id).await;
+    assert!(retried.is_ok(), "{retried:?}");
+    wait_for_phase(&download.id, TransferPhase::Completed).await;
+    assert_eq!(std::fs::read(&download.destination).ok(), Some(content));
+    assert_eq!(download.temporary_files_left(), 0);
+}
+
+/// The cancelled attempt's save is still writing when the retry begins; it
+/// must not remove the file the retry then saves.
+#[tokio::test]
+async fn a_retry_right_after_cancelling_a_save_keeps_its_file() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let content = test_content(1024 * 1024);
+    let client = media_client(
+        content.clone(),
+        Body::Paced {
+            chunk: 1024 * 1024,
+            pause: Duration::ZERO,
+        },
+    )
+    .await;
+    SAVE_CHUNK_PAUSE_MS.store(100, Ordering::Relaxed);
+    let download = Download::start(client, plain_source(), "resave");
+    wait_for(&download.id, |data| {
+        data.phase == TransferPhase::Saving && data.transferred_bytes > 0
+    })
+    .await;
+    let cancelled = cancel_transfer(&download.id).await;
+    let retried = retry_transfer(&download.id).await;
+    let finished = wait_for(&download.id, |data| data.phase.is_final()).await;
+    SAVE_CHUNK_PAUSE_MS.store(0, Ordering::Relaxed);
+    assert!(matches!(cancelled, Ok(true)));
+    assert!(retried.is_ok(), "{retried:?}");
+    assert_eq!(finished.phase, TransferPhase::Completed);
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read(&download.destination).ok(), Some(content));
+    assert_eq!(download.temporary_files_left(), 0);
+}
+
+/// Whichever of the two comes first wins, and the files agree with it.
+#[tokio::test]
+async fn a_cancel_racing_the_completion_leaves_a_consistent_result() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let content = test_content(16 * 1024);
+    let client = media_client(
+        content.clone(),
+        Body::Paced {
+            chunk: 16 * 1024,
+            pause: Duration::ZERO,
+        },
+    )
+    .await;
+    let (mut completed, mut cancelled) = (0, 0);
+    for round in 0..30 {
+        let download = Download::start(client.clone(), plain_source(), "race");
+        sleep(Duration::from_micros(round * 300)).await;
+        let cancel = cancel_transfer(&download.id).await;
+        let finished = wait_for(&download.id, |data| data.phase.is_final()).await;
+        // Let an aborted attempt's blocking work notice and clean up.
+        sleep(Duration::from_millis(50)).await;
+        match (cancel, finished.phase) {
+            (Ok(false), TransferPhase::Completed) => {
+                completed += 1;
+                assert_eq!(
+                    std::fs::read(&download.destination).ok().as_ref(),
+                    Some(&content)
+                );
+            }
+            (Ok(true), TransferPhase::Cancelled) => {
+                cancelled += 1;
+                assert!(!download.destination.exists(), "round {round}");
+            }
+            other => panic!("round {round}: inconsistent {other:?}"),
+        }
+        assert_eq!(download.temporary_files_left(), 0, "round {round}");
+    }
+    assert!(completed + cancelled == 30);
+}
+
+#[tokio::test]
+async fn an_encrypted_download_is_decrypted_before_it_is_saved() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let content = test_content(300 * 1024);
+    let (ciphertext, source) = encrypted(&content);
+    let client = media_client(
+        ciphertext,
+        Body::Paced {
+            chunk: 32 * 1024,
+            pause: Duration::from_millis(5),
+        },
+    )
+    .await;
+    let download = Download::start(client, source, "encrypted");
+
+    wait_for_phase(&download.id, TransferPhase::Completed).await;
+    assert_eq!(
+        phases(&download.id),
+        [
+            TransferPhase::Preparing,
+            TransferPhase::Downloading,
+            TransferPhase::Decrypting,
+            TransferPhase::Saving,
+            TransferPhase::Completed,
+        ]
+    );
+    assert_eq!(std::fs::read(&download.destination).ok(), Some(content));
+    assert_eq!(download.temporary_files_left(), 0);
+}
+
+#[tokio::test]
+async fn a_tampered_encrypted_download_fails_without_saving_anything() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let (mut ciphertext, source) = encrypted(&test_content(40 * 1024));
+    ciphertext[100] ^= 0xff;
+    let client = media_client(
+        ciphertext,
+        Body::Paced {
+            chunk: 64 * 1024,
+            pause: Duration::ZERO,
+        },
+    )
+    .await;
+    let download = Download::start(client, source, "tampered");
+
+    let failed = wait_for_phase(&download.id, TransferPhase::Failed).await;
+    assert_eq!(failed.failure, Some(TransferFailure::Decryption));
+    assert!(failed.can_retry);
+    assert!(!phases(&download.id).contains(&TransferPhase::Completed));
+    assert!(!download.destination.exists());
+    assert_eq!(download.temporary_files_left(), 0);
+}
+
+#[tokio::test]
+async fn saving_into_a_missing_folder_fails_as_denied() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let client = media_client(
+        test_content(1024),
+        Body::Paced {
+            chunk: 1024,
+            pause: Duration::ZERO,
+        },
+    )
+    .await;
+    // A folder that is gone, as a revoked portal grant would look.
+    let download = {
+        let dir = scratch_dir("denied-missing");
+        let id = "download:test-denied-missing".to_owned();
+        let destination = dir.join("gone").join("saved.bin");
+        let temporary_root = dir.join("temporary");
+        let started = track_download(
+            id.clone(),
+            Arc::new(client),
+            owned_room_id!("!room:localhost"),
+            Arc::new(DownloadRequest {
+                media_source: "{}".to_owned(),
+                source: plain_source(),
+                destination: destination.clone(),
+                file_name: "saved.bin".to_owned(),
+                declared_size: None,
+                temporary_root: temporary_root.clone(),
+            }),
+        );
+        assert!(started.is_ok());
+        Download {
+            id,
+            destination,
+            temporary_root,
+            _dir: dir,
+        }
+    };
+    let failed = wait_for_phase(&download.id, TransferPhase::Failed).await;
+    assert_eq!(failed.failure, Some(TransferFailure::SaveDenied));
+    assert!(!phases(&download.id).contains(&TransferPhase::Completed));
+    assert_eq!(download.temporary_files_left(), 0);
+}
+
+const UPLOAD_ROOM: &str = "!uploads:localhost";
+const SHORT_RETRY_ATTEMPTS: usize = 3;
+
+/// What the upload homeserver was asked to do.
+#[derive(Clone, Default)]
+struct UploadServer {
+    uploads: Arc<AtomicUsize>,
+    /// Uploads answered with a 500 before they start succeeding.
+    failing_uploads: Arc<AtomicUsize>,
+    /// Uploads that hang instead of being answered.
+    hanging_uploads: Arc<AtomicUsize>,
+    /// Messages answered only after a while, as on a slow connection.
+    slow_messages: Arc<AtomicUsize>,
+}
+
+impl UploadServer {
+    async fn client(&self) -> (Client, Requests) {
+        let server = self.clone();
+        routed_client(UPLOAD_ROOM, move |request_line| {
+            if request_line.contains("/media/config") {
+                return Some(Route::ok(json!({ "m.upload.size": 50_000_000 })));
+            }
+            if request_line.contains("/media/v3/upload") {
+                server.uploads.fetch_add(1, Ordering::SeqCst);
+                if take_one(&server.hanging_uploads) {
+                    return Some(Route {
+                        status: "200 OK",
+                        body: json!({ "content_uri": "mxc://localhost/never" }).to_string(),
+                        delay: Duration::from_secs(600),
+                    });
+                }
+                if take_one(&server.failing_uploads) {
+                    return Some(Route {
+                        status: "500 Internal Server Error",
+                        body: json!({ "errcode": "M_UNKNOWN", "error": "boom" }).to_string(),
+                        delay: Duration::ZERO,
+                    });
+                }
+                return Some(Route::ok(
+                    json!({ "content_uri": "mxc://localhost/uploaded" }),
+                ));
+            }
+            if request_line.contains("/send/m.room.message/") {
+                let delay = if take_one(&server.slow_messages) {
+                    Duration::from_millis(500)
+                } else {
+                    Duration::ZERO
+                };
+                return Some(Route {
+                    delay,
+                    ..Route::ok(json!({ "event_id": "$sent" }))
+                });
+            }
+            if request_line.contains("/redact/") {
+                return Some(Route::ok(json!({ "event_id": "$redaction" })));
+            }
+            None
+        })
+        .await
+    }
+}
+
+fn take_one(counter: &AtomicUsize) -> bool {
+    counter
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            left.checked_sub(1)
+        })
+        .is_ok()
+}
+
+fn sent_messages(requests: &Requests) -> Vec<String> {
+    requests
+        .beyond_sync()
+        .into_iter()
+        .filter(|line| line.contains("/send/m.room.message/"))
+        .collect()
+}
+
+/// Sends a pasted image through the room's send queue as the app does, and
+/// returns the id of the transfer that follows it.
+async fn send_image(client: &Client) -> String {
+    let room_id: OwnedRoomId = owned_room_id!("!uploads:localhost");
+    let Some(room) = client.get_room(&room_id) else {
+        panic!("the upload room is missing");
+    };
+    match send_test_image(&room, test_content(200 * 1024)).await {
+        Ok(Some(id)) => id,
+        other => panic!("sending failed: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_upload_reports_progress_until_its_message_is_sent() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer::default();
+    let (client, requests) = server.client().await;
+    client.send_queue().enable_upload_progress(true);
+    let id = send_image(&client).await;
+
+    let done = wait_for_phase(&id, TransferPhase::Completed).await;
+    let phases = phases(&id);
+    assert_eq!(phases.first(), Some(&TransferPhase::Preparing));
+    assert!(phases.contains(&TransferPhase::Uploading), "{phases:?}");
+    assert_eq!(phases.last(), Some(&TransferPhase::Completed));
+    assert_eq!(done.total_bytes, Some(200 * 1024));
+    assert_eq!(sent_messages(&requests).len(), 1);
+}
+
+#[tokio::test]
+async fn retrying_a_failed_upload_sends_the_message_once() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer::default();
+    // More than the send queue's own quick retries of a request.
+    server
+        .failing_uploads
+        .store(SHORT_RETRY_ATTEMPTS, Ordering::SeqCst);
+    let (client, requests) = server.client().await;
+    let id = send_image(&client).await;
+
+    let failed = wait_for_phase(&id, TransferPhase::Failed).await;
+    assert_eq!(failed.failure, Some(TransferFailure::Server));
+    assert!(failed.retries_automatically);
+    assert!(failed.can_retry);
+    assert!(sent_messages(&requests).is_empty());
+
+    let retried = retry_transfer(&id).await;
+    assert!(retried.is_ok(), "{retried:?}");
+    wait_for_phase(&id, TransferPhase::Completed).await;
+    // Retrying again once it went out does nothing.
+    assert!(retry_transfer(&id).await.is_ok());
+    sleep(Duration::from_millis(200)).await;
+
+    let sent = sent_messages(&requests);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let transaction_id = failed.transaction_id.unwrap_or_default();
+    assert!(sent[0].contains(&transaction_id), "{sent:?}");
+}
+
+#[tokio::test]
+async fn a_cancelled_upload_stops_and_is_sent_again_as_one_new_message() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer::default();
+    server.hanging_uploads.store(1, Ordering::SeqCst);
+    let (client, requests) = server.client().await;
+    let id = send_image(&client).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while server.uploads.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+
+    assert!(matches!(cancel_transfer(&id).await, Ok(true)));
+    let cancelled = wait_for_phase(&id, TransferPhase::Cancelled).await;
+    assert!(cancelled.can_retry);
+    assert!(history(&id).last().is_some_and(|data| data.can_retry));
+    sleep(Duration::from_millis(200)).await;
+    assert!(sent_messages(&requests).is_empty());
+
+    let first_transaction: OwnedTransactionId =
+        cancelled.transaction_id.clone().unwrap_or_default().into();
+    let retried = retry_transfer(&id).await;
+    assert!(retried.is_ok(), "{retried:?}");
+    assert!(snapshot(&id).is_none(), "the cancelled upload is replaced");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sent_messages(&requests).is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+    sleep(Duration::from_millis(200)).await;
+    let sent = sent_messages(&requests);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(!sent[0].contains(first_transaction.as_str()));
+    assert!(snapshot(&upload_id(&first_transaction)).is_none());
+}
+
+/// Once the message itself is on its way, the cancel can only redact it after
+/// it arrives, so sending it again would post it twice.
+#[tokio::test]
+async fn cancelling_while_the_message_is_sent_redacts_it_instead_of_offering_a_resend() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer::default();
+    server.slow_messages.store(1, Ordering::SeqCst);
+    let (client, requests) = server.client().await;
+    let id = send_image(&client).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sent_messages(&requests).is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(sent_messages(&requests).len(), 1);
+
+    assert!(matches!(cancel_transfer(&id).await, Ok(true)));
+    let cancelled = wait_for_phase(&id, TransferPhase::Cancelled).await;
+    assert!(!cancelled.can_retry);
+    assert!(
+        history(&id)
+            .iter()
+            .all(|data| data.phase != TransferPhase::Cancelled || !data.can_retry),
+        "Dart was offered a resend"
+    );
+    assert!(retry_transfer(&id).await.is_err());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while redactions(&requests).is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(sent_messages(&requests).len(), 1);
+    assert_eq!(redactions(&requests).len(), 1);
+}
+
+fn redactions(requests: &Requests) -> Vec<String> {
+    requests
+        .beyond_sync()
+        .into_iter()
+        .filter(|line| line.contains("/redact/"))
+        .collect()
+}
+
+/// The app deletes a recording once it is queued; a retry still has it.
+#[tokio::test]
+async fn a_cancelled_voice_message_is_sent_again_after_its_recording_is_deleted() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer::default();
+    server.hanging_uploads.store(1, Ordering::SeqCst);
+    let (client, requests) = server.client().await;
+    let Some(room) = client.get_room(&owned_room_id!("!uploads:localhost")) else {
+        panic!("the upload room is missing");
+    };
+    let recording_dir = scratch_dir("voice");
+    let recording = recording_dir.join("voice.ogg");
+    if let Err(error) = std::fs::write(&recording, test_content(32 * 1024)) {
+        panic!("writing the recording failed: {error:?}");
+    }
+    let id = match send_test_voice(&room, recording.clone()).await {
+        Ok(Some(id)) => id,
+        other => panic!("sending failed: {other:?}"),
+    };
+    let _ = std::fs::remove_file(&recording);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while server.uploads.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+
+    assert!(matches!(cancel_transfer(&id).await, Ok(true)));
+    assert!(
+        wait_for_phase(&id, TransferPhase::Cancelled)
+            .await
+            .can_retry
+    );
+    let retried = retry_transfer(&id).await;
+    assert!(retried.is_ok(), "{retried:?}");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sent_messages(&requests).is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(sent_messages(&requests).len(), 1);
+}

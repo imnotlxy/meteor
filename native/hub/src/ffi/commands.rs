@@ -314,17 +314,30 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .optional_bytes()
         }
-        "message_file_save" => {
-            let a: MessageFileSaveArgs = parse(args)?;
-            client::save_message_file(
+        "message_file_download" => {
+            let a: MessageFileDownloadArgs = parse(args)?;
+            let id = client::start_file_download(
                 &a.room_id,
-                &a.file_source,
-                &a.destination_path,
+                a.file_source,
+                a.destination_path,
                 a.file_name,
-                &a.mime_type,
+                a.declared_size,
             )
-            .await
-            .unit()
+            .await?;
+            CommandOutput::json(&id)
+        }
+        "transfer_list" => CommandOutput::json(&client::list_transfers()?),
+        "transfer_cancel" => {
+            let a: TransferArgs = parse(args)?;
+            CommandOutput::json(&client::cancel_transfer(&a.transfer_id).await?)
+        }
+        "transfer_retry" => {
+            let a: TransferArgs = parse(args)?;
+            client::retry_transfer(&a.transfer_id).await.unit()
+        }
+        "transfer_dismiss" => {
+            let a: TransferArgs = parse(args)?;
+            client::dismiss_transfer(&a.transfer_id).unit()
         }
 
         "send_message" => {
@@ -1216,12 +1229,18 @@ struct MessageAudioArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MessageFileSaveArgs {
+struct MessageFileDownloadArgs {
     room_id: String,
     file_source: String,
     destination_path: String,
     file_name: String,
-    mime_type: String,
+    declared_size: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TransferArgs {
+    transfer_id: String,
 }
 
 #[derive(Deserialize)]

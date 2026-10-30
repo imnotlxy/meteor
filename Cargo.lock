@@ -1330,6 +1330,7 @@ dependencies = [
  "image",
  "libsqlite3-sys",
  "matrix-sdk",
+ "matrix-sdk-crypto",
  "matrix-sdk-ui",
  "mime",
  "once_cell",

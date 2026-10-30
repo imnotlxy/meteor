@@ -2815,14 +2815,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageFileSend => 'Send';
 
   @override
-  String get messageFileSaved => 'File saved';
-
-  @override
-  String messageFileSavedTo(String path) {
-    return 'Saved to $path';
-  }
-
-  @override
   String get messageFileSaveFailed => 'Could not save file';
 
   @override
@@ -2831,15 +2823,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messageFileChoosingLocation => 'Choosing save location…';
-
-  @override
-  String get messageFileDownloading => 'Downloading…';
-
-  @override
-  String get messageFileSavedStatus => 'Saved';
-
-  @override
-  String get messageFileTapToRetry => 'Tap to retry';
 
   @override
   String messageFileDownload(String fileName) {
@@ -3979,4 +3962,128 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get attachmentPasteUnencodable =>
       'The copied image could not be converted for sending';
+
+  @override
+  String get transferPreparingUpload => 'Waiting to upload…';
+
+  @override
+  String get transferPreparingDownload => 'Starting download…';
+
+  @override
+  String get transferEncrypting => 'Encrypting…';
+
+  @override
+  String get transferUploading => 'Uploading…';
+
+  @override
+  String get transferSending => 'Sending…';
+
+  @override
+  String get transferDownloading => 'Downloading…';
+
+  @override
+  String get transferDecrypting => 'Decrypting…';
+
+  @override
+  String get transferSaving => 'Saving…';
+
+  @override
+  String get transferSent => 'Sent';
+
+  @override
+  String get transferSaved => 'Saved';
+
+  @override
+  String get transferCancelled => 'Cancelled';
+
+  @override
+  String get transferWaitingToRetry =>
+      'Upload interrupted, retrying automatically…';
+
+  @override
+  String get transferUploadFailed => 'Upload failed';
+
+  @override
+  String get transferDownloadFailed => 'Download failed';
+
+  @override
+  String transferBytesOfTotal(String transferred, String total) {
+    return '$transferred of $total';
+  }
+
+  @override
+  String get transferFailureNetwork => 'No connection to the server';
+
+  @override
+  String get transferFailureTimeout => 'The server took too long to respond';
+
+  @override
+  String get transferFailureRateLimited => 'The server is limiting requests';
+
+  @override
+  String get transferFailureForbidden => 'Not allowed by the server';
+
+  @override
+  String get transferFailureNotFound => 'The file is no longer on the server';
+
+  @override
+  String get transferFailureTooLarge => 'The file is too large for the server';
+
+  @override
+  String get transferFailureServer => 'Server error';
+
+  @override
+  String get transferFailureDecryption =>
+      'The file is damaged or could not be decrypted';
+
+  @override
+  String get transferFailureSaveDenied =>
+      'The chosen location cannot be written to';
+
+  @override
+  String get transferFailureStorageFull => 'Not enough storage space';
+
+  @override
+  String get transferFailureUnknown => 'Something went wrong';
+
+  @override
+  String get transferCancel => 'Cancel';
+
+  @override
+  String get transferRetry => 'Retry';
+
+  @override
+  String get transferDismiss => 'Remove from list';
+
+  @override
+  String get transfersTitle => 'Transfers';
+
+  @override
+  String transfersButtonTooltip(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Transfers, $count running',
+      one: 'Transfers, 1 running',
+      zero: 'Transfers',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get transfersEmpty => 'No uploads or downloads';
+
+  @override
+  String get transfersClearFinished => 'Clear finished';
+
+  @override
+  String transferFileFailedTapToRetry(String reason) {
+    return '$reason, tap to try again';
+  }
+
+  @override
+  String get messageFileSaveCancelled => 'Not saved';
+
+  @override
+  String get messageFileExporting => 'Saving…';
 }

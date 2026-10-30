@@ -39,7 +39,6 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   final ScrollController _scrollController = ScrollController();
   final List<RoomMediaHistoryItem> _items = [];
   final Set<String> _eventIds = {};
-  final Map<String, _MessageFileDownload> _videoDownloads = {};
   List<RoomMediaMonthGroup> _groups = const [];
   String? _nextToken;
   bool _reachedStart = false;
@@ -59,9 +58,6 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   @override
   void dispose() {
     _scrollController.dispose();
-    for (final download in _videoDownloads.values) {
-      download.dispose();
-    }
     super.dispose();
   }
 
@@ -187,21 +183,18 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     }
   }
 
-  /// Downloads are kept per video rather than per tile, so their progress
-  /// survives the tile scrolling out of view.
   void _downloadVideo(RoomMediaHistoryItem item) {
-    var download = _videoDownloads[item.eventId];
-    if (download == null) {
-      download = _MessageFileDownload(
+    unawaited(_videoDownload(item).start(confirmButtonText: context.l10n.save));
+  }
+
+  FileDownload _videoDownload(RoomMediaHistoryItem item) =>
+      FileDownloads.instance.of(
         roomId: widget.roomId,
         source: item.source,
         fileName: item.fileName,
         mimeType: item.mimeType,
+        declaredSize: item.size,
       );
-      setState(() => _videoDownloads[item.eventId] = download!);
-    }
-    unawaited(download.start(context));
-  }
 
   void _openGallery(RoomMediaHistoryItem item) {
     final images = _items.reversed
@@ -349,7 +342,9 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
                         key: ValueKey(item.eventId),
                         roomId: widget.roomId,
                         item: item,
-                        download: _videoDownloads[item.eventId],
+                        download: item.kind == RoomMediaKind.video
+                            ? _videoDownload(item)
+                            : null,
                         onTap: () => _openItem(item),
                       );
                     },
@@ -401,7 +396,7 @@ class _RoomMediaMonthHeader extends StatelessWidget {
 class _RoomMediaTile extends StatelessWidget {
   final String roomId;
   final RoomMediaHistoryItem item;
-  final _MessageFileDownload? download;
+  final FileDownload? download;
   final VoidCallback onTap;
 
   const _RoomMediaTile({
@@ -442,16 +437,16 @@ class _RoomMediaTile extends StatelessWidget {
                   bottom: 4,
                   child: VideoBadge(duration: item.duration),
                 ),
-              if (download case final download?)
-                Positioned.fill(
-                  child: _RoomMediaDownloadOverlay(download: download),
-                ),
               Positioned.fill(
                 child: Material(
                   type: MaterialType.transparency,
                   child: InkWell(onTap: onTap),
                 ),
               ),
+              if (download case final download?)
+                Positioned.fill(
+                  child: _RoomMediaDownloadOverlay(download: download),
+                ),
             ],
           ),
         ),
@@ -495,9 +490,10 @@ class _RoomMediaPicture extends StatelessWidget {
   }
 }
 
-/// Shows a video's download progress, or its failure, over the tile.
+/// Shows a video's download progress over the tile, with a button to cancel
+/// it or to retry once it failed. Outside the button, taps reach the tile.
 class _RoomMediaDownloadOverlay extends StatelessWidget {
-  final _MessageFileDownload download;
+  final FileDownload download;
 
   const _RoomMediaDownloadOverlay({required this.download});
 
@@ -508,34 +504,69 @@ class _RoomMediaDownloadOverlay extends StatelessWidget {
     return ListenableBuilder(
       listenable: download,
       builder: (context, _) {
-        final icon = switch (download.status) {
-          _FileDownloadStatus.choosingLocation ||
-          _FileDownloadStatus.downloading => SizedBox.square(
+        final transfer = download.transfer;
+        final failed = switch (download.stage) {
+          FileDownloadStage.locationFailed ||
+          FileDownloadStage.startFailed ||
+          FileDownloadStage.exportFailed => true,
+          _ => transfer?.phase == TransferPhase.failed,
+        };
+        final Widget? content;
+        if (transfer != null && (transfer.canCancel || transfer.canRetry)) {
+          content = Stack(
+            alignment: Alignment.center,
+            children: [
+              if (transfer.isActive)
+                SizedBox.square(
+                  dimension: 40,
+                  child: CircularProgressIndicator(
+                    value: transfer.fraction,
+                    strokeWidth: 3,
+                    color: colorScheme.onPrimaryContainer,
+                  ),
+                ),
+              TransferActionButton(
+                transfer: transfer,
+                color: failed
+                    ? colorScheme.onError
+                    : colorScheme.onPrimaryContainer,
+                onCancel: () => unawaited(download.cancel()),
+                onRetry: () => unawaited(download.retry()),
+              ),
+            ],
+          );
+        } else if (download.isBusy) {
+          content = SizedBox.square(
             dimension: 28,
             child: CircularProgressIndicator(
               strokeWidth: 3,
               color: colorScheme.onPrimaryContainer,
             ),
-          ),
-          _FileDownloadStatus.failed => Tooltip(
-            message: download.error ?? '',
+          );
+        } else if (failed) {
+          content = Padding(
+            padding: const EdgeInsets.all(4),
             child: Icon(Icons.error_outline, color: colorScheme.onError),
-          ),
-          _FileDownloadStatus.idle || _FileDownloadStatus.saved => null,
-        };
-        if (icon == null) {
+          );
+        } else {
+          content = null;
+        }
+        if (content == null) {
           return const SizedBox.shrink();
         }
-        final background = download.status == _FileDownloadStatus.failed
+        final background = failed
             ? colorScheme.error
             : colorScheme.primaryContainer;
         return Center(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: background.withValues(alpha: 0.9),
-              shape: BoxShape.circle,
+          child: Tooltip(
+            message: _fileDownloadStatusLabel(context.l10n, download) ?? '',
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: background.withValues(alpha: 0.9),
+                shape: BoxShape.circle,
+              ),
+              child: Padding(padding: const EdgeInsets.all(4), child: content),
             ),
-            child: Padding(padding: const EdgeInsets.all(8), child: icon),
           ),
         );
       },

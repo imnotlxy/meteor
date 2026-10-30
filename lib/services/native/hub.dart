@@ -20,6 +20,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/models/verification.dart';
@@ -455,19 +456,46 @@ abstract final class Hub {
     required String audioSource,
   }) => _bytes('message_audio', {'roomId': roomId, 'audioSource': audioSource});
 
-  static Future<void> saveMessageFile({
+  /// Starts saving a message's file to [destinationPath] and returns the id
+  /// of the [Transfer] that reports its progress. [declaredSize], the size
+  /// the message states, is the total shown when the server sends no length.
+  static Future<String> startFileDownload({
     required String roomId,
     required String fileSource,
     required String destinationPath,
     required String fileName,
-    required String mimeType,
-  }) => _call('message_file_save', {
-    'roomId': roomId,
-    'fileSource': fileSource,
-    'destinationPath': destinationPath,
-    'fileName': fileName,
-    'mimeType': mimeType,
-  });
+    int? declaredSize,
+  }) async {
+    final result = await _run('message_file_download', {
+      'roomId': roomId,
+      'fileSource': fileSource,
+      'destinationPath': destinationPath,
+      'fileName': fileName,
+      'declaredSize': ?declaredSize,
+    });
+    return result.value as String;
+  }
+
+  // Transfers
+
+  static Future<List<Transfer>> transfers() async {
+    final result = await _run('transfer_list');
+    return (result.value as List<Object?>)
+        .map((item) => Transfer.fromJson(item as JsonMap))
+        .toList();
+  }
+
+  /// Returns `false` when the transfer finished before it could be stopped.
+  static Future<bool> cancelTransfer(String transferId) async {
+    final result = await _run('transfer_cancel', {'transferId': transferId});
+    return result.value as bool;
+  }
+
+  static Future<void> retryTransfer(String transferId) =>
+      _call('transfer_retry', {'transferId': transferId});
+
+  static Future<void> dismissTransfer(String transferId) =>
+      _call('transfer_dismiss', {'transferId': transferId});
 
   // Messages
 
@@ -1100,6 +1128,15 @@ abstract final class HubEvents {
   });
 
   static Stream<void> get loggedOut => _on('logged_out', (_) {});
+
+  /// Progress alone arrives at most about ten times a second per transfer.
+  static Stream<Transfer> get transferUpdated => _on(
+    'transfer_updated',
+    (payload) => Transfer.fromJson(payload as JsonMap),
+  );
+
+  static Stream<String> get transferRemoved =>
+      _on('transfer_removed', (payload) => payload as String);
 
   static Stream<SyncStatus> get syncState =>
       _on('sync_state', (payload) => SyncStatus.fromJson(payload as JsonMap));

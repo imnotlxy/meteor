@@ -21,6 +21,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/presence_store.dart';
+import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/push/fcm_push_provider.dart';
 import 'package:meteor/services/push/push_manager.dart' show PushManager;
 import 'package:meteor/services/sign_out.dart';
@@ -137,6 +138,7 @@ class _MainAppState extends State<MainApp> {
     )..start();
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     PresenceStore.instance.start();
+    TransferStore.instance.start();
     _themeMode = _settings.themeMode;
     _themeSeedColor = _settings.themeSeedColor;
     _themeUsePureBackground = _settings.usePureBackground;

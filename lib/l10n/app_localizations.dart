@@ -4689,18 +4689,6 @@ abstract class AppLocalizations {
   /// **'Send'**
   String get messageFileSend;
 
-  /// No description provided for @messageFileSaved.
-  ///
-  /// In en, this message translates to:
-  /// **'File saved'**
-  String get messageFileSaved;
-
-  /// No description provided for @messageFileSavedTo.
-  ///
-  /// In en, this message translates to:
-  /// **'Saved to {path}'**
-  String messageFileSavedTo(String path);
-
   /// No description provided for @messageFileSaveFailed.
   ///
   /// In en, this message translates to:
@@ -4718,24 +4706,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Choosing save location…'**
   String get messageFileChoosingLocation;
-
-  /// No description provided for @messageFileDownloading.
-  ///
-  /// In en, this message translates to:
-  /// **'Downloading…'**
-  String get messageFileDownloading;
-
-  /// No description provided for @messageFileSavedStatus.
-  ///
-  /// In en, this message translates to:
-  /// **'Saved'**
-  String get messageFileSavedStatus;
-
-  /// No description provided for @messageFileTapToRetry.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap to retry'**
-  String get messageFileTapToRetry;
 
   /// Accessibility label of a file attachment.
   ///
@@ -6368,6 +6338,222 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The copied image could not be converted for sending'**
   String get attachmentPasteUnencodable;
+
+  /// No description provided for @transferPreparingUpload.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to upload…'**
+  String get transferPreparingUpload;
+
+  /// No description provided for @transferPreparingDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting download…'**
+  String get transferPreparingDownload;
+
+  /// No description provided for @transferEncrypting.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypting…'**
+  String get transferEncrypting;
+
+  /// No description provided for @transferUploading.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading…'**
+  String get transferUploading;
+
+  /// No description provided for @transferSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending…'**
+  String get transferSending;
+
+  /// No description provided for @transferDownloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading…'**
+  String get transferDownloading;
+
+  /// No description provided for @transferDecrypting.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrypting…'**
+  String get transferDecrypting;
+
+  /// No description provided for @transferSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving…'**
+  String get transferSaving;
+
+  /// No description provided for @transferSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent'**
+  String get transferSent;
+
+  /// No description provided for @transferSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get transferSaved;
+
+  /// No description provided for @transferCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get transferCancelled;
+
+  /// No description provided for @transferWaitingToRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload interrupted, retrying automatically…'**
+  String get transferWaitingToRetry;
+
+  /// No description provided for @transferUploadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload failed'**
+  String get transferUploadFailed;
+
+  /// No description provided for @transferDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Download failed'**
+  String get transferDownloadFailed;
+
+  /// Bytes transferred so far against the file size, e.g. 1.2 MB of 5.0 MB.
+  ///
+  /// In en, this message translates to:
+  /// **'{transferred} of {total}'**
+  String transferBytesOfTotal(String transferred, String total);
+
+  /// No description provided for @transferFailureNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'No connection to the server'**
+  String get transferFailureNetwork;
+
+  /// No description provided for @transferFailureTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The server took too long to respond'**
+  String get transferFailureTimeout;
+
+  /// No description provided for @transferFailureRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'The server is limiting requests'**
+  String get transferFailureRateLimited;
+
+  /// No description provided for @transferFailureForbidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Not allowed by the server'**
+  String get transferFailureForbidden;
+
+  /// No description provided for @transferFailureNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'The file is no longer on the server'**
+  String get transferFailureNotFound;
+
+  /// No description provided for @transferFailureTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'The file is too large for the server'**
+  String get transferFailureTooLarge;
+
+  /// No description provided for @transferFailureServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Server error'**
+  String get transferFailureServer;
+
+  /// No description provided for @transferFailureDecryption.
+  ///
+  /// In en, this message translates to:
+  /// **'The file is damaged or could not be decrypted'**
+  String get transferFailureDecryption;
+
+  /// No description provided for @transferFailureSaveDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'The chosen location cannot be written to'**
+  String get transferFailureSaveDenied;
+
+  /// No description provided for @transferFailureStorageFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough storage space'**
+  String get transferFailureStorageFull;
+
+  /// No description provided for @transferFailureUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Something went wrong'**
+  String get transferFailureUnknown;
+
+  /// No description provided for @transferCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get transferCancel;
+
+  /// No description provided for @transferRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get transferRetry;
+
+  /// No description provided for @transferDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from list'**
+  String get transferDismiss;
+
+  /// No description provided for @transfersTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfers'**
+  String get transfersTitle;
+
+  /// No description provided for @transfersButtonTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Transfers} =1{Transfers, 1 running} other{Transfers, {count} running}}'**
+  String transfersButtonTooltip(int count);
+
+  /// No description provided for @transfersEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No uploads or downloads'**
+  String get transfersEmpty;
+
+  /// No description provided for @transfersClearFinished.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear finished'**
+  String get transfersClearFinished;
+
+  /// No description provided for @transferFileFailedTapToRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'{reason}, tap to try again'**
+  String transferFileFailedTapToRetry(String reason);
+
+  /// No description provided for @messageFileSaveCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Not saved'**
+  String get messageFileSaveCancelled;
+
+  /// No description provided for @messageFileExporting.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving…'**
+  String get messageFileExporting;
 }
 
 class _AppLocalizationsDelegate

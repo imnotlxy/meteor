@@ -2815,14 +2815,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageFileSend => 'Send';
 
   @override
-  String get messageFileSaved => 'File saved';
-
-  @override
-  String messageFileSavedTo(String path) {
-    return 'Saved to $path';
-  }
-
-  @override
   String get messageFileSaveFailed => 'Could not save file';
 
   @override
@@ -2831,15 +2823,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messageFileChoosingLocation => 'Choosing save location…';
-
-  @override
-  String get messageFileDownloading => 'Downloading…';
-
-  @override
-  String get messageFileSavedStatus => 'Saved';
-
-  @override
-  String get messageFileTapToRetry => 'Tap to retry';
 
   @override
   String messageFileDownload(String fileName) {
@@ -3979,6 +3962,130 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get attachmentPasteUnencodable =>
       'The copied image could not be converted for sending';
+
+  @override
+  String get transferPreparingUpload => 'Waiting to upload…';
+
+  @override
+  String get transferPreparingDownload => 'Starting download…';
+
+  @override
+  String get transferEncrypting => 'Encrypting…';
+
+  @override
+  String get transferUploading => 'Uploading…';
+
+  @override
+  String get transferSending => 'Sending…';
+
+  @override
+  String get transferDownloading => 'Downloading…';
+
+  @override
+  String get transferDecrypting => 'Decrypting…';
+
+  @override
+  String get transferSaving => 'Saving…';
+
+  @override
+  String get transferSent => 'Sent';
+
+  @override
+  String get transferSaved => 'Saved';
+
+  @override
+  String get transferCancelled => 'Cancelled';
+
+  @override
+  String get transferWaitingToRetry =>
+      'Upload interrupted, retrying automatically…';
+
+  @override
+  String get transferUploadFailed => 'Upload failed';
+
+  @override
+  String get transferDownloadFailed => 'Download failed';
+
+  @override
+  String transferBytesOfTotal(String transferred, String total) {
+    return '$transferred of $total';
+  }
+
+  @override
+  String get transferFailureNetwork => 'No connection to the server';
+
+  @override
+  String get transferFailureTimeout => 'The server took too long to respond';
+
+  @override
+  String get transferFailureRateLimited => 'The server is limiting requests';
+
+  @override
+  String get transferFailureForbidden => 'Not allowed by the server';
+
+  @override
+  String get transferFailureNotFound => 'The file is no longer on the server';
+
+  @override
+  String get transferFailureTooLarge => 'The file is too large for the server';
+
+  @override
+  String get transferFailureServer => 'Server error';
+
+  @override
+  String get transferFailureDecryption =>
+      'The file is damaged or could not be decrypted';
+
+  @override
+  String get transferFailureSaveDenied =>
+      'The chosen location cannot be written to';
+
+  @override
+  String get transferFailureStorageFull => 'Not enough storage space';
+
+  @override
+  String get transferFailureUnknown => 'Something went wrong';
+
+  @override
+  String get transferCancel => 'Cancel';
+
+  @override
+  String get transferRetry => 'Retry';
+
+  @override
+  String get transferDismiss => 'Remove from list';
+
+  @override
+  String get transfersTitle => 'Transfers';
+
+  @override
+  String transfersButtonTooltip(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Transfers, $count running',
+      one: 'Transfers, 1 running',
+      zero: 'Transfers',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get transfersEmpty => 'No uploads or downloads';
+
+  @override
+  String get transfersClearFinished => 'Clear finished';
+
+  @override
+  String transferFileFailedTapToRetry(String reason) {
+    return '$reason, tap to try again';
+  }
+
+  @override
+  String get messageFileSaveCancelled => 'Not saved';
+
+  @override
+  String get messageFileExporting => 'Saving…';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -6683,14 +6790,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageFileSend => '发送';
 
   @override
-  String get messageFileSaved => '文件已保存';
-
-  @override
-  String messageFileSavedTo(String path) {
-    return '已保存到 $path';
-  }
-
-  @override
   String get messageFileSaveFailed => '无法保存文件';
 
   @override
@@ -6698,15 +6797,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageFileChoosingLocation => '正在选择保存位置…';
-
-  @override
-  String get messageFileDownloading => '正在下载…';
-
-  @override
-  String get messageFileSavedStatus => '已保存';
-
-  @override
-  String get messageFileTapToRetry => '点按重试';
 
   @override
   String messageFileDownload(String fileName) {
@@ -7811,4 +7901,124 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get attachmentPasteUnencodable => '复制的图片无法转换成可发送的格式';
+
+  @override
+  String get transferPreparingUpload => '等待上传…';
+
+  @override
+  String get transferPreparingDownload => '准备下载…';
+
+  @override
+  String get transferEncrypting => '正在加密…';
+
+  @override
+  String get transferUploading => '正在上传…';
+
+  @override
+  String get transferSending => '正在发送…';
+
+  @override
+  String get transferDownloading => '正在下载…';
+
+  @override
+  String get transferDecrypting => '正在解密…';
+
+  @override
+  String get transferSaving => '正在保存…';
+
+  @override
+  String get transferSent => '已发送';
+
+  @override
+  String get transferSaved => '已保存';
+
+  @override
+  String get transferCancelled => '已取消';
+
+  @override
+  String get transferWaitingToRetry => '上传中断，正在自动重试…';
+
+  @override
+  String get transferUploadFailed => '上传失败';
+
+  @override
+  String get transferDownloadFailed => '下载失败';
+
+  @override
+  String transferBytesOfTotal(String transferred, String total) {
+    return '$transferred / $total';
+  }
+
+  @override
+  String get transferFailureNetwork => '无法连接服务器';
+
+  @override
+  String get transferFailureTimeout => '服务器响应超时';
+
+  @override
+  String get transferFailureRateLimited => '服务器正在限制请求';
+
+  @override
+  String get transferFailureForbidden => '服务器不允许此操作';
+
+  @override
+  String get transferFailureNotFound => '服务器上已没有这个文件';
+
+  @override
+  String get transferFailureTooLarge => '文件超过服务器的大小限制';
+
+  @override
+  String get transferFailureServer => '服务器出错';
+
+  @override
+  String get transferFailureDecryption => '文件已损坏或无法解密';
+
+  @override
+  String get transferFailureSaveDenied => '无法写入所选位置';
+
+  @override
+  String get transferFailureStorageFull => '存储空间不足';
+
+  @override
+  String get transferFailureUnknown => '出了点问题';
+
+  @override
+  String get transferCancel => '取消';
+
+  @override
+  String get transferRetry => '重试';
+
+  @override
+  String get transferDismiss => '从列表中移除';
+
+  @override
+  String get transfersTitle => '传输';
+
+  @override
+  String transfersButtonTooltip(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '传输，$count 个进行中',
+      zero: '传输',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get transfersEmpty => '没有上传或下载';
+
+  @override
+  String get transfersClearFinished => '清除已结束';
+
+  @override
+  String transferFileFailedTapToRetry(String reason) {
+    return '$reason，点按重试';
+  }
+
+  @override
+  String get messageFileSaveCancelled => '未保存';
+
+  @override
+  String get messageFileExporting => '正在保存…';
 }

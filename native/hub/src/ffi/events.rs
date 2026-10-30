@@ -4,7 +4,7 @@
 use super::runtime::post_event;
 use crate::dto::{
     LoginResponse, PinnedMessagesData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
-    SpaceRoomListData, SyncStatusData, TypingUsersData, UserPresenceData,
+    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserPresenceData,
     VerificationCancellationData, VerificationStatusResponse,
 };
 use crate::error::ErrorCode;
@@ -118,4 +118,16 @@ pub fn pinned_messages(pinned_messages: &PinnedMessagesData) {
 /// backup.
 pub fn room_key_download(data: &RoomKeyDownloadData) {
     emit("room_key_download", data);
+}
+
+/// An attachment upload or download changed. Progress alone is throttled to
+/// about ten events a second per transfer; phase changes are sent at once.
+pub fn transfer_updated(transfer: &TransferData) {
+    emit("transfer_updated", transfer);
+}
+
+/// The transfer is gone: dismissed, replaced by a new upload of the same
+/// file, or dropped with the session it belonged to.
+pub fn transfer_removed(transfer_id: &str) {
+    emit("transfer_removed", &transfer_id);
 }

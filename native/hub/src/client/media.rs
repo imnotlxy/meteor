@@ -7,7 +7,7 @@ use matrix_sdk::{
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     ruma::events::room::MediaSource,
 };
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 use tokio::time::timeout;
 
 const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -182,51 +182,6 @@ pub async fn get_message_image(
     }
 
     Err(format!("Failed to load image: {}", errors.join("; ")).into())
-}
-
-pub async fn save_message_file(
-    room_id: &str,
-    file_source: &str,
-    destination_path: &str,
-    file_name: String,
-    mime_type: &str,
-) -> HubResult<()> {
-    let client = current_client().await?;
-    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id_parsed)
-        .ok_or_else(|| "Room not found".to_string())?;
-
-    let source = serde_json::from_str::<MediaSource>(file_source)
-        .map_err(|error| HubError::invalid(format!("Invalid file source: {error}")))?;
-    let request = MediaRequestParameters {
-        source,
-        format: MediaFormat::File,
-    };
-    let destination = Path::new(destination_path);
-    let parent = destination
-        .parent()
-        .ok_or_else(|| "Invalid save location".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|error| HubError::sdk("Failed to prepare save location", &error))?;
-    let parsed_mime_type = mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
-    let media_file = client
-        .media()
-        .get_media_file(
-            &request,
-            Some(file_name),
-            &parsed_mime_type,
-            false,
-            Some(parent.to_string_lossy().into_owned()),
-        )
-        .await
-        .map_err(|error| HubError::sdk("Failed to download file", &error))?;
-
-    media_file
-        .persist(destination)
-        .map(|_| ())
-        .map_err(|error| HubError::sdk("Failed to save file", &error.error))
 }
 
 pub async fn get_message_audio(room_id: &str, audio_source: &str) -> HubResult<Option<Vec<u8>>> {

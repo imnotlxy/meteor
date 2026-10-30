@@ -22,6 +22,7 @@ import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/transfers_button.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///
@@ -303,6 +304,7 @@ class _RoomListPageState extends State<RoomListPage> {
               surfaceTintColor: Colors.transparent,
               scrolledUnderElevation: 0,
               actions: [
+                const TransfersButton(),
                 IconButton(
                   icon: const Icon(Icons.settings),
                   onPressed: _openSettings,
@@ -1616,6 +1618,7 @@ class _RoomListHeader extends StatelessWidget {
                   ),
                 ),
               ),
+              const TransfersButton(),
               IconButton(
                 icon: const Icon(Icons.settings),
                 onPressed: onOpenSettings,

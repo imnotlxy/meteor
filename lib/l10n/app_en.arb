@@ -1770,21 +1770,9 @@
     }
   },
   "messageFileSend": "Send",
-  "messageFileSaved": "File saved",
-  "messageFileSavedTo": "Saved to {path}",
-  "@messageFileSavedTo": {
-    "placeholders": {
-      "path": {
-        "type": "String"
-      }
-    }
-  },
   "messageFileSaveFailed": "Could not save file",
   "messageFileChooseLocationFailed": "Could not choose a save location",
   "messageFileChoosingLocation": "Choosing save location…",
-  "messageFileDownloading": "Downloading…",
-  "messageFileSavedStatus": "Saved",
-  "messageFileTapToRetry": "Tap to retry",
   "messageFileDownload": "Download {fileName}",
   "@messageFileDownload": {
     "description": "Accessibility label of a file attachment.",
@@ -2723,5 +2711,66 @@
   "attachmentAddFailed": "The attachments could not be added",
   "attachmentPasteUnreadable": "The copied image could not be read from the clipboard",
   "attachmentPasteUndecodable": "The copied image is damaged or in an unsupported format",
-  "attachmentPasteUnencodable": "The copied image could not be converted for sending"
+  "attachmentPasteUnencodable": "The copied image could not be converted for sending",
+  "transferPreparingUpload": "Waiting to upload…",
+  "transferPreparingDownload": "Starting download…",
+  "transferEncrypting": "Encrypting…",
+  "transferUploading": "Uploading…",
+  "transferSending": "Sending…",
+  "transferDownloading": "Downloading…",
+  "transferDecrypting": "Decrypting…",
+  "transferSaving": "Saving…",
+  "transferSent": "Sent",
+  "transferSaved": "Saved",
+  "transferCancelled": "Cancelled",
+  "transferWaitingToRetry": "Upload interrupted, retrying automatically…",
+  "transferUploadFailed": "Upload failed",
+  "transferDownloadFailed": "Download failed",
+  "transferBytesOfTotal": "{transferred} of {total}",
+  "@transferBytesOfTotal": {
+    "description": "Bytes transferred so far against the file size, e.g. 1.2 MB of 5.0 MB.",
+    "placeholders": {
+      "transferred": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "transferFailureNetwork": "No connection to the server",
+  "transferFailureTimeout": "The server took too long to respond",
+  "transferFailureRateLimited": "The server is limiting requests",
+  "transferFailureForbidden": "Not allowed by the server",
+  "transferFailureNotFound": "The file is no longer on the server",
+  "transferFailureTooLarge": "The file is too large for the server",
+  "transferFailureServer": "Server error",
+  "transferFailureDecryption": "The file is damaged or could not be decrypted",
+  "transferFailureSaveDenied": "The chosen location cannot be written to",
+  "transferFailureStorageFull": "Not enough storage space",
+  "transferFailureUnknown": "Something went wrong",
+  "transferCancel": "Cancel",
+  "transferRetry": "Retry",
+  "transferDismiss": "Remove from list",
+  "transfersTitle": "Transfers",
+  "transfersButtonTooltip": "{count, plural, =0{Transfers} =1{Transfers, 1 running} other{Transfers, {count} running}}",
+  "@transfersButtonTooltip": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "transfersEmpty": "No uploads or downloads",
+  "transfersClearFinished": "Clear finished",
+  "transferFileFailedTapToRetry": "{reason}, tap to try again",
+  "@transferFileFailedTapToRetry": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "messageFileSaveCancelled": "Not saved",
+  "messageFileExporting": "Saving…"
 }

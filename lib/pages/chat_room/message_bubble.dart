@@ -620,6 +620,15 @@ class _MessageBubble extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (message.sendState != null &&
+                    message.hasAttachment &&
+                    message.transactionId != null)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+                    child: _UploadProgressCaption(
+                      transactionId: message.transactionId!,
+                    ),
+                  ),
                 if (message.isSendFailed)
                   Padding(
                     padding: const EdgeInsets.only(top: 4, right: 2),
@@ -1878,6 +1887,10 @@ Widget sendStatusSlotForTesting({
   required VoidCallback onTapUnsent,
 }) => _SendStatusSlot(state: state, onTapUnsent: onTapUnsent);
 
+@visibleForTesting
+Widget uploadProgressCaptionForTesting({required String transactionId}) =>
+    _UploadProgressCaption(transactionId: transactionId);
+
 /// Sits to the left of an outgoing bubble while the message is a local echo:
 /// a spinner while sending, a quiet clock while the room's send queue is
 /// paused, an error icon after failure. Nothing is rendered once the server
@@ -1944,6 +1957,80 @@ class _SendStatusSlot extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// How the attachment of an outgoing local echo is uploading, with a button
+/// to stop it. It reads the transfer from [TransferStore], so it picks up
+/// where it was after the room is left and opened again.
+class _UploadProgressCaption extends StatelessWidget {
+  final String transactionId;
+
+  const _UploadProgressCaption({required this.transactionId});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Transfer?>(
+      valueListenable: TransferStore.instance.watchUpload(transactionId),
+      builder: (context, transfer, _) {
+        if (transfer == null || !transfer.isPending) {
+          return const SizedBox.shrink();
+        }
+        final theme = Theme.of(context);
+        return Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      transferStatusLabel(context.l10n, transfer),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    if (transfer.isActive)
+                      SizedBox(
+                        width: 160,
+                        child: TransferProgressBar(transfer: transfer),
+                      ),
+                  ],
+                ),
+              ),
+              TransferActionButton(
+                transfer: transfer,
+                color: theme.colorScheme.onSurfaceVariant,
+                onCancel: () => unawaited(_cancel(transfer.id)),
+                onRetry: () => unawaited(_retry(transfer.id)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  static Future<void> _cancel(String id) async {
+    try {
+      await TransferStore.instance.cancel(id);
+    } on HubException {
+      // It already ended; its final state arrives as an event.
+    }
+  }
+
+  static Future<void> _retry(String id) async {
+    try {
+      await TransferStore.instance.retry(id);
+    } on HubException {
+      // The message stays marked unsent and offers its own retry.
+    }
   }
 }
 

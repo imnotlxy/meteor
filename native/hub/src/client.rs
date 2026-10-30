@@ -8,6 +8,7 @@ mod discovery;
 mod drafts;
 mod image_packs;
 mod media;
+mod media_download;
 mod messages;
 mod notification_modes;
 mod pinned_messages;
@@ -34,6 +35,9 @@ mod timeline;
 mod timeline_projection;
 mod timeline_queries;
 pub mod timeline_snapshot;
+#[cfg(test)]
+mod transfer_tests;
+mod transfers;
 mod typing;
 mod unread_marks;
 mod verification;
@@ -54,8 +58,8 @@ pub use image_packs::{
 };
 pub use media::{
     get_account_avatar, get_message_audio, get_message_image, get_mxc_image, get_room_avatar,
-    save_message_file,
 };
+pub use media_download::start_file_download;
 pub use messages::{
     AttachmentBytes, ImageAttachment, SpoilerImage, delete_room_message,
     discard_unsent_room_message, edit_room_message, end_room_poll, forward_room_messages,
@@ -91,6 +95,7 @@ pub use timeline::{
     open_focused_timeline, open_room_timeline, retry_room_decryption,
 };
 pub use timeline_queries::{cancel_message_search, load_room_media_page, search_room_messages};
+pub use transfers::{cancel_transfer, dismiss_transfer, list_transfers, retry_transfer};
 pub use typing::{room_typing_users, send_typing_notice};
 pub use verification::{
     accept_pending_sas_verification, cancel_pending_sas_verification, cancel_sas_verification,

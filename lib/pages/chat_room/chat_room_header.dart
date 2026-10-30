@@ -44,6 +44,8 @@ class _ChatHeader extends StatelessWidget {
                 tooltip: context.l10n.messageSearchTitle,
                 onPressed: onSearch,
               ),
+              // The room list shows it beside a two-pane chat.
+              if (onBack != null) const TransfersButton(),
               _ChatHeaderMenu(
                 chatFontScale: chatFontScale,
                 onOpenRoomDetails: onOpenRoomDetails,

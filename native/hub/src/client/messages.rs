@@ -13,6 +13,7 @@ use super::{
         remember_pending_media_spoiler,
     },
     timeline::{TimelineTarget, ensure_timeline, try_ensure_timeline},
+    transfers::{QueuedUpload, UploadUpdates, track_upload},
 };
 use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
 use crate::error::{ErrorCode, HubError, HubResult};
@@ -24,7 +25,7 @@ use matrix_sdk::{
         reply::{EnforceThread, Reply},
     },
     ruma::{
-        EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, UInt, UserId,
+        EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, TransactionId, UInt, UserId,
         events::{
             AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, Mentions,
             MessageLikeEventType, SyncMessageLikeEvent,
@@ -50,7 +51,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{
     EventTimelineItem, Timeline, TimelineEventItemId, TimelineItemContent,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub async fn send_room_message(
     target: TimelineTarget<'_>,
@@ -112,6 +113,18 @@ pub enum AttachmentBytes {
 }
 
 impl AttachmentBytes {
+    /// Keeps what a cancelled upload needs to be sent again: the path of a
+    /// file, or a copy of bytes that only exist in memory.
+    fn retry_source(&self, size: u64) -> RetrySource {
+        match self {
+            Self::File(path) => RetrySource::File {
+                path: path.clone(),
+                size,
+            },
+            Self::Memory(bytes) => RetrySource::Memory(Arc::new(bytes.clone())),
+        }
+    }
+
     async fn load(self, file_name: &str) -> HubResult<Vec<u8>> {
         let bytes = match self {
             Self::Memory(bytes) => bytes,
@@ -147,7 +160,15 @@ pub async fn send_room_image(
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     current_client().await?;
+    let path = match &source {
+        AttachmentBytes::File(path) => Some(path.clone()),
+        AttachmentBytes::Memory(_) => None,
+    };
     let (bytes, blurhash) = compute_image_blurhash(source.load(&image.file_name).await?).await;
+    let retry_source = match path {
+        Some(path) => AttachmentBytes::File(path).retry_source(bytes.len() as u64),
+        None => RetrySource::Memory(Arc::new(bytes.clone())),
+    };
     let image_info = BaseImageInfo {
         width: positive_uint(image.width),
         height: positive_uint(image.height),
@@ -161,8 +182,9 @@ pub async fn send_room_image(
             file_name: image.file_name,
             mime_type: image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
             bytes,
-            info: AttachmentInfo::Image(image_info),
+            info: AttachmentKind::Image(image_info),
             caption: image.caption,
+            retry_source: Some(retry_source),
         },
         relations,
         "Failed to send image",
@@ -174,9 +196,53 @@ struct QueuedAttachment {
     file_name: String,
     mime_type: mime::Mime,
     bytes: Vec<u8>,
-    info: AttachmentInfo,
+    info: AttachmentKind,
     /// Sent as the event body, with the file name moved to `filename`.
     caption: Option<String>,
+    retry_source: Option<RetrySource>,
+}
+
+/// The attachment infos Meteor sends, which unlike `AttachmentInfo` can be
+/// kept to send an attachment again.
+#[derive(Clone, Debug)]
+pub(super) enum AttachmentKind {
+    Image(BaseImageInfo),
+    File(BaseFileInfo),
+    Voice(BaseAudioInfo),
+}
+
+impl From<AttachmentKind> for AttachmentInfo {
+    fn from(kind: AttachmentKind) -> Self {
+        match kind {
+            AttachmentKind::Image(info) => Self::Image(info),
+            AttachmentKind::File(info) => Self::File(info),
+            AttachmentKind::Voice(info) => Self::Voice(info),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum RetrySource {
+    /// Read again, and refused if its size changed in the meantime.
+    File {
+        path: PathBuf,
+        size: u64,
+    },
+    Memory(Arc<Vec<u8>>),
+}
+
+/// Everything needed to queue a cancelled attachment again, as it was first
+/// sent: same file, caption and place in a thread or reply chain.
+#[derive(Clone, Debug)]
+pub(super) struct UploadRecipe {
+    file_name: String,
+    mime_type: mime::Mime,
+    info: AttachmentKind,
+    caption: Option<String>,
+    thread_root: Option<OwnedEventId>,
+    in_reply_to: Option<OwnedEventId>,
+    latest_event_id: Option<OwnedEventId>,
+    source: RetrySource,
 }
 
 /// Parsed before any other work, so invalid ids fail fast instead of after
@@ -221,24 +287,133 @@ async fn queue_attachment(
         (Some(_), None) => timeline.latest_event_id().await,
         _ => None,
     };
+    let (recipe, bytes) = attachment.into_recipe(thread_root, in_reply_to, latest_event_id);
+    send_tracked_attachment(timeline.room(), recipe, bytes, failure_context)
+        .await
+        .map(|_| ())
+}
+
+impl QueuedAttachment {
+    fn into_recipe(
+        self,
+        thread_root: Option<OwnedEventId>,
+        in_reply_to: Option<OwnedEventId>,
+        latest_event_id: Option<OwnedEventId>,
+    ) -> (UploadRecipe, Vec<u8>) {
+        let Self {
+            file_name,
+            mime_type,
+            bytes,
+            info,
+            caption,
+            retry_source,
+        } = self;
+        let recipe = UploadRecipe {
+            file_name,
+            mime_type,
+            info,
+            caption,
+            thread_root,
+            in_reply_to,
+            latest_event_id,
+            source: retry_source.unwrap_or_else(|| RetrySource::Memory(Arc::new(bytes.clone()))),
+        };
+        (recipe, bytes)
+    }
+}
+
+/// Queues the attachment and follows its upload; returns the transfer id.
+async fn send_tracked_attachment(
+    room: &Room,
+    recipe: UploadRecipe,
+    bytes: Vec<u8>,
+    failure_context: &str,
+) -> HubResult<Option<String>> {
+    let client = room.client();
+    let is_encrypted = room
+        .latest_encryption_state()
+        .await
+        .is_ok_and(|state| state.is_encrypted());
+    // Without them the message still goes out, only without its progress.
+    let updates = UploadUpdates::subscribe(&client, room).await.ok();
+    let size = bytes.len() as u64;
+    let transaction_id = TransactionId::new();
     let config = matrix_sdk::attachment::AttachmentConfig {
-        info: Some(attachment.info),
-        caption: attachment.caption.map(TextMessageEventContent::plain),
-        reply: attachment_reply(thread_root, in_reply_to, latest_event_id),
+        txn_id: Some(transaction_id.clone()),
+        info: Some(recipe.info.clone().into()),
+        caption: recipe.caption.clone().map(TextMessageEventContent::plain),
+        reply: attachment_reply(
+            recipe.thread_root.clone(),
+            recipe.in_reply_to.clone(),
+            recipe.latest_event_id.clone(),
+        ),
         ..Default::default()
     };
-    timeline
-        .room()
+    let handle = room
         .send_queue()
         .send_attachment(
-            attachment.file_name,
-            attachment.mime_type,
-            attachment.bytes,
+            recipe.file_name.clone(),
+            recipe.mime_type.clone(),
+            bytes,
             config,
         )
         .await
-        .map(|_| ())
-        .map_err(|error| HubError::sdk(failure_context, &error))
+        .map_err(|error| HubError::sdk(failure_context, &error))?;
+    let Some(updates) = updates else {
+        return Ok(None);
+    };
+    let file_name = recipe.file_name.clone();
+    let upload = QueuedUpload {
+        handle,
+        transaction_id,
+        file_name,
+        size,
+        is_encrypted,
+        recipe: Some(recipe),
+    };
+    Ok(track_upload(room, upload, updates).ok())
+}
+
+/// Sends `bytes` as a PNG the way a pasted screenshot goes out, returning
+/// the id of its upload transfer.
+#[cfg(test)]
+pub(super) async fn send_test_image(room: &Room, bytes: Vec<u8>) -> HubResult<Option<String>> {
+    let recipe = UploadRecipe {
+        file_name: "pasted.png".to_owned(),
+        mime_type: mime::IMAGE_PNG,
+        info: AttachmentKind::Image(BaseImageInfo::default()),
+        caption: None,
+        thread_root: None,
+        in_reply_to: None,
+        latest_event_id: None,
+        source: RetrySource::Memory(Arc::new(bytes.clone())),
+    };
+    send_tracked_attachment(room, recipe, bytes, "Failed to send image").await
+}
+
+/// Sends the recording at `path` the way the app sends a voice message,
+/// returning the id of its upload transfer.
+#[cfg(test)]
+pub(super) async fn send_test_voice(room: &Room, path: PathBuf) -> HubResult<Option<String>> {
+    let bytes = AttachmentBytes::File(path).load("voice.ogg").await?;
+    let (recipe, bytes) = voice_attachment("voice.ogg".to_owned(), "audio/ogg", bytes, 1500)
+        .into_recipe(None, None, None);
+    send_tracked_attachment(room, recipe, bytes, "Failed to send voice message").await
+}
+
+/// Sends a cancelled attachment again as a new message.
+pub(super) async fn requeue_upload(room: &Room, recipe: UploadRecipe) -> HubResult<Option<String>> {
+    let bytes = match &recipe.source {
+        RetrySource::File { path, size } => {
+            let bytes = read_attachment_file(path.clone(), &recipe.file_name).await?;
+            if bytes.len() as u64 != *size {
+                return Err(HubError::invalid("The file changed since it was picked"));
+            }
+            bytes
+        }
+        RetrySource::Memory(bytes) => bytes.as_ref().clone(),
+    };
+    send_tracked_attachment(room, recipe, bytes, "Failed to send the attachment again").await
 }
 
 /// What `Timeline::send_attachment` infers from the timeline focus: a reply
@@ -451,6 +626,7 @@ pub async fn send_room_file(
         .into());
     }
 
+    let source_path_for_retry = source_path.clone();
     let bytes = read_attachment_file(source_path, &file_name).await?;
     if bytes.len() as u64 != expected_file_size {
         return Err("The selected file changed before it could be sent".into());
@@ -461,10 +637,14 @@ pub async fn send_room_file(
             file_name,
             mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
             bytes,
-            info: AttachmentInfo::File(BaseFileInfo {
+            info: AttachmentKind::File(BaseFileInfo {
                 size: UInt::new(file_size),
             }),
             caption,
+            retry_source: Some(RetrySource::File {
+                path: source_path_for_retry,
+                size: file_size,
+            }),
         },
         relations,
         "Failed to send file",
@@ -497,27 +677,39 @@ pub async fn send_room_audio(
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     current_client().await?;
-    let bytes = AttachmentBytes::File(source_path.into())
+    let bytes = AttachmentBytes::File(PathBuf::from(source_path))
         .load(&file_name)
         .await?;
+    queue_attachment(
+        target,
+        voice_attachment(file_name, &mime_type, bytes, duration_millis),
+        relations,
+        "Failed to send voice message",
+    )
+    .await
+}
+
+/// The recording is a temporary file that the app deletes once the message
+/// is queued, so a retry sends the bytes kept here instead.
+fn voice_attachment(
+    file_name: String,
+    mime_type: &str,
+    bytes: Vec<u8>,
+    duration_millis: u32,
+) -> QueuedAttachment {
     let audio_info = BaseAudioInfo {
         duration: Some(Duration::from_millis(duration_millis as u64)),
         size: UInt::new(bytes.len() as u64),
         waveform: None,
     };
-    queue_attachment(
-        target,
-        QueuedAttachment {
-            file_name,
-            mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
-            bytes,
-            info: AttachmentInfo::Voice(audio_info),
-            caption: None,
-        },
-        relations,
-        "Failed to send voice message",
-    )
-    .await
+    QueuedAttachment {
+        file_name,
+        mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
+        info: AttachmentKind::Voice(audio_info),
+        caption: None,
+        retry_source: Some(RetrySource::Memory(Arc::new(bytes.clone()))),
+        bytes,
+    }
 }
 
 fn parse_optional_reply_to_event_id(
@@ -1460,8 +1652,9 @@ mod tests {
                     file_name: "a.ogg".into(),
                     mime_type: mime::APPLICATION_OCTET_STREAM,
                     bytes: b"voice".to_vec(),
-                    info: AttachmentInfo::File(BaseFileInfo { size: None }),
+                    info: AttachmentKind::File(BaseFileInfo { size: None }),
                     caption: None,
+                    retry_source: None,
                 },
                 AttachmentRelations::parse(main_timeline(), None).unwrap_or_else(|error| {
                     unreachable!("the main timeline has valid relations: {error:?}")

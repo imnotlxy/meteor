@@ -137,10 +137,11 @@ pub async fn configure_app_data_dir(path: String) {
         }
         return;
     }
+    super::media_download::remove_stale_temporary_files();
     try_restore_session().await;
 }
 
-fn app_data_dir() -> PathBuf {
+pub(super) fn app_data_dir() -> PathBuf {
     if let Some(path) = APP_DATA_DIR.get() {
         return path.clone();
     }
@@ -406,6 +407,7 @@ async fn clear_existing_session() {
 async fn teardown_local_session_at(dir: PathBuf) {
     stop_sync().await;
     replace_client(&mut *CLIENT.write().await, None);
+    clear_transfers_of_ended_sessions();
     clear_room_timelines().await;
     clear_space_state();
     clear_verification_state().await;
@@ -1099,6 +1101,7 @@ async fn install_client(client: &Arc<Client>) {
 
     let mut client_guard = CLIENT.write().await;
     replace_client(&mut client_guard, Some(client.clone()));
+    clear_transfers_of_ended_sessions();
 }
 
 /// Starts sync and every background worker of the installed `client`.
@@ -1201,6 +1204,10 @@ fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) 
 /// isolate). `None` also when the lock is momentarily held for writing.
 pub(super) fn running_client() -> Option<Arc<Client>> {
     CLIENT.try_read().ok()?.as_ref().cloned()
+}
+
+fn clear_transfers_of_ended_sessions() {
+    super::transfers::reset_for_new_session(current_session());
 }
 
 fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {

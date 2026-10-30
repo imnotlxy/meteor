@@ -7,9 +7,12 @@ use matrix_sdk::{
     config::SyncSettings, ruma::owned_user_id,
 };
 use serde_json::{Value, json};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -31,6 +34,28 @@ pub(super) fn text_event(event_id: &str, body: &str, timestamp: u64) -> Value {
 }
 
 type MessagesHandler = dyn Fn() -> Value + Send + Sync;
+
+/// An answer to a request the server does not handle itself.
+pub(super) struct Route {
+    pub status: &'static str,
+    pub body: String,
+    /// Before the answer; long enough stands in for a request that hangs.
+    pub delay: Duration,
+}
+
+impl Route {
+    pub(super) fn ok(body: Value) -> Self {
+        Self {
+            status: "200 OK",
+            body: body.to_string(),
+            delay: Duration::ZERO,
+        }
+    }
+}
+
+/// Answers a request line, or `None` to fall back to the server's own
+/// handling.
+pub(super) type RouteHandler = dyn Fn(&str) -> Option<Route> + Send + Sync;
 
 /// Starts the server with `timeline` as the room's latest sync batch, logs
 /// a client in and syncs once.
@@ -55,6 +80,7 @@ pub(super) async fn synced_client_with_ephemeral(
         Arc::new(messages),
         "DEVICE",
         Requests::default(),
+        None,
     )
     .await
 }
@@ -94,6 +120,27 @@ pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
         Arc::new(|| json!({})),
         device_id,
         requests.clone(),
+        None,
+    )
+    .await;
+    (client, requests)
+}
+
+/// A synced client with an empty `room_id` whose homeserver lets `routes`
+/// answer what it does not handle itself, and records every request.
+pub(super) async fn routed_client(
+    room_id: &str,
+    routes: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> (Client, Requests) {
+    let requests = Requests::default();
+    let client = start(
+        room_id,
+        Vec::new(),
+        Vec::new(),
+        Arc::new(|| json!({})),
+        "DEVICE",
+        requests.clone(),
+        Some(Arc::new(routes)),
     )
     .await;
     (client, requests)
@@ -106,6 +153,7 @@ async fn start(
     messages: Arc<MessagesHandler>,
     device_id: &str,
     requests: Requests,
+    routes: Option<Arc<RouteHandler>>,
 ) -> Client {
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
@@ -123,6 +171,7 @@ async fn start(
                 sync.clone(),
                 messages.clone(),
                 requests.clone(),
+                routes.clone(),
             ));
         }
     });
@@ -199,6 +248,7 @@ async fn serve(
     sync: Arc<Value>,
     messages: Arc<MessagesHandler>,
     requests: Requests,
+    routes: Option<Arc<RouteHandler>>,
 ) {
     let mut buffer = Vec::new();
     loop {
@@ -206,7 +256,11 @@ async fn serve(
             return;
         };
         requests.record(&request_line);
-        let (status, body) = if request_line.contains("/_matrix/client/versions") {
+        let routed = routes.as_ref().and_then(|routes| routes(&request_line));
+        let (status, body) = if let Some(route) = routed {
+            tokio::time::sleep(route.delay).await;
+            (route.status, route.body)
+        } else if request_line.contains("/_matrix/client/versions") {
             ("200 OK", json!({ "versions": ["v1.11"] }).to_string())
         } else if request_line.contains("/sync") {
             ("200 OK", next_sync_response(&sync).to_string())
