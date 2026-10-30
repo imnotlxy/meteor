@@ -129,9 +129,11 @@ Map<String, Object?> _room({
   String? body,
   int timestamp = 0,
   bool isMention = false,
+  String id = '!room:localhost',
+  String notificationMode = 'allMessages',
 }) {
   return {
-    'id': '!room:localhost',
+    'id': id,
     'name': 'Room',
     'avatarUrl': null,
     'isInvited': false,
@@ -156,6 +158,7 @@ Map<String, Object?> _room({
     'directUserId': null,
     'aliases': <String>[],
     'heroNames': <String>[],
+    'notificationMode': notificationMode,
   };
 }
 
@@ -197,6 +200,72 @@ void main() {
     native.emit('room_summary', room);
     await pumpEventQueue();
   }
+
+  group('room notification modes', () {
+    Map<String, Object?> plain(String mode, {String id = '!room:localhost'}) =>
+        _room(
+          id: id,
+          notificationMode: mode,
+          unread: 1,
+          mentions: 0,
+          body: 'plain',
+          timestamp: 1,
+        );
+
+    Map<String, Object?> mention(String mode) => _room(
+      notificationMode: mode,
+      unread: 1,
+      mentions: 1,
+      body: '@tpl1 look',
+      timestamp: 1,
+      isMention: true,
+    );
+
+    test('all messages notifies for plain messages', () async {
+      await receive(plain('allMessages'));
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('mentions only skips plain messages but notifies mentions', () async {
+      await receive(plain('mentionsOnly'));
+      expect(notifications.shown, isEmpty);
+      await receive(mention('mentionsOnly'));
+      expect(notifications.shown.single.isMention, isTrue);
+    });
+
+    test('mute skips plain messages and mentions', () async {
+      await receive(plain('mute'));
+      await receive(mention('mute'));
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('muting one room leaves other rooms notifying', () async {
+      native.emit('room_list', [
+        _room(unread: 0, mentions: 0, notificationMode: 'mute'),
+        _room(id: '!other:localhost', unread: 0, mentions: 0),
+      ]);
+      await pumpEventQueue();
+
+      await receive(plain('mute'));
+      await receive(plain('allMessages', id: '!other:localhost'));
+
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('the global switch overrides a room set to all messages', () async {
+      await settings.setNotificationsEnabled(false);
+      await receive(mention('allMessages'));
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('global mentions only narrows a room set to all messages', () async {
+      await settings.setNotifyMentionsOnly(true);
+      await receive(plain('allMessages'));
+      expect(notifications.shown, isEmpty);
+      await receive(mention('allMessages'));
+      expect(notifications.shown, hasLength(1));
+    });
+  });
 
   test(
     'mentions-only notifies for the mention but not later plain messages',

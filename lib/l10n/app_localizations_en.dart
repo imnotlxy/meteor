@@ -3669,4 +3669,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get directorySearchFailed => 'Search failed';
+
+  @override
+  String get roomNotificationModeTitle => 'Notifications';
+
+  @override
+  String get roomNotificationModeAllMessages => 'All messages';
+
+  @override
+  String get roomNotificationModeMentionsOnly => 'Mentions only';
+
+  @override
+  String get roomNotificationModeMute => 'Mute';
+
+  @override
+  String get roomNotificationModeSaveFailed =>
+      'Could not change notifications for this room';
+
+  @override
+  String get roomNotificationModeGloballyOff =>
+      'Notifications are turned off in Settings, so no room notifies.';
+
+  @override
+  String get roomNotificationModeGloballyMentionsOnly =>
+      'Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.';
+
+  @override
+  String get roomTileMuted => 'Muted';
+
+  @override
+  String get roomTileMentionsOnly => 'Mentions only';
+
+  @override
+  String get roomTileMute => 'Mute';
+
+  @override
+  String get roomTileUnmute => 'Unmute';
 }

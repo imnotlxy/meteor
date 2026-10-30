@@ -261,7 +261,7 @@ class NotificationCoordinator {
     // The room's mention count stays above zero while any older mention is
     // unread, so it cannot tell whether this update brought a new one.
     final isMention = lastMessage.isMention || mentionIncreased;
-    if (_settings.notifyMentionsOnly && !isMention) {
+    if (!_roomAllows(room.notificationMode, isMention: isMention)) {
       return;
     }
 
@@ -280,6 +280,18 @@ class NotificationCoordinator {
         avatarUrl: room.avatarUrl,
       ),
     );
+  }
+
+  /// The global switches only narrow a room's own mode, never widen it: a
+  /// room set to all messages still notifies only for mentions while the
+  /// global "mentions only" is on, and a muted room never notifies.
+  bool _roomAllows(RoomNotificationMode mode, {required bool isMention}) {
+    return switch (mode) {
+      RoomNotificationMode.mute => false,
+      RoomNotificationMode.mentionsOnly => isMention,
+      RoomNotificationMode.allMessages =>
+        isMention || !_settings.notifyMentionsOnly,
+    };
   }
 
   bool get _isAppInForeground {

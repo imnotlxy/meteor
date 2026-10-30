@@ -5834,6 +5834,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Search failed'**
   String get directorySearchFailed;
+
+  /// Title of the per-room notification mode picker and its entry points.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get roomNotificationModeTitle;
+
+  /// Room notification mode that notifies for every message.
+  ///
+  /// In en, this message translates to:
+  /// **'All messages'**
+  String get roomNotificationModeAllMessages;
+
+  /// Room notification mode that notifies only when the user is mentioned.
+  ///
+  /// In en, this message translates to:
+  /// **'Mentions only'**
+  String get roomNotificationModeMentionsOnly;
+
+  /// Room notification mode that never notifies.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get roomNotificationModeMute;
+
+  /// Shown in the room notification picker when saving the mode failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change notifications for this room'**
+  String get roomNotificationModeSaveFailed;
+
+  /// Hint in the room notification picker while notifications are disabled globally.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are turned off in Settings, so no room notifies.'**
+  String get roomNotificationModeGloballyOff;
+
+  /// Hint in the room notification picker while the global mentions-only setting is on.
+  ///
+  /// In en, this message translates to:
+  /// **'Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.'**
+  String get roomNotificationModeGloballyMentionsOnly;
+
+  /// Accessibility label of the room list's muted room marker.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted'**
+  String get roomTileMuted;
+
+  /// Accessibility label of the room list's marker for rooms that notify only for mentions.
+  ///
+  /// In en, this message translates to:
+  /// **'Mentions only'**
+  String get roomTileMentionsOnly;
+
+  /// Room list context menu action that switches a room from all messages to mentions only.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get roomTileMute;
+
+  /// Room list context menu action that switches a muted or mentions-only room back to all messages.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get roomTileUnmute;
 }
 
 class _AppLocalizationsDelegate

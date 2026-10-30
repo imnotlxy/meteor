@@ -947,5 +947,16 @@
   "roomTileDraftPrefix": "草稿：",
   "composePendingEdit": "有一条编辑未提交",
   "composeContinueEdit": "继续编辑",
-  "directorySearchFailed": "搜索失败"
+  "directorySearchFailed": "搜索失败",
+  "roomNotificationModeTitle": "通知",
+  "roomNotificationModeAllMessages": "所有消息",
+  "roomNotificationModeMentionsOnly": "仅提及",
+  "roomNotificationModeMute": "静音",
+  "roomNotificationModeSaveFailed": "无法更改此房间的通知设置",
+  "roomNotificationModeGloballyOff": "通知已在设置中关闭，所有房间都不会通知。",
+  "roomNotificationModeGloballyMentionsOnly": "设置中已开启“仅提及”，设为所有消息的房间也只在提及你时通知。",
+  "roomTileMuted": "已静音",
+  "roomTileMentionsOnly": "仅提及",
+  "roomTileMute": "静音",
+  "roomTileUnmute": "取消静音"
 }

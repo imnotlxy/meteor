@@ -2515,5 +2515,49 @@
   "@composeContinueEdit": {
     "description": "Action in the pending edit banner that switches the composer to the edit."
   },
-  "directorySearchFailed": "Search failed"
+  "directorySearchFailed": "Search failed",
+  "roomNotificationModeTitle": "Notifications",
+  "@roomNotificationModeTitle": {
+    "description": "Title of the per-room notification mode picker and its entry points."
+  },
+  "roomNotificationModeAllMessages": "All messages",
+  "@roomNotificationModeAllMessages": {
+    "description": "Room notification mode that notifies for every message."
+  },
+  "roomNotificationModeMentionsOnly": "Mentions only",
+  "@roomNotificationModeMentionsOnly": {
+    "description": "Room notification mode that notifies only when the user is mentioned."
+  },
+  "roomNotificationModeMute": "Mute",
+  "@roomNotificationModeMute": {
+    "description": "Room notification mode that never notifies."
+  },
+  "roomNotificationModeSaveFailed": "Could not change notifications for this room",
+  "@roomNotificationModeSaveFailed": {
+    "description": "Shown in the room notification picker when saving the mode failed."
+  },
+  "roomNotificationModeGloballyOff": "Notifications are turned off in Settings, so no room notifies.",
+  "@roomNotificationModeGloballyOff": {
+    "description": "Hint in the room notification picker while notifications are disabled globally."
+  },
+  "roomNotificationModeGloballyMentionsOnly": "Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.",
+  "@roomNotificationModeGloballyMentionsOnly": {
+    "description": "Hint in the room notification picker while the global mentions-only setting is on."
+  },
+  "roomTileMuted": "Muted",
+  "@roomTileMuted": {
+    "description": "Accessibility label of the room list's muted room marker."
+  },
+  "roomTileMentionsOnly": "Mentions only",
+  "@roomTileMentionsOnly": {
+    "description": "Accessibility label of the room list's marker for rooms that notify only for mentions."
+  },
+  "roomTileMute": "Mute",
+  "@roomTileMute": {
+    "description": "Room list context menu action that switches a room from all messages to mentions only."
+  },
+  "roomTileUnmute": "Unmute",
+  "@roomTileUnmute": {
+    "description": "Room list context menu action that switches a muted or mentions-only room back to all messages."
+  }
 }

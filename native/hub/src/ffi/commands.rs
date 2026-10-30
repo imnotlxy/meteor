@@ -9,7 +9,7 @@ use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
     ChatMessageData, ComposerDraftData, ComposerDraftSlotData, ImagePackImageData,
-    RoomMediaItemData, RoomMediaPageDirection, SpaceJoinActionData,
+    RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData, SpaceJoinActionData,
 };
 use crate::error::HubError;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -95,6 +95,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "set_room_pinned" => {
             let a: SetRoomPinnedArgs = parse(args)?;
             client::set_room_pinned(&a.room_id, a.is_pinned)
+                .await
+                .unit()
+        }
+        "set_room_notification_mode" => {
+            let a: SetRoomNotificationModeArgs = parse(args)?;
+            client::set_room_notification_mode(&a.room_id, a.mode)
                 .await
                 .unit()
         }
@@ -1054,6 +1060,13 @@ struct AccountAvatarArgs {
 struct SetRoomPinnedArgs {
     room_id: String,
     is_pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomNotificationModeArgs {
+    room_id: String,
+    mode: RoomNotificationModeData,
 }
 
 #[derive(Deserialize)]

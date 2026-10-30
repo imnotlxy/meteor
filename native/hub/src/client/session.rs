@@ -1,6 +1,7 @@
 //! Session persistence, authentication, and Matrix sync lifecycle.
 
 use super::{
+    notification_modes::{clear_notification_settings, start_notification_settings},
     presence::{clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker},
     rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     send_queue::spawn_send_queue_resumer,
@@ -405,6 +406,7 @@ async fn teardown_local_session_at(dir: PathBuf) {
     clear_space_state();
     clear_verification_state().await;
     clear_presence_state();
+    clear_notification_settings().await;
     remove_stored_session_at(dir).await;
 }
 
@@ -1091,6 +1093,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
 
     let _ = client.event_cache().subscribe();
     register_verification_handlers(&client);
+    start_notification_settings(&client, cancel.clone()).await;
 
     // Send the locally cached room list before any network work so the UI is
     // usable immediately; e2ee initialization may block on the network.
@@ -1196,6 +1199,13 @@ tokio::task_local! {
 /// where the command is issued, not once it runs.
 pub fn current_session() -> u64 {
     SESSION_GENERATION.load(Ordering::SeqCst)
+}
+
+/// Stands in for a login or logout replacing the session, for tests of
+/// commands that must not outlive the session they were issued in.
+#[cfg(test)]
+pub(super) fn replace_session_for_tests() {
+    SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Runs `command` as issued in `session`; see [`issuing_session_client`].

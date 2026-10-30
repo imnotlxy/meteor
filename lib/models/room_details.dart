@@ -1,4 +1,5 @@
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/room_summary.dart';
 
 /// Room-level metadata for the room details page, including the current
 /// user's per-room nickname (the `displayname` of their `m.room.member` state).
@@ -12,6 +13,7 @@ class RoomDetails {
   final int joinedMembersCount;
   final String? myRoomNickname;
   final String? myGlobalDisplayName;
+  final RoomNotificationMode notificationMode;
 
   const RoomDetails({
     required this.id,
@@ -23,11 +25,27 @@ class RoomDetails {
     required this.joinedMembersCount,
     this.myRoomNickname,
     this.myGlobalDisplayName,
+    this.notificationMode = RoomNotificationMode.allMessages,
   });
 
   /// Whether the nickname in this room differs from the account-wide name.
   bool get hasCustomRoomNickname =>
       myRoomNickname != null && myRoomNickname != myGlobalDisplayName;
+
+  RoomDetails withNotificationMode(RoomNotificationMode notificationMode) {
+    return RoomDetails(
+      id: id,
+      name: name,
+      topic: topic,
+      avatarUrl: avatarUrl,
+      isEncrypted: isEncrypted,
+      isDirect: isDirect,
+      joinedMembersCount: joinedMembersCount,
+      myRoomNickname: myRoomNickname,
+      myGlobalDisplayName: myGlobalDisplayName,
+      notificationMode: notificationMode,
+    );
+  }
 
   /// Decodes `RoomDetailsData` from `native/hub/src/dto/rooms.rs`.
   factory RoomDetails.fromJson(JsonMap json) {
@@ -41,6 +59,10 @@ class RoomDetails {
       joinedMembersCount: json.integer('joinedMembersCount'),
       myRoomNickname: json.stringOrNull('myRoomNickname'),
       myGlobalDisplayName: json.stringOrNull('myGlobalDisplayName'),
+      notificationMode: enumFromJson(
+        RoomNotificationMode.values,
+        json.string('notificationMode'),
+      ),
     );
   }
 }

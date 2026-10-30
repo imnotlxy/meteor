@@ -63,9 +63,12 @@ class _RoomListPageState extends State<RoomListPage> {
   final Set<String> _pendingLeaveRoomIds = <String>{};
   final Set<String> _pendingPinRoomIds = <String>{};
   final Set<String> _pendingDirectRoomIds = <String>{};
+  final Set<String> _pendingMuteRoomIds = <String>{};
   final Set<String> _leaveRoomRoutePopIds = <String>{};
   final Map<String, bool> _pinOverrides = <String, bool>{};
   final Map<String, bool> _directOverrides = <String, bool>{};
+  final Map<String, RoomNotificationMode> _notificationModeOverrides =
+      <String, RoomNotificationMode>{};
   final Map<String, GlobalKey> _responsiveChatRoomKeys = <String, GlobalKey>{};
   String _searchQuery = '';
   final List<String> _recentRoomIds = [];
@@ -498,6 +501,7 @@ class _RoomListPageState extends State<RoomListPage> {
           isSelected: isTwoPane && room.id == _selectedRoomId,
           onPinToggle: () => _togglePin(room.id),
           onDirectToggle: () => _toggleDirect(room.id),
+          onMuteToggle: () => _toggleMute(room.id),
           onTap: room.isInvited
               ? null
               : () => _openRoom(room, isTwoPane: isTwoPane),
@@ -508,6 +512,7 @@ class _RoomListPageState extends State<RoomListPage> {
           isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
           isPinActionPending: _pendingPinRoomIds.contains(room.id),
           isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
+          isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
         );
       },
     );
@@ -801,7 +806,9 @@ class _RoomListPageState extends State<RoomListPage> {
   List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {
     final chats = rooms.where((room) => !room.isSpace).toList(growable: false);
     return _markRoomAsReadLocally(
-      _applyDirectOverrides(_applyPinOverrides(chats)),
+      _applyNotificationModeOverrides(
+        _applyDirectOverrides(_applyPinOverrides(chats)),
+      ),
       _selectedRoomId,
     );
   }
@@ -836,6 +843,19 @@ class _RoomListPageState extends State<RoomListPage> {
         .toList(growable: false);
   }
 
+  List<RoomSummary> _applyNotificationModeOverrides(List<RoomSummary> rooms) {
+    if (_notificationModeOverrides.isEmpty) {
+      return rooms;
+    }
+
+    return rooms
+        .map((room) {
+          final mode = _notificationModeOverrides[room.id];
+          return mode == null ? room : room.copyWith(notificationMode: mode);
+        })
+        .toList(growable: false);
+  }
+
   void _removeSyncedOverrides(List<RoomSummary> serverRooms) {
     _pinOverrides.removeWhere((roomId, isPinned) {
       if (_pendingPinRoomIds.contains(roomId)) {
@@ -858,6 +878,19 @@ class _RoomListPageState extends State<RoomListPage> {
       for (final room in serverRooms) {
         if (room.id == roomId) {
           return room.isDirect == isDirect;
+        }
+      }
+
+      return true;
+    });
+    _notificationModeOverrides.removeWhere((roomId, mode) {
+      if (_pendingMuteRoomIds.contains(roomId)) {
+        return false;
+      }
+
+      for (final room in serverRooms) {
+        if (room.id == roomId) {
+          return room.notificationMode == mode;
         }
       }
 
@@ -964,6 +997,8 @@ class _RoomListPageState extends State<RoomListPage> {
         _pendingPinRoomIds.remove(roomId);
         _directOverrides.remove(roomId);
         _pendingDirectRoomIds.remove(roomId);
+        _notificationModeOverrides.remove(roomId);
+        _pendingMuteRoomIds.remove(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
         }
@@ -1159,6 +1194,70 @@ class _RoomListPageState extends State<RoomListPage> {
 
     showHubErrorSnackBar(context, context.l10n.roomListDirectFlagFailed, error);
   }
+
+  /// Muting from the list only quiets a room to mentions; silencing it fully
+  /// is a deliberate choice left to the room details page.
+  Future<void> _toggleMute(String roomId) async {
+    if (_pendingMuteRoomIds.contains(roomId)) {
+      return;
+    }
+
+    final index = _rooms.indexWhere((room) => room.id == roomId);
+    if (index == -1) {
+      return;
+    }
+
+    final mode =
+        _rooms[index].notificationMode == RoomNotificationMode.allMessages
+        ? RoomNotificationMode.mentionsOnly
+        : RoomNotificationMode.allMessages;
+    setState(() {
+      _pendingMuteRoomIds.add(roomId);
+      _notificationModeOverrides[roomId] = mode;
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+    HubException? error;
+    try {
+      await Hub.setRoomNotificationMode(roomId, mode);
+    } on HubException catch (exception) {
+      error = exception;
+    }
+    _handleSetRoomMuteResponse(roomId, error: error);
+  }
+
+  /// The reverted marker and menu label already show a failure, so the
+  /// snackbar only appears with more error messages turned on.
+  void _handleSetRoomMuteResponse(
+    String roomId, {
+    required HubException? error,
+  }) {
+    if (!mounted) {
+      return;
+    }
+
+    final success = error == null;
+    setState(() {
+      _pendingMuteRoomIds.remove(roomId);
+      if (success) {
+        _removeSyncedOverrides(_serverRooms);
+      } else {
+        _notificationModeOverrides.remove(roomId);
+      }
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+
+    if (success) {
+      return;
+    }
+
+    showHubErrorSnackBar(
+      context,
+      context.l10n.roomNotificationModeSaveFailed,
+      error,
+    );
+  }
 }
 
 // =============================================================================
@@ -1271,10 +1370,12 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
   final VoidCallback? onLeaveRoom;
+  final VoidCallback? onMuteToggle;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
   final bool isDirectActionPending;
+  final bool isMuteActionPending;
 
   const _SelectableRoomTile({
     super.key,
@@ -1286,10 +1387,12 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onAcceptInvite,
     this.onRejectInvite,
     this.onLeaveRoom,
+    this.onMuteToggle,
     required this.isInviteActionPending,
     required this.isLeaveRoomPending,
     required this.isPinActionPending,
     required this.isDirectActionPending,
+    required this.isMuteActionPending,
   });
 
   @override
@@ -1318,10 +1421,12 @@ class _SelectableRoomTile extends StatelessWidget {
           onAcceptInvite: onAcceptInvite,
           onRejectInvite: onRejectInvite,
           onLeaveRoom: onLeaveRoom,
+          onMuteToggle: onMuteToggle,
           isInviteActionPending: isInviteActionPending,
           isLeaveRoomPending: isLeaveRoomPending,
           isPinActionPending: isPinActionPending,
           isDirectActionPending: isDirectActionPending,
+          isMuteActionPending: isMuteActionPending,
         ),
       ),
     );

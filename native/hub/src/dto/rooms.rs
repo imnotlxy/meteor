@@ -1,5 +1,5 @@
 use super::MessagePreviewData;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A room just created. Creating it inside a space also links it from the
 /// space; that can fail after the room exists, which must not read as if no
@@ -34,6 +34,17 @@ pub struct RoomSummaryData {
     pub hero_names: Vec<String>,
     /// One-line preview of the unsent draft in the room's main timeline.
     pub draft_preview: Option<String>,
+    /// The mode in effect: the room's own push rule, else the account default.
+    pub notification_mode: RoomNotificationModeData,
+}
+
+/// Per-room notification mode, stored as the account's Matrix push rules.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomNotificationModeData {
+    AllMessages,
+    MentionsOnly,
+    Mute,
 }
 
 #[derive(Serialize)]
@@ -78,6 +89,7 @@ pub struct RoomDetailsData {
     pub my_room_nickname: Option<String>,
     /// The account-wide display name, used as the fallback when no room nickname is set.
     pub my_global_display_name: Option<String>,
+    pub notification_mode: RoomNotificationModeData,
 }
 
 #[derive(Serialize)]

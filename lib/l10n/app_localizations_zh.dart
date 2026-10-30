@@ -3669,6 +3669,42 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get directorySearchFailed => 'Search failed';
+
+  @override
+  String get roomNotificationModeTitle => 'Notifications';
+
+  @override
+  String get roomNotificationModeAllMessages => 'All messages';
+
+  @override
+  String get roomNotificationModeMentionsOnly => 'Mentions only';
+
+  @override
+  String get roomNotificationModeMute => 'Mute';
+
+  @override
+  String get roomNotificationModeSaveFailed =>
+      'Could not change notifications for this room';
+
+  @override
+  String get roomNotificationModeGloballyOff =>
+      'Notifications are turned off in Settings, so no room notifies.';
+
+  @override
+  String get roomNotificationModeGloballyMentionsOnly =>
+      'Mentions only is on in Settings, so rooms set to all messages also notify only for mentions.';
+
+  @override
+  String get roomTileMuted => 'Muted';
+
+  @override
+  String get roomTileMentionsOnly => 'Mentions only';
+
+  @override
+  String get roomTileMute => 'Mute';
+
+  @override
+  String get roomTileUnmute => 'Unmute';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -7204,4 +7240,38 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get directorySearchFailed => '搜索失败';
+
+  @override
+  String get roomNotificationModeTitle => '通知';
+
+  @override
+  String get roomNotificationModeAllMessages => '所有消息';
+
+  @override
+  String get roomNotificationModeMentionsOnly => '仅提及';
+
+  @override
+  String get roomNotificationModeMute => '静音';
+
+  @override
+  String get roomNotificationModeSaveFailed => '无法更改此房间的通知设置';
+
+  @override
+  String get roomNotificationModeGloballyOff => '通知已在设置中关闭，所有房间都不会通知。';
+
+  @override
+  String get roomNotificationModeGloballyMentionsOnly =>
+      '设置中已开启“仅提及”，设为所有消息的房间也只在提及你时通知。';
+
+  @override
+  String get roomTileMuted => '已静音';
+
+  @override
+  String get roomTileMentionsOnly => '仅提及';
+
+  @override
+  String get roomTileMute => '静音';
+
+  @override
+  String get roomTileUnmute => '取消静音';
 }

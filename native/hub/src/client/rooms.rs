@@ -2,6 +2,7 @@
 
 use super::{
     drafts::room_draft_preview,
+    notification_modes::{effective_notification_mode, session_notification_settings},
     room_latest_message::build_last_message,
     session::current_client,
     spaces::{
@@ -19,6 +20,7 @@ use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState,
     deserialized_responses::MemberEvent,
+    notification_settings::NotificationSettings,
     room::RoomMemberRole,
     ruma::{
         OwnedEventId, UserId,
@@ -71,12 +73,13 @@ static FAILED_READ_RECEIPTS: Lazy<RwLock<HashSet<String>>> =
 static LAST_READ_RECEIPT_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
 const READ_RECEIPT_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 
-async fn build_room_list(client: &Client) -> Vec<RoomSummaryData> {
+async fn build_room_list(client: &Arc<Client>) -> Vec<RoomSummaryData> {
     let mut rooms = Vec::new();
     let latest_events = client.latest_events().await;
+    let notification_settings = session_notification_settings(client).await;
     for room in client.rooms() {
         let _ = latest_events.listen_to_room(room.room_id()).await;
-        if let Some(summary) = build_room_summary(&room).await {
+        if let Some(summary) = build_room_summary(&room, &notification_settings).await {
             rooms.push(summary);
         }
     }
@@ -140,7 +143,8 @@ pub(super) async fn push_room_summary_update(room_id: &str) {
     let latest_events = client.latest_events().await;
     let _ = latest_events.listen_to_room(room.room_id()).await;
 
-    match build_room_summary(&room).await {
+    let notification_settings = session_notification_settings(&client).await;
+    match build_room_summary(&room, &notification_settings).await {
         Some(room) => crate::ffi::events::room_summary(&room),
         None => request_room_list_refresh(),
     }
@@ -151,7 +155,10 @@ async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember>
     members.into_iter().find(|member| !member.is_account_user())
 }
 
-async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
+async fn build_room_summary(
+    room: &Room,
+    notification_settings: &NotificationSettings,
+) -> Option<RoomSummaryData> {
     let id = room.room_id().to_string();
     let room_state = room.state();
     if !matches!(room_state, RoomState::Joined | RoomState::Invited) {
@@ -188,6 +195,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
     let last_message = build_last_message(room, &id).await;
 
     let (unread_count, unread_mentions_count) = unread_counts(room, &id).await;
+    let notification_mode = effective_notification_mode(notification_settings, room).await;
     let draft_preview = if is_invited {
         None
     } else {
@@ -226,6 +234,7 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         aliases,
         hero_names,
         draft_preview,
+        notification_mode,
     })
 }
 
@@ -732,6 +741,8 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
         .get_display_name()
         .await
         .map_err(|error| HubError::sdk("Failed to load account display name", &error))?;
+    let notification_settings = session_notification_settings(&client).await;
+    let notification_mode = effective_notification_mode(&notification_settings, &room).await;
 
     Ok(RoomDetailsData {
         id,
@@ -743,6 +754,7 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
         joined_members_count: room.joined_members_count(),
         my_room_nickname,
         my_global_display_name,
+        notification_mode,
     })
 }
 

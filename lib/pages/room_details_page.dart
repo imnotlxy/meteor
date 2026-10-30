@@ -4,12 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
 /// Hub page for a single room: shows room metadata, per-room personal settings
 /// such as the user's nickname, and links to secondary pages (members,
@@ -33,11 +35,26 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   HubException? _error;
   bool _isLoading = true;
   bool _isSavingNickname = false;
+  late final StreamSubscription<RoomNotificationMode> _notificationModeUpdates;
 
   @override
   void initState() {
     super.initState();
+    _notificationModeUpdates = roomNotificationModeUpdates(widget.roomId)
+        .listen(_showNotificationMode);
     _requestDetails();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_notificationModeUpdates.cancel());
+    super.dispose();
+  }
+
+  void _showNotificationMode(RoomNotificationMode mode) {
+    final details = _details;
+    if (details == null || details.notificationMode == mode) return;
+    setState(() => _details = details.withNotificationMode(mode));
   }
 
   Future<void> _requestDetails() async {
@@ -79,6 +96,15 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       return;
     }
     await _requestDetails();
+  }
+
+  Future<void> _chooseNotificationMode(RoomDetails details) async {
+    final saved = await showRoomNotificationModeDialog(
+      context,
+      roomId: widget.roomId,
+      currentMode: details.notificationMode,
+    );
+    if (mounted && saved != null) _showNotificationMode(saved);
   }
 
   Future<void> _openMembers() async {
@@ -154,6 +180,12 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             details: details,
             isSaving: _isSavingNickname,
             onSave: (nickname) => unawaited(_saveNickname(nickname)),
+          ),
+          _NavigationTile(
+            icon: roomNotificationModeIcon(details.notificationMode),
+            title: l10n.roomNotificationModeTitle,
+            subtitle: roomNotificationModeLabel(l10n, details.notificationMode),
+            onTap: () => unawaited(_chooseNotificationMode(details)),
           ),
           const SizedBox(height: 20),
           _SectionTitle(l10n.roomDetailsRoomSection),

@@ -2,6 +2,9 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
 
+/// How a room notifies, stored server-side as the account's push rules.
+enum RoomNotificationMode { allMessages, mentionsOnly, mute }
+
 /// A summary of a Matrix room's current state.
 ///
 /// Contains information needed to display the room in a list, such as
@@ -32,6 +35,9 @@ class RoomSummary {
   /// One-line preview of the unsent draft in the main timeline.
   final String? draftPreview;
 
+  /// The room's own mode, or the account default when it has none.
+  final RoomNotificationMode notificationMode;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -49,6 +55,7 @@ class RoomSummary {
     this.aliases = const [],
     this.heroNames = const [],
     this.draftPreview,
+    this.notificationMode = RoomNotificationMode.allMessages,
   });
 
   /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
@@ -73,6 +80,10 @@ class RoomSummary {
       aliases: json.stringList('aliases'),
       heroNames: json.stringList('heroNames'),
       draftPreview: json.stringOrNull('draftPreview'),
+      notificationMode: enumFromJson(
+        RoomNotificationMode.values,
+        json.string('notificationMode'),
+      ),
     );
   }
 
@@ -97,6 +108,7 @@ class RoomSummary {
     List<String>? aliases,
     List<String>? heroNames,
     String? draftPreview,
+    RoomNotificationMode? notificationMode,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -115,6 +127,7 @@ class RoomSummary {
       aliases: aliases ?? this.aliases,
       heroNames: heroNames ?? this.heroNames,
       draftPreview: draftPreview ?? this.draftPreview,
+      notificationMode: notificationMode ?? this.notificationMode,
     );
   }
 }

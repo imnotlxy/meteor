@@ -22,7 +22,7 @@ const roomTileShape = RoundedRectangleBorder(
 ///
 /// It shows the room avatar, name, last message, timestamp, and unread indicators.
 /// Supports a context menu for pinning, marking two-person rooms as direct
-/// messages, and leaving rooms.
+/// messages, muting, and leaving rooms.
 class RoomTile extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback onPinToggle;
@@ -31,10 +31,12 @@ class RoomTile extends StatelessWidget {
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
   final VoidCallback? onLeaveRoom;
+  final VoidCallback? onMuteToggle;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
   final bool isDirectActionPending;
+  final bool isMuteActionPending;
 
   const RoomTile({
     super.key,
@@ -45,10 +47,12 @@ class RoomTile extends StatelessWidget {
     this.onAcceptInvite,
     this.onRejectInvite,
     this.onLeaveRoom,
+    this.onMuteToggle,
     this.isInviteActionPending = false,
     this.isLeaveRoomPending = false,
     this.isPinActionPending = false,
     this.isDirectActionPending = false,
+    this.isMuteActionPending = false,
   });
 
   @override
@@ -101,6 +105,9 @@ class RoomTile extends StatelessWidget {
       isPinActionPending: isPinActionPending,
       isDirectActionPending: isDirectActionPending,
       isLeaveRoomPending: isLeaveRoomPending,
+      onMuteToggle: onMuteToggle,
+      isMuted: room.notificationMode != RoomNotificationMode.allMessages,
+      isMuteActionPending: isMuteActionPending,
       child: inkedContent,
     );
   }
@@ -200,10 +207,16 @@ class ContextMenuRegion extends StatelessWidget {
   final VoidCallback onPinToggle;
   final VoidCallback? onDirectToggle;
   final VoidCallback? onLeaveRoom;
+  final VoidCallback? onMuteToggle;
   final bool isPinned;
   final bool isDirect;
+
+  /// Whether the room notifies less than for every message, so the menu
+  /// offers to unmute it.
+  final bool isMuted;
   final bool isPinActionPending;
   final bool isDirectActionPending;
+  final bool isMuteActionPending;
   final bool isLeaveRoomPending;
 
   const ContextMenuRegion({
@@ -212,10 +225,13 @@ class ContextMenuRegion extends StatelessWidget {
     required this.onPinToggle,
     this.onDirectToggle,
     this.onLeaveRoom,
+    this.onMuteToggle,
     required this.isPinned,
     this.isDirect = false,
+    this.isMuted = false,
     required this.isPinActionPending,
     this.isDirectActionPending = false,
+    this.isMuteActionPending = false,
     required this.isLeaveRoomPending,
   });
 
@@ -265,6 +281,15 @@ class ContextMenuRegion extends StatelessWidget {
                 : Icons.person_outline,
             label: _directMenuLabel(l10n),
           ),
+        if (onMuteToggle != null)
+          PopDialogMenuItem<String>(
+            value: 'mute',
+            enabled: !isMuteActionPending,
+            icon: isMuted
+                ? Icons.notifications_active_outlined
+                : Icons.notifications_off_outlined,
+            label: isMuted ? l10n.roomTileUnmute : l10n.roomTileMute,
+          ),
         if (onLeaveRoom != null) ...[
           const PopupMenuDivider(),
           PopDialogMenuItem<String>(
@@ -284,6 +309,8 @@ class ContextMenuRegion extends StatelessWidget {
           onPinToggle();
         case 'direct':
           onDirectToggle?.call();
+        case 'mute':
+          onMuteToggle?.call();
         case 'leave':
           onLeaveRoom?.call();
       }
@@ -503,6 +530,19 @@ class _Trailing extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    final (IconData, String)? modeMarker = switch (room.notificationMode) {
+      RoomNotificationMode.allMessages => null,
+      RoomNotificationMode.mentionsOnly => (
+        Icons.notifications_paused_outlined,
+        l10n.roomTileMentionsOnly,
+      ),
+      RoomNotificationMode.mute => (
+        Icons.notifications_off_outlined,
+        l10n.roomTileMuted,
+      ),
+    };
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -514,12 +554,17 @@ class _Trailing extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (room.isPinned)
+              Icon(Icons.push_pin, size: 14, color: colorScheme.outline),
+            if (room.isPinned && modeMarker != null) const SizedBox(width: 4),
+            if (modeMarker case (final icon, final label))
               Icon(
-                Icons.push_pin,
+                icon,
                 size: 14,
-                color: Theme.of(context).colorScheme.outline,
+                color: colorScheme.outline,
+                semanticLabel: label,
               ),
-            if (room.isPinned && room.unreadCount > 0) const SizedBox(width: 4),
+            if ((room.isPinned || modeMarker != null) && room.unreadCount > 0)
+              const SizedBox(width: 4),
             _Badge(room: room),
           ],
         ),

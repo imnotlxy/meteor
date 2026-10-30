@@ -9,6 +9,7 @@ mod drafts;
 mod image_packs;
 mod media;
 mod messages;
+mod notification_modes;
 mod pinned_messages;
 mod presence;
 mod preview_emoticons;
@@ -58,6 +59,7 @@ pub use messages::{
     send_room_file, send_room_image, send_room_message, send_room_poll, send_room_poll_vote,
     send_room_spoiler_image, toggle_room_message_reaction,
 };
+pub use notification_modes::set_room_notification_mode;
 pub use pinned_messages::{pin_room_message, room_pinned_messages, unpin_room_message};
 pub use presence::{set_own_presence, user_presence, user_presences};
 pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};

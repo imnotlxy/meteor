@@ -232,4 +232,43 @@ void main() {
       );
     });
   });
+
+  group('notification mode marker', () {
+    RoomSummary roomWith(RoomNotificationMode mode) => RoomSummary(
+      id: '!room:localhost',
+      name: 'Room',
+      notificationMode: mode,
+    );
+
+    testWidgets('marks muted rooms with a crossed-out bell', (tester) async {
+      await pumpTile(tester, roomWith(RoomNotificationMode.mute));
+
+      final marker = tester.widget<Icon>(
+        find.byIcon(Icons.notifications_off_outlined),
+      );
+      expect(marker.semanticLabel, 'Muted');
+      expect(find.byIcon(Icons.notifications_paused_outlined), findsNothing);
+    });
+
+    testWidgets('marks mentions-only rooms apart from muted ones', (
+      tester,
+    ) async {
+      await pumpTile(tester, roomWith(RoomNotificationMode.mentionsOnly));
+
+      final marker = tester.widget<Icon>(
+        find.byIcon(Icons.notifications_paused_outlined),
+      );
+      expect(marker.semanticLabel, 'Mentions only');
+      expect(find.byIcon(Icons.notifications_off_outlined), findsNothing);
+    });
+
+    testWidgets('does not mark rooms that notify for all messages', (
+      tester,
+    ) async {
+      await pumpTile(tester, roomWith(RoomNotificationMode.allMessages));
+
+      expect(find.byIcon(Icons.notifications_off_outlined), findsNothing);
+      expect(find.byIcon(Icons.notifications_paused_outlined), findsNothing);
+    });
+  });
 }
