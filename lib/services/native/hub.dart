@@ -479,35 +479,42 @@ abstract final class Hub {
     'replyToEventId': replyToEventId,
   });
 
+  /// Sends the image at [sourcePath], which Rust reads itself, or [bytes] for
+  /// an image that only exists in memory.
   static Future<void> sendImage({
     required String roomId,
     String? threadRootEventId,
     required String fileName,
     required String mimeType,
-    required Uint8List bytes,
+    String? sourcePath,
+    Uint8List? bytes,
     required int width,
     required int height,
     String? replyToEventId,
     bool isSpoiler = false,
     String? spoilerReason,
-  }) => _call('send_image', {
-    'roomId': roomId,
-    'threadRootEventId': threadRootEventId,
-    'fileName': fileName,
-    'mimeType': mimeType,
-    'width': width,
-    'height': height,
-    'replyToEventId': replyToEventId,
-    'isSpoiler': isSpoiler,
-    'spoilerReason': spoilerReason,
-  }, bytes);
+  }) {
+    assert((sourcePath == null) != (bytes == null));
+    return _call('send_image', {
+      'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
+      'fileName': fileName,
+      'mimeType': mimeType,
+      'sourcePath': sourcePath,
+      'width': width,
+      'height': height,
+      'replyToEventId': replyToEventId,
+      'isSpoiler': isSpoiler,
+      'spoilerReason': spoilerReason,
+    }, bytes);
+  }
 
   static Future<void> sendAudio({
     required String roomId,
     String? threadRootEventId,
     required String fileName,
     required String mimeType,
-    required Uint8List bytes,
+    required String sourcePath,
     required int durationMillis,
     String? replyToEventId,
   }) => _call('send_audio', {
@@ -515,9 +522,10 @@ abstract final class Hub {
     'threadRootEventId': threadRootEventId,
     'fileName': fileName,
     'mimeType': mimeType,
+    'sourcePath': sourcePath,
     'durationMillis': durationMillis,
     'replyToEventId': replyToEventId,
-  }, bytes);
+  });
 
   static Future<void> sendFile({
     required String roomId,

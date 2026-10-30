@@ -1,0 +1,72 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+
+class _RecordingNative extends MeteorNative {
+  _RecordingNative() : super.forTesting();
+
+  Map<String, Object?>? args;
+  Uint8List? payload;
+
+  @override
+  Stream<NativeEvent> get events => const Stream.empty();
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    this.args = args;
+    this.payload = payload;
+    return const NativeCommandResult(
+      ok: true,
+      error: null,
+      json: null,
+      bytes: null,
+    );
+  }
+}
+
+void main() {
+  late _RecordingNative native;
+
+  setUp(() {
+    native = _RecordingNative();
+    MeteorNative.instanceForTesting = native;
+  });
+
+  tearDown(() => MeteorNative.instanceForTesting = null);
+
+  test('an image file is sent by path, without a payload', () async {
+    await Hub.sendImage(
+      roomId: '!room:localhost',
+      fileName: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      sourcePath: '/picked/photo.jpg',
+      width: 4,
+      height: 3,
+    );
+
+    expect(native.args?['sourcePath'], '/picked/photo.jpg');
+    expect(native.payload, isNull);
+  });
+
+  test('an image that only exists in memory is sent as the payload', () async {
+    final bytes = Uint8List.fromList([1, 2, 3]);
+
+    await Hub.sendImage(
+      roomId: '!room:localhost',
+      fileName: 'edited.png',
+      mimeType: 'image/png',
+      bytes: bytes,
+      width: 4,
+      height: 3,
+    );
+
+    expect(native.args?['sourcePath'], isNull);
+    expect(native.payload, same(bytes));
+  });
+}

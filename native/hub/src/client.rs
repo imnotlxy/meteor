@@ -54,10 +54,10 @@ pub use media::{
     save_message_file,
 };
 pub use messages::{
-    SpoilerImage, delete_room_message, discard_unsent_room_message, edit_room_message,
-    end_room_poll, forward_room_messages, report_room_message, retry_room_message, send_room_audio,
-    send_room_file, send_room_image, send_room_message, send_room_poll, send_room_poll_vote,
-    send_room_spoiler_image, toggle_room_message_reaction,
+    AttachmentBytes, SpoilerImage, delete_room_message, discard_unsent_room_message,
+    edit_room_message, end_room_poll, forward_room_messages, report_room_message,
+    retry_room_message, send_room_audio, send_room_file, send_room_image, send_room_message,
+    send_room_poll, send_room_poll_vote, send_room_spoiler_image, toggle_room_message_reaction,
 };
 pub use notification_modes::set_room_notification_mode;
 pub use pinned_messages::{pin_room_message, room_pinned_messages, unpin_room_message};

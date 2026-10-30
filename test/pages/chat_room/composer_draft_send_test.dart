@@ -26,6 +26,7 @@ class _FakeNative extends MeteorNative {
 
   final List<Completer<void>> sendCalls = [];
   final Map<String, Map<String, Object?>> lastArgs = {};
+  final Map<String, Uint8List?> lastPayloads = {};
 
   /// Fails `send_audio` the way a send that could not be queued does.
   bool failAudio = false;
@@ -51,6 +52,7 @@ class _FakeNative extends MeteorNative {
     Uint8List? payload,
   ]) async {
     lastArgs[name] = args;
+    lastPayloads[name] = payload;
     if (name == 'send_audio') {
       audioSends++;
       await audioGate?.future;
@@ -528,6 +530,8 @@ void main() {
     await recordings.settle();
 
     expect(native.lastArgs['send_audio']?['replyToEventId'], r'$event0');
+    expect(native.lastArgs['send_audio']?['sourcePath'], recordings.path);
+    expect(native.lastPayloads['send_audio'], isNull);
     expect(find.byTooltip('Clear recording'), findsOneWidget);
     expect(find.text('Replying to bob'), findsOneWidget);
 

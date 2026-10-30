@@ -2402,25 +2402,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       return;
     }
 
-    final Uint8List bytes;
-    try {
-      bytes = await File(pending.path).readAsBytes();
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomSendRecordingFailed,
-        details: '$error',
-        kind: ErrorVisibility.essential,
-      );
-      return;
-    }
-    if (!mounted || !identical(_pendingVoiceRecording, pending)) {
-      return;
-    }
-
     final replyToEventId = _replyingToMessage?.eventId;
     final failureMessage = context.l10n.chatRoomSendRecordingFailed;
     _returnToLive();
@@ -2431,7 +2412,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         threadRootEventId: widget.threadRootEventId,
         fileName: pending.fileName,
         mimeType: pending.mimeType,
-        bytes: bytes,
+        sourcePath: pending.path,
         durationMillis: pending.duration.inMilliseconds,
         replyToEventId: replyToEventId,
       );
@@ -2786,10 +2767,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         );
       } else {
         for (final image in images) {
-          final bytes = await image.readAsBytes();
           await _sendPickedImage(
             image,
-            bytes: bytes,
+            size: await _decodeImageFileSize(image.path),
             replyToEventId: replyToEventId,
           );
           sentAnyImage = true;
@@ -2889,7 +2869,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       case _SingleImageSendAction.send:
         await _sendPickedImage(
           image,
-          bytes: bytes,
+          size: await _decodeImageSize(bytes),
           replyToEventId: replyToEventId,
           isSpoiler: choice.isSpoiler,
         );
@@ -2932,12 +2912,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   Future<void> _sendPickedImage(
     XFile image, {
-    required Uint8List bytes,
+    required Size? size,
     required String? replyToEventId,
     bool isSpoiler = false,
   }) async {
     final failureText = context.l10n.chatRoomSendImageFailed;
-    final imageSize = await _decodeImageSize(bytes);
     _returnToLive();
     unawaited(
       _runRoomCommand(
@@ -2946,9 +2925,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           threadRootEventId: widget.threadRootEventId,
           fileName: _imageFileName(image),
           mimeType: _imageMimeType(image),
-          bytes: bytes,
-          width: imageSize?.width.round() ?? 0,
-          height: imageSize?.height.round() ?? 0,
+          sourcePath: image.path,
+          width: size?.width.round() ?? 0,
+          height: size?.height.round() ?? 0,
           replyToEventId: replyToEventId,
           isSpoiler: isSpoiler,
         ),
@@ -2957,8 +2936,22 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
-  Future<Size?> _decodeImageSize(Uint8List bytes) async {
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  Future<Size?> _decodeImageSize(Uint8List bytes) async =>
+      _readImageSize(await ui.ImmutableBuffer.fromUint8List(bytes));
+
+  /// Reads the file into an engine buffer instead of the Dart heap, so a batch
+  /// of photos is never held in Dart memory just to learn their dimensions.
+  Future<Size?> _decodeImageFileSize(String path) async {
+    final ui.ImmutableBuffer buffer;
+    try {
+      buffer = await ui.ImmutableBuffer.fromFilePath(path);
+    } catch (_) {
+      return null;
+    }
+    return _readImageSize(buffer);
+  }
+
+  Future<Size?> _readImageSize(ui.ImmutableBuffer buffer) async {
     try {
       final descriptor = await ui.ImageDescriptor.encoded(buffer);
       try {

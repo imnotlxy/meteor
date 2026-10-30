@@ -127,6 +127,19 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun savePngToGallery(bytes: ByteArray, result: MethodChannel.Result) {
+        Thread {
+            try {
+                writePngToGallery(bytes)
+                runOnUiThread { result.success(true) }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    result.error("save_failed", error.message ?: "Could not save image", null)
+                }
+            }
+        }.start()
+    }
+
+    private fun writePngToGallery(bytes: ByteArray) {
         val fileName = "meteor_edited_${System.currentTimeMillis()}.png"
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
@@ -139,10 +152,7 @@ class MainActivity : FlutterActivity() {
 
         val resolver = contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        if (uri == null) {
-            result.error("save_failed", "Could not create gallery item", null)
-            return
-        }
+            ?: throw IllegalStateException("Could not create gallery item")
 
         try {
             resolver.openOutputStream(uri)?.use { output ->
@@ -154,11 +164,9 @@ class MainActivity : FlutterActivity() {
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
             }
-
-            result.success(true)
         } catch (error: Exception) {
-            resolver.delete(uri, null, null)
-            result.error("save_failed", error.message ?: "Could not save image", null)
+            runCatching { resolver.delete(uri, null, null) }
+            throw error
         }
     }
 

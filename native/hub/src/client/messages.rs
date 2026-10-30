@@ -6,18 +6,18 @@ use super::{
         SHORTCODE_FIELD, is_image_reaction_key, remember_sent_shortcode, wire_shortcode,
     },
     send_queue::resume_room_send_queue,
-    session::current_client,
+    session::{current_client, issuing_session_client},
     spoilers::{
         MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, MediaSpoiler,
         forget_pending_media_spoiler, media_spoiler_from_event_json,
         remember_pending_media_spoiler,
     },
-    timeline::{TimelineTarget, ensure_timeline},
+    timeline::{RoomTimelineState, TimelineTarget, ensure_timeline},
 };
 use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
-    Room, RoomState,
+    Client, Room, RoomState,
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
     room::{
         edit::EditedContent,
@@ -49,7 +49,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{
     EventTimelineItem, Timeline, TimelineEventItemId, TimelineItemContent,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub async fn send_room_message(
     target: TimelineTarget<'_>,
@@ -102,23 +102,78 @@ fn build_message_content(
     content
 }
 
+/// Where an outgoing attachment's bytes come from. Media that already sits in
+/// a file is read here rather than passed as a command payload, which Dart
+/// would copy on the UI thread twice and keep alive until the send returned.
+pub enum AttachmentBytes {
+    File(PathBuf),
+    Memory(Vec<u8>),
+}
+
+impl AttachmentBytes {
+    async fn load(self, file_name: &str) -> HubResult<Vec<u8>> {
+        let bytes = match self {
+            Self::Memory(bytes) => bytes,
+            Self::File(path) => read_attachment_file(path, file_name).await?,
+        };
+        if bytes.is_empty() {
+            return Err("Cannot send an empty file".into());
+        }
+        Ok(bytes)
+    }
+}
+
+async fn read_attachment_file(path: PathBuf, file_name: &str) -> HubResult<Vec<u8>> {
+    tokio::task::spawn_blocking(move || std::fs::read(path))
+        .await
+        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?
+        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))
+}
+
+/// The timeline to queue an attachment on, as long as it still belongs to the
+/// session the send was issued in. Reading the attachment can outlast a switch
+/// to another account in the same room, whose timeline the cache would
+/// otherwise hand out, sending the first account's media as the second.
+async fn issuing_session_timeline(target: TimelineTarget<'_>) -> HubResult<Arc<RoomTimelineState>> {
+    let client = issuing_session_client().await?;
+    let room_timeline = ensure_timeline(target)
+        .await
+        .ok_or("Room timeline is not available")?;
+    if !is_same_session(&room_timeline.timeline.room().client(), &client) {
+        return Err(HubError::new(
+            ErrorCode::Forbidden,
+            "The session the command was issued in has ended",
+        ));
+    }
+    Ok(room_timeline)
+}
+
+/// Clients share no identity to compare, but every login gets its own device.
+fn is_same_session(client: &Client, other: &Client) -> bool {
+    client
+        .session_meta()
+        .is_some_and(|meta| other.session_meta() == Some(meta))
+}
+
 pub async fn send_room_image(
     target: TimelineTarget<'_>,
     file_name: String,
     mime_type: String,
-    bytes: Vec<u8>,
+    source: AttachmentBytes,
     width: u32,
     height: u32,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
+    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
+    issuing_session_client().await?;
+    let (bytes, blurhash) = compute_image_blurhash(source.load(&file_name).await?).await;
     let image_info = BaseImageInfo {
         width: positive_uint(width),
         height: positive_uint(height),
         size: UInt::new(bytes.len() as u64),
-        blurhash: compute_image_blurhash(bytes.clone()).await,
+        blurhash,
         is_animated: None,
     };
-    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     queue_attachment(
         target,
         QueuedAttachment {
@@ -176,9 +231,7 @@ async fn queue_attachment(
     }: AttachmentRelations,
     failure_context: &str,
 ) -> HubResult<()> {
-    let room_timeline = ensure_timeline(target)
-        .await
-        .ok_or("Room timeline is not available")?;
+    let room_timeline = issuing_session_timeline(target).await?;
     let timeline = &room_timeline.timeline;
     let latest_event_id = match (&thread_root, &in_reply_to) {
         (Some(_), None) => timeline.latest_event_id().await,
@@ -233,7 +286,6 @@ fn attachment_reply(
 pub struct SpoilerImage {
     pub file_name: String,
     pub mime_type: String,
-    pub bytes: Vec<u8>,
     pub width: u32,
     pub height: u32,
     pub spoiler: MediaSpoiler,
@@ -247,12 +299,13 @@ pub struct SpoilerImage {
 /// retried by the queue.
 pub async fn send_room_spoiler_image(
     target: TimelineTarget<'_>,
-    mut image: SpoilerImage,
+    image: SpoilerImage,
+    source: AttachmentBytes,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
-    let room_timeline = ensure_timeline(target)
-        .await
-        .ok_or_else(|| "Room timeline is not available".to_string())?;
+    issuing_session_client().await?;
+    let bytes = source.load(&image.file_name).await?;
+    let room_timeline = issuing_session_timeline(target).await?;
     let room = room_timeline.timeline.room();
     let mime_type = image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
     let client = room.client();
@@ -261,8 +314,7 @@ pub async fn send_room_spoiler_image(
         .await
         .map_err(|error| HubError::sdk("Could not read the room encryption state", &error))?
         .is_encrypted();
-    let size = image.bytes.len();
-    let bytes = std::mem::take(&mut image.bytes);
+    let size = bytes.len();
     let (media_key, media_value, media_uri) = if is_encrypted {
         let mut reader = std::io::Cursor::new(bytes);
         let file = client
@@ -401,7 +453,7 @@ pub async fn send_room_file(
         return Err("The selected file changed before it could be sent".into());
     }
 
-    let client = current_client().await?;
+    let client = issuing_session_client().await?;
     if let Ok(max_upload_size) = client.load_or_fetch_max_upload_size().await
         && file_size > u64::from(max_upload_size)
     {
@@ -412,10 +464,7 @@ pub async fn send_room_file(
         .into());
     }
 
-    let bytes = tokio::task::spawn_blocking(move || std::fs::read(source_path))
-        .await
-        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?
-        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?;
+    let bytes = read_attachment_file(source_path, &file_name).await?;
     if bytes.len() as u64 != expected_file_size {
         return Err("The selected file changed before it could be sent".into());
     }
@@ -454,16 +503,20 @@ pub async fn send_room_audio(
     target: TimelineTarget<'_>,
     file_name: String,
     mime_type: String,
-    bytes: Vec<u8>,
+    source_path: String,
     duration_millis: u32,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
+    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
+    issuing_session_client().await?;
+    let bytes = AttachmentBytes::File(source_path.into())
+        .load(&file_name)
+        .await?;
     let audio_info = BaseAudioInfo {
         duration: Some(Duration::from_millis(duration_millis as u64)),
         size: UInt::new(bytes.len() as u64),
         waveform: None,
     };
-    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
     queue_attachment(
         target,
         QueuedAttachment {
@@ -1122,6 +1175,7 @@ fn image_reaction_content(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::session::{current_session, replace_session_for_tests, run_in_session};
 
     fn main_timeline() -> TimelineTarget<'static> {
         TimelineTarget {
@@ -1172,7 +1226,7 @@ mod tests {
             target,
             "a.ogg".into(),
             "audio/ogg".into(),
-            vec![1],
+            "/nonexistent/a.ogg".into(),
             1000,
             None,
         )
@@ -1205,7 +1259,7 @@ mod tests {
             main_timeline(),
             "a.png".into(),
             "image/png".into(),
-            vec![1],
+            AttachmentBytes::Memory(vec![1]),
             1,
             1,
             invalid_reply(),
@@ -1215,7 +1269,7 @@ mod tests {
             main_timeline(),
             "a.ogg".into(),
             "audio/ogg".into(),
-            vec![1],
+            "/nonexistent/a.ogg".into(),
             1000,
             invalid_reply(),
         )
@@ -1237,6 +1291,182 @@ mod tests {
             );
         }
     }
+    #[tokio::test]
+    async fn attachments_are_read_from_their_file() {
+        let path = std::env::temp_dir().join(format!(
+            "meteor-attachment-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"voice")
+            .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
+
+        let from_file = AttachmentBytes::File(path.clone()).load("a.ogg").await;
+        std::fs::write(&path, b"")
+            .unwrap_or_else(|error| unreachable!("truncating the attachment failed: {error}"));
+        let empty_file = AttachmentBytes::File(path.clone()).load("a.ogg").await;
+        std::fs::remove_file(&path)
+            .unwrap_or_else(|error| unreachable!("removing the attachment failed: {error}"));
+        let missing_file = AttachmentBytes::File(path).load("a.ogg").await;
+
+        assert_eq!(from_file.ok().as_deref(), Some(&b"voice"[..]));
+        assert!(empty_file.is_err());
+        assert!(missing_file.is_err());
+        assert_eq!(
+            AttachmentBytes::Memory(b"edited".to_vec())
+                .load("a.png")
+                .await
+                .ok()
+                .as_deref(),
+            Some(&b"edited"[..])
+        );
+    }
+
+    async fn client_of_device(device_id: &str) -> Client {
+        let client = Client::builder()
+            .homeserver_url("http://127.0.0.1:1")
+            .build()
+            .await
+            .unwrap_or_else(|error| unreachable!("building the client failed: {error:?}"));
+        let session = matrix_sdk::authentication::matrix::MatrixSession {
+            meta: matrix_sdk::SessionMeta {
+                user_id: matrix_sdk::ruma::owned_user_id!("@me:localhost"),
+                device_id: device_id.into(),
+            },
+            tokens: matrix_sdk::SessionTokens {
+                access_token: "token".to_owned(),
+                refresh_token: None,
+            },
+        };
+        client
+            .restore_session(session)
+            .await
+            .unwrap_or_else(|error| unreachable!("restoring the session failed: {error:?}"));
+        client
+    }
+
+    #[tokio::test]
+    async fn a_later_login_of_the_same_account_is_another_session() {
+        let first_login = client_of_device("FIRST").await;
+        let second_login = client_of_device("SECOND").await;
+        let logged_out = Client::builder()
+            .homeserver_url("http://127.0.0.1:1")
+            .build()
+            .await
+            .unwrap_or_else(|error| unreachable!("building the client failed: {error:?}"));
+
+        assert!(is_same_session(&first_login, &first_login.clone()));
+        assert!(!is_same_session(&first_login, &second_login));
+        assert!(!is_same_session(&logged_out, &logged_out.clone()));
+    }
+
+    fn assert_session_ended(result: HubResult<()>, send: &str) {
+        match result {
+            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden, "{send}"),
+            Ok(()) => panic!("{send} was sent by the next session"),
+        }
+    }
+
+    #[tokio::test]
+    async fn attachments_from_a_replaced_session_are_not_sent() {
+        let path = std::env::temp_dir().join(format!(
+            "meteor-stale-attachment-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"voice")
+            .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error:?}"));
+        let source_path = || path.to_string_lossy().into_owned();
+        let issued = current_session();
+        replace_session_for_tests();
+
+        let audio = run_in_session(
+            issued,
+            send_room_audio(
+                main_timeline(),
+                "a.ogg".into(),
+                "audio/ogg".into(),
+                source_path(),
+                1000,
+                None,
+            ),
+        )
+        .await;
+        let image = run_in_session(
+            issued,
+            send_room_image(
+                main_timeline(),
+                "a.png".into(),
+                "image/png".into(),
+                AttachmentBytes::File(path.clone()),
+                1,
+                1,
+                None,
+            ),
+        )
+        .await;
+        let spoiler_image = run_in_session(
+            issued,
+            send_room_spoiler_image(
+                main_timeline(),
+                SpoilerImage {
+                    file_name: "a.png".to_owned(),
+                    mime_type: "image/png".to_owned(),
+                    width: 1,
+                    height: 1,
+                    spoiler: MediaSpoiler::default(),
+                },
+                AttachmentBytes::File(path.clone()),
+                None,
+            ),
+        )
+        .await;
+        let file = run_in_session(
+            issued,
+            send_room_file(
+                main_timeline(),
+                "a.txt".into(),
+                "text/plain".into(),
+                source_path(),
+                5,
+                None,
+            ),
+        )
+        .await;
+        std::fs::remove_file(&path)
+            .unwrap_or_else(|error| unreachable!("removing the attachment failed: {error:?}"));
+
+        assert_session_ended(audio, "audio");
+        assert_session_ended(image, "image");
+        assert_session_ended(spoiler_image, "spoiler image");
+        assert_session_ended(file, "file");
+    }
+
+    #[tokio::test]
+    async fn an_attachment_read_into_a_replaced_session_is_not_queued() {
+        let issued = current_session();
+        let result = run_in_session(issued, async {
+            replace_session_for_tests();
+            queue_attachment(
+                main_timeline(),
+                QueuedAttachment {
+                    file_name: "a.ogg".into(),
+                    mime_type: mime::APPLICATION_OCTET_STREAM,
+                    bytes: b"voice".to_vec(),
+                    info: AttachmentInfo::File(BaseFileInfo { size: None }),
+                },
+                AttachmentRelations::parse(main_timeline(), None).unwrap_or_else(|error| {
+                    unreachable!("the main timeline has valid relations: {error:?}")
+                }),
+                "Failed to send audio",
+            )
+            .await
+        })
+        .await;
+
+        assert_session_ended(result, "audio");
+    }
+
     use matrix_sdk::ruma::{
         events::room::{
             MediaSource,
@@ -1253,7 +1483,6 @@ mod tests {
         let image = SpoilerImage {
             file_name: "cat.png".to_owned(),
             mime_type: "image/png".to_owned(),
-            bytes: Vec::new(),
             width: 40,
             height: 30,
             spoiler: MediaSpoiler {
@@ -1292,7 +1521,6 @@ mod tests {
         let image = SpoilerImage {
             file_name: "x.png".to_owned(),
             mime_type: "image/png".to_owned(),
-            bytes: Vec::new(),
             width: 0,
             height: 0,
             spoiler: MediaSpoiler::default(),

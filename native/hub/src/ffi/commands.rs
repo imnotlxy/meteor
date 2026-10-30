@@ -333,11 +333,14 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "send_image" => {
             let a: SendImageArgs = parse(args)?;
+            let source = match a.source_path {
+                Some(path) => client::AttachmentBytes::File(path.into()),
+                None => client::AttachmentBytes::Memory(payload),
+            };
             if a.is_spoiler {
                 let image = client::SpoilerImage {
                     file_name: a.file_name,
                     mime_type: a.mime_type,
-                    bytes: payload,
                     width: a.width,
                     height: a.height,
                     spoiler: client::MediaSpoiler {
@@ -347,6 +350,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 return client::send_room_spoiler_image(
                     a.timeline.target(),
                     image,
+                    source,
                     a.reply_to_event_id,
                 )
                 .await
@@ -356,7 +360,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.timeline.target(),
                 a.file_name,
                 a.mime_type,
-                payload,
+                source,
                 a.width,
                 a.height,
                 a.reply_to_event_id,
@@ -370,7 +374,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.timeline.target(),
                 a.file_name,
                 a.mime_type,
-                payload,
+                a.source_path,
                 a.duration_millis,
                 a.reply_to_event_id,
             )
@@ -1211,6 +1215,8 @@ struct SendImageArgs {
     timeline: TimelineArgs,
     file_name: String,
     mime_type: String,
+    /// Absent for images that only exist in memory, which come as the payload.
+    source_path: Option<String>,
     width: u32,
     height: u32,
     reply_to_event_id: Option<String>,
@@ -1226,6 +1232,7 @@ struct SendAudioArgs {
     timeline: TimelineArgs,
     file_name: String,
     mime_type: String,
+    source_path: String,
     duration_millis: u32,
     reply_to_event_id: Option<String>,
 }
