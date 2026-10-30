@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/theme/app_fonts.dart';
 
 void main() {
   group('Matrix HTML lists', () {
@@ -183,6 +184,22 @@ void main() {
       expect(styles['link']!.decoration, TextDecoration.underline);
       expect(styles['link']!.color, onPrimary);
       expect(styles['link']!.decorationColor, onPrimary);
+    });
+
+    testWidgets('puts an emoji split by formatting on the emoji font', (
+      tester,
+    ) async {
+      final styles = await pumpSpanStyles(
+        tester,
+        text: '❤\uFE0F ok',
+        formattedText: '<strong>❤</strong>\uFE0F ok',
+        styleFor: (theme) => theme.textTheme.bodyMedium!,
+      );
+      final emojiFamily = AppFonts.platformDefault().emoji;
+
+      expect(styles['❤']!.fontFamily, emojiFamily);
+      expect(styles['\uFE0F']!.fontFamily, emojiFamily);
+      expect(styles[' ok']?.fontFamily, isNot(emojiFamily));
     });
 
     testWidgets('colors HTML links with the given link color', (tester) async {

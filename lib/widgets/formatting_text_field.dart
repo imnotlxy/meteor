@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
+import 'package:meteor/theme/app_fonts.dart';
+import 'package:meteor/widgets/emoji_spans.dart';
 
 /// Holds the composer text together with its [FormattedText] spans.
 class FormattingTextEditingController extends TextEditingController {
@@ -89,6 +91,19 @@ class FormattingTextEditingController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
+    final fonts = AppFonts.of(context);
+    return withEmojiFont(
+      _buildFormattedSpan(context, style, withComposing, fonts.monospace),
+      fonts.emoji,
+    ) as TextSpan;
+  }
+
+  TextSpan _buildFormattedSpan(
+    BuildContext context,
+    TextStyle? style,
+    bool withComposing,
+    String monospaceFamily,
+  ) {
     final formatted = _formatted;
     if (!formatted.hasFormatting || formatted.text != text) {
       return super.buildTextSpan(
@@ -140,7 +155,7 @@ class FormattingTextEditingController extends TextEditingController {
       children.add(
         TextSpan(
           text: text.substring(start, end),
-          style: _styleFor(formats, isComposing, colorScheme),
+          style: _styleFor(formats, isComposing, colorScheme, monospaceFamily),
         ),
       );
     }
@@ -151,6 +166,7 @@ class FormattingTextEditingController extends TextEditingController {
     Set<TextFormat> formats,
     bool isComposing,
     ColorScheme colorScheme,
+    String monospaceFamily,
   ) {
     if (formats.isEmpty && !isComposing) return null;
     final decorations = [
@@ -169,7 +185,7 @@ class FormattingTextEditingController extends TextEditingController {
     return TextStyle(
       fontWeight: formats.contains(TextFormat.bold) ? FontWeight.w700 : null,
       fontStyle: formats.contains(TextFormat.italic) ? FontStyle.italic : null,
-      fontFamily: isCode ? 'monospace' : null,
+      fontFamily: isCode ? monospaceFamily : null,
       decoration: decorations.isEmpty
           ? null
           : TextDecoration.combine(decorations),

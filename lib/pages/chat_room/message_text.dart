@@ -137,6 +137,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   late TextSpan _span;
   Set<int> _revealedSpoilers = const {};
   AppLocalizations? _l10n;
+  AppFonts? _fonts;
 
   @override
   void initState() {
@@ -147,10 +148,13 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Spoiler labels in the cached span are localized.
+    // Spoiler labels in the cached span are localized, and its code and
+    // emoji spans name font families.
     final l10n = context.l10n;
-    if (l10n != _l10n) {
+    final fonts = AppFonts.of(context);
+    if (l10n != _l10n || fonts != _fonts) {
       _l10n = l10n;
+      _fonts = fonts;
       _rebuild();
     }
   }
@@ -226,7 +230,8 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       formattedText: widget.formattedText,
     );
     _revealedSpoilers = _resolveRevealedSpoilers();
-    _span = _buildSpan(_content);
+    final fonts = _fonts!;
+    _span = withEmojiFont(_buildSpan(_content, fonts), fonts.emoji) as TextSpan;
   }
 
   @override
@@ -297,7 +302,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     );
   }
 
-  TextSpan _buildSpan(_MessageParagraphContent content) {
+  TextSpan _buildSpan(_MessageParagraphContent content, AppFonts fonts) {
     final style = widget.style;
     final text = content.text;
     final trailingInset = widget.trailingInset;
@@ -332,6 +337,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
           style,
           run,
           linkColor: widget.linkColor,
+          monospaceFamily: fonts.monospace,
         );
         if (run.code && !content.isInsideCodeBlock(run.start)) {
           runStyle = runStyle.copyWith(
@@ -769,6 +775,7 @@ TextStyle _styleForMarkupRun(
   TextStyle baseStyle,
   _MessageMarkupRun run, {
   Color? linkColor,
+  required String monospaceFamily,
 }) {
   final baseFontSize = baseStyle.fontSize ?? 14;
   final headingScale = switch (run.headingLevel) {
@@ -788,7 +795,7 @@ TextStyle _styleForMarkupRun(
   final textColor = run.link ? linkColor ?? baseStyle.color : baseStyle.color;
   final style = baseStyle.copyWith(
     color: run.spoilerLabel ? textColor?.withValues(alpha: 0.7) : textColor,
-    fontFamily: run.code ? 'monospace' : baseStyle.fontFamily,
+    fontFamily: run.code ? monospaceFamily : baseStyle.fontFamily,
     fontSize:
         baseFontSize *
         headingScale *

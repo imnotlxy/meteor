@@ -7,7 +7,9 @@ import 'package:intl/intl.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
@@ -385,14 +387,17 @@ class _DraftText extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(
-            text: context.l10n.roomTileDraftPrefix,
-            style: TextStyle(color: colorScheme.error),
-          ),
-          TextSpan(text: draft),
-        ],
+      withEmojiFont(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: context.l10n.roomTileDraftPrefix,
+              style: TextStyle(color: colorScheme.error),
+            ),
+            TextSpan(text: draft),
+          ],
+        ),
+        AppFonts.of(context).emoji,
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -426,45 +431,47 @@ class _LastMessageText extends StatelessWidget {
     final preview = message?.preview;
     final thumbnail = preview?.thumbnail;
 
-    return Text.rich(
-      TextSpan(
-        children: [
-          if (senderLabel != null)
-            TextSpan(
-              text: l10n.roomTileSenderPrefix(senderLabel),
-              style: TextStyle(color: colorScheme.onSurface),
-            ),
-          if (thumbnail != null)
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(end: 4),
-                child: _PreviewThumbnail(
-                  roomId: roomId,
-                  thumbnail: thumbnail,
-                  extent: _thumbnailExtent,
-                  isSticker: preview?.type == MessagePreviewType.sticker,
-                ),
+    final previewSpan = TextSpan(
+      children: [
+        if (senderLabel != null)
+          TextSpan(
+            text: l10n.roomTileSenderPrefix(senderLabel),
+            style: TextStyle(color: colorScheme.onSurface),
+          ),
+        if (thumbnail != null)
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 4),
+              child: _PreviewThumbnail(
+                roomId: roomId,
+                thumbnail: thumbnail,
+                extent: _thumbnailExtent,
+                isSticker: preview?.type == MessagePreviewType.sticker,
               ),
             ),
-          if (preview != null && preview.spans.isNotEmpty)
-            for (final span in preview.spans)
-              switch (span.emoticonUrl) {
-                final url? => WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: MxcImage(
-                    url: url,
-                    height: _emoticonExtent,
-                    original: true,
-                    semanticLabel: span.text,
-                  ),
+          ),
+        if (preview != null && preview.spans.isNotEmpty)
+          for (final span in preview.spans)
+            switch (span.emoticonUrl) {
+              final url? => WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: MxcImage(
+                  url: url,
+                  height: _emoticonExtent,
+                  original: true,
+                  semanticLabel: span.text,
                 ),
-                null => TextSpan(text: span.text),
-              }
-          else
-            TextSpan(text: preview?.describe(l10n) ?? ''),
-        ],
-      ),
+              ),
+              null => TextSpan(text: span.text),
+            }
+        else
+          TextSpan(text: preview?.describe(l10n) ?? ''),
+      ],
+    );
+
+    return Text.rich(
+      withEmojiFont(previewSpan, AppFonts.of(context).emoji),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: baseStyle,

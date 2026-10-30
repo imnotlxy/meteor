@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/app_fonts.dart';
 
 /// Material 3 color scheme and component themes shared by the light and dark
 /// app themes, so both modes get the same tonal surface hierarchy and shapes.
@@ -82,10 +83,8 @@ class PresenceColors extends ThemeExtension<PresenceColors> {
   }
 }
 
-ThemeData buildAppTheme({
-  required ColorScheme colorScheme,
-  List<String>? fontFamilyFallback,
-}) {
+ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
+  final appFonts = fonts ?? AppFonts.platformDefault();
   const fieldRadius = BorderRadius.all(Radius.circular(12));
 
   return ThemeData(
@@ -95,8 +94,10 @@ ThemeData buildAppTheme({
         Brightness.light => PresenceColors.light,
         Brightness.dark => PresenceColors.dark,
       },
+      appFonts,
     ],
-    fontFamilyFallback: fontFamilyFallback,
+    fontFamily: appFonts.text,
+    fontFamilyFallback: appFonts.fontFamilyFallback,
     scaffoldBackgroundColor: colorScheme.surface,
     canvasColor: colorScheme.surface,
     // Desktop defaults to compact density, which shrinks buttons and fields

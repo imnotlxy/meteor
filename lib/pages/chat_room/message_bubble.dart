@@ -1682,7 +1682,7 @@ class _EmojiMenuButton extends StatelessWidget {
         child: SizedBox.square(
           dimension: size,
           child: Center(
-            child: Text(emoji, style: TextStyle(fontSize: size * 0.55)),
+            child: EmojiText(emoji, style: TextStyle(fontSize: size * 0.55)),
           ),
         ),
       ),
@@ -1782,7 +1782,7 @@ class _MessageReactionChip extends StatelessWidget {
                           height: _imageReactionHeight * chatFontScale,
                           fallbackStyle: keyStyle,
                         )
-                      : Text(
+                      : EmojiText(
                           reaction.key,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

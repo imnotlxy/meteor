@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
@@ -28,15 +27,17 @@ import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
 import 'package:meteor/widgets/pending_verification_requests_dialog.dart';
+import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 
-const _notoColorEmojiFamily = 'Noto Color Emoji';
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Started first so the fc-match processes overlap the rest of startup; the
+  // saved language usually follows the system.
+  final systemFontLanguage = _fontLanguage(AppLanguage.system);
+  final systemFonts = _resolveFonts(systemFontLanguage);
   JustAudioMediaKit.ensureInitialized();
-  await _loadLinuxEmojiFont();
   await LinuxWindowFrame.initialize();
   final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
@@ -52,27 +53,43 @@ Future<void> main() async {
   if (settings.followSystemAccentColor) {
     await systemAccentColorLoad;
   }
-  runApp(MainApp(dataDir: dataDir, settings: settings));
+  // Awaited so the first frame already uses the system fonts; each query
+  // gives up after fontQueryTimeout.
+  final fontLanguage = _fontLanguage(settings.language);
+  final fonts = await (fontLanguage == systemFontLanguage
+      ? systemFonts
+      : _resolveFonts(fontLanguage));
+  runApp(MainApp(dataDir: dataDir, settings: settings, initialFonts: fonts));
 }
 
-Future<void> _loadLinuxEmojiFont() async {
-  if (!Platform.isLinux) {
-    return;
-  }
+String _fontLanguage(AppLanguage language) {
+  final dispatcher = PlatformDispatcher.instance;
+  return fontconfigLanguage(
+    language.locale ?? dispatcher.locale,
+    dispatcher.locales,
+  );
+}
 
-  // `fonts:` in pubspec cannot be platform-filtered; the TTF is a Linux-only asset.
-  final loader = FontLoader(_notoColorEmojiFamily);
-  loader.addFont(rootBundle.load('assets/fonts/NotoColorEmoji.ttf'));
-  await loader.load();
+Future<AppFonts> _resolveFonts(String fontLanguage) async {
+  if (!Platform.isLinux) {
+    return AppFonts.platformDefault();
+  }
+  return resolveLinuxFonts(fontLanguage);
 }
 
 enum AppAuthState { checking, authenticated, unauthenticated }
 
 class MainApp extends StatefulWidget {
-  const MainApp({required this.dataDir, required this.settings, super.key});
+  const MainApp({
+    required this.dataDir,
+    required this.settings,
+    required this.initialFonts,
+    super.key,
+  });
 
   final String dataDir;
   final AppSettingsController settings;
+  final AppFonts initialFonts;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -94,6 +111,7 @@ class _MainAppState extends State<MainApp> {
   late Color _themeSeedColor;
   late bool _themeUsePureBackground;
   late AppLanguage _language;
+  late AppFonts _fonts;
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _pageDepthObserver = PageDepthObserver();
   final _pendingOpenRoomIdNotifier = ValueNotifier<String?>(null);
@@ -123,6 +141,7 @@ class _MainAppState extends State<MainApp> {
     _themeSeedColor = _settings.themeSeedColor;
     _themeUsePureBackground = _settings.usePureBackground;
     _language = _settings.language;
+    _fonts = widget.initialFonts;
     _settings.addListener(_handleAppearanceSettingsChanged);
     unawaited(_pushManager.start());
     unawaited(_notificationCoordinator.start());
@@ -223,11 +242,26 @@ class _MainAppState extends State<MainApp> {
     if (!mounted) {
       return;
     }
+    if (_language != language) {
+      unawaited(_refreshFonts(language));
+    }
     setState(() {
       _themeMode = themeMode;
       _themeSeedColor = seedColor;
       _themeUsePureBackground = usePureBackground;
       _language = language;
+    });
+  }
+
+  /// The system's preferred fonts depend on the language, e.g. which regional
+  /// variant of Han characters comes first.
+  Future<void> _refreshFonts(AppLanguage language) async {
+    final fonts = await _resolveFonts(_fontLanguage(language));
+    if (!mounted || _language != language || fonts == _fonts) {
+      return;
+    }
+    setState(() {
+      _fonts = fonts;
     });
   }
 
@@ -570,11 +604,13 @@ class _MainAppState extends State<MainApp> {
               colorSchemeSeed: colorSchemeSeed,
               brightness: Brightness.light,
               usePureBackground: _themeUsePureBackground,
+              fonts: _fonts,
             ),
             darkTheme: _buildAppTheme(
               colorSchemeSeed: colorSchemeSeed,
               brightness: Brightness.dark,
               usePureBackground: _themeUsePureBackground,
+              fonts: _fonts,
             ),
             themeMode: _themeMode,
             locale: _language.locale,
@@ -592,6 +628,7 @@ ThemeData _buildAppTheme({
   required Color colorSchemeSeed,
   required Brightness brightness,
   required bool usePureBackground,
+  required AppFonts fonts,
 }) {
   return buildAppTheme(
     colorScheme: buildAppColorScheme(
@@ -599,7 +636,7 @@ ThemeData _buildAppTheme({
       brightness: brightness,
       usePureBackground: usePureBackground,
     ),
-    fontFamilyFallback: Platform.isLinux ? const [_notoColorEmojiFamily] : null,
+    fonts: fonts,
   );
 }
 
