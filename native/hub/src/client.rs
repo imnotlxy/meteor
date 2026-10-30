@@ -17,6 +17,7 @@ mod room_latest_message;
 mod rooms;
 mod send_queue;
 mod session;
+mod session_validity;
 mod spaces;
 mod spoilers;
 mod sync;

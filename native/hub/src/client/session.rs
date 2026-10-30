@@ -4,6 +4,9 @@ use super::{
     presence::{clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker},
     rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     send_queue::spawn_send_queue_resumer,
+    session_validity::{
+        SessionValidity, classify_build_error, classify_refresh_error, classify_restore_error,
+    },
     spaces::clear_space_state,
     sync::{
         emit_current_sync_state, ensure_sliding_sync_supported, start_sync_service,
@@ -32,7 +35,11 @@ use matrix_sdk::{
     },
     cross_process_lock::CrossProcessLockConfig,
     encryption::{BackupDownloadStrategy, EncryptionSettings},
-    ruma::{RoomId, api::client::session::get_login_types::v3::LoginType, serde::Raw},
+    ruma::{
+        RoomId,
+        api::{client::session::get_login_types::v3::LoginType, error::UnknownTokenErrorData},
+        serde::Raw,
+    },
     sliding_sync::VersionBuilder as SlidingSyncVersionBuilder,
     store::RoomLoadSettings,
 };
@@ -178,13 +185,15 @@ fn ensure_data_path() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn read_stored_session() -> Option<StoredSession> {
-    read_stored_session_at(&app_data_dir())
+fn read_stored_session_at(dir: &Path) -> Option<StoredSession> {
+    parse_stored_session_at(dir)?.ok()
 }
 
-fn read_stored_session_at(dir: &Path) -> Option<StoredSession> {
+/// `None` when there is no readable session file; `Some(Err)` when its
+/// contents can never be parsed.
+fn parse_stored_session_at(dir: &Path) -> Option<Result<StoredSession, serde_json::Error>> {
     let contents = std::fs::read_to_string(dir.join(SESSION_FILE)).ok()?;
-    serde_json::from_str(&contents).ok()
+    Some(serde_json::from_str(&contents))
 }
 
 fn remove_stored_session() {
@@ -304,13 +313,21 @@ pub(super) async fn build_standalone_client(
 }
 
 pub async fn try_restore_session() {
-    let Some(stored) = read_stored_session() else {
-        events::session_restored(false);
-        return;
+    let stored = match parse_stored_session_at(&app_data_dir()) {
+        Some(Ok(stored)) => stored,
+        Some(Err(_)) => {
+            remove_stored_session();
+            events::session_restored(false);
+            return;
+        }
+        None => {
+            events::session_restored(false);
+            return;
+        }
     };
 
     let Ok(data_path) = ensure_data_path() else {
-        remove_stored_session();
+        events::session_restored(false);
         return;
     };
 
@@ -320,9 +337,8 @@ pub async fn try_restore_session() {
         .await
     {
         Ok(c) => Arc::new(c),
-        Err(_) => {
-            remove_stored_session();
-            events::session_restored(false);
+        Err(error) => {
+            abandon_restore(classify_build_error(&error));
             return;
         }
     };
@@ -331,19 +347,29 @@ pub async fn try_restore_session() {
     enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
 
     let session = stored_to_auth_session(stored.session);
-    if client.restore_session(session).await.is_err() {
-        remove_stored_session();
-        events::session_restored(false);
+    if let Err(error) = client.restore_session(session).await {
+        abandon_restore(classify_restore_error(&error));
         return;
     }
 
     // The room list is served from the local store, so Dart can show it as
-    // soon as the session is valid; sync progress is reported via `sync_state`.
+    // soon as the session is valid even while the server is unreachable;
+    // sync progress and offline mode are reported via `sync_state`.
     events::session_restored(true);
 
     if start_sync(client.clone()).await.is_err() {
         events::session_restored(false);
     }
+}
+
+/// A session that failed to load for a transient reason (e.g. a locked or
+/// full disk) stays on disk so the next launch can restore it; only logging
+/// in again from the login page replaces it.
+fn abandon_restore(validity: SessionValidity) {
+    if validity == SessionValidity::Invalid {
+        remove_stored_session();
+    }
+    events::session_restored(false);
 }
 
 async fn clear_existing_session() {
@@ -1013,27 +1039,32 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
     spawn_presence_batch_worker(cancel.clone());
     spawn_own_presence_heartbeat(client.clone(), cancel.clone());
     spawn_send_queue_resumer(client.clone(), cancel.clone());
+    // Subscribed before the first sync request so a token revoked while the
+    // app was closed cannot be reported before anyone listens.
+    spawn_session_invalidation_listener(client.clone(), cancel.clone());
     start_sync_service(client.clone(), cancel.clone()).await?;
 
     spawn_recovery_state_listener(client.clone(), cancel.clone());
-    spawn_session_invalidation_listener(client.clone(), cancel.clone());
     spawn_ignored_users_listener(client, cancel);
 
     Ok(())
 }
 
-/// The SDK only broadcasts `UnknownToken` once the access token is rejected
-/// and cannot be refreshed, so at that point the session is unrecoverable
-/// without re-authenticating. Tear it down and send Dart back to the login
-/// page instead of letting the sync service retry forever.
+/// The SDK broadcasts `UnknownToken` once the access token is rejected and
+/// could not be refreshed. When the session is truly revoked, tear it down and
+/// send Dart back to the login page instead of letting the sync service retry
+/// forever.
 fn spawn_session_invalidation_listener(client: Arc<Client>, cancel: CancellationToken) {
+    let mut changes = client.subscribe_to_session_changes();
     tokio::spawn(async move {
-        let mut changes = client.subscribe_to_session_changes();
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
                 change = changes.recv() => match change {
-                    Ok(SessionChange::UnknownToken(_)) => {
+                    Ok(SessionChange::UnknownToken(data)) => {
+                        if !session_was_revoked(&client, &data).await {
+                            continue;
+                        }
                         clear_existing_session().await;
                         events::logged_out();
                         break;
@@ -1045,6 +1076,27 @@ fn spawn_session_invalidation_listener(client: Arc<Client>, cancel: Cancellation
             }
         }
     });
+}
+
+/// A soft logout with a refresh token is also broadcast when the refresh
+/// request itself failed, e.g. because the network dropped mid-refresh, so
+/// retry it and only give up once the server rejects the refresh token.
+/// Without a refresh token a soft logout needs a new login, which Meteor
+/// does not offer separately from a full login.
+async fn session_was_revoked(client: &Client, data: &UnknownTokenErrorData) -> bool {
+    if !data.soft_logout {
+        return true;
+    }
+    let has_refresh_token = client
+        .session_tokens()
+        .is_some_and(|tokens| tokens.refresh_token.is_some());
+    if !has_refresh_token {
+        return true;
+    }
+    match client.refresh_access_token().await {
+        Ok(()) => false,
+        Err(error) => classify_refresh_error(&error) == SessionValidity::Invalid,
+    }
 }
 
 fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) {
@@ -1077,4 +1129,91 @@ pub(super) async fn current_client() -> Result<Arc<Client>, String> {
         return Err("Not logged in".to_string());
     };
     Ok(client)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SessionValidity, classify_build_error, classify_restore_error, main_app_client_builder,
+    };
+    use matrix_sdk::{
+        SessionMeta, SessionTokens,
+        authentication::matrix::MatrixSession,
+        ruma::{owned_device_id, owned_user_id},
+    };
+    use std::path::PathBuf;
+
+    /// Nothing listens on port 1, so any request fails with "connection refused".
+    const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1";
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("meteor-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[tokio::test]
+    async fn restoring_a_session_needs_no_network() {
+        let dir = scratch_dir("offline-restore");
+        let client = match main_app_client_builder(&dir)
+            .homeserver_url(UNREACHABLE_HOMESERVER)
+            .build()
+            .await
+        {
+            Ok(client) => client,
+            Err(error) => panic!("building the client went online: {error:?}"),
+        };
+        let session = MatrixSession {
+            meta: SessionMeta {
+                user_id: owned_user_id!("@offline:localhost"),
+                device_id: owned_device_id!("OFFLINE"),
+            },
+            tokens: SessionTokens {
+                access_token: "token".to_owned(),
+                refresh_token: None,
+            },
+        };
+        let restored = client.restore_session(session).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(error) = restored {
+            panic!("restoring the session went online: {error:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_store_invalidates_the_session() {
+        let dir = scratch_dir("corrupt-store");
+        let written = std::fs::create_dir_all(&dir).and_then(|()| {
+            std::fs::write(
+                dir.join(matrix_sdk::STATE_STORE_DATABASE_NAME),
+                [0x5a_u8; 4096],
+            )
+        });
+        assert!(written.is_ok(), "{written:?}");
+        let built = main_app_client_builder(&dir)
+            .homeserver_url(UNREACHABLE_HOMESERVER)
+            .build()
+            .await;
+        let _ = std::fs::remove_dir_all(&dir);
+        let validity = match built {
+            Ok(client) => {
+                let session = MatrixSession {
+                    meta: SessionMeta {
+                        user_id: owned_user_id!("@corrupt:localhost"),
+                        device_id: owned_device_id!("CORRUPT"),
+                    },
+                    tokens: SessionTokens {
+                        access_token: "token".to_owned(),
+                        refresh_token: None,
+                    },
+                };
+                match client.restore_session(session).await {
+                    Ok(()) => panic!("a corrupt store was opened"),
+                    Err(error) => classify_restore_error(&error),
+                }
+            }
+            Err(error) => classify_build_error(&error),
+        };
+        assert_eq!(validity, SessionValidity::Invalid);
+    }
 }
