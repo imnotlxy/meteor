@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
+import 'package:meteor/services/atomic_file.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/system_accent_color.dart';
 
@@ -160,6 +161,8 @@ class AppSettingsController extends ChangeNotifier {
   PushProviderKind _pushProviderKind = PushProviderKind.platformDefault;
   bool _hasLoaded = false;
   bool _isDisposed = false;
+  Future<void> _lastSave = Future.value();
+  Future<void>? _queuedSave;
 
   ThemeMode get themeMode => _themeMode;
   AppLanguage get language => _language;
@@ -260,17 +263,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousThemeMode = _themeMode;
     _themeMode = themeMode;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _themeMode = previousThemeMode;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setLanguage(AppLanguage language) async {
@@ -278,17 +272,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousLanguage = _language;
     _language = language;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _language = previousLanguage;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setAccentColor(AppAccentColor accentColor) async {
@@ -296,17 +281,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousAccentColor = _accentColor;
     _accentColor = accentColor;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _accentColor = previousAccentColor;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setFollowSystemAccentColor(bool followSystemAccentColor) async {
@@ -314,17 +290,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousChoice = _followSystemAccentColorChoice;
     _followSystemAccentColorChoice = followSystemAccentColor;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _followSystemAccentColorChoice = previousChoice;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   /// Re-reads the OS accent color, which changes with the wallpaper or the
@@ -347,17 +314,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousUsePureBackground = _usePureBackground;
     _usePureBackground = usePureBackground;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _usePureBackground = previousUsePureBackground;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setChatFontScale(double chatFontScale) async {
@@ -366,17 +324,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousChatFontScale = _chatFontScale;
     _chatFontScale = normalizedChatFontScale;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _chatFontScale = previousChatFontScale;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setNotificationsEnabled(bool notificationsEnabled) async {
@@ -384,17 +333,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousNotificationsEnabled = _notificationsEnabled;
     _notificationsEnabled = notificationsEnabled;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _notificationsEnabled = previousNotificationsEnabled;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setNotifyWhenAppInForeground(
@@ -404,17 +344,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousNotifyWhenAppInForeground = _notifyWhenAppInForeground;
     _notifyWhenAppInForeground = notifyWhenAppInForeground;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _notifyWhenAppInForeground = previousNotifyWhenAppInForeground;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setNotifyMentionsOnly(bool notifyMentionsOnly) async {
@@ -422,17 +353,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousNotifyMentionsOnly = _notifyMentionsOnly;
     _notifyMentionsOnly = notifyMentionsOnly;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _notifyMentionsOnly = previousNotifyMentionsOnly;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setTreatMessagesAsMarkdown(bool treatMessagesAsMarkdown) async {
@@ -440,17 +362,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousTreatMessagesAsMarkdown = _treatMessagesAsMarkdown;
     _treatMessagesAsMarkdown = treatMessagesAsMarkdown;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _treatMessagesAsMarkdown = previousTreatMessagesAsMarkdown;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setShareOnlineStatus(bool shareOnlineStatus) async {
@@ -458,17 +371,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousShareOnlineStatus = _shareOnlineStatus;
     _shareOnlineStatus = shareOnlineStatus;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _shareOnlineStatus = previousShareOnlineStatus;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setShowMoreErrorMessages(bool showMoreErrorMessages) async {
@@ -476,17 +380,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousShowMoreErrorMessages = _showMoreErrorMessages;
     _showMoreErrorMessages = showMoreErrorMessages;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _showMoreErrorMessages = previousShowMoreErrorMessages;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   Future<void> setPushProviderKind(PushProviderKind pushProviderKind) async {
@@ -494,17 +389,8 @@ class AppSettingsController extends ChangeNotifier {
       return;
     }
 
-    final previousPushProviderKind = _pushProviderKind;
     _pushProviderKind = pushProviderKind;
-    _notifySettingsChanged();
-
-    try {
-      await _save();
-    } catch (_) {
-      _pushProviderKind = previousPushProviderKind;
-      _notifySettingsChanged();
-      rethrow;
-    }
+    return _changed();
   }
 
   @override
@@ -532,25 +418,42 @@ class AppSettingsController extends ChangeNotifier {
     return defaultChatFontScale;
   }
 
-  Future<void> _save() async {
-    await Directory(dataDir).create(recursive: true);
-    await _settingsFile.writeAsString(
-      jsonEncode(<String, Object?>{
-        'themeMode': _themeMode.name,
-        'language': _language.id,
-        'accentColor': _accentColor.id,
-        'followSystemAccentColor': ?_followSystemAccentColorChoice,
-        'usePureBackground': _usePureBackground,
-        'chatFontScale': _chatFontScale,
-        'notificationsEnabled': _notificationsEnabled,
-        'notifyWhenAppInForeground': _notifyWhenAppInForeground,
-        'notifyMentionsOnly': _notifyMentionsOnly,
-        'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
-        'shareOnlineStatus': _shareOnlineStatus,
-        'showMoreErrorMessages': _showMoreErrorMessages,
-        'pushProviderId': _pushProviderKind.id,
-      }),
-    );
+  /// Shows a changed setting at once and persists it. The choice stays in
+  /// memory even if writing fails: there is nothing the user could do about
+  /// a full or read-only disk, and the next change writes it again.
+  Future<void> _changed() {
+    _notifySettingsChanged();
+    return _queuedSave ??= _save();
+  }
+
+  /// Writes run one at a time so an older write can never land after a newer
+  /// one, and changes made while a write is waiting share its turn because it
+  /// reads the settings only when it starts.
+  Future<void> _save() {
+    final save = _lastSave.then<void>((_) {}, onError: (_) {}).then((_) {
+      _queuedSave = null;
+      return writeFileAtomically(_settingsFile, _encode());
+    });
+    _lastSave = save;
+    return save;
+  }
+
+  String _encode() {
+    return jsonEncode(<String, Object?>{
+      'themeMode': _themeMode.name,
+      'language': _language.id,
+      'accentColor': _accentColor.id,
+      'followSystemAccentColor': ?_followSystemAccentColorChoice,
+      'usePureBackground': _usePureBackground,
+      'chatFontScale': _chatFontScale,
+      'notificationsEnabled': _notificationsEnabled,
+      'notifyWhenAppInForeground': _notifyWhenAppInForeground,
+      'notifyMentionsOnly': _notifyMentionsOnly,
+      'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
+      'shareOnlineStatus': _shareOnlineStatus,
+      'showMoreErrorMessages': _showMoreErrorMessages,
+      'pushProviderId': _pushProviderKind.id,
+    });
   }
 
   void _notifySettingsChanged() {

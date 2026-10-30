@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:meteor/services/atomic_file.dart';
 import 'package:meteor/services/push/push_provider.dart';
 
 /// Persists the pusher last registered with the homeserver so it can be
@@ -49,8 +50,8 @@ class PushRegistrationStore {
   }
 
   Future<void> save(PushRegistration registration) async {
-    await Directory(dataDir).create(recursive: true);
-    await _file.writeAsString(
+    await writeFileAtomically(
+      _file,
       jsonEncode(<String, Object?>{
         'providerId': registration.providerId,
         'pushkey': registration.endpoint.pushkey,

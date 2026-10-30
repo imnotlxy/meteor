@@ -175,7 +175,7 @@ class NotificationCoordinator {
     }
 
     for (final room in rooms) {
-      _evaluateRoom(room, isBaselineSeed: false);
+      _evaluateRoom(room);
     }
 
     final removedRoomIds = _snapshots.keys
@@ -198,15 +198,15 @@ class NotificationCoordinator {
       return;
     }
 
-    _evaluateRoom(room, isBaselineSeed: false);
+    _evaluateRoom(room);
   }
 
-  void _evaluateRoom(RoomSummary room, {required bool isBaselineSeed}) {
+  void _evaluateRoom(RoomSummary room) {
     final previous = _snapshots[room.id];
     final next = _snapshotFromRoom(room);
     _snapshots[room.id] = next;
 
-    if (isBaselineSeed || previous == null) {
+    if (previous == null) {
       return;
     }
 
@@ -304,7 +304,6 @@ class NotificationCoordinator {
       unreadMentionsCount: room.unreadMentionsCount,
       lastMessageContent: room.lastMessage?.preview.describe(_l10n),
       lastMessageTimestamp: room.lastMessage?.timestamp,
-      lastMessageIsOwn: room.lastMessage?.isOwnMessage ?? false,
     );
   }
 
@@ -340,14 +339,12 @@ class _RoomNotificationSnapshot {
     required this.unreadMentionsCount,
     required this.lastMessageContent,
     required this.lastMessageTimestamp,
-    required this.lastMessageIsOwn,
   });
 
   final int unreadCount;
   final int unreadMentionsCount;
   final String? lastMessageContent;
   final DateTime? lastMessageTimestamp;
-  final bool lastMessageIsOwn;
 }
 
 /// Exposes the app-wide [NotificationCoordinator] below the root widget.

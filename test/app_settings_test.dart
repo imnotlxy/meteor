@@ -256,4 +256,61 @@ void main() {
       expect(settings.themeSeedColor, AppAccentColor.blue.seedColor);
     });
   });
+
+  group('saving', () {
+    test('rapid unawaited changes leave the latest choices on disk', () async {
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+
+      final saves = <Future<void>>[];
+      for (var step = 0; step < 20; step++) {
+        saves
+          ..add(settings.setChatFontScale(0.9 + step * 0.02))
+          ..add(settings.setUsePureBackground(step.isEven));
+      }
+      await Future.wait(saves);
+
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved['chatFontScale'], 1.28);
+      expect(saved['usePureBackground'], isFalse);
+      expect(File('${settingsFile().path}.tmp').existsSync(), isFalse);
+    });
+
+    test(
+      'a leftover temp file from an interrupted write is replaced',
+      () async {
+        await settingsFile().writeAsString(jsonEncode({'themeMode': 'dark'}));
+        await File('${settingsFile().path}.tmp').writeAsString('{"theme');
+
+        final settings = AppSettingsController(dataDir: dataDir.path);
+        await settings.load();
+        expect(settings.themeMode, ThemeMode.dark);
+        await settings.setLanguage(AppLanguage.english);
+
+        final saved = jsonDecode(await settingsFile().readAsString());
+        expect(saved['themeMode'], 'dark');
+        expect(saved['language'], 'en');
+      },
+    );
+
+    test('a failed save keeps the choice and later saves still run', () async {
+      final blocker = File('${dataDir.path}/not_a_directory');
+      await blocker.writeAsString('');
+      final settings = AppSettingsController(dataDir: blocker.path);
+      await settings.load();
+
+      await expectLater(
+        settings.setThemeMode(ThemeMode.dark),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(settings.themeMode, ThemeMode.dark);
+
+      await expectLater(
+        settings.setUsePureBackground(true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(settings.themeMode, ThemeMode.dark);
+      expect(settings.usePureBackground, isTrue);
+    });
+  });
 }
