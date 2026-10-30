@@ -45,6 +45,7 @@ use matrix_sdk::{
 };
 use once_cell::sync::Lazy;
 use std::{
+    cell::Cell,
     future::Future,
     path::{Path, PathBuf},
     sync::{
@@ -372,12 +373,15 @@ pub async fn try_restore_session() {
         return;
     }
 
-    // The room list is served from the local store, so Dart can show it as
-    // soon as the session is valid even while the server is unreachable;
+    // Installed before Dart hears of it, so the commands Dart sends in
+    // response are issued in the restored session rather than the one it
+    // replaces. The room list is served from the local store, so Dart can show
+    // it as soon as the session is valid even while the server is unreachable;
     // sync progress and offline mode are reported via `sync_state`.
+    install_client(&client).await;
     events::session_restored(true);
 
-    if start_sync(client.clone()).await.is_err() {
+    if run_session(client).await.is_err() {
         events::session_restored(false);
     }
 }
@@ -631,7 +635,11 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
 /// token stays valid there until the device is removed from another session,
 /// which is only worth a log line.
 pub async fn logout() {
-    let session = CLIENT.read().await.clone();
+    // A logout queued behind a switch would otherwise sign out the account
+    // that replaced the one the user chose to leave.
+    let Ok(session) = issuing_session_slot().await else {
+        return;
+    };
     sign_out_at(
         app_data_dir(),
         session,
@@ -1071,6 +1079,13 @@ async fn clear_pending_oauth_state() {
 }
 
 async fn start_sync(client: Arc<Client>) -> Result<(), String> {
+    install_client(&client).await;
+    run_session(client).await
+}
+
+/// Makes `client` the main client, dropping the state of the session it
+/// replaces.
+async fn install_client(client: &Arc<Client>) {
     let cancel_guard = SYNC_CANCEL_TOKEN.read().await;
     if let Some(token) = cancel_guard.as_ref() {
         token.cancel();
@@ -1084,8 +1099,10 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
 
     let mut client_guard = CLIENT.write().await;
     replace_client(&mut client_guard, Some(client.clone()));
-    drop(client_guard);
+}
 
+/// Starts sync and every background worker of the installed `client`.
+async fn run_session(client: Arc<Client>) -> Result<(), String> {
     let cancel = CancellationToken::new();
     let mut token_guard = SYNC_CANCEL_TOKEN.write().await;
     *token_guard = Some(cancel.clone());
@@ -1188,11 +1205,14 @@ pub(super) fn running_client() -> Option<Arc<Client>> {
 
 fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {
     *slot = client;
-    SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
+    let replaced = SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
+    // The command that switches the session goes on to work in the new one,
+    // e.g. a login that loads the account it just signed in to.
+    let _ = ISSUING_SESSION.try_with(|session| session.set(replaced + 1));
 }
 
 tokio::task_local! {
-    static ISSUING_SESSION: u64;
+    static ISSUING_SESSION: Cell<u64>;
 }
 
 /// The session commands issued right now belong to. Read it synchronously
@@ -1208,9 +1228,21 @@ pub(super) fn replace_session_for_tests() {
     SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Runs `command` as issued in `session`; see [`issuing_session_client`].
+/// Tests that install a main session share the global `CLIENT`.
+#[cfg(test)]
+pub(super) static MAIN_SESSION_TESTS: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+/// Installs `client` as the main client like a login or logout does, without
+/// touching any store. Hold [`MAIN_SESSION_TESTS`] while it is installed.
+#[cfg(test)]
+pub(super) async fn replace_client_for_tests(client: Option<Arc<Client>>) {
+    replace_client(&mut *CLIENT.write().await, client);
+}
+
+/// Runs `command` as issued in `session`, which binds every
+/// [`current_client`] and [`check_issuing_session`] in it to that session.
 pub async fn run_in_session<F: Future>(session: u64, command: F) -> F::Output {
-    ISSUING_SESSION.scope(session, command).await
+    ISSUING_SESSION.scope(Cell::new(session), command).await
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1219,59 +1251,97 @@ enum ClientUnavailable {
     SessionReplaced,
 }
 
+impl From<ClientUnavailable> for HubError {
+    fn from(unavailable: ClientUnavailable) -> Self {
+        match unavailable {
+            ClientUnavailable::NotLoggedIn => HubError::from("Not logged in"),
+            ClientUnavailable::SessionReplaced => HubError::new(
+                ErrorCode::Forbidden,
+                "The session the command was issued in has ended",
+            ),
+        }
+    }
+}
+
+/// The session the running command was issued in, `None` outside commands.
+pub(super) fn issuing_session() -> Option<u64> {
+    ISSUING_SESSION.try_with(Cell::get).ok()
+}
+
+fn ensure_session_is(
+    generation: u64,
+    issuing_session: Option<u64>,
+) -> Result<(), ClientUnavailable> {
+    if issuing_session.is_some_and(|session| session != generation) {
+        return Err(ClientUnavailable::SessionReplaced);
+    }
+    Ok(())
+}
+
 fn client_of_session(
     slot: &Option<Arc<Client>>,
     generation: u64,
     issuing_session: Option<u64>,
 ) -> Result<Arc<Client>, ClientUnavailable> {
-    if issuing_session.is_some_and(|session| session != generation) {
-        return Err(ClientUnavailable::SessionReplaced);
-    }
+    ensure_session_is(generation, issuing_session)?;
     slot.clone().ok_or(ClientUnavailable::NotLoggedIn)
 }
 
-/// The client of the session the running command was issued in. Unlike
-/// [`current_client`], it fails once that session has been replaced, so that
-/// work queued by one account (e.g. a draft write) never lands in the store
-/// of the next.
-pub(super) async fn issuing_session_client() -> HubResult<Arc<Client>> {
+/// Fails once the session the running command was issued in has been
+/// replaced. Anything a command takes from a cache of session state (an
+/// active verification, a timeline) must pass this after taking it, or while
+/// holding the cache's lock: the next session only fills those caches once
+/// it has been installed, so whatever was taken before still belongs to the
+/// command's session. Work outside commands (sync, event handlers) is bound
+/// to no session and always passes.
+pub(super) fn check_issuing_session() -> HubResult<()> {
+    ensure_session_is(SESSION_GENERATION.load(Ordering::SeqCst), issuing_session())
+        .map_err(HubError::from)
+}
+
+/// The main client, as seen by the session the running command was issued
+/// in: once that session has been replaced this fails instead of handing out
+/// the next account's client, so a command queued by one account never acts
+/// as another. The only way commands reach the client; outside commands it is
+/// simply the current one.
+pub(super) async fn current_client() -> HubResult<Arc<Client>> {
     let client_guard = CLIENT.read().await;
-    let issuing_session = ISSUING_SESSION.try_with(|session| *session).ok();
     client_of_session(
         &client_guard,
         SESSION_GENERATION.load(Ordering::SeqCst),
-        issuing_session,
+        issuing_session(),
     )
-    .map_err(|unavailable| match unavailable {
-        ClientUnavailable::NotLoggedIn => HubError::from("Not logged in"),
-        ClientUnavailable::SessionReplaced => HubError::new(
-            ErrorCode::Forbidden,
-            "The session the command was issued in has ended",
-        ),
-    })
+    .map_err(HubError::from)
 }
 
-pub(super) async fn current_client() -> Result<Arc<Client>, String> {
+/// The slot as seen by the running command, `None` when signed out. Fails
+/// like [`current_client`] once the command's session has been replaced.
+async fn issuing_session_slot() -> Result<Option<Arc<Client>>, ClientUnavailable> {
     let client_guard = CLIENT.read().await;
-    let Some(client) = client_guard.as_ref().cloned() else {
-        return Err("Not logged in".to_string());
-    };
-    Ok(client)
+    ensure_session_is(SESSION_GENERATION.load(Ordering::SeqCst), issuing_session())?;
+    Ok(client_guard.clone())
+}
+
+/// Clients share no identity to compare, but every login gets its own device.
+pub(super) fn is_same_session(client: &Client, other: &Client) -> bool {
+    client
+        .session_meta()
+        .is_some_and(|meta| other.session_meta() == Some(meta))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        CLIENT, ClientUnavailable, DATA_DIR, ISSUING_SESSION, SESSION_FILE, SESSION_SWITCH,
-        SessionValidity, classify_build_error, classify_restore_error, client_of_session,
-        current_session, main_app_client_builder, replace_client, run_in_session, sign_out_at,
+        CLIENT, ClientUnavailable, DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS, SESSION_FILE,
+        SESSION_SWITCH, SessionValidity, classify_build_error, classify_restore_error,
+        client_of_session, current_session, main_app_client_builder, replace_client,
+        run_in_session, sign_out_at,
     };
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
         authentication::matrix::MatrixSession,
         ruma::{UserId, owned_device_id, owned_user_id},
     };
-    use once_cell::sync::Lazy;
     use std::{
         path::{Path, PathBuf},
         sync::{
@@ -1280,7 +1350,7 @@ mod tests {
         },
         time::Duration,
     };
-    use tokio::sync::{Mutex, Notify};
+    use tokio::sync::Notify;
 
     /// Nothing listens on port 1, so any request fails with "connection refused".
     const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1";
@@ -1321,7 +1391,7 @@ mod tests {
         assert!(current_session() > issued);
         let seen = run_in_session(issued, async {
             tokio::task::yield_now().await;
-            ISSUING_SESSION.try_with(|session| *session).ok()
+            ISSUING_SESSION.try_with(std::cell::Cell::get).ok()
         })
         .await;
         assert_eq!(seen, Some(issued));
@@ -1391,9 +1461,6 @@ mod tests {
         };
         assert_eq!(validity, SessionValidity::Invalid);
     }
-
-    /// Tests that install a main session share the global `CLIENT`.
-    static MAIN_SESSION_TESTS: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
     /// Builds a signed-in client whose store lives in `dir`'s data directory.
     async fn signed_in_client(dir: &Path, user: &str) -> Arc<Client> {

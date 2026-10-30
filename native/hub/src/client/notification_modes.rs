@@ -4,7 +4,7 @@
 
 use super::{
     rooms::{push_room_summary_update, request_room_list_refresh},
-    session::issuing_session_client,
+    session::current_client,
 };
 use crate::dto::RoomNotificationModeData;
 use crate::error::{HubError, HubResult};
@@ -123,7 +123,7 @@ pub async fn set_room_notification_mode(
     room_id: &str,
     mode: RoomNotificationModeData,
 ) -> HubResult<()> {
-    let client = issuing_session_client().await?;
+    let client = current_client().await?;
     let parsed_room_id = matrix_sdk::ruma::RoomId::parse(room_id)
         .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client

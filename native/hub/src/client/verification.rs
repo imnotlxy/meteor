@@ -34,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     rooms::push_room_list_update_for_client,
-    session::current_client,
+    session::{check_issuing_session, current_client},
     timeline::{retry_active_timeline_decryption, spawn_active_timeline_decryption_retry},
 };
 use crate::dto::{
@@ -673,6 +673,7 @@ pub async fn accept_pending_sas_verification(user_id: String, flow_id: String) -
     else {
         return Err("The verification request is no longer active".into());
     };
+    check_issuing_session()?;
 
     pending_request
         .request
@@ -688,6 +689,9 @@ pub async fn accept_pending_sas_verification(user_id: String, flow_id: String) -
 }
 
 pub async fn cancel_pending_sas_verification(user_id: String, flow_id: String) {
+    if check_issuing_session().is_err() {
+        return;
+    }
     if let Some(pending_request) = remove_pending_sas_verification_request(&user_id, &flow_id).await
     {
         let _ = pending_request.request.cancel().await;
@@ -844,6 +848,9 @@ pub async fn poll_sas_verification() {
 
 async fn current_active_sas_verification() -> HubResult<ActiveSasVerification> {
     let sas_guard = ACTIVE_SAS.read().await;
+    // The emoji of another account's verification were never shown for
+    // this command to confirm.
+    check_issuing_session()?;
     sas_guard
         .as_ref()
         .cloned()
@@ -891,6 +898,9 @@ async fn has_active_sas_for_flow(user_id: &str, flow_id: &str) -> bool {
 pub async fn cancel_sas_verification() {
     let active_sas = {
         let mut sas_guard = ACTIVE_SAS.write().await;
+        if check_issuing_session().is_err() {
+            return;
+        }
         sas_guard.take()
     };
 

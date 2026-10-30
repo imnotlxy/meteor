@@ -3,7 +3,8 @@
 //! them, joining children and leaving a space together with its rooms.
 
 use super::{
-    rooms::push_room_list_update_for_client, session::current_client,
+    rooms::push_room_list_update_for_client,
+    session::{check_issuing_session, current_client},
     timeline::remove_room_timeline,
 };
 use crate::dto::{
@@ -175,7 +176,9 @@ fn retain_open_list(space_id: &str) -> Option<Arc<SpaceRoomList>> {
 }
 
 fn open_list(space_id: &str) -> HubResult<Arc<SpaceRoomList>> {
-    lock(&SPACE_ROOM_LISTS)
+    let open_lists = lock(&SPACE_ROOM_LISTS);
+    check_issuing_session()?;
+    open_lists
         .get(space_id)
         .map(|open_list| open_list.list.clone())
         .ok_or_else(|| "Space room list is not open".into())
@@ -183,6 +186,9 @@ fn open_list(space_id: &str) -> HubResult<Arc<SpaceRoomList>> {
 
 pub fn close_space_room_list(space_id: &str) {
     let mut open_lists = lock(&SPACE_ROOM_LISTS);
+    if check_issuing_session().is_err() {
+        return;
+    }
     let Some(open_list) = open_lists.get_mut(space_id) else {
         return;
     };

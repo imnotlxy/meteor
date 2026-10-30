@@ -13,6 +13,7 @@ use super::room_latest_message::{MediaPreviewHints, room_preview_from_msgtype, s
 use super::session::{build_standalone_client, current_client, running_client};
 use super::timeline_projection::poll_question_from_event_json;
 use crate::dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
+use crate::error::{HubError, HubResult};
 use crate::ffi::runtime;
 use matrix_sdk::{
     Client, Room,
@@ -59,7 +60,7 @@ pub struct SetPusherRequest {
     pub lang: String,
 }
 
-pub async fn set_pusher(request: SetPusherRequest) -> Result<(), String> {
+pub async fn set_pusher(request: SetPusherRequest) -> HubResult<()> {
     let client = current_client().await?;
 
     let device_display_name = match request.device_display_name {
@@ -94,16 +95,16 @@ pub async fn set_pusher(request: SetPusherRequest) -> Result<(), String> {
         .pusher()
         .set(pusher, false)
         .await
-        .map_err(|e| format!("Failed to register pusher: {e}"))
+        .map_err(|e| HubError::sdk("Failed to register pusher", &e))
 }
 
-pub async fn delete_pusher(pushkey: String, app_id: String) -> Result<(), String> {
+pub async fn delete_pusher(pushkey: String, app_id: String) -> HubResult<()> {
     let client = current_client().await?;
     client
         .pusher()
         .delete(PusherIds::new(pushkey, app_id))
         .await
-        .map_err(|e| format!("Failed to delete pusher: {e}"))
+        .map_err(|e| HubError::sdk("Failed to delete pusher", &e))
 }
 
 async fn own_device_display_name(client: &Client) -> Option<String> {

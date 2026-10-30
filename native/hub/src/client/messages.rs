@@ -6,18 +6,18 @@ use super::{
         SHORTCODE_FIELD, is_image_reaction_key, remember_sent_shortcode, wire_shortcode,
     },
     send_queue::resume_room_send_queue,
-    session::{current_client, issuing_session_client},
+    session::current_client,
     spoilers::{
         MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, MediaSpoiler,
         forget_pending_media_spoiler, media_spoiler_from_event_json,
         remember_pending_media_spoiler,
     },
-    timeline::{RoomTimelineState, TimelineTarget, ensure_timeline},
+    timeline::{TimelineTarget, ensure_timeline, try_ensure_timeline},
 };
 use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
-    Client, Room, RoomState,
+    Room, RoomState,
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
     room::{
         edit::EditedContent,
@@ -49,7 +49,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{
     EventTimelineItem, Timeline, TimelineEventItemId, TimelineItemContent,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 pub async fn send_room_message(
     target: TimelineTarget<'_>,
@@ -130,31 +130,6 @@ async fn read_attachment_file(path: PathBuf, file_name: &str) -> HubResult<Vec<u
         .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))
 }
 
-/// The timeline to queue an attachment on, as long as it still belongs to the
-/// session the send was issued in. Reading the attachment can outlast a switch
-/// to another account in the same room, whose timeline the cache would
-/// otherwise hand out, sending the first account's media as the second.
-async fn issuing_session_timeline(target: TimelineTarget<'_>) -> HubResult<Arc<RoomTimelineState>> {
-    let client = issuing_session_client().await?;
-    let room_timeline = ensure_timeline(target)
-        .await
-        .ok_or("Room timeline is not available")?;
-    if !is_same_session(&room_timeline.timeline.room().client(), &client) {
-        return Err(HubError::new(
-            ErrorCode::Forbidden,
-            "The session the command was issued in has ended",
-        ));
-    }
-    Ok(room_timeline)
-}
-
-/// Clients share no identity to compare, but every login gets its own device.
-fn is_same_session(client: &Client, other: &Client) -> bool {
-    client
-        .session_meta()
-        .is_some_and(|meta| other.session_meta() == Some(meta))
-}
-
 pub async fn send_room_image(
     target: TimelineTarget<'_>,
     file_name: String,
@@ -165,7 +140,7 @@ pub async fn send_room_image(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
-    issuing_session_client().await?;
+    current_client().await?;
     let (bytes, blurhash) = compute_image_blurhash(source.load(&file_name).await?).await;
     let image_info = BaseImageInfo {
         width: positive_uint(width),
@@ -231,7 +206,7 @@ async fn queue_attachment(
     }: AttachmentRelations,
     failure_context: &str,
 ) -> HubResult<()> {
-    let room_timeline = issuing_session_timeline(target).await?;
+    let room_timeline = try_ensure_timeline(target).await?;
     let timeline = &room_timeline.timeline;
     let latest_event_id = match (&thread_root, &in_reply_to) {
         (Some(_), None) => timeline.latest_event_id().await,
@@ -303,9 +278,9 @@ pub async fn send_room_spoiler_image(
     source: AttachmentBytes,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
-    issuing_session_client().await?;
+    current_client().await?;
     let bytes = source.load(&image.file_name).await?;
-    let room_timeline = issuing_session_timeline(target).await?;
+    let room_timeline = try_ensure_timeline(target).await?;
     let room = room_timeline.timeline.room();
     let mime_type = image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
     let client = room.client();
@@ -453,7 +428,7 @@ pub async fn send_room_file(
         return Err("The selected file changed before it could be sent".into());
     }
 
-    let client = issuing_session_client().await?;
+    let client = current_client().await?;
     if let Ok(max_upload_size) = client.load_or_fetch_max_upload_size().await
         && file_size > u64::from(max_upload_size)
     {
@@ -508,7 +483,7 @@ pub async fn send_room_audio(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
-    issuing_session_client().await?;
+    current_client().await?;
     let bytes = AttachmentBytes::File(source_path.into())
         .load(&file_name)
         .await?;
@@ -1176,6 +1151,7 @@ fn image_reaction_content(
 mod tests {
     use super::*;
     use crate::client::session::{current_session, replace_session_for_tests, run_in_session};
+    use matrix_sdk::Client;
 
     fn main_timeline() -> TimelineTarget<'static> {
         TimelineTarget {
@@ -1355,9 +1331,18 @@ mod tests {
             .await
             .unwrap_or_else(|error| unreachable!("building the client failed: {error:?}"));
 
-        assert!(is_same_session(&first_login, &first_login.clone()));
-        assert!(!is_same_session(&first_login, &second_login));
-        assert!(!is_same_session(&logged_out, &logged_out.clone()));
+        assert!(super::super::session::is_same_session(
+            &first_login,
+            &first_login.clone()
+        ));
+        assert!(!super::super::session::is_same_session(
+            &first_login,
+            &second_login
+        ));
+        assert!(!super::super::session::is_same_session(
+            &logged_out,
+            &logged_out.clone()
+        ));
     }
 
     fn assert_session_ended(result: HubResult<()>, send: &str) {

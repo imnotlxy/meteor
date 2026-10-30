@@ -7,7 +7,7 @@
 //! at once are answered from the cache and refreshed in the background, with
 //! changes pushed to Dart in batches instead of one event per user.
 
-use super::session::current_client;
+use super::session::{check_issuing_session, current_client};
 use crate::dto::{PresenceStateData, UserPresenceData};
 use crate::error::{HubError, HubResult};
 use crate::ffi::events;
@@ -387,6 +387,7 @@ fn reported_own_presence() -> Option<PresenceState> {
 pub async fn set_own_presence(presence: String) -> HubResult<()> {
     let state = PresenceState::from(presence.as_str());
     let code = own_presence_code(&state)?;
+    check_issuing_session()?;
     OWN_PRESENCE.store(code, Ordering::Relaxed);
 
     let Ok(client) = current_client().await else {

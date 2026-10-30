@@ -4,17 +4,20 @@
 
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
-    config::SyncSettings, ruma::owned_device_id, ruma::owned_user_id,
+    config::SyncSettings, ruma::owned_user_id,
 };
 use serde_json::{Value, json};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 pub(super) const ROOM_ID: &str = "!room:localhost";
+/// The room of [`recorded_client`], apart from [`ROOM_ID`] so that its tests
+/// share no per-room state (typing, timelines) with the others.
+pub(super) const RECORDED_ROOM_ID: &str = "!recorded:localhost";
 const OWN_USER_ID: &str = "@me:localhost";
 
 pub(super) fn text_event(event_id: &str, body: &str, timestamp: u64) -> Value {
@@ -45,6 +48,65 @@ pub(super) async fn synced_client_with_ephemeral(
     ephemeral: Vec<Value>,
     messages: impl Fn() -> Value + Send + Sync + 'static,
 ) -> Client {
+    start(
+        ROOM_ID,
+        timeline,
+        ephemeral,
+        Arc::new(messages),
+        "DEVICE",
+        Requests::default(),
+    )
+    .await
+}
+
+/// The request lines a test homeserver received.
+#[derive(Clone, Default)]
+pub(super) struct Requests(Arc<Mutex<Vec<String>>>);
+
+impl Requests {
+    /// Every request but the ones that set up and sync the session.
+    pub(super) fn beyond_sync(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|line| !line.contains("/versions") && !line.contains("/sync"))
+            .cloned()
+            .collect()
+    }
+
+    fn record(&self, request_line: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(request_line.to_owned());
+    }
+}
+
+/// Like [`synced_client`] with an empty [`RECORDED_ROOM_ID`], logged in on
+/// `device_id` and recording every request its homeserver receives.
+pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
+    let requests = Requests::default();
+    let client = start(
+        RECORDED_ROOM_ID,
+        Vec::new(),
+        Vec::new(),
+        Arc::new(|| json!({})),
+        device_id,
+        requests.clone(),
+    )
+    .await;
+    (client, requests)
+}
+
+async fn start(
+    room_id: &str,
+    timeline: Vec<Value>,
+    ephemeral: Vec<Value>,
+    messages: Arc<MessagesHandler>,
+    device_id: &str,
+    requests: Requests,
+) -> Client {
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
         Err(error) => panic!("binding failed: {error:?}"),
@@ -53,11 +115,15 @@ pub(super) async fn synced_client_with_ephemeral(
         Ok(address) => address,
         Err(error) => panic!("reading the address failed: {error:?}"),
     };
-    let sync = Arc::new(sync_response(timeline, ephemeral));
-    let messages: Arc<MessagesHandler> = Arc::new(messages);
+    let sync = Arc::new(sync_response(room_id, timeline, ephemeral));
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(serve(stream, sync.clone(), messages.clone()));
+            tokio::spawn(serve(
+                stream,
+                sync.clone(),
+                messages.clone(),
+                requests.clone(),
+            ));
         }
     });
 
@@ -72,7 +138,7 @@ pub(super) async fn synced_client_with_ephemeral(
     let session = MatrixSession {
         meta: SessionMeta {
             user_id: owned_user_id!("@me:localhost"),
-            device_id: owned_device_id!("DEVICE"),
+            device_id: device_id.into(),
         },
         tokens: SessionTokens {
             access_token: "token".to_owned(),
@@ -91,10 +157,10 @@ pub(super) async fn synced_client_with_ephemeral(
     client
 }
 
-fn sync_response(timeline: Vec<Value>, ephemeral: Vec<Value>) -> Value {
+fn sync_response(room_id: &str, timeline: Vec<Value>, ephemeral: Vec<Value>) -> Value {
     json!({
         "next_batch": "s1",
-        "rooms": { "join": { ROOM_ID: {
+        "rooms": { "join": { room_id: {
             "state": { "events": [
                 {
                     "type": "m.room.create",
@@ -128,12 +194,18 @@ fn next_sync_response(sync: &Value) -> Value {
     response
 }
 
-async fn serve(mut stream: TcpStream, sync: Arc<Value>, messages: Arc<MessagesHandler>) {
+async fn serve(
+    mut stream: TcpStream,
+    sync: Arc<Value>,
+    messages: Arc<MessagesHandler>,
+    requests: Requests,
+) {
     let mut buffer = Vec::new();
     loop {
         let Some(request_line) = read_request(&mut stream, &mut buffer).await else {
             return;
         };
+        requests.record(&request_line);
         let (status, body) = if request_line.contains("/_matrix/client/versions") {
             ("200 OK", json!({ "versions": ["v1.11"] }).to_string())
         } else if request_line.contains("/sync") {

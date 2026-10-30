@@ -24,6 +24,8 @@ mod session;
 mod session_validity;
 mod spaces;
 mod spoilers;
+#[cfg(test)]
+mod stale_session_tests;
 mod sync;
 #[cfg(test)]
 mod test_homeserver;

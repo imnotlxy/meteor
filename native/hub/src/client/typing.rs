@@ -12,7 +12,7 @@
 //! silently drop renewals racing it; Dart throttles and orders the notices
 //! instead (see `lib/services/typing_notice_sender.dart`).
 
-use super::session::issuing_session_client;
+use super::session::current_client;
 use crate::dto::{TypingUserData, TypingUsersData};
 use crate::error::{HubError, HubResult};
 use crate::ffi::events;
@@ -246,7 +246,7 @@ pub fn room_typing_users(room_id: &str) -> TypingUsersData {
 }
 
 pub async fn send_typing_notice(room_id: &str, typing: bool) -> HubResult<()> {
-    let client = issuing_session_client().await?;
+    let client = current_client().await?;
     let room_id = RoomId::parse(room_id)
         .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
@@ -274,7 +274,7 @@ pub async fn send_typing_notice(room_id: &str, typing: bool) -> HubResult<()> {
 mod tests {
     use super::*;
     use crate::client::{
-        session::{current_session, run_in_session},
+        session::{MAIN_SESSION_TESTS, current_session, run_in_session},
         test_homeserver::{ROOM_ID, synced_client_with_ephemeral},
     };
     use crate::error::ErrorCode;
@@ -342,6 +342,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_follower_sees_typing_from_the_first_sync_after_it_started() {
+        // Ending a main session clears every typing list.
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         let typing = json!({
             "type": "m.typing",
             "content": { "user_ids": ["@alice:localhost"] },

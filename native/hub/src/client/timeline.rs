@@ -6,7 +6,9 @@ use super::{
     reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
     rooms::{push_room_list_update, push_room_summary_update},
     send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
-    session::current_client,
+    session::{
+        check_issuing_session, current_client, current_session, is_same_session, issuing_session,
+    },
     sync::subscribe_to_room,
     timeline_projection::{
         RoomMessagePermissions, poll_results_from_timeline_items, room_message_permissions,
@@ -27,7 +29,7 @@ use futures_util::{
     stream::{self, BoxStream},
 };
 use matrix_sdk::{
-    Room,
+    Client, Room,
     event_cache::RoomEventCacheUpdate,
     ruma::{OwnedEventId, UserId, api::error::ErrorKind},
 };
@@ -160,11 +162,17 @@ fn is_main_timeline_key(key: &str) -> bool {
 /// for the rest.
 #[derive(Default)]
 struct MainTimelineRetention {
+    /// The session generation `recent` and `open_views` belong to.
+    session: u64,
     /// Most recently opened first.
     recent: VecDeque<String>,
     /// Opens minus closes of chat views per room. Each command runs as its own
     /// task, so a view's close can overtake its open; the balance then dips
-    /// below zero until the open arrives instead of leaking the open.
+    /// below zero until the open arrives instead of leaking the open. Views
+    /// of a replaced session never get their opens and closes counted
+    /// against the next session's: commands issued in another session than
+    /// the current one are ignored, so stale commands cannot leave a balance
+    /// behind that no close will ever settle.
     open_views: HashMap<String, i64>,
 }
 
@@ -175,15 +183,36 @@ impl MainTimelineRetention {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn open(&mut self, room_id: &str) {
+    /// Opens and closes are counted only if issued in the `current`
+    /// session, read while holding the lock so a session switch cannot slip
+    /// in between the check and the count.
+    fn open(&mut self, room_id: &str, issued_in: u64, current: u64) {
+        if !self.counts_views_of(issued_in, current) {
+            return;
+        }
         self.adjust_open_views(room_id, 1);
         self.recent.retain(|recent| recent != room_id);
         self.recent.push_front(room_id.to_owned());
         self.recent.truncate(MAX_RETAINED_MAIN_TIMELINES);
     }
 
-    fn close(&mut self, room_id: &str) {
-        self.adjust_open_views(room_id, -1);
+    fn close(&mut self, room_id: &str, issued_in: u64, current: u64) {
+        if self.counts_views_of(issued_in, current) {
+            self.adjust_open_views(room_id, -1);
+        }
+    }
+
+    /// Session teardown clears the timelines before the next session is
+    /// installed, so whatever is counted in between is reset here once the
+    /// first view of the next session arrives.
+    fn counts_views_of(&mut self, issued_in: u64, current: u64) -> bool {
+        if issued_in != current {
+            return false;
+        }
+        if self.session != current {
+            self.clear(current);
+        }
+        true
     }
 
     fn adjust_open_views(&mut self, room_id: &str, delta: i64) {
@@ -204,11 +233,13 @@ impl MainTimelineRetention {
         self.recent.retain(|recent| recent != room_id);
     }
 
-    /// Keeps the open balances: views of the old session still send their
-    /// closes, and dropping their opens would let those closes cancel the
-    /// opens of the next session's views.
-    fn clear(&mut self) {
-        self.recent.clear();
+    /// Drops the balances too: the old session's views can no longer settle
+    /// them, since their closes are ignored once the session is replaced.
+    fn clear(&mut self, session: u64) {
+        *self = Self {
+            session,
+            ..Self::default()
+        };
     }
 
     /// Main timeline keys among `keys` that are neither shown nor recent.
@@ -305,7 +336,12 @@ impl Drop for RoomTimelineState {
 
 enum RoomTimelineEntry {
     Ready(Arc<RoomTimelineState>),
-    Creating(Shared<BoxFuture<'static, HubResult<Arc<RoomTimelineState>>>>),
+    Creating(TimelineCreation),
+}
+
+struct TimelineCreation {
+    client: Arc<Client>,
+    timeline: Shared<BoxFuture<'static, HubResult<Arc<RoomTimelineState>>>>,
 }
 
 pub(super) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData> {
@@ -339,7 +375,7 @@ pub(super) async fn clear_room_timelines() {
         timeline.abort_subscriptions();
     }
     drop(timelines);
-    MainTimelineRetention::lock().clear();
+    MainTimelineRetention::lock().clear(current_session());
     super::threads::clear_thread_lists().await;
     super::rooms::clear_locally_read_events().await;
     typing::forget_typing_users();
@@ -374,7 +410,18 @@ pub(super) async fn remove_room_timeline(room_id: &str) {
 /// room list until [`MainTimelineRetention`] evicts it.
 pub async fn close_timeline(target: TimelineTarget<'_>) {
     if target.is_live_main() {
-        MainTimelineRetention::lock().close(target.room_id);
+        let mut retention = MainTimelineRetention::lock();
+        let current = current_session();
+        retention.close(
+            target.room_id,
+            issuing_session().unwrap_or(current),
+            current,
+        );
+        return;
+    }
+    // The view that opened it went away with its session; the next session
+    // may have opened the same room since.
+    if check_issuing_session().is_err() {
         return;
     }
     let key = target.key();
@@ -393,7 +440,13 @@ pub async fn close_timeline(target: TimelineTarget<'_>) {
 /// with a [`close_timeline`] once the view goes away.
 pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
     if target.is_live_main() {
-        MainTimelineRetention::lock().open(target.room_id);
+        let mut retention = MainTimelineRetention::lock();
+        let current = current_session();
+        retention.open(
+            target.room_id,
+            issuing_session().unwrap_or(current),
+            current,
+        );
     }
     let room_id = matrix_sdk::ruma::RoomId::parse(target.room_id).ok();
     // Kept until the timeline holds its own, so typing that arrives with the
@@ -405,6 +458,7 @@ pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
             .map(|room| typing::follow_room_typing(&room)),
         _ => None,
     };
+    check_issuing_session()?;
     if let Some(room_id) = &room_id {
         subscribe_to_room(room_id).await;
     }
@@ -470,23 +524,46 @@ pub(super) async fn ensure_timeline(target: TimelineTarget<'_>) -> Option<Arc<Ro
     try_ensure_timeline(target).await.ok()
 }
 
-async fn try_ensure_timeline(target: TimelineTarget<'_>) -> HubResult<Arc<RoomTimelineState>> {
+/// The cached timeline of `target`, or a newly built one, bound to the client
+/// of the running command's session: a timeline of another session is never
+/// handed out, so nothing sent through it can go out as another account.
+pub(super) async fn try_ensure_timeline(
+    target: TimelineTarget<'_>,
+) -> HubResult<Arc<RoomTimelineState>> {
+    let client = current_client().await?;
     let key = target.key();
     let creation = {
         let mut timelines = ROOM_TIMELINES.write().await;
         match timelines.get(&key) {
-            Some(RoomTimelineEntry::Ready(timeline)) => return Ok(timeline.clone()),
-            Some(RoomTimelineEntry::Creating(creation)) => creation.clone(),
-            None => {
-                let creation = create_room_timeline(
+            Some(RoomTimelineEntry::Ready(timeline)) if is_bound_to(timeline, &client) => {
+                return Ok(timeline.clone());
+            }
+            Some(RoomTimelineEntry::Creating(creation))
+                if Arc::ptr_eq(&creation.client, &client) =>
+            {
+                creation.timeline.clone()
+            }
+            _ => {
+                check_issuing_session()?;
+                let timeline = create_room_timeline(
+                    client.clone(),
                     target.room_id.to_owned(),
                     target.thread_root_event_id.map(str::to_owned),
                     target.focused_event_id.map(str::to_owned),
                 )
                 .boxed()
                 .shared();
-                timelines.insert(key.clone(), RoomTimelineEntry::Creating(creation.clone()));
-                creation
+                let replaced = timelines.insert(
+                    key.clone(),
+                    RoomTimelineEntry::Creating(TimelineCreation {
+                        client: client.clone(),
+                        timeline: timeline.clone(),
+                    }),
+                );
+                if let Some(RoomTimelineEntry::Ready(stale)) = replaced {
+                    stale.abort_subscriptions();
+                }
+                timeline
             }
         }
     };
@@ -495,8 +572,10 @@ async fn try_ensure_timeline(target: TimelineTarget<'_>) -> HubResult<Arc<RoomTi
 
     let mut timelines = ROOM_TIMELINES.write().await;
     match timelines.get(&key) {
-        Some(RoomTimelineEntry::Ready(existing)) => Ok(existing.clone()),
-        Some(RoomTimelineEntry::Creating(_)) => {
+        Some(RoomTimelineEntry::Ready(existing)) if is_bound_to(existing, &client) => {
+            Ok(existing.clone())
+        }
+        Some(RoomTimelineEntry::Creating(creation)) if Arc::ptr_eq(&creation.client, &client) => {
             if let Ok(timeline) = &timeline {
                 timelines.insert(key, RoomTimelineEntry::Ready(timeline.clone()));
             } else {
@@ -504,8 +583,12 @@ async fn try_ensure_timeline(target: TimelineTarget<'_>) -> HubResult<Arc<RoomTi
             }
             timeline
         }
-        None => timeline,
+        _ => timeline,
     }
+}
+
+fn is_bound_to(timeline: &RoomTimelineState, client: &Client) -> bool {
+    is_same_session(&timeline.timeline.room().client(), client)
 }
 
 async fn live_room(room_id: &matrix_sdk::ruma::RoomId) -> Option<matrix_sdk::Room> {
@@ -513,6 +596,7 @@ async fn live_room(room_id: &matrix_sdk::ruma::RoomId) -> Option<matrix_sdk::Roo
 }
 
 async fn create_room_timeline(
+    client: Arc<Client>,
     room_id: String,
     thread_root_event_id: Option<String>,
     focused_event_id: Option<String>,
@@ -522,7 +606,6 @@ async fn create_room_timeline(
         thread_root_event_id: thread_root_event_id.as_deref(),
         focused_event_id: focused_event_id.as_deref(),
     };
-    let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(&room_id)
         .map_err(|error| HubError::sdk("Invalid room id", &error))?;
     let room = client
@@ -1402,6 +1485,8 @@ mod tests {
 
     const ROOM: &str = "!room:localhost";
     const ROOT: &str = "$root";
+    const OTHER_ROOM: &str = "!other:localhost";
+    const SESSION: u64 = 0;
     const EVENT: &str = "$event";
 
     fn focused(thread_root_event_id: Option<&'static str>) -> TimelineTarget<'static> {
@@ -1418,19 +1503,56 @@ mod tests {
             .collect()
     }
 
+    /// A timeline left behind by the previous account, e.g. one whose
+    /// creation finished after the switch cleared the cache.
+    #[tokio::test]
+    async fn a_cached_timeline_of_another_session_is_never_handed_out() {
+        use super::super::{
+            session::{MAIN_SESSION_TESTS, replace_client_for_tests},
+            test_homeserver::{RECORDED_ROOM_ID, recorded_client},
+        };
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let (previous, _) = recorded_client("PREVIOUS").await;
+        let (next, _) = recorded_client("NEXT").await;
+        let next = Arc::new(next);
+        let room_id = match matrix_sdk::ruma::RoomId::parse(RECORDED_ROOM_ID) {
+            Ok(room_id) => room_id,
+            Err(error) => panic!("invalid room id: {error:?}"),
+        };
+        let Some(room) = previous.get_room(&room_id) else {
+            panic!("the synced room is missing");
+        };
+        let left_behind = track_live_timeline_for_test(&room).await;
+        ROOM_TIMELINES.write().await.insert(
+            RECORDED_ROOM_ID.to_owned(),
+            RoomTimelineEntry::Ready(left_behind),
+        );
+        replace_client_for_tests(Some(next.clone())).await;
+
+        let handed_out = ensure_room_timeline(RECORDED_ROOM_ID).await;
+
+        remove_room_timeline(RECORDED_ROOM_ID).await;
+        replace_client_for_tests(None).await;
+        let Some(handed_out) = handed_out else {
+            panic!("no timeline was handed out");
+        };
+        assert!(is_bound_to(&handed_out, &next));
+        assert!(!is_bound_to(&handed_out, &previous));
+    }
+
     #[test]
     fn retention_keeps_shown_and_recently_opened_main_timelines() {
         let rooms = room_ids(MAX_RETAINED_MAIN_TIMELINES + 2);
         let mut retention = MainTimelineRetention::default();
         for room in &rooms {
-            retention.open(room);
-            retention.close(room);
+            retention.open(room, SESSION, SESSION);
+            retention.close(room, SESSION, SESSION);
         }
         let shown = &rooms[0];
-        retention.open(shown);
+        retention.open(shown, SESSION, SESSION);
         for room in &rooms[2..] {
-            retention.open(room);
-            retention.close(room);
+            retention.open(room, SESSION, SESSION);
+            retention.close(room, SESSION, SESSION);
         }
 
         let thread_key = TimelineTarget::thread(&rooms[1], ROOT).key();
@@ -1441,7 +1563,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(retention.evictable(keys.iter()), vec![rooms[1].clone()]);
 
-        retention.close(shown);
+        retention.close(shown, SESSION, SESSION);
         let never_opened = "!other:localhost".to_owned();
         let keys = [shown.clone(), never_opened.clone()];
         assert_eq!(retention.evictable(keys.iter()), keys.to_vec());
@@ -1452,13 +1574,13 @@ mod tests {
     fn retention_counts_every_view_of_a_room() {
         let mut retention = MainTimelineRetention::default();
         let room = ROOM.to_owned();
-        retention.open(ROOM);
-        retention.open(ROOM);
-        retention.close(ROOM);
+        retention.open(ROOM, SESSION, SESSION);
+        retention.open(ROOM, SESSION, SESSION);
+        retention.close(ROOM, SESSION, SESSION);
         retention.forget(ROOM);
         assert!(retention.evictable([room.clone()].iter()).is_empty());
 
-        retention.close(ROOM);
+        retention.close(ROOM, SESSION, SESSION);
         assert_eq!(retention.evictable([room.clone()].iter()), vec![room]);
     }
 
@@ -1466,27 +1588,68 @@ mod tests {
     fn retention_pairs_a_close_that_overtakes_its_open() {
         let mut retention = MainTimelineRetention::default();
         let room = ROOM.to_owned();
-        retention.close(ROOM);
-        retention.open(ROOM);
+        retention.close(ROOM, SESSION, SESSION);
+        retention.open(ROOM, SESSION, SESSION);
         assert!(retention.open_views.is_empty());
 
-        retention.close(ROOM);
-        retention.open(ROOM);
-        retention.open(ROOM);
+        retention.close(ROOM, SESSION, SESSION);
+        retention.open(ROOM, SESSION, SESSION);
+        retention.open(ROOM, SESSION, SESSION);
         assert!(retention.evictable([room.clone()].iter()).is_empty());
-        retention.close(ROOM);
+        retention.close(ROOM, SESSION, SESSION);
         assert!(retention.open_views.is_empty());
     }
 
     #[test]
-    fn retention_clear_keeps_views_of_the_old_session_paired() {
+    fn retention_ignores_views_of_a_replaced_session() {
+        const NEXT: u64 = SESSION + 1;
         let mut retention = MainTimelineRetention::default();
-        retention.open(ROOM);
-        retention.clear();
-        retention.close(ROOM);
-        retention.open(ROOM);
+        let room = ROOM.to_owned();
+        retention.open(ROOM, SESSION, SESSION);
+        retention.clear(NEXT);
+        retention.close(ROOM, SESSION, NEXT);
+        retention.open(ROOM, NEXT, NEXT);
+        retention.close(ROOM, NEXT, NEXT);
+        assert!(retention.open_views.is_empty());
+        retention.forget(ROOM);
+        assert_eq!(retention.evictable([room.clone()].iter()), vec![room]);
+    }
+
+    #[test]
+    fn retention_drops_balances_counted_before_the_next_session_is_installed() {
+        const NEXT: u64 = SESSION + 1;
+        let mut retention = MainTimelineRetention::default();
+        retention.clear(SESSION);
+        retention.open(ROOM, SESSION, SESSION);
+        retention.open(OTHER_ROOM, NEXT, NEXT);
+        assert!(!retention.is_shown(ROOM));
+        assert!(!retention.recent.contains(&ROOM.to_owned()));
+        assert!(retention.is_shown(OTHER_ROOM));
+    }
+
+    #[test]
+    fn retention_ignores_a_stale_open() {
+        const NEXT: u64 = SESSION + 1;
+        let mut retention = MainTimelineRetention::default();
+        retention.clear(NEXT);
+        retention.open(ROOM, SESSION, NEXT);
+        assert!(retention.open_views.is_empty());
+        assert!(retention.recent.is_empty());
+
+        retention.open(ROOM, NEXT, NEXT);
+        retention.close(ROOM, SESSION, NEXT);
         assert!(retention.is_shown(ROOM));
-        assert!(retention.recent.contains(&ROOM.to_owned()));
+    }
+
+    #[test]
+    fn retention_pairs_a_close_that_overtakes_its_open_after_a_session_switch() {
+        const NEXT: u64 = SESSION + 1;
+        let mut retention = MainTimelineRetention::default();
+        retention.open(ROOM, SESSION, SESSION);
+        retention.clear(NEXT);
+        retention.close(ROOM, NEXT, NEXT);
+        retention.open(ROOM, NEXT, NEXT);
+        assert!(retention.open_views.is_empty());
     }
 
     #[test]
