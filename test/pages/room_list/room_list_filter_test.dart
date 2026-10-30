@@ -49,11 +49,10 @@ void main() {
     expect(idsMatching(RoomListFilter.direct), ['!direct']);
   });
 
-  test('counts every selectable filter', () {
+  test('counts only the unread and mention filters', () {
     expect(RoomListFilter.countsOf(rooms), {
       RoomListFilter.unread: 3,
       RoomListFilter.mentions: 1,
-      RoomListFilter.direct: 1,
     });
   });
 }

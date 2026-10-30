@@ -9,8 +9,10 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
+import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/notification_coordinator.dart';
@@ -210,12 +212,23 @@ void main() {
 
   final markedDot = find.byKey(const ValueKey('roomTileMarkedUnreadDot'));
 
+  Finder listedRoom(String name) =>
+      find.descendant(of: find.byType(RoomTile), matching: find.text(name));
+
+  String? shownRoomId(WidgetTester tester) {
+    final chatRoom = find.byType(ChatRoomPage);
+    return chatRoom.evaluate().isEmpty
+        ? null
+        : tester.widget<ChatRoomPage>(chatRoom).roomId;
+  }
+
   testWidgets('filters narrow the list and show their counts', (tester) async {
     await pumpPage(tester);
 
     expect(chipText(tester, RoomListFilter.unread), 'Unread 2');
     expect(chipText(tester, RoomListFilter.mentions), 'Mentions 1');
-    expect(chipText(tester, RoomListFilter.direct), 'Direct 1');
+    // The number of direct chats is not news, so that chip has no count.
+    expect(chipText(tester, RoomListFilter.direct), 'Direct');
 
     await selectFilter(tester, RoomListFilter.unread);
     expect(find.text('General'), findsOneWidget);
@@ -342,29 +355,21 @@ void main() {
       // The empty chat sends no read receipt, so opening clears the mark.
       expect(native.markedRead, isEmpty);
       expect(native.markedUnread, [('!archive:localhost', false)]);
+      // Reading the room drops it out of the filter right away; in two-pane
+      // its chat stays open beside the list.
+      expect(listedRoom('Archive'), findsNothing);
       if (width >= 1000) {
-        // The open room stays listed and cannot be marked while shown.
-        expect(find.text('Archive'), findsWidgets);
-        await tester.longPress(find.text('Archive').first);
-        await tester.pumpAndSettle();
-        expect(find.text('Mark as unread'), findsNothing);
-        await tester.tapAt(Offset.zero);
-        await tester.pumpAndSettle();
+        expect(shownRoomId(tester), '!archive:localhost');
       } else {
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await tester.pumpAndSettle();
       }
 
-      // Reading the room cleared the synced flag; once the room is no longer
-      // open it drops out of the filter in single-pane, and stays only as the
-      // selection in two-pane.
       native.emitSummary(_room('Archive'));
       await tester.pumpAndSettle();
       expect(markedDot, findsNothing);
       expect(chipText(tester, RoomListFilter.unread), 'Unread 2');
-      if (width < 1000) {
-        expect(find.text('Archive'), findsNothing);
-      }
+      expect(listedRoom('Archive'), findsNothing);
     });
   }
 
@@ -408,5 +413,116 @@ void main() {
 
     expect(markedDot, findsNothing);
     expect(chipText(tester, RoomListFilter.unread), 'Unread 2');
+  });
+
+  bool isHighlighted(WidgetTester tester, String name) {
+    final tile = find.ancestor(
+      of: listedRoom(name),
+      matching: find.byType(AnimatedContainer),
+    );
+    final decoration =
+        tester.widget<AnimatedContainer>(tile.first).decoration!
+            as ShapeDecoration;
+    return decoration.color!.a > 0;
+  }
+
+  bool hasFocus(WidgetTester tester, String name) =>
+      Focus.of(tester.element(listedRoom(name))).hasFocus;
+
+  testWidgets('the open room leaves a filter it no longer matches (two-pane)', (
+    tester,
+  ) async {
+    await pumpPage(tester, width: 1200);
+    await selectFilter(tester, RoomListFilter.unread);
+
+    await tester.tap(listedRoom('General'));
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!general:localhost');
+    expect(listedRoom('General'), findsNothing);
+    expect(isHighlighted(tester, 'Design'), isFalse);
+
+    await tester.tap(listedRoom('Design'));
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!design:localhost');
+    expect(find.text('No unread chats'), findsOneWidget);
+
+    await selectFilter(tester, RoomListFilter.unread);
+    expect(shownRoomId(tester), '!design:localhost');
+    expect(isHighlighted(tester, 'Design'), isTrue);
+    expect(isHighlighted(tester, 'General'), isFalse);
+  });
+
+  testWidgets('the room list comes back filtered after leaving a room '
+      '(single-pane)', (tester) async {
+    await pumpPage(tester);
+    await selectFilter(tester, RoomListFilter.unread);
+
+    await tester.tap(listedRoom('General'));
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!general:localhost');
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), isNull);
+    expect(listedRoom('General'), findsNothing);
+
+    await tester.tap(listedRoom('Design'));
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!design:localhost');
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('No unread chats'), findsOneWidget);
+  });
+
+  for (final width in [500.0, 1200.0]) {
+    final layout = width < 1000 ? 'single-pane' : 'two-pane';
+    testWidgets('focus moves on when the room opened from the keyboard leaves '
+        'the filter ($layout)', (tester) async {
+      await pumpPage(tester, width: width);
+      native.emitSummary(_room('Archive', unread: 1));
+      await tester.pumpAndSettle();
+      await selectFilter(tester, RoomListFilter.unread);
+      expect(listedRoom('Archive'), findsOneWidget);
+
+      Focus.of(tester.element(listedRoom('Design'))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(shownRoomId(tester), '!design:localhost');
+      if (width < 1000) {
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+      }
+
+      // Archive moved up into Design's place in the list.
+      expect(listedRoom('Design'), findsNothing);
+      expect(hasFocus(tester, 'Archive'), isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(hasFocus(tester, 'General'), isTrue);
+    });
+  }
+
+  testWidgets('a focused room keeps focus when another one leaves the filter '
+      'above it', (tester) async {
+    await pumpPage(tester, width: 1200);
+    native.emitSummary(_room('Archive', unread: 1));
+    await tester.pumpAndSettle();
+    await selectFilter(tester, RoomListFilter.unread);
+
+    Focus.of(tester.element(listedRoom('Design'))).requestFocus();
+    await tester.pump();
+    await tester.tap(listedRoom('General'));
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!general:localhost');
+
+    // Design moved up into General's place and kept its focus.
+    expect(listedRoom('General'), findsNothing);
+    expect(hasFocus(tester, 'Design'), isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(hasFocus(tester, 'Archive'), isTrue);
   });
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
@@ -74,6 +75,7 @@ class _RoomListPageState extends State<RoomListPage> {
       <String, RoomNotificationMode>{};
   final Map<String, bool> _markedUnreadOverrides = <String, bool>{};
   final Map<String, GlobalKey> _responsiveChatRoomKeys = <String, GlobalKey>{};
+  final Map<String, FocusNode> _roomTileFocusNodes = <String, FocusNode>{};
   String _searchQuery = '';
   RoomListFilter _filter = RoomListFilter.all;
   List<RoomSummary>? _filterCountsSource;
@@ -506,41 +508,76 @@ class _RoomListPageState extends State<RoomListPage> {
 
   Widget _buildRoomList({required bool isTwoPane}) {
     final sortedRooms = _sortedRoomsOf(_filteredRooms);
+    final indexByRoomId = {
+      for (final (index, room) in sortedRooms.indexed) room.id: index,
+    };
 
     return ListView.builder(
       controller: _roomListScrollController,
       physics: _roomListScrollPhysics,
       itemCount: sortedRooms.length,
+      // A row that moves keeps its element, and with it its focus, instead of
+      // being rebuilt from scratch at its new index.
+      findChildIndexCallback: (key) =>
+          key is ValueKey<String> ? indexByRoomId[key.value] : null,
       itemBuilder: (context, index) {
         final room = sortedRooms[index];
 
-        return _SelectableRoomTile(
+        return _RoomTileFocusHandoff(
           key: ValueKey(room.id),
-          room: room,
-          isSelected: isTwoPane && room.id == _selectedRoomId,
-          onPinToggle: () => _togglePin(room.id),
-          onDirectToggle: () => _toggleDirect(room.id),
-          onMuteToggle: () => _toggleMute(room.id),
-          onMarkUnreadToggle: isTwoPane && room.id == _selectedRoomId
-              ? null
-              : () => _toggleMarkedUnread(room.id),
-          onTap: room.isInvited
-              ? null
-              : () => _openRoom(room, isTwoPane: isTwoPane),
-          onAcceptInvite: room.isInvited ? () => _acceptInvite(room.id) : null,
-          onRejectInvite: room.isInvited ? () => _rejectInvite(room.id) : null,
-          onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
-          isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
-          isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
-          isPinActionPending: _pendingPinRoomIds.contains(room.id),
-          isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
-          isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
-          isMarkUnreadActionPending: _pendingMarkUnreadRoomIds.contains(
-            room.id,
+          roomId: room.id,
+          index: index,
+          focusNodes: _roomTileFocusNodes,
+          onRemovedWhileFocused: _handOffRoomTileFocus,
+          child: _SelectableRoomTile(
+            room: room,
+            isSelected: isTwoPane && room.id == _selectedRoomId,
+            onPinToggle: () => _togglePin(room.id),
+            onDirectToggle: () => _toggleDirect(room.id),
+            onMuteToggle: () => _toggleMute(room.id),
+            onMarkUnreadToggle: isTwoPane && room.id == _selectedRoomId
+                ? null
+                : () => _toggleMarkedUnread(room.id),
+            onTap: room.isInvited
+                ? null
+                : () => _openRoom(room, isTwoPane: isTwoPane),
+            onAcceptInvite: room.isInvited
+                ? () => _acceptInvite(room.id)
+                : null,
+            onRejectInvite: room.isInvited
+                ? () => _rejectInvite(room.id)
+                : null,
+            onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
+            isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
+            isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
+            isPinActionPending: _pendingPinRoomIds.contains(room.id),
+            isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
+            isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
+            isMarkUnreadActionPending: _pendingMarkUnreadRoomIds.contains(
+              room.id,
+            ),
           ),
         );
       },
     );
+  }
+
+  /// Moves focus to the tile that took over [index] once the focused room
+  /// [roomId] left the list, e.g. because opening it dropped it out of the
+  /// active filter.
+  void _handOffRoomTileFocus(String roomId, int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final rooms = _sortedRoomsOf(_filteredRooms);
+      if (rooms.isEmpty || rooms.any((room) => room.id == roomId)) {
+        return;
+      }
+      final nextRoomId = rooms[min(index, rooms.length - 1)].id;
+      _roomTileFocusNodes[nextRoomId]?.traversalDescendants.firstOrNull
+          ?.requestFocus();
+    });
   }
 
   Future<void> _acceptInvite(String roomId) => _runInviteAction(
@@ -807,8 +844,8 @@ class _RoomListPageState extends State<RoomListPage> {
     });
   }
 
-  /// The open room stays listed even once reading it drops it out of the
-  /// active filter, so the selection does not vanish from under the user.
+  /// The open room follows the filter like any other: once reading it drops
+  /// it out, it leaves the list while its chat stays open.
   List<RoomSummary> _filterRooms(String query) {
     final normalizedQuery = query.trim().toLowerCase();
     if (normalizedQuery.isEmpty && _filter == RoomListFilter.all) {
@@ -818,8 +855,7 @@ class _RoomListPageState extends State<RoomListPage> {
     return _rooms
         .where(
           (room) =>
-              _matchesSearch(room, normalizedQuery) &&
-              (_filter.matches(room) || room.id == _selectedRoomId),
+              _matchesSearch(room, normalizedQuery) && _filter.matches(room),
         )
         .toList();
   }
@@ -1515,6 +1551,60 @@ class _SpacesIcon extends StatelessWidget {
   }
 }
 
+/// Reports a room tile that leaves the list while it holds focus, which would
+/// otherwise drop focus back to the top of the page and lose the keyboard
+/// user's place in the list.
+class _RoomTileFocusHandoff extends StatefulWidget {
+  final String roomId;
+  final int index;
+  final Map<String, FocusNode> focusNodes;
+  final void Function(String roomId, int index) onRemovedWhileFocused;
+  final Widget child;
+
+  const _RoomTileFocusHandoff({
+    super.key,
+    required this.roomId,
+    required this.index,
+    required this.focusNodes,
+    required this.onRemovedWhileFocused,
+    required this.child,
+  });
+
+  @override
+  State<_RoomTileFocusHandoff> createState() => _RoomTileFocusHandoffState();
+}
+
+class _RoomTileFocusHandoffState extends State<_RoomTileFocusHandoff> {
+  final _focusNode = FocusNode(canRequestFocus: false, skipTraversal: true);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNodes[widget.roomId] = _focusNode;
+  }
+
+  @override
+  void deactivate() {
+    if (_focusNode.hasFocus) {
+      widget.onRemovedWhileFocused(widget.roomId, widget.index);
+    }
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    if (widget.focusNodes[widget.roomId] == _focusNode) {
+      widget.focusNodes.remove(widget.roomId);
+    }
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Focus(focusNode: _focusNode, child: widget.child);
+}
+
 class _SelectableRoomTile extends StatelessWidget {
   final RoomSummary room;
   final bool isSelected;
@@ -1534,7 +1624,6 @@ class _SelectableRoomTile extends StatelessWidget {
   final bool isMarkUnreadActionPending;
 
   const _SelectableRoomTile({
-    super.key,
     required this.room,
     required this.isSelected,
     required this.onPinToggle,
