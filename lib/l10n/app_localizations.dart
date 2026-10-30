@@ -4545,48 +4545,6 @@ abstract class AppLocalizations {
   /// **'Mention'**
   String get messageAvatarMention;
 
-  /// Tab of an emoji category in the reaction picker.
-  ///
-  /// In en, this message translates to:
-  /// **'Smileys'**
-  String get emojiCategorySmileys;
-
-  /// Tab of an emoji category in the reaction picker.
-  ///
-  /// In en, this message translates to:
-  /// **'People'**
-  String get emojiCategoryPeople;
-
-  /// Tab of an emoji category in the reaction picker.
-  ///
-  /// In en, this message translates to:
-  /// **'Heart'**
-  String get emojiCategoryHeart;
-
-  /// Tab of an emoji category in the reaction picker.
-  ///
-  /// In en, this message translates to:
-  /// **'Animals'**
-  String get emojiCategoryAnimals;
-
-  /// Tab of an emoji category in the reaction picker.
-  ///
-  /// In en, this message translates to:
-  /// **'Food'**
-  String get emojiCategoryFood;
-
-  /// Tab of an emoji category in the reaction picker.
-  ///
-  /// In en, this message translates to:
-  /// **'Activities'**
-  String get emojiCategoryActivities;
-
-  /// Tab of an emoji category in the reaction picker.
-  ///
-  /// In en, this message translates to:
-  /// **'Objects'**
-  String get emojiCategoryObjects;
-
   /// No description provided for @messageFileSendFailed.
   ///
   /// In en, this message translates to:
@@ -5972,6 +5930,234 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t update the unread mark'**
   String get roomListMarkUnreadFailed;
+
+  /// No description provided for @emojiGroupSmileysAndEmotion.
+  ///
+  /// In en, this message translates to:
+  /// **'Smileys & emotion'**
+  String get emojiGroupSmileysAndEmotion;
+
+  /// No description provided for @emojiGroupPeopleAndBody.
+  ///
+  /// In en, this message translates to:
+  /// **'People & body'**
+  String get emojiGroupPeopleAndBody;
+
+  /// No description provided for @emojiGroupAnimalsAndNature.
+  ///
+  /// In en, this message translates to:
+  /// **'Animals & nature'**
+  String get emojiGroupAnimalsAndNature;
+
+  /// No description provided for @emojiGroupFoodAndDrink.
+  ///
+  /// In en, this message translates to:
+  /// **'Food & drink'**
+  String get emojiGroupFoodAndDrink;
+
+  /// No description provided for @emojiGroupTravelAndPlaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Travel & places'**
+  String get emojiGroupTravelAndPlaces;
+
+  /// No description provided for @emojiGroupActivities.
+  ///
+  /// In en, this message translates to:
+  /// **'Activities'**
+  String get emojiGroupActivities;
+
+  /// No description provided for @emojiGroupObjects.
+  ///
+  /// In en, this message translates to:
+  /// **'Objects'**
+  String get emojiGroupObjects;
+
+  /// No description provided for @emojiGroupSymbols.
+  ///
+  /// In en, this message translates to:
+  /// **'Symbols'**
+  String get emojiGroupSymbols;
+
+  /// No description provided for @emojiSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search emoji'**
+  String get emojiSearchHint;
+
+  /// No description provided for @emojiSearchNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No emoji found'**
+  String get emojiSearchNoResults;
+
+  /// No description provided for @emojiSkinTones.
+  ///
+  /// In en, this message translates to:
+  /// **'Skin tones'**
+  String get emojiSkinTones;
+
+  /// Picker tab of the user's own emoji; short.
+  ///
+  /// In en, this message translates to:
+  /// **'My emoji'**
+  String get customEmojiTab;
+
+  /// No description provided for @customEmojiTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'My emoji'**
+  String get customEmojiTitle;
+
+  /// No description provided for @customEmojiEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add emoji that aren\'t in the picker, such as flags'**
+  String get customEmojiEmptyHint;
+
+  /// No description provided for @customEmojiAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add emoji'**
+  String get customEmojiAdd;
+
+  /// No description provided for @customEmojiAddToMine.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to my emoji'**
+  String get customEmojiAddToMine;
+
+  /// No description provided for @customEmojiAlreadyMine.
+  ///
+  /// In en, this message translates to:
+  /// **'In my emoji'**
+  String get customEmojiAlreadyMine;
+
+  /// No description provided for @customEmojiRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename'**
+  String get customEmojiRename;
+
+  /// No description provided for @customEmojiMoveToFront.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to front'**
+  String get customEmojiMoveToFront;
+
+  /// No description provided for @customEmojiUndo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get customEmojiUndo;
+
+  /// No description provided for @customEmojiInputHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Type or paste emoji'**
+  String get customEmojiInputHint;
+
+  /// Chip status in the add dialog for text that is not an emoji.
+  ///
+  /// In en, this message translates to:
+  /// **'Not an emoji'**
+  String get customEmojiNotEmoji;
+
+  /// Chip status in the add dialog for an emoji already in My emoji.
+  ///
+  /// In en, this message translates to:
+  /// **'Added'**
+  String get customEmojiAlreadyAdded;
+
+  /// No description provided for @customEmojiLabelHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Name or keywords (optional)'**
+  String get customEmojiLabelHint;
+
+  /// No description provided for @customEmojiAddButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get customEmojiAddButton;
+
+  /// No description provided for @customEmojiEditHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag to reorder'**
+  String get customEmojiEditHint;
+
+  /// Inline note after removing one of the user's own emoji, next to an undo button.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed {emoji}'**
+  String customEmojiRemoved(String emoji);
+
+  /// Shown where adding is disabled because the list is full.
+  ///
+  /// In en, this message translates to:
+  /// **'My emoji can hold up to {max} emoji'**
+  String customEmojiFull(int max);
+
+  /// Shown in the add dialog when the entered emoji would not fit.
+  ///
+  /// In en, this message translates to:
+  /// **'Only {remaining} more can be added (up to {max})'**
+  String customEmojiTooMany(int remaining, int max);
+
+  /// Setting of the skin tone the emoji picker applies to emoji that take one.
+  ///
+  /// In en, this message translates to:
+  /// **'Default skin tone'**
+  String get settingsEmojiSkinTone;
+
+  /// No description provided for @settingsEmojiSkinToneDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Long-press or right-click an emoji in the picker for other tones'**
+  String get settingsEmojiSkinToneDescription;
+
+  /// No description provided for @settingsEmojiSkinToneSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save skin tone setting'**
+  String get settingsEmojiSkinToneSaveFailed;
+
+  /// No description provided for @emojiSkinToneNone.
+  ///
+  /// In en, this message translates to:
+  /// **'Default (yellow)'**
+  String get emojiSkinToneNone;
+
+  /// No description provided for @emojiSkinToneLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get emojiSkinToneLight;
+
+  /// No description provided for @emojiSkinToneMediumLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Medium-light'**
+  String get emojiSkinToneMediumLight;
+
+  /// No description provided for @emojiSkinToneMedium.
+  ///
+  /// In en, this message translates to:
+  /// **'Medium'**
+  String get emojiSkinToneMedium;
+
+  /// No description provided for @emojiSkinToneMediumDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Medium-dark'**
+  String get emojiSkinToneMediumDark;
+
+  /// No description provided for @emojiSkinToneDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get emojiSkinToneDark;
 }
 
 class _AppLocalizationsDelegate

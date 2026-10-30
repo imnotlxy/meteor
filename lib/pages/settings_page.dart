@@ -7,6 +7,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/pages/account_page.dart';
+import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
@@ -17,6 +18,7 @@ import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
+import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
@@ -619,6 +621,25 @@ class _GeneralSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setEmojiSkinTone(
+    BuildContext context,
+    AppSettingsController settings,
+    EmojiSkinTone emojiSkinTone,
+  ) async {
+    try {
+      await settings.setEmojiSkinTone(emojiSkinTone);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsEmojiSkinToneSaveFailed,
+        details: '$error',
+      );
+    }
+  }
+
   Future<void> _setShowMoreErrorMessages(
     BuildContext context,
     AppSettingsController settings,
@@ -732,6 +753,11 @@ class _GeneralSettingsPage extends StatelessWidget {
                 onChanged: (value) =>
                     _setTreatMessagesAsMarkdown(context, settings, value),
               ),
+              _EmojiSkinToneSetting(
+                selected: settings.emojiSkinTone,
+                onSelected: (tone) =>
+                    _setEmojiSkinTone(context, settings, tone),
+              ),
             ],
           ),
           SettingsGroup(
@@ -767,6 +793,61 @@ class _GeneralSettingsPage extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Picks the skin tone of picker emoji and quick reactions, each segment
+/// showing it on a raised hand.
+class _EmojiSkinToneSetting extends StatelessWidget {
+  const _EmojiSkinToneSetting({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final EmojiSkinTone selected;
+  final ValueChanged<EmojiSkinTone> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final hand = EmojiCatalog.entry('✋')!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.back_hand_outlined),
+          title: Text(l10n.settingsEmojiSkinTone),
+          subtitle: Text(l10n.settingsEmojiSkinToneDescription),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: SegmentedButton<EmojiSkinTone>(
+            showSelectedIcon: false,
+            // Six segments leave each one too narrow on phones for the
+            // default padding around a color emoji.
+            style: const ButtonStyle(
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+            segments: [
+              for (final tone in EmojiSkinTone.values)
+                ButtonSegment(
+                  value: tone,
+                  tooltip: tone.label(l10n),
+                  icon: Semantics(
+                    label: tone.label(l10n),
+                    excludeSemantics: true,
+                    child: EmojiGlyph(hand.withSkinTone(tone), size: 20),
+                  ),
+                ),
+            ],
+            selected: {selected},
+            onSelectionChanged: (selection) => onSelected(selection.single),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1364,3 +1445,6 @@ class _LogoutButton extends StatelessWidget {
     );
   }
 }
+
+@visibleForTesting
+Widget generalSettingsPageForTesting() => const _GeneralSettingsPage();

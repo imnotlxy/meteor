@@ -2733,27 +2733,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageAvatarMention => 'Mention';
 
   @override
-  String get emojiCategorySmileys => 'Smileys';
-
-  @override
-  String get emojiCategoryPeople => 'People';
-
-  @override
-  String get emojiCategoryHeart => 'Heart';
-
-  @override
-  String get emojiCategoryAnimals => 'Animals';
-
-  @override
-  String get emojiCategoryFood => 'Food';
-
-  @override
-  String get emojiCategoryActivities => 'Activities';
-
-  @override
-  String get emojiCategoryObjects => 'Objects';
-
-  @override
   String get messageFileSendFailed => 'Could not send file';
 
   @override
@@ -3749,6 +3728,129 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomListMarkUnreadFailed => 'Couldn\'t update the unread mark';
+
+  @override
+  String get emojiGroupSmileysAndEmotion => 'Smileys & emotion';
+
+  @override
+  String get emojiGroupPeopleAndBody => 'People & body';
+
+  @override
+  String get emojiGroupAnimalsAndNature => 'Animals & nature';
+
+  @override
+  String get emojiGroupFoodAndDrink => 'Food & drink';
+
+  @override
+  String get emojiGroupTravelAndPlaces => 'Travel & places';
+
+  @override
+  String get emojiGroupActivities => 'Activities';
+
+  @override
+  String get emojiGroupObjects => 'Objects';
+
+  @override
+  String get emojiGroupSymbols => 'Symbols';
+
+  @override
+  String get emojiSearchHint => 'Search emoji';
+
+  @override
+  String get emojiSearchNoResults => 'No emoji found';
+
+  @override
+  String get emojiSkinTones => 'Skin tones';
+
+  @override
+  String get customEmojiTab => 'My emoji';
+
+  @override
+  String get customEmojiTitle => 'My emoji';
+
+  @override
+  String get customEmojiEmptyHint =>
+      'Add emoji that aren\'t in the picker, such as flags';
+
+  @override
+  String get customEmojiAdd => 'Add emoji';
+
+  @override
+  String get customEmojiAddToMine => 'Add to my emoji';
+
+  @override
+  String get customEmojiAlreadyMine => 'In my emoji';
+
+  @override
+  String get customEmojiRename => 'Rename';
+
+  @override
+  String get customEmojiMoveToFront => 'Move to front';
+
+  @override
+  String get customEmojiUndo => 'Undo';
+
+  @override
+  String get customEmojiInputHint => 'Type or paste emoji';
+
+  @override
+  String get customEmojiNotEmoji => 'Not an emoji';
+
+  @override
+  String get customEmojiAlreadyAdded => 'Added';
+
+  @override
+  String get customEmojiLabelHint => 'Name or keywords (optional)';
+
+  @override
+  String get customEmojiAddButton => 'Add';
+
+  @override
+  String get customEmojiEditHint => 'Drag to reorder';
+
+  @override
+  String customEmojiRemoved(String emoji) {
+    return 'Removed $emoji';
+  }
+
+  @override
+  String customEmojiFull(int max) {
+    return 'My emoji can hold up to $max emoji';
+  }
+
+  @override
+  String customEmojiTooMany(int remaining, int max) {
+    return 'Only $remaining more can be added (up to $max)';
+  }
+
+  @override
+  String get settingsEmojiSkinTone => 'Default skin tone';
+
+  @override
+  String get settingsEmojiSkinToneDescription =>
+      'Long-press or right-click an emoji in the picker for other tones';
+
+  @override
+  String get settingsEmojiSkinToneSaveFailed =>
+      'Could not save skin tone setting';
+
+  @override
+  String get emojiSkinToneNone => 'Default (yellow)';
+
+  @override
+  String get emojiSkinToneLight => 'Light';
+
+  @override
+  String get emojiSkinToneMediumLight => 'Medium-light';
+
+  @override
+  String get emojiSkinToneMedium => 'Medium';
+
+  @override
+  String get emojiSkinToneMediumDark => 'Medium-dark';
+
+  @override
+  String get emojiSkinToneDark => 'Dark';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -6373,27 +6475,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageAvatarMention => '提及';
 
   @override
-  String get emojiCategorySmileys => '笑脸';
-
-  @override
-  String get emojiCategoryPeople => '人物';
-
-  @override
-  String get emojiCategoryHeart => '爱心';
-
-  @override
-  String get emojiCategoryAnimals => '动物';
-
-  @override
-  String get emojiCategoryFood => '食物';
-
-  @override
-  String get emojiCategoryActivities => '活动';
-
-  @override
-  String get emojiCategoryObjects => '物品';
-
-  @override
   String get messageFileSendFailed => '无法发送文件';
 
   @override
@@ -7362,4 +7443,124 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomListMarkUnreadFailed => '无法更新未读标记';
+
+  @override
+  String get emojiGroupSmileysAndEmotion => '笑脸与情感';
+
+  @override
+  String get emojiGroupPeopleAndBody => '人物与身体';
+
+  @override
+  String get emojiGroupAnimalsAndNature => '动物与自然';
+
+  @override
+  String get emojiGroupFoodAndDrink => '食物与饮料';
+
+  @override
+  String get emojiGroupTravelAndPlaces => '旅行与地点';
+
+  @override
+  String get emojiGroupActivities => '活动';
+
+  @override
+  String get emojiGroupObjects => '物品';
+
+  @override
+  String get emojiGroupSymbols => '符号';
+
+  @override
+  String get emojiSearchHint => '搜索 emoji';
+
+  @override
+  String get emojiSearchNoResults => '没有找到 emoji';
+
+  @override
+  String get emojiSkinTones => '肤色';
+
+  @override
+  String get customEmojiTab => '我的';
+
+  @override
+  String get customEmojiTitle => '我的 emoji';
+
+  @override
+  String get customEmojiEmptyHint => '添加选择器里没有的 emoji，例如国旗';
+
+  @override
+  String get customEmojiAdd => '添加 emoji';
+
+  @override
+  String get customEmojiAddToMine => '添加到我的 emoji';
+
+  @override
+  String get customEmojiAlreadyMine => '已在我的 emoji 中';
+
+  @override
+  String get customEmojiRename => '修改名称';
+
+  @override
+  String get customEmojiMoveToFront => '移到最前';
+
+  @override
+  String get customEmojiUndo => '撤销';
+
+  @override
+  String get customEmojiInputHint => '输入或粘贴 emoji';
+
+  @override
+  String get customEmojiNotEmoji => '这不是 emoji';
+
+  @override
+  String get customEmojiAlreadyAdded => '已添加';
+
+  @override
+  String get customEmojiLabelHint => '名称或关键词（可选）';
+
+  @override
+  String get customEmojiAddButton => '添加';
+
+  @override
+  String get customEmojiEditHint => '拖动以调整顺序';
+
+  @override
+  String customEmojiRemoved(String emoji) {
+    return '已移除 $emoji';
+  }
+
+  @override
+  String customEmojiFull(int max) {
+    return '我的 emoji 最多保存 $max 个';
+  }
+
+  @override
+  String customEmojiTooMany(int remaining, int max) {
+    return '最多保存 $max 个，还能添加 $remaining 个';
+  }
+
+  @override
+  String get settingsEmojiSkinTone => '默认肤色';
+
+  @override
+  String get settingsEmojiSkinToneDescription => '在选择器中长按或右键单击 emoji 可选择其他肤色';
+
+  @override
+  String get settingsEmojiSkinToneSaveFailed => '无法保存肤色设置';
+
+  @override
+  String get emojiSkinToneNone => '默认（黄色）';
+
+  @override
+  String get emojiSkinToneLight => '浅肤色';
+
+  @override
+  String get emojiSkinToneMediumLight => '中等偏浅肤色';
+
+  @override
+  String get emojiSkinToneMedium => '中等肤色';
+
+  @override
+  String get emojiSkinToneMediumDark => '中等偏深肤色';
+
+  @override
+  String get emojiSkinToneDark => '深肤色';
 }

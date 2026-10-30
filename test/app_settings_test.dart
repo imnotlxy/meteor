@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/models/custom_emoji.dart';
+import 'package:meteor/unicode/emoji_catalog.dart';
 
 void main() {
   late Directory dataDir;
@@ -60,6 +62,20 @@ void main() {
     final restored = AppSettingsController(dataDir: dataDir.path);
     await restored.load();
     expect(restored.treatMessagesAsMarkdown, isTrue);
+  });
+
+  test('emoji skin tone defaults to yellow and is persisted', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.emojiSkinTone, EmojiSkinTone.none);
+
+    await settings.setEmojiSkinTone(EmojiSkinTone.mediumDark);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['emojiSkinTone'], 'mediumDark');
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.emojiSkinTone, EmojiSkinTone.mediumDark);
   });
 
   test('online status is shared by default and the choice persists', () async {
@@ -312,5 +328,51 @@ void main() {
       expect(settings.themeMode, ThemeMode.dark);
       expect(settings.usePureBackground, isTrue);
     });
+  });
+
+  test('my emoji are persisted in order and restored', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    settings.customEmoji.add(const [
+      CustomEmoji('🇨🇳', label: 'home'),
+      CustomEmoji('🇯🇵'),
+    ]);
+    settings.customEmoji.move('🇯🇵', 0);
+    await settings.pendingSave;
+
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['customEmoji'], [
+      {'emoji': '🇯🇵'},
+      {'emoji': '🇨🇳', 'label': 'home'},
+    ]);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.customEmoji.value, const [
+      CustomEmoji('🇯🇵'),
+      CustomEmoji('🇨🇳', label: 'home'),
+    ]);
+  });
+
+  test('changing my emoji does not notify settings listeners', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    var notified = 0;
+    settings.addListener(() => notified++);
+
+    settings.customEmoji.add(const [CustomEmoji('🇨🇳')]);
+    await settings.pendingSave;
+    expect(notified, 0);
+  });
+
+  test('a failed write of my emoji keeps them in memory', () async {
+    final blocker = File('${dataDir.path}/not_a_directory');
+    await blocker.writeAsString('');
+    final settings = AppSettingsController(dataDir: blocker.path);
+    await settings.load();
+
+    settings.customEmoji.add(const [CustomEmoji('🇨🇳')]);
+    await settings.pendingSave.then((_) {}, onError: (_) {});
+    expect(settings.customEmoji.value, const [CustomEmoji('🇨🇳')]);
   });
 }

@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
@@ -144,5 +148,115 @@ void main() {
       ('mxc://localhost/chip-tap', ':blob_wave:'),
       ('😂', null),
     ]);
+  });
+
+  testWidgets('keeps an emoji reaction in my emoji from its menu', (
+    tester,
+  ) async {
+    final dataDir = Directory.systemTemp.createTempSync('meteor_chips_test');
+    addTearDown(() => dataDir.deleteSync(recursive: true));
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    addTearDown(settings.dispose);
+
+    await tester.pumpWidget(
+      AppSettingsScope(
+        controller: settings,
+        child: buildChips(const [
+          ChatMessageReaction(key: '🇨🇳', count: 2),
+          ChatMessageReaction(key: 'not emoji', count: 1),
+        ]),
+      ),
+    );
+
+    await tester.longPress(find.text('not emoji'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to my emoji'), findsNothing);
+    reacted.clear();
+
+    await tester.longPress(find.text('🇨🇳'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add to my emoji'));
+    await tester.pumpAndSettle();
+    expect(settings.customEmoji.value, const [CustomEmoji('🇨🇳')]);
+    expect(reacted, isEmpty);
+
+    await tester.longPress(find.text('🇨🇳'));
+    await tester.pumpAndSettle();
+    expect(find.text('In my emoji'), findsOneWidget);
+    await tester.tap(find.text('In my emoji'));
+    await tester.pumpAndSettle();
+    expect(settings.customEmoji.value, hasLength(1));
+  });
+
+  group('quick reactions', () {
+    Future<Object?> pickQuickReaction(
+      WidgetTester tester, {
+      required EmojiSkinTone skinTone,
+      required String tap,
+    }) async {
+      Object? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                picked = await Navigator.of(context).push<Object>(
+                  MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                      body: Center(
+                        child: quickReactionMenuRowForTesting(
+                          skinTone: skinTone,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(tap));
+      await tester.pumpAndSettle();
+      return picked;
+    }
+
+    testWidgets('show and send the default skin tone where emoji take one', (
+      tester,
+    ) async {
+      final picked = await pickQuickReaction(
+        tester,
+        skinTone: EmojiSkinTone.mediumDark,
+        tap: '👍🏾',
+      );
+
+      expect(picked, '👍🏾');
+    });
+
+    testWidgets('keep emoji without skin tones as they are', (tester) async {
+      final picked = await pickQuickReaction(
+        tester,
+        skinTone: EmojiSkinTone.light,
+        tap: '😂',
+      );
+
+      expect(picked, '😂');
+    });
+
+    testWidgets('use the yellow emoji without a default skin tone', (
+      tester,
+    ) async {
+      final picked = await pickQuickReaction(
+        tester,
+        skinTone: EmojiSkinTone.none,
+        tap: '🙏',
+      );
+
+      expect(picked, '🙏');
+    });
   });
 }

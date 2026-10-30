@@ -1041,7 +1041,12 @@ class _MessageBubble extends StatelessWidget {
       pointerPosition: fromPointer ? position : null,
       alignEnd: message.isMe,
       reactionBar: message.eventId != null && !message.isSystem
-          ? _QuickReactionMenuRow(isReactionPending: _isReactionPending)
+          ? _QuickReactionMenuRow(
+              skinTone:
+                  AppSettingsScope.maybeRead(context)?.emojiSkinTone ??
+                  EmojiSkinTone.none,
+              isReactionPending: _isReactionPending,
+            )
           : null,
       actions: actions.primary.map(entry).toList(),
       moreActions: actions.more.map(entry).toList(),
@@ -1200,7 +1205,7 @@ class _MessageBubble extends StatelessWidget {
       padding: EdgeInsets.zero,
       items: [
         _PlainPopupMenuEntry(
-          height: 420,
+          height: 460,
           padding: EdgeInsets.zero,
           child: _EmojiPickerMenu(
             roomId: roomId,
@@ -1513,14 +1518,20 @@ class _PlainPopupMenuEntryState extends State<_PlainPopupMenuEntry> {
   }
 }
 
+const List<String> _quickReactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
 /// The quick reaction pill of the message context menu. Pops the picked
 /// emoji, or [_ReactionBarAction.moreEmoji] to open the full picker.
 class _QuickReactionMenuRow extends StatelessWidget {
+  final EmojiSkinTone skinTone;
   final bool Function(String emoji) isReactionPending;
 
   static const _buttonSize = 36.0;
 
-  const _QuickReactionMenuRow({required this.isReactionPending});
+  const _QuickReactionMenuRow({
+    required this.skinTone,
+    required this.isReactionPending,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1528,12 +1539,14 @@ class _QuickReactionMenuRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
       children: [
-        for (final emoji in _quickReactionEmojis)
-          _EmojiMenuButton(
+        for (final emoji in _quickReactionEmojis.map(
+          (emoji) => EmojiCatalog.entry(emoji)?.withSkinTone(skinTone) ?? emoji,
+        ))
+          EmojiButton(
             emoji: emoji,
             size: _buttonSize,
             enabled: !isReactionPending(emoji),
-            onSelected: (emoji) => Navigator.of(context).pop(emoji),
+            onPressed: () => Navigator.of(context).pop(emoji),
           ),
         IconButton(
           tooltip: context.l10n.messageMoreEmojis,
@@ -1555,8 +1568,9 @@ class _QuickReactionMenuRow extends StatelessWidget {
   }
 }
 
-/// Reaction picker with the emoji categories and a tab of custom emoji from
-/// the available image packs. Pops the picked emoji or [ImagePackImage].
+/// Reaction picker with the user's own emoji, a tab of custom emoji from
+/// the available image packs, and the Unicode emoji groups. Pops the picked
+/// emoji or [ImagePackImage].
 class _EmojiPickerMenu extends StatelessWidget {
   final String roomId;
   final bool Function(String emoji) isReactionPending;
@@ -1569,122 +1583,47 @@ class _EmojiPickerMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    // The custom tab comes first so it is visible, but emoji stay the default.
-    return DefaultTabController(
-      length: _emojiCategories.length + 1,
-      initialIndex: 1,
-      child: SizedBox(
-        width: 380,
-        height: 420,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
-              child: Row(
-                children: [
-                  Icon(Icons.add_reaction_outlined, color: colorScheme.primary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      context.l10n.messageReactWithEmoji,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: colorScheme.onSurface,
-                      ),
+    final settings = AppSettingsScope.maybeOf(context);
+    return SizedBox(
+      width: 380,
+      height: 460,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 0),
+            child: Row(
+              children: [
+                Icon(Icons.add_reaction_outlined, color: colorScheme.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    context.l10n.messageReactWithEmoji,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: colorScheme.onSurface,
                     ),
                   ),
-                ],
-              ),
-            ),
-            TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              labelColor: colorScheme.primary,
-              unselectedLabelColor: colorScheme.onSurfaceVariant,
-              indicatorColor: colorScheme.primary,
-              tabs: [
-                Tab(text: context.l10n.messageCustomEmojiTab),
-                for (final category in _emojiCategories)
-                  Tab(text: category.kind.label(context.l10n)),
+                ),
               ],
             ),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  _ReactionEmoticonPicker(
-                    roomId: roomId,
-                    isReactionPending: isReactionPending,
-                  ),
-                  for (final category in _emojiCategories)
-                    _EmojiGrid(
-                      emojis: category.emojis,
-                      isReactionPending: isReactionPending,
-                    ),
-                ],
+          ),
+          Expanded(
+            child: EmojiPicker(
+              customEmoji: settings?.customEmoji,
+              skinTone: settings?.emojiSkinTone ?? EmojiSkinTone.none,
+              isEnabled: (emoji) => !isReactionPending(emoji),
+              onSelected: (emoji) => Navigator.of(context).pop(emoji),
+              extraTab: EmojiPickerTab(
+                icon: Icons.image_outlined,
+                label: context.l10n.messageCustomEmojiTab,
+                child: _ReactionEmoticonPicker(
+                  roomId: roomId,
+                  isReactionPending: isReactionPending,
+                ),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EmojiGrid extends StatelessWidget {
-  final List<String> emojis;
-  final bool Function(String emoji) isReactionPending;
-
-  const _EmojiGrid({required this.emojis, required this.isReactionPending});
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.builder(
-      padding: const EdgeInsets.all(12),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 8,
-        mainAxisSpacing: 6,
-        crossAxisSpacing: 6,
-      ),
-      itemCount: emojis.length,
-      itemBuilder: (context, index) {
-        final emoji = emojis[index];
-        return _EmojiMenuButton(
-          emoji: emoji,
-          enabled: !isReactionPending(emoji),
-          onSelected: (emoji) => Navigator.of(context).pop(emoji),
-        );
-      },
-    );
-  }
-}
-
-class _EmojiMenuButton extends StatelessWidget {
-  final String emoji;
-  final bool enabled;
-  final double size;
-  final ValueChanged<String> onSelected;
-
-  const _EmojiMenuButton({
-    required this.emoji,
-    required this.onSelected,
-    this.enabled = true,
-    this.size = 40,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      customBorder: const CircleBorder(),
-      onTap: enabled ? () => onSelected(emoji) : null,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 140),
-        opacity: enabled ? 1 : 0.5,
-        child: SizedBox.square(
-          dimension: size,
-          child: Center(
-            child: EmojiText(emoji, style: TextStyle(fontSize: size * 0.55)),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1724,6 +1663,8 @@ class _MessageReactionChips extends StatelessWidget {
   }
 }
 
+/// A reaction and its count; emoji reactions can be kept in "My emoji"
+/// from a long press or right click, e.g. to react with a flag later.
 class _MessageReactionChip extends StatelessWidget {
   static const double _maxReactionKeyWidth = 96;
 
@@ -1755,6 +1696,10 @@ class _MessageReactionChip extends StatelessWidget {
       const TextStyle(fontSize: 14),
       chatFontScale,
     );
+    final emoji = reaction.isImage ? null : EmojiCatalog.qualify(reaction.key);
+    final customEmoji = emoji == null
+        ? null
+        : AppSettingsScope.maybeRead(context)?.customEmoji;
 
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 140),
@@ -1767,6 +1712,13 @@ class _MessageReactionChip extends StatelessWidget {
           onTap: isPending
               ? null
               : () => onReact(reaction.key, shortcode: reaction.shortcode),
+          onLongPress: customEmoji == null
+              ? null
+              : () => _showMenu(context, customEmoji, null),
+          onSecondaryTapUp: customEmoji == null
+              ? null
+              : (details) =>
+                    _showMenu(context, customEmoji, details.globalPosition),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(
@@ -1808,6 +1760,41 @@ class _MessageReactionChip extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _showMenu(
+    BuildContext context,
+    CustomEmojiController customEmoji,
+    Offset? pointer,
+  ) async {
+    final l10n = context.l10n;
+    final emoji = EmojiCatalog.qualify(reaction.key)!;
+    final box = context.findRenderObject()! as RenderBox;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final anchor = pointer != null
+        ? pointer & Size.zero
+        : box.localToGlobal(Offset.zero) & box.size;
+    final isAdded = customEmoji.contains(emoji);
+    final add = await showPopDialogMenu<bool>(
+      context: context,
+      position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
+      items: [
+        PopDialogMenuItem(
+          value: true,
+          icon: isAdded ? Icons.star : Icons.star_outline,
+          label: isAdded
+              ? l10n.customEmojiAlreadyMine
+              : customEmoji.isFull
+              ? l10n.customEmojiFull(CustomEmojiController.maxCount)
+              : l10n.customEmojiAddToMine,
+          enabled: !isAdded && !customEmoji.isFull,
+        ),
+      ],
+    );
+    if (add ?? false) {
+      customEmoji.add([CustomEmoji(emoji)]);
+    }
   }
 }
 
@@ -1861,6 +1848,10 @@ Widget messageReactionChipsForTesting({
     onReact: onReact,
   );
 }
+
+@visibleForTesting
+Widget quickReactionMenuRowForTesting({required EmojiSkinTone skinTone}) =>
+    _QuickReactionMenuRow(skinTone: skinTone, isReactionPending: (_) => false);
 
 @visibleForTesting
 Widget sendStatusSlotForTesting({

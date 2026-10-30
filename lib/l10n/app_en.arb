@@ -1710,34 +1710,6 @@
   },
   "messageAvatarProfile": "Profile",
   "messageAvatarMention": "Mention",
-  "emojiCategorySmileys": "Smileys",
-  "@emojiCategorySmileys": {
-    "description": "Tab of an emoji category in the reaction picker."
-  },
-  "emojiCategoryPeople": "People",
-  "@emojiCategoryPeople": {
-    "description": "Tab of an emoji category in the reaction picker."
-  },
-  "emojiCategoryHeart": "Heart",
-  "@emojiCategoryHeart": {
-    "description": "Tab of an emoji category in the reaction picker."
-  },
-  "emojiCategoryAnimals": "Animals",
-  "@emojiCategoryAnimals": {
-    "description": "Tab of an emoji category in the reaction picker."
-  },
-  "emojiCategoryFood": "Food",
-  "@emojiCategoryFood": {
-    "description": "Tab of an emoji category in the reaction picker."
-  },
-  "emojiCategoryActivities": "Activities",
-  "@emojiCategoryActivities": {
-    "description": "Tab of an emoji category in the reaction picker."
-  },
-  "emojiCategoryObjects": "Objects",
-  "@emojiCategoryObjects": {
-    "description": "Tab of an emoji category in the reaction picker."
-  },
   "messageFileSendFailed": "Could not send file",
   "messageFileEmpty": "Empty files cannot be sent",
   "messageFileSendTitle": "Send file",
@@ -2600,5 +2572,82 @@
   "@roomTileMarkedUnread": {
     "description": "Accessibility label of the dot shown on rooms manually marked as unread."
   },
-  "roomListMarkUnreadFailed": "Couldn't update the unread mark"
+  "roomListMarkUnreadFailed": "Couldn't update the unread mark",
+  "emojiGroupSmileysAndEmotion": "Smileys & emotion",
+  "emojiGroupPeopleAndBody": "People & body",
+  "emojiGroupAnimalsAndNature": "Animals & nature",
+  "emojiGroupFoodAndDrink": "Food & drink",
+  "emojiGroupTravelAndPlaces": "Travel & places",
+  "emojiGroupActivities": "Activities",
+  "emojiGroupObjects": "Objects",
+  "emojiGroupSymbols": "Symbols",
+  "emojiSearchHint": "Search emoji",
+  "emojiSearchNoResults": "No emoji found",
+  "emojiSkinTones": "Skin tones",
+  "customEmojiTab": "My emoji",
+  "@customEmojiTab": {
+    "description": "Picker tab of the user's own emoji; short."
+  },
+  "customEmojiTitle": "My emoji",
+  "customEmojiEmptyHint": "Add emoji that aren't in the picker, such as flags",
+  "customEmojiAdd": "Add emoji",
+  "customEmojiAddToMine": "Add to my emoji",
+  "customEmojiAlreadyMine": "In my emoji",
+  "customEmojiRename": "Rename",
+  "customEmojiMoveToFront": "Move to front",
+  "customEmojiUndo": "Undo",
+  "customEmojiInputHint": "Type or paste emoji",
+  "customEmojiNotEmoji": "Not an emoji",
+  "@customEmojiNotEmoji": {
+    "description": "Chip status in the add dialog for text that is not an emoji."
+  },
+  "customEmojiAlreadyAdded": "Added",
+  "@customEmojiAlreadyAdded": {
+    "description": "Chip status in the add dialog for an emoji already in My emoji."
+  },
+  "customEmojiLabelHint": "Name or keywords (optional)",
+  "customEmojiAddButton": "Add",
+  "customEmojiEditHint": "Drag to reorder",
+  "customEmojiRemoved": "Removed {emoji}",
+  "@customEmojiRemoved": {
+    "description": "Inline note after removing one of the user's own emoji, next to an undo button.",
+    "placeholders": {
+      "emoji": {
+        "type": "String"
+      }
+    }
+  },
+  "customEmojiFull": "My emoji can hold up to {max} emoji",
+  "@customEmojiFull": {
+    "description": "Shown where adding is disabled because the list is full.",
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "customEmojiTooMany": "Only {remaining} more can be added (up to {max})",
+  "@customEmojiTooMany": {
+    "description": "Shown in the add dialog when the entered emoji would not fit.",
+    "placeholders": {
+      "remaining": {
+        "type": "int"
+      },
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsEmojiSkinTone": "Default skin tone",
+  "@settingsEmojiSkinTone": {
+    "description": "Setting of the skin tone the emoji picker applies to emoji that take one."
+  },
+  "settingsEmojiSkinToneDescription": "Long-press or right-click an emoji in the picker for other tones",
+  "settingsEmojiSkinToneSaveFailed": "Could not save skin tone setting",
+  "emojiSkinToneNone": "Default (yellow)",
+  "emojiSkinToneLight": "Light",
+  "emojiSkinToneMediumLight": "Medium-light",
+  "emojiSkinToneMedium": "Medium",
+  "emojiSkinToneMediumDark": "Medium-dark",
+  "emojiSkinToneDark": "Dark"
 }

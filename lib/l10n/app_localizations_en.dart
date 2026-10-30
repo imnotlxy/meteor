@@ -2733,27 +2733,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageAvatarMention => 'Mention';
 
   @override
-  String get emojiCategorySmileys => 'Smileys';
-
-  @override
-  String get emojiCategoryPeople => 'People';
-
-  @override
-  String get emojiCategoryHeart => 'Heart';
-
-  @override
-  String get emojiCategoryAnimals => 'Animals';
-
-  @override
-  String get emojiCategoryFood => 'Food';
-
-  @override
-  String get emojiCategoryActivities => 'Activities';
-
-  @override
-  String get emojiCategoryObjects => 'Objects';
-
-  @override
   String get messageFileSendFailed => 'Could not send file';
 
   @override
@@ -3749,4 +3728,127 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomListMarkUnreadFailed => 'Couldn\'t update the unread mark';
+
+  @override
+  String get emojiGroupSmileysAndEmotion => 'Smileys & emotion';
+
+  @override
+  String get emojiGroupPeopleAndBody => 'People & body';
+
+  @override
+  String get emojiGroupAnimalsAndNature => 'Animals & nature';
+
+  @override
+  String get emojiGroupFoodAndDrink => 'Food & drink';
+
+  @override
+  String get emojiGroupTravelAndPlaces => 'Travel & places';
+
+  @override
+  String get emojiGroupActivities => 'Activities';
+
+  @override
+  String get emojiGroupObjects => 'Objects';
+
+  @override
+  String get emojiGroupSymbols => 'Symbols';
+
+  @override
+  String get emojiSearchHint => 'Search emoji';
+
+  @override
+  String get emojiSearchNoResults => 'No emoji found';
+
+  @override
+  String get emojiSkinTones => 'Skin tones';
+
+  @override
+  String get customEmojiTab => 'My emoji';
+
+  @override
+  String get customEmojiTitle => 'My emoji';
+
+  @override
+  String get customEmojiEmptyHint =>
+      'Add emoji that aren\'t in the picker, such as flags';
+
+  @override
+  String get customEmojiAdd => 'Add emoji';
+
+  @override
+  String get customEmojiAddToMine => 'Add to my emoji';
+
+  @override
+  String get customEmojiAlreadyMine => 'In my emoji';
+
+  @override
+  String get customEmojiRename => 'Rename';
+
+  @override
+  String get customEmojiMoveToFront => 'Move to front';
+
+  @override
+  String get customEmojiUndo => 'Undo';
+
+  @override
+  String get customEmojiInputHint => 'Type or paste emoji';
+
+  @override
+  String get customEmojiNotEmoji => 'Not an emoji';
+
+  @override
+  String get customEmojiAlreadyAdded => 'Added';
+
+  @override
+  String get customEmojiLabelHint => 'Name or keywords (optional)';
+
+  @override
+  String get customEmojiAddButton => 'Add';
+
+  @override
+  String get customEmojiEditHint => 'Drag to reorder';
+
+  @override
+  String customEmojiRemoved(String emoji) {
+    return 'Removed $emoji';
+  }
+
+  @override
+  String customEmojiFull(int max) {
+    return 'My emoji can hold up to $max emoji';
+  }
+
+  @override
+  String customEmojiTooMany(int remaining, int max) {
+    return 'Only $remaining more can be added (up to $max)';
+  }
+
+  @override
+  String get settingsEmojiSkinTone => 'Default skin tone';
+
+  @override
+  String get settingsEmojiSkinToneDescription =>
+      'Long-press or right-click an emoji in the picker for other tones';
+
+  @override
+  String get settingsEmojiSkinToneSaveFailed =>
+      'Could not save skin tone setting';
+
+  @override
+  String get emojiSkinToneNone => 'Default (yellow)';
+
+  @override
+  String get emojiSkinToneLight => 'Light';
+
+  @override
+  String get emojiSkinToneMediumLight => 'Medium-light';
+
+  @override
+  String get emojiSkinToneMedium => 'Medium';
+
+  @override
+  String get emojiSkinToneMediumDark => 'Medium-dark';
+
+  @override
+  String get emojiSkinToneDark => 'Dark';
 }

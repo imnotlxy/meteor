@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
+import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/services/atomic_file.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/system_accent_color.dart';
+import 'package:meteor/unicode/emoji_catalog.dart';
 
 /// Describes one selectable application accent color.
 class AppAccentColor {
@@ -142,6 +144,15 @@ class AppSettingsController extends ChangeNotifier {
   static const maxChatFontScale = 1.35;
 
   final String dataDir;
+
+  /// The user's own emoji. They belong to this device rather than to an
+  /// account, and change without [notifyListeners], so editing them does not
+  /// rebuild everything that depends on the theme and language.
+  late final customEmoji = CustomEmojiController(
+    // Like other settings, a failed write keeps the change in memory for the
+    // next write to retry.
+    onChanged: () => (_queuedSave ??= _save()).ignore(),
+  );
   ThemeMode _themeMode = ThemeMode.system;
   AppLanguage _language = AppLanguage.system;
   AppAccentColor _accentColor = AppAccentColor.blue;
@@ -156,6 +167,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _notifyWhenAppInForeground = true;
   bool _notifyMentionsOnly = false;
   bool _treatMessagesAsMarkdown = false;
+  EmojiSkinTone _emojiSkinTone = EmojiSkinTone.none;
   bool _shareOnlineStatus = true;
   bool _showMoreErrorMessages = false;
   PushProviderKind _pushProviderKind = PushProviderKind.platformDefault;
@@ -189,10 +201,15 @@ class AppSettingsController extends ChangeNotifier {
   bool get notifyWhenAppInForeground => _notifyWhenAppInForeground;
   bool get notifyMentionsOnly => _notifyMentionsOnly;
   bool get treatMessagesAsMarkdown => _treatMessagesAsMarkdown;
+  EmojiSkinTone get emojiSkinTone => _emojiSkinTone;
   bool get shareOnlineStatus => _shareOnlineStatus;
   bool get showMoreErrorMessages => _showMoreErrorMessages;
   PushProviderKind get pushProviderKind => _pushProviderKind;
   bool get hasLoaded => _hasLoaded;
+
+  /// Completes once every change made so far has been written.
+  @visibleForTesting
+  Future<void> get pendingSave => _lastSave;
 
   static double normalizeChatFontScale(double chatFontScale) {
     if (!chatFontScale.isFinite) {
@@ -231,12 +248,17 @@ class AppSettingsController extends ChangeNotifier {
             settingsJson['notifyMentionsOnly'] as bool? ?? false;
         _treatMessagesAsMarkdown =
             settingsJson['treatMessagesAsMarkdown'] as bool? ?? false;
+        _emojiSkinTone = EmojiSkinTone.byId(settingsJson['emojiSkinTone']);
         _shareOnlineStatus = settingsJson['shareOnlineStatus'] as bool? ?? true;
         _showMoreErrorMessages =
             settingsJson['showMoreErrorMessages'] as bool? ?? false;
         _pushProviderKind = PushProviderKind.byId(
           settingsJson['pushProviderId'] as String?,
         );
+        customEmoji.restore([
+          if (settingsJson['customEmoji'] case final List<Object?> items)
+            for (final item in items) ?CustomEmoji.fromJson(item),
+        ]);
       }
     } catch (_) {
       _themeMode = ThemeMode.system;
@@ -249,9 +271,11 @@ class AppSettingsController extends ChangeNotifier {
       _notifyWhenAppInForeground = true;
       _notifyMentionsOnly = false;
       _treatMessagesAsMarkdown = false;
+      _emojiSkinTone = EmojiSkinTone.none;
       _shareOnlineStatus = true;
       _showMoreErrorMessages = false;
       _pushProviderKind = PushProviderKind.platformDefault;
+      customEmoji.restore(const []);
     } finally {
       _hasLoaded = true;
       _notifySettingsChanged();
@@ -366,6 +390,15 @@ class AppSettingsController extends ChangeNotifier {
     return _changed();
   }
 
+  Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) async {
+    if (_emojiSkinTone == emojiSkinTone) {
+      return;
+    }
+
+    _emojiSkinTone = emojiSkinTone;
+    return _changed();
+  }
+
   Future<void> setShareOnlineStatus(bool shareOnlineStatus) async {
     if (_shareOnlineStatus == shareOnlineStatus) {
       return;
@@ -396,6 +429,7 @@ class AppSettingsController extends ChangeNotifier {
   @override
   void dispose() {
     _isDisposed = true;
+    customEmoji.dispose();
     super.dispose();
   }
 
@@ -450,9 +484,11 @@ class AppSettingsController extends ChangeNotifier {
       'notifyWhenAppInForeground': _notifyWhenAppInForeground,
       'notifyMentionsOnly': _notifyMentionsOnly,
       'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
+      'emojiSkinTone': _emojiSkinTone.id,
       'shareOnlineStatus': _shareOnlineStatus,
       'showMoreErrorMessages': _showMoreErrorMessages,
       'pushProviderId': _pushProviderKind.id,
+      'customEmoji': customEmoji.toJson(),
     });
   }
 

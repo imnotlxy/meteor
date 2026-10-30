@@ -1,0 +1,125 @@
+import 'dart:io';
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/chat_room/emoji_picker.dart';
+import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/unicode/emoji_catalog.dart';
+
+/// About the widest advance of a 20 px emoji in the common color emoji fonts.
+const _colorEmojiGlyphWidth = 20 * 1.3;
+
+void main() {
+  late AppSettingsController settings;
+
+  Future<void> pumpPhoneSizedPage(WidgetTester tester, Locale locale) async {
+    final dataDir = Directory.systemTemp.createTempSync(
+      'meteor_general_settings_test',
+    );
+    addTearDown(() => dataDir.deleteSync(recursive: true));
+    settings = AppSettingsController(dataDir: dataDir.path);
+    addTearDown(settings.dispose);
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      AppSettingsScope(
+        controller: settings,
+        child: MaterialApp(
+          locale: locale,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: generalSettingsPageForTesting(),
+        ),
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.byType(SegmentedButton<EmojiSkinTone>),
+      200,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  for (final locale in const [Locale('en'), Locale('zh', 'Hans')]) {
+    testWidgets(
+      'skin tone segments fit one row on a 360dp phone in ${locale.languageCode}',
+      (tester) async {
+        await pumpPhoneSizedPage(tester, locale);
+
+        expect(tester.takeException(), isNull);
+        final button = tester.getRect(
+          find.byType(SegmentedButton<EmojiSkinTone>),
+        );
+        expect(button.right, lessThanOrEqualTo(360));
+        final glyphs = find.descendant(
+          of: find.byType(SegmentedButton<EmojiSkinTone>),
+          matching: find.byType(EmojiGlyph),
+        );
+        expect(glyphs, findsNWidgets(EmojiSkinTone.values.length));
+        final glyphRects = [
+          for (var i = 0; i < EmojiSkinTone.values.length; i++)
+            tester.getRect(glyphs.at(i)),
+        ];
+        for (final rect in glyphRects) {
+          expect(rect.top, glyphRects.first.top);
+          expect(rect.height, glyphRects.first.height);
+          expect(button.contains(rect.center), isTrue);
+        }
+        // The test font draws a toned emoji as two separate glyphs, so the
+        // room is checked against the width of one color emoji glyph instead.
+        for (final paragraph in tester.renderObjectList<RenderParagraph>(
+          find.descendant(of: glyphs, matching: find.byType(RichText)),
+        )) {
+          expect(
+            paragraph.constraints.maxWidth,
+            greaterThanOrEqualTo(_colorEmojiGlyphWidth),
+          );
+        }
+      },
+    );
+  }
+
+  testWidgets('each skin tone segment is a raised hand named by its tone', (
+    tester,
+  ) async {
+    await pumpPhoneSizedPage(tester, const Locale('en'));
+
+    final hand = EmojiCatalog.entry('✋')!;
+    for (final (tone, name) in [
+      (EmojiSkinTone.none, 'Default (yellow)'),
+      (EmojiSkinTone.light, 'Light'),
+      (EmojiSkinTone.mediumLight, 'Medium-light'),
+      (EmojiSkinTone.medium, 'Medium'),
+      (EmojiSkinTone.mediumDark, 'Medium-dark'),
+      (EmojiSkinTone.dark, 'Dark'),
+    ]) {
+      expect(find.text(hand.withSkinTone(tone)), findsOneWidget);
+      expect(find.bySemanticsLabel(name), findsOneWidget);
+      expect(
+        find.byWidgetPredicate((w) => w is Tooltip && w.message == name),
+        findsOneWidget,
+      );
+    }
+    final button = tester.widget<SegmentedButton<EmojiSkinTone>>(
+      find.byType(SegmentedButton<EmojiSkinTone>),
+    );
+    expect(button.showSelectedIcon, isFalse);
+    expect(button.selected, {EmojiSkinTone.none});
+  });
+
+  testWidgets('tapping a segment saves its skin tone', (tester) async {
+    await pumpPhoneSizedPage(tester, const Locale('en'));
+
+    await tester.tap(find.text('✋🏾'));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(settings.emojiSkinTone, EmojiSkinTone.mediumDark);
+    final button = tester.widget<SegmentedButton<EmojiSkinTone>>(
+      find.byType(SegmentedButton<EmojiSkinTone>),
+    );
+    expect(button.selected, {EmojiSkinTone.mediumDark});
+  });
+}

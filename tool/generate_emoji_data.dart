@@ -1,19 +1,54 @@
-/// Generates `lib/unicode/emoji_data.g.dart` from the Unicode emoji data files
-/// of UTS #51: the character properties in `tool/unicode/emoji-data.txt` and
-/// the valid variation sequences in
-/// `tool/unicode/emoji-variation-sequences.txt`.
+/// Generates the emoji tables in `lib/unicode/` from the Unicode emoji data
+/// files of UTS #51 and the CLDR emoji annotations:
 ///
-/// To update, replace both files with the latest ones from
-/// https://www.unicode.org/Public/UCD/latest/ucd/emoji/ (they must have the
-/// same version) and run `dart run tool/generate_emoji_data.dart` from the
-/// repository root.
+/// * `emoji_data.g.dart`: the character properties in
+///   `tool/unicode/emoji-data.txt` and the valid variation sequences in
+///   `tool/unicode/emoji-variation-sequences.txt`.
+/// * `emoji_catalog.g.dart`: the picker groups and order of the
+///   fully-qualified emoji in `tool/unicode/emoji-test.txt`, and their English
+///   and Chinese names and keywords from the CLDR files in
+///   `tool/unicode/cldr/`.
+///
+/// To update, follow `tool/unicode/README.md` and run
+/// `dart run tool/generate_emoji_data.dart` from the repository root.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 const _propertiesInput = 'tool/unicode/emoji-data.txt';
 const _variationSequencesInput = 'tool/unicode/emoji-variation-sequences.txt';
+const _emojiTestInput = 'tool/unicode/emoji-test.txt';
 const _output = 'lib/unicode/emoji_data.g.dart';
+const _catalogOutput = 'lib/unicode/emoji_catalog.g.dart';
+
+/// The release of the files in `tool/unicode/cldr/`, which do not carry it.
+const _cldrVersion = '49.0.0';
+
+/// CLDR locales of the annotations, by the name of the generated constant.
+const _annotationLocales = {'En': 'en', 'Zh': 'zh'};
+
+/// emoji-test.txt groups shown in the picker, in file order, by the name of
+/// their `EmojiGroup` value. Component holds parts of emoji rather than emoji,
+/// and Flags, including the non-country ones, is left for users to add as
+/// their own emoji.
+const _pickerGroups = {
+  'Smileys & Emotion': 'smileysAndEmotion',
+  'People & Body': 'peopleAndBody',
+  'Animals & Nature': 'animalsAndNature',
+  'Food & Drink': 'foodAndDrink',
+  'Travel & Places': 'travelAndPlaces',
+  'Activities': 'activities',
+  'Objects': 'objects',
+  'Symbols': 'symbols',
+};
+const _componentGroup = 'Component';
+const _flagsGroup = 'Flags';
+
+/// The newest emoji version of the picker. Emoji added after it are still
+/// recognized, but stay out of the picker until fonts on the supported
+/// platforms draw them.
+const maxPickerEmojiVersion = 17.0;
 
 /// Property names in emoji-data.txt, then the variation sequence styles of
 /// emoji-variation-sequences.txt, in the bit order of `EmojiProperty`. New
@@ -32,6 +67,11 @@ const _properties = [
 const _variationSelectors = {'emoji style': 0xFE0F, 'text style': 0xFE0E};
 
 void main() {
+  final version = _generateProperties();
+  _generateCatalog(version);
+}
+
+String _generateProperties() {
   final propertyLines = File(_propertiesInput).readAsLinesSync();
   final variationLines = File(_variationSequencesInput).readAsLinesSync();
   final version = _parseVersion(propertyLines);
@@ -106,6 +146,200 @@ void main() {
   out.writeln('];');
   File(_output).writeAsStringSync(out.toString());
   stdout.writeln('Wrote ${ranges.length} ranges from emoji data $version.');
+  return version;
+}
+
+/// A picker emoji and its skin tone variants.
+class _CatalogEntry {
+  _CatalogEntry(this.emoji);
+
+  final String emoji;
+  final variants = <String>[];
+}
+
+void _generateCatalog(String emojiDataVersion) {
+  final testLines = File(_emojiTestInput).readAsLinesSync();
+  final version = _parseVersion(testLines);
+  if (!emojiDataVersion.startsWith('$version.')) {
+    throw FormatException(
+      'emoji-data.txt is $emojiDataVersion but emoji-test.txt is $version',
+    );
+  }
+
+  final groups = {
+    for (final group in _pickerGroups.keys) group: <_CatalogEntry>[],
+  };
+  final unlisted = <String>[];
+  final entryByName = <String, _CatalogEntry>{};
+  final entryBySequence = <String, _CatalogEntry>{};
+  String? group;
+  for (final line in testLines) {
+    final groupMatch = RegExp(r'^# group: (.+)$').firstMatch(line);
+    if (groupMatch != null) {
+      group = groupMatch.group(1);
+      if (!groups.containsKey(group) &&
+          group != _componentGroup &&
+          group != _flagsGroup) {
+        throw FormatException('Unknown emoji-test.txt group $group');
+      }
+      continue;
+    }
+    final fields = _dataFields([line]).firstOrNull;
+    if (fields == null || fields[1] != 'fully-qualified') {
+      continue;
+    }
+    final codePoints = fields[0]
+        .split(' ')
+        .where((s) => s.isNotEmpty)
+        .map((s) => int.parse(s, radix: 16))
+        .toList();
+    final emoji = String.fromCharCodes(codePoints);
+    if (group == _componentGroup) {
+      continue;
+    }
+    final [emojiVersion, name] = RegExp(r'E(\d+\.\d+) (.+)$')
+        .firstMatch(line)!
+        .groups([1, 2])
+        .cast<String>();
+    if (group == _flagsGroup ||
+        double.parse(emojiVersion) > maxPickerEmojiVersion) {
+      unlisted.add(emoji);
+      continue;
+    }
+    if (codePoints.any(_isSkinToneModifier)) {
+      // A variant is its base with skin tones, or else, like the two-tone
+      // 🧑🏻‍🐰‍🧑🏼 of 👯, a different sequence named after its base.
+      final base =
+          entryBySequence[_withoutSkinTones(codePoints)] ??
+          entryByName[name.substring(0, name.indexOf(': '))];
+      if (base == null) {
+        throw FormatException('Skin tone variant $emoji has no base');
+      }
+      base.variants.add(emoji);
+    } else {
+      final entry = _CatalogEntry(emoji);
+      groups[group]!.add(entry);
+      entryByName[name] = entry;
+      entryBySequence[_withoutSkinTones(codePoints)] = entry;
+    }
+  }
+
+  final annotated = [
+    for (final entries in groups.values)
+      for (final entry in entries) entry.emoji,
+    ...unlisted,
+  ];
+  final out = StringBuffer()
+    ..writeln('// GENERATED by tool/generate_emoji_data.dart. Do not edit.')
+    ..writeln('// Source: emoji-test.txt $version, Unicode, Inc.')
+    ..writeln(
+      '// and the CLDR $_cldrVersion annotations and annotationsDerived of '
+      '${_annotationLocales.values.join(' and ')}, Unicode, Inc.',
+    )
+    ..writeln('// https://www.unicode.org/terms_of_use.html')
+    ..writeln()
+    ..writeln("part of 'emoji_catalog.dart';")
+    ..writeln()
+    ..writeln("const _emojiTestVersion = '$version';")
+    ..writeln("const _cldrVersion = '$_cldrVersion';")
+    ..writeln('const _maxPickerEmojiVersion = $maxPickerEmojiVersion;')
+    ..writeln()
+    ..writeln('/// The picker emoji of each [EmojiGroup], one per line, each')
+    ..writeln('/// followed by its skin tone variants separated by spaces.')
+    ..writeln('const _groupEmoji = {');
+  for (final MapEntry(key: group, value: entries) in groups.entries) {
+    out.writeln(
+      '  EmojiGroup.${_pickerGroups[group]}: ${_rawString([
+        for (final entry in entries) [entry.emoji, ...entry.variants].join(' '),
+      ].join('\n'))},',
+    );
+  }
+  out
+    ..writeln('};')
+    ..writeln()
+    ..writeln('/// Fully-qualified emoji kept out of the picker, separated by')
+    ..writeln('/// spaces: the flags, and emoji newer than the picker version.')
+    ..writeln('const _unlistedEmoji = ${_rawString(unlisted.join(' '))};');
+  for (final MapEntry(key: name, value: locale) in _annotationLocales.entries) {
+    final annotations = _readAnnotations(locale);
+    final lines = <String>[];
+    for (final emoji in annotated) {
+      final annotation = annotations[emoji.replaceAll('\u{FE0F}', '')];
+      if (annotation == null) {
+        throw FormatException('CLDR $locale has no annotation for $emoji');
+      }
+      final keywords = annotation.keywords
+          .where((keyword) => keyword != annotation.name)
+          .toList();
+      for (final text in [annotation.name, ...keywords]) {
+        if (text.contains(RegExp('[\t\n|]'))) {
+          throw FormatException('Unexpected separator in "$text"');
+        }
+      }
+      lines.add('$emoji\t${annotation.name}\t${keywords.join('|')}');
+    }
+    out
+      ..writeln()
+      ..writeln(
+        '/// The CLDR `$locale` annotations, one emoji per line: the emoji,',
+      )
+      ..writeln(
+        '/// its name and its `|`-separated keywords, separated by tabs.',
+      )
+      ..writeln('const _annotations$name = ${_rawString(lines.join('\n'))};');
+  }
+  File(_catalogOutput).writeAsStringSync(out.toString());
+  stdout.writeln(
+    'Wrote ${annotated.length} emoji from emoji-test.txt $version and CLDR '
+    '$_cldrVersion.',
+  );
+}
+
+bool _isSkinToneModifier(int codePoint) =>
+    codePoint >= 0x1F3FB && codePoint <= 0x1F3FF;
+
+String _withoutSkinTones(List<int> codePoints) => String.fromCharCodes(
+  codePoints.where(
+    (codePoint) => !_isSkinToneModifier(codePoint) && codePoint != 0xFE0F,
+  ),
+);
+
+String _rawString(String value) {
+  if (value.contains("'''")) {
+    throw FormatException('Cannot quote $value');
+  }
+  return "r'''\n$value'''";
+}
+
+typedef _Annotation = ({String name, List<String> keywords});
+
+/// The annotations of [locale], keyed by emoji without U+FE0F as CLDR
+/// writes them.
+Map<String, _Annotation> _readAnnotations(String locale) {
+  final annotations = <String, _Annotation>{};
+  for (final (file, root) in [
+    ('annotations', 'annotations'),
+    ('annotationsDerived', 'annotationsDerived'),
+  ]) {
+    final json = jsonDecode(
+      File('tool/unicode/cldr/$file-$locale.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final entries =
+        (json[root] as Map<String, dynamic>)['annotations']
+            as Map<String, dynamic>;
+    for (final MapEntry(key: emoji, value: entry) in entries.entries) {
+      final fields = entry as Map<String, dynamic>;
+      final tts = fields['tts'] as List<dynamic>?;
+      if (tts == null) {
+        continue;
+      }
+      annotations[emoji] = (
+        name: tts.first as String,
+        keywords: [...?(fields['default'] as List<dynamic>?)?.cast<String>()],
+      );
+    }
+  }
+  return annotations;
 }
 
 /// The `;`-separated fields of each data line, without comments.
