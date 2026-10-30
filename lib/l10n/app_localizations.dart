@@ -1569,6 +1569,126 @@ abstract class AppLocalizations {
   /// **'No messages found'**
   String get messageSearchNoResults;
 
+  /// No description provided for @messageSearchFilterSender.
+  ///
+  /// In en, this message translates to:
+  /// **'Sender'**
+  String get messageSearchFilterSender;
+
+  /// No description provided for @messageSearchFilterDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Date'**
+  String get messageSearchFilterDate;
+
+  /// No description provided for @messageSearchFilterType.
+  ///
+  /// In en, this message translates to:
+  /// **'Type'**
+  String get messageSearchFilterType;
+
+  /// No description provided for @messageSearchFilterRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove filter'**
+  String get messageSearchFilterRemove;
+
+  /// No description provided for @messageSearchClearFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear filters'**
+  String get messageSearchClearFilters;
+
+  /// A filter showing several values: the first one and how many more there are, e.g. "Alice +2".
+  ///
+  /// In en, this message translates to:
+  /// **'{first} +{more}'**
+  String messageSearchFilterSummary(String first, int more);
+
+  /// No description provided for @messageSearchKindText.
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get messageSearchKindText;
+
+  /// No description provided for @messageSearchKindImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Images'**
+  String get messageSearchKindImage;
+
+  /// No description provided for @messageSearchKindVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos'**
+  String get messageSearchKindVideo;
+
+  /// No description provided for @messageSearchKindFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get messageSearchKindFile;
+
+  /// No description provided for @messageSearchKindVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice messages'**
+  String get messageSearchKindVoice;
+
+  /// No description provided for @messageSearchSenderPickerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter by sender'**
+  String get messageSearchSenderPickerTitle;
+
+  /// No description provided for @messageSearchSenderPickerSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search members'**
+  String get messageSearchSenderPickerSearch;
+
+  /// No description provided for @messageSearchSenderPickerEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No members found'**
+  String get messageSearchSenderPickerEmpty;
+
+  /// No description provided for @messageSearchSenderPickerFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load the members'**
+  String get messageSearchSenderPickerFailed;
+
+  /// No description provided for @messageSearchSenderPickerApply.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply'**
+  String get messageSearchSenderPickerApply;
+
+  /// No description provided for @messageSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Type a keyword, or filter by sender, date or type'**
+  String get messageSearchHint;
+
+  /// No description provided for @messageSearchResultUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This message is no longer available'**
+  String get messageSearchResultUnavailable;
+
+  /// Search result line of a video without a caption, shown next to its still frame.
+  ///
+  /// In en, this message translates to:
+  /// **'Video · {duration}'**
+  String messageSearchVideoWithDuration(String duration);
+
+  /// Search result line of a video without a caption or still frame.
+  ///
+  /// In en, this message translates to:
+  /// **'Video: {fileName}'**
+  String messageSearchVideoWithName(String fileName);
+
   /// No description provided for @selectionExit.
   ///
   /// In en, this message translates to:

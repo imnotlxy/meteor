@@ -64,6 +64,32 @@ pub struct RoomMediaHistoryPageData {
     pub next_token: Option<String>,
 }
 
+/// What a message carries, as message search filters it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MessageContentKind {
+    /// Text, notices and emotes.
+    Text,
+    Image,
+    Video,
+    /// Files, and audio that is not a voice message.
+    File,
+    /// MSC3245 voice messages only; other audio is a [`Self::File`].
+    Voice,
+}
+
+/// Narrows message search; empty lists and absent bounds match everything.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MessageSearchFilterData {
+    pub sender_ids: Vec<String>,
+    /// Inclusive.
+    pub from_millis: Option<i64>,
+    /// Exclusive, so a day range ends at the start of the following day.
+    pub until_millis: Option<i64>,
+    pub kinds: Vec<MessageContentKind>,
+}
+
 /// Also served to Dart pre-encoded through the hand-written FFI snapshot
 /// (`client::timeline_snapshot`), so its layout must stay in sync with
 /// `ChatMessage.fromJson` on the Dart side.
@@ -103,6 +129,8 @@ pub struct ChatMessageData {
     pub file_name: Option<String>,
     pub file_mime_type: Option<String>,
     pub file_size: Option<u64>,
+    /// Set on videos, which also carry their file in the `file_*` fields.
+    pub video: Option<ChatVideoData>,
     pub poll: Option<ChatPollData>,
     pub timestamp_millis: i64,
     pub is_me: bool,
@@ -131,6 +159,22 @@ pub struct ChatMessageData {
     /// it is a mention regardless of older unread mentions in the room.
     #[serde(skip)]
     pub is_highlighted: bool,
+    /// `None` for anything search filters by kind never find, like stickers,
+    /// polls and undecryptable events.
+    #[serde(skip)]
+    pub content_kind: Option<MessageContentKind>,
+}
+
+/// What a video message shows before it is downloaded.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatVideoData {
+    /// The video's own still frame, the only picture a video can have:
+    /// servers cannot thumbnail videos.
+    pub thumbnail_source: Option<String>,
+    /// Already validated, so Dart can decode it without further checks.
+    pub blurhash: Option<String>,
+    pub duration_millis: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -308,5 +352,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         transaction_id: None,
         preview: MessagePreviewData::Message,
         is_highlighted: false,
+        content_kind: Some(MessageContentKind::Text),
+        video: None,
     }
 }

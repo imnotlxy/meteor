@@ -11,6 +11,7 @@ import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
+import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
@@ -371,15 +372,19 @@ abstract final class Hub {
     return json == null ? null : ThreadEventPreview.fromJson(json as JsonMap);
   }
 
+  /// Searches the room's recent history for messages matching [query] and
+  /// [filter]; an empty query lists every message the filter lets through.
   static Future<MessageSearchPage> searchMessages({
     required String roomId,
     required String query,
+    MessageSearchFilter filter = MessageSearchFilter.none,
     String? anchorMessageId,
     required int limit,
     required int searchBackwardsLimit,
   }) => _decode('message_search', {
     'roomId': roomId,
     'query': query,
+    'filter': filter.toJson(),
     'anchorMessageId': anchorMessageId,
     'limit': limit,
     'searchBackwardsLimit': searchBackwardsLimit,

@@ -440,7 +440,7 @@ class _RoomMediaTile extends StatelessWidget {
                 PositionedDirectional(
                   end: 4,
                   bottom: 4,
-                  child: _RoomMediaVideoBadge(duration: item.duration),
+                  child: VideoBadge(duration: item.duration),
                 ),
               if (download case final download?)
                 Positioned.fill(
@@ -473,85 +473,25 @@ class _RoomMediaPicture extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (imageSource, thumbnailSource) = switch (item.kind) {
-      RoomMediaKind.image => (item.source, item.thumbnailSource),
-      RoomMediaKind.video => (item.thumbnailSource, null),
+    return switch (item.kind) {
+      RoomMediaKind.image => MessageImagePreview(
+        roomId: roomId,
+        imageSource: item.source,
+        imageThumbnailSource: item.thumbnailSource,
+        blurhash: item.blurhash,
+        width: extent,
+        height: extent,
+        borderRadius: BorderRadius.zero,
+        fit: BoxFit.cover,
+      ),
+      RoomMediaKind.video => VideoThumbnail(
+        roomId: roomId,
+        thumbnailSource: item.thumbnailSource,
+        blurhash: item.blurhash,
+        width: extent,
+        height: extent,
+      ),
     };
-    if (imageSource == null) {
-      return _RoomMediaVideoPlaceholder(blurhash: item.blurhash);
-    }
-    return MessageImagePreview(
-      roomId: roomId,
-      imageSource: imageSource,
-      imageThumbnailSource: thumbnailSource,
-      blurhash: item.blurhash,
-      width: extent,
-      height: extent,
-      borderRadius: BorderRadius.zero,
-      fit: BoxFit.cover,
-    );
-  }
-}
-
-class _RoomMediaVideoPlaceholder extends StatelessWidget {
-  final String? blurhash;
-
-  const _RoomMediaVideoPlaceholder({required this.blurhash});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final icon = Center(
-      child: Icon(Icons.movie_outlined, color: colorScheme.onSurfaceVariant),
-    );
-    final blurhash = this.blurhash;
-
-    return ColoredBox(
-      color: colorScheme.surfaceContainerHighest,
-      child: blurhash == null
-          ? icon
-          : BlurhashPlaceholder(blurhash: blurhash, fallback: icon),
-    );
-  }
-}
-
-class _RoomMediaVideoBadge extends StatelessWidget {
-  final Duration? duration;
-
-  const _RoomMediaVideoBadge({required this.duration});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final foreground = colorScheme.brightness == Brightness.dark
-        ? colorScheme.onSurface
-        : colorScheme.surface;
-    final duration = this.duration;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colorScheme.scrim.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(2, 1, 6, 1),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.play_arrow_rounded, size: 16, color: foreground),
-            if (duration != null)
-              Text(
-                _formatDuration(duration),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: foreground,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
   }
 }
 

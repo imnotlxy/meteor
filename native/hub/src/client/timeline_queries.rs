@@ -1,11 +1,16 @@
 //! Timeline snapshots, local message search, and room media paging.
 
 use super::backwards_pagination::BackwardsPagination;
-use super::timeline::{ensure_room_timeline, paginate_backwards_once};
-use crate::dto::{ChatMessageData, RoomMediaItemData, RoomMediaPageDirection};
-use crate::error::{HubError, HubResult};
+use super::timeline::{
+    TimelineTarget, ensure_room_timeline, paginate_backwards_once, try_ensure_timeline,
+};
+use crate::dto::{
+    ChatMessageData, MessageContentKind, MessageSearchFilterData, RoomMediaItemData,
+    RoomMediaPageDirection,
+};
+use crate::error::HubResult;
 use once_cell::sync::Lazy;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -26,11 +31,12 @@ pub struct RoomMediaPage {
 pub async fn search_room_messages(
     room_id: &str,
     query: &str,
+    filter: &MessageSearchFilterData,
     anchor_message_id: Option<&str>,
     limit: u32,
     search_backwards_limit: u32,
 ) -> HubResult<(Vec<ChatMessageData>, bool)> {
-    let Some(search_query) = MessageSearchQuery::new(query) else {
+    let Some(criteria) = MessageSearchCriteria::new(query, filter) else {
         return Ok((Vec::new(), true));
     };
     let limit = limit.clamp(1, 50) as usize;
@@ -39,18 +45,14 @@ pub async fn search_room_messages(
         MESSAGE_SEARCH_MAX_BACKWARDS_LIMIT,
     ) as usize;
     let search = MessageSearch {
-        query: &search_query,
+        criteria: &criteria,
         anchor_message_id,
         limit,
         window,
     };
     run_registered_search(
         room_id,
-        async {
-            ensure_room_timeline(room_id)
-                .await
-                .ok_or_else(|| HubError::from("Room timeline is not available"))
-        },
+        try_ensure_timeline(TimelineTarget::room(room_id)),
         |room_timeline, cancel| async move {
             search_with_backfill(
                 &room_timeline.messages,
@@ -139,7 +141,7 @@ impl Drop for MessageSearchRegistration<'_> {
 }
 
 struct MessageSearch<'a> {
-    query: &'a MessageSearchQuery,
+    criteria: &'a MessageSearchCriteria,
     anchor_message_id: Option<&'a str>,
     limit: usize,
     window: usize,
@@ -159,15 +161,19 @@ where
     Fut: Future<Output = Result<bool, E>>,
 {
     loop {
-        let (results, loaded_messages) = {
+        let (results, passed_date_range, loaded_messages) = {
             let messages = messages.read().await;
-            (search.results_in(&messages), messages.len())
+            let (results, passed_date_range) = search.results_in(&messages);
+            (results, passed_date_range, messages.len())
         };
         if results.len() >= search.limit {
             return Ok((results, false));
         }
         let covered = loaded_messages.max(pagination.requested_events());
-        if pagination.reached_start() || covered >= search.window {
+        // Timestamps come from the senders' servers and can be out of order,
+        // so this may miss an in-range message behind a skewed older one;
+        // accepted so a date range never pages through all older history.
+        if passed_date_range || pagination.reached_start() || covered >= search.window {
             return Ok((results, true));
         }
         if cancel.is_cancelled() {
@@ -186,9 +192,27 @@ where
 }
 
 impl MessageSearch<'_> {
-    fn results_in(&self, messages: &[ChatMessageData]) -> Vec<ChatMessageData> {
+    /// The newest matches before the anchor, and whether the searched part of
+    /// the history already reaches back past the date range, so older history
+    /// cannot match.
+    fn results_in(&self, messages: &[ChatMessageData]) -> (Vec<ChatMessageData>, bool) {
+        let search_start_index = messages.len().saturating_sub(self.window);
         let anchor_index = message_search_anchor_index(messages, self.anchor_message_id);
-        room_message_search_results(messages, anchor_index, self.query, self.limit, self.window)
+        let passed_date_range = messages
+            .get(search_start_index)
+            .is_some_and(|oldest| self.criteria.precedes_date_range(oldest));
+        if anchor_index <= search_start_index {
+            return (Vec::new(), passed_date_range);
+        }
+
+        let results = messages[search_start_index..anchor_index]
+            .iter()
+            .rev()
+            .filter(|message| self.criteria.matches(message))
+            .take(self.limit)
+            .cloned()
+            .collect();
+        (results, passed_date_range)
     }
 }
 
@@ -201,41 +225,66 @@ fn message_search_anchor_index(
         .unwrap_or(messages.len())
 }
 
-fn room_message_search_results(
-    messages: &[ChatMessageData],
-    anchor_index: usize,
-    query: &MessageSearchQuery,
-    limit: usize,
-    search_backwards_limit: usize,
-) -> Vec<ChatMessageData> {
-    let search_start_index = messages.len().saturating_sub(search_backwards_limit);
-    if anchor_index <= search_start_index {
-        return Vec::new();
-    }
-
-    messages[search_start_index..anchor_index]
-        .iter()
-        .rev()
-        .filter(|message| message_is_searchable(message))
-        .filter(|message| {
-            query.matches(&message.body)
-                || message
-                    .file_name
-                    .as_deref()
-                    .is_some_and(|file_name| query.matches(file_name))
-        })
-        .take(limit)
-        .cloned()
-        .collect()
+/// The query and filters of one search, all of which a result must match.
+/// Without a query any message the kinds cover matches, so a search can list
+/// e.g. every image someone sent.
+struct MessageSearchCriteria {
+    query: Option<MessageSearchQuery>,
+    sender_ids: HashSet<String>,
+    from_millis: Option<i64>,
+    until_millis: Option<i64>,
+    kinds: Vec<MessageContentKind>,
 }
 
-fn message_is_searchable(message: &ChatMessageData) -> bool {
-    !message.is_system
-        && (!message.body.trim().is_empty()
-            || message
-                .file_name
-                .as_deref()
-                .is_some_and(|file_name| !file_name.trim().is_empty()))
+impl MessageSearchCriteria {
+    /// `None` when there is nothing to search for.
+    fn new(query: &str, filter: &MessageSearchFilterData) -> Option<Self> {
+        let criteria = Self {
+            query: MessageSearchQuery::new(query),
+            sender_ids: filter.sender_ids.iter().cloned().collect(),
+            from_millis: filter.from_millis,
+            until_millis: filter.until_millis,
+            kinds: filter.kinds.clone(),
+        };
+        let has_filters = !criteria.sender_ids.is_empty()
+            || criteria.from_millis.is_some()
+            || criteria.until_millis.is_some()
+            || !criteria.kinds.is_empty();
+        (criteria.query.is_some() || has_filters).then_some(criteria)
+    }
+
+    fn matches(&self, message: &ChatMessageData) -> bool {
+        if message.is_system
+            || (!self.sender_ids.is_empty() && !self.sender_ids.contains(&message.sender_id))
+            || self.precedes_date_range(message)
+            || self
+                .until_millis
+                .is_some_and(|until| message.timestamp_millis >= until)
+            || (!self.kinds.is_empty()
+                && !message
+                    .content_kind
+                    .is_some_and(|kind| self.kinds.contains(&kind)))
+        {
+            return false;
+        }
+        match &self.query {
+            Some(query) => {
+                query.matches(&message.body)
+                    || message
+                        .file_name
+                        .as_deref()
+                        .is_some_and(|file_name| query.matches(file_name))
+            }
+            None => message.content_kind.is_some(),
+        }
+    }
+
+    /// Whether `message` is older than the date range. The timeline is in
+    /// time order, so everything before it is too.
+    fn precedes_date_range(&self, message: &ChatMessageData) -> bool {
+        self.from_millis
+            .is_some_and(|from| message.timestamp_millis < from)
+    }
 }
 
 struct MessageSearchQuery {
@@ -481,11 +530,11 @@ mod message_search_tests {
 #[cfg(test)]
 mod search_backfill_tests {
     use super::{
-        BackwardsPagination, MESSAGE_SEARCH_BACKFILL_BATCH_SIZE, MessageSearch, MessageSearchQuery,
-        MessageSearchRegistration, cancel_message_search, run_registered_search,
-        search_with_backfill,
+        BackwardsPagination, MESSAGE_SEARCH_BACKFILL_BATCH_SIZE, MessageSearch,
+        MessageSearchCriteria, MessageSearchRegistration, cancel_message_search,
+        run_registered_search, search_with_backfill,
     };
-    use crate::dto::{ChatMessageData, test_chat_message};
+    use crate::dto::{ChatMessageData, MessageSearchFilterData, test_chat_message};
     use std::cell::{Cell, RefCell};
     use std::future::{Future, pending};
     use std::pin::Pin;
@@ -552,11 +601,14 @@ mod search_backfill_tests {
                     CountPolls {
                         polls: polls.clone(),
                         inner: Box::pin(async move {
-                            let Some(query) = MessageSearchQuery::new("message") else {
+                            let Some(query) = MessageSearchCriteria::new(
+                                "message",
+                                &MessageSearchFilterData::default(),
+                            ) else {
                                 panic!("query should parse");
                             };
                             let search = MessageSearch {
-                                query: &query,
+                                criteria: &query,
                                 anchor_message_id: None,
                                 limit: 50,
                                 window: 100,
@@ -600,12 +652,14 @@ mod search_backfill_tests {
     async fn search_window_bounds_requested_events_when_history_is_hidden() {
         let messages = messages(3);
         let pagination = BackwardsPagination::default();
-        let Some(query) = MessageSearchQuery::new("message") else {
+        let Some(query) =
+            MessageSearchCriteria::new("message", &MessageSearchFilterData::default())
+        else {
             panic!("query should parse");
         };
         let window = 500;
         let search = MessageSearch {
-            query: &query,
+            criteria: &query,
             anchor_message_id: None,
             limit: 25,
             window,
@@ -647,11 +701,13 @@ mod search_backfill_tests {
     async fn search_stops_paginating_once_cancelled() {
         let messages = messages(3);
         let pagination = BackwardsPagination::default();
-        let Some(query) = MessageSearchQuery::new("message") else {
+        let Some(query) =
+            MessageSearchCriteria::new("message", &MessageSearchFilterData::default())
+        else {
             panic!("query should parse");
         };
         let search = MessageSearch {
-            query: &query,
+            criteria: &query,
             anchor_message_id: None,
             limit: 25,
             window: 5000,
@@ -729,11 +785,14 @@ mod search_backfill_tests {
                     let pagination = pagination.clone();
                     let order = order.clone();
                     async move {
-                        let Some(query) = MessageSearchQuery::new("needle") else {
+                        let Some(query) = MessageSearchCriteria::new(
+                            "needle",
+                            &MessageSearchFilterData::default(),
+                        ) else {
                             panic!("query should parse");
                         };
                         let search = MessageSearch {
-                            query: &query,
+                            criteria: &query,
                             anchor_message_id: None,
                             limit: 1,
                             window: 300,
@@ -796,10 +855,286 @@ mod search_backfill_tests {
 }
 
 #[cfg(test)]
+mod message_filter_tests {
+    use super::{BackwardsPagination, MessageSearch, MessageSearchCriteria, search_with_backfill};
+    use crate::dto::{
+        ChatMessageData, MessageContentKind, MessageSearchFilterData, test_chat_message,
+    };
+    use std::cell::Cell;
+    use std::collections::HashSet;
+    use tokio::sync::RwLock;
+    use tokio_util::sync::CancellationToken;
+
+    const ALICE: &str = "@alice:localhost";
+    const BOB: &str = "@bob:localhost";
+    const DAY: i64 = 86_400_000;
+
+    /// Message `index` was sent on day `index / 4`; its sender and kind cycle
+    /// so that every combination occurs on every few days.
+    fn message(index: usize) -> ChatMessageData {
+        let sender = if index.is_multiple_of(2) { ALICE } else { BOB };
+        let (kind, body) = match index % 3 {
+            0 => (MessageContentKind::Text, format!("note {index}")),
+            1 => (MessageContentKind::Image, String::new()),
+            _ => (MessageContentKind::File, String::new()),
+        };
+        ChatMessageData {
+            sender_id: sender.to_owned(),
+            content_kind: Some(kind),
+            timestamp_millis: (index as i64 / 4) * DAY + 1,
+            file_name: (kind == MessageContentKind::File).then(|| format!("report-{index}.pdf")),
+            ..test_chat_message(&format!("$e{index}"), &body)
+        }
+    }
+
+    fn criteria(query: &str, filter: MessageSearchFilterData) -> MessageSearchCriteria {
+        let Some(criteria) = MessageSearchCriteria::new(query, &filter) else {
+            panic!("the search should have criteria");
+        };
+        criteria
+    }
+
+    fn matching_indices(criteria: &MessageSearchCriteria, count: usize) -> Vec<usize> {
+        (0..count)
+            .rev()
+            .filter(|&index| criteria.matches(&message(index)))
+            .collect()
+    }
+
+    #[test]
+    fn neither_query_nor_filters_is_no_search() {
+        assert!(MessageSearchCriteria::new("  ", &MessageSearchFilterData::default()).is_none());
+    }
+
+    #[test]
+    fn filters_by_sender() {
+        let criteria = criteria(
+            "",
+            MessageSearchFilterData {
+                sender_ids: vec![BOB.to_owned()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(matching_indices(&criteria, 6), [5, 3, 1]);
+    }
+
+    #[test]
+    fn filters_by_several_senders() {
+        let criteria = criteria(
+            "",
+            MessageSearchFilterData {
+                sender_ids: vec![ALICE.to_owned(), BOB.to_owned()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(matching_indices(&criteria, 4), [3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn filters_by_date_range_with_an_exclusive_end() {
+        let criteria = criteria(
+            "",
+            MessageSearchFilterData {
+                from_millis: Some(DAY),
+                until_millis: Some(2 * DAY),
+                ..Default::default()
+            },
+        );
+        assert_eq!(matching_indices(&criteria, 12), [7, 6, 5, 4]);
+    }
+
+    #[test]
+    fn filters_by_kinds() {
+        let criteria = criteria(
+            "",
+            MessageSearchFilterData {
+                kinds: vec![MessageContentKind::Image, MessageContentKind::File],
+                ..Default::default()
+            },
+        );
+        assert_eq!(matching_indices(&criteria, 6), [5, 4, 2, 1]);
+    }
+
+    #[test]
+    fn combines_query_sender_date_and_kind() {
+        let criteria = criteria(
+            "report",
+            MessageSearchFilterData {
+                sender_ids: vec![ALICE.to_owned()],
+                from_millis: Some(DAY),
+                until_millis: Some(5 * DAY),
+                kinds: vec![MessageContentKind::File],
+            },
+        );
+        // Files are every third message from 2; Alice's are the even ones.
+        assert_eq!(matching_indices(&criteria, 24), [14, 8]);
+    }
+
+    #[test]
+    fn filters_without_a_query_skip_messages_no_kind_covers() {
+        let criteria = criteria(
+            "",
+            MessageSearchFilterData {
+                sender_ids: vec![ALICE.to_owned()],
+                ..Default::default()
+            },
+        );
+        let undecryptable = ChatMessageData {
+            is_unable_to_decrypt: true,
+            content_kind: None,
+            ..message(0)
+        };
+        let system = ChatMessageData {
+            is_system: true,
+            ..message(0)
+        };
+        assert!(criteria.matches(&message(0)));
+        assert!(!criteria.matches(&undecryptable));
+        assert!(!criteria.matches(&system));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn pages_keep_the_filters_without_duplicates_or_gaps() {
+        const TOTAL: usize = 120;
+        const LOADED: usize = 30;
+        // The timeline starts with the newest messages and each pagination
+        // prepends older ones, as the SDK does.
+        let messages = RwLock::new((TOTAL - LOADED..TOTAL).map(message).collect::<Vec<_>>());
+        let oldest_loaded = Cell::new(TOTAL - LOADED);
+        let pagination = BackwardsPagination::default();
+        let criteria = criteria(
+            "",
+            MessageSearchFilterData {
+                sender_ids: vec![BOB.to_owned()],
+                kinds: vec![MessageContentKind::Image],
+                ..Default::default()
+            },
+        );
+        let expected = matching_indices(&criteria, TOTAL);
+        assert!(
+            expected.len() > 3 * 4,
+            "the search should span several pages"
+        );
+
+        let mut found = Vec::new();
+        let mut anchor = None;
+        loop {
+            let search = MessageSearch {
+                criteria: &criteria,
+                anchor_message_id: anchor.as_deref(),
+                limit: 4,
+                window: 1000,
+            };
+            let Ok((page, reached_start)) = search_with_backfill(
+                &messages,
+                &pagination,
+                &search,
+                &CancellationToken::new(),
+                |event_limit| {
+                    let end = oldest_loaded.get();
+                    let start = end.saturating_sub(event_limit as usize);
+                    oldest_loaded.set(start);
+                    let messages = &messages;
+                    async move {
+                        let mut messages = messages.write().await;
+                        let older = (start..end).map(message).collect::<Vec<_>>();
+                        messages.splice(0..0, older);
+                        Ok::<_, ()>(start == 0)
+                    }
+                },
+            )
+            .await
+            else {
+                panic!("the search should succeed");
+            };
+            assert!(page.iter().all(|message| criteria.matches(message)));
+            anchor = page.last().map(|message| message.id.clone());
+            found.extend(page);
+            if reached_start {
+                break;
+            }
+        }
+
+        let found_ids = found
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>();
+        let unique = found_ids.iter().collect::<HashSet<_>>();
+        assert_eq!(unique.len(), found_ids.len(), "pages repeated a result");
+        let expected_ids = expected
+            .iter()
+            .map(|&index| message(index).id)
+            .collect::<Vec<_>>();
+        assert_eq!(found_ids, expected_ids);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stops_backfilling_once_history_is_older_than_the_date_range() {
+        let messages = RwLock::new((90..100).map(message).collect::<Vec<_>>());
+        let oldest_loaded = Cell::new(90usize);
+        let pagination = BackwardsPagination::default();
+        let criteria = criteria(
+            "",
+            MessageSearchFilterData {
+                from_millis: Some(22 * DAY),
+                ..Default::default()
+            },
+        );
+        let search = MessageSearch {
+            criteria: &criteria,
+            anchor_message_id: None,
+            limit: 25,
+            window: 5000,
+        };
+        let batches = Cell::new(0);
+
+        let Ok((results, reached_start)) = search_with_backfill(
+            &messages,
+            &pagination,
+            &search,
+            &CancellationToken::new(),
+            |_| {
+                batches.set(batches.get() + 1);
+                let end = oldest_loaded.get();
+                let start = end.saturating_sub(5);
+                oldest_loaded.set(start);
+                let messages = &messages;
+                async move {
+                    let older = (start..end).map(message).collect::<Vec<_>>();
+                    messages.write().await.splice(0..0, older);
+                    Ok::<_, ()>(start == 0)
+                }
+            },
+        )
+        .await
+        else {
+            panic!("the search should succeed");
+        };
+
+        // Day 22 starts with message 88; message 85 shows the range is passed.
+        assert_eq!(batches.get(), 1);
+        assert!(reached_start);
+        assert_eq!(
+            results
+                .iter()
+                .map(|message| message.id.clone())
+                .collect::<Vec<_>>(),
+            (88..100)
+                .rev()
+                .map(|index| message(index).id)
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[cfg(test)]
 mod live_pagination_tests {
-    use super::{MessageSearch, MessageSearchQuery, paginate_backwards_once, search_with_backfill};
+    use super::{
+        MessageSearch, MessageSearchCriteria, paginate_backwards_once, search_with_backfill,
+    };
     use crate::client::test_homeserver::{ROOM_ID, synced_client, text_event};
     use crate::client::timeline::{RoomTimelineState, track_live_timeline_for_test};
+    use crate::dto::{MessageContentKind, MessageSearchFilterData};
     use matrix_sdk::ruma::RoomId;
     use serde_json::json;
     use std::sync::Arc;
@@ -823,11 +1158,12 @@ mod live_pagination_tests {
         query: &str,
         window: usize,
     ) -> (Vec<String>, bool) {
-        let Some(query) = MessageSearchQuery::new(query) else {
+        let Some(query) = MessageSearchCriteria::new(query, &MessageSearchFilterData::default())
+        else {
             panic!("query should parse");
         };
         let search = MessageSearch {
-            query: &query,
+            criteria: &query,
             anchor_message_id: None,
             limit: 1,
             window,
@@ -915,5 +1251,231 @@ mod live_pagination_tests {
         assert!(results.is_empty());
         assert!(window_covered);
         assert_eq!(requests.load(Ordering::SeqCst), 3);
+    }
+
+    fn event(
+        event_id: &str,
+        sender: &str,
+        content: serde_json::Value,
+        timestamp: u64,
+    ) -> serde_json::Value {
+        json!({
+            "type": "m.room.message",
+            "sender": sender,
+            "event_id": event_id,
+            "origin_server_ts": timestamp,
+            "content": content,
+        })
+    }
+
+    /// Every fifth event is Bob's image, and one of Bob's events could not be
+    /// decrypted, the others are files and text of mine.
+    fn mixed_history() -> Vec<serde_json::Value> {
+        (0..200)
+            .map(|index| {
+                let event_id = format!("$e{index}");
+                let timestamp = 1_000 + index;
+                if index == 150 {
+                    return json!({
+                        "type": "m.room.encrypted",
+                        "sender": "@bob:localhost",
+                        "event_id": event_id,
+                        "origin_server_ts": timestamp,
+                        "content": {
+                            "algorithm": "m.megolm.v1.aes-sha2",
+                            "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                            "device_id": "BOBDEVICE",
+                            "sender_key": "aV9BpqYFqJpKYmgERyGv/6QyKMcgLqxM05V0gvzg9Yk",
+                            "session_id": "mHRq8aX9vY0qP8C3EVpBKlkbqVLGsWgaRF5e0aq7xpI",
+                        },
+                    });
+                }
+                match index % 5 {
+                    0 => event(
+                        &event_id,
+                        "@bob:localhost",
+                        json!({ "msgtype": "m.image", "body": format!("photo-{index}.png"), "url": "mxc://localhost/image" }),
+                        timestamp,
+                    ),
+                    1 => event(
+                        &event_id,
+                        "@me:localhost",
+                        json!({ "msgtype": "m.file", "body": format!("notes-{index}.txt"), "url": "mxc://localhost/file" }),
+                        timestamp,
+                    ),
+                    _ => text_event(&event_id, &format!("message {index}"), timestamp),
+                }
+            })
+            .collect()
+    }
+
+    async fn search_pages(
+        room_timeline: &Arc<RoomTimelineState>,
+        criteria: &MessageSearchCriteria,
+    ) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut anchor = None::<String>;
+        loop {
+            let search = MessageSearch {
+                criteria,
+                anchor_message_id: anchor.as_deref(),
+                limit: 10,
+                window: 1000,
+            };
+            let result = tokio::time::timeout(
+                Duration::from_secs(10),
+                search_with_backfill(
+                    &room_timeline.messages,
+                    &room_timeline.backwards_pagination,
+                    &search,
+                    &CancellationToken::new(),
+                    |event_limit| paginate_backwards_once(room_timeline, event_limit),
+                ),
+            )
+            .await;
+            let (page, reached_start) = match result {
+                Ok(Ok(page)) => page,
+                Ok(Err(error)) => panic!("the search failed: {error:?}"),
+                Err(_) => panic!("the search did not finish"),
+            };
+            anchor = page.last().map(|message| message.id.clone());
+            found.extend(page.into_iter().filter_map(|message| message.event_id));
+            if reached_start {
+                return found;
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn filters_real_timeline_items_across_pages() {
+        let client = synced_client(mixed_history(), || json!({ "chunk": [], "start": "p0" })).await;
+        let room_timeline = live_timeline(&client).await;
+        let Some(criteria) = MessageSearchCriteria::new(
+            "",
+            &MessageSearchFilterData {
+                sender_ids: vec!["@bob:localhost".to_owned()],
+                kinds: vec![MessageContentKind::Image],
+                ..Default::default()
+            },
+        ) else {
+            panic!("the filters should make a search");
+        };
+
+        let found = search_pages(&room_timeline, &criteria).await;
+
+        let expected = (0..200)
+            .rev()
+            .filter(|index| index % 5 == 0 && *index != 150)
+            .map(|index| format!("$e{index}"))
+            .collect::<Vec<_>>();
+        assert_eq!(found, expected);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn filters_find_nothing_in_undecryptable_events() {
+        let client = synced_client(mixed_history(), || json!({ "chunk": [], "start": "p0" })).await;
+        let room_timeline = live_timeline(&client).await;
+        let Some(criteria) = MessageSearchCriteria::new(
+            "",
+            &MessageSearchFilterData {
+                sender_ids: vec!["@bob:localhost".to_owned()],
+                from_millis: Some(1_146),
+                until_millis: Some(1_156),
+                ..Default::default()
+            },
+        ) else {
+            panic!("the filters should make a search");
+        };
+
+        let found = search_pages(&room_timeline, &criteria).await;
+
+        assert!(
+            room_timeline
+                .messages
+                .read()
+                .await
+                .iter()
+                .any(|message| message.event_id.as_deref() == Some("$e150")
+                    && message.is_unable_to_decrypt),
+            "the encrypted event should be in the timeline, undecryptable"
+        );
+        assert_eq!(found, ["$e155"]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn kind_filter_narrows_a_query() {
+        let client = synced_client(mixed_history(), || json!({ "chunk": [], "start": "p0" })).await;
+        let room_timeline = live_timeline(&client).await;
+        let Some(criteria) = MessageSearchCriteria::new(
+            "19",
+            &MessageSearchFilterData {
+                kinds: vec![MessageContentKind::File],
+                ..Default::default()
+            },
+        ) else {
+            panic!("the query should make a search");
+        };
+
+        let found = search_pages(&room_timeline, &criteria).await;
+
+        // Texts like "message 192" and images like "photo-195.png" match too.
+        assert_eq!(found, ["$e196", "$e191"]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn only_voice_messages_are_voice_and_other_audio_is_a_file() {
+        let history = vec![
+            event(
+                "$voice",
+                "@bob:localhost",
+                json!({
+                    "msgtype": "m.audio",
+                    "body": "Voice message",
+                    "url": "mxc://localhost/voice",
+                    "org.matrix.msc1767.audio": { "duration": 2_000, "waveform": [] },
+                    "org.matrix.msc3245.voice": {},
+                }),
+                1_000,
+            ),
+            event(
+                "$song",
+                "@bob:localhost",
+                json!({ "msgtype": "m.audio", "body": "song.mp3", "url": "mxc://localhost/song" }),
+                1_001,
+            ),
+            event(
+                "$notes",
+                "@bob:localhost",
+                json!({ "msgtype": "m.file", "body": "notes.txt", "url": "mxc://localhost/notes" }),
+                1_002,
+            ),
+            event(
+                "$clip",
+                "@bob:localhost",
+                json!({ "msgtype": "m.video", "body": "clip.mp4", "url": "mxc://localhost/clip" }),
+                1_003,
+            ),
+        ];
+        let client = synced_client(history, || json!({ "chunk": [], "start": "p0" })).await;
+        let room_timeline = live_timeline(&client).await;
+        let found = |kind| {
+            let room_timeline = room_timeline.clone();
+            async move {
+                let Some(criteria) = MessageSearchCriteria::new(
+                    "",
+                    &MessageSearchFilterData {
+                        kinds: vec![kind],
+                        ..Default::default()
+                    },
+                ) else {
+                    panic!("the filters should make a search");
+                };
+                search_pages(&room_timeline, &criteria).await
+            }
+        };
+
+        assert_eq!(found(MessageContentKind::Voice).await, ["$voice"]);
+        assert_eq!(found(MessageContentKind::File).await, ["$notes", "$song"]);
+        assert_eq!(found(MessageContentKind::Video).await, ["$clip"]);
     }
 }

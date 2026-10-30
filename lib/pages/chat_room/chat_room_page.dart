@@ -69,6 +69,7 @@ import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/widgets/user_presence.dart';
@@ -319,6 +320,15 @@ class _PendingJump {
       eventId != null ? message.eventId == eventId : message.id == messageId;
 }
 
+/// A focused timeline already opened around [eventId].
+class _PreparedFocus {
+  final String eventId;
+  final ChatTimelineSource timeline;
+  final FocusedTimelineOpening opening;
+
+  const _PreparedFocus(this.eventId, this.timeline, this.opening);
+}
+
 /// What the room list's shortcuts ask of the open chat room while focus is
 /// outside of it, e.g. in the room list's search field.
 abstract interface class ChatRoomShortcutTarget {
@@ -365,6 +375,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   /// Bumped to drop the result of a focused timeline that is still loading.
   int _focusRequestGeneration = 0;
+
+  /// A focused timeline loaded for a message search result while the search
+  /// page is still open, shown once it closes with that result.
+  _PreparedFocus? _preparedSearchFocus;
+
+  /// Bumped to drop a focused timeline for a search result that is still
+  /// loading once nothing will show it anymore.
+  int _searchFocusGeneration = 0;
   bool _hasMoreNewerMessages = false;
   bool _isLoadingNewerMessages = false;
   final HistoryPaginationBackoff _newerMessagesBackoff =
@@ -556,6 +574,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
     _detachDrafts();
     _detachTimeline();
+    _preparedSearchFocus?.timeline.dispose();
+    _preparedSearchFocus = null;
     HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
     _selection.dispose();
     _keyDownloadSubscription.cancel();
@@ -1127,17 +1147,35 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   Future<void> _openMessageSearch() async {
     final message = await Navigator.of(context).push<ChatMessage>(
       MaterialPageRoute(
-        builder: (context) => RoomMessageSearchPage(roomId: widget.roomId),
+        builder: (context) => RoomMessageSearchPage(
+          roomId: widget.roomId,
+          prepareResult: _prepareSearchResult,
+          discardPreparedResult: _discardPreparedSearchFocus,
+        ),
       ),
     );
+    final preparedFocus = _preparedSearchFocus;
+    _preparedSearchFocus = null;
+    _searchFocusGeneration++;
     if (!mounted) {
+      preparedFocus?.timeline.dispose();
       return;
     }
     focusComposer();
+    final eventId = message?.eventId;
+    if (preparedFocus != null && preparedFocus.eventId == eventId) {
+      _focusRequestGeneration++;
+      _showOpenedFocusedTimeline(
+        preparedFocus.timeline,
+        preparedFocus.opening,
+        preparedFocus.eventId,
+      );
+      return;
+    }
+    preparedFocus?.timeline.dispose();
     if (message == null) {
       return;
     }
-    final eventId = message.eventId;
     if (eventId != null) {
       _jumpToEvent(eventId);
       return;
@@ -1146,6 +1184,55 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     // (local echoes) can only be found there.
     _returnToLive();
     _scrollToJump(_PendingJump.message(message.id));
+  }
+
+  /// Checks a search result while the search page is still open, so one that
+  /// cannot be shown is reported there instead of after the page is gone. A
+  /// result the live timeline no longer holds, e.g. one deleted since, is
+  /// loaded into a focused timeline right away and shown once the page
+  /// closes.
+  Future<bool> _prepareSearchResult(ChatMessage message) async {
+    _discardPreparedSearchFocus();
+    final generation = _searchFocusGeneration;
+    final eventId = message.eventId;
+    final liveMessages = _liveTimeline.readMessages() ?? const <ChatMessage>[];
+    if (eventId == null) {
+      return liveMessages.any((loaded) => loaded.id == message.id);
+    }
+    if (_hasMessageWithEventId(eventId) ||
+        liveMessages.any((loaded) => loaded.eventId == eventId)) {
+      return true;
+    }
+
+    final timeline = widget.timelineFactory(
+      widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+      focusedEventId: eventId,
+    );
+    final FocusedTimelineOpening opening;
+    try {
+      opening = await timeline.open();
+    } on HubException {
+      timeline.dispose();
+      return false;
+    }
+    final loaded = timeline.readMessages();
+    final isShown =
+        opening.threadRootEventId != null ||
+        loaded == null ||
+        loaded.any((message) => message.eventId == eventId);
+    if (!mounted || generation != _searchFocusGeneration || !isShown) {
+      timeline.dispose();
+      return false;
+    }
+    _preparedSearchFocus = _PreparedFocus(eventId, timeline, opening);
+    return true;
+  }
+
+  void _discardPreparedSearchFocus() {
+    _searchFocusGeneration++;
+    _preparedSearchFocus?.timeline.dispose();
+    _preparedSearchFocus = null;
   }
 
   /// Shows the message with [eventId] and briefly highlights it.
@@ -1195,6 +1282,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       timeline.dispose();
       return;
     }
+    _showOpenedFocusedTimeline(timeline, opening, eventId);
+  }
+
+  /// Shows a focused timeline that has finished opening, or, when its event
+  /// turned out to be in a thread, that thread.
+  void _showOpenedFocusedTimeline(
+    ChatTimelineSource timeline,
+    FocusedTimelineOpening opening,
+    String eventId,
+  ) {
     if (opening.threadRootEventId case final threadRootEventId?) {
       timeline.dispose();
       _openThread(threadRootEventId, jumpToEventId: eventId);

@@ -9,7 +9,8 @@ use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
     ChatMessageData, ComposerDraftData, ComposerDraftSlotData, ImagePackImageData,
-    RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData, SpaceJoinActionData,
+    MessageSearchFilterData, RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData,
+    SpaceJoinActionData,
 };
 use crate::error::HubError;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -251,6 +252,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let (messages, reached_start) = client::search_room_messages(
                 &a.room_id,
                 &a.query,
+                &a.filter,
                 a.anchor_message_id.as_deref(),
                 a.limit,
                 a.search_backwards_limit,
@@ -1135,6 +1137,8 @@ struct TimelinePageArgs {
 struct MessageSearchArgs {
     room_id: String,
     query: String,
+    #[serde(default)]
+    filter: MessageSearchFilterData,
     anchor_message_id: Option<String>,
     limit: u32,
     search_backwards_limit: u32,

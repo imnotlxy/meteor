@@ -86,14 +86,45 @@ class _FakeTimeline implements ChatTimelineSource {
   void dispose() {}
 }
 
+/// A focused timeline whose opening the test finishes, recording whether
+/// the page released it.
+class _PendingFocusedTimeline extends _FakeTimeline {
+  @override
+  final String focusedEventId;
+  final Completer<FocusedTimelineOpening> opening = Completer();
+  bool isDisposed = false;
+
+  _PendingFocusedTimeline(this.focusedEventId);
+
+  @override
+  Future<FocusedTimelineOpening> open() => opening.future;
+
+  @override
+  List<ChatMessage>? readMessages() => [
+    ChatMessage(
+      id: focusedEventId,
+      eventId: focusedEventId,
+      senderId: '@bob:localhost',
+      senderName: 'bob',
+      body: 'old',
+      timestamp: DateTime(2026, 10, 1),
+    ),
+  ];
+
+  @override
+  void dispose() => isDisposed = true;
+}
+
 /// Runs the real chat room under the app's shortcut bindings, standing in
 /// for the room list only by counting room switcher requests.
 void main() {
   late List<Type> roomListIntents;
+  late List<_PendingFocusedTimeline> focusedTimelines;
 
   setUp(() {
     MeteorNative.instanceForTesting = _FakeNative();
     roomListIntents = [];
+    focusedTimelines = [];
   });
   tearDown(() => MeteorNative.instanceForTesting = null);
 
@@ -120,8 +151,14 @@ void main() {
               roomId: _roomId,
               roomName: 'Room',
               focusComposerOnOpen: true,
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  _FakeTimeline(),
+              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) {
+                if (focusedEventId == null) {
+                  return _FakeTimeline();
+                }
+                final timeline = _PendingFocusedTimeline(focusedEventId);
+                focusedTimelines.add(timeline);
+                return timeline;
+              },
             ),
           ),
         ),
@@ -207,4 +244,77 @@ void main() {
     expect(find.byType(RoomMessageSearchPage), findsNothing);
     expect(FocusManager.instance.primaryFocus, composer);
   }, variant: TargetPlatformVariant.desktop());
+
+  group('a search result still loading into a focused timeline', () {
+    ChatMessage oldMessage(String eventId) => ChatMessage(
+      id: eventId,
+      eventId: eventId,
+      senderId: '@bob:localhost',
+      senderName: 'bob',
+      body: 'old',
+      timestamp: DateTime(2026, 10, 1),
+    );
+
+    Future<RoomMessageSearchPage> openSearch(WidgetTester tester) async {
+      await pumpRoom(tester);
+      await pressPrimary(tester, LogicalKeyboardKey.keyF);
+      return tester.widget<RoomMessageSearchPage>(
+        find.byType(RoomMessageSearchPage),
+      );
+    }
+
+    testWidgets('is released once ready after the search page closed', (
+      tester,
+    ) async {
+      final search = await openSearch(tester);
+      final prepared = search.prepareResult!(oldMessage(r'$old'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(RoomMessageSearchPage), findsNothing);
+
+      focusedTimelines.single.opening.complete(const FocusedTimelineOpening());
+      expect(await prepared, isFalse);
+      expect(focusedTimelines.single.isDisposed, isTrue);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('is released when a newer result replaces it', (tester) async {
+      final search = await openSearch(tester);
+      final first = search.prepareResult!(oldMessage(r'$first'));
+      final second = search.prepareResult!(oldMessage(r'$second'));
+      final [firstTimeline, secondTimeline] = focusedTimelines;
+
+      secondTimeline.opening.complete(const FocusedTimelineOpening());
+      expect(await second, isTrue);
+      firstTimeline.opening.complete(const FocusedTimelineOpening());
+      expect(await first, isFalse);
+      expect(firstTimeline.isDisposed, isTrue);
+      expect(secondTimeline.isDisposed, isFalse);
+
+      final third = search.prepareResult!(oldMessage(r'$third'));
+      expect(secondTimeline.isDisposed, isTrue);
+      focusedTimelines.last.opening.complete(const FocusedTimelineOpening());
+      expect(await third, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(focusedTimelines.last.isDisposed, isTrue);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('is released when the search page discards it', (tester) async {
+      final search = await openSearch(tester);
+      final ready = search.prepareResult!(oldMessage(r'$ready'));
+      focusedTimelines.single.opening.complete(const FocusedTimelineOpening());
+      expect(await ready, isTrue);
+
+      search.discardPreparedResult!();
+      expect(focusedTimelines.single.isDisposed, isTrue);
+
+      final pending = search.prepareResult!(oldMessage(r'$pending'));
+      search.discardPreparedResult!();
+      focusedTimelines.last.opening.complete(const FocusedTimelineOpening());
+      expect(await pending, isFalse);
+      expect(focusedTimelines.last.isDisposed, isTrue);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  });
 }

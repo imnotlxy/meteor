@@ -952,6 +952,74 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageSearchNoResults => 'No messages found';
 
   @override
+  String get messageSearchFilterSender => 'Sender';
+
+  @override
+  String get messageSearchFilterDate => 'Date';
+
+  @override
+  String get messageSearchFilterType => 'Type';
+
+  @override
+  String get messageSearchFilterRemove => 'Remove filter';
+
+  @override
+  String get messageSearchClearFilters => 'Clear filters';
+
+  @override
+  String messageSearchFilterSummary(String first, int more) {
+    return '$first +$more';
+  }
+
+  @override
+  String get messageSearchKindText => 'Text';
+
+  @override
+  String get messageSearchKindImage => 'Images';
+
+  @override
+  String get messageSearchKindVideo => 'Videos';
+
+  @override
+  String get messageSearchKindFile => 'Files';
+
+  @override
+  String get messageSearchKindVoice => 'Voice messages';
+
+  @override
+  String get messageSearchSenderPickerTitle => 'Filter by sender';
+
+  @override
+  String get messageSearchSenderPickerSearch => 'Search members';
+
+  @override
+  String get messageSearchSenderPickerEmpty => 'No members found';
+
+  @override
+  String get messageSearchSenderPickerFailed => 'Couldn\'t load the members';
+
+  @override
+  String get messageSearchSenderPickerApply => 'Apply';
+
+  @override
+  String get messageSearchHint =>
+      'Type a keyword, or filter by sender, date or type';
+
+  @override
+  String get messageSearchResultUnavailable =>
+      'This message is no longer available';
+
+  @override
+  String messageSearchVideoWithDuration(String duration) {
+    return 'Video · $duration';
+  }
+
+  @override
+  String messageSearchVideoWithName(String fileName) {
+    return 'Video: $fileName';
+  }
+
+  @override
   String get selectionExit => 'Exit selection';
 
   @override
@@ -4768,6 +4836,72 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageSearchNoResults => '未找到消息';
+
+  @override
+  String get messageSearchFilterSender => '发送者';
+
+  @override
+  String get messageSearchFilterDate => '日期';
+
+  @override
+  String get messageSearchFilterType => '类型';
+
+  @override
+  String get messageSearchFilterRemove => '移除筛选';
+
+  @override
+  String get messageSearchClearFilters => '清除筛选';
+
+  @override
+  String messageSearchFilterSummary(String first, int more) {
+    return '$first +$more';
+  }
+
+  @override
+  String get messageSearchKindText => '文本';
+
+  @override
+  String get messageSearchKindImage => '图片';
+
+  @override
+  String get messageSearchKindVideo => '视频';
+
+  @override
+  String get messageSearchKindFile => '文件';
+
+  @override
+  String get messageSearchKindVoice => '语音';
+
+  @override
+  String get messageSearchSenderPickerTitle => '按发送者筛选';
+
+  @override
+  String get messageSearchSenderPickerSearch => '搜索成员';
+
+  @override
+  String get messageSearchSenderPickerEmpty => '没有找到成员';
+
+  @override
+  String get messageSearchSenderPickerFailed => '无法加载成员';
+
+  @override
+  String get messageSearchSenderPickerApply => '应用';
+
+  @override
+  String get messageSearchHint => '输入关键词，或按发送者、日期、类型筛选';
+
+  @override
+  String get messageSearchResultUnavailable => '这条消息已不可用';
+
+  @override
+  String messageSearchVideoWithDuration(String duration) {
+    return '视频 · $duration';
+  }
+
+  @override
+  String messageSearchVideoWithName(String fileName) {
+    return '视频：$fileName';
+  }
 
   @override
   String get selectionExit => '退出选择';

@@ -21,6 +21,9 @@ class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
 
   final List<String> commands = [];
+
+  /// Event ids `message_search` finds, newest first.
+  List<String> searchResults = const [];
   final StreamController<NativeEvent> _events = StreamController.broadcast();
 
   @override
@@ -44,12 +47,42 @@ class _FakeNative extends MeteorNative {
           'messages': <Object>[],
         }),
         'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
+        'message_search' => jsonEncode({
+          'messages': [
+            for (final eventId in searchResults) _searchHit(eventId),
+          ],
+          'reachedStart': true,
+        }),
         _ => null,
       },
       bytes: null,
     );
   }
 }
+
+Map<String, Object?> _searchHit(String eventId) => {
+  'id': 'hit-$eventId',
+  'eventId': eventId,
+  'isSystem': false,
+  'senderId': '@l65_bob:localhost',
+  'senderName': 'bob',
+  'body': 'needle $eventId',
+  'timestampMillis': 0,
+  'isSticker': false,
+  'isMe': false,
+  'canDelete': false,
+  'canEdit': false,
+  'canForward': false,
+  'isPinned': false,
+  'canPin': false,
+  'isEdited': false,
+  'isVoiceMessage': false,
+  'isUnableToDecrypt': false,
+  'isSpoiler': false,
+  'reactions': <Object>[],
+  'readReceiptUserIds': <Object>[],
+  'audioWaveform': <Object>[],
+};
 
 class _FakeTimeline implements ChatTimelineSource {
   _FakeTimeline(
@@ -160,7 +193,7 @@ void main() {
     if (focusedEventId == null) {
       return live;
     }
-    expect(focusedEventId, r'$ancient');
+    expect(focusedEventId, anyOf(r'$ancient', r'$deleted'));
     final timeline = _FakeTimeline(
       [for (var i = 0; i <= 40; i++) _ancient(i)],
       focusedEventId: focusedEventId,
@@ -325,5 +358,45 @@ void main() {
       findsWidgets,
     );
     expect(find.byTooltip(l10n.chatRoomJumpToLatest), findsNothing);
+  });
+
+  Future<void> searchAndOpen(WidgetTester tester, String eventId) async {
+    native.searchResults = [eventId];
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    await tester.tap(find.byTooltip(l10n.messageSearchTitle));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'needle');
+    await tester.pumpAndSettle(const Duration(milliseconds: 300));
+    await tester.tap(find.text('needle $eventId', findRichText: true));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('an unloaded search result is loaded before the search closes', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+
+    await searchAndOpen(tester, r'$ancient');
+
+    expect(find.byType(TextField), findsOneWidget, reason: 'search closed');
+    expect(focused.single.focusedEventId, r'$ancient');
+    expect(focused.single.isDisposed, isFalse);
+    expect(
+      find.textContaining('ancient #20.', findRichText: true),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('a search result that is gone is reported on the search page', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+
+    await searchAndOpen(tester, r'$deleted');
+
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    expect(find.text(l10n.messageSearchResultUnavailable), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(focused.single.isDisposed, isTrue);
   });
 }

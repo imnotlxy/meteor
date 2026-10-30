@@ -952,6 +952,74 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageSearchNoResults => 'No messages found';
 
   @override
+  String get messageSearchFilterSender => 'Sender';
+
+  @override
+  String get messageSearchFilterDate => 'Date';
+
+  @override
+  String get messageSearchFilterType => 'Type';
+
+  @override
+  String get messageSearchFilterRemove => 'Remove filter';
+
+  @override
+  String get messageSearchClearFilters => 'Clear filters';
+
+  @override
+  String messageSearchFilterSummary(String first, int more) {
+    return '$first +$more';
+  }
+
+  @override
+  String get messageSearchKindText => 'Text';
+
+  @override
+  String get messageSearchKindImage => 'Images';
+
+  @override
+  String get messageSearchKindVideo => 'Videos';
+
+  @override
+  String get messageSearchKindFile => 'Files';
+
+  @override
+  String get messageSearchKindVoice => 'Voice messages';
+
+  @override
+  String get messageSearchSenderPickerTitle => 'Filter by sender';
+
+  @override
+  String get messageSearchSenderPickerSearch => 'Search members';
+
+  @override
+  String get messageSearchSenderPickerEmpty => 'No members found';
+
+  @override
+  String get messageSearchSenderPickerFailed => 'Couldn\'t load the members';
+
+  @override
+  String get messageSearchSenderPickerApply => 'Apply';
+
+  @override
+  String get messageSearchHint =>
+      'Type a keyword, or filter by sender, date or type';
+
+  @override
+  String get messageSearchResultUnavailable =>
+      'This message is no longer available';
+
+  @override
+  String messageSearchVideoWithDuration(String duration) {
+    return 'Video · $duration';
+  }
+
+  @override
+  String messageSearchVideoWithName(String fileName) {
+    return 'Video: $fileName';
+  }
+
+  @override
   String get selectionExit => 'Exit selection';
 
   @override

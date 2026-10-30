@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 
@@ -23,6 +25,7 @@ ChatMessage _result(int index) => ChatMessage(
 Future<MessageSearchPage> _searchFullPage({
   required String roomId,
   required String query,
+  required MessageSearchFilter filter,
   String? anchorMessageId,
   required int limit,
   required int searchBackwardsLimit,
@@ -51,7 +54,11 @@ Finder _resultTile(int index) => find.ancestor(
   matching: find.byType(ListTile, skipOffstage: false),
 );
 
-Future<List<ChatMessage?>> _openSearch(WidgetTester tester) async {
+Future<List<ChatMessage?>> _openSearch(
+  WidgetTester tester, {
+  Future<bool> Function(ChatMessage message)? prepareResult,
+  VoidCallback? discardPreparedResult,
+}) async {
   tester.view.physicalSize = const Size(800, 600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -69,9 +76,11 @@ Future<List<ChatMessage?>> _openSearch(WidgetTester tester) async {
             onPressed: () async => picked.add(
               await Navigator.of(context).push<ChatMessage>(
                 MaterialPageRoute(
-                  builder: (context) => const RoomMessageSearchPage(
+                  builder: (context) => RoomMessageSearchPage(
                     roomId: _roomId,
                     searchMessages: _searchFullPage,
+                    prepareResult: prepareResult,
+                    discardPreparedResult: discardPreparedResult,
                   ),
                 ),
               ),
@@ -178,4 +187,94 @@ void main() {
       targetBuilt: false,
     ),
   );
+
+  group('a result still being prepared', () {
+    late Completer<bool> preparation;
+    late int discarded;
+
+    Future<List<ChatMessage?>> openAndChooseFirstResult(
+      WidgetTester tester,
+    ) async {
+      preparation = Completer();
+      discarded = 0;
+      final picked = await _openSearch(
+        tester,
+        prepareResult: (_) => preparation.future,
+        discardPreparedResult: () => discarded++,
+      );
+      await tester.tap(_resultTile(0));
+      await tester.pump();
+      return picked;
+    }
+
+    testWidgets('is dropped when the query changes meanwhile', (tester) async {
+      final picked = await openAndChooseFirstResult(tester);
+
+      await tester.enterText(find.byType(TextField), 'meteor 2');
+      await tester.pumpAndSettle(const Duration(milliseconds: 300));
+      expect(discarded, 1);
+
+      preparation.complete(true);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(RoomMessageSearchPage), findsOneWidget);
+      expect(picked, isEmpty);
+      expect(discarded, 1);
+
+      await tester.tap(_resultTile(1));
+      await tester.pumpAndSettle();
+      expect(picked.single?.id, '\$result1');
+    });
+
+    testWidgets('does not pop a dialog opened meanwhile', (tester) async {
+      final picked = await openAndChooseFirstResult(tester);
+      final searchContext = tester.element(find.byType(RoomMessageSearchPage));
+      final dialogResult = showDialog<Object>(
+        context: searchContext,
+        builder: (context) => const AlertDialog(content: Text('picker')),
+      );
+      // The result's progress indicator keeps animating until it is ready.
+      await tester.pump(const Duration(seconds: 1));
+
+      preparation.complete(true);
+      await tester.pumpAndSettle();
+
+      expect(find.text('picker'), findsOneWidget);
+      expect(
+        find.byType(RoomMessageSearchPage, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(picked, isEmpty);
+      expect(discarded, 1);
+
+      Navigator.of(searchContext).pop();
+      expect(await dialogResult, isNull);
+    });
+
+    testWidgets('closes nothing more once the page is closed meanwhile', (
+      tester,
+    ) async {
+      final picked = await openAndChooseFirstResult(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(picked, [null]);
+
+      preparation.complete(true);
+      await tester.pumpAndSettle();
+
+      expect(picked, [null]);
+      expect(find.text('open'), findsOneWidget);
+    });
+
+    testWidgets('closes the page with it once ready', (tester) async {
+      final picked = await openAndChooseFirstResult(tester);
+
+      preparation.complete(true);
+      await tester.pumpAndSettle();
+
+      expect(picked.single?.id, '\$result0');
+      expect(discarded, 0);
+    });
+  });
 }

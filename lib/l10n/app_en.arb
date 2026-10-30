@@ -723,6 +723,55 @@
     }
   },
   "messageSearchNoResults": "No messages found",
+  "messageSearchFilterSender": "Sender",
+  "messageSearchFilterDate": "Date",
+  "messageSearchFilterType": "Type",
+  "messageSearchFilterRemove": "Remove filter",
+  "messageSearchClearFilters": "Clear filters",
+  "messageSearchFilterSummary": "{first} +{more}",
+  "@messageSearchFilterSummary": {
+    "description": "A filter showing several values: the first one and how many more there are, e.g. \"Alice +2\".",
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "more": {
+        "type": "int"
+      }
+    }
+  },
+  "messageSearchKindText": "Text",
+  "messageSearchKindImage": "Images",
+  "messageSearchKindVideo": "Videos",
+  "messageSearchKindFile": "Files",
+  "messageSearchKindVoice": "Voice messages",
+  "messageSearchSenderPickerTitle": "Filter by sender",
+  "messageSearchSenderPickerSearch": "Search members",
+  "messageSearchSenderPickerEmpty": "No members found",
+  "messageSearchSenderPickerFailed": "Couldn't load the members",
+  "messageSearchSenderPickerApply": "Apply",
+  "messageSearchHint": "Type a keyword, or filter by sender, date or type",
+  "messageSearchResultUnavailable": "This message is no longer available",
+  "messageSearchVideoWithDuration": "Video · {duration}",
+  "@messageSearchVideoWithDuration": {
+    "description": "Search result line of a video without a caption, shown next to its still frame.",
+    "placeholders": {
+      "duration": {
+        "type": "String",
+        "example": "1:23"
+      }
+    }
+  },
+  "messageSearchVideoWithName": "Video: {fileName}",
+  "@messageSearchVideoWithName": {
+    "description": "Search result line of a video without a caption or still frame.",
+    "placeholders": {
+      "fileName": {
+        "type": "String",
+        "example": "holiday.mp4"
+      }
+    }
+  },
   "selectionExit": "Exit selection",
   "selectionCount": "{count} selected",
   "@selectionCount": {

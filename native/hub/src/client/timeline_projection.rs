@@ -13,7 +13,8 @@ use super::{
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
-    ChatPollData, ChatThreadSummaryData, MessagePreviewData, RoomEventData, ThreadEventPreviewData,
+    ChatPollData, ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData,
+    RoomEventData, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -271,15 +272,19 @@ pub(super) fn timeline_item_to_chat_message(
             })
         });
     // Ruma only parses the unstable field, so the stable one needs the raw
-    // event; it is consulted only for images that lack the unstable field.
-    let image_blurhash = image_preview.as_ref().and_then(|image| {
-        image.blurhash.clone().or_else(|| {
-            event
-                .latest_edit_json()
-                .and_then(blurhash_from_raw_event)
-                .or_else(|| event.original_json().and_then(blurhash_from_raw_event))
-        })
-    });
+    // event; it is consulted only for media that lack the unstable field.
+    let raw_blurhash = || {
+        event
+            .latest_edit_json()
+            .and_then(blurhash_from_raw_event)
+            .or_else(|| event.original_json().and_then(blurhash_from_raw_event))
+    };
+    let image_blurhash = image_preview
+        .as_ref()
+        .and_then(|image| image.blurhash.clone().or_else(raw_blurhash));
+    let video = content
+        .as_message()
+        .and_then(|message| video_data(message.msgtype(), raw_blurhash));
 
     let preview = chat_message_preview(
         content,
@@ -333,10 +338,14 @@ pub(super) fn timeline_item_to_chat_message(
             .as_ref()
             .and_then(|file| file.mime_type.clone()),
         file_size: file_preview.as_ref().and_then(|file| file.size),
+        video,
         poll,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
         is_highlighted: event.is_highlighted(),
+        content_kind: content
+            .as_message()
+            .and_then(|message| message_content_kind(message.msgtype())),
         can_delete,
         can_edit,
         can_forward,
@@ -352,6 +361,39 @@ pub(super) fn timeline_item_to_chat_message(
             .and_then(|state| chat_message_send_state(state, send_queue_paused)),
         transaction_id: event.transaction_id().map(ToString::to_string),
         preview,
+    })
+}
+
+fn message_content_kind(msgtype: &MessageType) -> Option<MessageContentKind> {
+    match msgtype {
+        MessageType::Text(_) | MessageType::Notice(_) | MessageType::Emote(_) => {
+            Some(MessageContentKind::Text)
+        }
+        MessageType::Image(_) => Some(MessageContentKind::Image),
+        MessageType::Video(_) => Some(MessageContentKind::Video),
+        MessageType::Audio(audio) if audio.voice.is_some() => Some(MessageContentKind::Voice),
+        MessageType::File(_) | MessageType::Audio(_) => Some(MessageContentKind::File),
+        _ => None,
+    }
+}
+
+fn video_data(
+    msgtype: &MessageType,
+    raw_blurhash: impl FnOnce() -> Option<String>,
+) -> Option<ChatVideoData> {
+    let MessageType::Video(video) = msgtype else {
+        return None;
+    };
+    let info = video.info.as_deref();
+    Some(ChatVideoData {
+        thumbnail_source: info
+            .and_then(|info| info.thumbnail_source.as_ref())
+            .and_then(|source| serde_json::to_string(source).ok()),
+        blurhash: valid_blurhash(info.and_then(|info| info.blurhash.as_deref()))
+            .or_else(raw_blurhash),
+        duration_millis: info
+            .and_then(|info| info.duration)
+            .and_then(duration_millis_u32),
     })
 }
 
@@ -1013,9 +1055,14 @@ fn timeline_room_event(content: &TimelineItemContent) -> Option<RoomEventDraft> 
 
 #[cfg(test)]
 mod tests {
-    use super::{chat_message_send_state, reply_to_event_id_from_event_json};
+    use super::{
+        chat_message_send_state, message_content_kind, reply_to_event_id_from_event_json,
+        video_data,
+    };
     use crate::dto::ChatMessageSendState;
+    use crate::dto::{ChatVideoData, MessageContentKind};
     use matrix_sdk::ruma::OwnedEventId;
+    use matrix_sdk::ruma::events::room::message::MessageType;
     use matrix_sdk_ui::timeline::EventSendState;
     use serde_json::json;
     use std::sync::Arc;
@@ -1101,5 +1148,108 @@ mod tests {
         };
         assert_eq!(chat_message_send_state(&sent, true), None);
         Ok(())
+    }
+
+    #[test]
+    fn search_kinds_follow_the_msgtype() {
+        let kind = |msgtype: &str| {
+            let data = serde_json::json!({ "url": "mxc://localhost/media", "geo_uri": "geo:0,0" });
+            let Some(data) = data.as_object().cloned() else {
+                panic!("the data should be an object");
+            };
+            let Ok(msgtype) = MessageType::new(msgtype, "body".to_owned(), data) else {
+                panic!("the msgtype should parse");
+            };
+            message_content_kind(&msgtype)
+        };
+        assert_eq!(kind("m.text"), Some(MessageContentKind::Text));
+        assert_eq!(kind("m.notice"), Some(MessageContentKind::Text));
+        assert_eq!(kind("m.emote"), Some(MessageContentKind::Text));
+        assert_eq!(kind("m.image"), Some(MessageContentKind::Image));
+        assert_eq!(kind("m.video"), Some(MessageContentKind::Video));
+        assert_eq!(kind("m.file"), Some(MessageContentKind::File));
+        assert_eq!(kind("m.audio"), Some(MessageContentKind::File));
+        assert_eq!(kind("m.location"), None);
+    }
+
+    #[test]
+    fn only_audio_marked_as_voice_is_a_voice_message() {
+        let audio = |extra: serde_json::Value| {
+            let mut data = serde_json::json!({ "url": "mxc://localhost/audio" });
+            if let (Some(data), Some(extra)) = (data.as_object_mut(), extra.as_object()) {
+                data.extend(extra.clone());
+            }
+            let Some(data) = data.as_object().cloned() else {
+                panic!("the data should be an object");
+            };
+            let Ok(msgtype) = MessageType::new("m.audio", "clip.ogg".to_owned(), data) else {
+                panic!("the msgtype should parse");
+            };
+            message_content_kind(&msgtype)
+        };
+        assert_eq!(
+            audio(
+                json!({ "org.matrix.msc1767.audio": { "duration": 1200 }, "org.matrix.msc3245.voice": {} })
+            ),
+            Some(MessageContentKind::Voice)
+        );
+        assert_eq!(
+            audio(json!({ "org.matrix.msc1767.audio": { "duration": 1200 } })),
+            Some(MessageContentKind::File)
+        );
+        assert_eq!(audio(json!({})), Some(MessageContentKind::File));
+    }
+
+    fn video_msgtype(info: serde_json::Value) -> MessageType {
+        let data = json!({ "url": "mxc://localhost/video", "info": info });
+        let Some(data) = data.as_object().cloned() else {
+            panic!("the data should be an object");
+        };
+        let Ok(msgtype) = MessageType::new("m.video", "clip.mp4".to_owned(), data) else {
+            panic!("the msgtype should parse");
+        };
+        msgtype
+    }
+
+    #[test]
+    fn videos_carry_their_thumbnail_blurhash_and_duration() {
+        let msgtype = video_msgtype(json!({
+            "duration": 83_000,
+            "thumbnail_url": "mxc://localhost/still",
+            "xyz.amorgan.blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        }));
+        assert_eq!(
+            video_data(&msgtype, || None),
+            Some(ChatVideoData {
+                thumbnail_source: Some(r#"{"url":"mxc://localhost/still"}"#.to_owned()),
+                blurhash: Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".to_owned()),
+                duration_millis: Some(83_000),
+            })
+        );
+    }
+
+    #[test]
+    fn videos_without_a_still_frame_fall_back_to_the_raw_blurhash() {
+        let msgtype = video_msgtype(json!({ "mimetype": "video/mp4" }));
+        assert_eq!(
+            video_data(&msgtype, || Some("raw".to_owned())),
+            Some(ChatVideoData {
+                thumbnail_source: None,
+                blurhash: Some("raw".to_owned()),
+                duration_millis: None,
+            })
+        );
+    }
+
+    #[test]
+    fn only_videos_have_video_data() {
+        let Ok(msgtype) = MessageType::new(
+            "m.image",
+            "photo.png".to_owned(),
+            serde_json::Map::from_iter([("url".to_owned(), json!("mxc://localhost/image"))]),
+        ) else {
+            panic!("the msgtype should parse");
+        };
+        assert_eq!(video_data(&msgtype, || None), None);
     }
 }

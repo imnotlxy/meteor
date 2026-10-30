@@ -98,6 +98,28 @@ class ChatPoll {
   }
 }
 
+/// What a video message shows before it is downloaded. Mirrors
+/// `ChatVideoData` in `native/hub/src/dto/messages.rs`.
+class ChatMessageVideo {
+  /// The video's own still frame, the only picture a video can have.
+  final String? thumbnailSource;
+  final String? blurhash;
+  final Duration? duration;
+
+  const ChatMessageVideo({this.thumbnailSource, this.blurhash, this.duration});
+
+  factory ChatMessageVideo.fromJson(JsonMap json) {
+    final durationMillis = json.integerOrNull('durationMillis');
+    return ChatMessageVideo(
+      thumbnailSource: json.stringOrNull('thumbnailSource'),
+      blurhash: json.stringOrNull('blurhash'),
+      duration: durationMillis == null
+          ? null
+          : Duration(milliseconds: durationMillis),
+    );
+  }
+}
+
 /// Delivery state of an outgoing local echo; `null` on [ChatMessage] means the
 /// server has acknowledged the event.
 ///
@@ -154,6 +176,9 @@ class ChatMessage {
   final String? fileName;
   final String? fileMimeType;
   final int? fileSize;
+
+  /// Set on videos, which also carry their file in the `file*` fields.
+  final ChatMessageVideo? video;
   final ChatPoll? poll;
   final DateTime timestamp;
   final bool isMe;
@@ -281,6 +306,7 @@ class ChatMessage {
     this.fileName,
     this.fileMimeType,
     this.fileSize,
+    this.video,
     this.poll,
     required this.timestamp,
     this.isMe = false,
@@ -301,6 +327,7 @@ class ChatMessage {
   /// Decodes `ChatMessageData` from `native/hub/src/dto/messages.rs`.
   factory ChatMessage.fromJson(JsonMap json) {
     final poll = json.mapOrNull('poll');
+    final video = json.mapOrNull('video');
     final threadSummary = json.mapOrNull('threadSummary');
     final roomEvent = json.mapOrNull('roomEvent');
     return ChatMessage(
@@ -332,6 +359,7 @@ class ChatMessage {
       fileName: json.stringOrNull('fileName'),
       fileMimeType: json.stringOrNull('fileMimeType'),
       fileSize: json.integerOrNull('fileSize'),
+      video: video == null ? null : ChatMessageVideo.fromJson(video),
       poll: poll == null ? null : ChatPoll.fromJson(poll),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),

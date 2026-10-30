@@ -1,28 +1,33 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart' show DateFormat, NumberFormat;
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
+import 'package:meteor/pages/chat_room/message_search_filters.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
+import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/widgets/video_thumbnail.dart';
 
 typedef MessageSearchLoader = Future<MessageSearchPage> Function({
   required String roomId,
   required String query,
+  required MessageSearchFilter filter,
   String? anchorMessageId,
   required int limit,
   required int searchBackwardsLimit,
 });
 
-/// Provides full-screen message search for a single Matrix room. Pops the
-/// chosen result.
+/// Provides full-screen message search for a single Matrix room, by keyword
+/// and/or sender, date and message type. Pops the chosen result.
 ///
 /// Works from the keyboard alone: the query field takes focus on open, ↑/↓
 /// move through the results, Enter opens one and Esc closes the page.
@@ -31,11 +36,26 @@ class RoomMessageSearchPage extends StatefulWidget {
 
   /// Replaceable so widget tests can run without Rust.
   final MessageSearchLoader searchMessages;
+  final Future<void> Function(String roomId) cancelSearch;
+  final RoomMembersLoader loadMembers;
+
+  /// Makes sure a chosen result can still be shown before the page closes
+  /// with it. A result that cannot is marked as unavailable right in the
+  /// list, where the user is looking, and the page stays open.
+  final Future<bool> Function(ChatMessage message)? prepareResult;
+
+  /// Releases whatever [prepareResult] holds for a result the page ended up
+  /// not closing with.
+  final VoidCallback? discardPreparedResult;
 
   const RoomMessageSearchPage({
     super.key,
     required this.roomId,
     this.searchMessages = Hub.searchMessages,
+    this.cancelSearch = Hub.cancelMessageSearch,
+    this.loadMembers = Hub.roomMembers,
+    this.prepareResult,
+    this.discardPreparedResult,
   });
 
   @override
@@ -64,6 +84,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   int? _highlightedIndex;
   Timer? _debounce;
   String _query = '';
+  MessageSearchFilter _filter = MessageSearchFilter.none;
   String? _error;
   bool _isSearching = false;
   bool _isLoadingMore = false;
@@ -71,6 +92,11 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   int _searchBackwardsLimit = 500;
   int _nextRequestId = 1;
   int? _activeRequestId;
+  String? _preparingResultId;
+  int _resultPreparation = 0;
+  final Set<String> _unavailableResultIds = {};
+
+  bool get _hasCriteria => _query.isNotEmpty || !_filter.isEmpty;
 
   @override
   void initState() {
@@ -93,100 +119,84 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   /// it once its result can no longer be shown.
   void _cancelInFlightSearch() {
     if (_activeRequestId != null) {
-      Hub.cancelMessageSearch(widget.roomId).ignore();
+      widget.cancelSearch(widget.roomId).ignore();
     }
   }
 
-  void _onQueryChanged(String value) {
-    final query = value.trim();
+  /// Drops the shown results and any request in flight, and searches anew
+  /// for the current query and filter, if there is anything to search for.
+  void _restartSearch({required bool debounce}) {
     _debounce?.cancel();
     _highlightedIndex = null;
     _highlightReveal.resetToTop();
     _cancelInFlightSearch();
-
-    if (query.isEmpty) {
-      setState(() {
-        _query = '';
-        _error = null;
-        _results = const [];
-        _isSearching = false;
-        _isLoadingMore = false;
-        _reachedStart = true;
-        _activeRequestId = null;
-      });
-      return;
-    }
-
+    _abandonResultPreparation();
+    final hasCriteria = _hasCriteria;
     setState(() {
-      _query = query;
       _error = null;
       _results = const [];
-      _isSearching = true;
+      _isSearching = hasCriteria;
       _isLoadingMore = false;
-      _reachedStart = false;
+      _reachedStart = !hasCriteria;
       _activeRequestId = null;
     });
-    _debounce = Timer(
-      _debounceDuration,
-      () => _sendSearch(anchorMessageId: null),
-    );
+    if (!hasCriteria) {
+      return;
+    }
+    if (debounce) {
+      _debounce = Timer(
+        _debounceDuration,
+        () => _sendSearch(anchorMessageId: null),
+      );
+    } else {
+      _sendSearch(anchorMessageId: null);
+    }
+  }
+
+  /// A result chosen under the previous query or filter is no longer what
+  /// the page shows, so it must not close the page once it is ready.
+  void _abandonResultPreparation() {
+    if (_preparingResultId == null) {
+      return;
+    }
+    _resultPreparation++;
+    _preparingResultId = null;
+    widget.discardPreparedResult?.call();
+  }
+
+  void _onQueryChanged(String value) {
+    _query = value.trim();
+    _restartSearch(debounce: true);
   }
 
   void _submitSearch() {
-    final query = _searchController.text.trim();
-    if (query.isEmpty) {
-      return;
+    _query = _searchController.text.trim();
+    if (_hasCriteria) {
+      _restartSearch(debounce: false);
     }
-
-    _debounce?.cancel();
-    setState(() {
-      _query = query;
-      _error = null;
-      _results = const [];
-      _isSearching = true;
-      _isLoadingMore = false;
-      _reachedStart = false;
-    });
-    _sendSearch(anchorMessageId: null);
   }
 
   void _clearQuery() {
     _searchController.clear();
-    _debounce?.cancel();
-    _cancelInFlightSearch();
-    setState(() {
-      _query = '';
-      _error = null;
-      _results = const [];
-      _isSearching = false;
-      _isLoadingMore = false;
-      _reachedStart = true;
-      _activeRequestId = null;
-    });
+    _query = '';
+    _restartSearch(debounce: false);
   }
 
   void _setSearchBackwardsLimit(int value) {
     if (value == _searchBackwardsLimit) {
       return;
     }
+    _searchBackwardsLimit = value;
+    _restartSearch(debounce: false);
+  }
 
-    _debounce?.cancel();
-    setState(() {
-      _searchBackwardsLimit = value;
-      _error = null;
-      _results = const [];
-      _isLoadingMore = false;
-      _reachedStart = _query.isEmpty;
-      _activeRequestId = null;
-      _isSearching = _query.isNotEmpty;
-    });
-    if (_query.isNotEmpty) {
-      _sendSearch(anchorMessageId: null);
-    }
+  void _setFilter(MessageSearchFilter filter) {
+    _filter = filter;
+    _restartSearch(debounce: false);
   }
 
   void _retry() {
-    if (_query.isEmpty) {
+    if (!_hasCriteria) {
       return;
     }
 
@@ -206,7 +216,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
         _isSearching ||
         _isLoadingMore ||
         _reachedStart ||
-        _query.isEmpty) {
+        !_hasCriteria) {
       return;
     }
 
@@ -224,8 +234,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   }
 
   Future<void> _sendSearch({required String? anchorMessageId}) async {
-    final query = _searchController.text.trim();
-    if (query.isEmpty) {
+    if (!_hasCriteria) {
       return;
     }
 
@@ -236,7 +245,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     try {
       page = await widget.searchMessages(
         roomId: widget.roomId,
-        query: query,
+        query: _query,
+        filter: _filter,
         anchorMessageId: anchorMessageId,
         limit: _pageSize,
         searchBackwardsLimit: _searchBackwardsLimit,
@@ -244,7 +254,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     } on HubException catch (exception) {
       error = exception;
     }
-    // A newer query superseded this one while it was in flight.
+    // A newer query or filter superseded this one while it was in flight.
     if (!mounted || requestId != _activeRequestId) {
       return;
     }
@@ -322,8 +332,42 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     if (highlightedIndex == null || highlightedIndex >= _results.length) {
       return false;
     }
-    Navigator.of(context).pop(_results[highlightedIndex]);
+    unawaited(_openResult(_results[highlightedIndex]));
     return true;
+  }
+
+  Future<void> _openResult(ChatMessage message) async {
+    final prepareResult = widget.prepareResult;
+    if (prepareResult == null) {
+      Navigator.of(context).pop(message);
+      return;
+    }
+    if (_preparingResultId != null) {
+      return;
+    }
+
+    final preparation = ++_resultPreparation;
+    setState(() => _preparingResultId = message.id);
+    final isAvailable = await prepareResult(message);
+    if (!mounted || preparation != _resultPreparation) {
+      return;
+    }
+    setState(() {
+      _preparingResultId = null;
+      if (!isAvailable) {
+        _unavailableResultIds.add(message.id);
+      }
+    });
+    if (!isAvailable) {
+      return;
+    }
+    // A sender or date picker opened meanwhile is on top, and popping would
+    // close it instead of the search page.
+    if (ModalRoute.isCurrentOf(context) != true) {
+      widget.discardPreparedResult?.call();
+      return;
+    }
+    Navigator.of(context).pop(message);
   }
 
   void _onQuerySubmitted() {
@@ -358,21 +402,25 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
             onKeyEvent: _handleQueryKey,
             child: _SearchBar(
               controller: _searchController,
-              hasQuery: _query.isNotEmpty,
               chatFontScale: chatFontScale,
               onChanged: _onQueryChanged,
               onSubmitted: _onQuerySubmitted,
               onClear: _clearQuery,
             ),
           ),
-          _SearchOptionsBar(
-            selectedLimit: _searchBackwardsLimit,
-            options: _searchBackwardsLimitOptions,
-            onSelected: _setSearchBackwardsLimit,
+          MessageSearchFilterBar(
+            roomId: widget.roomId,
+            filter: _filter,
+            searchBackwardsLimit: _searchBackwardsLimit,
+            searchBackwardsLimitOptions: _searchBackwardsLimitOptions,
+            onSearchBackwardsLimitSelected: _setSearchBackwardsLimit,
+            onFilterChanged: _setFilter,
+            loadMembers: widget.loadMembers,
           ),
           Expanded(
             child: _SearchBody(
               roomId: widget.roomId,
+              hasCriteria: _hasCriteria,
               query: _query,
               results: _results,
               error: _error,
@@ -383,8 +431,10 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
               scrollController: _scrollController,
               highlightedIndex: _highlightedIndex,
               highlightedResultKey: _highlightReveal.itemKey,
+              preparingResultId: _preparingResultId,
+              unavailableResultIds: _unavailableResultIds,
               onRetry: _retry,
-              onOpenResult: (message) => Navigator.of(context).pop(message),
+              onOpenResult: (message) => unawaited(_openResult(message)),
             ),
           ),
         ],
@@ -395,7 +445,6 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
 class _SearchBar extends StatelessWidget {
   final TextEditingController controller;
-  final bool hasQuery;
   final double chatFontScale;
   final ValueChanged<String> onChanged;
   final VoidCallback onSubmitted;
@@ -403,7 +452,6 @@ class _SearchBar extends StatelessWidget {
 
   const _SearchBar({
     required this.controller,
-    required this.hasQuery,
     required this.chatFontScale,
     required this.onChanged,
     required this.onSubmitted,
@@ -430,88 +478,9 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
-class _SearchOptionsBar extends StatelessWidget {
-  final int selectedLimit;
-  final List<int> options;
-  final ValueChanged<int> onSelected;
-
-  const _SearchOptionsBar({
-    required this.selectedLimit,
-    required this.options,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final l10n = context.l10n;
-
-    return Material(
-      color: colorScheme.surface,
-      child: SizedBox(
-        height: 44,
-        child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 8, 8),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: PopupMenuButton<int>(
-              initialValue: selectedLimit,
-              tooltip: l10n.messageSearchRange,
-              onSelected: onSelected,
-              itemBuilder: (context) => [
-                for (final option in options)
-                  PopupMenuItem<int>(
-                    value: option,
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 24,
-                          child: option == selectedLimit
-                              ? const Icon(Icons.check, size: 18)
-                              : null,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(_formatBackwardsLimit(l10n, option)),
-                      ],
-                    ),
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.history,
-                      size: 18,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      l10n.messageSearchLookBack(
-                        _formatBackwardsLimit(l10n, selectedLimit),
-                      ),
-                      style: Theme.of(context).textTheme.labelLarge
-                          ?.copyWith(color: colorScheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      Icons.arrow_drop_down,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _SearchBody extends StatelessWidget {
   final String roomId;
+  final bool hasCriteria;
   final String query;
   final List<ChatMessage> results;
   final String? error;
@@ -522,11 +491,14 @@ class _SearchBody extends StatelessWidget {
   final ScrollController scrollController;
   final int? highlightedIndex;
   final Key highlightedResultKey;
+  final String? preparingResultId;
+  final Set<String> unavailableResultIds;
   final VoidCallback onRetry;
   final ValueChanged<ChatMessage> onOpenResult;
 
   const _SearchBody({
     required this.roomId,
+    required this.hasCriteria,
     required this.query,
     required this.results,
     required this.error,
@@ -537,13 +509,15 @@ class _SearchBody extends StatelessWidget {
     required this.scrollController,
     required this.highlightedIndex,
     required this.highlightedResultKey,
+    required this.preparingResultId,
+    required this.unavailableResultIds,
     required this.onRetry,
     required this.onOpenResult,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (query.isEmpty) {
+    if (!hasCriteria) {
       return const _InitialSearchState();
     }
 
@@ -584,6 +558,8 @@ class _SearchBody extends StatelessWidget {
           message: message,
           query: query,
           chatFontScale: chatFontScale,
+          isPreparing: message.id == preparingResultId,
+          isUnavailable: unavailableResultIds.contains(message.id),
           onTap: () => onOpenResult(message),
         );
       },
@@ -599,10 +575,25 @@ class _InitialSearchState extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Center(
-      child: Icon(
-        Icons.search,
-        size: 72,
-        color: colorScheme.outline.withValues(alpha: 0.72),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.search,
+              size: 72,
+              color: colorScheme.outline.withValues(alpha: 0.72),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              context.l10n.messageSearchHint,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -722,6 +713,8 @@ class _MessageSearchResultTile extends StatelessWidget {
   final String query;
   final double chatFontScale;
   final bool isHighlighted;
+  final bool isPreparing;
+  final bool isUnavailable;
   final VoidCallback onTap;
 
   const _MessageSearchResultTile({
@@ -731,6 +724,8 @@ class _MessageSearchResultTile extends StatelessWidget {
     required this.message,
     required this.query,
     required this.chatFontScale,
+    required this.isPreparing,
+    required this.isUnavailable,
     required this.onTap,
   });
 
@@ -776,18 +771,119 @@ class _MessageSearchResultTile extends StatelessWidget {
       ),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 4),
-        child: RichText(
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          text: _highlightedSnippet(
-            context: context,
-            text: _searchSnippet(context.l10n, message),
-            query: query,
-            chatFontScale: chatFontScale,
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            RichText(
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              text: _highlightedSnippet(
+                context: context,
+                text: _searchSnippet(context.l10n, message),
+                query: query,
+                chatFontScale: chatFontScale,
+              ),
+            ),
+            if (isUnavailable) const _UnavailableResultNote(),
+          ],
         ),
       ),
+      trailing: isPreparing
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : _ResultThumbnail.of(roomId, message),
       onTap: onTap,
+    );
+  }
+}
+
+/// Most images and videos have no caption, so their picture is what tells
+/// them apart. Spoilers get none: a search result would reveal them.
+class _ResultThumbnail extends StatelessWidget {
+  static const double _extent = 48;
+  static const _borderRadius = BorderRadius.all(Radius.circular(4));
+
+  final String roomId;
+  final ChatMessage message;
+
+  const _ResultThumbnail._(this.roomId, this.message);
+
+  static Widget? of(String roomId, ChatMessage message) {
+    final hasPicture =
+        message.video != null ||
+        (message.imageSource != null &&
+            !message.isSpoiler &&
+            !message.isSticker);
+    return hasPicture ? _ResultThumbnail._(roomId, message) : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final video = message.video;
+    if (video == null) {
+      return MessageImagePreview(
+        roomId: roomId,
+        imageSource: message.imageSource!,
+        imageThumbnailSource: message.imageThumbnailSource,
+        blurhash: message.imageBlurhash,
+        width: _extent,
+        height: _extent,
+        borderRadius: _borderRadius,
+        fit: BoxFit.cover,
+      );
+    }
+    final showsStill = _showsVideoStill(message);
+    return SizedBox.square(
+      dimension: _extent,
+      child: Stack(
+        children: [
+          VideoThumbnail(
+            roomId: roomId,
+            thumbnailSource: showsStill ? video.thumbnailSource : null,
+            blurhash: message.isSpoiler ? null : video.blurhash,
+            width: _extent,
+            height: _extent,
+            borderRadius: _borderRadius,
+          ),
+          if (showsStill)
+            const PositionedDirectional(
+              end: 2,
+              bottom: 2,
+              child: VideoBadge(duration: null),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Spoiler videos keep their still frame, and even its blurhash, hidden.
+bool _showsVideoStill(ChatMessage message) =>
+    message.video?.thumbnailSource != null && !message.isSpoiler;
+
+class _UnavailableResultNote extends StatelessWidget {
+  const _UnavailableResultNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, size: 16, color: colorScheme.error),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              context.l10n.messageSearchResultUnavailable,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colorScheme.error),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -905,13 +1001,22 @@ class _TextRange {
 
 String _searchSnippet(AppLocalizations l10n, ChatMessage message) {
   final body = message.body.trim().replaceAll(RegExp(r'\s+'), ' ');
-  return body.isEmpty ? message.previewText(l10n) : body;
-}
-
-String _formatBackwardsLimit(AppLocalizations l10n, int value) {
-  return l10n.messageSearchMessageCount(
-    NumberFormat.compact(locale: l10n.localeName).format(value),
-  );
+  if (body.isNotEmpty) {
+    return body;
+  }
+  if (message.video case final video?) {
+    // Without its still frame, the file name is what tells a video apart.
+    if (!_showsVideoStill(message)) {
+      return l10n.messageSearchVideoWithName(
+        message.fileName ?? l10n.messagePreviewAttachment,
+      );
+    }
+    if (video.duration case final duration?) {
+      return l10n.messageSearchVideoWithDuration(formatMediaDuration(duration));
+    }
+    return l10n.messagePreviewVideo;
+  }
+  return message.previewText(l10n);
 }
 
 String _formatSearchTimestamp(AppLocalizations l10n, DateTime timestamp) {

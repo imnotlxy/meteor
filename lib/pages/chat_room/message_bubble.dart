@@ -3265,16 +3265,9 @@ class _AudioWaveProgressPainter extends CustomPainter {
 String _formatAudioTime(Duration position, Duration? duration) {
   final total = duration;
   if (total == null || total == Duration.zero) {
-    return _formatDuration(position);
+    return formatMediaDuration(position);
   }
-  return '${_formatDuration(position)} / ${_formatDuration(total)}';
-}
-
-String _formatDuration(Duration duration) {
-  final totalSeconds = duration.inSeconds < 0 ? 0 : duration.inSeconds;
-  final minutes = totalSeconds ~/ 60;
-  final seconds = totalSeconds % 60;
-  return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  return '${formatMediaDuration(position)} / ${formatMediaDuration(total)}';
 }
 
 class _ParticipantAvatar extends StatelessWidget {
