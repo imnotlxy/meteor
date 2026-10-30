@@ -3582,6 +3582,73 @@ class AppLocalizationsZh extends AppLocalizations {
   String newRoomInSpaceTitle(String spaceName) {
     return 'New Room in $spaceName';
   }
+
+  @override
+  String get settingsKeyboardShortcuts => 'Keyboard shortcuts';
+
+  @override
+  String get shortcutsTitle => 'Keyboard shortcuts';
+
+  @override
+  String get shortcutsDone => 'Done';
+
+  @override
+  String get shortcutsNavigationSection => 'Navigation';
+
+  @override
+  String get shortcutsOpenRoomSwitcher => 'Jump to a room';
+
+  @override
+  String get shortcutsSearchRoom => 'Search messages in this room';
+
+  @override
+  String get shortcutsFocusComposer => 'Return to the message field';
+
+  @override
+  String get shortcutsShowHelp => 'Show keyboard shortcuts';
+
+  @override
+  String get shortcutsRoomSwitcherSection => 'Room switcher';
+
+  @override
+  String get shortcutsMoveSelection => 'Move the selection';
+
+  @override
+  String get shortcutsOpenSelection => 'Open the selected room';
+
+  @override
+  String get shortcutsClose => 'Close';
+
+  @override
+  String get shortcutsComposerSection => 'Message field';
+
+  @override
+  String get shortcutsSend => 'Send';
+
+  @override
+  String get shortcutsNewLine => 'New line';
+
+  @override
+  String get shortcutsCancelReplyOrEdit => 'Cancel reply or edit';
+
+  @override
+  String get shortcutsFormattingSection => 'Formatting';
+
+  @override
+  String get shortcutsFormattingNote =>
+      'Applies to the selected text. With no text selected, the link shortcut opens the room switcher.';
+
+  @override
+  String get shortcutsImageViewerSection => 'Image viewer';
+
+  @override
+  String get shortcutsPreviousNextImage => 'Previous or next image';
+
+  @override
+  String get roomSwitcherHint => 'Jump to a room';
+
+  @override
+  String get roomSwitcherNoResults => 'No matching rooms';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -7031,4 +7098,70 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String newRoomInSpaceTitle(String spaceName) {
     return '在 $spaceName 中新建房间';
   }
+
+  @override
+  String get settingsKeyboardShortcuts => '键盘快捷键';
+
+  @override
+  String get shortcutsTitle => '键盘快捷键';
+
+  @override
+  String get shortcutsDone => '完成';
+
+  @override
+  String get shortcutsNavigationSection => '导航';
+
+  @override
+  String get shortcutsOpenRoomSwitcher => '跳转到会话';
+
+  @override
+  String get shortcutsSearchRoom => '搜索本房间的消息';
+
+  @override
+  String get shortcutsFocusComposer => '回到消息输入框';
+
+  @override
+  String get shortcutsShowHelp => '显示键盘快捷键';
+
+  @override
+  String get shortcutsRoomSwitcherSection => '会话切换器';
+
+  @override
+  String get shortcutsMoveSelection => '移动选中项';
+
+  @override
+  String get shortcutsOpenSelection => '打开选中的会话';
+
+  @override
+  String get shortcutsClose => '关闭';
+
+  @override
+  String get shortcutsComposerSection => '消息输入框';
+
+  @override
+  String get shortcutsSend => '发送';
+
+  @override
+  String get shortcutsNewLine => '换行';
+
+  @override
+  String get shortcutsCancelReplyOrEdit => '取消回复或编辑';
+
+  @override
+  String get shortcutsFormattingSection => '格式';
+
+  @override
+  String get shortcutsFormattingNote => '作用于选中的文字。未选中文字时，链接快捷键会打开会话切换器。';
+
+  @override
+  String get shortcutsImageViewerSection => '图片查看器';
+
+  @override
+  String get shortcutsPreviousNextImage => '上一张或下一张图片';
+
+  @override
+  String get roomSwitcherHint => '跳转到会话';
+
+  @override
+  String get roomSwitcherNoResults => '没有匹配的会话';
 }

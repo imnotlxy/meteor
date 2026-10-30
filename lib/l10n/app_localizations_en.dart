@@ -3582,4 +3582,71 @@ class AppLocalizationsEn extends AppLocalizations {
   String newRoomInSpaceTitle(String spaceName) {
     return 'New Room in $spaceName';
   }
+
+  @override
+  String get settingsKeyboardShortcuts => 'Keyboard shortcuts';
+
+  @override
+  String get shortcutsTitle => 'Keyboard shortcuts';
+
+  @override
+  String get shortcutsDone => 'Done';
+
+  @override
+  String get shortcutsNavigationSection => 'Navigation';
+
+  @override
+  String get shortcutsOpenRoomSwitcher => 'Jump to a room';
+
+  @override
+  String get shortcutsSearchRoom => 'Search messages in this room';
+
+  @override
+  String get shortcutsFocusComposer => 'Return to the message field';
+
+  @override
+  String get shortcutsShowHelp => 'Show keyboard shortcuts';
+
+  @override
+  String get shortcutsRoomSwitcherSection => 'Room switcher';
+
+  @override
+  String get shortcutsMoveSelection => 'Move the selection';
+
+  @override
+  String get shortcutsOpenSelection => 'Open the selected room';
+
+  @override
+  String get shortcutsClose => 'Close';
+
+  @override
+  String get shortcutsComposerSection => 'Message field';
+
+  @override
+  String get shortcutsSend => 'Send';
+
+  @override
+  String get shortcutsNewLine => 'New line';
+
+  @override
+  String get shortcutsCancelReplyOrEdit => 'Cancel reply or edit';
+
+  @override
+  String get shortcutsFormattingSection => 'Formatting';
+
+  @override
+  String get shortcutsFormattingNote =>
+      'Applies to the selected text. With no text selected, the link shortcut opens the room switcher.';
+
+  @override
+  String get shortcutsImageViewerSection => 'Image viewer';
+
+  @override
+  String get shortcutsPreviousNextImage => 'Previous or next image';
+
+  @override
+  String get roomSwitcherHint => 'Jump to a room';
+
+  @override
+  String get roomSwitcherNoResults => 'No matching rooms';
 }

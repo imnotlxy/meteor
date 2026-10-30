@@ -2468,5 +2468,27 @@
         "type": "String"
       }
     }
-  }
+  },
+  "settingsKeyboardShortcuts": "Keyboard shortcuts",
+  "shortcutsTitle": "Keyboard shortcuts",
+  "shortcutsDone": "Done",
+  "shortcutsNavigationSection": "Navigation",
+  "shortcutsOpenRoomSwitcher": "Jump to a room",
+  "shortcutsSearchRoom": "Search messages in this room",
+  "shortcutsFocusComposer": "Return to the message field",
+  "shortcutsShowHelp": "Show keyboard shortcuts",
+  "shortcutsRoomSwitcherSection": "Room switcher",
+  "shortcutsMoveSelection": "Move the selection",
+  "shortcutsOpenSelection": "Open the selected room",
+  "shortcutsClose": "Close",
+  "shortcutsComposerSection": "Message field",
+  "shortcutsSend": "Send",
+  "shortcutsNewLine": "New line",
+  "shortcutsCancelReplyOrEdit": "Cancel reply or edit",
+  "shortcutsFormattingSection": "Formatting",
+  "shortcutsFormattingNote": "Applies to the selected text. With no text selected, the link shortcut opens the room switcher.",
+  "shortcutsImageViewerSection": "Image viewer",
+  "shortcutsPreviousNextImage": "Previous or next image",
+  "roomSwitcherHint": "Jump to a room",
+  "roomSwitcherNoResults": "No matching rooms"
 }

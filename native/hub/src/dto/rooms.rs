@@ -18,6 +18,10 @@ pub struct RoomSummaryData {
     pub unread_mentions_count: u32,
     /// The other member of a direct chat, whose presence the room list shows.
     pub direct_user_id: Option<String>,
+    /// The canonical alias first, then the alternative ones.
+    pub aliases: Vec<String>,
+    /// Display names of the members the server picked to describe the room.
+    pub hero_names: Vec<String>,
 }
 
 #[derive(Serialize)]

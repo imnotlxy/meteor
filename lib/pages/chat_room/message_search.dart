@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -8,14 +9,34 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/highlighted_item_reveal.dart';
+
+typedef MessageSearchLoader = Future<MessageSearchPage> Function({
+  required String roomId,
+  required String query,
+  String? anchorMessageId,
+  required int limit,
+  required int searchBackwardsLimit,
+});
 
 /// Provides full-screen message search for a single Matrix room. Pops the
 /// chosen result.
+///
+/// Works from the keyboard alone: the query field takes focus on open, ↑/↓
+/// move through the results, Enter opens one and Esc closes the page.
 class RoomMessageSearchPage extends StatefulWidget {
   final String roomId;
 
-  const RoomMessageSearchPage({super.key, required this.roomId});
+  /// Replaceable so widget tests can run without Rust.
+  final MessageSearchLoader searchMessages;
+
+  const RoomMessageSearchPage({
+    super.key,
+    required this.roomId,
+    this.searchMessages = Hub.searchMessages,
+  });
 
   @override
   State<RoomMessageSearchPage> createState() => _RoomMessageSearchPageState();
@@ -35,8 +56,12 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  late final HighlightedItemRevealer _highlightReveal = HighlightedItemRevealer(
+    _scrollController,
+  );
 
   List<ChatMessage> _results = const [];
+  int? _highlightedIndex;
   Timer? _debounce;
   String _query = '';
   String? _error;
@@ -56,6 +81,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _highlightReveal.dispose();
     _scrollController.removeListener(_loadMoreIfNearBottom);
     _scrollController.dispose();
     _searchController.dispose();
@@ -65,6 +91,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   void _onQueryChanged(String value) {
     final query = value.trim();
     _debounce?.cancel();
+    _highlightedIndex = null;
+    _highlightReveal.resetToTop();
 
     if (query.isEmpty) {
       setState(() {
@@ -195,7 +223,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     MessageSearchPage? page;
     HubException? error;
     try {
-      page = await Hub.searchMessages(
+      page = await widget.searchMessages(
         roomId: widget.roomId,
         query: query,
         anchorMessageId: anchorMessageId,
@@ -229,6 +257,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       _reachedStart = page.reachedStart;
       if (anchorMessageId == null) {
         _results = page.messages;
+        _highlightedIndex = null;
         return;
       }
 
@@ -240,23 +269,89 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     });
   }
 
+  void _moveHighlight(int delta) {
+    if (_results.isEmpty) {
+      return;
+    }
+    final previous = _highlightedIndex;
+    final next = previous == null
+        ? (delta > 0 ? 0 : _results.length - 1)
+        : (previous + delta).clamp(0, _results.length - 1);
+    setState(() => _highlightedIndex = next);
+    _highlightReveal.reveal(index: next, itemCount: _results.length);
+  }
+
+  KeyEventResult _handleQueryKey(FocusNode node, KeyEvent event) {
+    if (_searchController.value.isImeComposing) {
+      return KeyEventResult.skipRemainingHandlers;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _moveHighlight(1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _moveHighlight(-1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter &&
+        event is KeyDownEvent &&
+        _openHighlightedResult()) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  bool _openHighlightedResult() {
+    final highlightedIndex = _highlightedIndex;
+    if (highlightedIndex == null || highlightedIndex >= _results.length) {
+      return false;
+    }
+    Navigator.of(context).pop(_results[highlightedIndex]);
+    return true;
+  }
+
+  void _onQuerySubmitted() {
+    if (!_openHighlightedResult()) {
+      _submitSearch();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final chatFontScale = AppSettingsScope.of(context).chatFontScale;
 
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
+      },
+      child: _buildScaffold(colorScheme, chatFontScale),
+    );
+  }
+
+  Widget _buildScaffold(ColorScheme colorScheme, double chatFontScale) {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(title: Text(context.l10n.messageSearchTitle)),
       body: Column(
         children: [
-          _SearchBar(
-            controller: _searchController,
-            hasQuery: _query.isNotEmpty,
-            chatFontScale: chatFontScale,
-            onChanged: _onQueryChanged,
-            onSubmitted: _submitSearch,
-            onClear: _clearQuery,
+          Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _handleQueryKey,
+            child: _SearchBar(
+              controller: _searchController,
+              hasQuery: _query.isNotEmpty,
+              chatFontScale: chatFontScale,
+              onChanged: _onQueryChanged,
+              onSubmitted: _onQuerySubmitted,
+              onClear: _clearQuery,
+            ),
           ),
           _SearchOptionsBar(
             selectedLimit: _searchBackwardsLimit,
@@ -274,6 +369,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
               reachedStart: _reachedStart,
               chatFontScale: chatFontScale,
               scrollController: _scrollController,
+              highlightedIndex: _highlightedIndex,
+              highlightedResultKey: _highlightReveal.itemKey,
               onRetry: _retry,
               onOpenResult: (message) => Navigator.of(context).pop(message),
             ),
@@ -307,7 +404,8 @@ class _SearchBar extends StatelessWidget {
       controller: controller,
       hintText: context.l10n.messageSearchTitle,
       onChanged: onChanged,
-      onSubmitted: (_) => onSubmitted,
+      onSubmitted: (_) => onSubmitted(),
+      autoFocus: true,
       leading: const Icon(Icons.search),
       trailing: [
         IconButton(
@@ -410,6 +508,8 @@ class _SearchBody extends StatelessWidget {
   final bool reachedStart;
   final double chatFontScale;
   final ScrollController scrollController;
+  final int? highlightedIndex;
+  final Key highlightedResultKey;
   final VoidCallback onRetry;
   final ValueChanged<ChatMessage> onOpenResult;
 
@@ -423,6 +523,8 @@ class _SearchBody extends StatelessWidget {
     required this.reachedStart,
     required this.chatFontScale,
     required this.scrollController,
+    required this.highlightedIndex,
+    required this.highlightedResultKey,
     required this.onRetry,
     required this.onOpenResult,
   });
@@ -462,7 +564,10 @@ class _SearchBody extends StatelessWidget {
         }
 
         final message = results[index];
+        final isHighlighted = index == highlightedIndex;
         return _MessageSearchResultTile(
+          key: isHighlighted ? highlightedResultKey : null,
+          isHighlighted: isHighlighted,
           roomId: roomId,
           message: message,
           query: query,
@@ -604,9 +709,12 @@ class _MessageSearchResultTile extends StatelessWidget {
   final ChatMessage message;
   final String query;
   final double chatFontScale;
+  final bool isHighlighted;
   final VoidCallback onTap;
 
   const _MessageSearchResultTile({
+    super.key,
+    required this.isHighlighted,
     required this.roomId,
     required this.message,
     required this.query,
@@ -620,6 +728,8 @@ class _MessageSearchResultTile extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
 
     return ListTile(
+      selected: isHighlighted,
+      selectedTileColor: colorScheme.secondaryContainer,
       contentPadding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
       leading: Avatar(
         name: message.senderName,

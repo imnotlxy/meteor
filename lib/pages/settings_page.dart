@@ -15,6 +15,8 @@ import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/sign_out.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
@@ -162,6 +164,12 @@ class _SettingsPageState extends State<SettingsPage> {
               );
             },
           ),
+          if (isDesktopPlatform(Theme.of(context).platform))
+            _SettingsTile(
+              icon: Icons.keyboard_outlined,
+              title: l10n.settingsKeyboardShortcuts,
+              onTap: () => showShortcutsHelpDialog(context),
+            ),
           _SettingsTile(
             icon: Icons.info_outline,
             title: l10n.settingsAbout,

@@ -154,6 +154,8 @@ Map<String, Object?> _room({
     'unreadCount': unread,
     'unreadMentionsCount': mentions,
     'directUserId': null,
+    'aliases': <String>[],
+    'heroNames': <String>[],
   };
 }
 

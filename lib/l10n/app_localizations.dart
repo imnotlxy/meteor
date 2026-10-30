@@ -5666,6 +5666,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'New Room in {spaceName}'**
   String newRoomInSpaceTitle(String spaceName);
+
+  /// No description provided for @settingsKeyboardShortcuts.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyboard shortcuts'**
+  String get settingsKeyboardShortcuts;
+
+  /// No description provided for @shortcutsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyboard shortcuts'**
+  String get shortcutsTitle;
+
+  /// No description provided for @shortcutsDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get shortcutsDone;
+
+  /// No description provided for @shortcutsNavigationSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Navigation'**
+  String get shortcutsNavigationSection;
+
+  /// No description provided for @shortcutsOpenRoomSwitcher.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to a room'**
+  String get shortcutsOpenRoomSwitcher;
+
+  /// No description provided for @shortcutsSearchRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Search messages in this room'**
+  String get shortcutsSearchRoom;
+
+  /// No description provided for @shortcutsFocusComposer.
+  ///
+  /// In en, this message translates to:
+  /// **'Return to the message field'**
+  String get shortcutsFocusComposer;
+
+  /// No description provided for @shortcutsShowHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Show keyboard shortcuts'**
+  String get shortcutsShowHelp;
+
+  /// No description provided for @shortcutsRoomSwitcherSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Room switcher'**
+  String get shortcutsRoomSwitcherSection;
+
+  /// No description provided for @shortcutsMoveSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Move the selection'**
+  String get shortcutsMoveSelection;
+
+  /// No description provided for @shortcutsOpenSelection.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the selected room'**
+  String get shortcutsOpenSelection;
+
+  /// No description provided for @shortcutsClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get shortcutsClose;
+
+  /// No description provided for @shortcutsComposerSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Message field'**
+  String get shortcutsComposerSection;
+
+  /// No description provided for @shortcutsSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get shortcutsSend;
+
+  /// No description provided for @shortcutsNewLine.
+  ///
+  /// In en, this message translates to:
+  /// **'New line'**
+  String get shortcutsNewLine;
+
+  /// No description provided for @shortcutsCancelReplyOrEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel reply or edit'**
+  String get shortcutsCancelReplyOrEdit;
+
+  /// No description provided for @shortcutsFormattingSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Formatting'**
+  String get shortcutsFormattingSection;
+
+  /// No description provided for @shortcutsFormattingNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Applies to the selected text. With no text selected, the link shortcut opens the room switcher.'**
+  String get shortcutsFormattingNote;
+
+  /// No description provided for @shortcutsImageViewerSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Image viewer'**
+  String get shortcutsImageViewerSection;
+
+  /// No description provided for @shortcutsPreviousNextImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous or next image'**
+  String get shortcutsPreviousNextImage;
+
+  /// No description provided for @roomSwitcherHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to a room'**
+  String get roomSwitcherHint;
+
+  /// No description provided for @roomSwitcherNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching rooms'**
+  String get roomSwitcherNoResults;
 }
 
 class _AppLocalizationsDelegate

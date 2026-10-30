@@ -31,6 +31,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
@@ -50,6 +51,8 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/presence_store.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/anchored_context_menu.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/blurhash_placeholder.dart';
@@ -307,7 +310,16 @@ class _PendingJump {
       eventId != null ? message.eventId == eventId : message.id == messageId;
 }
 
-class _ChatRoomPageState extends State<ChatRoomPage> {
+/// What the room list's shortcuts ask of the open chat room while focus is
+/// outside of it, e.g. in the room list's search field.
+abstract interface class ChatRoomShortcutTarget {
+  void focusComposer();
+
+  void searchMessages();
+}
+
+class _ChatRoomPageState extends State<ChatRoomPage>
+    implements ChatRoomShortcutTarget {
   static const int _defaultPreviousMessagesPageSize = 80;
   static const int _expandedPreviousMessagesPageSize = 100;
   static const int _viewportFillPreviousMessagesPageLimit = 4;
@@ -422,7 +434,14 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     super.initState();
     _textController.addListener(_onTextChanged);
     _scrollController.addListener(_onScroll);
-    _inputFocusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+    _inputFocusNode = FocusNode(
+      onKeyEvent: ComposerKeyHandler(
+        controller: _textController,
+        onSend: _submitComposeAction,
+        onFormatAction: (action) => unawaited(_applyFormatAction(action)),
+        onCancel: _cancelReplyOrEdit,
+      ).handle,
+    );
     _selection.addListener(_handleSelectionChanged);
     HardwareKeyboard.instance.addHandler(_handleSelectionEscape);
     _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
@@ -496,30 +515,16 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     super.dispose();
   }
 
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) {
-      return KeyEventResult.ignored;
+  bool _cancelReplyOrEdit() {
+    if (_editingMessage != null) {
+      _cancelEdit();
+      return true;
     }
-
-    final formatAction = formatActionForKeyEvent(event);
-    if (formatAction != null) {
-      if (!_textController.hasFormattableSelection) {
-        return KeyEventResult.ignored;
-      }
-      unawaited(_applyFormatAction(formatAction));
-      return KeyEventResult.handled;
+    if (_replyingToMessage != null) {
+      _cancelReply();
+      return true;
     }
-
-    if (event.logicalKey != LogicalKeyboardKey.enter) {
-      return KeyEventResult.ignored;
-    }
-
-    if (HardwareKeyboard.instance.isShiftPressed) {
-      return KeyEventResult.ignored;
-    }
-
-    _submitComposeAction();
-    return KeyEventResult.handled;
+    return false;
   }
 
   void _onTextChanged() {
@@ -772,13 +777,43 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     } catch (_) {}
   }
 
+  @override
+  void focusComposer() {
+    if (_canFocusComposer) {
+      _inputFocusNode.requestFocus();
+    }
+  }
+
+  bool get _canFocusComposer =>
+      !_selection.isActive && _inputFocusNode.context != null;
+
+  @override
+  void searchMessages() => unawaited(_openMessageSearch());
+
+  late final Map<Type, Action<Intent>> _shortcutActions = {
+    SearchRoomMessagesIntent: AppShortcutAction<SearchRoomMessagesIntent>(
+      onInvoke: searchMessages,
+    ),
+    FocusComposerIntent: AppShortcutAction<FocusComposerIntent>(
+      onInvoke: focusComposer,
+      enabledWhen: () => _canFocusComposer && !_inputFocusNode.hasPrimaryFocus,
+    ),
+    ShowShortcutsHelpIntent: AppShortcutAction<ShowShortcutsHelpIntent>(
+      onInvoke: () => unawaited(showShortcutsHelpDialog(context)),
+    ),
+  };
+
   Future<void> _openMessageSearch() async {
     final message = await Navigator.of(context).push<ChatMessage>(
       MaterialPageRoute(
         builder: (context) => RoomMessageSearchPage(roomId: widget.roomId),
       ),
     );
-    if (!mounted || message == null) {
+    if (!mounted) {
+      return;
+    }
+    focusComposer();
+    if (message == null) {
       return;
     }
     final eventId = message.eventId;
@@ -2922,7 +2957,10 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     _handleTwoPaneTransition();
     final roomContent = KeyedSubtree(
       key: _roomContentKey,
-      child: _buildTimelineContent(context),
+      child: Actions(
+        actions: _shortcutActions,
+        child: _buildTimelineContent(context),
+      ),
     );
     final threadRootEventId = _sidePaneThreadRootEventId;
     if (threadRootEventId == null) {

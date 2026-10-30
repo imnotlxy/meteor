@@ -13,9 +13,13 @@ import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/pages/spaces/spaces_pane.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
+import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/pages/room_list/sync_status_title.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
@@ -25,9 +29,14 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 /// chat route normally, while resize transitions can still restore the selected
 /// room inside the two-pane layout.
 class RoomListPage extends StatefulWidget {
-  const RoomListPage({this.pendingOpenRoomIdListenable, super.key});
+  const RoomListPage({
+    this.pendingOpenRoomIdListenable,
+    this.timelineFactory = NativeTimeline.new,
+    super.key,
+  });
 
   final ValueNotifier<String?>? pendingOpenRoomIdListenable;
+  final ChatTimelineFactory timelineFactory;
 
   @override
   State<RoomListPage> createState() => _RoomListPageState();
@@ -39,6 +48,7 @@ class _RoomListPageState extends State<RoomListPage> {
   static const ScrollPhysics _roomListScrollPhysics = BouncingScrollPhysics(
     parent: AlwaysScrollableScrollPhysics(),
   );
+  static const int _maxRecentRoomCount = 20;
 
   final GlobalKey<SpacesPaneState> _spacesPaneKey = GlobalKey();
   late final ScrollController _roomListScrollController;
@@ -56,7 +66,10 @@ class _RoomListPageState extends State<RoomListPage> {
   final Map<String, bool> _directOverrides = <String, bool>{};
   final Map<String, GlobalKey> _responsiveChatRoomKeys = <String, GlobalKey>{};
   String _searchQuery = '';
+  final List<String> _recentRoomIds = [];
   String? _selectedRoomId;
+  String? _focusComposerOnOpenRoomId;
+  RoomSummary? _roomToOpenAfterRouteClose;
   String? _activeRoomRouteId;
   String? _roomRoutePopKeepsSelectionId;
   bool? _wasTwoPane;
@@ -156,7 +169,75 @@ class _RoomListPageState extends State<RoomListPage> {
       _showSelectedRoomInlineInSinglePane = true;
     }
 
-    return isTwoPane ? _buildTwoPaneLayout() : _buildSinglePaneLayout();
+    return _ShortcutScope(
+      actions: _shortcutActions,
+      child: isTwoPane ? _buildTwoPaneLayout() : _buildSinglePaneLayout(),
+    );
+  }
+
+  late final Map<Type, Action<Intent>> _shortcutActions = _chatShortcutActions(
+    _shownChatRoom,
+  );
+
+  /// While focus is outside the chat room, e.g. in the room list's search
+  /// field, room shortcuts are forwarded to [chatRoom].
+  Map<Type, Action<Intent>> _chatShortcutActions(
+    ChatRoomShortcutTarget? Function() chatRoom,
+  ) {
+    return {
+      OpenRoomSwitcherIntent: AppShortcutAction<OpenRoomSwitcherIntent>(
+        onInvoke: () => unawaited(_openRoomSwitcher()),
+      ),
+      ShowShortcutsHelpIntent: AppShortcutAction<ShowShortcutsHelpIntent>(
+        onInvoke: () => unawaited(showShortcutsHelpDialog(context)),
+      ),
+      SearchRoomMessagesIntent: AppShortcutAction<SearchRoomMessagesIntent>(
+        onInvoke: () => chatRoom()?.searchMessages(),
+        enabledWhen: () => chatRoom() != null,
+      ),
+      FocusComposerIntent: AppShortcutAction<FocusComposerIntent>(
+        onInvoke: () => chatRoom()?.focusComposer(),
+        enabledWhen: () => chatRoom() != null,
+      ),
+    };
+  }
+
+  ChatRoomShortcutTarget? _shownChatRoom() {
+    final roomId = _selectedRoomId;
+    if (roomId == null) {
+      return null;
+    }
+    return _shortcutTargetOf(_responsiveChatRoomKeys[roomId]);
+  }
+
+  ChatRoomShortcutTarget? _shortcutTargetOf(GlobalKey? key) {
+    return switch (key?.currentState) {
+      final ChatRoomShortcutTarget target => target,
+      _ => null,
+    };
+  }
+
+  Future<void> _openRoomSwitcher() async {
+    final room = await showRoomSwitcher(
+      context,
+      rooms: _sortRooms(_rooms),
+      recentRoomIds: _recentRoomIds,
+      currentRoomId: _selectedRoomId,
+    );
+    if (room == null || !mounted) {
+      return;
+    }
+    _focusComposerOnOpenRoomId = room.id;
+    if (_activeRoomRouteId != null) {
+      _roomToOpenAfterRouteClose = room;
+      Navigator.of(context).pop();
+      return;
+    }
+    _showSelectedRoomInlineInSinglePane = false;
+    _openRoom(
+      room,
+      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -188,6 +269,8 @@ class _RoomListPageState extends State<RoomListPage> {
         roomId: selectedRoom.id,
         roomName: selectedRoom.name,
         directUserId: selectedRoom.directUserId,
+        timelineFactory: widget.timelineFactory,
+        focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
         onBack: _closeSinglePaneInlineRoom,
         onLeaveRoom: () => _leaveRoom(selectedRoom),
         isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
@@ -370,6 +453,8 @@ class _RoomListPageState extends State<RoomListPage> {
       roomId: selectedRoom.id,
       roomName: selectedRoom.name,
       directUserId: selectedRoom.directUserId,
+      timelineFactory: widget.timelineFactory,
+      focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
       onLeaveRoom: () => _leaveRoom(selectedRoom),
       isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
     );
@@ -513,6 +598,12 @@ class _RoomListPageState extends State<RoomListPage> {
   }
 
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
+    _recentRoomIds
+      ..remove(room.id)
+      ..insert(0, room.id);
+    if (_recentRoomIds.length > _maxRecentRoomCount) {
+      _recentRoomIds.removeLast();
+    }
     setState(() {
       _selectedRoomId = room.id;
       _rooms = _markRoomAsReadLocally(_rooms, room.id);
@@ -595,20 +686,31 @@ class _RoomListPageState extends State<RoomListPage> {
     }
 
     _activeRoomRouteId = room.id;
+    // A fresh key per push: while switching rooms the closing route is still
+    // animating out when the next one is pushed.
+    final chatRoomKey = GlobalKey();
     unawaited(
       Navigator.of(context)
           .push(
             MaterialPageRoute(
-              builder: (routeContext) => ChatRoomPage(
-                roomId: room.id,
-                roomName: room.name,
-                directUserId: room.directUserId,
-                onBack: () => Navigator.of(routeContext).pop(),
-                onEnterTwoPane: () =>
-                    _moveRoomRouteToTwoPane(room.id, routeContext),
-                onLeaveRoom: () =>
-                    _leaveRoom(room, popRoomRouteOnSuccess: true),
-                isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
+              builder: (routeContext) => _ShortcutScope(
+                actions: _chatShortcutActions(
+                  () => _shortcutTargetOf(chatRoomKey),
+                ),
+                child: ChatRoomPage(
+                  key: chatRoomKey,
+                  roomId: room.id,
+                  roomName: room.name,
+                  directUserId: room.directUserId,
+                  timelineFactory: widget.timelineFactory,
+                  focusComposerOnOpen: _focusComposerOnOpenRoomId == room.id,
+                  onBack: () => Navigator.of(routeContext).pop(),
+                  onEnterTwoPane: () =>
+                      _moveRoomRouteToTwoPane(room.id, routeContext),
+                  onLeaveRoom: () =>
+                      _leaveRoom(room, popRoomRouteOnSuccess: true),
+                  isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
+                ),
               ),
             ),
           )
@@ -624,6 +726,18 @@ class _RoomListPageState extends State<RoomListPage> {
   void _handleRoomRouteClosed(String roomId) {
     if (_activeRoomRouteId == roomId) {
       _activeRoomRouteId = null;
+    }
+
+    final roomToOpen = _roomToOpenAfterRouteClose;
+    if (roomToOpen != null) {
+      _roomToOpenAfterRouteClose = null;
+      if (mounted) {
+        _openRoom(
+          roomToOpen,
+          isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
+        );
+      }
+      return;
     }
 
     final shouldKeepSelection = _roomRoutePopKeepsSelectionId == roomId;
@@ -1041,6 +1155,27 @@ class _RoomListPageState extends State<RoomListPage> {
 typedef _FailureMessage = String Function(AppLocalizations l10n);
 
 enum _NewChatAction { discover, newDirectChat, newRoom }
+
+/// Provides the page's shortcut actions and keeps focus inside them.
+///
+/// Initially nothing is focused, and a focused widget that goes away hands
+/// focus back to its enclosing scope. Without a scope of its own that would be
+/// the route's, which sits above these actions, and every shortcut would stop
+/// working until something on the page was clicked.
+class _ShortcutScope extends StatelessWidget {
+  final Map<Type, Action<Intent>> actions;
+  final Widget child;
+
+  const _ShortcutScope({required this.actions, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Actions(
+      actions: actions,
+      child: FocusScope(autofocus: true, child: child),
+    );
+  }
+}
 
 /// Bottom sheet offering the ways to start a new conversation.
 class _NewChatActionsSheet extends StatelessWidget {

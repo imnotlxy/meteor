@@ -23,6 +23,12 @@ class RoomSummary {
   /// The other member of a direct chat, whose presence the room list shows.
   final String? directUserId;
 
+  /// The canonical alias first, then the alternative ones.
+  final List<String> aliases;
+
+  /// Display names of the members the server picked to describe the room.
+  final List<String> heroNames;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -37,6 +43,8 @@ class RoomSummary {
     this.unreadCount = 0,
     this.unreadMentionsCount = 0,
     this.directUserId,
+    this.aliases = const [],
+    this.heroNames = const [],
   });
 
   /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
@@ -58,6 +66,8 @@ class RoomSummary {
       unreadCount: json.integer('unreadCount'),
       unreadMentionsCount: json.integer('unreadMentionsCount'),
       directUserId: json.stringOrNull('directUserId'),
+      aliases: json.stringList('aliases'),
+      heroNames: json.stringList('heroNames'),
     );
   }
 
@@ -79,6 +89,8 @@ class RoomSummary {
     int? unreadCount,
     int? unreadMentionsCount,
     String? directUserId,
+    List<String>? aliases,
+    List<String>? heroNames,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -94,6 +106,8 @@ class RoomSummary {
       unreadCount: unreadCount ?? this.unreadCount,
       unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,
       directUserId: directUserId ?? this.directUserId,
+      aliases: aliases ?? this.aliases,
+      heroNames: heroNames ?? this.heroNames,
     );
   }
 }

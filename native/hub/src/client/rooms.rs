@@ -186,6 +186,21 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
 
     let (unread_count, unread_mentions_count) = unread_counts(room, &id).await;
 
+    let aliases = room
+        .canonical_alias()
+        .into_iter()
+        .chain(room.alt_aliases())
+        .map(|alias| alias.to_string())
+        .collect();
+    let hero_names = room
+        .heroes()
+        .into_iter()
+        .map(|hero| {
+            hero.display_name
+                .unwrap_or_else(|| hero.user_id.localpart().to_owned())
+        })
+        .collect();
+
     Some(RoomSummaryData {
         id,
         name,
@@ -200,6 +215,8 @@ async fn build_room_summary(room: &Room) -> Option<RoomSummaryData> {
         unread_count,
         unread_mentions_count,
         direct_user_id,
+        aliases,
+        hero_names,
     })
 }
 
