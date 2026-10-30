@@ -107,6 +107,11 @@ class RoomMessageBrief {
   final bool isOwnMessage;
   final bool isSystem;
 
+  /// Whether this message itself highlights the current user per their push
+  /// rules, unlike [RoomSummary.unreadMentionsCount] which also counts older
+  /// unread mentions.
+  final bool isMention;
+
   const RoomMessageBrief({
     required this.preview,
     required this.timestamp,
@@ -114,6 +119,7 @@ class RoomMessageBrief {
     required this.senderName,
     this.isOwnMessage = false,
     this.isSystem = false,
+    this.isMention = false,
   });
 
   /// Short label of who sent this message, or null for system events whose
@@ -133,6 +139,7 @@ class RoomMessageBrief {
       senderName: json.string('senderName'),
       isOwnMessage: json.boolean('isOwnMessage'),
       isSystem: json.boolean('isSystem'),
+      isMention: json.boolean('isMention'),
     );
   }
 }

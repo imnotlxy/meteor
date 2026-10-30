@@ -127,6 +127,12 @@ abstract class PushProvider {
   /// notification taps. Idempotent.
   Future<void> start();
 
+  /// The room of the notification that cold-launched the app, if any.
+  /// Readable without [start], so the tap can be settled against the session
+  /// being restored before any pusher exists. Also starts [openedRoomIds],
+  /// which may carry the launch tap instead.
+  Future<String?> takeLaunchRoomId();
+
   /// The endpoint to register, or `null` while the transport has none yet
   /// (e.g. APNs token not issued).
   Future<PushEndpoint?> currentEndpoint();

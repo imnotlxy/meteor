@@ -21,9 +21,24 @@ class PushManager {
   PushManager({
     required AppSettingsController settings,
     required String dataDir,
-  }) : this._(settings, PushRegistrationStore(dataDir: dataDir));
+  }) : this._(
+         settings,
+         PushRegistrationStore(dataDir: dataDir),
+         _createProvider,
+       );
 
-  PushManager._(this._settings, this._store);
+  @visibleForTesting
+  PushManager.forTesting({
+    required AppSettingsController settings,
+    required String dataDir,
+    required PushProvider Function(PushProviderKind kind) createProvider,
+  }) : this._(
+         settings,
+         PushRegistrationStore(dataDir: dataDir),
+         createProvider,
+       );
+
+  PushManager._(this._settings, this._store, this._providerFor);
 
   static const _registerRetryDelays = [
     Duration(seconds: 5),
@@ -33,12 +48,19 @@ class PushManager {
 
   final AppSettingsController _settings;
   final PushRegistrationStore _store;
+  final PushProvider Function(PushProviderKind kind) _providerFor;
 
   void Function(String roomId)? onOpenRoom;
 
   PushProvider _provider = DisabledPushProvider();
   PushRegistration? _registration;
   bool _authenticated = false;
+
+  /// Cleared once the session present at launch fails to restore or signs
+  /// out; a launch tap is only ever opened in that session.
+  bool _launchSessionCurrent = true;
+  bool _launchTapTaken = false;
+  String? _launchTapRoomId;
   bool _started = false;
   bool _disposed = false;
 
@@ -62,6 +84,10 @@ class PushManager {
   }
 
   void setAuthenticated(bool authenticated) {
+    if (!authenticated) {
+      _launchSessionCurrent = false;
+      _launchTapRoomId = null;
+    }
     if (_authenticated == authenticated) {
       return;
     }
@@ -124,9 +150,12 @@ class PushManager {
     if (_provider.kind != desiredKind) {
       await _switchProvider(desiredKind);
     }
+    _listenToProvider();
+    await _takeLaunchTap();
     if (!_authenticated) {
       return;
     }
+    _openLaunchTap();
     if (_registration != null && _registration!.providerId != desiredKind.id) {
       await _deleteRegistration();
     }
@@ -135,13 +164,33 @@ class PushManager {
     }
 
     await _provider.start();
-    _listenToProvider();
     final endpoint = await _provider.currentEndpoint();
     if (endpoint == null) {
       // The provider will emit through `endpointChanges` once it has one.
       return;
     }
     await _register(endpoint);
+  }
+
+  /// Read once, even before the session settles, so the tap is never handed
+  /// to an account signed in after the launch session is gone.
+  Future<void> _takeLaunchTap() async {
+    if (_launchTapTaken) {
+      return;
+    }
+    _launchTapTaken = true;
+    final roomId = await _provider.takeLaunchRoomId();
+    if (roomId != null && _launchSessionCurrent) {
+      _launchTapRoomId = roomId;
+    }
+  }
+
+  void _openLaunchTap() {
+    final roomId = _launchTapRoomId;
+    _launchTapRoomId = null;
+    if (roomId != null) {
+      onOpenRoom?.call(roomId);
+    }
   }
 
   Future<void> _switchProvider(PushProviderKind kind) async {
@@ -158,7 +207,11 @@ class PushManager {
     await previous.invalidateEndpoint();
     await previous.stop();
 
-    _provider = switch (kind) {
+    _provider = _providerFor(kind);
+  }
+
+  static PushProvider _createProvider(PushProviderKind kind) {
+    return switch (kind) {
       PushProviderKind.disabled => DisabledPushProvider(),
       PushProviderKind.fcm => FcmPushProvider(),
     };
@@ -168,9 +221,15 @@ class PushManager {
     _endpointSubscription ??= _provider.endpointChanges.listen((endpoint) {
       _enqueue(() => _register(endpoint));
     });
-    _openedSubscription ??= _provider.openedRoomIds.listen((roomId) {
+    _openedSubscription ??= _provider.openedRoomIds.listen(_handleOpenedRoom);
+  }
+
+  void _handleOpenedRoom(String roomId) {
+    if (_authenticated) {
       onOpenRoom?.call(roomId);
-    });
+    } else if (_launchSessionCurrent) {
+      _launchTapRoomId = roomId;
+    }
   }
 
   Future<void> _register(PushEndpoint endpoint) async {

@@ -303,6 +303,7 @@ mod tests {
             send_state: None,
             transaction_id: None,
             preview: MessagePreviewData::Message,
+            is_highlighted: false,
         }
     }
 

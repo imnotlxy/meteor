@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -130,34 +131,39 @@ class NotificationAvatarLoader {
     return bytes;
   }
 
-  Future<PreparedNotificationAvatar?> _prepareAvatar(Uint8List encoded) async {
-    return Future(() {
-      final decoded = img.decodeImage(encoded);
-      if (decoded == null) {
-        return null;
-      }
+  Future<PreparedNotificationAvatar?> _prepareAvatar(Uint8List encoded) {
+    // `package:image` is pure Dart, and without a server thumbnail the bytes
+    // are the full-size original, so decoding can take hundreds of
+    // milliseconds that must not stall the UI isolate.
+    return Isolate.run(() => _decodeAvatar(encoded));
+  }
 
-      final resized = img.copyResize(
-        decoded,
-        width: iconSize,
-        height: iconSize,
-        interpolation: img.Interpolation.average,
-      );
-      final rgbaImage = resized.numChannels == 4
-          ? resized
-          : resized.convert(numChannels: 4);
-      final rgbaBytes = Uint8List.fromList(
-        rgbaImage.getBytes(order: img.ChannelOrder.rgba),
-      );
-      final pngBytes = Uint8List.fromList(img.encodePng(rgbaImage));
+  static PreparedNotificationAvatar? _decodeAvatar(Uint8List encoded) {
+    final decoded = img.decodeImage(encoded);
+    if (decoded == null) {
+      return null;
+    }
 
-      return PreparedNotificationAvatar(
-        width: rgbaImage.width,
-        height: rgbaImage.height,
-        rgbaBytes: rgbaBytes,
-        pngBytes: pngBytes,
-      );
-    });
+    final resized = img.copyResize(
+      decoded,
+      width: iconSize,
+      height: iconSize,
+      interpolation: img.Interpolation.average,
+    );
+    final rgbaImage = resized.numChannels == 4
+        ? resized
+        : resized.convert(numChannels: 4);
+    final rgbaBytes = Uint8List.fromList(
+      rgbaImage.getBytes(order: img.ChannelOrder.rgba),
+    );
+    final pngBytes = Uint8List.fromList(img.encodePng(rgbaImage));
+
+    return PreparedNotificationAvatar(
+      width: rgbaImage.width,
+      height: rgbaImage.height,
+      rgbaBytes: rgbaBytes,
+      pngBytes: pngBytes,
+    );
   }
 
   Future<Directory> _notificationTempDir() async {

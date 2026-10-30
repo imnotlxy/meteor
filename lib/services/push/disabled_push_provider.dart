@@ -10,6 +10,9 @@ class DisabledPushProvider implements PushProvider {
   Future<void> start() async {}
 
   @override
+  Future<String?> takeLaunchRoomId() async => null;
+
+  @override
   Future<PushEndpoint?> currentEndpoint() async => null;
 
   @override

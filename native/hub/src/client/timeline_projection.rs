@@ -336,6 +336,7 @@ pub(super) fn timeline_item_to_chat_message(
         poll,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
+        is_highlighted: event.is_highlighted(),
         can_delete,
         can_edit,
         can_forward,

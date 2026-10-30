@@ -217,6 +217,7 @@ void main() {
         'senderName': 'Bob',
         'isOwnMessage': false,
         'isSystem': true,
+        'isMention': false,
       });
 
       expect(brief.preview.isRoomEvent, isTrue);

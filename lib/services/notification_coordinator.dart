@@ -33,7 +33,9 @@ class NotificationCoordinator {
 
   AppLifecycleState _lifecycle = AppLifecycleState.resumed;
   String? _activeRoomId;
+  String? _launchTapRoomId;
   bool _isAuthenticated = false;
+  bool _sessionSettled = false;
   bool _baselineReady = false;
   bool _started = false;
   void Function(String roomId)? onOpenRoom;
@@ -47,12 +49,12 @@ class NotificationCoordinator {
     }
     _started = true;
 
+    _tapSubscription = _notifications.onNotificationTapped.listen(
+      _handleNotificationTap,
+    );
     await _notifications.init();
     _settings.addListener(_applyNotificationLanguage);
     _applyNotificationLanguage();
-    _tapSubscription = _notifications.onNotificationTapped.listen((roomId) {
-      onOpenRoom?.call(roomId);
-    });
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
   }
@@ -63,6 +65,7 @@ class NotificationCoordinator {
     _isAuthenticated = false;
     _baselineReady = false;
     _activeRoomId = null;
+    _launchTapRoomId = null;
     _snapshots.clear();
     _pendingReadRoomIds.clear();
     NotificationAvatarLoader.instance.clear();
@@ -76,6 +79,10 @@ class NotificationCoordinator {
   }
 
   void setAuthenticated(bool authenticated) {
+    _sessionSettled = true;
+    if (!authenticated) {
+      _launchTapRoomId = null;
+    }
     if (_isAuthenticated == authenticated) {
       return;
     }
@@ -95,6 +102,25 @@ class NotificationCoordinator {
     // replay every unread room as a fresh message.
     _baselineReady = false;
     unawaited(_notifications.requestPermission());
+
+    final launchTapRoomId = _launchTapRoomId;
+    _launchTapRoomId = null;
+    if (launchTapRoomId != null) {
+      onOpenRoom?.call(launchTapRoomId);
+    }
+  }
+
+  void _handleNotificationTap(String roomId) {
+    // A cold-launch tap arrives while the session is still being restored;
+    // the app only opens rooms once it is authenticated. Once no session
+    // could be restored, the tap belongs to an account that is gone.
+    if (!_isAuthenticated) {
+      if (!_sessionSettled) {
+        _launchTapRoomId = roomId;
+      }
+      return;
+    }
+    onOpenRoom?.call(roomId);
   }
 
   AppLocalizations get _l10n => appLocalizationsFor(_settings.language);
@@ -232,14 +258,17 @@ class NotificationCoordinator {
       return;
     }
 
-    if (_settings.notifyMentionsOnly && room.unreadMentionsCount == 0) {
+    // The room's mention count stays above zero while any older mention is
+    // unread, so it cannot tell whether this update brought a new one.
+    final isMention = lastMessage.isMention || mentionIncreased;
+    if (_settings.notifyMentionsOnly && !isMention) {
       return;
     }
 
     final body = _notificationBody(
       roomName: room.name,
       lastMessage: lastMessage,
-      isMention: room.unreadMentionsCount > 0,
+      isMention: isMention,
     );
 
     unawaited(
@@ -247,7 +276,7 @@ class NotificationCoordinator {
         roomId: room.id,
         roomName: room.name,
         body: body,
-        isMention: room.unreadMentionsCount > 0,
+        isMention: isMention,
         avatarUrl: room.avatarUrl,
       ),
     );

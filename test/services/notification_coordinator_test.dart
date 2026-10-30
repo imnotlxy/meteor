@@ -1,0 +1,350 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/notification_avatar.dart';
+import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/notification_service.dart';
+
+class _FakeNative extends MeteorNative {
+  _FakeNative() : super.forTesting();
+
+  final StreamController<NativeEvent> _events = StreamController.broadcast();
+
+  @override
+  Stream<NativeEvent> get events => _events.stream;
+
+  void emit(String name, Object? payload) {
+    _events.add(NativeEvent(name: name, payload: payload));
+  }
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    return NativeCommandResult(ok: true, error: null, json: null, bytes: null);
+  }
+}
+
+class _ShownMessage {
+  const _ShownMessage({required this.body, required this.isMention});
+
+  final String body;
+  final bool isMention;
+}
+
+class _FakeNotificationService implements NotificationService {
+  _FakeNotificationService({this.launchRoomId, this.initGate});
+
+  /// Reported from `init()`, the way launch details are on a cold start.
+  final String? launchRoomId;
+
+  /// Holds `init()` back, like a slow plugin initialization.
+  final Future<void>? initGate;
+  final List<_ShownMessage> shown = [];
+  final StreamController<String> _tappedRoomIds = StreamController.broadcast();
+
+  @override
+  Stream<String> get onNotificationTapped => _tappedRoomIds.stream;
+
+  @override
+  Future<void> init() async {
+    await initGate;
+    final roomId = launchRoomId;
+    if (roomId != null) {
+      _tappedRoomIds.add(roomId);
+    }
+  }
+
+  @override
+  Future<bool> requestPermission() async => true;
+
+  @override
+  Future<void> setLocalizations(AppLocalizations l10n) async {}
+
+  @override
+  Future<void> showMessage({
+    required String roomId,
+    required String roomName,
+    required String body,
+    required bool isMention,
+    String? avatarUrl,
+  }) async {
+    shown.add(_ShownMessage(body: body, isMention: isMention));
+  }
+
+  @override
+  Future<void> cancelRoom(String roomId) async {}
+
+  @override
+  Future<void> cancelAll() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Keeps the plugin's tap callback so a test can report a tap the way launch
+/// details do.
+class _TapReportingPlugin implements FlutterLocalNotificationsPlugin {
+  DidReceiveNotificationResponseCallback? _onTap;
+
+  void tap(String roomId) {
+    _onTap!(
+      NotificationResponse(
+        notificationResponseType: NotificationResponseType.selectedNotification,
+        payload: roomId,
+      ),
+    );
+  }
+
+  @override
+  Future<bool?> initialize({
+    required InitializationSettings settings,
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+    onDidReceiveBackgroundNotificationResponse,
+  }) async {
+    _onTap = onDidReceiveNotificationResponse;
+    return true;
+  }
+
+  @override
+  Future<void> cancelAll() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Map<String, Object?> _room({
+  required int unread,
+  required int mentions,
+  String? body,
+  int timestamp = 0,
+  bool isMention = false,
+}) {
+  return {
+    'id': '!room:localhost',
+    'name': 'Room',
+    'avatarUrl': null,
+    'isInvited': false,
+    'isEncrypted': false,
+    'isPinned': false,
+    'isDirect': false,
+    'isSpace': false,
+    'activeMembersCount': 3,
+    'lastMessage': body == null
+        ? null
+        : {
+            'preview': {'type': 'text', 'body': body},
+            'timestampMillis': timestamp,
+            'senderId': '@tpl2:localhost',
+            'senderName': 'tpl2',
+            'isOwnMessage': false,
+            'isSystem': false,
+            'isMention': isMention,
+          },
+    'unreadCount': unread,
+    'unreadMentionsCount': mentions,
+    'directUserId': null,
+  };
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory dataDir;
+  late AppSettingsController settings;
+  late _FakeNative native;
+  late _FakeNotificationService notifications;
+  late NotificationCoordinator coordinator;
+
+  setUp(() async {
+    dataDir = await Directory.systemTemp.createTemp('meteor_notif_test');
+    settings = AppSettingsController(dataDir: dataDir.path);
+    native = _FakeNative();
+    MeteorNative.instanceForTesting = native;
+    notifications = _FakeNotificationService();
+    coordinator = NotificationCoordinator(
+      settings: settings,
+      notificationService: notifications,
+    );
+    await coordinator.start();
+    coordinator
+      ..setAuthenticated(true)
+      ..setLifecycle(AppLifecycleState.paused);
+    native.emit('room_list', [_room(unread: 0, mentions: 0)]);
+    await pumpEventQueue();
+  });
+
+  tearDown(() async {
+    await coordinator.stop();
+    MeteorNative.instanceForTesting = null;
+    settings.dispose();
+    await dataDir.delete(recursive: true);
+  });
+
+  Future<void> receive(Map<String, Object?> room) async {
+    native.emit('room_summary', room);
+    await pumpEventQueue();
+  }
+
+  test(
+    'mentions-only notifies for the mention but not later plain messages',
+    () async {
+      await settings.setNotifyMentionsOnly(true);
+
+      await receive(
+        _room(
+          unread: 1,
+          mentions: 1,
+          body: '@tpl1 look',
+          timestamp: 1,
+          isMention: true,
+        ),
+      );
+      await receive(
+        _room(unread: 2, mentions: 1, body: 'plain one', timestamp: 2),
+      );
+      await receive(
+        _room(unread: 3, mentions: 1, body: 'plain two', timestamp: 3),
+      );
+
+      expect(notifications.shown, hasLength(1));
+      expect(notifications.shown.single.isMention, isTrue);
+      expect(notifications.shown.single.body, contains('@tpl1 look'));
+    },
+  );
+
+  test(
+    'plain messages after an unread mention are not styled as mentions',
+    () async {
+      await receive(
+        _room(
+          unread: 1,
+          mentions: 1,
+          body: '@tpl1 look',
+          timestamp: 1,
+          isMention: true,
+        ),
+      );
+      await receive(
+        _room(unread: 2, mentions: 1, body: 'plain one', timestamp: 2),
+      );
+
+      expect(notifications.shown.map((message) => message.isMention), [
+        true,
+        false,
+      ]);
+    },
+  );
+
+  group('cold-launch notification tap', () {
+    late NotificationCoordinator launched;
+    late List<String> openedRoomIds;
+
+    setUp(() async {
+      openedRoomIds = [];
+      launched = NotificationCoordinator(
+        settings: settings,
+        notificationService: _FakeNotificationService(
+          launchRoomId: '!launch:localhost',
+        ),
+      )..onOpenRoom = openedRoomIds.add;
+      await launched.start();
+      await pumpEventQueue();
+    });
+
+    tearDown(() => launched.stop());
+
+    test('opens the room once the restored session is authenticated', () async {
+      expect(openedRoomIds, isEmpty);
+
+      launched.setAuthenticated(true);
+
+      expect(openedRoomIds, ['!launch:localhost']);
+    });
+
+    test('is dropped when the session could not be restored', () async {
+      launched
+        ..setAuthenticated(false)
+        ..setAuthenticated(true);
+
+      expect(openedRoomIds, isEmpty);
+    });
+
+    test(
+      'is dropped when it arrives after the session failed to restore',
+      () async {
+        final initGate = Completer<void>();
+        final openedRoomIds = <String>[];
+        final coordinator = NotificationCoordinator(
+          settings: settings,
+          notificationService: _FakeNotificationService(
+            launchRoomId: '!late:localhost',
+            initGate: initGate.future,
+          ),
+        )..onOpenRoom = openedRoomIds.add;
+        addTearDown(coordinator.stop);
+
+        final started = coordinator.start();
+        coordinator.setAuthenticated(false);
+        initGate.complete();
+        await started;
+        await pumpEventQueue();
+        coordinator.setAuthenticated(true);
+
+        expect(openedRoomIds, isEmpty);
+      },
+    );
+  });
+
+  group('notification tap reported before the coordinator starts', () {
+    late List<String> openedRoomIds;
+    late NotificationCoordinator launched;
+
+    // Mirrors `main()`: the service is initialized, and reports the launch
+    // tap, before `MainApp` creates and starts the coordinator.
+    setUp(() async {
+      final plugin = _TapReportingPlugin();
+      final service = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: NotificationAvatarLoader.instance,
+      );
+      await service.init();
+      plugin.tap('!launch:localhost');
+      await pumpEventQueue();
+
+      openedRoomIds = [];
+      launched = NotificationCoordinator(
+        settings: settings,
+        notificationService: service,
+      )..onOpenRoom = openedRoomIds.add;
+      await launched.start();
+      await pumpEventQueue();
+    });
+
+    tearDown(() => launched.stop());
+
+    test('opens the room once the restored session is authenticated', () {
+      launched.setAuthenticated(true);
+
+      expect(openedRoomIds, ['!launch:localhost']);
+    });
+
+    test('is dropped when the session could not be restored', () {
+      launched
+        ..setAuthenticated(false)
+        ..setAuthenticated(true);
+
+      expect(openedRoomIds, isEmpty);
+    });
+  });
+}

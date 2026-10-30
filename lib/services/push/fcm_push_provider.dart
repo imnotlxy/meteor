@@ -18,8 +18,7 @@ import 'package:meteor/services/push/push_provider.dart';
 /// `NotificationCoordinator` already covers that case.
 class FcmPushProvider implements PushProvider {
   static const appId = 'cc.lxy.meteor';
-  static const gatewayUrl =
-      'https://push.meteor.lxy.cc/_matrix/push/v1/notify';
+  static const gatewayUrl = 'https://push.meteor.lxy.cc/_matrix/push/v1/notify';
 
   static const _tokenRetryDelay = Duration(seconds: 2);
   static const _tokenRetries = 5;
@@ -84,13 +83,19 @@ class FcmPushProvider implements PushProvider {
     _tokenSubscription = messaging.onTokenRefresh.listen((token) {
       _endpointChanges.add(_endpointForToken(token));
     });
-    _openedSubscription = FirebaseMessaging.onMessageOpenedApp.listen(
-      _handleOpenedMessage,
-    );
-    final initialMessage = await messaging.getInitialMessage();
-    if (initialMessage != null) {
-      _handleOpenedMessage(initialMessage);
-    }
+    _listenForOpenedMessages();
+  }
+
+  @override
+  Future<String?> takeLaunchRoomId() async {
+    await ensureFirebaseInitialized();
+    // Once the initial message has been read, Apple platforms deliver a launch
+    // response that arrives late through `onMessageOpenedApp` instead.
+    _listenForOpenedMessages();
+    final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+    return initialMessage == null
+        ? null
+        : PushMessage.fromData(initialMessage.data)?.roomId;
   }
 
   @override
@@ -135,17 +140,23 @@ class FcmPushProvider implements PushProvider {
 
   @override
   Future<void> stop() async {
+    await _openedSubscription?.cancel();
+    _openedSubscription = null;
     if (!_started) {
       return;
     }
     _started = false;
     await _tokenSubscription?.cancel();
-    await _openedSubscription?.cancel();
     _tokenSubscription = null;
-    _openedSubscription = null;
     if (Firebase.apps.isNotEmpty) {
       await FirebaseMessaging.instance.setAutoInitEnabled(false);
     }
+  }
+
+  void _listenForOpenedMessages() {
+    _openedSubscription ??= FirebaseMessaging.onMessageOpenedApp.listen(
+      _handleOpenedMessage,
+    );
   }
 
   void _handleOpenedMessage(RemoteMessage message) {

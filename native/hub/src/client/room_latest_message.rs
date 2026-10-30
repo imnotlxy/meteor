@@ -29,6 +29,7 @@ use matrix_sdk::{
             },
             sticker::StickerEventContent,
         },
+        push::Action,
         serde::Raw,
     },
 };
@@ -57,6 +58,7 @@ struct LatestVisibleEvent {
     preview: LatestPreview,
     sender_id: String,
     timestamp_millis: i64,
+    is_highlighted: bool,
 }
 
 enum LatestPreview {
@@ -110,6 +112,7 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
                 sender_name: sender_id,
                 is_own_message: false,
                 is_system: true,
+                is_mention: false,
             })
         }
         LatestEventValue::None
@@ -131,6 +134,7 @@ fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
         sender_name: "You".to_string(),
         is_own_message: true,
         is_system: false,
+        is_mention: false,
     }
 }
 
@@ -143,6 +147,7 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
         sender_name: latest_message.sender_name.clone(),
         is_own_message: latest_message.is_me,
         is_system: latest_message.is_system,
+        is_mention: latest_message.is_highlighted,
     })
 }
 
@@ -173,6 +178,7 @@ fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleE
         )),
         sender_id: event.sender()?.to_string(),
         timestamp_millis: event_timestamp_millis(event),
+        is_highlighted: is_highlighted(event),
     })
 }
 
@@ -197,6 +203,7 @@ async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> Roo
         sender_id: event.sender_id,
         sender_name,
         is_system,
+        is_mention: event.is_highlighted,
     }
 }
 
@@ -226,7 +233,17 @@ fn latest_visible_event(
         preview,
         sender_id,
         timestamp_millis,
+        is_highlighted: is_highlighted(event),
     })
+}
+
+/// The same per-event check the SDK timeline uses for
+/// `EventTimelineItem::is_highlighted`, evaluated by the SDK against the
+/// user's push rules when the event was synced.
+fn is_highlighted(event: &TimelineEvent) -> bool {
+    event
+        .push_actions()
+        .is_some_and(|actions| actions.iter().any(Action::is_highlight))
 }
 
 fn visible_message_like_content(
@@ -446,7 +463,13 @@ async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
 mod tests {
     use super::{LatestPreview, ScanState, latest_visible_event};
     use crate::dto::{MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData};
-    use matrix_sdk::{deserialized_responses::TimelineEvent, ruma::serde::Raw};
+    use matrix_sdk::{
+        deserialized_responses::TimelineEvent,
+        ruma::{
+            push::{Action, Tweak},
+            serde::Raw,
+        },
+    };
     use serde_json::{Value, json};
 
     const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
@@ -469,6 +492,39 @@ mod tests {
             LatestPreview::Message(preview) => Some(preview),
             LatestPreview::RoomEvent(_) => None,
         }
+    }
+
+    fn text(body: &str) -> TimelineEvent {
+        event(
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": body }),
+        )
+    }
+
+    fn is_highlighted(event: &TimelineEvent) -> bool {
+        latest_visible_event(event, &mut ScanState::default())
+            .is_some_and(|visible| visible.is_highlighted)
+    }
+
+    #[test]
+    fn only_events_whose_push_actions_highlight_are_mentions() {
+        let mut mention = text("@tpl1 look");
+        mention.set_push_actions(vec![
+            Action::Notify,
+            Action::SetTweak(Tweak::Highlight(true.into())),
+        ]);
+        let mut plain = text("just chatting");
+        plain.set_push_actions(vec![Action::Notify]);
+        let mut explicitly_not_highlighted = text("muted highlight");
+        explicitly_not_highlighted.set_push_actions(vec![
+            Action::Notify,
+            Action::SetTweak(Tweak::Highlight(false.into())),
+        ]);
+
+        assert!(is_highlighted(&mention));
+        assert!(!is_highlighted(&plain));
+        assert!(!is_highlighted(&explicitly_not_highlighted));
+        assert!(!is_highlighted(&text("no push actions computed")));
     }
 
     #[test]

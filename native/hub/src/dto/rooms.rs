@@ -29,6 +29,9 @@ pub struct RoomMessageBriefData {
     pub sender_name: String,
     pub is_own_message: bool,
     pub is_system: bool,
+    /// Whether this event itself highlights the current user per their push
+    /// rules, unlike the room's cumulative unread mention count.
+    pub is_mention: bool,
 }
 
 #[derive(Serialize)]

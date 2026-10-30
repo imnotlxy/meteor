@@ -127,6 +127,10 @@ pub struct ChatMessageData {
     /// renders bubbles from the fields above instead.
     #[serde(skip)]
     pub preview: MessagePreviewData,
+    /// The event's own push actions highlight the user, so a notification for
+    /// it is a mention regardless of older unread mentions in the room.
+    #[serde(skip)]
+    pub is_highlighted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

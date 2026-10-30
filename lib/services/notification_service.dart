@@ -14,7 +14,17 @@ import 'package:meteor/services/notification_avatar.dart';
 /// notification show/cancel. Higher-level filtering belongs in
 /// [NotificationCoordinator].
 class NotificationService {
-  NotificationService._();
+  NotificationService._({
+    FlutterLocalNotificationsPlugin? plugin,
+    NotificationAvatarLoader? avatars,
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _avatars = avatars ?? NotificationAvatarLoader.instance;
+
+  @visibleForTesting
+  NotificationService.forTesting({
+    required FlutterLocalNotificationsPlugin plugin,
+    required NotificationAvatarLoader avatars,
+  }) : this._(plugin: plugin, avatars: avatars);
 
   static final NotificationService instance = NotificationService._();
 
@@ -23,10 +33,25 @@ class NotificationService {
   // Stable GUID used by Windows toast activation callbacks.
   static const _windowsGuid = 'a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c';
 
-  final FlutterLocalNotificationsPlugin _plugin =
-      FlutterLocalNotificationsPlugin();
-  final StreamController<String> _tappedRoomIds =
-      StreamController<String>.broadcast();
+  final FlutterLocalNotificationsPlugin _plugin;
+  final NotificationAvatarLoader _avatars;
+  late final StreamController<String> _tappedRoomIds =
+      StreamController<String>.broadcast(onListen: _deliverUnclaimedTap);
+
+  /// `main()` initializes the service, which reports the launch tap, before
+  /// the app subscribes; a broadcast stream would drop that tap.
+  String? _unclaimedTapRoomId;
+
+  /// Advanced by every show and cancel. A show still awaiting its avatar
+  /// compares them before presenting, so it neither revives a cancelled
+  /// notification nor replaces a newer one for the same room.
+  final Map<String, int> _roomGenerations = {};
+  int _cancelAllGeneration = 0;
+
+  /// Plugin shows and cancels run one at a time: Linux only learns a
+  /// notification's system ID once `Notify` returns, so a cancel overlapping
+  /// a show would miss it.
+  Future<void> _pluginCalls = Future.value();
 
   bool _initialized = false;
   Completer<void>? _initCompleter;
@@ -189,18 +214,15 @@ class NotificationService {
     required bool isMention,
     String? avatarUrl,
   }) async {
+    final roomGeneration = _advanceRoomGeneration(roomId);
+    final cancelAllGeneration = _cancelAllGeneration;
+
     await init();
 
-    final avatar = await NotificationAvatarLoader.instance.prepare(
-      roomId: roomId,
-      avatarUrl: avatarUrl,
-    );
+    final avatar = await _avatars.prepare(roomId: roomId, avatarUrl: avatarUrl);
     final avatarPath = avatar == null
         ? null
-        : await NotificationAvatarLoader.instance.writeTempPng(
-            roomId: roomId,
-            avatar: avatar,
-          );
+        : await _avatars.writeTempPng(roomId: roomId, avatar: avatar);
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -250,30 +272,53 @@ class NotificationService {
       ),
     );
 
-    await _plugin.show(
-      id: notificationIdForRoom(roomId),
-      title: roomName,
-      body: body,
-      notificationDetails: details,
-      payload: roomId,
-    );
+    await _serializePluginCall(() async {
+      if (_roomGenerations[roomId] != roomGeneration ||
+          _cancelAllGeneration != cancelAllGeneration) {
+        return;
+      }
+      await _plugin.show(
+        id: notificationIdForRoom(roomId),
+        title: roomName,
+        body: body,
+        notificationDetails: details,
+        payload: roomId,
+      );
+    });
   }
 
   Future<void> cancelRoom(String roomId) async {
+    _advanceRoomGeneration(roomId);
     if (!_initialized) {
       return;
     }
-    await Future.wait([
-      _plugin.cancel(id: notificationIdForRoom(roomId)),
-      DarwinPlatform.removeDeliveredNotifications(roomId),
-    ]);
+    await _serializePluginCall(
+      () => Future.wait([
+        _plugin.cancel(id: notificationIdForRoom(roomId)),
+        DarwinPlatform.removeDeliveredNotifications(roomId),
+      ]),
+    );
   }
 
   Future<void> cancelAll() async {
+    _cancelAllGeneration++;
+    _roomGenerations.clear();
     if (!_initialized) {
       return;
     }
-    await _plugin.cancelAll();
+    await _serializePluginCall(_plugin.cancelAll);
+  }
+
+  Future<void> _serializePluginCall(Future<void> Function() call) {
+    final result = _pluginCalls.then((_) => call());
+    _pluginCalls = result.catchError((Object _) {});
+    return result;
+  }
+
+  int _advanceRoomGeneration(String roomId) {
+    final generation = (_roomGenerations[roomId] ?? 0) + 1;
+    _roomGenerations[roomId] = generation;
+    return generation;
   }
 
   static int notificationIdForRoom(String roomId) {
@@ -322,6 +367,18 @@ class NotificationService {
     if (roomId == null || roomId.isEmpty) {
       return;
     }
-    _tappedRoomIds.add(roomId);
+    if (_tappedRoomIds.hasListener) {
+      _tappedRoomIds.add(roomId);
+    } else {
+      _unclaimedTapRoomId = roomId;
+    }
+  }
+
+  void _deliverUnclaimedTap() {
+    final roomId = _unclaimedTapRoomId;
+    _unclaimedTapRoomId = null;
+    if (roomId != null) {
+      _tappedRoomIds.add(roomId);
+    }
   }
 }
