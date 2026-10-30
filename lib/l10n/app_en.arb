@@ -2559,5 +2559,46 @@
   "roomTileUnmute": "Unmute",
   "@roomTileUnmute": {
     "description": "Room list context menu action that switches a muted or mentions-only room back to all messages."
-  }
+  },
+  "roomListFilterUnread": "Unread",
+  "@roomListFilterUnread": {
+    "description": "Room list filter chip showing rooms with unread messages or a manual unread mark."
+  },
+  "roomListFilterMentions": "Mentions",
+  "@roomListFilterMentions": {
+    "description": "Room list filter chip showing rooms with unread mentions."
+  },
+  "roomListFilterDirect": "Direct",
+  "@roomListFilterDirect": {
+    "description": "Room list filter chip showing direct chats."
+  },
+  "roomListFilterLabel": "{count, plural, =0{{label}} other{{label} {count}}}",
+  "@roomListFilterLabel": {
+    "description": "Room list filter chip text: the filter name followed by how many rooms it matches.",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "roomListFilterNoUnread": "No unread chats",
+  "roomListFilterNoMentions": "No unread mentions",
+  "roomListFilterNoDirect": "No direct chats",
+  "roomListFilterEmptyHint": "Clear the filter to see all chats.",
+  "roomTileMarkUnread": "Mark as unread",
+  "@roomTileMarkUnread": {
+    "description": "Room list context menu action that flags a read room as unread without changing its unread count."
+  },
+  "roomTileRemoveUnreadMark": "Remove unread mark",
+  "@roomTileRemoveUnreadMark": {
+    "description": "Room list context menu action that clears the manual unread flag."
+  },
+  "roomTileMarkedUnread": "Marked as unread",
+  "@roomTileMarkedUnread": {
+    "description": "Accessibility label of the dot shown on rooms manually marked as unread."
+  },
+  "roomListMarkUnreadFailed": "Couldn't update the unread mark"
 }

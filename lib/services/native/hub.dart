@@ -161,6 +161,9 @@ abstract final class Hub {
     'mode': mode.name,
   });
 
+  static Future<void> setRoomMarkedUnread(String roomId, bool unread) =>
+      _call('set_room_marked_unread', {'roomId': roomId, 'unread': unread});
+
   static Future<void> setRoomDirect(String roomId, bool isDirect) =>
       _call('set_room_direct', {'roomId': roomId, 'isDirect': isDirect});
 

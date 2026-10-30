@@ -23,6 +23,10 @@ class RoomSummary {
   final int unreadCount;
   final int unreadMentionsCount;
 
+  /// The user's own "mark as unread" flag, separate from [unreadCount] so a
+  /// room set aside for later never pretends to hold unread messages.
+  final bool isMarkedUnread;
+
   /// The other member of a direct chat, whose presence the room list shows.
   final String? directUserId;
 
@@ -51,6 +55,7 @@ class RoomSummary {
     this.lastMessage,
     this.unreadCount = 0,
     this.unreadMentionsCount = 0,
+    this.isMarkedUnread = false,
     this.directUserId,
     this.aliases = const [],
     this.heroNames = const [],
@@ -76,6 +81,7 @@ class RoomSummary {
           : RoomMessageBrief.fromJson(lastMessage),
       unreadCount: json.integer('unreadCount'),
       unreadMentionsCount: json.integer('unreadMentionsCount'),
+      isMarkedUnread: json.boolean('isMarkedUnread'),
       directUserId: json.stringOrNull('directUserId'),
       aliases: json.stringList('aliases'),
       heroNames: json.stringList('heroNames'),
@@ -91,6 +97,11 @@ class RoomSummary {
   bool get canToggleDirect =>
       !isInvited && (isDirect || activeMembersCount == 2);
 
+  /// Whether the room waits for the user, through unread messages or their
+  /// own mark.
+  bool get isUnread =>
+      unreadCount > 0 || unreadMentionsCount > 0 || isMarkedUnread;
+
   RoomSummary copyWith({
     String? id,
     String? name,
@@ -104,6 +115,7 @@ class RoomSummary {
     RoomMessageBrief? lastMessage,
     int? unreadCount,
     int? unreadMentionsCount,
+    bool? isMarkedUnread,
     String? directUserId,
     List<String>? aliases,
     List<String>? heroNames,
@@ -123,6 +135,7 @@ class RoomSummary {
       lastMessage: lastMessage ?? this.lastMessage,
       unreadCount: unreadCount ?? this.unreadCount,
       unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,
+      isMarkedUnread: isMarkedUnread ?? this.isMarkedUnread,
       directUserId: directUserId ?? this.directUserId,
       aliases: aliases ?? this.aliases,
       heroNames: heroNames ?? this.heroNames,

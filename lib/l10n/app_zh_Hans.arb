@@ -958,5 +958,17 @@
   "roomTileMuted": "已静音",
   "roomTileMentionsOnly": "仅提及",
   "roomTileMute": "静音",
-  "roomTileUnmute": "取消静音"
+  "roomTileUnmute": "取消静音",
+  "roomListFilterUnread": "未读",
+  "roomListFilterMentions": "提及",
+  "roomListFilterDirect": "私聊",
+  "roomListFilterLabel": "{count, plural, =0{{label}} other{{label} {count}}}",
+  "roomListFilterNoUnread": "没有未读会话",
+  "roomListFilterNoMentions": "没有未读提及",
+  "roomListFilterNoDirect": "没有私聊",
+  "roomListFilterEmptyHint": "取消筛选即可查看全部会话。",
+  "roomTileMarkUnread": "标为未读",
+  "roomTileRemoveUnreadMark": "取消未读标记",
+  "roomTileMarkedUnread": "已标为未读",
+  "roomListMarkUnreadFailed": "无法更新未读标记"
 }

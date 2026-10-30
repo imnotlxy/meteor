@@ -104,6 +104,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .unit()
         }
+        "set_room_marked_unread" => {
+            let a: SetRoomMarkedUnreadArgs = parse(args)?;
+            client::set_room_marked_unread(&a.room_id, a.unread)
+                .await
+                .unit()
+        }
         "set_room_direct" => {
             let a: SetRoomDirectArgs = parse(args)?;
             client::set_room_direct(&a.room_id, a.is_direct)
@@ -1071,6 +1077,13 @@ struct SetRoomPinnedArgs {
 struct SetRoomNotificationModeArgs {
     room_id: String,
     mode: RoomNotificationModeData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomMarkedUnreadArgs {
+    room_id: String,
+    unread: bool,
 }
 
 #[derive(Deserialize)]

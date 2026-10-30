@@ -14,6 +14,7 @@ import 'package:meteor/pages/spaces/spaces_pane.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
@@ -64,13 +65,19 @@ class _RoomListPageState extends State<RoomListPage> {
   final Set<String> _pendingPinRoomIds = <String>{};
   final Set<String> _pendingDirectRoomIds = <String>{};
   final Set<String> _pendingMuteRoomIds = <String>{};
+  final Set<String> _pendingMarkUnreadRoomIds = <String>{};
   final Set<String> _leaveRoomRoutePopIds = <String>{};
   final Map<String, bool> _pinOverrides = <String, bool>{};
   final Map<String, bool> _directOverrides = <String, bool>{};
   final Map<String, RoomNotificationMode> _notificationModeOverrides =
       <String, RoomNotificationMode>{};
+  final Map<String, bool> _markedUnreadOverrides = <String, bool>{};
   final Map<String, GlobalKey> _responsiveChatRoomKeys = <String, GlobalKey>{};
   String _searchQuery = '';
+  RoomListFilter _filter = RoomListFilter.all;
+  List<RoomSummary>? _filterCountsSource;
+  String? _filterCountsQuery;
+  Map<RoomListFilter, int> _filterCounts = const {};
   final List<String> _recentRoomIds = [];
   String? _selectedRoomId;
   String? _focusComposerOnOpenRoomId;
@@ -309,6 +316,7 @@ class _RoomListPageState extends State<RoomListPage> {
           Column(
             children: [
               RoomSearchBar(onChanged: _onSearchChanged),
+              _buildFilterBar(),
               Expanded(child: _buildRoomListBody(isTwoPane: false)),
             ],
           ),
@@ -409,6 +417,7 @@ class _RoomListPageState extends State<RoomListPage> {
                         const SizedBox(height: 8),
                         _RoomListHeader(onOpenSettings: _openSettings),
                         RoomSearchBar(onChanged: _onSearchChanged),
+                        _buildFilterBar(),
                         Expanded(child: _buildRoomListBody(isTwoPane: true)),
                       ],
                     ),
@@ -469,6 +478,14 @@ class _RoomListPageState extends State<RoomListPage> {
   // Shared helpers
   // ---------------------------------------------------------------------------
 
+  Widget _buildFilterBar() {
+    return RoomListFilterBar(
+      selected: _filter,
+      counts: _filterCountsOf(_rooms, _searchQuery),
+      onSelected: _onFilterSelected,
+    );
+  }
+
   Widget _buildRoomListBody({required bool isTwoPane}) {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator());
@@ -479,7 +496,7 @@ class _RoomListPageState extends State<RoomListPage> {
     }
 
     if (_filteredRooms.isEmpty) {
-      return _NoSearchResultsState(query: _searchQuery);
+      return _NoSearchResultsState(query: _searchQuery, filter: _filter);
     }
 
     return _buildRoomList(isTwoPane: isTwoPane);
@@ -502,6 +519,9 @@ class _RoomListPageState extends State<RoomListPage> {
           onPinToggle: () => _togglePin(room.id),
           onDirectToggle: () => _toggleDirect(room.id),
           onMuteToggle: () => _toggleMute(room.id),
+          onMarkUnreadToggle: isTwoPane && room.id == _selectedRoomId
+              ? null
+              : () => _toggleMarkedUnread(room.id),
           onTap: room.isInvited
               ? null
               : () => _openRoom(room, isTwoPane: isTwoPane),
@@ -513,6 +533,9 @@ class _RoomListPageState extends State<RoomListPage> {
           isPinActionPending: _pendingPinRoomIds.contains(room.id),
           isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
           isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
+          isMarkUnreadActionPending: _pendingMarkUnreadRoomIds.contains(
+            room.id,
+          ),
         );
       },
     );
@@ -611,12 +634,17 @@ class _RoomListPageState extends State<RoomListPage> {
     if (_recentRoomIds.length > _maxRecentRoomCount) {
       _recentRoomIds.removeLast();
     }
+    final wasMarkedUnread = (_findRoom(room.id) ?? room).isMarkedUnread;
     setState(() {
       _selectedRoomId = room.id;
+      _markedUnreadOverrides.remove(room.id);
       _rooms = _markRoomAsReadLocally(_rooms, room.id);
       _filteredRooms = _filterRooms(_searchQuery);
     });
     _notificationCoordinator?.setActiveRoom(room.id);
+    if (wasMarkedUnread) {
+      unawaited(_clearMarkedUnreadOnOpen(room.id));
+    }
 
     if (isTwoPane) {
       return;
@@ -770,15 +798,49 @@ class _RoomListPageState extends State<RoomListPage> {
     });
   }
 
+  void _onFilterSelected(RoomListFilter filter) {
+    setState(() {
+      _filter = filter;
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+  }
+
+  /// The open room stays listed even once reading it drops it out of the
+  /// active filter, so the selection does not vanish from under the user.
   List<RoomSummary> _filterRooms(String query) {
     final normalizedQuery = query.trim().toLowerCase();
-    if (normalizedQuery.isEmpty) {
+    if (normalizedQuery.isEmpty && _filter == RoomListFilter.all) {
       return _rooms;
     }
 
     return _rooms
-        .where((room) => room.name.toLowerCase().contains(normalizedQuery))
+        .where(
+          (room) =>
+              _matchesSearch(room, normalizedQuery) &&
+              (_filter.matches(room) || room.id == _selectedRoomId),
+        )
         .toList();
+  }
+
+  static bool _matchesSearch(RoomSummary room, String normalizedQuery) =>
+      normalizedQuery.isEmpty ||
+      room.name.toLowerCase().contains(normalizedQuery);
+
+  /// Like [_sortedRoomsOf], recounted only when the rooms or the query change
+  /// rather than on every rebuild.
+  Map<RoomListFilter, int> _filterCountsOf(
+    List<RoomSummary> rooms,
+    String query,
+  ) {
+    if (!identical(rooms, _filterCountsSource) || query != _filterCountsQuery) {
+      _filterCountsSource = rooms;
+      _filterCountsQuery = query;
+      final normalizedQuery = query.trim().toLowerCase();
+      _filterCounts = RoomListFilter.countsOf(
+        rooms.where((room) => _matchesSearch(room, normalizedQuery)),
+      );
+    }
+    return _filterCounts;
   }
 
   void _applyRoomSummaryUpdate(RoomSummary updatedRoom) {
@@ -806,8 +868,10 @@ class _RoomListPageState extends State<RoomListPage> {
   List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {
     final chats = rooms.where((room) => !room.isSpace).toList(growable: false);
     return _markRoomAsReadLocally(
-      _applyNotificationModeOverrides(
-        _applyDirectOverrides(_applyPinOverrides(chats)),
+      _applyMarkedUnreadOverrides(
+        _applyNotificationModeOverrides(
+          _applyDirectOverrides(_applyPinOverrides(chats)),
+        ),
       ),
       _selectedRoomId,
     );
@@ -852,6 +916,21 @@ class _RoomListPageState extends State<RoomListPage> {
         .map((room) {
           final mode = _notificationModeOverrides[room.id];
           return mode == null ? room : room.copyWith(notificationMode: mode);
+        })
+        .toList(growable: false);
+  }
+
+  List<RoomSummary> _applyMarkedUnreadOverrides(List<RoomSummary> rooms) {
+    if (_markedUnreadOverrides.isEmpty) {
+      return rooms;
+    }
+
+    return rooms
+        .map((room) {
+          final isMarkedUnread = _markedUnreadOverrides[room.id];
+          return isMarkedUnread == null
+              ? room
+              : room.copyWith(isMarkedUnread: isMarkedUnread);
         })
         .toList(growable: false);
   }
@@ -909,7 +988,11 @@ class _RoomListPageState extends State<RoomListPage> {
     return rooms
         .map(
           (room) => room.id == roomId
-              ? room.copyWith(unreadCount: 0, unreadMentionsCount: 0)
+              ? room.copyWith(
+                  unreadCount: 0,
+                  unreadMentionsCount: 0,
+                  isMarkedUnread: false,
+                )
               : room,
         )
         .toList(growable: false);
@@ -999,6 +1082,8 @@ class _RoomListPageState extends State<RoomListPage> {
         _pendingDirectRoomIds.remove(roomId);
         _notificationModeOverrides.remove(roomId);
         _pendingMuteRoomIds.remove(roomId);
+        _markedUnreadOverrides.remove(roomId);
+        _pendingMarkUnreadRoomIds.remove(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
         }
@@ -1258,6 +1343,73 @@ class _RoomListPageState extends State<RoomListPage> {
       error,
     );
   }
+
+  /// Only flips the room's own mark; its unread counts and read receipts stay
+  /// as they are.
+  Future<void> _toggleMarkedUnread(String roomId) async {
+    if (_pendingMarkUnreadRoomIds.contains(roomId)) {
+      return;
+    }
+
+    final index = _rooms.indexWhere((room) => room.id == roomId);
+    if (index == -1) {
+      return;
+    }
+
+    final isMarkedUnread = !_rooms[index].isMarkedUnread;
+    setState(() {
+      _pendingMarkUnreadRoomIds.add(roomId);
+      _markedUnreadOverrides[roomId] = isMarkedUnread;
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+    HubException? error;
+    try {
+      await Hub.setRoomMarkedUnread(roomId, isMarkedUnread);
+    } on HubException catch (exception) {
+      error = exception;
+    }
+    _handleSetRoomMarkedUnreadResponse(roomId, error: error);
+  }
+
+  /// The reverted dot and menu label already show a failure, so the snackbar
+  /// only appears with more error messages turned on.
+  void _handleSetRoomMarkedUnreadResponse(
+    String roomId, {
+    required HubException? error,
+  }) {
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _pendingMarkUnreadRoomIds.remove(roomId);
+      // The hub only answers once the synced flag shows the write, so the
+      // server's value takes over even if a later write or another device
+      // changed it in the meantime.
+      _markedUnreadOverrides.remove(roomId);
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+
+    if (error == null) {
+      return;
+    }
+
+    showHubErrorSnackBar(context, context.l10n.roomListMarkUnreadFailed, error);
+  }
+
+  /// Opening the room clears its mark on the server directly: the chat sends
+  /// no read receipt, which clears it too, while its timeline is empty. A
+  /// failure is not shown: the room keeps its mark and shows it again once
+  /// it is closed.
+  Future<void> _clearMarkedUnreadOnOpen(String roomId) async {
+    try {
+      await Hub.setRoomMarkedUnread(roomId, false);
+    } on HubException {
+      return;
+    }
+  }
 }
 
 // =============================================================================
@@ -1371,11 +1523,13 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onRejectInvite;
   final VoidCallback? onLeaveRoom;
   final VoidCallback? onMuteToggle;
+  final VoidCallback? onMarkUnreadToggle;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
   final bool isDirectActionPending;
   final bool isMuteActionPending;
+  final bool isMarkUnreadActionPending;
 
   const _SelectableRoomTile({
     super.key,
@@ -1388,11 +1542,13 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onRejectInvite,
     this.onLeaveRoom,
     this.onMuteToggle,
+    this.onMarkUnreadToggle,
     required this.isInviteActionPending,
     required this.isLeaveRoomPending,
     required this.isPinActionPending,
     required this.isDirectActionPending,
     required this.isMuteActionPending,
+    required this.isMarkUnreadActionPending,
   });
 
   @override
@@ -1422,11 +1578,13 @@ class _SelectableRoomTile extends StatelessWidget {
           onRejectInvite: onRejectInvite,
           onLeaveRoom: onLeaveRoom,
           onMuteToggle: onMuteToggle,
+          onMarkUnreadToggle: onMarkUnreadToggle,
           isInviteActionPending: isInviteActionPending,
           isLeaveRoomPending: isLeaveRoomPending,
           isPinActionPending: isPinActionPending,
           isDirectActionPending: isDirectActionPending,
           isMuteActionPending: isMuteActionPending,
+          isMarkUnreadActionPending: isMarkUnreadActionPending,
         ),
       ),
     );
@@ -1556,8 +1714,21 @@ class _EmptyState extends StatelessWidget {
 
 class _NoSearchResultsState extends StatelessWidget {
   final String query;
+  final RoomListFilter filter;
 
-  const _NoSearchResultsState({required this.query});
+  const _NoSearchResultsState({required this.query, required this.filter});
+
+  String _title(AppLocalizations l10n, String trimmedQuery) {
+    if (trimmedQuery.isNotEmpty) {
+      return l10n.roomListNoResultsForQuery(trimmedQuery);
+    }
+    return switch (filter) {
+      RoomListFilter.all => l10n.roomListNoResults,
+      RoomListFilter.unread => l10n.roomListFilterNoUnread,
+      RoomListFilter.mentions => l10n.roomListFilterNoMentions,
+      RoomListFilter.direct => l10n.roomListFilterNoDirect,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1571,16 +1742,16 @@ class _NoSearchResultsState extends StatelessWidget {
           Icon(Icons.search_off, size: 64, color: colorScheme.outline),
           const SizedBox(height: 16),
           Text(
-            trimmedQuery.isEmpty
-                ? context.l10n.roomListNoResults
-                : context.l10n.roomListNoResultsForQuery(trimmedQuery),
+            _title(context.l10n, trimmedQuery),
             style: Theme.of(context).textTheme.titleMedium
                 ?.copyWith(color: colorScheme.onSurfaceVariant),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
           Text(
-            context.l10n.roomListNoResultsHint,
+            filter == RoomListFilter.all
+                ? context.l10n.roomListNoResultsHint
+                : context.l10n.roomListFilterEmptyHint,
             style: Theme.of(context).textTheme.bodyMedium
                 ?.copyWith(color: colorScheme.outline),
             textAlign: TextAlign.center,

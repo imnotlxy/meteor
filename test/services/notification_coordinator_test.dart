@@ -155,6 +155,7 @@ Map<String, Object?> _room({
           },
     'unreadCount': unread,
     'unreadMentionsCount': mentions,
+    'isMarkedUnread': false,
     'directUserId': null,
     'aliases': <String>[],
     'heroNames': <String>[],

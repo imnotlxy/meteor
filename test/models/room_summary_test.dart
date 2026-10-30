@@ -5,6 +5,7 @@ void main() {
   Map<String, Object?> summaryJson(
     String? draftPreview, {
     String notificationMode = 'allMessages',
+    bool isMarkedUnread = false,
   }) => {
     'id': '!r:localhost',
     'name': 'Room',
@@ -18,6 +19,7 @@ void main() {
     'lastMessage': null,
     'unreadCount': 0,
     'unreadMentionsCount': 0,
+    'isMarkedUnread': isMarkedUnread,
     'directUserId': null,
     'aliases': <String>[],
     'heroNames': <String>[],
@@ -51,5 +53,21 @@ void main() {
       muted.copyWith(isPinned: true).notificationMode,
       RoomNotificationMode.mute,
     );
+  });
+
+  test('decodes the unread mark apart from the unread counts', () {
+    final marked = RoomSummary.fromJson(
+      summaryJson(null, isMarkedUnread: true),
+    );
+    expect(marked.isMarkedUnread, isTrue);
+    expect(marked.unreadCount, 0);
+    expect(marked.isUnread, isTrue);
+    expect(RoomSummary.fromJson(summaryJson(null)).isUnread, isFalse);
+  });
+
+  test('keeps the unread mark through copyWith', () {
+    const marked = RoomSummary(id: '!r', name: 'Room', isMarkedUnread: true);
+    expect(marked.copyWith(isPinned: true).isMarkedUnread, isTrue);
+    expect(marked.copyWith(isMarkedUnread: false).isUnread, isFalse);
   });
 }

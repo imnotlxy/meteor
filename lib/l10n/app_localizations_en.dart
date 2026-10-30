@@ -3705,4 +3705,48 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomTileUnmute => 'Unmute';
+
+  @override
+  String get roomListFilterUnread => 'Unread';
+
+  @override
+  String get roomListFilterMentions => 'Mentions';
+
+  @override
+  String get roomListFilterDirect => 'Direct';
+
+  @override
+  String roomListFilterLabel(String label, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$label $count',
+      zero: '$label',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get roomListFilterNoUnread => 'No unread chats';
+
+  @override
+  String get roomListFilterNoMentions => 'No unread mentions';
+
+  @override
+  String get roomListFilterNoDirect => 'No direct chats';
+
+  @override
+  String get roomListFilterEmptyHint => 'Clear the filter to see all chats.';
+
+  @override
+  String get roomTileMarkUnread => 'Mark as unread';
+
+  @override
+  String get roomTileRemoveUnreadMark => 'Remove unread mark';
+
+  @override
+  String get roomTileMarkedUnread => 'Marked as unread';
+
+  @override
+  String get roomListMarkUnreadFailed => 'Couldn\'t update the unread mark';
 }

@@ -9,7 +9,8 @@ use super::{
         add_created_room_to_space, can_manage_children, push_space_list_update_for_client,
         space_parent_initial_state,
     },
-    timeline::{cached_latest_event_id, ensure_room_timeline, remove_room_timeline},
+    timeline::{TimelineTarget, cached_latest_event_id, remove_room_timeline, try_ensure_timeline},
+    unread_marks::{forget_unread_mark_writes, write_unread_mark},
 };
 use crate::dto::{
     CreatedRoomData, RoomDetailsData, RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData,
@@ -230,6 +231,7 @@ async fn build_room_summary(
         last_message,
         unread_count,
         unread_mentions_count,
+        is_marked_unread: !is_invited && room.is_marked_unread(),
         direct_user_id,
         aliases,
         hero_names,
@@ -305,23 +307,32 @@ async fn own_read_receipt_covers(room: &Room, event_id: &OwnedEventId) -> bool {
 pub(super) async fn clear_locally_read_events() {
     LOCALLY_READ_EVENTS.write().await.clear();
     FAILED_READ_RECEIPTS.write().await.clear();
+    forget_unread_mark_writes().await;
 }
 
 /// Sends a read receipt for the room's latest event. The room only counts as
 /// read locally once the server accepted it; on failure it is remembered for
 /// `retry_failed_read_receipts`.
 pub async fn mark_room_as_read(room_id: &str) -> HubResult<()> {
-    let room_timeline = ensure_room_timeline(room_id)
-        .await
-        .ok_or_else(|| "Room timeline is not available".to_owned())?;
+    let room_timeline = try_ensure_timeline(TimelineTarget::room(room_id)).await?;
 
     let latest_event_id = room_timeline.timeline.latest_event_id().await;
+    let room = room_timeline.timeline.room();
     if let Err(error) = room_timeline.timeline.mark_as_read(ReceiptType::Read).await {
         FAILED_READ_RECEIPTS
             .write()
             .await
             .insert(room_id.to_owned());
         return Err(HubError::sdk("Failed to send read receipt", &error));
+    }
+    // Receipts of the main timeline target the main thread, which the SDK
+    // does not count as reading the room, so it leaves the flag set.
+    if let Err(error) = write_unread_mark(room, false).await {
+        FAILED_READ_RECEIPTS
+            .write()
+            .await
+            .insert(room_id.to_owned());
+        return Err(error);
     }
 
     FAILED_READ_RECEIPTS.write().await.remove(room_id);
@@ -439,6 +450,28 @@ pub async fn set_room_pinned(room_id: &str, is_pinned: bool) -> HubResult<()> {
     room.set_is_favourite(is_pinned, None)
         .await
         .map_err(|error| HubError::sdk("Failed to update room favourite tag", &error))?;
+    Ok(())
+}
+
+/// Sets the room's `m.marked_unread` flag, which leaves read receipts and
+/// unread counts untouched. The flag is room account data, so it persists on
+/// the server per account; reading the room clears it again.
+pub async fn set_room_marked_unread(room_id: &str, unread: bool) -> HubResult<()> {
+    let client = current_client().await?;
+    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+    let room = client
+        .get_room(&room_id_parsed)
+        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    if !matches!(room.state(), RoomState::Joined) {
+        return Err(HubError::invalid("Room is not in joined state"));
+    }
+
+    // Written directly instead of through `Room::set_unread_flag`, which
+    // skips the request whenever the synced flag already matches and would
+    // drop a change made again before the previous one synced back.
+    write_unread_mark(&room, unread).await?;
+    push_room_summary_update(room_id).await;
     Ok(())
 }
 
@@ -871,5 +904,66 @@ fn normalize_room_alias_name(alias: String) -> Option<String> {
         None
     } else {
         Some(localpart.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::session::{current_session, replace_session_for_tests, run_in_session};
+
+    #[tokio::test]
+    async fn a_command_from_a_replaced_session_marks_no_room_unread() {
+        let issued = current_session();
+        replace_session_for_tests();
+        let result = run_in_session(issued, set_room_marked_unread("!room:localhost", true)).await;
+        match result {
+            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden),
+            Ok(()) => panic!("a stale command marked a room unread"),
+        }
+    }
+
+    /// A read lands in the timeline cache of whichever session opened the
+    /// room last, so a stale one must not reach it and clear that account's
+    /// mark.
+    #[tokio::test]
+    async fn a_read_from_a_replaced_session_clears_no_mark() {
+        let issued = current_session();
+        replace_session_for_tests();
+        let result = run_in_session(issued, mark_room_as_read("!room:localhost")).await;
+        match result {
+            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden),
+            Ok(()) => panic!("a stale read reached the room"),
+        }
+    }
+
+    #[test]
+    fn summaries_carry_the_unread_mark_in_camel_case() {
+        let summary = RoomSummaryData {
+            id: "!room:localhost".to_owned(),
+            name: "Room".to_owned(),
+            avatar_url: None,
+            is_invited: false,
+            is_encrypted: false,
+            is_pinned: false,
+            is_direct: false,
+            is_space: false,
+            active_members_count: 2,
+            last_message: None,
+            unread_count: 0,
+            unread_mentions_count: 0,
+            is_marked_unread: true,
+            direct_user_id: None,
+            aliases: Vec::new(),
+            hero_names: Vec::new(),
+            draft_preview: None,
+            notification_mode: crate::dto::RoomNotificationModeData::AllMessages,
+        };
+        let encoded = match serde_json::to_value(&summary) {
+            Ok(encoded) => encoded,
+            Err(error) => panic!("serializing the summary failed: {error:?}"),
+        };
+        assert_eq!(encoded["isMarkedUnread"], serde_json::json!(true));
+        assert_eq!(encoded["unreadCount"], serde_json::json!(0));
     }
 }

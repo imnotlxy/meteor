@@ -3705,6 +3705,50 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomTileUnmute => 'Unmute';
+
+  @override
+  String get roomListFilterUnread => 'Unread';
+
+  @override
+  String get roomListFilterMentions => 'Mentions';
+
+  @override
+  String get roomListFilterDirect => 'Direct';
+
+  @override
+  String roomListFilterLabel(String label, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$label $count',
+      zero: '$label',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get roomListFilterNoUnread => 'No unread chats';
+
+  @override
+  String get roomListFilterNoMentions => 'No unread mentions';
+
+  @override
+  String get roomListFilterNoDirect => 'No direct chats';
+
+  @override
+  String get roomListFilterEmptyHint => 'Clear the filter to see all chats.';
+
+  @override
+  String get roomTileMarkUnread => 'Mark as unread';
+
+  @override
+  String get roomTileRemoveUnreadMark => 'Remove unread mark';
+
+  @override
+  String get roomTileMarkedUnread => 'Marked as unread';
+
+  @override
+  String get roomListMarkUnreadFailed => 'Couldn\'t update the unread mark';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -7274,4 +7318,48 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomTileUnmute => '取消静音';
+
+  @override
+  String get roomListFilterUnread => '未读';
+
+  @override
+  String get roomListFilterMentions => '提及';
+
+  @override
+  String get roomListFilterDirect => '私聊';
+
+  @override
+  String roomListFilterLabel(String label, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$label $count',
+      zero: '$label',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get roomListFilterNoUnread => '没有未读会话';
+
+  @override
+  String get roomListFilterNoMentions => '没有未读提及';
+
+  @override
+  String get roomListFilterNoDirect => '没有私聊';
+
+  @override
+  String get roomListFilterEmptyHint => '取消筛选即可查看全部会话。';
+
+  @override
+  String get roomTileMarkUnread => '标为未读';
+
+  @override
+  String get roomTileRemoveUnreadMark => '取消未读标记';
+
+  @override
+  String get roomTileMarkedUnread => '已标为未读';
+
+  @override
+  String get roomListMarkUnreadFailed => '无法更新未读标记';
 }

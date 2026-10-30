@@ -26,6 +26,9 @@ pub struct RoomSummaryData {
     pub last_message: Option<RoomMessageBriefData>,
     pub unread_count: u32,
     pub unread_mentions_count: u32,
+    /// The user's own `m.marked_unread` flag, kept apart from the counts so a
+    /// room marked for later never pretends to hold unread messages.
+    pub is_marked_unread: bool,
     /// The other member of a direct chat, whose presence the room list shows.
     pub direct_user_id: Option<String>,
     /// The canonical alias first, then the alternative ones.

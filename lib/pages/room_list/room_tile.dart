@@ -24,7 +24,7 @@ const roomTileShape = RoundedRectangleBorder(
 ///
 /// It shows the room avatar, name, last message, timestamp, and unread indicators.
 /// Supports a context menu for pinning, marking two-person rooms as direct
-/// messages, muting, and leaving rooms.
+/// messages, muting, marking as unread, and leaving rooms.
 class RoomTile extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback onPinToggle;
@@ -34,11 +34,16 @@ class RoomTile extends StatelessWidget {
   final VoidCallback? onRejectInvite;
   final VoidCallback? onLeaveRoom;
   final VoidCallback? onMuteToggle;
+
+  /// Toggles the manual unread mark; null hides the action, e.g. for the
+  /// room that is open right now.
+  final VoidCallback? onMarkUnreadToggle;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
   final bool isDirectActionPending;
   final bool isMuteActionPending;
+  final bool isMarkUnreadActionPending;
 
   const RoomTile({
     super.key,
@@ -50,11 +55,13 @@ class RoomTile extends StatelessWidget {
     this.onRejectInvite,
     this.onLeaveRoom,
     this.onMuteToggle,
+    this.onMarkUnreadToggle,
     this.isInviteActionPending = false,
     this.isLeaveRoomPending = false,
     this.isPinActionPending = false,
     this.isDirectActionPending = false,
     this.isMuteActionPending = false,
+    this.isMarkUnreadActionPending = false,
   });
 
   @override
@@ -110,6 +117,12 @@ class RoomTile extends StatelessWidget {
       onMuteToggle: onMuteToggle,
       isMuted: room.notificationMode != RoomNotificationMode.allMessages,
       isMuteActionPending: isMuteActionPending,
+      // A room with real unread messages needs no mark to stand out.
+      onMarkUnreadToggle: room.isMarkedUnread || !room.isUnread
+          ? onMarkUnreadToggle
+          : null,
+      isMarkedUnread: room.isMarkedUnread,
+      isMarkUnreadActionPending: isMarkUnreadActionPending,
       child: inkedContent,
     );
   }
@@ -210,8 +223,10 @@ class ContextMenuRegion extends StatelessWidget {
   final VoidCallback? onDirectToggle;
   final VoidCallback? onLeaveRoom;
   final VoidCallback? onMuteToggle;
+  final VoidCallback? onMarkUnreadToggle;
   final bool isPinned;
   final bool isDirect;
+  final bool isMarkedUnread;
 
   /// Whether the room notifies less than for every message, so the menu
   /// offers to unmute it.
@@ -219,6 +234,7 @@ class ContextMenuRegion extends StatelessWidget {
   final bool isPinActionPending;
   final bool isDirectActionPending;
   final bool isMuteActionPending;
+  final bool isMarkUnreadActionPending;
   final bool isLeaveRoomPending;
 
   const ContextMenuRegion({
@@ -228,12 +244,15 @@ class ContextMenuRegion extends StatelessWidget {
     this.onDirectToggle,
     this.onLeaveRoom,
     this.onMuteToggle,
+    this.onMarkUnreadToggle,
     required this.isPinned,
     this.isDirect = false,
     this.isMuted = false,
+    this.isMarkedUnread = false,
     required this.isPinActionPending,
     this.isDirectActionPending = false,
     this.isMuteActionPending = false,
+    this.isMarkUnreadActionPending = false,
     required this.isLeaveRoomPending,
   });
 
@@ -292,6 +311,17 @@ class ContextMenuRegion extends StatelessWidget {
                 : Icons.notifications_off_outlined,
             label: isMuted ? l10n.roomTileUnmute : l10n.roomTileMute,
           ),
+        if (onMarkUnreadToggle != null)
+          PopDialogMenuItem<String>(
+            value: 'unread',
+            enabled: !isMarkUnreadActionPending,
+            icon: isMarkedUnread
+                ? Icons.mark_chat_read_outlined
+                : Icons.mark_chat_unread_outlined,
+            label: isMarkedUnread
+                ? l10n.roomTileRemoveUnreadMark
+                : l10n.roomTileMarkUnread,
+          ),
         if (onLeaveRoom != null) ...[
           const PopupMenuDivider(),
           PopDialogMenuItem<String>(
@@ -313,6 +343,8 @@ class ContextMenuRegion extends StatelessWidget {
           onDirectToggle?.call();
         case 'mute':
           onMuteToggle?.call();
+        case 'unread':
+          onMarkUnreadToggle?.call();
         case 'leave':
           onLeaveRoom?.call();
       }
@@ -340,7 +372,7 @@ class _Content extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasUnread = room.unreadCount > 0;
+    final hasUnread = room.unreadCount > 0 || room.isMarkedUnread;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -570,7 +602,8 @@ class _Trailing extends StatelessWidget {
                 color: colorScheme.outline,
                 semanticLabel: label,
               ),
-            if ((room.isPinned || modeMarker != null) && room.unreadCount > 0)
+            if ((room.isPinned || modeMarker != null) &&
+                (room.unreadCount > 0 || room.isMarkedUnread))
               const SizedBox(width: 4),
             _Badge(room: room),
           ],
@@ -653,7 +686,8 @@ String formatRoomListTimestamp(
 /// A badge widget that displays unread counts.
 ///
 /// Shows '@' if there are unread mentions, otherwise shows the unread count.
-/// If the count exceeds 99, it displays '99+'.
+/// If the count exceeds 99, it displays '99+'. A room only marked as unread
+/// gets a plain dot, since it has no count to show.
 class _Badge extends StatelessWidget {
   final RoomSummary room;
 
@@ -661,11 +695,30 @@ class _Badge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     if (room.unreadCount == 0) {
-      return const SizedBox(height: 20);
+      if (!room.isMarkedUnread) {
+        return const SizedBox(height: 20);
+      }
+      return SizedBox(
+        height: 20,
+        child: Center(
+          child: Semantics(
+            label: context.l10n.roomTileMarkedUnread,
+            child: Container(
+              key: const ValueKey('roomTileMarkedUnreadDot'),
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: colorScheme.primary,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ),
+      );
     }
 
-    final colorScheme = Theme.of(context).colorScheme;
     final hasMentions = room.unreadMentionsCount > 0;
     final displayText = hasMentions ? '@' : _formatCount(room.unreadCount);
 

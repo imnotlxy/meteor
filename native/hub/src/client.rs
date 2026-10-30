@@ -35,6 +35,7 @@ mod timeline_projection;
 mod timeline_queries;
 pub mod timeline_snapshot;
 mod typing;
+mod unread_marks;
 mod verification;
 
 pub use account::{
@@ -69,8 +70,8 @@ pub use room_media_history::load_room_media_history;
 pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_details,
     get_room_members, invite_user_to_room, leave_joined_room, mark_room_as_read,
-    reject_room_invite, set_my_room_nickname, set_room_direct, set_room_pinned,
-    unban_user_from_room,
+    reject_room_invite, set_my_room_nickname, set_room_direct, set_room_marked_unread,
+    set_room_pinned, unban_user_from_room,
 };
 pub use session::{
     configure_app_data_dir, current_session, login, logout, oauth_abort_login,

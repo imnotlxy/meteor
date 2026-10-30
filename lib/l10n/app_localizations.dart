@@ -5900,6 +5900,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unmute'**
   String get roomTileUnmute;
+
+  /// Room list filter chip showing rooms with unread messages or a manual unread mark.
+  ///
+  /// In en, this message translates to:
+  /// **'Unread'**
+  String get roomListFilterUnread;
+
+  /// Room list filter chip showing rooms with unread mentions.
+  ///
+  /// In en, this message translates to:
+  /// **'Mentions'**
+  String get roomListFilterMentions;
+
+  /// Room list filter chip showing direct chats.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get roomListFilterDirect;
+
+  /// Room list filter chip text: the filter name followed by how many rooms it matches.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{{label}} other{{label} {count}}}'**
+  String roomListFilterLabel(String label, int count);
+
+  /// No description provided for @roomListFilterNoUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'No unread chats'**
+  String get roomListFilterNoUnread;
+
+  /// No description provided for @roomListFilterNoMentions.
+  ///
+  /// In en, this message translates to:
+  /// **'No unread mentions'**
+  String get roomListFilterNoMentions;
+
+  /// No description provided for @roomListFilterNoDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'No direct chats'**
+  String get roomListFilterNoDirect;
+
+  /// No description provided for @roomListFilterEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear the filter to see all chats.'**
+  String get roomListFilterEmptyHint;
+
+  /// Room list context menu action that flags a read room as unread without changing its unread count.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as unread'**
+  String get roomTileMarkUnread;
+
+  /// Room list context menu action that clears the manual unread flag.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove unread mark'**
+  String get roomTileRemoveUnreadMark;
+
+  /// Accessibility label of the dot shown on rooms manually marked as unread.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked as unread'**
+  String get roomTileMarkedUnread;
+
+  /// No description provided for @roomListMarkUnreadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t update the unread mark'**
+  String get roomListMarkUnreadFailed;
 }
 
 class _AppLocalizationsDelegate

@@ -24,6 +24,7 @@ Map<String, Object?> _room(String notificationMode) => {
   'activeMembersCount': 3,
   'unreadCount': 0,
   'unreadMentionsCount': 0,
+  'isMarkedUnread': false,
   'aliases': <String>[],
   'heroNames': <String>[],
   'notificationMode': notificationMode,
