@@ -7,6 +7,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
 /// About the widest advance of a 20 px emoji in the common color emoji fonts.
@@ -121,5 +122,66 @@ void main() {
       find.byType(SegmentedButton<EmojiSkinTone>),
     );
     expect(button.selected, {EmojiSkinTone.mediumDark});
+  });
+
+  group('the send shortcut setting', () {
+    Future<void> pumpPage(WidgetTester tester, TargetPlatform platform) async {
+      final dataDir = Directory.systemTemp.createTempSync(
+        'meteor_general_settings_test',
+      );
+      addTearDown(() => dataDir.deleteSync(recursive: true));
+      settings = AppSettingsController(dataDir: dataDir.path);
+      addTearDown(settings.dispose);
+      tester.view.physicalSize = const Size(800, 3000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        AppSettingsScope(
+          controller: settings,
+          child: MaterialApp(
+            theme: ThemeData(platform: platform),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: generalSettingsPageForTesting(),
+          ),
+        ),
+      );
+    }
+
+    final radios = find.byType(RadioListTile<SendMessageShortcut>);
+
+    testWidgets('offers both choices on desktop and saves the pick', (
+      tester,
+    ) async {
+      await pumpPage(tester, TargetPlatform.linux);
+
+      expect(find.text('Send messages'), findsOne);
+      expect(find.text('Enter to send, Shift+Enter for a new line'), findsOne);
+      await tester.tap(find.text('Ctrl+Enter to send, Enter for a new line'));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(
+        settings.sendMessageShortcut,
+        SendMessageShortcut.primaryModifierEnter,
+      );
+      final group = tester.widget<RadioGroup<SendMessageShortcut>>(
+        find.byType(RadioGroup<SendMessageShortcut>),
+      );
+      expect(group.groupValue, SendMessageShortcut.primaryModifierEnter);
+    });
+
+    testWidgets('names ⌘ on macOS', (tester) async {
+      await pumpPage(tester, TargetPlatform.macOS);
+
+      expect(find.text('⌘Enter to send, Enter for a new line'), findsOne);
+    });
+
+    testWidgets('is not offered on phones', (tester) async {
+      await pumpPage(tester, TargetPlatform.android);
+      expect(find.byType(SegmentedButton<EmojiSkinTone>), findsOne);
+
+      expect(find.text('Send messages'), findsNothing);
+      expect(radios, findsNothing);
+    });
   });
 }

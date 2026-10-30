@@ -34,7 +34,8 @@ bool isDesktopPlatform(TargetPlatform platform) => switch (platform) {
   TargetPlatform.iOS => false,
 };
 
-bool _usesCommandKey(TargetPlatform platform) =>
+/// Whether the platform's primary modifier is Cmd rather than Ctrl.
+bool usesCommandKey(TargetPlatform platform) =>
     platform == TargetPlatform.macOS || platform == TargetPlatform.iOS;
 
 /// The platform's primary modifier: Cmd on Apple platforms, Ctrl elsewhere.
@@ -43,7 +44,7 @@ SingleActivator primaryShortcut(
   TargetPlatform platform, {
   bool shift = false,
 }) {
-  final useCommand = _usesCommandKey(platform);
+  final useCommand = usesCommandKey(platform);
   return SingleActivator(
     key,
     control: !useCommand,
@@ -58,14 +59,14 @@ String primaryShortcutLabel(
   TargetPlatform platform, {
   bool shift = false,
 }) {
-  final useCommand = _usesCommandKey(platform);
+  final useCommand = usesCommandKey(platform);
   final primary = useCommand ? '⌘' : 'Ctrl+';
   final shiftLabel = shift ? (useCommand ? '⇧' : 'Shift+') : '';
   return '$primary$shiftLabel$key';
 }
 
 String shiftShortcutLabel(String key, TargetPlatform platform) =>
-    _usesCommandKey(platform) ? '⇧$key' : 'Shift+$key';
+    usesCommandKey(platform) ? '⇧$key' : 'Shift+$key';
 
 Map<ShortcutActivator, Intent> appShortcutBindings(TargetPlatform platform) {
   return {

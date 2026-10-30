@@ -8,6 +8,7 @@ import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/services/atomic_file.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/system_accent_color.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
 /// Describes one selectable application accent color.
@@ -167,6 +168,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _notifyWhenAppInForeground = true;
   bool _notifyMentionsOnly = false;
   bool _treatMessagesAsMarkdown = false;
+  SendMessageShortcut _sendMessageShortcut = SendMessageShortcut.enter;
   EmojiSkinTone _emojiSkinTone = EmojiSkinTone.none;
   bool _shareOnlineStatus = true;
   bool _showMoreErrorMessages = false;
@@ -201,6 +203,7 @@ class AppSettingsController extends ChangeNotifier {
   bool get notifyWhenAppInForeground => _notifyWhenAppInForeground;
   bool get notifyMentionsOnly => _notifyMentionsOnly;
   bool get treatMessagesAsMarkdown => _treatMessagesAsMarkdown;
+  SendMessageShortcut get sendMessageShortcut => _sendMessageShortcut;
   EmojiSkinTone get emojiSkinTone => _emojiSkinTone;
   bool get shareOnlineStatus => _shareOnlineStatus;
   bool get showMoreErrorMessages => _showMoreErrorMessages;
@@ -248,6 +251,9 @@ class AppSettingsController extends ChangeNotifier {
             settingsJson['notifyMentionsOnly'] as bool? ?? false;
         _treatMessagesAsMarkdown =
             settingsJson['treatMessagesAsMarkdown'] as bool? ?? false;
+        _sendMessageShortcut = SendMessageShortcut.byId(
+          settingsJson['sendMessageShortcut'],
+        );
         _emojiSkinTone = EmojiSkinTone.byId(settingsJson['emojiSkinTone']);
         _shareOnlineStatus = settingsJson['shareOnlineStatus'] as bool? ?? true;
         _showMoreErrorMessages =
@@ -271,6 +277,7 @@ class AppSettingsController extends ChangeNotifier {
       _notifyWhenAppInForeground = true;
       _notifyMentionsOnly = false;
       _treatMessagesAsMarkdown = false;
+      _sendMessageShortcut = SendMessageShortcut.enter;
       _emojiSkinTone = EmojiSkinTone.none;
       _shareOnlineStatus = true;
       _showMoreErrorMessages = false;
@@ -390,6 +397,17 @@ class AppSettingsController extends ChangeNotifier {
     return _changed();
   }
 
+  Future<void> setSendMessageShortcut(
+    SendMessageShortcut sendMessageShortcut,
+  ) async {
+    if (_sendMessageShortcut == sendMessageShortcut) {
+      return;
+    }
+
+    _sendMessageShortcut = sendMessageShortcut;
+    return _changed();
+  }
+
   Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) async {
     if (_emojiSkinTone == emojiSkinTone) {
       return;
@@ -484,6 +502,7 @@ class AppSettingsController extends ChangeNotifier {
       'notifyWhenAppInForeground': _notifyWhenAppInForeground,
       'notifyMentionsOnly': _notifyMentionsOnly,
       'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
+      'sendMessageShortcut': _sendMessageShortcut.id,
       'emojiSkinTone': _emojiSkinTone.id,
       'shareOnlineStatus': _shareOnlineStatus,
       'showMoreErrorMessages': _showMoreErrorMessages,

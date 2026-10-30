@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/custom_emoji.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
 void main() {
@@ -62,6 +63,35 @@ void main() {
     final restored = AppSettingsController(dataDir: dataDir.path);
     await restored.load();
     expect(restored.treatMessagesAsMarkdown, isTrue);
+  });
+
+  test('Enter sends by default and the send shortcut is persisted', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.sendMessageShortcut, SendMessageShortcut.enter);
+
+    await settings.setSendMessageShortcut(
+      SendMessageShortcut.primaryModifierEnter,
+    );
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['sendMessageShortcut'], 'primaryModifierEnter');
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(
+      restored.sendMessageShortcut,
+      SendMessageShortcut.primaryModifierEnter,
+    );
+  });
+
+  test('an unknown send shortcut falls back to Enter', () async {
+    await settingsFile().writeAsString(
+      jsonEncode({'sendMessageShortcut': 'altEnter'}),
+    );
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+
+    expect(settings.sendMessageShortcut, SendMessageShortcut.enter);
   });
 
   test('emoji skin tone defaults to yellow and is persisted', () async {

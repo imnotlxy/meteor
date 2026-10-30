@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:record/record.dart';
 
 const _roomId = '!drafts:localhost';
@@ -179,17 +180,25 @@ Future<void> _openRoom(
   _FakeNative native, {
   bool settle = true,
   String? threadRootEventId,
+  TargetPlatform? platform,
+  SendMessageShortcut? sendMessageShortcut,
 }) async {
   MeteorNative.instanceForTesting = native;
   tester.view.physicalSize = const Size(600, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+  final dataDir = Directory.systemTemp.createTempSync('meteor_drafts_test');
+  addTearDown(() => dataDir.deleteSync(recursive: true));
+  final settings = AppSettingsController(dataDir: dataDir.path);
   addTearDown(settings.dispose);
+  if (sendMessageShortcut != null) {
+    settings.setSendMessageShortcut(sendMessageShortcut).ignore();
+  }
   await tester.pumpWidget(
     AppSettingsScope(
       controller: settings,
       child: MaterialApp(
+        theme: platform == null ? null : ThemeData(platform: platform),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: ChatRoomPage(
@@ -557,6 +566,109 @@ void main() {
     expect(find.text('Replying to bob'), findsNothing);
     expect(find.byTooltip('Clear recording'), findsNothing);
     expect(File(recordings.path!).existsSync(), isFalse);
+  });
+
+  group('the send shortcut setting', () {
+    Future<bool> pressEnter(
+      WidgetTester tester,
+      LogicalKeyboardKey? modifier,
+    ) async {
+      if (modifier != null) {
+        await tester.sendKeyDownEvent(modifier);
+      }
+      final handled = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      if (modifier != null) {
+        await tester.sendKeyUpEvent(modifier);
+      }
+      await tester.pump();
+      return handled;
+    }
+
+    Future<void> finish(WidgetTester tester, _FakeNative native) async {
+      for (final call in [...native.sendCalls, ...native.editCalls]) {
+        if (!call.isCompleted) {
+          call.complete();
+        }
+      }
+      await tester.pumpAndSettle();
+    }
+
+    for (final (shortcut, sendKeys, sendModifier, newLineModifier) in [
+      (SendMessageShortcut.enter, 'Enter', null, LogicalKeyboardKey.shiftLeft),
+      (
+        SendMessageShortcut.primaryModifierEnter,
+        'Ctrl+Enter',
+        LogicalKeyboardKey.controlLeft,
+        null,
+      ),
+    ]) {
+      Future<void> expectEnterKeys(
+        WidgetTester tester,
+        List<Completer<void>> calls,
+      ) async {
+        expect(await pressEnter(tester, newLineModifier), isFalse);
+        expect(calls, isEmpty);
+        expect(await pressEnter(tester, sendModifier), isTrue);
+        expect(calls, hasLength(1));
+      }
+
+      testWidgets('$sendKeys sends a reply', (tester) async {
+        final native = _FakeNative();
+        await _openRoom(
+          tester,
+          native,
+          platform: TargetPlatform.linux,
+          sendMessageShortcut: shortcut,
+        );
+        await tester.longPress(find.textContaining('hello').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Reply'));
+        await tester.pumpAndSettle();
+        await tester.enterText(_composer, 'a reply');
+        await tester.pump();
+
+        await expectEnterKeys(tester, native.sendCalls);
+        expect(native.lastArgs['send_message']?['body'], 'a reply');
+        await finish(tester, native);
+      });
+
+      testWidgets('$sendKeys saves an edit', (tester) async {
+        final native = _FakeNative();
+        await _openRoom(
+          tester,
+          native,
+          platform: TargetPlatform.linux,
+          sendMessageShortcut: shortcut,
+        );
+        await _startEditingOwnMessage(tester);
+        await tester.enterText(_composer, 'original, fixed');
+        await tester.pump();
+
+        await expectEnterKeys(tester, native.editCalls);
+        expect(native.sendCalls, isEmpty);
+        await finish(tester, native);
+      });
+
+      testWidgets('$sendKeys sends in a thread', (tester) async {
+        final native = _FakeNative();
+        await _openRoom(
+          tester,
+          native,
+          threadRootEventId: r'$event0',
+          platform: TargetPlatform.linux,
+          sendMessageShortcut: shortcut,
+        );
+        await tester.enterText(_composer, 'in the thread');
+        await tester.pump();
+
+        await expectEnterKeys(tester, native.sendCalls);
+        expect(
+          native.lastArgs['send_message']?['threadRootEventId'],
+          r'$event0',
+        );
+        await finish(tester, native);
+      });
+    }
   });
 }
 

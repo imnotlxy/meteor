@@ -66,6 +66,7 @@ import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/typing_notice_sender.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
@@ -437,6 +438,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         onSend: _submitComposeAction,
         onFormatAction: (action) => unawaited(_applyFormatAction(action)),
         onCancel: _cancelReplyOrEdit,
+        enterAction: (event) => messageEnterActionIn(context, event),
       ).handle,
     );
     _selection.addListener(_handleSelectionChanged);

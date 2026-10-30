@@ -2699,6 +2699,20 @@
   },
   "settingsEmojiSkinToneDescription": "Long-press or right-click an emoji in the picker for other tones",
   "settingsEmojiSkinToneSaveFailed": "Could not save skin tone setting",
+  "settingsSendMessageShortcut": "Send messages",
+  "settingsSendMessageShortcutOption": "{send} to send, {newLine} for a new line",
+  "@settingsSendMessageShortcutOption": {
+    "description": "One choice of keys in the message field, e.g. 'Enter to send, Shift+Enter for a new line'.",
+    "placeholders": {
+      "send": {
+        "type": "String"
+      },
+      "newLine": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsSendMessageShortcutSaveFailed": "Could not save send shortcut setting",
   "emojiSkinToneNone": "Default (yellow)",
   "emojiSkinToneLight": "Light",
   "emojiSkinToneMediumLight": "Medium-light",

@@ -6315,6 +6315,24 @@ abstract class AppLocalizations {
   /// **'Could not save skin tone setting'**
   String get settingsEmojiSkinToneSaveFailed;
 
+  /// No description provided for @settingsSendMessageShortcut.
+  ///
+  /// In en, this message translates to:
+  /// **'Send messages'**
+  String get settingsSendMessageShortcut;
+
+  /// One choice of keys in the message field, e.g. 'Enter to send, Shift+Enter for a new line'.
+  ///
+  /// In en, this message translates to:
+  /// **'{send} to send, {newLine} for a new line'**
+  String settingsSendMessageShortcutOption(String send, String newLine);
+
+  /// No description provided for @settingsSendMessageShortcutSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save send shortcut setting'**
+  String get settingsSendMessageShortcutSaveFailed;
+
   /// No description provided for @emojiSkinToneNone.
   ///
   /// In en, this message translates to:

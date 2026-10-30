@@ -3941,6 +3941,18 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save skin tone setting';
 
   @override
+  String get settingsSendMessageShortcut => 'Send messages';
+
+  @override
+  String settingsSendMessageShortcutOption(String send, String newLine) {
+    return '$send to send, $newLine for a new line';
+  }
+
+  @override
+  String get settingsSendMessageShortcutSaveFailed =>
+      'Could not save send shortcut setting';
+
+  @override
   String get emojiSkinToneNone => 'Default (yellow)';
 
   @override
@@ -7946,6 +7958,17 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsEmojiSkinToneSaveFailed => '无法保存肤色设置';
+
+  @override
+  String get settingsSendMessageShortcut => '发送消息';
+
+  @override
+  String settingsSendMessageShortcutOption(String send, String newLine) {
+    return '$send 发送，$newLine 换行';
+  }
+
+  @override
+  String get settingsSendMessageShortcutSaveFailed => '无法保存发送快捷键设置';
 
   @override
   String get emojiSkinToneNone => '默认（黄色）';

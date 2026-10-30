@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 
 /// A stand-in for the chat room: a composer wired like the real one, under
@@ -30,6 +31,11 @@ class _Harness {
           cancels++;
           return true;
         },
+        enterAction: (event) => messageEnterAction(
+          event,
+          SendMessageShortcut.enter,
+          TargetPlatform.linux,
+        ),
       ).handle,
     );
   }

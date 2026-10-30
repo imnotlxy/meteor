@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 
 typedef _Sent = ({String name, String? caption, bool isSpoiler});
 
@@ -63,30 +66,43 @@ void main() {
       required bool isSpoiler,
     })?
     onSend,
+    TargetPlatform? platform,
+    SendMessageShortcut? sendMessageShortcut,
   }) async {
+    final dataDir = Directory.systemTemp.createTempSync('meteor_caption_test');
+    addTearDown(() => dataDir.deleteSync(recursive: true));
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    addTearDown(settings.dispose);
+    if (sendMessageShortcut != null) {
+      settings.setSendMessageShortcut(sendMessageShortcut).ignore();
+    }
     await tester.pumpWidget(
-      MaterialApp(
-        navigatorKey: navigatorKey,
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => Column(
-              children: [
-                TextField(controller: composer),
-                TextButton(
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (context) => Dialog(
-                      child: attachmentSendSheetForTesting(
-                        attachments: attachments,
-                        onSend: onSend ?? send,
-                        onEditImage: onEditImage,
+      AppSettingsScope(
+        controller: settings,
+        child: MaterialApp(
+          theme: platform == null ? null : ThemeData(platform: platform),
+          navigatorKey: navigatorKey,
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  TextField(controller: composer),
+                  TextButton(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (context) => Dialog(
+                        child: attachmentSendSheetForTesting(
+                          attachments: attachments,
+                          onSend: onSend ?? send,
+                          onEditImage: onEditImage,
+                        ),
                       ),
                     ),
+                    child: const Text('open'),
                   ),
-                  child: const Text('open'),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -322,5 +338,108 @@ void main() {
       expect(find.text('above'), findsOne);
       expect(find.byType(Dialog, skipOffstage: false), findsNothing);
     });
+  });
+
+  group('the caption', () {
+    final caption = find.widgetWithText(TextField, 'Add a caption');
+
+    Future<bool> pressEnter(
+      WidgetTester tester, [
+      LogicalKeyboardKey? modifier,
+    ]) async {
+      if (modifier != null) {
+        await tester.sendKeyDownEvent(modifier);
+      }
+      final handled = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      if (modifier != null) {
+        await tester.sendKeyUpEvent(modifier);
+      }
+      await tester.pumpAndSettle();
+      return handled;
+    }
+
+    testWidgets('spans lines on desktop and sends from the keyboard on '
+        'phones', (tester) async {
+      await openSheet(tester, [_file('a.pdf')], platform: TargetPlatform.linux);
+      var field = tester.widget<TextField>(caption);
+      expect(field.keyboardType, TextInputType.multiline);
+      expect(field.textInputAction, TextInputAction.newline);
+
+      await tester.pumpWidget(const SizedBox());
+      await openSheet(tester, [
+        _file('a.pdf'),
+      ], platform: TargetPlatform.android);
+      field = tester.widget<TextField>(caption);
+      expect(field.textInputAction, TextInputAction.send);
+    });
+
+    testWidgets('a held send key that cannot send adds no line breaks', (
+      tester,
+    ) async {
+      await openSheet(tester, [
+        _file('a.pdf'),
+        PendingAttachment.unusable('host.txt', AttachmentProblem.notShared),
+      ], platform: TargetPlatform.linux);
+      await tester.enterText(caption, 'Report');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      expect(await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter), isTrue);
+      expect(await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter), isTrue);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(sent, isEmpty);
+      expect(tester.widget<TextField>(caption).controller?.text, 'Report');
+    });
+
+    for (final (shortcut, sendModifier, newLineModifier) in [
+      (SendMessageShortcut.enter, null, LogicalKeyboardKey.shiftLeft),
+      (
+        SendMessageShortcut.primaryModifierEnter,
+        LogicalKeyboardKey.controlLeft,
+        null,
+      ),
+    ]) {
+      testWidgets('follows the send shortcut (${shortcut.name})', (
+        tester,
+      ) async {
+        await openSheet(
+          tester,
+          [_file('a.pdf')],
+          platform: TargetPlatform.linux,
+          sendMessageShortcut: shortcut,
+        );
+        await tester.enterText(caption, 'Report');
+
+        expect(await pressEnter(tester, newLineModifier), isFalse);
+        expect(sent, isEmpty);
+        expect(await pressEnter(tester, sendModifier), isTrue);
+        expect(sent, [(name: 'a.pdf', caption: 'Report', isSpoiler: false)]);
+      });
+
+      testWidgets('waits for the IME to commit (${shortcut.name})', (
+        tester,
+      ) async {
+        await openSheet(
+          tester,
+          [_file('a.pdf')],
+          platform: TargetPlatform.linux,
+          sendMessageShortcut: shortcut,
+        );
+        await tester.showKeyboard(caption);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'baogao',
+            selection: TextSelection.collapsed(offset: 6),
+            composing: TextRange(start: 0, end: 6),
+          ),
+        );
+        await tester.pump();
+
+        expect(await pressEnter(tester, sendModifier), isFalse);
+        expect(sent, isEmpty);
+        expect(find.byType(Dialog), findsOne);
+      });
+    }
   });
 }

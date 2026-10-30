@@ -3941,6 +3941,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save skin tone setting';
 
   @override
+  String get settingsSendMessageShortcut => 'Send messages';
+
+  @override
+  String settingsSendMessageShortcutOption(String send, String newLine) {
+    return '$send to send, $newLine for a new line';
+  }
+
+  @override
+  String get settingsSendMessageShortcutSaveFailed =>
+      'Could not save send shortcut setting';
+
+  @override
   String get emojiSkinToneNone => 'Default (yellow)';
 
   @override

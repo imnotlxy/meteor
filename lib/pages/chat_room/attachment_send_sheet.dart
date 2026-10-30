@@ -49,6 +49,9 @@ class _PreviewedAttachment {
 
 class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   final TextEditingController _captionController = TextEditingController();
+  late final FocusNode _captionFocusNode = FocusNode(
+    onKeyEvent: _handleCaptionKey,
+  );
   late final List<_PreviewedAttachment> _items = [
     for (final (index, attachment) in widget.attachments.indexed)
       _PreviewedAttachment(index, attachment),
@@ -65,6 +68,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   @override
   void dispose() {
     _captionController.dispose();
+    _captionFocusNode.dispose();
     super.dispose();
   }
 
@@ -109,6 +113,24 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
         item.sendError = null;
       });
     }
+  }
+
+  /// Sends on the same Enter combination as the composer. The IME check
+  /// mirrors the composer's: while it composes, Enter only picks a candidate.
+  KeyEventResult _handleCaptionKey(FocusNode node, KeyEvent event) {
+    if (_captionController.value.isImeComposing) {
+      return KeyEventResult.skipRemainingHandlers;
+    }
+    if (event is KeyUpEvent ||
+        messageEnterActionIn(context, event) != MessageEnterAction.send) {
+      return KeyEventResult.ignored;
+    }
+    // A held send key repeats; consuming the repeats keeps them from reaching
+    // the field as line breaks when the first press could not send.
+    if (event is KeyDownEvent) {
+      unawaited(_send());
+    }
+    return KeyEventResult.handled;
   }
 
   Future<void> _send() async {
@@ -165,6 +187,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
         _items.single.attachment.isImage &&
         _items.single.attachment.isSendable;
     final failedSend = _items.any((item) => item.sendError != null);
+    final isDesktop = isDesktopPlatform(Theme.of(context).platform);
 
     return PopScope(
       canPop: !_isBusy,
@@ -231,12 +254,19 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
               const SizedBox(height: 8),
               TextField(
                 controller: _captionController,
+                focusNode: _captionFocusNode,
                 enabled: !_isSending,
                 autofocus: true,
                 minLines: 1,
                 maxLines: 4,
-                keyboardType: TextInputType.text,
-                textInputAction: TextInputAction.send,
+                // A desktop caption can span lines like a message; the soft
+                // keyboard's action button keeps sending on phones.
+                keyboardType: isDesktop
+                    ? TextInputType.multiline
+                    : TextInputType.text,
+                textInputAction: isDesktop
+                    ? TextInputAction.newline
+                    : TextInputAction.send,
                 onSubmitted: (_) => _send(),
                 decoration: InputDecoration(
                   hintText: l10n.attachmentCaptionHint,

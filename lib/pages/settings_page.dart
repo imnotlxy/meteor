@@ -17,6 +17,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -621,6 +622,25 @@ class _GeneralSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setSendMessageShortcut(
+    BuildContext context,
+    AppSettingsController settings,
+    SendMessageShortcut sendMessageShortcut,
+  ) async {
+    try {
+      await settings.setSendMessageShortcut(sendMessageShortcut);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsSendMessageShortcutSaveFailed,
+        details: '$error',
+      );
+    }
+  }
+
   Future<void> _setEmojiSkinTone(
     BuildContext context,
     AppSettingsController settings,
@@ -753,6 +773,12 @@ class _GeneralSettingsPage extends StatelessWidget {
                 onChanged: (value) =>
                     _setTreatMessagesAsMarkdown(context, settings, value),
               ),
+              if (isDesktopPlatform(Theme.of(context).platform))
+                _SendMessageShortcutSetting(
+                  selected: settings.sendMessageShortcut,
+                  onSelected: (shortcut) =>
+                      _setSendMessageShortcut(context, settings, shortcut),
+                ),
               _EmojiSkinToneSetting(
                 selected: settings.emojiSkinTone,
                 onSelected: (tone) =>
@@ -793,6 +819,55 @@ class _GeneralSettingsPage extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Picks which Enter combination sends from a hardware keyboard, so only
+/// desktop shows it.
+class _SendMessageShortcutSetting extends StatelessWidget {
+  const _SendMessageShortcutSetting({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final SendMessageShortcut selected;
+  final ValueChanged<SendMessageShortcut> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final platform = Theme.of(context).platform;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.keyboard_return_rounded),
+          title: Text(l10n.settingsSendMessageShortcut),
+        ),
+        RadioGroup<SendMessageShortcut>(
+          groupValue: selected,
+          onChanged: (value) {
+            if (value != null) {
+              onSelected(value);
+            }
+          },
+          child: Column(
+            children: [
+              for (final shortcut in SendMessageShortcut.values)
+                RadioListTile<SendMessageShortcut>(
+                  value: shortcut,
+                  title: Text(
+                    l10n.settingsSendMessageShortcutOption(
+                      shortcut.keyLabels(platform).send,
+                      shortcut.keyLabels(platform).newLine,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
