@@ -445,11 +445,9 @@ class _MessageBubble extends StatelessWidget {
         ? _PollMessageContent(
             message: message,
             chatFontScale: chatFontScale,
-            onVote: (answerId) {
-              final eventId = message.eventId;
-              if (eventId != null) {
-                onVotePoll(eventId, answerId);
-              }
+            onVote: switch (message.eventId) {
+              final eventId? => (answerId) => onVotePoll(eventId, answerId),
+              null => null,
             },
             onEndPoll: () {
               final eventId = message.eventId;
@@ -1250,7 +1248,9 @@ class _MessageBubble extends StatelessWidget {
 class _PollMessageContent extends StatelessWidget {
   final ChatMessage message;
   final double chatFontScale;
-  final ValueChanged<String> onVote;
+
+  /// Null while the poll cannot take votes yet, such as a local echo.
+  final ValueChanged<String>? onVote;
   final VoidCallback onEndPoll;
 
   const _PollMessageContent({
@@ -1259,6 +1259,17 @@ class _PollMessageContent extends StatelessWidget {
     required this.onVote,
     required this.onEndPoll,
   });
+
+  VoidCallback? _voteHandler(ChatPoll poll, ChatPollAnswer answer) {
+    final onVote = this.onVote;
+    if (poll.isClosed || onVote == null) {
+      return null;
+    }
+    return () {
+      unawaited(HapticFeedback.selectionClick());
+      onVote(answer.id);
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1317,8 +1328,7 @@ class _PollMessageContent extends StatelessWidget {
               isOutgoing: message.isMe,
               chatFontScale: chatFontScale,
               resultsVisible: poll.resultsVisible,
-              isClosed: poll.isClosed,
-              onTap: () => onVote(answer.id),
+              onTap: _voteHandler(poll, answer),
             ),
           ),
         const SizedBox(height: 8),
@@ -1379,16 +1389,14 @@ class _PollAnswerButton extends StatelessWidget {
   final int totalVotes;
   final bool isOutgoing;
   final bool resultsVisible;
-  final bool isClosed;
   final double chatFontScale;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   const _PollAnswerButton({
     required this.answer,
     required this.totalVotes,
     required this.isOutgoing,
     required this.resultsVisible,
-    required this.isClosed,
     required this.chatFontScale,
     required this.onTap,
   });
@@ -1416,7 +1424,7 @@ class _PollAnswerButton extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: isClosed ? null : onTap,
+        onTap: onTap,
         child: Container(
           constraints: const BoxConstraints(minHeight: 42),
           decoration: BoxDecoration(
@@ -1848,6 +1856,17 @@ Widget messageReactionChipsForTesting({
     onReact: onReact,
   );
 }
+
+@visibleForTesting
+Widget pollMessageContentForTesting({
+  required ChatMessage message,
+  required ValueChanged<String>? onVote,
+}) => _PollMessageContent(
+  message: message,
+  chatFontScale: 1,
+  onVote: onVote,
+  onEndPoll: () {},
+);
 
 @visibleForTesting
 Widget quickReactionMenuRowForTesting({required EmojiSkinTone skinTone}) =>
