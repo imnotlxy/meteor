@@ -3,13 +3,25 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// New direct chat page backed by Matrix user directory search and DM creation.
 class NewDirectChatPage extends StatefulWidget {
-  const NewDirectChatPage({super.key});
+  @visibleForTesting
+  final Future<List<DirectChatUserEntry>> Function(String query) searchUsers;
+
+  @visibleForTesting
+  final Future<DirectChatUserEntry?> Function(String query) lookupUser;
+
+  const NewDirectChatPage({
+    super.key,
+    this.searchUsers = Hub.searchDirectChatUsers,
+    this.lookupUser = Hub.lookupDirectChatUser,
+  });
 
   @override
   State<NewDirectChatPage> createState() => _NewDirectChatPageState();
@@ -18,8 +30,7 @@ class NewDirectChatPage extends StatefulWidget {
 class _NewDirectChatPageState extends State<NewDirectChatPage> {
   String _query = '';
   Timer? _searchDebounce;
-  List<DirectChatUserEntry> _items = const [];
-  bool _isLoading = false;
+  final _search = userSearchController();
   String? _pendingUserId;
 
   bool get _isCreating => _pendingUserId != null;
@@ -27,41 +38,27 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _search.dispose();
     super.dispose();
   }
 
   void _onQueryChanged(String value) {
-    final query = value.trim();
-    setState(() {
-      _query = value;
-      _isLoading = query.isNotEmpty;
-    });
+    setState(() => _query = value);
+    _search.reset(isLoading: value.trim().isNotEmpty);
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 250), _sendRequest);
   }
 
-  Future<void> _sendRequest() async {
+  void _sendRequest() {
     final query = _query.trim();
     if (query.isEmpty) {
-      setState(() {
-        _items = const [];
-        _isLoading = false;
-      });
+      _search.reset();
       return;
     }
-    final List<DirectChatUserEntry> items;
-    try {
-      items = await Hub.searchDirectChatUsers(query);
-    } on HubException {
-      return;
-    }
-    if (!mounted || query != _query.trim()) {
-      return;
-    }
-    setState(() {
-      _items = items;
-      _isLoading = false;
-    });
+    _search.search(
+      directory: () => widget.searchUsers(query),
+      lookup: () => widget.lookupUser(query),
+    );
   }
 
   Future<void> _createDirectChat(DirectChatUserEntry user) async {
@@ -112,7 +109,12 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
               hintText: l10n.directChatSearchHint,
             ),
             const SizedBox(height: 16),
-            Expanded(child: _buildResults(l10n)),
+            Expanded(
+              child: ListenableBuilder(
+                listenable: _search,
+                builder: (context, _) => _buildResults(l10n),
+              ),
+            ),
           ],
         ),
       ),
@@ -120,26 +122,38 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
   }
 
   Widget _buildResults(AppLocalizations l10n) {
-    if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
     if (_query.trim().isEmpty) {
       return Center(child: Text(l10n.directChatSearchPrompt));
     }
 
-    if (_items.isEmpty) {
+    final items = _search.items;
+    final error = _search.error;
+    if (items.isEmpty && _search.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (error == null && items.isEmpty) {
       return Center(child: Text(l10n.directChatNoUsersFound));
     }
 
-    return ListView.separated(
-      itemCount: _items.length,
-      separatorBuilder: (context, index) => const Divider(height: 1),
-      itemBuilder: (context, index) => _DirectChatUserTile(
-        user: _items[index],
-        isPending: _pendingUserId == _items[index].mxid,
-        onTap: _isCreating ? null : () => _createDirectChat(_items[index]),
-      ),
+    return Column(
+      children: [
+        if (_search.isLoading) const LinearProgressIndicator(),
+        if (error != null) ...[
+          DirectorySearchError(error: error, onRetry: _sendRequest),
+          const SizedBox(height: 8),
+        ],
+        Expanded(
+          child: ListView.separated(
+            itemCount: items.length,
+            separatorBuilder: (context, index) => const Divider(height: 1),
+            itemBuilder: (context, index) => _DirectChatUserTile(
+              user: items[index],
+              isPending: _pendingUserId == items[index].mxid,
+              onTap: _isCreating ? null : () => _createDirectChat(items[index]),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -516,8 +516,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "discover_rooms" => {
             let a: DiscoverRoomsArgs = parse(args)?;
             CommandOutput::json(
-                &client::discover_public_rooms(&a.homeserver, &a.query, a.spaces_only).await,
+                &client::discover_public_rooms(&a.homeserver, &a.query, a.spaces_only).await?,
             )
+        }
+        "lookup_room_address" => {
+            let a: QueryArgs = parse(args)?;
+            CommandOutput::json(&client::lookup_room_address(&a.query).await?)
         }
         "join_discovered_room" => {
             let a: JoinRoomArgs = parse(args)?;
@@ -526,7 +530,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "search_direct_chat_users" => {
             let a: QueryArgs = parse(args)?;
-            CommandOutput::json(&client::search_direct_chat_users(&a.query).await)
+            CommandOutput::json(&client::search_direct_chat_users(&a.query).await?)
+        }
+        "lookup_direct_chat_user" => {
+            let a: QueryArgs = parse(args)?;
+            CommandOutput::json(&client::lookup_direct_chat_user(&a.query).await?)
         }
 
         "space_list" => CommandOutput::json(&client::current_space_list().await?),

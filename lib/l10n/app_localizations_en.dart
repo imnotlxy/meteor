@@ -3661,4 +3661,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get composeContinueEdit => 'Continue editing';
+
+  @override
+  String get directorySearchFailed => 'Search failed';
 }

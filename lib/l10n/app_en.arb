@@ -2506,5 +2506,6 @@
   "composeContinueEdit": "Continue editing",
   "@composeContinueEdit": {
     "description": "Action in the pending edit banner that switches the composer to the edit."
-  }
+  },
+  "directorySearchFailed": "Search failed"
 }

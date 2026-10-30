@@ -945,5 +945,6 @@
   "composeDraftTargetSender": "一条消息",
   "roomTileDraftPrefix": "草稿：",
   "composePendingEdit": "有一条编辑未提交",
-  "composeContinueEdit": "继续编辑"
+  "composeContinueEdit": "继续编辑",
+  "directorySearchFailed": "搜索失败"
 }

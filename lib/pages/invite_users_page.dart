@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Lets room members search Matrix users and invite them to an existing room.
@@ -24,22 +26,20 @@ class InviteUsersPage extends StatefulWidget {
 class _InviteUsersPageState extends State<InviteUsersPage> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
-  List<DirectChatUserEntry> _results = const [];
+  final _search = userSearchController();
   final Set<String> _pendingUserIds = <String>{};
   final Set<String> _invitedUserIds = <String>{};
-  bool _isSearching = false;
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _search.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   void _onSearchChanged(String value) {
-    setState(() {
-      _isSearching = value.trim().isNotEmpty;
-    });
+    _search.reset(isLoading: value.trim().isNotEmpty);
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       const Duration(milliseconds: 250),
@@ -47,30 +47,16 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
     );
   }
 
-  Future<void> _sendSearchRequest() async {
+  void _sendSearchRequest() {
     final query = _searchController.text.trim();
     if (query.isEmpty) {
-      setState(() {
-        _results = const [];
-        _isSearching = false;
-      });
+      _search.reset();
       return;
     }
-
-    final List<DirectChatUserEntry> results;
-    try {
-      results = await Hub.searchDirectChatUsers(query);
-    } on HubException {
-      return;
-    }
-    // Ignore results for queries the user has already typed past.
-    if (!mounted || query != _searchController.text.trim()) {
-      return;
-    }
-    setState(() {
-      _results = results;
-      _isSearching = false;
-    });
+    _search.search(
+      directory: () => Hub.searchDirectChatUsers(query),
+      lookup: () => Hub.lookupDirectChatUser(query),
+    );
   }
 
   Future<void> _inviteUser(DirectChatUserEntry user) async {
@@ -136,7 +122,12 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
               ],
             ),
             const SizedBox(height: 16),
-            Expanded(child: _buildResults()),
+            Expanded(
+              child: ListenableBuilder(
+                listenable: _search,
+                builder: (context, _) => _buildResults(),
+              ),
+            ),
           ],
         ),
       ),
@@ -144,19 +135,34 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
   }
 
   Widget _buildResults() {
-    if (_isSearching) {
+    final results = _search.items;
+    if (results.isEmpty && _search.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (_results.isEmpty) {
+    final error = _search.error;
+    if (error == null && results.isEmpty) {
       return const _EmptyInviteSearchState();
     }
 
+    return Column(
+      children: [
+        if (_search.isLoading) const LinearProgressIndicator(),
+        if (error != null) ...[
+          DirectorySearchError(error: error, onRetry: _sendSearchRequest),
+          const SizedBox(height: 8),
+        ],
+        Expanded(child: _buildResultList(results)),
+      ],
+    );
+  }
+
+  Widget _buildResultList(List<DirectChatUserEntry> results) {
     return ListView.separated(
-      itemCount: _results.length,
+      itemCount: results.length,
       separatorBuilder: (context, index) => const Divider(height: 1),
       itemBuilder: (context, index) {
-        final user = _results[index];
+        final user = results[index];
         final isPending = _pendingUserIds.contains(user.mxid);
         final isInvited = _invitedUserIds.contains(user.mxid);
         return ListTile(

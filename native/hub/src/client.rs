@@ -35,7 +35,10 @@ pub use account::{
     set_user_ignored, update_account_profile,
 };
 pub use devices::{delete_device, list_devices, rename_device};
-pub use discovery::{discover_public_rooms, join_discovered_room, search_direct_chat_users};
+pub use discovery::{
+    discover_public_rooms, join_discovered_room, lookup_direct_chat_user, lookup_room_address,
+    search_direct_chat_users,
+};
 pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
 pub use image_packs::{
     add_image_to_user_pack, image_packs, remove_image_from_user_pack, send_sticker,

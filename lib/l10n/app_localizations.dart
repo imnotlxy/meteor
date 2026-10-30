@@ -5822,6 +5822,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Continue editing'**
   String get composeContinueEdit;
+
+  /// No description provided for @directorySearchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Search failed'**
+  String get directorySearchFailed;
 }
 
 class _AppLocalizationsDelegate

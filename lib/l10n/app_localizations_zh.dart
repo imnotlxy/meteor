@@ -3661,6 +3661,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get composeContinueEdit => 'Continue editing';
+
+  @override
+  String get directorySearchFailed => 'Search failed';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -7188,4 +7191,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get composeContinueEdit => '继续编辑';
+
+  @override
+  String get directorySearchFailed => '搜索失败';
 }

@@ -744,6 +744,14 @@ abstract final class Hub {
     'spacesOnly': spacesOnly,
   }, DiscoverRoomEntry.fromJson);
 
+  /// The room an entered address or ID points to, or `null` when [query] is
+  /// neither. Offered even when the room cannot be previewed.
+  static Future<DiscoverRoomEntry?> lookupRoomAddress(String query) async {
+    final result = await _run('lookup_room_address', {'query': query});
+    final json = result.value as JsonMap?;
+    return json == null ? null : DiscoverRoomEntry.fromJson(json);
+  }
+
   /// Returns the joined room id.
   static Future<String> joinDiscoveredRoom(String roomIdOrAlias) async {
     final result = await _run('join_discovered_room', {
@@ -757,6 +765,14 @@ abstract final class Hub {
   ) => _decodeList('search_direct_chat_users', {
     'query': query,
   }, DirectChatUserEntry.fromJson);
+
+  /// The user an entered full user ID names, or `null` when [query] is not
+  /// one. Offered even when the profile cannot be fetched.
+  static Future<DirectChatUserEntry?> lookupDirectChatUser(String query) async {
+    final result = await _run('lookup_direct_chat_user', {'query': query});
+    final json = result.value as JsonMap?;
+    return json == null ? null : DirectChatUserEntry.fromJson(json);
+  }
 
   // Spaces
 

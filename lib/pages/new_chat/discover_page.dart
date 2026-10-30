@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Discover page for finding public rooms and spaces from Matrix room
@@ -17,7 +19,23 @@ class DiscoverPage extends StatefulWidget {
   /// Lists only spaces, for joining a space from the spaces pane.
   final bool spacesOnly;
 
-  const DiscoverPage({super.key, this.spacesOnly = false});
+  @visibleForTesting
+  final Future<List<DiscoverRoomEntry>> Function({
+    required String homeserver,
+    required String query,
+    required bool spacesOnly,
+  })
+  discoverRooms;
+
+  @visibleForTesting
+  final Future<DiscoverRoomEntry?> Function(String query) lookupRoomAddress;
+
+  const DiscoverPage({
+    super.key,
+    this.spacesOnly = false,
+    this.discoverRooms = Hub.discoverRooms,
+    this.lookupRoomAddress = Hub.lookupRoomAddress,
+  });
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
@@ -28,10 +46,16 @@ class _DiscoverPageState extends State<DiscoverPage> {
   late final TextEditingController _queryController;
   Timer? _debounce;
   late final FocusNode _homeserverFocusNode;
-  List<DiscoverRoomEntry> _results = const [];
+  final _search = roomSearchController();
+
+  /// The inputs of the latest search; text field notifications without a
+  /// change (focus, selection) must not restart it.
+  (String, String)? _searchedInputs;
   final Set<String> _pendingJoinIdentifiers = <String>{};
-  final Set<String> _joinedRoomIds = <String>{};
-  bool _isLoading = true;
+
+  /// Room IDs and the addresses they were joined by; an entered address
+  /// that could not be previewed has no room ID to match.
+  final Set<String> _joinedIdentifiers = <String>{};
   bool _homeserverExpanded = false;
 
   @override
@@ -53,6 +77,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _search.dispose();
     _homeserverFocusNode.dispose();
     _homeserverController.dispose();
     _queryController.dispose();
@@ -63,37 +88,29 @@ class _DiscoverPageState extends State<DiscoverPage> {
     return _homeserverController.text.trim();
   }
 
+  (String, String) _inputs() =>
+      (_normalizedHomeserver(), _queryController.text.trim());
+
   void _scheduleDiscoverRequest() {
+    if (_inputs() == _searchedInputs) {
+      return;
+    }
+    _searchedInputs = _inputs();
+    _search.reset(isLoading: true);
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 250), _sendDiscoverRequest);
   }
 
-  Future<void> _sendDiscoverRequest() async {
-    setState(() {
-      _isLoading = true;
-    });
-    final homeserver = _normalizedHomeserver();
-    final query = _queryController.text.trim();
-    final List<DiscoverRoomEntry> results;
-    try {
-      results = await Hub.discoverRooms(
+  void _sendDiscoverRequest() {
+    final (homeserver, query) = _searchedInputs = _inputs();
+    _search.search(
+      directory: () => widget.discoverRooms(
         homeserver: homeserver,
         query: query,
         spacesOnly: widget.spacesOnly,
-      );
-    } on HubException {
-      return;
-    }
-    // Drop stale results once the inputs have moved on.
-    if (!mounted ||
-        homeserver != _normalizedHomeserver() ||
-        query != _queryController.text.trim()) {
-      return;
-    }
-    setState(() {
-      _results = results;
-      _isLoading = false;
-    });
+      ),
+      lookup: () => widget.lookupRoomAddress(query),
+    );
   }
 
   Future<void> _joinRoom(DiscoverRoomEntry room) async {
@@ -133,7 +150,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _openSpace(room, joinedRoomId);
       return;
     }
-    setState(() => _joinedRoomIds.add(room.roomId));
+    setState(() {
+      _joinedIdentifiers.add(identifier);
+      if (joinedRoomId != null) {
+        _joinedIdentifiers.add(joinedRoomId);
+      }
+    });
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(context.l10n.discoverJoinedRoom)));
   }
@@ -237,46 +259,65 @@ class _DiscoverPageState extends State<DiscoverPage> {
             ),
             const SizedBox(height: 12),
             Expanded(
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView.separated(
-                      itemCount: _results.length,
-                      separatorBuilder: (context, index) =>
-                          const Divider(height: 1),
-                      itemBuilder: (context, index) {
-                        final item = _results[index];
-                        final identifier = _joinIdentifier(item);
-                        final isJoining = _pendingJoinIdentifiers.contains(
-                          identifier,
-                        );
-                        return ListTile(
-                          leading: Avatar(
-                            name: item.name,
-                            avatarUrl: item.avatarUrl,
-                            isSpace: item.isSpace,
-                          ),
-                          title: Text(item.name),
-                          subtitle: Text(
-                            item.isSpace
-                                ? l10n.discoverSpaceSubtitle(item.alias)
-                                : item.alias,
-                          ),
-                          trailing: _JoinButton(
-                            isJoining: isJoining,
-                            isJoined:
-                                item.isJoined ||
-                                _joinedRoomIds.contains(item.roomId),
-                            isSpace: item.isSpace,
-                            onJoin: () => _joinRoom(item),
-                            onOpen: () => _openSpace(item, item.roomId),
-                          ),
-                        );
-                      },
-                    ),
+              child: ListenableBuilder(
+                listenable: _search,
+                builder: (context, _) => _buildResults(l10n),
+              ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildResults(AppLocalizations l10n) {
+    final results = _search.items;
+    if (results.isEmpty && _search.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _search.error;
+    return Column(
+      children: [
+        if (_search.isLoading) const LinearProgressIndicator(),
+        if (error != null) ...[
+          DirectorySearchError(error: error, onRetry: _sendDiscoverRequest),
+          const SizedBox(height: 8),
+        ],
+        Expanded(
+          child: ListView.separated(
+            itemCount: results.length,
+            separatorBuilder: (context, index) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final item = results[index];
+              final identifier = _joinIdentifier(item);
+              final isJoining = _pendingJoinIdentifiers.contains(identifier);
+              return ListTile(
+                leading: Avatar(
+                  name: item.name,
+                  avatarUrl: item.avatarUrl,
+                  isSpace: item.isSpace,
+                ),
+                title: Text(item.name),
+                subtitle: Text(
+                  item.isSpace
+                      ? l10n.discoverSpaceSubtitle(item.alias)
+                      : item.alias,
+                ),
+                trailing: _JoinButton(
+                  isJoining: isJoining,
+                  isJoined:
+                      item.isJoined ||
+                      _joinedIdentifiers.contains(item.roomId) ||
+                      _joinedIdentifiers.contains(identifier),
+                  isSpace: item.isSpace,
+                  onJoin: () => _joinRoom(item),
+                  onOpen: () => _openSpace(item, item.roomId),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

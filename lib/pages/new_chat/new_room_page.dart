@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Form for creating non-DM Matrix rooms with optional initial invitees.
@@ -24,16 +26,16 @@ class _NewRoomPageState extends State<NewRoomPage> {
   final TextEditingController _topicController = TextEditingController();
   final TextEditingController _inviteSearchController = TextEditingController();
   Timer? _searchDebounce;
-  List<DirectChatUserEntry> _searchResults = const [];
+  final _search = userSearchController();
   final List<DirectChatUserEntry> _invitees = [];
   bool _isPublic = false;
   bool _isEncrypted = true;
   bool _isCreating = false;
-  bool _isSearching = false;
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _search.dispose();
     _nameController.dispose();
     _aliasController.dispose();
     _topicController.dispose();
@@ -42,9 +44,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
   }
 
   void _onInviteSearchChanged(String value) {
-    setState(() {
-      _isSearching = value.trim().isNotEmpty;
-    });
+    _search.reset(isLoading: value.trim().isNotEmpty);
     _searchDebounce?.cancel();
     _searchDebounce = Timer(
       const Duration(milliseconds: 250),
@@ -52,29 +52,16 @@ class _NewRoomPageState extends State<NewRoomPage> {
     );
   }
 
-  Future<void> _sendInviteSearchRequest() async {
+  void _sendInviteSearchRequest() {
     final query = _inviteSearchController.text.trim();
     if (query.isEmpty) {
-      setState(() {
-        _searchResults = const [];
-        _isSearching = false;
-      });
+      _search.reset();
       return;
     }
-
-    final List<DirectChatUserEntry> results;
-    try {
-      results = await Hub.searchDirectChatUsers(query);
-    } on HubException {
-      return;
-    }
-    if (!mounted || query != _inviteSearchController.text.trim()) {
-      return;
-    }
-    setState(() {
-      _searchResults = results;
-      _isSearching = false;
-    });
+    _search.search(
+      directory: () => Hub.searchDirectChatUsers(query),
+      lookup: () => Hub.lookupDirectChatUser(query),
+    );
   }
 
   void _addInvitee(DirectChatUserEntry user) {
@@ -82,11 +69,11 @@ class _NewRoomPageState extends State<NewRoomPage> {
       return;
     }
 
+    _searchDebounce?.cancel();
+    _search.reset();
     setState(() {
       _invitees.add(user);
       _inviteSearchController.clear();
-      _searchResults = const [];
-      _isSearching = false;
     });
   }
 
@@ -221,14 +208,19 @@ class _NewRoomPageState extends State<NewRoomPage> {
               },
             ),
             const SizedBox(height: 12),
-            _InviteeSection(
-              invitees: _invitees,
-              searchResults: _searchResults,
-              isSearching: _isSearching,
-              controller: _inviteSearchController,
-              onSearchChanged: _onInviteSearchChanged,
-              onAddInvitee: _addInvitee,
-              onRemoveInvitee: _removeInvitee,
+            ListenableBuilder(
+              listenable: _search,
+              builder: (context, _) => _InviteeSection(
+                invitees: _invitees,
+                searchResults: _search.items,
+                searchError: _search.error,
+                isSearching: _search.isLoading,
+                onRetrySearch: _sendInviteSearchRequest,
+                controller: _inviteSearchController,
+                onSearchChanged: _onInviteSearchChanged,
+                onAddInvitee: _addInvitee,
+                onRemoveInvitee: _removeInvitee,
+              ),
             ),
             const SizedBox(height: 20),
             FilledButton.icon(
@@ -253,7 +245,9 @@ class _NewRoomPageState extends State<NewRoomPage> {
 class _InviteeSection extends StatelessWidget {
   final List<DirectChatUserEntry> invitees;
   final List<DirectChatUserEntry> searchResults;
+  final HubException? searchError;
   final bool isSearching;
+  final VoidCallback onRetrySearch;
   final TextEditingController controller;
   final ValueChanged<String> onSearchChanged;
   final ValueChanged<DirectChatUserEntry> onAddInvitee;
@@ -262,7 +256,9 @@ class _InviteeSection extends StatelessWidget {
   const _InviteeSection({
     required this.invitees,
     required this.searchResults,
+    required this.searchError,
     required this.isSearching,
+    required this.onRetrySearch,
     required this.controller,
     required this.onSearchChanged,
     required this.onAddInvitee,
@@ -307,7 +303,9 @@ class _InviteeSection extends StatelessWidget {
         const SizedBox(height: 8),
         _InviteeSearchResults(
           results: searchResults,
+          error: searchError,
           isSearching: isSearching,
+          onRetry: onRetrySearch,
           onAddInvitee: onAddInvitee,
         ),
       ],
@@ -317,29 +315,38 @@ class _InviteeSection extends StatelessWidget {
 
 class _InviteeSearchResults extends StatelessWidget {
   final List<DirectChatUserEntry> results;
+  final HubException? error;
   final bool isSearching;
+  final VoidCallback onRetry;
   final ValueChanged<DirectChatUserEntry> onAddInvitee;
 
   const _InviteeSearchResults({
     required this.results,
+    required this.error,
     required this.isSearching,
+    required this.onRetry,
     required this.onAddInvitee,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (isSearching) {
+    if (isSearching && results.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 12),
         child: Center(child: CircularProgressIndicator()),
       );
     }
 
+    final error = this.error;
+    if (error != null && results.isEmpty) {
+      return DirectorySearchError(error: error, onRetry: onRetry);
+    }
+
     if (results.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    return Card.filled(
+    final resultCard = Card.filled(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: ListView.separated(
@@ -358,6 +365,20 @@ class _InviteeSearchResults extends StatelessWidget {
           );
         },
       ),
+    );
+    if (error == null && !isSearching) {
+      return resultCard;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isSearching) const LinearProgressIndicator(),
+        if (error != null) ...[
+          DirectorySearchError(error: error, onRetry: onRetry),
+          const SizedBox(height: 8),
+        ],
+        resultCard,
+      ],
     );
   }
 }
