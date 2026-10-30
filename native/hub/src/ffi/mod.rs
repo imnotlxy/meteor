@@ -33,13 +33,14 @@ impl MeteorSlice {
 }
 
 /// Registers the Dart native port used for all Rust-to-Dart traffic and starts
-/// the hub runtime if it is not running yet.
+/// the hub runtime if it is not running yet. Returns the port generation,
+/// which Dart folds into its command request ids.
 ///
 /// # Safety
 /// `post_cobject` must be `NativeApi.postCObject` obtained from Dart.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn meteor_init(post_cobject: DartPostCObjectFnType, port: i64) {
-    unsafe { runtime::initialize(post_cobject, port) };
+pub unsafe extern "C" fn meteor_init(post_cobject: DartPostCObjectFnType, port: i64) -> u32 {
+    unsafe { runtime::initialize(post_cobject, port) }
 }
 
 /// Runs a named command asynchronously. `args` is a UTF-8 JSON object and
@@ -75,10 +76,13 @@ pub unsafe extern "C" fn meteor_command(
     };
     let payload = unsafe { bytes_arg(payload, payload_len) };
     let session = crate::client::current_session();
-    runtime::spawn(crate::client::run_in_session(session, async move {
-        let result = commands::dispatch(&name, &args, payload).await;
-        runtime::post_command_result(request_id, result);
-    }));
+    runtime::spawn_command(
+        request_id,
+        crate::client::run_in_session(session, async move {
+            let result = commands::dispatch(&name, &args, payload).await;
+            runtime::post_command_result(request_id, result);
+        }),
+    );
 }
 
 /// Acquires the current snapshot for a room, or null if none is published.

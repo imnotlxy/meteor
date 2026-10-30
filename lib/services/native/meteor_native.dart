@@ -22,7 +22,8 @@ import 'package:meta/meta.dart';
 class MeteorNative {
   MeteorNative._(this._library) {
     _port.listen(_dispatch);
-    _init(NativeApi.postCObject, _port.sendPort.nativePort);
+    final generation = _init(NativeApi.postCObject, _port.sendPort.nativePort);
+    _nextRequestId = firstRequestId(generation);
   }
 
   /// A stand-in for widget tests, which run without the Rust library;
@@ -92,13 +93,20 @@ class MeteorNative {
   final StreamController<NativeEvent> _events = StreamController.broadcast();
   int _nextRequestId = 1;
 
+  /// After a hot restart the Rust runtime still finishes commands sent by the
+  /// previous isolate and posts their results to the new port. Prefixing ids
+  /// with the port generation from `meteor_init` keeps those stale results
+  /// from completing a new request that happens to reuse the same counter.
+  @visibleForTesting
+  static int firstRequestId(int portGeneration) => (portGeneration << 32) + 1;
+
   late final _init = _library
       .lookupFunction<
-        Void Function(
+        Uint32 Function(
           Pointer<NativeFunction<Int8 Function(Int64, Pointer<Dart_CObject>)>>,
           Int64,
         ),
-        void Function(
+        int Function(
           Pointer<NativeFunction<Int8 Function(Int64, Pointer<Dart_CObject>)>>,
           int,
         )

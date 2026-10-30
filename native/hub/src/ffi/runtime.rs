@@ -7,12 +7,13 @@
 //!
 //! Mirrored in `lib/services/native/meteor_native.dart`.
 
-use crate::error::HubError;
+use crate::error::{ErrorCode, HubError};
 use allo_isolate::{
     IntoDart, Isolate, ZeroCopyBuffer, ffi::DartCObject, ffi::DartPostCObjectFnType,
     store_dart_post_cobject,
 };
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::runtime::{Builder, Handle};
 
 const TAG_COMMAND_RESULT: i32 = 0;
@@ -20,6 +21,7 @@ const TAG_EVENT: i32 = 1;
 
 static RUNTIME: Mutex<Option<Handle>> = Mutex::new(None);
 static DART_PORT: Mutex<Option<Isolate>> = Mutex::new(None);
+static PORT_GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// Payload of a successful command: an optional JSON document plus optional
 /// raw bytes (for media), handed to Dart without an extra copy.
@@ -51,12 +53,22 @@ impl CommandOutput {
 /// call again after a Flutter hot restart: the port is replaced and the
 /// already-running runtime (with all client state) is kept.
 ///
+/// Returns the generation of this registration. Commands still running from a
+/// previous isolate post results to the new port, so Dart mixes the
+/// generation into its request ids to keep those stale results from
+/// completing its own requests.
+///
 /// # Safety
 /// `post_cobject` must be `NativeApi.postCObject` obtained from Dart.
-pub unsafe fn initialize(post_cobject: DartPostCObjectFnType, port: i64) {
+pub unsafe fn initialize(post_cobject: DartPostCObjectFnType, port: i64) -> u32 {
     unsafe { store_dart_post_cobject(post_cobject) };
     lock_ignoring_poison(&DART_PORT).replace(Isolate::new(port));
     ensure_runtime();
+    next_port_generation()
+}
+
+fn next_port_generation() -> u32 {
+    PORT_GENERATION.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 fn ensure_runtime() {
@@ -85,16 +97,30 @@ pub(crate) fn handle() -> Option<Handle> {
     lock_ignoring_poison(&RUNTIME).clone()
 }
 
-pub(super) fn spawn<F>(future: F)
+/// Spawns a command on the hub runtime. Without a runtime the command fails
+/// right away, so the Dart caller is not left waiting for a result that would
+/// never be posted.
+pub(super) fn spawn_command<F>(request_id: u64, future: F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    let handle = lock_ignoring_poison(&RUNTIME).clone();
+    spawn_or_reject(handle(), future, |error| {
+        post_command_result(request_id, Err(error));
+    });
+}
+
+fn spawn_or_reject<F>(handle: Option<Handle>, future: F, reject: impl FnOnce(HubError))
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     match handle {
         Some(handle) => {
             handle.spawn(future);
         }
-        None => eprintln!("meteor: FFI command dropped, hub runtime not started"),
+        None => reject(HubError::new(
+            ErrorCode::Unknown,
+            "Hub runtime is not running",
+        )),
     }
 }
 
@@ -136,4 +162,49 @@ fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn each_port_registration_gets_a_new_generation() {
+        let first = next_port_generation();
+        let second = next_port_generation();
+        assert!(second > first);
+    }
+
+    #[test]
+    fn command_without_runtime_is_rejected_instead_of_dropped() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_in_task = ran.clone();
+        let mut rejection = None;
+        spawn_or_reject(
+            None,
+            async move { ran_in_task.store(true, Ordering::SeqCst) },
+            |error| rejection = Some(error),
+        );
+        assert!(!ran.load(Ordering::SeqCst));
+        assert_eq!(rejection.map(|error| error.code), Some(ErrorCode::Unknown));
+    }
+
+    #[test]
+    fn command_with_runtime_is_spawned() -> std::io::Result<()> {
+        let runtime = Builder::new_current_thread().build()?;
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let mut rejected = false;
+        spawn_or_reject(
+            Some(runtime.handle().clone()),
+            async move {
+                let _ = done_tx.send(());
+            },
+            |_| rejected = true,
+        );
+        assert!(!rejected);
+        assert!(runtime.block_on(done_rx).is_ok());
+        Ok(())
+    }
 }
