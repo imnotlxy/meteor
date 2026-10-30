@@ -236,6 +236,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 reached_boundary: page.reached_boundary,
             })
         }
+        "room_media_history" => {
+            let a: RoomMediaHistoryArgs = parse(args)?;
+            let page =
+                client::load_room_media_history(&a.room_id, a.from.as_deref(), a.limit).await?;
+            CommandOutput::json(&page)
+        }
 
         "message_image" => {
             let a: MessageImageArgs = parse(args)?;
@@ -1042,6 +1048,14 @@ struct RoomMediaPageArgs {
 struct RoomMediaPage {
     items: Vec<RoomMediaItemData>,
     reached_boundary: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomMediaHistoryArgs {
+    room_id: String,
+    from: Option<String>,
+    limit: u32,
 }
 
 #[derive(Deserialize)]

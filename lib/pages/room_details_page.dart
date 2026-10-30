@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
+import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -11,7 +12,8 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Hub page for a single room: shows room metadata, per-room personal settings
-/// such as the user's nickname, and links to secondary pages (members, ...).
+/// such as the user's nickname, and links to secondary pages (members,
+/// media, ...).
 class RoomDetailsPage extends StatefulWidget {
   final String roomId;
   final String roomName;
@@ -89,6 +91,16 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     if (mounted) unawaited(_requestDetails());
   }
 
+  void _openMedia() {
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => RoomMediaGridPage(roomId: widget.roomId),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openInviteUsers() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -150,6 +162,11 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             title: l10n.roomDetailsMembers,
             subtitle: l10n.roomDetailsMemberCount(details.joinedMembersCount),
             onTap: _openMembers,
+          ),
+          _NavigationTile(
+            icon: Icons.photo_library_outlined,
+            title: l10n.roomDetailsMedia,
+            onTap: _openMedia,
           ),
           _NavigationTile(
             icon: Icons.person_add_alt_1_outlined,

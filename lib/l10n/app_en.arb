@@ -268,6 +268,31 @@
     }
   },
   "roomDetailsInviteUsers": "Invite users",
+  "roomDetailsMedia": "Media",
+  "@roomDetailsMedia": {
+    "description": "Room details entry that opens the grid of the room's images and videos."
+  },
+  "roomMediaTitle": "Media",
+  "roomMediaEmpty": "No images or videos in this room yet",
+  "roomMediaLoadFailed": "Couldn't load media",
+  "roomMediaImageLabel": "Image {name}",
+  "@roomMediaImageLabel": {
+    "description": "Accessibility label of an image tile in the room media grid.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomMediaVideoLabel": "Video {name}",
+  "@roomMediaVideoLabel": {
+    "description": "Accessibility label of a video tile in the room media grid; tapping it downloads the video.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "roomDetailsEncrypted": "Encrypted",
   "roomDetailsDirectChat": "Direct chat",
   "roomDetailsMyNickname": "My nickname in this room",

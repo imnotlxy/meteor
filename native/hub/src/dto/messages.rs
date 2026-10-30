@@ -23,6 +23,47 @@ pub struct RoomMediaItemData {
     pub timestamp_millis: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoomMediaKind {
+    Image,
+    Video,
+}
+
+/// An image or video in the room media grid, read straight from the room's
+/// history rather than from the open timeline.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMediaHistoryItemData {
+    pub event_id: String,
+    pub kind: RoomMediaKind,
+    /// The image itself, or the video file.
+    pub source: String,
+    /// For videos this is the only picture there is: servers cannot
+    /// thumbnail videos.
+    pub thumbnail_source: Option<String>,
+    /// Already validated, so Dart can decode it without further checks.
+    pub blurhash: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_millis: Option<u32>,
+    pub file_name: String,
+    pub mime_type: Option<String>,
+    pub size: Option<u64>,
+    pub is_spoiler: bool,
+    pub spoiler_reason: Option<String>,
+    pub timestamp_millis: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMediaHistoryPageData {
+    /// Newest first.
+    pub items: Vec<RoomMediaHistoryItemData>,
+    /// Continues with older media; absent once the room's start is reached.
+    pub next_token: Option<String>,
+}
+
 /// Also served to Dart pre-encoded through the hand-written FFI snapshot
 /// (`client::timeline_snapshot`), so its layout must stay in sync with
 /// `ChatMessage.fromJson` on the Dart side.

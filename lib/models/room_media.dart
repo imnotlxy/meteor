@@ -58,6 +58,132 @@ class RoomMediaPage {
   }
 }
 
+enum RoomMediaKind { image, video }
+
+/// An image or video in the room media grid, read from the room's history
+/// independently of the open timeline.
+class RoomMediaHistoryItem {
+  final String eventId;
+  final RoomMediaKind kind;
+
+  /// The image itself, or the video file.
+  final String source;
+
+  /// A video's own still frame, the only picture a video can have.
+  final String? thumbnailSource;
+  final String? blurhash;
+  final int? width;
+  final int? height;
+  final Duration? duration;
+  final String fileName;
+  final String? mimeType;
+  final int? size;
+  final bool isSpoiler;
+  final String? spoilerReason;
+  final DateTime timestamp;
+
+  const RoomMediaHistoryItem({
+    required this.eventId,
+    required this.kind,
+    required this.source,
+    this.thumbnailSource,
+    this.blurhash,
+    this.width,
+    this.height,
+    this.duration,
+    required this.fileName,
+    this.mimeType,
+    this.size,
+    this.isSpoiler = false,
+    this.spoilerReason,
+    required this.timestamp,
+  });
+
+  factory RoomMediaHistoryItem.fromJson(JsonMap json) {
+    final durationMillis = json.integerOrNull('durationMillis');
+    return RoomMediaHistoryItem(
+      eventId: json.string('eventId'),
+      kind: enumFromJson(RoomMediaKind.values, json.string('kind')),
+      source: json.string('source'),
+      thumbnailSource: json.stringOrNull('thumbnailSource'),
+      blurhash: json.stringOrNull('blurhash'),
+      width: json.integerOrNull('width'),
+      height: json.integerOrNull('height'),
+      duration: durationMillis == null
+          ? null
+          : Duration(milliseconds: durationMillis),
+      fileName: json.string('fileName'),
+      mimeType: json.stringOrNull('mimeType'),
+      size: json.integerOrNull('size'),
+      isSpoiler: json.boolean('isSpoiler'),
+      spoilerReason: json.stringOrNull('spoilerReason'),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(
+        json.integer('timestampMillis'),
+      ),
+    );
+  }
+
+  /// The gallery's view of an image item.
+  RoomMediaItem toGalleryItem() {
+    return RoomMediaItem(
+      messageId: eventId,
+      imageSource: source,
+      imageThumbnailSource: thumbnailSource,
+      imageBlurhash: blurhash,
+      imageWidth: width,
+      imageHeight: height,
+      timestamp: timestamp,
+      isSpoiler: isSpoiler,
+    );
+  }
+}
+
+/// One page of the room media grid, newest first.
+class RoomMediaHistoryPage {
+  final List<RoomMediaHistoryItem> items;
+
+  /// Continues with older media; `null` once the room's start is reached.
+  final String? nextToken;
+
+  const RoomMediaHistoryPage({required this.items, this.nextToken});
+
+  factory RoomMediaHistoryPage.fromJson(JsonMap json) {
+    return RoomMediaHistoryPage(
+      items: json.list('items', RoomMediaHistoryItem.fromJson),
+      nextToken: json.stringOrNull('nextToken'),
+    );
+  }
+}
+
+/// The room media of one calendar month in local time.
+class RoomMediaMonthGroup {
+  /// Midnight on the first day of the month.
+  final DateTime month;
+  final List<RoomMediaHistoryItem> items;
+
+  const RoomMediaMonthGroup({required this.month, required this.items});
+}
+
+/// Groups media by month, newest month first. Items keep their order within
+/// a month; a month split across pages still yields a single group.
+List<RoomMediaMonthGroup> groupRoomMediaByMonth(
+  Iterable<RoomMediaHistoryItem> items,
+) {
+  final itemsByMonth = <int, List<RoomMediaHistoryItem>>{};
+  for (final item in items) {
+    final local = item.timestamp.toLocal();
+    (itemsByMonth[local.year * 12 + local.month - 1] ??= []).add(item);
+  }
+  final monthKeys = itemsByMonth.keys.toList()..sort((a, b) => b - a);
+  return [
+    for (final key in monthKeys)
+      RoomMediaMonthGroup(
+        month: DateTime(key ~/ 12, key % 12 + 1),
+        items: itemsByMonth[key]!,
+      ),
+  ];
+}
+
 /// One page of in-room message search results.
 class MessageSearchPage {
   final List<ChatMessage> messages;

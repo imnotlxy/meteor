@@ -364,6 +364,28 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomDetailsInviteUsers => 'Invite users';
 
   @override
+  String get roomDetailsMedia => 'Media';
+
+  @override
+  String get roomMediaTitle => 'Media';
+
+  @override
+  String get roomMediaEmpty => 'No images or videos in this room yet';
+
+  @override
+  String get roomMediaLoadFailed => 'Couldn\'t load media';
+
+  @override
+  String roomMediaImageLabel(String name) {
+    return 'Image $name';
+  }
+
+  @override
+  String roomMediaVideoLabel(String name) {
+    return 'Video $name';
+  }
+
+  @override
   String get roomDetailsEncrypted => 'Encrypted';
 
   @override
@@ -3907,6 +3929,28 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomDetailsInviteUsers => '邀请用户';
+
+  @override
+  String get roomDetailsMedia => '媒体';
+
+  @override
+  String get roomMediaTitle => '媒体';
+
+  @override
+  String get roomMediaEmpty => '此房间还没有图片或视频';
+
+  @override
+  String get roomMediaLoadFailed => '无法加载媒体';
+
+  @override
+  String roomMediaImageLabel(String name) {
+    return '图片 $name';
+  }
+
+  @override
+  String roomMediaVideoLabel(String name) {
+    return '视频 $name';
+  }
 
   @override
   String get roomDetailsEncrypted => '已加密';

@@ -339,6 +339,18 @@ abstract final class Hub {
     'limit': limit,
   }, RoomMediaPage.fromJson);
 
+  /// Room images and videos older than [from] (the newest when omitted),
+  /// paged through the room's history without touching the open timeline.
+  static Future<RoomMediaHistoryPage> roomMediaHistory({
+    required String roomId,
+    String? from,
+    required int limit,
+  }) => _decode('room_media_history', {
+    'roomId': roomId,
+    'from': from,
+    'limit': limit,
+  }, RoomMediaHistoryPage.fromJson);
+
   // Media
 
   static Future<Uint8List?> messageImage({

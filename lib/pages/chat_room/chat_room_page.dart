@@ -78,6 +78,7 @@ part 'thread_summary.dart';
 part 'pinned_messages_banner.dart';
 part 'pinned_messages_page.dart';
 part 'history_pagination_backoff.dart';
+part 'room_media_page.dart';
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
   final fontSize = style.fontSize;
@@ -2647,120 +2648,6 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
     return '${baseName}_edited.png';
   }
 
-  Future<void> _saveEditedImageToGallery(Uint8List bytes) async {
-    if (_shouldSaveEditedImageToFile) {
-      await _saveEditedImageToFile(bytes);
-      return;
-    }
-
-    try {
-      await _ImageEditorPageState.savePngToGallery(bytes);
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.chatRoomSavedToGallery)),
-      );
-    } on PlatformException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomSaveImageFailed,
-        details: error.message ?? error.code,
-        kind: ErrorVisibility.essential,
-      );
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomSaveImageFailed,
-        details: '$error',
-        kind: ErrorVisibility.essential,
-      );
-    }
-  }
-
-  bool get _shouldSaveEditedImageToFile {
-    if (kIsWeb) {
-      return false;
-    }
-
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.linux ||
-      TargetPlatform.macOS ||
-      TargetPlatform.windows => true,
-      TargetPlatform.android ||
-      TargetPlatform.fuchsia ||
-      TargetPlatform.iOS => false,
-    };
-  }
-
-  Future<void> _saveEditedImageToFile(Uint8List bytes) async {
-    try {
-      final l10n = context.l10n;
-      final location = await file_selector.getSaveLocation(
-        acceptedTypeGroups: <file_selector.XTypeGroup>[
-          file_selector.XTypeGroup(
-            label: l10n.chatRoomPngImageFileType,
-            extensions: const <String>['png'],
-            mimeTypes: const <String>['image/png'],
-            uniformTypeIdentifiers: const <String>['public.png'],
-          ),
-        ],
-        suggestedName: _defaultEditedImageSaveName(),
-        confirmButtonText: l10n.save,
-        canCreateDirectories: true,
-      );
-      if (location == null) {
-        return;
-      }
-
-      final path = _ensurePngFileExtension(location.path);
-      final image = file_selector.XFile.fromData(
-        bytes,
-        mimeType: 'image/png',
-        name: _fileNameFromPath(path),
-      );
-      await image.saveTo(path);
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.chatRoomSavedToPath(path))),
-      );
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomSaveImageFailed,
-        details: '$error',
-        kind: ErrorVisibility.essential,
-      );
-    }
-  }
-
-  String _defaultEditedImageSaveName() {
-    return 'meteor_edited_${DateTime.now().millisecondsSinceEpoch}.png';
-  }
-
-  String _ensurePngFileExtension(String path) {
-    return path.toLowerCase().endsWith('.png') ? path : '$path.png';
-  }
-
-  String _fileNameFromPath(String path) {
-    final normalizedPath = path.replaceAll(r'\', '/');
-    final slashIndex = normalizedPath.lastIndexOf('/');
-    return slashIndex < 0
-        ? normalizedPath
-        : normalizedPath.substring(slashIndex + 1);
-  }
-
   void _markLatestLoadedMessageAsRead() {
     // Read receipts are only tracked for the main timeline; in-thread
     // replies do not count towards the room's unread state. A focused
@@ -2962,7 +2849,8 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 roomId: widget.roomId,
                 images: images,
                 initialIndex: initialIndex < 0 ? 0 : initialIndex,
-                onSaveEditedImage: _saveEditedImageToGallery,
+                onSaveEditedImage: (bytes) =>
+                    _saveEditedGalleryImage(context, bytes),
               ),
             ),
           )

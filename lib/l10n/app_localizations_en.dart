@@ -364,6 +364,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomDetailsInviteUsers => 'Invite users';
 
   @override
+  String get roomDetailsMedia => 'Media';
+
+  @override
+  String get roomMediaTitle => 'Media';
+
+  @override
+  String get roomMediaEmpty => 'No images or videos in this room yet';
+
+  @override
+  String get roomMediaLoadFailed => 'Couldn\'t load media';
+
+  @override
+  String roomMediaImageLabel(String name) {
+    return 'Image $name';
+  }
+
+  @override
+  String roomMediaVideoLabel(String name) {
+    return 'Video $name';
+  }
+
+  @override
   String get roomDetailsEncrypted => 'Encrypted';
 
   @override

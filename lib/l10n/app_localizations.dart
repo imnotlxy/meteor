@@ -603,6 +603,42 @@ abstract class AppLocalizations {
   /// **'Invite users'**
   String get roomDetailsInviteUsers;
 
+  /// Room details entry that opens the grid of the room's images and videos.
+  ///
+  /// In en, this message translates to:
+  /// **'Media'**
+  String get roomDetailsMedia;
+
+  /// No description provided for @roomMediaTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Media'**
+  String get roomMediaTitle;
+
+  /// No description provided for @roomMediaEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No images or videos in this room yet'**
+  String get roomMediaEmpty;
+
+  /// No description provided for @roomMediaLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load media'**
+  String get roomMediaLoadFailed;
+
+  /// Accessibility label of an image tile in the room media grid.
+  ///
+  /// In en, this message translates to:
+  /// **'Image {name}'**
+  String roomMediaImageLabel(String name);
+
+  /// Accessibility label of a video tile in the room media grid; tapping it downloads the video.
+  ///
+  /// In en, this message translates to:
+  /// **'Video {name}'**
+  String roomMediaVideoLabel(String name);
+
   /// No description provided for @roomDetailsEncrypted.
   ///
   /// In en, this message translates to:

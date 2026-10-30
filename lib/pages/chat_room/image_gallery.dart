@@ -2,6 +2,13 @@ part of 'chat_room_page.dart';
 
 enum _GalleryEdgeDirection { previous, next }
 
+/// Fetches gallery images older or newer than [anchorMessageId], oldest
+/// first. Failures should surface as an empty, non-terminal page.
+typedef _GalleryPageLoader = Future<RoomMediaPage> Function({
+  required String anchorMessageId,
+  required RoomMediaPageDirection direction,
+});
+
 class _GalleryImageItem {
   final String messageId;
   final String imageSource;
@@ -83,11 +90,15 @@ class _ImageGalleryPage extends StatefulWidget {
   final int initialIndex;
   final Future<void> Function(Uint8List bytes) onSaveEditedImage;
 
+  /// Pages beyond [images]; defaults to the open room timeline.
+  final _GalleryPageLoader? loadPage;
+
   const _ImageGalleryPage({
     required this.roomId,
     required this.images,
     required this.initialIndex,
     required this.onSaveEditedImage,
+    this.loadPage,
   });
 
   @override
@@ -269,6 +280,10 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     required String anchorMessageId,
     required RoomMediaPageDirection direction,
   }) async {
+    final loadPage = widget.loadPage;
+    if (loadPage != null) {
+      return loadPage(anchorMessageId: anchorMessageId, direction: direction);
+    }
     try {
       return await Hub.roomMediaPage(
         roomId: widget.roomId,
@@ -970,4 +985,126 @@ class _GalleryImageViewState extends State<_GalleryImageView>
       ),
     );
   }
+}
+
+/// Saves an image edited in the gallery: to the photo library on mobile, to a
+/// file the user picks on desktop.
+Future<void> _saveEditedGalleryImage(
+  BuildContext context,
+  Uint8List bytes,
+) async {
+  if (_shouldSaveEditedImageToFile) {
+    await _saveEditedImageToFile(context, bytes);
+    return;
+  }
+
+  try {
+    await _ImageEditorPageState.savePngToGallery(bytes);
+    if (!context.mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.chatRoomSavedToGallery)),
+    );
+  } on PlatformException catch (error) {
+    if (!context.mounted) {
+      return;
+    }
+    showErrorSnackBar(
+      context,
+      context.l10n.chatRoomSaveImageFailed,
+      details: error.message ?? error.code,
+      kind: ErrorVisibility.essential,
+    );
+  } catch (error) {
+    if (!context.mounted) {
+      return;
+    }
+    showErrorSnackBar(
+      context,
+      context.l10n.chatRoomSaveImageFailed,
+      details: '$error',
+      kind: ErrorVisibility.essential,
+    );
+  }
+}
+
+bool get _shouldSaveEditedImageToFile {
+  if (kIsWeb) {
+    return false;
+  }
+
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.linux ||
+    TargetPlatform.macOS ||
+    TargetPlatform.windows => true,
+    TargetPlatform.android ||
+    TargetPlatform.fuchsia ||
+    TargetPlatform.iOS => false,
+  };
+}
+
+Future<void> _saveEditedImageToFile(
+  BuildContext context,
+  Uint8List bytes,
+) async {
+  try {
+    final l10n = context.l10n;
+    final location = await file_selector.getSaveLocation(
+      acceptedTypeGroups: <file_selector.XTypeGroup>[
+        file_selector.XTypeGroup(
+          label: l10n.chatRoomPngImageFileType,
+          extensions: const <String>['png'],
+          mimeTypes: const <String>['image/png'],
+          uniformTypeIdentifiers: const <String>['public.png'],
+        ),
+      ],
+      suggestedName: _defaultEditedImageSaveName(),
+      confirmButtonText: l10n.save,
+      canCreateDirectories: true,
+    );
+    if (location == null) {
+      return;
+    }
+
+    final path = _ensurePngFileExtension(location.path);
+    final image = file_selector.XFile.fromData(
+      bytes,
+      mimeType: 'image/png',
+      name: _fileNameFromPath(path),
+    );
+    await image.saveTo(path);
+    if (!context.mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.chatRoomSavedToPath(path))),
+    );
+  } catch (error) {
+    if (!context.mounted) {
+      return;
+    }
+    showErrorSnackBar(
+      context,
+      context.l10n.chatRoomSaveImageFailed,
+      details: '$error',
+      kind: ErrorVisibility.essential,
+    );
+  }
+}
+
+String _defaultEditedImageSaveName() {
+  return 'meteor_edited_${DateTime.now().millisecondsSinceEpoch}.png';
+}
+
+String _ensurePngFileExtension(String path) {
+  return path.toLowerCase().endsWith('.png') ? path : '$path.png';
+}
+
+String _fileNameFromPath(String path) {
+  final normalizedPath = path.replaceAll(r'\', '/');
+  final slashIndex = normalizedPath.lastIndexOf('/');
+  return slashIndex < 0
+      ? normalizedPath
+      : normalizedPath.substring(slashIndex + 1);
 }

@@ -261,51 +261,168 @@ class _FileMessageContent extends StatefulWidget {
 
 enum _FileDownloadStatus { idle, choosingLocation, downloading, saved, failed }
 
-class _FileMessageContentState extends State<_FileMessageContent> {
+/// Saves one message attachment: desktop asks where to put it, mobile
+/// downloads to a temporary file and hands it to the platform exporter.
+/// Shared by file bubbles and videos in the room media grid.
+class _MessageFileDownload extends ChangeNotifier {
+  final String roomId;
+  final String source;
+  final String fileName;
+  final String mimeType;
+
   _FileDownloadStatus _status = _FileDownloadStatus.idle;
   int? _requestId;
   String? _savePath;
   bool _usesTemporaryDownload = false;
   String? _error;
+  bool _isDisposed = false;
 
-  Future<void> _handleDownloadResult({
+  _MessageFileDownload({
+    required this.roomId,
+    required this.source,
+    required String? fileName,
+    required String? mimeType,
+  }) : fileName = _safeFileName(fileName),
+       mimeType = mimeType ?? 'application/octet-stream';
+
+  _FileDownloadStatus get status => _status;
+
+  bool get isBusy =>
+      _status == _FileDownloadStatus.choosingLocation ||
+      _status == _FileDownloadStatus.downloading;
+
+  /// Why the last attempt failed, worded for the user.
+  String? get error => _error;
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    super.dispose();
+  }
+
+  void _update(_FileDownloadStatus status, {String? error}) {
+    if (_isDisposed) {
+      return;
+    }
+    _status = status;
+    _error = error;
+    notifyListeners();
+  }
+
+  Future<void> start(BuildContext context) async {
+    if (isBusy) {
+      return;
+    }
+    _update(_FileDownloadStatus.choosingLocation);
+    try {
+      final requestId = _nextFileTransferRequestId();
+      final isMobile = switch (defaultTargetPlatform) {
+        TargetPlatform.android || TargetPlatform.iOS => true,
+        _ => false,
+      };
+      String destinationPath;
+      if (isMobile) {
+        final temporaryDirectory = await getTemporaryDirectory();
+        final downloadDirectory = Directory(
+          '${temporaryDirectory.path}${Platform.pathSeparator}meteor-downloads',
+        );
+        await downloadDirectory.create(recursive: true);
+        final requestDirectory = Directory(
+          '${downloadDirectory.path}${Platform.pathSeparator}$requestId',
+        );
+        await requestDirectory.create();
+        destinationPath =
+            '${requestDirectory.path}${Platform.pathSeparator}$fileName';
+      } else {
+        if (!context.mounted) {
+          return;
+        }
+        final location = await file_selector.getSaveLocation(
+          suggestedName: fileName,
+          confirmButtonText: context.l10n.save,
+          canCreateDirectories: true,
+        );
+        if (!context.mounted) {
+          return;
+        }
+        if (location == null) {
+          _update(_FileDownloadStatus.idle);
+          return;
+        }
+        destinationPath = location.path;
+      }
+      if (!context.mounted) {
+        return;
+      }
+      _requestId = requestId;
+      _savePath = destinationPath;
+      _usesTemporaryDownload = isMobile;
+      _update(_FileDownloadStatus.downloading);
+      HubException? downloadError;
+      try {
+        await Hub.saveMessageFile(
+          roomId: roomId,
+          fileSource: source,
+          destinationPath: destinationPath,
+          fileName: fileName,
+          mimeType: mimeType,
+        );
+      } on HubException catch (error) {
+        downloadError = error;
+      }
+      if (!context.mounted) {
+        return;
+      }
+      await _handleDownloadResult(
+        context,
+        requestId: requestId,
+        path: destinationPath,
+        error: downloadError,
+      );
+    } catch (error) {
+      if (context.mounted) {
+        _update(
+          _FileDownloadStatus.failed,
+          error: context.l10n.messageFileChooseLocationFailed,
+        );
+      }
+    }
+  }
+
+  Future<void> _handleDownloadResult(
+    BuildContext context, {
     required int requestId,
     required String path,
     required HubException? error,
   }) async {
-    if (!mounted || requestId != _requestId || path != _savePath) {
+    if (_isDisposed || requestId != _requestId || path != _savePath) {
       return;
     }
     if (error != null) {
-      setState(() {
-        _status = _FileDownloadStatus.failed;
-        _error = hubErrorMessage(
+      _update(
+        _FileDownloadStatus.failed,
+        error: hubErrorMessage(
           context.l10n,
           context.l10n.messageFileSaveFailed,
           error,
-        );
-      });
+        ),
+      );
       await _deleteTemporaryDownload(path);
       return;
     }
 
+    final failedMessage = context.l10n.messageFileSaveFailed;
     try {
       var saved = true;
       if (_usesTemporaryDownload) {
         saved = await _exportDownloadedFile(
           sourcePath: path,
-          fileName: _safeFileName(widget.message.fileName),
-          mimeType: widget.message.fileMimeType ?? 'application/octet-stream',
+          fileName: fileName,
+          mimeType: mimeType,
         );
       }
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _status = saved ? _FileDownloadStatus.saved : _FileDownloadStatus.idle;
-        _error = null;
-      });
-      if (saved) {
+      _update(saved ? _FileDownloadStatus.saved : _FileDownloadStatus.idle);
+      if (saved && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -317,12 +434,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
         );
       }
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _status = _FileDownloadStatus.failed;
-          _error = context.l10n.messageFileSaveFailed;
-        });
-      }
+      _update(_FileDownloadStatus.failed, error: failedMessage);
     } finally {
       await _deleteTemporaryDownload(path);
     }
@@ -342,90 +454,48 @@ class _FileMessageContentState extends State<_FileMessageContent> {
       }
     } catch (_) {}
   }
+}
 
-  Future<void> _download() async {
-    if (_status == _FileDownloadStatus.choosingLocation ||
-        _status == _FileDownloadStatus.downloading) {
-      return;
+class _FileMessageContentState extends State<_FileMessageContent> {
+  _MessageFileDownload? _download;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncDownload();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FileMessageContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.message.fileSource != widget.message.fileSource) {
+      _syncDownload();
     }
+  }
+
+  @override
+  void dispose() {
+    _download?.dispose();
+    super.dispose();
+  }
+
+  void _syncDownload() {
+    _download?.dispose();
     final source = widget.message.fileSource;
-    if (source == null) {
-      return;
-    }
-    setState(() {
-      _status = _FileDownloadStatus.choosingLocation;
-      _error = null;
-    });
-    try {
-      final requestId = _nextFileTransferRequestId();
-      final isMobile = switch (defaultTargetPlatform) {
-        TargetPlatform.android || TargetPlatform.iOS => true,
-        _ => false,
-      };
-      String destinationPath;
-      if (isMobile) {
-        final temporaryDirectory = await getTemporaryDirectory();
-        final downloadDirectory = Directory(
-          '${temporaryDirectory.path}${Platform.pathSeparator}meteor-downloads',
-        );
-        await downloadDirectory.create(recursive: true);
-        final requestDirectory = Directory(
-          '${downloadDirectory.path}${Platform.pathSeparator}$requestId',
-        );
-        await requestDirectory.create();
-        destinationPath =
-            '${requestDirectory.path}${Platform.pathSeparator}'
-            '${_safeFileName(widget.message.fileName)}';
-      } else {
-        final location = await file_selector.getSaveLocation(
-          suggestedName: _safeFileName(widget.message.fileName),
-          confirmButtonText: context.l10n.save,
-          canCreateDirectories: true,
-        );
-        if (!mounted) {
-          return;
-        }
-        if (location == null) {
-          setState(() {
-            _status = _FileDownloadStatus.idle;
-          });
-          return;
-        }
-        destinationPath = location.path;
-      }
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _status = _FileDownloadStatus.downloading;
-        _requestId = requestId;
-        _savePath = destinationPath;
-        _usesTemporaryDownload = isMobile;
-      });
-      HubException? downloadError;
-      try {
-        await Hub.saveMessageFile(
-          roomId: widget.roomId,
-          fileSource: source,
-          destinationPath: destinationPath,
-          fileName: _safeFileName(widget.message.fileName),
-          mimeType: widget.message.fileMimeType ?? 'application/octet-stream',
-        );
-      } on HubException catch (error) {
-        downloadError = error;
-      }
-      await _handleDownloadResult(
-        requestId: requestId,
-        path: destinationPath,
-        error: downloadError,
-      );
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _status = _FileDownloadStatus.failed;
-          _error = context.l10n.messageFileChooseLocationFailed;
-        });
-      }
+    _download = source == null
+        ? null
+        : (_MessageFileDownload(
+            roomId: widget.roomId,
+            source: source,
+            fileName: widget.message.fileName,
+            mimeType: widget.message.fileMimeType,
+          )..addListener(_handleDownloadChanged));
+  }
+
+  void _handleDownloadChanged() {
+    if (mounted) {
+      setState(() {});
     }
   }
 
@@ -445,7 +515,9 @@ class _FileMessageContentState extends State<_FileMessageContent> {
         : colorScheme.onPrimaryContainer;
     final fileName = _safeFileName(widget.message.fileName);
     final l10n = context.l10n;
-    final statusLabel = switch (_status) {
+    final download = _download;
+    final status = download?.status ?? _FileDownloadStatus.idle;
+    final statusLabel = switch (status) {
       _FileDownloadStatus.choosingLocation => l10n.messageFileChoosingLocation,
       _FileDownloadStatus.downloading => l10n.messageFileDownloading,
       _FileDownloadStatus.saved => l10n.messageFileSavedStatus,
@@ -461,11 +533,11 @@ class _FileMessageContentState extends State<_FileMessageContent> {
           button: true,
           label: l10n.messageFileDownload(fileName),
           child: Tooltip(
-            message: _error ?? fileName,
+            message: download?.error ?? fileName,
             child: MouseRegion(
               cursor: SystemMouseCursors.click,
               child: InkWell(
-                onTap: _download,
+                onTap: download == null ? null : () => download.start(context),
                 borderRadius: BorderRadius.circular(10),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
@@ -485,7 +557,7 @@ class _FileMessageContentState extends State<_FileMessageContent> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      _FileDownloadAction(status: _status, color: foreground),
+                      _FileDownloadAction(status: status, color: foreground),
                     ],
                   ),
                 ),
