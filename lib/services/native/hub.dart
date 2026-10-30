@@ -371,6 +371,10 @@ abstract final class Hub {
     'searchBackwardsLimit': searchBackwardsLimit,
   }, MessageSearchPage.fromJson);
 
+  /// Stops the room's in-flight search from backfilling further history.
+  static Future<void> cancelMessageSearch(String roomId) =>
+      _call('message_search_cancel', {'roomId': roomId});
+
   static Future<RoomMediaPage> roomMediaPage({
     required String roomId,
     String? anchorMessageId,

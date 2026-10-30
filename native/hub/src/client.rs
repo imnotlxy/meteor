@@ -1,6 +1,7 @@
 //! Matrix client facade grouped by domain-specific modules.
 
 mod account;
+mod backwards_pagination;
 mod blurhash;
 mod devices;
 mod discovery;
@@ -23,6 +24,8 @@ mod session_validity;
 mod spaces;
 mod spoilers;
 mod sync;
+#[cfg(test)]
+mod test_homeserver;
 mod threads;
 mod timeline;
 mod timeline_projection;
@@ -80,7 +83,7 @@ pub use timeline::{
     TimelineTarget, close_timeline, load_next_room_messages, load_previous_room_messages,
     open_focused_timeline, open_room_timeline, retry_room_decryption,
 };
-pub use timeline_queries::{load_room_media_page, search_room_messages};
+pub use timeline_queries::{cancel_message_search, load_room_media_page, search_room_messages};
 pub use verification::{
     accept_pending_sas_verification, cancel_pending_sas_verification, cancel_sas_verification,
     confirm_sas_verification, current_verification_status, enable_backup,

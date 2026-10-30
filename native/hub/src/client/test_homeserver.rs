@@ -1,0 +1,168 @@
+//! A minimal homeserver for tests that need a real SDK client and timeline:
+//! it answers `/versions` and `/sync` with one joined room, forwards
+//! `/messages` to the test, and rejects everything else with a 404.
+
+use matrix_sdk::{
+    Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
+    config::SyncSettings, ruma::owned_device_id, ruma::owned_user_id,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+pub(super) const ROOM_ID: &str = "!room:localhost";
+const OWN_USER_ID: &str = "@me:localhost";
+
+pub(super) fn text_event(event_id: &str, body: &str, timestamp: u64) -> Value {
+    json!({
+        "type": "m.room.message",
+        "sender": OWN_USER_ID,
+        "event_id": event_id,
+        "origin_server_ts": timestamp,
+        "content": { "msgtype": "m.text", "body": body },
+    })
+}
+
+type MessagesHandler = dyn Fn() -> Value + Send + Sync;
+
+/// Starts the server with `timeline` as the room's latest sync batch, logs
+/// a client in and syncs once.
+pub(super) async fn synced_client(
+    timeline: Vec<Value>,
+    messages: impl Fn() -> Value + Send + Sync + 'static,
+) -> Client {
+    let listener = match TcpListener::bind("127.0.0.1:0").await {
+        Ok(listener) => listener,
+        Err(error) => panic!("binding failed: {error:?}"),
+    };
+    let address = match listener.local_addr() {
+        Ok(address) => address,
+        Err(error) => panic!("reading the address failed: {error:?}"),
+    };
+    let sync = Arc::new(sync_response(timeline).to_string());
+    let messages: Arc<MessagesHandler> = Arc::new(messages);
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(serve(stream, sync.clone(), messages.clone()));
+        }
+    });
+
+    let client = match Client::builder()
+        .homeserver_url(format!("http://{address}"))
+        .build()
+        .await
+    {
+        Ok(client) => client,
+        Err(error) => panic!("building the client failed: {error:?}"),
+    };
+    let session = MatrixSession {
+        meta: SessionMeta {
+            user_id: owned_user_id!("@me:localhost"),
+            device_id: owned_device_id!("DEVICE"),
+        },
+        tokens: SessionTokens {
+            access_token: "token".to_owned(),
+            refresh_token: None,
+        },
+    };
+    if let Err(error) = client.restore_session(session).await {
+        panic!("restoring the session failed: {error:?}");
+    }
+    if let Err(error) = client.event_cache().subscribe() {
+        panic!("subscribing the event cache failed: {error:?}");
+    }
+    if let Err(error) = client.sync_once(SyncSettings::new()).await {
+        panic!("syncing failed: {error:?}");
+    }
+    client
+}
+
+fn sync_response(timeline: Vec<Value>) -> Value {
+    json!({
+        "next_batch": "s1",
+        "rooms": { "join": { ROOM_ID: {
+            "state": { "events": [
+                {
+                    "type": "m.room.create",
+                    "state_key": "",
+                    "sender": OWN_USER_ID,
+                    "event_id": "$create",
+                    "origin_server_ts": 1,
+                    "content": { "creator": OWN_USER_ID, "room_version": "10" },
+                },
+                {
+                    "type": "m.room.member",
+                    "state_key": OWN_USER_ID,
+                    "sender": OWN_USER_ID,
+                    "event_id": "$member",
+                    "origin_server_ts": 2,
+                    "content": { "membership": "join" },
+                },
+            ] },
+            "timeline": { "events": timeline, "limited": true, "prev_batch": "p0" },
+        } } },
+    })
+}
+
+async fn serve(mut stream: TcpStream, sync: Arc<String>, messages: Arc<MessagesHandler>) {
+    let mut buffer = Vec::new();
+    loop {
+        let Some(request_line) = read_request(&mut stream, &mut buffer).await else {
+            return;
+        };
+        let (status, body) = if request_line.contains("/_matrix/client/versions") {
+            ("200 OK", json!({ "versions": ["v1.11"] }).to_string())
+        } else if request_line.contains("/sync") {
+            ("200 OK", sync.to_string())
+        } else if request_line.contains("/messages") {
+            ("200 OK", messages().to_string())
+        } else {
+            (
+                "404 Not Found",
+                json!({ "errcode": "M_NOT_FOUND", "error": "not here" }).to_string(),
+            )
+        };
+        let response = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        if stream.write_all(response.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Reads one request, returns its request line and drops its body.
+async fn read_request(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<String> {
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break position + 4;
+        }
+        let read = stream.read(&mut chunk).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    };
+    let headers = String::from_utf8_lossy(&buffer[..header_end]).to_string();
+    let content_length = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while buffer.len() < header_end + content_length {
+        let read = stream.read(&mut chunk).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    buffer.drain(..header_end + content_length);
+    headers.lines().next().map(ToOwned::to_owned)
+}

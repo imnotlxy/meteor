@@ -1,6 +1,7 @@
 //! Room timeline lifecycle, subscriptions, incremental diffs, decryption, and pagination.
 
 use super::{
+    backwards_pagination::BackwardsPagination,
     pinned_messages::{self, pinned_event_id_set},
     reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
     rooms::{push_room_list_update, push_room_summary_update},
@@ -26,7 +27,7 @@ use futures_util::{
 use matrix_sdk::ruma::{OwnedEventId, UserId, api::error::ErrorKind};
 use matrix_sdk_ui::timeline::{
     Timeline, TimelineEventFocusThreadMode, TimelineFocus, TimelineItem,
-    TimelineReadReceiptTracking,
+    TimelineReadReceiptTracking, TimelineUniqueId,
 };
 use once_cell::sync::Lazy;
 use std::{
@@ -35,8 +36,13 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
-use tokio::{spawn, sync::RwLock, task::JoinHandle};
+use tokio::{
+    spawn,
+    sync::{RwLock, mpsc, oneshot},
+    task::JoinHandle,
+};
 
 /// Keyed by [`TimelineTarget::key`], so a room's main timeline, its open
 /// thread timelines and any focused timelines live side by side.
@@ -144,8 +150,8 @@ pub(super) struct RoomTimelineState {
     pub(super) messages: Arc<RwLock<Vec<ChatMessageData>>>,
     unable_to_decrypt_session_ids: Arc<RwLock<Vec<String>>>,
     is_downloading_room_keys: AtomicBool,
-    pub(super) reached_start: AtomicBool,
-    pub(super) is_paginating_backwards: AtomicBool,
+    pub(super) backwards_pagination: BackwardsPagination,
+    projection_flushes: mpsc::UnboundedSender<oneshot::Sender<Option<TimelineUniqueId>>>,
     /// Live timelines are always at the end; only focused ones paginate
     /// forwards.
     reached_end: AtomicBool,
@@ -157,6 +163,18 @@ pub(super) struct RoomTimelineState {
 }
 
 impl RoomTimelineState {
+    /// Waits until `messages` reflects every timeline change the SDK has
+    /// already published, e.g. right after a pagination. Returns the first
+    /// timeline item the projection shows, which tells how many older items
+    /// the SDK still holds back.
+    pub(super) async fn flush_projection(&self) -> Option<TimelineUniqueId> {
+        let (flushed, done) = oneshot::channel();
+        if self.projection_flushes.send(flushed).is_err() {
+            return None;
+        }
+        done.await.ok().flatten()
+    }
+
     fn abort_subscriptions(&self) {
         self.subscription.abort();
         if let Some(pinned_messages_subscription) = &self.pinned_messages_subscription {
@@ -377,6 +395,24 @@ async fn create_room_timeline(
     Ok(track_timeline(Arc::new(timeline), target).await)
 }
 
+#[cfg(test)]
+pub(super) async fn track_live_timeline_for_test(
+    room: &matrix_sdk::Room,
+) -> Arc<RoomTimelineState> {
+    let timeline = match matrix_sdk_ui::timeline::RoomExt::timeline_builder(room)
+        .build()
+        .await
+    {
+        Ok(timeline) => timeline,
+        Err(error) => panic!("building the timeline failed: {error:?}"),
+    };
+    track_timeline(
+        Arc::new(timeline),
+        TimelineTarget::room(room.room_id().as_str()),
+    )
+    .await
+}
+
 /// Gives an already built timeline a new identity, e.g. a focused timeline
 /// that turned out to show a thread.
 async fn rehome_timeline(
@@ -384,10 +420,9 @@ async fn rehome_timeline(
     target: TimelineTarget<'_>,
 ) -> Arc<RoomTimelineState> {
     let state = track_timeline(room_timeline.timeline.clone(), target).await;
-    state.reached_start.store(
-        room_timeline.reached_start.load(Ordering::Acquire),
-        Ordering::Release,
-    );
+    if room_timeline.backwards_pagination.reached_start() {
+        state.backwards_pagination.mark_reached_start();
+    }
     state.reached_end.store(
         room_timeline.reached_end.load(Ordering::Acquire),
         Ordering::Release,
@@ -433,10 +468,15 @@ async fn track_timeline(
     let stream_room_id = room_id.clone();
     let stream_key = key.clone();
     let stream_own_user_id = own_user_id.clone();
+    let (projection_flushes, mut flush_requests) =
+        mpsc::unbounded_channel::<oneshot::Sender<Option<TimelineUniqueId>>>();
 
     let subscription = spawn(async move {
         loop {
             let diffs = tokio::select! {
+                // Biased so a flush is answered only once every diff that is
+                // already waiting has been applied.
+                biased;
                 diffs = timeline_stream.next() => match diffs {
                     Some(diffs) => diffs,
                     None => break,
@@ -452,6 +492,10 @@ async fn track_timeline(
                         break;
                     }
                     Vec::new()
+                }
+                Some(flushed) = flush_requests.recv() => {
+                    let _ = flushed.send(items.first().map(|item| item.unique_id().clone()));
+                    continue;
                 }
             };
             // Pins, power levels and a paused send queue change flags on
@@ -530,8 +574,8 @@ async fn track_timeline(
         messages,
         unable_to_decrypt_session_ids,
         is_downloading_room_keys: AtomicBool::new(false),
-        reached_start: AtomicBool::new(false),
-        is_paginating_backwards: AtomicBool::new(false),
+        backwards_pagination: BackwardsPagination::default(),
+        projection_flushes,
         reached_end: AtomicBool::new(target.focused_event_id.is_none()),
         is_paginating_forwards: AtomicBool::new(false),
         pinned_messages,
@@ -969,31 +1013,96 @@ pub async fn load_previous_room_messages(
         return Err("Room timeline is not available".into());
     };
 
-    if room_timeline.reached_start.load(Ordering::Acquire) {
-        return Ok(true);
-    }
-
-    if room_timeline
-        .is_paginating_backwards
-        .swap(true, Ordering::AcqRel)
-    {
-        return Ok(room_timeline.reached_start.load(Ordering::Acquire));
-    }
-
     let event_limit = limit.clamp(1, 100) as u16;
-    let result = room_timeline.timeline.paginate_backwards(event_limit).await;
+    let timeline = room_timeline.timeline.clone();
     room_timeline
-        .is_paginating_backwards
-        .store(false, Ordering::Release);
+        .backwards_pagination
+        .paginate(
+            event_limit,
+            std::future::pending(),
+            |event_limit| async move { timeline.paginate_backwards(event_limit).await },
+        )
+        .await
+        .unwrap_or(Ok(false))
+        .map_err(|error| format!("Failed to load previous messages: {error}").into())
+}
 
-    match result {
-        Ok(reached_start) => {
-            if reached_start {
-                room_timeline.reached_start.store(true, Ordering::Release);
-            }
-            Ok(reached_start)
+/// How long a single pagination step waits for the timeline to show the
+/// events it loaded. Pages of only hidden events (reactions, edits, filtered
+/// state) never show up, so this bounds the wait instead of a guarantee.
+const PAGINATION_ABSORB_TIMEOUT: Duration = Duration::from_secs(1);
+const PAGINATION_ABSORB_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// One backwards pagination of a live timeline that sends at most one
+/// request and returns only once `messages` shows its result, so callers can
+/// scan the projection and budget or cancel between requests.
+///
+/// `Timeline::paginate_backwards` cannot be used here: once the history it
+/// holds back is shown, it keeps requesting while the server returns empty
+/// pages, and it returns before the loaded events reach the projection.
+pub(super) async fn paginate_backwards_once(
+    room_timeline: &RoomTimelineState,
+    batch_size: u16,
+) -> HubResult<bool> {
+    let timeline = &room_timeline.timeline;
+    let first_shown = room_timeline.flush_projection().await;
+    let items = timeline.items().await;
+    let held_back = match &first_shown {
+        Some(first_shown) => items
+            .iter()
+            .position(|item| item.unique_id() == first_shown)
+            .unwrap_or(0),
+        None => items.len(),
+    };
+    if held_back > 0 {
+        // Revealing at most the held back items never reaches the network.
+        let reveal = held_back.min(batch_size.into()) as u16;
+        timeline
+            .paginate_backwards(reveal)
+            .await
+            .map_err(|error| HubError::sdk("Failed to load previous messages", &error))?;
+        room_timeline.flush_projection().await;
+        return Ok(false);
+    }
+
+    let (room_event_cache, _drop_handles) = timeline
+        .room()
+        .event_cache()
+        .await
+        .map_err(|error| HubError::sdk("Failed to load previous messages", &error))?;
+    let outcome = room_event_cache
+        .pagination()
+        .run_backwards_once(batch_size)
+        .await
+        .map_err(|error| HubError::sdk("Failed to load previous messages", &error))?;
+    let loaded_event_ids = outcome
+        .events
+        .iter()
+        .filter_map(|event| event.event_id())
+        .collect::<HashSet<_>>();
+    wait_for_timeline_to_show_any(timeline, &loaded_event_ids).await;
+    room_timeline.flush_projection().await;
+    Ok(outcome.reached_start)
+}
+
+/// The timeline applies event cache updates in its own task, after the
+/// pagination returned. One loaded event showing up means that update has
+/// been applied as a whole.
+async fn wait_for_timeline_to_show_any(timeline: &Timeline, event_ids: &HashSet<OwnedEventId>) {
+    if event_ids.is_empty() {
+        return;
+    }
+    let deadline = tokio::time::Instant::now() + PAGINATION_ABSORB_TIMEOUT;
+    loop {
+        let shown = timeline.items().await.iter().any(|item| {
+            item.as_event()
+                .and_then(|event| event.event_id())
+                .is_some_and(|event_id| event_ids.contains(event_id))
+        });
+        if shown || tokio::time::Instant::now() >= deadline {
+            return;
         }
-        Err(error) => Err(format!("Failed to load previous messages: {error}").into()),
+        tokio::time::sleep(PAGINATION_ABSORB_POLL_INTERVAL).await;
     }
 }
 

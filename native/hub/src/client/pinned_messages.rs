@@ -254,58 +254,8 @@ fn resolve_pinned_messages(
 #[cfg(test)]
 mod tests {
     use super::resolve_pinned_messages;
-    use crate::dto::{ChatMessageData, MessagePreviewData, PinnedMessageData};
+    use crate::dto::{ChatMessageData, PinnedMessageData, test_chat_message as message};
     use std::collections::HashMap;
-
-    fn message(event_id: &str, body: &str) -> ChatMessageData {
-        ChatMessageData {
-            id: format!("id-{event_id}"),
-            event_id: Some(event_id.to_owned()),
-            is_system: false,
-            sender_id: "@alice:localhost".to_owned(),
-            sender_name: "Alice".to_owned(),
-            sender_avatar_url: None,
-            body: body.to_owned(),
-            room_event: None,
-            is_unable_to_decrypt: false,
-            formatted_body: None,
-            image_source: None,
-            image_thumbnail_source: None,
-            image_blurhash: None,
-            image_width: None,
-            image_height: None,
-            is_sticker: false,
-            is_spoiler: false,
-            spoiler_reason: None,
-            audio_source: None,
-            audio_mime_type: None,
-            audio_duration_millis: None,
-            audio_size: None,
-            audio_waveform: Vec::new(),
-            is_voice_message: false,
-            file_source: None,
-            file_name: None,
-            file_mime_type: None,
-            file_size: None,
-            poll: None,
-            timestamp_millis: 0,
-            is_me: false,
-            can_delete: false,
-            can_edit: false,
-            can_forward: false,
-            is_pinned: false,
-            can_pin: true,
-            is_edited: false,
-            reactions: Vec::new(),
-            read_receipt_user_ids: Vec::new(),
-            reply_to_event_id: None,
-            thread_summary: None,
-            send_state: None,
-            transaction_id: None,
-            preview: MessagePreviewData::Message,
-            is_highlighted: false,
-        }
-    }
 
     fn loaded(
         event_id: &str,

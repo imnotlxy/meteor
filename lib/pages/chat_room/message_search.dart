@@ -82,10 +82,19 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   void dispose() {
     _debounce?.cancel();
     _highlightReveal.dispose();
+    _cancelInFlightSearch();
     _scrollController.removeListener(_loadMoreIfNearBottom);
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// The native search keeps backfilling history until it finishes, so stop
+  /// it once its result can no longer be shown.
+  void _cancelInFlightSearch() {
+    if (_activeRequestId != null) {
+      Hub.cancelMessageSearch(widget.roomId).ignore();
+    }
   }
 
   void _onQueryChanged(String value) {
@@ -93,6 +102,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     _debounce?.cancel();
     _highlightedIndex = null;
     _highlightReveal.resetToTop();
+    _cancelInFlightSearch();
 
     if (query.isEmpty) {
       setState(() {
@@ -143,6 +153,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   void _clearQuery() {
     _searchController.clear();
     _debounce?.cancel();
+    _cancelInFlightSearch();
     setState(() {
       _query = '';
       _error = null;
@@ -239,6 +250,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     }
 
     setState(() {
+      _activeRequestId = null;
       _isSearching = false;
       _isLoadingMore = false;
 

@@ -244,6 +244,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 reached_start,
             })
         }
+        "message_search_cancel" => {
+            let a: RoomArgs = parse(args)?;
+            client::cancel_message_search(&a.room_id);
+            unit()
+        }
         "room_media_page" => {
             let a: RoomMediaPageArgs = parse(args)?;
             let page = client::load_room_media_page(
