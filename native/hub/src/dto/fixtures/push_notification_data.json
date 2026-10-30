@@ -1,0 +1,388 @@
+[
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "text",
+      "body": "hi :wave:",
+      "spans": [
+        {
+          "type": "text",
+          "text": "hi "
+        },
+        {
+          "type": "emoticon",
+          "url": "mxc://localhost/wave",
+          "shortcode": ":wave:"
+        }
+      ]
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "image",
+      "caption": "Sunset",
+      "thumbnail": {
+        "source": "{\"url\":\"mxc://localhost/image\"}",
+        "thumbnailSource": "{\"url\":\"mxc://localhost/thumbnail\"}",
+        "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        "isSpoiler": false
+      }
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "video",
+      "caption": null,
+      "thumbnail": null
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "audio"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "voiceMessage"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "file",
+      "name": "report.pdf"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "sticker",
+      "body": "👍",
+      "thumbnail": {
+        "source": "{\"url\":\"mxc://localhost/image\"}",
+        "thumbnailSource": "{\"url\":\"mxc://localhost/thumbnail\"}",
+        "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        "isSpoiler": false
+      }
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "poll",
+      "question": "Lunch?"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "unableToDecrypt"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "encrypted"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "deleted"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "incomingCall"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "sending"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "invitation"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "message"
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": "Lounge",
+    "roomAvatarUrl": "mxc://localhost/room",
+    "roomAvatarPath": "/data/meteor/push_avatars/room.png",
+    "isDirect": false,
+    "senderId": "@alice:localhost",
+    "senderName": "Alice",
+    "preview": {
+      "type": "roomEvent",
+      "event": {
+        "kind": "memberJoined",
+        "senderName": "Alice",
+        "senderIsMe": false,
+        "targetName": "Alice",
+        "targetIsMe": false,
+        "value": null,
+        "previousValue": null
+      }
+    },
+    "isMention": true,
+    "isNoisy": true,
+    "error": null
+  },
+  {
+    "status": "event",
+    "roomId": "!direct:localhost",
+    "eventId": "$event",
+    "roomName": null,
+    "roomAvatarUrl": null,
+    "roomAvatarPath": null,
+    "isDirect": true,
+    "senderId": null,
+    "senderName": null,
+    "preview": null,
+    "isMention": false,
+    "isNoisy": false,
+    "error": null
+  },
+  {
+    "status": "notFound",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": null,
+    "roomAvatarUrl": null,
+    "roomAvatarPath": null,
+    "isDirect": false,
+    "senderId": null,
+    "senderName": null,
+    "preview": null,
+    "isMention": false,
+    "isNoisy": false,
+    "error": null
+  },
+  {
+    "status": "filteredOut",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": null,
+    "roomAvatarUrl": null,
+    "roomAvatarPath": null,
+    "isDirect": false,
+    "senderId": null,
+    "senderName": null,
+    "preview": null,
+    "isMention": false,
+    "isNoisy": false,
+    "error": null
+  },
+  {
+    "status": "redacted",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": null,
+    "roomAvatarUrl": null,
+    "roomAvatarPath": null,
+    "isDirect": false,
+    "senderId": null,
+    "senderName": null,
+    "preview": null,
+    "isMention": false,
+    "isNoisy": false,
+    "error": null
+  },
+  {
+    "status": "failed",
+    "roomId": "!room:localhost",
+    "eventId": "$event",
+    "roomName": null,
+    "roomAvatarUrl": null,
+    "roomAvatarPath": null,
+    "isDirect": false,
+    "senderId": null,
+    "senderName": null,
+    "preview": null,
+    "isMention": false,
+    "isNoisy": false,
+    "error": "timed out"
+  }
+]

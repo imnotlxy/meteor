@@ -8,9 +8,6 @@ import UserNotifications
 /// If anything fails within the time budget the gateway's fallback content is
 /// delivered unchanged.
 class NotificationService: UNNotificationServiceExtension {
-  private static let appGroupIdentifier = "group.cc.lxy.meteor"
-  private static let dataDirectoryName = "meteor"
-
   private let workQueue = DispatchQueue(label: "cc.lxy.meteor.nse", qos: .userInitiated)
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
@@ -27,7 +24,7 @@ class NotificationService: UNNotificationServiceExtension {
       let content,
       let roomId = request.content.userInfo["room_id"] as? String,
       let eventId = request.content.userInfo["event_id"] as? String,
-      let dataDirectory = Self.dataDirectory()
+      let dataDirectory = MeteorHub.dataDirectory()
     else {
       deliver(request.content)
       return
@@ -86,67 +83,5 @@ class NotificationService: UNNotificationServiceExtension {
     }
     contentHandler = nil
     handler(content)
-  }
-
-  private static func dataDirectory() -> String? {
-    FileManager.default
-      .containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)?
-      .appendingPathComponent(dataDirectoryName)
-      .path
-  }
-}
-
-/// Decoded `PushNotificationData` from `native/hub/src/dto/push.rs`.
-struct ResolvedNotification: Decodable {
-  enum Status: String, Decodable {
-    case event
-    case notFound
-    case filteredOut
-    case redacted
-    case failed
-  }
-
-  let status: Status
-  let roomName: String?
-  let senderId: String?
-  let senderName: String?
-  let body: String?
-  let isDirect: Bool
-  let isMention: Bool
-  let isNoisy: Bool
-
-  var displayTitle: String {
-    let name = roomName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return name.isEmpty ? "Meteor" : name
-  }
-
-  /// Mirrors `PushNotificationContent.displayBody` in Dart: the sender is
-  /// prefixed in group rooms and omitted in direct chats.
-  var displayBody: String {
-    let trimmedBody = body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let preview = trimmedBody.isEmpty ? "New message" : trimmedBody
-    let sender = (senderName ?? senderId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let withSender: String
-    if isDirect || sender.isEmpty || sender == displayTitle {
-      withSender = preview
-    } else {
-      withSender = "\(sender): \(preview)"
-    }
-    return isMention ? "@ \(withSender)" : withSender
-  }
-}
-
-enum MeteorHub {
-  static func fetchNotification(
-    dataDirectory: String,
-    roomId: String,
-    eventId: String
-  ) -> ResolvedNotification? {
-    guard let raw = meteor_fetch_notification(dataDirectory, roomId, eventId) else {
-      return nil
-    }
-    defer { meteor_string_free(raw) }
-    let json = Data(String(cString: raw).utf8)
-    return try? JSONDecoder().decode(ResolvedNotification.self, from: json)
   }
 }

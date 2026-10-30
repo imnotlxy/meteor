@@ -13,9 +13,6 @@ import UserNotifications
 /// Notification (`INSendMessageIntent`) so iOS renders the avatar in place of
 /// the app icon.
 class NotificationService: UNNotificationServiceExtension {
-  private static let appGroupIdentifier = "group.cc.lxy.meteor"
-  private static let dataDirectoryName = "meteor"
-
   private let workQueue = DispatchQueue(label: "cc.lxy.meteor.nse", qos: .userInitiated)
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
@@ -32,7 +29,7 @@ class NotificationService: UNNotificationServiceExtension {
       let content,
       let roomId = request.content.userInfo["room_id"] as? String,
       let eventId = request.content.userInfo["event_id"] as? String,
-      let dataDirectory = Self.dataDirectory()
+      let dataDirectory = MeteorHub.dataDirectory()
     else {
       deliver(request.content)
       return
@@ -159,68 +156,9 @@ class NotificationService: UNNotificationServiceExtension {
     content.body = resolved.messagePreview
     return try? content.updating(from: intent)
   }
-
-  private static func dataDirectory() -> String? {
-    FileManager.default
-      .containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)?
-      .appendingPathComponent(dataDirectoryName)
-      .path
-  }
 }
 
-/// Decoded `PushNotificationData` from `native/hub/src/dto/push.rs`.
-struct ResolvedNotification: Decodable {
-  enum Status: String, Decodable {
-    case event
-    case notFound
-    case filteredOut
-    case redacted
-    case failed
-  }
-
-  let status: Status
-  let roomId: String
-  let roomName: String?
-  let roomAvatarPath: String?
-  let senderId: String?
-  let senderName: String?
-  let body: String?
-  let isDirect: Bool
-  let isMention: Bool
-  let isNoisy: Bool
-
-  var displayTitle: String {
-    let name = roomName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return name.isEmpty ? "Meteor" : name
-  }
-
-  var displaySender: String {
-    let sender = (senderName ?? senderId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    return sender.isEmpty ? displayTitle : sender
-  }
-
-  /// The message itself, without any sender attribution.
-  var messagePreview: String {
-    let trimmedBody = body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let preview = trimmedBody.isEmpty ? "New message" : trimmedBody
-    return isMention ? "@ \(preview)" : preview
-  }
-
-  /// Mirrors `PushNotificationContent.displayBody` in Dart: the sender is
-  /// prefixed in group rooms and omitted in direct chats.
-  var displayBody: String {
-    let trimmedBody = body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let preview = trimmedBody.isEmpty ? "New message" : trimmedBody
-    let sender = (senderName ?? senderId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let withSender: String
-    if isDirect || sender.isEmpty || sender == displayTitle {
-      withSender = preview
-    } else {
-      withSender = "\(sender): \(preview)"
-    }
-    return isMention ? "@ \(withSender)" : withSender
-  }
-
+extension ResolvedNotification {
   /// Thumbnail cached by the Rust hub in the shared App Group container.
   var roomAvatarImage: INImage? {
     guard
@@ -231,20 +169,5 @@ struct ResolvedNotification: Decodable {
       return nil
     }
     return INImage(imageData: data)
-  }
-}
-
-enum MeteorHub {
-  static func fetchNotification(
-    dataDirectory: String,
-    roomId: String,
-    eventId: String
-  ) -> ResolvedNotification? {
-    guard let raw = meteor_fetch_notification(dataDirectory, roomId, eventId) else {
-      return nil
-    }
-    defer { meteor_string_free(raw) }
-    let json = Data(String(cString: raw).utf8)
-    return try? JSONDecoder().decode(ResolvedNotification.self, from: json)
   }
 }

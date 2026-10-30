@@ -76,3 +76,165 @@ impl PushNotificationData {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PushNotificationData, PushNotificationStatus};
+    use crate::dto::{
+        MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData, RoomEventData, RoomEventKind,
+    };
+    use std::collections::HashSet;
+
+    /// Golden JSON shared with the Swift contract test
+    /// (`test/services/push/notification_service_contract_test.dart`), which
+    /// checks every key the Notification Service Extensions read against it.
+    const GOLDEN: &str = include_str!("fixtures/push_notification_data.json");
+
+    /// Exhaustive so a new variant fails to compile here until it gets a
+    /// sample in [`previews`] and the golden JSON.
+    fn preview_type(preview: &MessagePreviewData) -> &'static str {
+        match preview {
+            MessagePreviewData::Text { .. } => "text",
+            MessagePreviewData::Image { .. } => "image",
+            MessagePreviewData::Video { .. } => "video",
+            MessagePreviewData::Audio => "audio",
+            MessagePreviewData::VoiceMessage => "voiceMessage",
+            MessagePreviewData::File { .. } => "file",
+            MessagePreviewData::Sticker { .. } => "sticker",
+            MessagePreviewData::Poll { .. } => "poll",
+            MessagePreviewData::UnableToDecrypt => "unableToDecrypt",
+            MessagePreviewData::Encrypted => "encrypted",
+            MessagePreviewData::Deleted => "deleted",
+            MessagePreviewData::IncomingCall => "incomingCall",
+            MessagePreviewData::Sending => "sending",
+            MessagePreviewData::Invitation => "invitation",
+            MessagePreviewData::Message => "message",
+            MessagePreviewData::RoomEvent { .. } => "roomEvent",
+        }
+    }
+
+    fn thumbnail() -> PreviewThumbnailData {
+        PreviewThumbnailData {
+            source: r#"{"url":"mxc://localhost/image"}"#.to_owned(),
+            thumbnail_source: Some(r#"{"url":"mxc://localhost/thumbnail"}"#.to_owned()),
+            blurhash: Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".to_owned()),
+            is_spoiler: false,
+        }
+    }
+
+    fn previews() -> Vec<MessagePreviewData> {
+        vec![
+            MessagePreviewData::Text {
+                body: "hi :wave:".to_owned(),
+                spans: vec![
+                    PreviewTextSpanData::Text {
+                        text: "hi ".to_owned(),
+                    },
+                    PreviewTextSpanData::Emoticon {
+                        url: "mxc://localhost/wave".to_owned(),
+                        shortcode: ":wave:".to_owned(),
+                    },
+                ],
+            },
+            MessagePreviewData::Image {
+                caption: Some("Sunset".to_owned()),
+                thumbnail: Some(thumbnail()),
+            },
+            MessagePreviewData::Video {
+                caption: None,
+                thumbnail: None,
+            },
+            MessagePreviewData::Audio,
+            MessagePreviewData::VoiceMessage,
+            MessagePreviewData::File {
+                name: "report.pdf".to_owned(),
+            },
+            MessagePreviewData::Sticker {
+                body: Some("👍".to_owned()),
+                thumbnail: Some(thumbnail()),
+            },
+            MessagePreviewData::Poll {
+                question: "Lunch?".to_owned(),
+            },
+            MessagePreviewData::UnableToDecrypt,
+            MessagePreviewData::Encrypted,
+            MessagePreviewData::Deleted,
+            MessagePreviewData::IncomingCall,
+            MessagePreviewData::Sending,
+            MessagePreviewData::Invitation,
+            MessagePreviewData::Message,
+            MessagePreviewData::RoomEvent {
+                event: RoomEventData {
+                    kind: RoomEventKind::MemberJoined,
+                    sender_name: "Alice".to_owned(),
+                    sender_is_me: false,
+                    target_name: Some("Alice".to_owned()),
+                    target_is_me: false,
+                    value: None,
+                    previous_value: None,
+                },
+            },
+        ]
+    }
+
+    fn event(preview: MessagePreviewData) -> PushNotificationData {
+        PushNotificationData {
+            room_name: Some("Lounge".to_owned()),
+            room_avatar_url: Some("mxc://localhost/room".to_owned()),
+            room_avatar_path: Some("/data/meteor/push_avatars/room.png".to_owned()),
+            sender_id: Some("@alice:localhost".to_owned()),
+            sender_name: Some("Alice".to_owned()),
+            preview: Some(preview),
+            is_mention: true,
+            is_noisy: true,
+            ..PushNotificationData::empty(
+                PushNotificationStatus::Event,
+                "!room:localhost",
+                "$event",
+            )
+        }
+    }
+
+    fn samples() -> Vec<PushNotificationData> {
+        let mut samples: Vec<_> = previews().into_iter().map(event).collect();
+        samples.push(PushNotificationData {
+            is_direct: true,
+            ..PushNotificationData::empty(
+                PushNotificationStatus::Event,
+                "!direct:localhost",
+                "$event",
+            )
+        });
+        for status in [
+            PushNotificationStatus::NotFound,
+            PushNotificationStatus::FilteredOut,
+            PushNotificationStatus::Redacted,
+        ] {
+            samples.push(PushNotificationData::empty(
+                status,
+                "!room:localhost",
+                "$event",
+            ));
+        }
+        samples.push(PushNotificationData::failed(
+            "!room:localhost",
+            "$event",
+            "timed out",
+        ));
+        samples
+    }
+
+    #[test]
+    fn samples_cover_every_preview_variant_once() {
+        let previews = previews();
+        let types: HashSet<_> = previews.iter().map(preview_type).collect();
+        assert_eq!(types.len(), previews.len());
+    }
+
+    #[test]
+    fn push_notifications_serialize_like_the_golden_json() -> Result<(), serde_json::Error> {
+        let golden: serde_json::Value = serde_json::from_str(GOLDEN)?;
+        assert_eq!(serde_json::to_value(samples())?, golden);
+        Ok(())
+    }
+}
