@@ -34,6 +34,10 @@ class _FakeNative extends MeteorNative {
     avatar: true,
   );
   String roomName = 'Design team';
+
+  /// Whether the room has a name of its own rather than one computed from
+  /// its members.
+  bool hasExplicitName = true;
   String? topic = 'Old topic';
   bool isDirect = false;
   String? avatarUrl = 'mxc://localhost/room';
@@ -78,7 +82,7 @@ class _FakeNative extends MeteorNative {
         'room_details' => jsonEncode({
           'id': _roomId,
           'name': detailsName,
-          'explicitName': detailsName,
+          'explicitName': hasExplicitName ? detailsName : null,
           'topic': topic,
           'avatarUrl': avatarUrl,
           'roomAvatarUrl': roomAvatarUrl,
@@ -388,7 +392,9 @@ void main() {
       ]);
     });
 
-    testWidgets('an empty name cannot be saved', (tester) async {
+    testWidgets('clearing the name falls back to the computed one', (
+      tester,
+    ) async {
       await tester.pumpWidget(_app());
       await tester.pumpAndSettle();
       await tester.tap(_editButton);
@@ -396,14 +402,51 @@ void main() {
 
       await tester.enterText(_nameField, '   ');
       await tester.pump();
+      native
+        ..roomName = 'Alice and Bob'
+        ..hasExplicitName = false;
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
 
-      expect(find.text('Enter a room name'), findsOneWidget);
+      expect(native.profileCommands, [
+        {'command': 'set_room_name', 'roomId': _roomId, 'name': ''},
+      ]);
+      expect(find.byType(EditRoomProfileDialog), findsNothing);
+      expect(find.text('Alice and Bob'), findsWidgets);
+      expect(find.text('Design team'), findsNothing);
+    });
+
+    testWidgets('a room without a name of its own sends no empty name', (
+      tester,
+    ) async {
+      native
+        ..roomName = 'Alice and Bob'
+        ..hasExplicitName = false;
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      await tester.tap(_editButton);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TextField>(_nameField).controller?.text, isEmpty);
+      expect(
+        tester.widget<TextField>(_nameField).decoration?.hintText,
+        'Alice and Bob',
+      );
       expect(
         tester
             .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
             .onPressed,
         isNull,
       );
+
+      await tester.enterText(_topicField, 'New topic');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(native.profileCommands, [
+        {'command': 'set_room_topic', 'roomId': _roomId, 'topic': 'New topic'},
+      ]);
     });
 
     testWidgets('removes the avatar', (tester) async {

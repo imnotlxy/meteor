@@ -213,6 +213,9 @@ abstract final class Hub {
   /// Throws a [HubErrorCode.forbidden] error when the caller's power level no
   /// longer allows the change. Each of these resolves once sync has delivered
   /// the change, or after a short wait if sync is slow.
+  ///
+  /// An empty [name] removes the room's own name, leaving one computed from
+  /// its members.
   static Future<void> setRoomName(String roomId, String name) =>
       _call('set_room_name', {'roomId': roomId, 'name': name});
 

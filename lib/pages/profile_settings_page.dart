@@ -3,13 +3,15 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/services/avatar_image_picker.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 /// Lets the signed-in user update their Matrix profile name and avatar.
 class ProfileSettingsPage extends StatefulWidget {
@@ -31,6 +33,8 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
   bool _isLoading = true;
   bool _isSaving = false;
   bool _isPickingAvatar = false;
+  String? _avatarError;
+  String? _saveError;
 
   @override
   void initState() {
@@ -98,7 +102,8 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                   isAvatarRemovalPending: _isAvatarRemovalPending,
                   isLoading: _isLoading,
                   isPickingAvatar: _isPickingAvatar,
-                  onAvatarTap: _pickAvatarFromGallery,
+                  avatarError: _avatarError,
+                  onPickAvatar: _isSaving ? null : _pickAvatarFromGallery,
                   onRemoveAvatar: _canRemoveAvatar && !_isSaving
                       ? _removeAvatar
                       : null,
@@ -128,6 +133,10 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                   title: l10n.profileTipTitle,
                   body: l10n.profileTipBody,
                 ),
+                if (_saveError case final saveError?) ...[
+                  const SizedBox(height: 16),
+                  InlineError(saveError),
+                ],
                 const SizedBox(height: 24),
                 FilledButton.icon(
                   onPressed: _canSave ? _saveProfile : null,
@@ -204,39 +213,33 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
     setState(() {
       _isPickingAvatar = true;
+      _avatarError = null;
     });
-
-    try {
-      final avatar = await pickAvatarImage(context, _avatarPicker);
-      if (!mounted || avatar == null) {
-        return;
-      }
-
-      setState(() {
+    String? rejection;
+    final avatar = await pickAvatarImage(
+      context,
+      _avatarPicker,
+      onRejected: (message) => rejection = message,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isPickingAvatar = false;
+      _avatarError = rejection;
+      if (avatar != null) {
         _selectedAvatarBytes = avatar.bytes;
         _selectedAvatarContentType = avatar.contentType;
         _isAvatarRemovalPending = false;
-      });
-      _showSnackBar(context.l10n.profileAvatarSelectedHint);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isPickingAvatar = false;
-        });
       }
-    }
+    });
   }
 
   void _removeAvatar() {
-    final hasServerAvatar = _profile?.avatarUrl != null;
     setState(() {
       _selectedAvatarBytes = null;
       _selectedAvatarContentType = null;
-      _isAvatarRemovalPending = hasServerAvatar;
+      _isAvatarRemovalPending = _profile?.avatarUrl != null;
+      _avatarError = null;
     });
-    if (hasServerAvatar) {
-      _showSnackBar(context.l10n.profileAvatarRemovalHint);
-    }
   }
 
   Future<void> _saveProfile() async {
@@ -245,8 +248,10 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     }
 
     final displayName = _displayNameController.text.trim();
+    final l10n = context.l10n;
     setState(() {
       _isSaving = true;
+      _saveError = null;
     });
 
     final AccountProfile updatedProfile;
@@ -262,23 +267,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
+        _saveError = hubErrorMessage(l10n, l10n.profileUpdateFailed, error);
       });
-      showHubErrorSnackBar(
-        context,
-        context.l10n.profileUpdateFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
       return;
     }
     if (!mounted) return;
     Navigator.of(context).pop(updatedProfile);
-  }
-
-  void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -289,7 +283,8 @@ class _ProfileHeroCard extends StatelessWidget {
     required this.isAvatarRemovalPending,
     required this.isLoading,
     required this.isPickingAvatar,
-    required this.onAvatarTap,
+    required this.avatarError,
+    required this.onPickAvatar,
     required this.onRemoveAvatar,
   });
 
@@ -298,14 +293,18 @@ class _ProfileHeroCard extends StatelessWidget {
   final bool isAvatarRemovalPending;
   final bool isLoading;
   final bool isPickingAvatar;
-  final VoidCallback onAvatarTap;
+  final String? avatarError;
+  final VoidCallback? onPickAvatar;
   final VoidCallback? onRemoveAvatar;
+
+  static const double _avatarRadius = 54;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final profile = this.profile;
+    final avatarError = this.avatarError;
     final l10n = context.l10n;
     final displayName =
         profile?.displayName ??
@@ -329,13 +328,42 @@ class _ProfileHeroCard extends StatelessWidget {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            _EditableAvatar(
-              name: profile?.displayName,
-              avatarUrl: isAvatarRemovalPending ? null : profile?.avatarUrl,
-              selectedAvatarBytes: selectedAvatarBytes,
-              isPickingAvatar: isPickingAvatar,
-              onTap: onAvatarTap,
+            // Sets the avatar off from the gradient, whose colours an
+            // avatar without an image shares.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colorScheme.surface.withValues(alpha: 0.62),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: colorScheme.onPrimaryContainer.withValues(alpha: 0.16),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: AvatarEditor(
+                  avatar: profile == null
+                      ? const AvatarPlaceholder(radius: _avatarRadius)
+                      : Avatar(
+                          name: profile.displayName,
+                          avatarUrl: isAvatarRemovalPending
+                              ? null
+                              : profile.avatarUrl,
+                          radius: _avatarRadius,
+                        ),
+                  pickedBytes: selectedAvatarBytes,
+                  radius: _avatarRadius,
+                  label: l10n.profileChangeAvatarSemanticLabel,
+                  isPicking: isPickingAvatar,
+                  backgroundColor: colorScheme.surface,
+                  onPick: onPickAvatar,
+                  onRemove: onRemoveAvatar,
+                ),
+              ),
             ),
+            if (avatarError != null) ...[
+              const SizedBox(height: 14),
+              InlineError(avatarError),
+            ],
             const SizedBox(height: 18),
             Text(
               displayName,
@@ -351,147 +379,6 @@ class _ProfileHeroCard extends StatelessWidget {
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onPrimaryContainer.withValues(alpha: 0.72),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: isPickingAvatar ? null : onAvatarTap,
-                  icon: isPickingAvatar
-                      ? SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: colorScheme.onPrimaryContainer,
-                          ),
-                        )
-                      : const Icon(Icons.add_photo_alternate_outlined),
-                  label: Text(
-                    isPickingAvatar
-                        ? l10n.profileOpeningPicker
-                        : selectedAvatarBytes == null
-                        ? l10n.profileChangeAvatar
-                        : l10n.profileAvatarSelected,
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colorScheme.onPrimaryContainer,
-                    side: BorderSide(
-                      color: colorScheme.onPrimaryContainer.withValues(
-                        alpha: 0.36,
-                      ),
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                  ),
-                ),
-                if (onRemoveAvatar != null)
-                  TextButton.icon(
-                    onPressed: onRemoveAvatar,
-                    icon: const Icon(Icons.delete_outline),
-                    label: Text(l10n.profileRemoveAvatar),
-                    style: TextButton.styleFrom(
-                      foregroundColor: colorScheme.onPrimaryContainer,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EditableAvatar extends StatelessWidget {
-  const _EditableAvatar({
-    required this.name,
-    required this.avatarUrl,
-    required this.selectedAvatarBytes,
-    required this.isPickingAvatar,
-    required this.onTap,
-  });
-
-  /// `null` while the profile is unknown, which shows a neutral placeholder.
-  final String? name;
-  final String? avatarUrl;
-  final Uint8List? selectedAvatarBytes;
-  final bool isPickingAvatar;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final selectedAvatarBytes = this.selectedAvatarBytes;
-    final name = this.name;
-
-    return Semantics(
-      button: true,
-      label: context.l10n.profileChangeAvatarSemanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: isPickingAvatar ? null : onTap,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: colorScheme.surface.withValues(alpha: 0.62),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: colorScheme.onPrimaryContainer.withValues(alpha: 0.16),
-                ),
-              ),
-              child: switch ((selectedAvatarBytes, name)) {
-                (final Uint8List bytes, _) => ClipOval(
-                  child: Image.memory(
-                    bytes,
-                    width: 108,
-                    height: 108,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                (null, final String name) => Avatar(
-                  name: name,
-                  avatarUrl: avatarUrl,
-                  radius: 54,
-                ),
-                (null, null) => const AvatarPlaceholder(radius: 54),
-              },
-            ),
-            PositionedDirectional(
-              end: 0,
-              bottom: 4,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colorScheme.primary,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: colorScheme.surface, width: 3),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: isPickingAvatar
-                      ? SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: colorScheme.onPrimary,
-                          ),
-                        )
-                      : Icon(
-                          Icons.edit_rounded,
-                          size: 18,
-                          color: colorScheme.onPrimary,
-                        ),
-                ),
               ),
             ),
           ],

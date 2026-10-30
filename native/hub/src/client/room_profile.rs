@@ -120,11 +120,10 @@ pub async fn remove_room_avatar(room_id: &str) -> HubResult<()> {
     clear_room_avatar(&room).await
 }
 
+/// An empty name removes the room's own name, so clients fall back to one
+/// computed from its members, as Element does.
 pub(super) async fn rename_room(room: &Room, name: String) -> HubResult<()> {
     let name = name.trim();
-    if name.is_empty() {
-        return Err(HubError::invalid("Room name cannot be empty"));
-    }
     ensure_can_send_state(room, StateEventType::RoomName).await?;
     let mut updates = room.subscribe_to_updates();
     let response = room
@@ -486,11 +485,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_empty_name_is_rejected_locally() {
+    async fn an_empty_name_clears_the_room_name() -> Result<(), HubError> {
         let (_client, room, requests) = profile_room(100, StateWrites::Accept).await;
-        let error = expect_error(rename_room(&room, "   ".to_owned()).await);
-        assert_eq!(error.code, ErrorCode::Invalid);
-        assert!(profile_requests(&requests).is_empty());
+        rename_room(&room, "   ".to_owned()).await?;
+        assert_eq!(
+            requests.json_body("/state/m.room.name"),
+            Some(json!({ "name": "" }))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_cleared_name_falls_back_to_the_members() {
+        let cleared_name = json!({
+            "type": "m.room.name",
+            "state_key": "",
+            "sender": OWN_USER_ID,
+            "event_id": "$name",
+            "origin_server_ts": 3,
+            "content": { "name": "" },
+        });
+        let other_member = json!({
+            "type": "m.room.member",
+            "state_key": "@bob:localhost",
+            "sender": "@bob:localhost",
+            "event_id": "$bob",
+            "origin_server_ts": 4,
+            "content": { "membership": "join", "displayname": "Bob" },
+        });
+        let (client, _) =
+            profile_client(vec![cleared_name, other_member], StateWrites::Accept).await;
+        let Some(room) = client.get_room(&owned_room_id!("!profile:localhost")) else {
+            panic!("{PROFILE_ROOM_ID} was not synced");
+        };
+
+        assert_eq!(room.name(), None);
+        let display_name = match room.display_name().await {
+            Ok(name) => name.to_string(),
+            Err(error) => panic!("computing the display name failed: {error:?}"),
+        };
+        assert_eq!(display_name, "Bob");
     }
 
     #[tokio::test]

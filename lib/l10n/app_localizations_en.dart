@@ -417,7 +417,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomProfileName => 'Room name';
 
   @override
-  String get roomProfileNameRequired => 'Enter a room name';
+  String get roomProfileNameHelp =>
+      'Leave empty to name the room after its members';
 
   @override
   String get roomProfileNameNotAllowed =>
@@ -441,10 +442,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomProfileChangeAvatar => 'Choose avatar';
 
   @override
-  String get roomProfileChooseImage => 'Choose image';
+  String get avatarChooseImage => 'Choose image';
 
   @override
-  String get roomProfileRemoveAvatar => 'Remove avatar';
+  String get avatarRemove => 'Remove avatar';
 
   @override
   String get roomProfileDirectChatAvatarHint =>
@@ -1920,15 +1921,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileImageUnsupported => 'Choose a JPG, PNG, GIF, or WebP image';
 
   @override
-  String get profileAvatarSelectedHint =>
-      'Avatar selected. Tap Save changes to upload it.';
-
-  @override
   String get profileImagePickerFailed => 'Could not open image picker';
-
-  @override
-  String get profileAvatarRemovalHint =>
-      'Avatar will be removed when you tap Save changes.';
 
   @override
   String get profileUpdateFailed => 'Could not update profile';
@@ -1941,18 +1934,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get profileMatrixProfile => 'Matrix profile';
-
-  @override
-  String get profileOpeningPicker => 'Opening picker...';
-
-  @override
-  String get profileChangeAvatar => 'Change avatar';
-
-  @override
-  String get profileAvatarSelected => 'Avatar selected';
-
-  @override
-  String get profileRemoveAvatar => 'Remove avatar';
 
   @override
   String get profileChangeAvatarSemanticLabel => 'Change profile avatar';
@@ -3598,9 +3579,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get newSpaceChooseAvatar => 'Choose space avatar';
 
   @override
-  String get newSpaceRemoveAvatar => 'Remove avatar';
-
-  @override
   String get spaceAddRoomsTooltip => 'Add Rooms';
 
   @override
@@ -4164,4 +4142,29 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get messageFileExporting => 'Saving…';
+
+  @override
+  String get avatarCropTitle => 'Crop avatar';
+
+  @override
+  String get avatarCropPreview => 'Avatar preview';
+
+  @override
+  String get avatarCropHint =>
+      'Drag to reposition. Pinch, scroll or use the slider to zoom.';
+
+  @override
+  String get avatarCropAnimatedNote =>
+      'Animated images are saved as a still of their first frame.';
+
+  @override
+  String get avatarCropZoomIn => 'Zoom in';
+
+  @override
+  String get avatarCropZoomOut => 'Zoom out';
+
+  @override
+  String avatarCropZoomValue(String zoom) {
+    return 'Zoom $zoom×';
+  }
 }

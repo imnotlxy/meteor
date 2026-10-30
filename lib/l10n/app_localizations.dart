@@ -699,11 +699,11 @@ abstract class AppLocalizations {
   /// **'Room name'**
   String get roomProfileName;
 
-  /// No description provided for @roomProfileNameRequired.
+  /// No description provided for @roomProfileNameHelp.
   ///
   /// In en, this message translates to:
-  /// **'Enter a room name'**
-  String get roomProfileNameRequired;
+  /// **'Leave empty to name the room after its members'**
+  String get roomProfileNameHelp;
 
   /// No description provided for @roomProfileNameNotAllowed.
   ///
@@ -741,17 +741,17 @@ abstract class AppLocalizations {
   /// **'Choose avatar'**
   String get roomProfileChangeAvatar;
 
-  /// No description provided for @roomProfileChooseImage.
+  /// No description provided for @avatarChooseImage.
   ///
   /// In en, this message translates to:
   /// **'Choose image'**
-  String get roomProfileChooseImage;
+  String get avatarChooseImage;
 
-  /// No description provided for @roomProfileRemoveAvatar.
+  /// No description provided for @avatarRemove.
   ///
   /// In en, this message translates to:
   /// **'Remove avatar'**
-  String get roomProfileRemoveAvatar;
+  String get avatarRemove;
 
   /// No description provided for @roomProfileDirectChatAvatarHint.
   ///
@@ -3153,23 +3153,11 @@ abstract class AppLocalizations {
   /// **'Choose a JPG, PNG, GIF, or WebP image'**
   String get profileImageUnsupported;
 
-  /// No description provided for @profileAvatarSelectedHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Avatar selected. Tap Save changes to upload it.'**
-  String get profileAvatarSelectedHint;
-
   /// No description provided for @profileImagePickerFailed.
   ///
   /// In en, this message translates to:
   /// **'Could not open image picker'**
   String get profileImagePickerFailed;
-
-  /// No description provided for @profileAvatarRemovalHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Avatar will be removed when you tap Save changes.'**
-  String get profileAvatarRemovalHint;
 
   /// No description provided for @profileUpdateFailed.
   ///
@@ -3194,30 +3182,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Matrix profile'**
   String get profileMatrixProfile;
-
-  /// No description provided for @profileOpeningPicker.
-  ///
-  /// In en, this message translates to:
-  /// **'Opening picker...'**
-  String get profileOpeningPicker;
-
-  /// No description provided for @profileChangeAvatar.
-  ///
-  /// In en, this message translates to:
-  /// **'Change avatar'**
-  String get profileChangeAvatar;
-
-  /// No description provided for @profileAvatarSelected.
-  ///
-  /// In en, this message translates to:
-  /// **'Avatar selected'**
-  String get profileAvatarSelected;
-
-  /// No description provided for @profileRemoveAvatar.
-  ///
-  /// In en, this message translates to:
-  /// **'Remove avatar'**
-  String get profileRemoveAvatar;
 
   /// No description provided for @profileChangeAvatarSemanticLabel.
   ///
@@ -5709,12 +5673,6 @@ abstract class AppLocalizations {
   /// **'Choose space avatar'**
   String get newSpaceChooseAvatar;
 
-  /// No description provided for @newSpaceRemoveAvatar.
-  ///
-  /// In en, this message translates to:
-  /// **'Remove avatar'**
-  String get newSpaceRemoveAvatar;
-
   /// No description provided for @spaceAddRoomsTooltip.
   ///
   /// In en, this message translates to:
@@ -6692,6 +6650,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Saving…'**
   String get messageFileExporting;
+
+  /// No description provided for @avatarCropTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop avatar'**
+  String get avatarCropTitle;
+
+  /// No description provided for @avatarCropPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatar preview'**
+  String get avatarCropPreview;
+
+  /// No description provided for @avatarCropHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag to reposition. Pinch, scroll or use the slider to zoom.'**
+  String get avatarCropHint;
+
+  /// No description provided for @avatarCropAnimatedNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Animated images are saved as a still of their first frame.'**
+  String get avatarCropAnimatedNote;
+
+  /// No description provided for @avatarCropZoomIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Zoom in'**
+  String get avatarCropZoomIn;
+
+  /// No description provided for @avatarCropZoomOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Zoom out'**
+  String get avatarCropZoomOut;
+
+  /// No description provided for @avatarCropZoomValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Zoom {zoom}×'**
+  String avatarCropZoomValue(String zoom);
 }
 
 class _AppLocalizationsDelegate

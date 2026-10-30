@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,8 +7,9 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/services/avatar_image_picker.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/avatar_editor.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 /// Opens the room profile editor. Resolves to whether every change was saved;
 /// a cancelled or partly failed edit resolves to `false`.
@@ -74,8 +74,7 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
   bool get _canSave =>
       !_isSaving &&
       !_isPickingAvatar &&
-      (_hasNameChange || _hasTopicChange || _hasAvatarChange) &&
-      (!_hasNameChange || _enteredName.isNotEmpty);
+      (_hasNameChange || _hasTopicChange || _hasAvatarChange);
 
   @override
   void dispose() {
@@ -204,22 +203,34 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _RoomAvatarEditor(
-                details: widget.details,
-                pickedAvatarBytes: _pickedAvatar?.bytes,
-                isRemovalPending: _isAvatarRemovalPending,
-                isPicking: _isPickingAvatar,
-                canEdit: _permissions.canEditAvatar,
-                onPick: _permissions.canEditAvatar && !_isSaving
-                    ? () => unawaited(_pickAvatar())
-                    : null,
-                onRemove:
-                    _permissions.canEditAvatar &&
-                        !_isSaving &&
-                        (_pickedAvatar != null ||
-                            (_hasSavedAvatar && !_isAvatarRemovalPending))
-                    ? _removeAvatar
-                    : null,
+              // A direct chat shows the other person's avatar instead, so
+              // that is not what this edits.
+              Center(
+                child: AvatarEditor(
+                  avatar: Avatar(
+                    roomId: widget.details.id,
+                    name: widget.details.name,
+                    avatarUrl: _isAvatarRemovalPending
+                        ? null
+                        : widget.details.roomAvatarUrl,
+                    radius: 48,
+                  ),
+                  pickedBytes: _pickedAvatar?.bytes,
+                  radius: 48,
+                  label: l10n.roomProfileChangeAvatar,
+                  isPicking: _isPickingAvatar,
+                  canEdit: _permissions.canEditAvatar,
+                  onPick: _permissions.canEditAvatar && !_isSaving
+                      ? () => unawaited(_pickAvatar())
+                      : null,
+                  onRemove:
+                      _permissions.canEditAvatar &&
+                          !_isSaving &&
+                          (_pickedAvatar != null ||
+                              (_hasSavedAvatar && !_isAvatarRemovalPending))
+                      ? _removeAvatar
+                      : null,
+                ),
               ),
               if (widget.details.isDirect)
                 _AvatarHint(l10n.roomProfileDirectChatAvatarHint),
@@ -234,13 +245,14 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   labelText: l10n.roomProfileName,
-                  hintText: widget.details.name,
-                  helperText: _permissions.canEditName
-                      ? null
-                      : l10n.roomProfileNameNotAllowed,
-                  errorText: _hasNameChange && _enteredName.isEmpty
-                      ? l10n.roomProfileNameRequired
+                  // Without a name of its own the room already shows the
+                  // members' names, which is what an empty field keeps.
+                  hintText: widget.details.explicitName == null
+                      ? widget.details.name
                       : null,
+                  helperText: _permissions.canEditName
+                      ? l10n.roomProfileNameHelp
+                      : l10n.roomProfileNameNotAllowed,
                 ),
               ),
               const SizedBox(height: 12),
@@ -258,7 +270,11 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
                       : l10n.roomProfileTopicNotAllowed,
                 ),
               ),
-              if (error != null) _SaveError(error),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: InlineError(error),
+                ),
             ],
           ),
         ),
@@ -312,215 +328,6 @@ String _saveFailureMessage(
   return hubErrorMessage(l10n, action, error);
 }
 
-/// The room's own avatar as it will be after saving, with a corner button to
-/// choose a new one or remove it. A direct chat shows the other person's
-/// avatar instead, so it is not what this edits.
-class _RoomAvatarEditor extends StatelessWidget {
-  final RoomDetails details;
-  final Uint8List? pickedAvatarBytes;
-  final bool isRemovalPending;
-  final bool isPicking;
-  final bool canEdit;
-  final VoidCallback? onPick;
-  final VoidCallback? onRemove;
-
-  const _RoomAvatarEditor({
-    required this.details,
-    required this.pickedAvatarBytes,
-    required this.isRemovalPending,
-    required this.isPicking,
-    required this.canEdit,
-    required this.onPick,
-    required this.onRemove,
-  });
-
-  static const double _radius = 48;
-
-  Future<void> _chooseAction(
-    BuildContext context,
-    MenuController menu,
-    VoidCallback onPick,
-  ) async {
-    final onRemove = this.onRemove;
-    if (onRemove == null) {
-      onPick();
-      return;
-    }
-    if (isDesktopPlatform(Theme.of(context).platform)) {
-      menu.isOpen ? menu.close() : menu.open();
-      return;
-    }
-    final action = await showModalBottomSheet<_AvatarAction>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => const _AvatarActionsSheet(),
-    );
-    switch (action) {
-      case _AvatarAction.pick:
-        onPick();
-      case _AvatarAction.remove:
-        onRemove();
-      case null:
-        break;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final pickedAvatarBytes = this.pickedAvatarBytes;
-    final onPick = this.onPick;
-
-    return Center(
-      child: MenuAnchor(
-        menuChildren: [
-          MenuItemButton(
-            leadingIcon: const Icon(Icons.photo_library_outlined),
-            onPressed: onPick,
-            child: Text(l10n.roomProfileChooseImage),
-          ),
-          MenuItemButton(
-            leadingIcon: const Icon(Icons.delete_outline),
-            onPressed: onRemove,
-            child: Text(l10n.roomProfileRemoveAvatar),
-          ),
-        ],
-        builder: (context, menu, child) {
-          final onTap = onPick != null && !isPicking
-              ? () => unawaited(_chooseAction(context, menu, onPick))
-              : null;
-          return Semantics(
-            button: canEdit,
-            enabled: onTap != null,
-            label: l10n.roomProfileChangeAvatar,
-            onTap: onTap,
-            excludeSemantics: true,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: onTap,
-                  child: pickedAvatarBytes != null
-                      ? ClipOval(
-                          child: Image.memory(
-                            pickedAvatarBytes,
-                            width: _radius * 2,
-                            height: _radius * 2,
-                            fit: BoxFit.cover,
-                          ),
-                        )
-                      : Avatar(
-                          roomId: details.id,
-                          name: details.name,
-                          avatarUrl: isRemovalPending
-                              ? null
-                              : details.roomAvatarUrl,
-                          radius: _radius,
-                        ),
-                ),
-                if (canEdit)
-                  PositionedDirectional(
-                    end: -6,
-                    bottom: -6,
-                    child: _AvatarEditBadge(isPicking: isPicking, onTap: onTap),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// Sits on the avatar's corner, ringed in the dialog's own surface colour so
-/// it reads as separate from the image beneath it.
-class _AvatarEditBadge extends StatelessWidget {
-  final bool isPicking;
-  final VoidCallback? onTap;
-
-  const _AvatarEditBadge({required this.isPicking, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    const size = 36.0;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHigh,
-        shape: BoxShape.circle,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: isPicking
-            ? DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colorScheme.secondaryContainer,
-                  shape: BoxShape.circle,
-                ),
-                child: SizedBox.square(
-                  dimension: size,
-                  child: Padding(
-                    padding: const EdgeInsets.all(9),
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: colorScheme.onSecondaryContainer,
-                    ),
-                  ),
-                ),
-              )
-            : IconButton.filledTonal(
-                tooltip: context.l10n.roomProfileChangeAvatar,
-                onPressed: onTap,
-                iconSize: 18,
-                constraints: const BoxConstraints.tightFor(
-                  width: size,
-                  height: size,
-                ),
-                padding: EdgeInsets.zero,
-                icon: const Icon(Icons.photo_camera_outlined),
-              ),
-      ),
-    );
-  }
-}
-
-enum _AvatarAction { pick, remove }
-
-class _AvatarActionsSheet extends StatelessWidget {
-  const _AvatarActionsSheet();
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-              leading: const Icon(Icons.photo_library_outlined),
-              title: Text(l10n.roomProfileChooseImage),
-              onTap: () => Navigator.of(context).pop(_AvatarAction.pick),
-            ),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-              leading: const Icon(Icons.delete_outline),
-              title: Text(l10n.roomProfileRemoveAvatar),
-              onTap: () => Navigator.of(context).pop(_AvatarAction.remove),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _AvatarHint extends StatelessWidget {
   final String message;
 
@@ -535,35 +342,6 @@ class _AvatarHint extends StatelessWidget {
         textAlign: TextAlign.center,
         style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-      ),
-    );
-  }
-}
-
-class _SaveError extends StatelessWidget {
-  final String message;
-
-  const _SaveError(this.message);
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.error_outline, size: 20, color: colorScheme.error),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: colorScheme.error),
-            ),
-          ),
-        ],
       ),
     );
   }

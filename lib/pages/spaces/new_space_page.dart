@@ -1,11 +1,11 @@
-import 'dart:typed_data';
-
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/services/avatar_image_picker.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Form for creating a space: name, optional topic and avatar, and whether
@@ -21,6 +21,8 @@ class NewSpacePage extends StatefulWidget {
 }
 
 class _NewSpacePageState extends State<NewSpacePage> {
+  static const double _avatarRadius = 56;
+
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _topicController = TextEditingController();
   final TextEditingController _aliasController = TextEditingController();
@@ -119,13 +121,30 @@ class _NewSpacePageState extends State<NewSpacePage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Center(
-              child: _SpaceAvatarPicker(
-                avatarBytes: _avatar?.bytes,
-                isPicking: _isPickingAvatar,
-                onPick: _isCreating ? null : _pickAvatar,
-                onRemove: _avatar == null || _isCreating
-                    ? null
-                    : () => setState(() => _avatar = null),
+              child: ListenableBuilder(
+                listenable: _nameController,
+                builder: (context, _) => AvatarEditor(
+                  avatar: _nameController.text.trim().isEmpty
+                      ? const AvatarPlaceholder(
+                          radius: _avatarRadius,
+                          isSpace: true,
+                        )
+                      : Avatar(
+                          name: _nameController.text.trim(),
+                          radius: _avatarRadius,
+                          isSpace: true,
+                        ),
+                  pickedBytes: _avatar?.bytes,
+                  radius: _avatarRadius,
+                  isSpace: true,
+                  label: l10n.newSpaceChooseAvatar,
+                  isPicking: _isPickingAvatar,
+                  backgroundColor: colorScheme.surface,
+                  onPick: _isCreating ? null : _pickAvatar,
+                  onRemove: _avatar == null || _isCreating
+                      ? null
+                      : () => setState(() => _avatar = null),
+                ),
               ),
             ),
             const SizedBox(height: 20),
@@ -201,62 +220,6 @@ class _NewSpacePageState extends State<NewSpacePage> {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SpaceAvatarPicker extends StatelessWidget {
-  final Uint8List? avatarBytes;
-  final bool isPicking;
-  final VoidCallback? onPick;
-  final VoidCallback? onRemove;
-
-  const _SpaceAvatarPicker({
-    required this.avatarBytes,
-    required this.isPicking,
-    required this.onPick,
-    required this.onRemove,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final l10n = context.l10n;
-    final avatarBytes = this.avatarBytes;
-    final borderRadius = BorderRadius.circular(32);
-
-    return Column(
-      children: [
-        Semantics(
-          button: true,
-          label: l10n.newSpaceChooseAvatar,
-          child: Material(
-            color: colorScheme.primaryContainer,
-            borderRadius: borderRadius,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: isPicking ? null : onPick,
-              child: SizedBox.square(
-                dimension: 112,
-                child: avatarBytes != null
-                    ? Image.memory(avatarBytes, fit: BoxFit.cover)
-                    : Icon(
-                        isPicking
-                            ? Icons.hourglass_empty
-                            : Icons.add_photo_alternate_outlined,
-                        size: 48,
-                        color: colorScheme.onPrimaryContainer,
-                      ),
-              ),
-            ),
-          ),
-        ),
-        if (onRemove != null)
-          TextButton(
-            onPressed: onRemove,
-            child: Text(l10n.newSpaceRemoveAvatar),
-          ),
-      ],
     );
   }
 }

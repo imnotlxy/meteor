@@ -518,8 +518,9 @@ class _AvatarCircle extends StatelessWidget {
 /// initial derived from placeholder text such as "Loading…" is shown.
 class AvatarPlaceholder extends StatelessWidget {
   final double radius;
+  final bool isSpace;
 
-  const AvatarPlaceholder({super.key, this.radius = 24});
+  const AvatarPlaceholder({super.key, this.radius = 24, this.isSpace = false});
 
   @override
   Widget build(BuildContext context) {
@@ -529,11 +530,14 @@ class AvatarPlaceholder extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: colorScheme.surfaceContainerHighest,
-          shape: BoxShape.circle,
+          shape: isSpace ? BoxShape.rectangle : BoxShape.circle,
+          borderRadius: isSpace
+              ? BorderRadius.circular(_spaceCornerRadius(radius))
+              : null,
         ),
         child: Icon(
-          Icons.person_rounded,
-          size: radius * 1.2,
+          isSpace ? Icons.workspaces_outlined : Icons.person_rounded,
+          size: radius * (isSpace ? 0.9 : 1.2),
           color: colorScheme.onSurfaceVariant,
         ),
       ),
@@ -592,3 +596,33 @@ class _AvatarFallback extends StatelessWidget {
 }
 
 double _spaceCornerRadius(double radius) => radius / 2;
+
+/// An image picked but not uploaded yet, shaped like the [Avatar] it will
+/// become.
+class PickedAvatarImage extends StatelessWidget {
+  final Uint8List bytes;
+  final double radius;
+  final bool isSpace;
+
+  const PickedAvatarImage({
+    super.key,
+    required this.bytes,
+    this.radius = 24,
+    this.isSpace = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final image = Image.memory(
+      bytes,
+      width: radius * 2,
+      height: radius * 2,
+      fit: BoxFit.cover,
+    );
+    if (!isSpace) return ClipOval(child: image);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(_spaceCornerRadius(radius)),
+      child: image,
+    );
+  }
+}

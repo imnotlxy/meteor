@@ -306,15 +306,15 @@
   "roomProfileEdit": "Edit room profile",
   "roomProfileEditTitle": "Edit room profile",
   "roomProfileName": "Room name",
-  "roomProfileNameRequired": "Enter a room name",
+  "roomProfileNameHelp": "Leave empty to name the room after its members",
   "roomProfileNameNotAllowed": "Your role in this room can't change its name",
   "roomProfileTopic": "Topic",
   "roomProfileTopicHelp": "Leave empty to remove the topic",
   "roomProfileTopicNotAllowed": "Your role in this room can't change its topic",
   "roomProfileAvatarNotAllowed": "Your role in this room can't change its avatar",
   "roomProfileChangeAvatar": "Choose avatar",
-  "roomProfileChooseImage": "Choose image",
-  "roomProfileRemoveAvatar": "Remove avatar",
+  "avatarChooseImage": "Choose image",
+  "avatarRemove": "Remove avatar",
   "roomProfileDirectChatAvatarHint": "This is the room's avatar. The chat keeps showing the other person's avatar while they have one.",
   "roomProfileSaving": "Saving…",
   "roomProfileNameSaveFailed": "Could not change the room name",
@@ -1281,17 +1281,11 @@
   "profileImageTooLarge": "Choose an image smaller than 10 MB",
   "profileImageUnreadable": "Could not read the selected image",
   "profileImageUnsupported": "Choose a JPG, PNG, GIF, or WebP image",
-  "profileAvatarSelectedHint": "Avatar selected. Tap Save changes to upload it.",
   "profileImagePickerFailed": "Could not open image picker",
-  "profileAvatarRemovalHint": "Avatar will be removed when you tap Save changes.",
   "profileUpdateFailed": "Could not update profile",
   "profileLoading": "Loading...",
   "profileUnknownUser": "Unknown user",
   "profileMatrixProfile": "Matrix profile",
-  "profileOpeningPicker": "Opening picker...",
-  "profileChangeAvatar": "Change avatar",
-  "profileAvatarSelected": "Avatar selected",
-  "profileRemoveAvatar": "Remove avatar",
   "profileChangeAvatarSemanticLabel": "Change profile avatar",
   "encryptionTitle": "Encryption",
   "encryptionRefresh": "Refresh",
@@ -2450,7 +2444,6 @@
   "newSpaceNameRequired": "Space name is required",
   "newSpaceCreateFailed": "Could not create space",
   "newSpaceChooseAvatar": "Choose space avatar",
-  "newSpaceRemoveAvatar": "Remove avatar",
   "spaceAddRoomsTooltip": "Add Rooms",
   "spaceAddToSpaceTitle": "Add to {spaceName}",
   "@spaceAddToSpaceTitle": {
@@ -2814,5 +2807,19 @@
     }
   },
   "messageFileSaveCancelled": "Not saved",
-  "messageFileExporting": "Saving…"
+  "messageFileExporting": "Saving…",
+  "avatarCropTitle": "Crop avatar",
+  "avatarCropPreview": "Avatar preview",
+  "avatarCropHint": "Drag to reposition. Pinch, scroll or use the slider to zoom.",
+  "avatarCropAnimatedNote": "Animated images are saved as a still of their first frame.",
+  "avatarCropZoomIn": "Zoom in",
+  "avatarCropZoomOut": "Zoom out",
+  "avatarCropZoomValue": "Zoom {zoom}×",
+  "@avatarCropZoomValue": {
+    "placeholders": {
+      "zoom": {
+        "type": "String"
+      }
+    }
+  }
 }

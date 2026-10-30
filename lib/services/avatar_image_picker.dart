@@ -1,11 +1,19 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/avatar_crop.dart';
+import 'package:meteor/widgets/avatar_crop_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 const int _maxAvatarBytes = 10 * 1024 * 1024;
+
+/// The crop preview only needs to look sharp on screen; the crop itself is
+/// taken from the full image.
+const int _maxPreviewDimension = 2048;
 
 /// An image chosen as a profile, room or space avatar, small enough to upload
 /// and in a format the homeserver and other clients can show.
@@ -16,7 +24,8 @@ class PickedAvatar {
   const PickedAvatar({required this.bytes, required this.contentType});
 }
 
-/// Lets the user pick an avatar from the gallery. Returns `null` when the pick
+/// Lets the user pick an avatar from the gallery and crop it to a square no
+/// larger than [maxAvatarDimension]. Returns `null` when the pick or the crop
 /// was cancelled or the image was rejected; rejections are explained since the
 /// user would otherwise see nothing happen, through [onRejected] when the
 /// caller has a place to show them and with a snackbar otherwise.
@@ -56,12 +65,44 @@ Future<PickedAvatar?> pickAvatarImage(
       reject(l10n.profileImageTooLarge);
       return null;
     }
-    final contentType = _contentTypeForImage(image, bytes);
+    if (_contentTypeForImage(image, bytes) == null) {
+      reject(l10n.profileImageUnsupported);
+      return null;
+    }
+
+    final preview = await _decodePreview(bytes);
+    if (preview == null) {
+      reject(l10n.profileImageUnreadable);
+      return null;
+    }
+    final AvatarCropRegion? region;
+    try {
+      if (!context.mounted) return null;
+      region = await showAvatarCropDialog(
+        context,
+        image: preview.image,
+        isAnimated: preview.isAnimated,
+      );
+    } finally {
+      preview.image.dispose();
+    }
+    if (region == null) return null;
+
+    final cropped = await _crop(bytes, region);
+    if (cropped == null) {
+      reject(l10n.profileImageUnreadable);
+      return null;
+    }
+    if (cropped.bytes.length > _maxAvatarBytes) {
+      reject(l10n.profileImageTooLarge);
+      return null;
+    }
+    final contentType = _contentTypeForSignature(cropped.bytes);
     if (contentType == null) {
       reject(l10n.profileImageUnsupported);
       return null;
     }
-    return PickedAvatar(bytes: bytes, contentType: contentType);
+    return PickedAvatar(bytes: cropped.bytes, contentType: contentType);
   } catch (error) {
     if (onRejected != null) {
       onRejected(l10n.profileImagePickerFailed);
@@ -73,6 +114,50 @@ Future<PickedAvatar?> pickAvatarImage(
         kind: ErrorVisibility.essential,
       );
     }
+    return null;
+  }
+}
+
+class _CropPreview {
+  final ui.Image image;
+  final bool isAnimated;
+
+  const _CropPreview(this.image, {required this.isAnimated});
+}
+
+/// Decoded by the engine, which applies EXIF orientation just as the crop
+/// does, so the preview and the crop agree on which way is up.
+Future<_CropPreview?> _decodePreview(Uint8List bytes) async {
+  try {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final codec = await ui.instantiateImageCodecWithSize(
+      buffer,
+      getTargetSize: (width, height) {
+        final scale = math.min(
+          1.0,
+          _maxPreviewDimension / math.max(width, height),
+        );
+        return ui.TargetImageSize(
+          width: math.max(1, (width * scale).round()),
+          height: math.max(1, (height * scale).round()),
+        );
+      },
+    );
+    try {
+      final frame = await codec.getNextFrame();
+      return _CropPreview(frame.image, isAnimated: codec.frameCount > 1);
+    } finally {
+      codec.dispose();
+    }
+  } on Exception {
+    return null;
+  }
+}
+
+Future<CroppedAvatar?> _crop(Uint8List bytes, AvatarCropRegion region) async {
+  try {
+    return await cropAvatar(bytes, region);
+  } on Exception {
     return null;
   }
 }
@@ -105,7 +190,10 @@ String? _contentTypeForImage(XFile image, Uint8List bytes) {
   if (fileName.endsWith('.webp')) {
     return 'image/webp';
   }
+  return _contentTypeForSignature(bytes);
+}
 
+String? _contentTypeForSignature(Uint8List bytes) {
   if (_hasJpegSignature(bytes)) {
     return 'image/jpeg';
   }

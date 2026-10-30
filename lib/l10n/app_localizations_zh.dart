@@ -417,7 +417,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomProfileName => 'Room name';
 
   @override
-  String get roomProfileNameRequired => 'Enter a room name';
+  String get roomProfileNameHelp =>
+      'Leave empty to name the room after its members';
 
   @override
   String get roomProfileNameNotAllowed =>
@@ -441,10 +442,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomProfileChangeAvatar => 'Choose avatar';
 
   @override
-  String get roomProfileChooseImage => 'Choose image';
+  String get avatarChooseImage => 'Choose image';
 
   @override
-  String get roomProfileRemoveAvatar => 'Remove avatar';
+  String get avatarRemove => 'Remove avatar';
 
   @override
   String get roomProfileDirectChatAvatarHint =>
@@ -1920,15 +1921,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get profileImageUnsupported => 'Choose a JPG, PNG, GIF, or WebP image';
 
   @override
-  String get profileAvatarSelectedHint =>
-      'Avatar selected. Tap Save changes to upload it.';
-
-  @override
   String get profileImagePickerFailed => 'Could not open image picker';
-
-  @override
-  String get profileAvatarRemovalHint =>
-      'Avatar will be removed when you tap Save changes.';
 
   @override
   String get profileUpdateFailed => 'Could not update profile';
@@ -1941,18 +1934,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get profileMatrixProfile => 'Matrix profile';
-
-  @override
-  String get profileOpeningPicker => 'Opening picker...';
-
-  @override
-  String get profileChangeAvatar => 'Change avatar';
-
-  @override
-  String get profileAvatarSelected => 'Avatar selected';
-
-  @override
-  String get profileRemoveAvatar => 'Remove avatar';
 
   @override
   String get profileChangeAvatarSemanticLabel => 'Change profile avatar';
@@ -3598,9 +3579,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get newSpaceChooseAvatar => 'Choose space avatar';
 
   @override
-  String get newSpaceRemoveAvatar => 'Remove avatar';
-
-  @override
   String get spaceAddRoomsTooltip => 'Add Rooms';
 
   @override
@@ -4164,6 +4142,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get messageFileExporting => 'Saving…';
+
+  @override
+  String get avatarCropTitle => 'Crop avatar';
+
+  @override
+  String get avatarCropPreview => 'Avatar preview';
+
+  @override
+  String get avatarCropHint =>
+      'Drag to reposition. Pinch, scroll or use the slider to zoom.';
+
+  @override
+  String get avatarCropAnimatedNote =>
+      'Animated images are saved as a still of their first frame.';
+
+  @override
+  String get avatarCropZoomIn => 'Zoom in';
+
+  @override
+  String get avatarCropZoomOut => 'Zoom out';
+
+  @override
+  String avatarCropZoomValue(String zoom) {
+    return 'Zoom $zoom×';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -4565,7 +4568,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get roomProfileName => '房间名称';
 
   @override
-  String get roomProfileNameRequired => '请输入房间名称';
+  String get roomProfileNameHelp => '留空则按成员显示房间名';
 
   @override
   String get roomProfileNameNotAllowed => '你在此房间的权限不能修改名称';
@@ -4586,10 +4589,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get roomProfileChangeAvatar => '选择头像';
 
   @override
-  String get roomProfileChooseImage => '选择图片';
+  String get avatarChooseImage => '选择图片';
 
   @override
-  String get roomProfileRemoveAvatar => '移除头像';
+  String get avatarRemove => '移除头像';
 
   @override
   String get roomProfileDirectChatAvatarHint => '这是房间头像。对方设置了头像时，私聊仍显示对方的头像。';
@@ -6006,13 +6009,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get profileImageUnsupported => '请选择 JPG、PNG、GIF 或 WebP 格式的图片';
 
   @override
-  String get profileAvatarSelectedHint => '已选择头像。点按“保存更改”即可上传。';
-
-  @override
   String get profileImagePickerFailed => '无法打开图片选择器';
-
-  @override
-  String get profileAvatarRemovalHint => '点按“保存更改”后将移除头像。';
 
   @override
   String get profileUpdateFailed => '无法更新个人资料';
@@ -6025,18 +6022,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get profileMatrixProfile => 'Matrix 个人资料';
-
-  @override
-  String get profileOpeningPicker => '正在打开选择器…';
-
-  @override
-  String get profileChangeAvatar => '更换头像';
-
-  @override
-  String get profileAvatarSelected => '已选择头像';
-
-  @override
-  String get profileRemoveAvatar => '移除头像';
 
   @override
   String get profileChangeAvatarSemanticLabel => '更换个人头像';
@@ -7626,9 +7611,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get newSpaceChooseAvatar => '选择空间头像';
 
   @override
-  String get newSpaceRemoveAvatar => '移除头像';
-
-  @override
   String get spaceAddRoomsTooltip => '添加房间';
 
   @override
@@ -8172,4 +8154,27 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageFileExporting => '正在保存…';
+
+  @override
+  String get avatarCropTitle => '裁剪头像';
+
+  @override
+  String get avatarCropPreview => '头像预览';
+
+  @override
+  String get avatarCropHint => '拖动调整位置，双指捏合、滚动滚轮或拖动滑块缩放。';
+
+  @override
+  String get avatarCropAnimatedNote => '动图只会保存第一帧，作为静态头像。';
+
+  @override
+  String get avatarCropZoomIn => '放大';
+
+  @override
+  String get avatarCropZoomOut => '缩小';
+
+  @override
+  String avatarCropZoomValue(String zoom) {
+    return '缩放 $zoom×';
+  }
 }
