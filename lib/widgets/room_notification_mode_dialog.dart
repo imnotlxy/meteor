@@ -40,27 +40,8 @@ Future<RoomNotificationMode?> showRoomNotificationModeDialog(
 
 /// [roomId]'s mode each time the hub re-emits the room, which it does after
 /// every push rule change, local or remote.
-Stream<RoomNotificationMode> roomNotificationModeUpdates(String roomId) {
-  final subscriptions = <StreamSubscription<RoomSummary>>[];
-  late final StreamController<RoomNotificationMode> controller;
-  void forward(RoomSummary room) => controller.add(room.notificationMode);
-  controller = StreamController(
-    onListen: () => subscriptions
-      ..add(
-        HubEvents.roomSummary
-            .where((room) => room.id == roomId)
-            .listen(forward),
-      )
-      ..add(
-        HubEvents.roomList
-            .expand((rooms) => rooms.where((room) => room.id == roomId))
-            .listen(forward),
-      ),
-    onCancel: () =>
-        Future.wait(subscriptions.map((subscription) => subscription.cancel())),
-  );
-  return controller.stream;
-}
+Stream<RoomNotificationMode> roomNotificationModeUpdates(String roomId) =>
+    HubEvents.roomUpdates(roomId).map((room) => room.notificationMode);
 
 IconData roomNotificationModeIcon(RoomNotificationMode mode) {
   return switch (mode) {

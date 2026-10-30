@@ -2,31 +2,49 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/models/room_summary.dart';
 
 /// Room-level metadata for the room details page, including the current
-/// user's per-room nickname (the `displayname` of their `m.room.member` state).
+/// user's per-room nickname (the `displayname` of their `m.room.member` state)
+/// and which parts of the room profile they may edit.
 class RoomDetails {
   final String id;
+
+  /// The name to show, computed from the members when the room has none.
   final String name;
+
+  /// The room's own name, which is what editing the name changes.
+  final String? explicitName;
   final String? topic;
+
+  /// The avatar to show, the other member's in a direct chat.
   final String? avatarUrl;
+
+  /// The room's own avatar, which is what editing the avatar changes even in
+  /// a direct chat.
+  final String? roomAvatarUrl;
   final bool isEncrypted;
   final bool isDirect;
   final int joinedMembersCount;
   final String? myRoomNickname;
   final String? myGlobalDisplayName;
   final RoomNotificationMode notificationMode;
+  final RoomProfilePermissions profilePermissions;
 
   const RoomDetails({
     required this.id,
     required this.name,
+    this.explicitName,
     this.topic,
     this.avatarUrl,
+    this.roomAvatarUrl,
     required this.isEncrypted,
     required this.isDirect,
     required this.joinedMembersCount,
     this.myRoomNickname,
     this.myGlobalDisplayName,
     this.notificationMode = RoomNotificationMode.allMessages,
+    this.profilePermissions = RoomProfilePermissions.none,
   });
+
+  bool get hasRoomAvatar => roomAvatarUrl != null;
 
   /// Whether the nickname in this room differs from the account-wide name.
   bool get hasCustomRoomNickname =>
@@ -36,14 +54,17 @@ class RoomDetails {
     return RoomDetails(
       id: id,
       name: name,
+      explicitName: explicitName,
       topic: topic,
       avatarUrl: avatarUrl,
+      roomAvatarUrl: roomAvatarUrl,
       isEncrypted: isEncrypted,
       isDirect: isDirect,
       joinedMembersCount: joinedMembersCount,
       myRoomNickname: myRoomNickname,
       myGlobalDisplayName: myGlobalDisplayName,
       notificationMode: notificationMode,
+      profilePermissions: profilePermissions,
     );
   }
 
@@ -52,8 +73,10 @@ class RoomDetails {
     return RoomDetails(
       id: json.string('id'),
       name: json.string('name'),
+      explicitName: json.stringOrNull('explicitName'),
       topic: json.stringOrNull('topic'),
       avatarUrl: json.stringOrNull('avatarUrl'),
+      roomAvatarUrl: json.stringOrNull('roomAvatarUrl'),
       isEncrypted: json.boolean('isEncrypted'),
       isDirect: json.boolean('isDirect'),
       joinedMembersCount: json.integer('joinedMembersCount'),
@@ -63,6 +86,40 @@ class RoomDetails {
         RoomNotificationMode.values,
         json.string('notificationMode'),
       ),
+      profilePermissions: RoomProfilePermissions.fromJson(
+        json['profilePermissions'] as JsonMap,
+      ),
+    );
+  }
+}
+
+/// Which parts of the room profile the current user's power level allows
+/// changing.
+class RoomProfilePermissions {
+  final bool canEditName;
+  final bool canEditTopic;
+  final bool canEditAvatar;
+
+  static const none = RoomProfilePermissions(
+    canEditName: false,
+    canEditTopic: false,
+    canEditAvatar: false,
+  );
+
+  const RoomProfilePermissions({
+    required this.canEditName,
+    required this.canEditTopic,
+    required this.canEditAvatar,
+  });
+
+  bool get canEditAny => canEditName || canEditTopic || canEditAvatar;
+
+  /// Decodes `RoomProfilePermissionsData` from `native/hub/src/dto/rooms.rs`.
+  factory RoomProfilePermissions.fromJson(JsonMap json) {
+    return RoomProfilePermissions(
+      canEditName: json.boolean('canEditName'),
+      canEditTopic: json.boolean('canEditTopic'),
+      canEditAvatar: json.boolean('canEditAvatar'),
     );
   }
 }

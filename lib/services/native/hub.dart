@@ -210,6 +210,28 @@ abstract final class Hub {
   static Future<void> setMyRoomNickname(String roomId, String? nickname) =>
       _call('set_my_room_nickname', {'roomId': roomId, 'nickname': nickname});
 
+  /// Throws a [HubErrorCode.forbidden] error when the caller's power level no
+  /// longer allows the change. Each of these resolves once sync has delivered
+  /// the change, or after a short wait if sync is slow.
+  static Future<void> setRoomName(String roomId, String name) =>
+      _call('set_room_name', {'roomId': roomId, 'name': name});
+
+  /// A null or blank [topic] removes it.
+  static Future<void> setRoomTopic(String roomId, String? topic) =>
+      _call('set_room_topic', {'roomId': roomId, 'topic': topic});
+
+  static Future<void> setRoomAvatar(
+    String roomId, {
+    required String contentType,
+    required Uint8List bytes,
+  }) => _call('set_room_avatar', {
+    'roomId': roomId,
+    'contentType': contentType,
+  }, bytes);
+
+  static Future<void> removeRoomAvatar(String roomId) =>
+      _call('remove_room_avatar', {'roomId': roomId});
+
   /// Throws when the read receipt could not be sent; Rust then retries it
   /// once sync recovers from a failure.
   static Future<void> markRoomAsRead(String roomId) =>
@@ -1153,6 +1175,32 @@ abstract final class HubEvents {
     (payload) => RoomSummary.fromJson(payload as JsonMap),
   );
 
+  /// [roomId]'s summary each time the hub re-emits it, alone or within the
+  /// whole room list.
+  static Stream<RoomSummary> roomUpdates(String roomId) {
+    final subscriptions = <StreamSubscription<RoomSummary>>[];
+    late final StreamController<RoomSummary> controller;
+    controller = StreamController(
+      onListen: () => subscriptions
+        ..add(
+          roomSummary.where((room) => room.id == roomId).listen(controller.add),
+        )
+        ..add(
+          roomList
+              .expand((rooms) => rooms.where((room) => room.id == roomId))
+              .listen(controller.add),
+        ),
+      onCancel: () => Future.wait(
+        subscriptions.map((subscription) => subscription.cancel()),
+      ),
+    );
+    return controller.stream;
+  }
+
+  /// The id of a room whose state sync changed, so its details may be stale.
+  static Stream<String> get roomDetailsChanged =>
+      _on('room_details_changed', (payload) => payload as String);
+
   static Stream<List<SpaceRoom>> get spaceList => _on(
     'space_list',
     (payload) => (payload as List<Object?>)
@@ -1289,6 +1337,7 @@ enum HubErrorCode {
   timeout,
   rateLimited,
   forbidden,
+  sessionEnded,
   notFound,
   tooLarge,
   unsupported,

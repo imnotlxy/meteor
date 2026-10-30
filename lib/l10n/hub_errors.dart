@@ -16,6 +16,7 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.timeout => l10n.errorTimeout,
     HubErrorCode.rateLimited => l10n.errorRateLimited,
     HubErrorCode.forbidden => l10n.errorForbidden,
+    HubErrorCode.sessionEnded => l10n.errorSessionEnded,
     HubErrorCode.notFound => l10n.errorNotFound,
     HubErrorCode.tooLarge => l10n.errorTooLarge,
     HubErrorCode.unsupported => l10n.errorUnsupported,

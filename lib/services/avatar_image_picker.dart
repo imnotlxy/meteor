@@ -17,15 +17,19 @@ class PickedAvatar {
 }
 
 /// Lets the user pick an avatar from the gallery. Returns `null` when the pick
-/// was cancelled or the image was rejected; rejections are explained with a
-/// snackbar since the user would otherwise see nothing happen.
+/// was cancelled or the image was rejected; rejections are explained since the
+/// user would otherwise see nothing happen, through [onRejected] when the
+/// caller has a place to show them and with a snackbar otherwise.
 Future<PickedAvatar?> pickAvatarImage(
   BuildContext context,
-  ImagePicker picker,
-) async {
+  ImagePicker picker, {
+  ValueChanged<String>? onRejected,
+}) async {
   final l10n = context.l10n;
   void reject(String message) {
-    if (context.mounted) {
+    if (onRejected != null) {
+      onRejected(message);
+    } else if (context.mounted) {
       showErrorSnackBar(context, message, kind: ErrorVisibility.essential);
     }
   }
@@ -59,7 +63,9 @@ Future<PickedAvatar?> pickAvatarImage(
     }
     return PickedAvatar(bytes: bytes, contentType: contentType);
   } catch (error) {
-    if (context.mounted) {
+    if (onRejected != null) {
+      onRejected(l10n.profileImagePickerFailed);
+    } else if (context.mounted) {
       showErrorSnackBar(
         context,
         l10n.profileImagePickerFailed,

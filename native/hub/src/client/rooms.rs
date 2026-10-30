@@ -4,6 +4,7 @@ use super::{
     drafts::room_draft_preview,
     notification_modes::{effective_notification_mode, session_notification_settings},
     room_latest_message::build_last_message,
+    room_profile::own_room_profile_permissions,
     session::current_client,
     spaces::{
         add_created_room_to_space, can_manage_children, push_space_list_update_for_client,
@@ -776,18 +777,22 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
         .map_err(|error| HubError::sdk("Failed to load account display name", &error))?;
     let notification_settings = session_notification_settings(&client).await;
     let notification_mode = effective_notification_mode(&notification_settings, &room).await;
+    let profile_permissions = own_room_profile_permissions(&room).await;
 
     Ok(RoomDetailsData {
         id,
         name,
-        topic: room.topic(),
+        explicit_name: room.name().filter(|name| !name.trim().is_empty()),
+        topic: room.topic().filter(|topic| !topic.trim().is_empty()),
         avatar_url,
+        room_avatar_url: room.avatar_url().map(|url| url.to_string()),
         is_encrypted,
         is_direct,
         joined_members_count: room.joined_members_count(),
         my_room_nickname,
         my_global_display_name,
         notification_mode,
+        profile_permissions,
     })
 }
 
@@ -829,7 +834,7 @@ pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> Hu
     Ok(())
 }
 
-fn joined_room(client: &Client, room_id: &str, action: &str) -> HubResult<Room> {
+pub(super) fn joined_room(client: &Client, room_id: &str, action: &str) -> HubResult<Room> {
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
         .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
     let room = client
@@ -918,7 +923,7 @@ mod tests {
         replace_session_for_tests();
         let result = run_in_session(issued, set_room_marked_unread("!room:localhost", true)).await;
         match result {
-            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden),
+            Err(error) => assert_eq!(error.code, ErrorCode::SessionEnded),
             Ok(()) => panic!("a stale command marked a room unread"),
         }
     }
@@ -932,7 +937,7 @@ mod tests {
         replace_session_for_tests();
         let result = run_in_session(issued, mark_room_as_read("!room:localhost")).await;
         match result {
-            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden),
+            Err(error) => assert_eq!(error.code, ErrorCode::SessionEnded),
             Ok(()) => panic!("a stale read reached the room"),
         }
     }

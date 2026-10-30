@@ -34,6 +34,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorNotFound => 'Not found';
 
   @override
+  String get errorSessionEnded => 'You were signed out';
+
+  @override
   String get errorTooLarge => 'The file is too large';
 
   @override
@@ -403,6 +406,69 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomDetailsClearNickname => 'Clear nickname';
+
+  @override
+  String get roomProfileEdit => 'Edit room profile';
+
+  @override
+  String get roomProfileEditTitle => 'Edit room profile';
+
+  @override
+  String get roomProfileName => 'Room name';
+
+  @override
+  String get roomProfileNameRequired => 'Enter a room name';
+
+  @override
+  String get roomProfileNameNotAllowed =>
+      'Your role in this room can\'t change its name';
+
+  @override
+  String get roomProfileTopic => 'Topic';
+
+  @override
+  String get roomProfileTopicHelp => 'Leave empty to remove the topic';
+
+  @override
+  String get roomProfileTopicNotAllowed =>
+      'Your role in this room can\'t change its topic';
+
+  @override
+  String get roomProfileAvatarNotAllowed =>
+      'Your role in this room can\'t change its avatar';
+
+  @override
+  String get roomProfileChangeAvatar => 'Choose avatar';
+
+  @override
+  String get roomProfileChooseImage => 'Choose image';
+
+  @override
+  String get roomProfileRemoveAvatar => 'Remove avatar';
+
+  @override
+  String get roomProfileDirectChatAvatarHint =>
+      'This is the room\'s avatar. The chat keeps showing the other person\'s avatar while they have one.';
+
+  @override
+  String get roomProfileSaving => 'Saving…';
+
+  @override
+  String get roomProfileNameSaveFailed => 'Could not change the room name';
+
+  @override
+  String get roomProfileTopicSaveFailed => 'Could not change the topic';
+
+  @override
+  String get roomProfileAvatarSaveFailed => 'Could not change the avatar';
+
+  @override
+  String get roomProfileAvatarRemoveFailed => 'Could not remove the avatar';
+
+  @override
+  String roomProfileSaveForbidden(String action) {
+    return '$action: your role in this room no longer allows it. Your edits are kept.';
+  }
 
   @override
   String membersUnbanned(String name) {

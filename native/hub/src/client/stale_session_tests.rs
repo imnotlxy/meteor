@@ -24,7 +24,7 @@ async fn switch_to_next_account() -> (u64, Requests) {
 
 fn assert_rejected<T: Debug>(command: &str, result: HubResult<T>) {
     match result {
-        Err(error) => assert_eq!(error.code, ErrorCode::Forbidden, "{command}: {error:?}"),
+        Err(error) => assert_eq!(error.code, ErrorCode::SessionEnded, "{command}: {error:?}"),
         Ok(value) => panic!("{command} ran in the next session: {value:?}"),
     }
 }

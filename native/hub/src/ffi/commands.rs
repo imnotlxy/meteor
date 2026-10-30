@@ -164,6 +164,24 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .unit()
         }
+        "set_room_name" => {
+            let a: SetRoomNameArgs = parse(args)?;
+            client::set_room_name(&a.room_id, a.name).await.unit()
+        }
+        "set_room_topic" => {
+            let a: SetRoomTopicArgs = parse(args)?;
+            client::set_room_topic(&a.room_id, a.topic).await.unit()
+        }
+        "set_room_avatar" => {
+            let a: SetRoomAvatarArgs = parse(args)?;
+            client::set_room_avatar(&a.room_id, a.content_type, payload)
+                .await
+                .unit()
+        }
+        "remove_room_avatar" => {
+            let a: RoomArgs = parse(args)?;
+            client::remove_room_avatar(&a.room_id).await.unit()
+        }
         "mark_room_as_read" => {
             let a: RoomArgs = parse(args)?;
             client::mark_room_as_read(&a.room_id).await.unit()
@@ -974,6 +992,29 @@ struct RoomUserArgs {
 struct SetMyRoomNicknameArgs {
     room_id: String,
     nickname: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomNameArgs {
+    room_id: String,
+    name: String,
+}
+
+/// A missing or blank topic removes it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomTopicArgs {
+    room_id: String,
+    topic: Option<String>,
+}
+
+/// The image itself comes as the payload.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomAvatarArgs {
+    room_id: String,
+    content_type: Option<String>,
 }
 
 /// A room's main timeline, or one of its thread timelines when

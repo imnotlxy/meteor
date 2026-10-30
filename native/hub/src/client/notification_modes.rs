@@ -191,7 +191,7 @@ mod tests {
         )
         .await;
         match result {
-            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden),
+            Err(error) => assert_eq!(error.code, ErrorCode::SessionEnded),
             Ok(()) => panic!("a stale command changed the notification mode"),
         }
     }

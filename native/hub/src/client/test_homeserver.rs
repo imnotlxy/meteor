@@ -1,6 +1,7 @@
 //! A minimal homeserver for tests that need a real SDK client and timeline:
 //! it answers `/versions` and `/sync` with one joined room, forwards
-//! `/messages` to the test, and rejects everything else with a 404.
+//! `/messages` to the test, accepts or refuses state events and media
+//! uploads, and rejects everything else with a 404.
 
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
@@ -21,7 +22,17 @@ pub(super) const ROOM_ID: &str = "!room:localhost";
 /// The room of [`recorded_client`], apart from [`ROOM_ID`] so that its tests
 /// share no per-room state (typing, timelines) with the others.
 pub(super) const RECORDED_ROOM_ID: &str = "!recorded:localhost";
-const OWN_USER_ID: &str = "@me:localhost";
+/// The room of [`profile_client`].
+pub(super) const PROFILE_ROOM_ID: &str = "!profile:localhost";
+pub(super) const OWN_USER_ID: &str = "@me:localhost";
+
+/// How the homeserver answers `PUT /state/...`.
+#[derive(Clone, Copy)]
+pub(super) enum StateWrites {
+    Accept,
+    /// As when the user's power level was lowered after the client last synced.
+    Forbid,
+}
 
 pub(super) fn text_event(event_id: &str, body: &str, timestamp: u64) -> Value {
     json!({
@@ -73,21 +84,28 @@ pub(super) async fn synced_client_with_ephemeral(
     ephemeral: Vec<Value>,
     messages: impl Fn() -> Value + Send + Sync + 'static,
 ) -> Client {
-    start(
-        ROOM_ID,
+    start(Server {
+        room_id: ROOM_ID,
+        state: Vec::new(),
         timeline,
         ephemeral,
-        Arc::new(messages),
-        "DEVICE",
-        Requests::default(),
-        None,
-    )
+        messages: Arc::new(messages),
+        device_id: "DEVICE",
+        requests: Requests::default(),
+        state_writes: StateWrites::Accept,
+        routes: None,
+    })
     .await
 }
 
-/// The request lines a test homeserver received.
+/// The request lines and bodies a test homeserver received.
 #[derive(Clone, Default)]
-pub(super) struct Requests(Arc<Mutex<Vec<String>>>);
+pub(super) struct Requests(Arc<Mutex<Vec<RecordedRequest>>>);
+
+struct RecordedRequest {
+    line: String,
+    body: Vec<u8>,
+}
 
 impl Requests {
     /// Every request but the ones that set up and sync the session.
@@ -96,16 +114,31 @@ impl Requests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
+            .map(|request| &request.line)
             .filter(|line| !line.contains("/versions") && !line.contains("/sync"))
             .cloned()
             .collect()
     }
 
-    fn record(&self, request_line: &str) {
+    /// The JSON body of the latest request whose line contains `fragment`.
+    pub(super) fn json_body(&self, fragment: &str) -> Option<Value> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(request_line.to_owned());
+            .iter()
+            .rev()
+            .find(|request| request.line.contains(fragment))
+            .and_then(|request| serde_json::from_slice(&request.body).ok())
+    }
+
+    fn record(&self, request_line: &str, body: Vec<u8>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(RecordedRequest {
+                line: request_line.to_owned(),
+                body,
+            });
     }
 }
 
@@ -113,15 +146,17 @@ impl Requests {
 /// `device_id` and recording every request its homeserver receives.
 pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
     let requests = Requests::default();
-    let client = start(
-        RECORDED_ROOM_ID,
-        Vec::new(),
-        Vec::new(),
-        Arc::new(|| json!({})),
+    let client = start(Server {
+        room_id: RECORDED_ROOM_ID,
+        state: Vec::new(),
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
         device_id,
-        requests.clone(),
-        None,
-    )
+        requests: requests.clone(),
+        state_writes: StateWrites::Accept,
+        routes: None,
+    })
     .await;
     (client, requests)
 }
@@ -133,28 +168,67 @@ pub(super) async fn routed_client(
     routes: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
 ) -> (Client, Requests) {
     let requests = Requests::default();
-    let client = start(
+    let client = start(Server {
         room_id,
-        Vec::new(),
-        Vec::new(),
-        Arc::new(|| json!({})),
-        "DEVICE",
-        requests.clone(),
-        Some(Arc::new(routes)),
-    )
+        state: Vec::new(),
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "DEVICE",
+        requests: requests.clone(),
+        state_writes: StateWrites::Accept,
+        routes: Some(Arc::new(routes)),
+    })
     .await;
     (client, requests)
 }
 
-async fn start(
-    room_id: &str,
+/// A client joined to [`PROFILE_ROOM_ID`], whose state also holds `state`
+/// (e.g. power levels), recording every request its homeserver receives.
+pub(super) async fn profile_client(
+    state: Vec<Value>,
+    state_writes: StateWrites,
+) -> (Client, Requests) {
+    let requests = Requests::default();
+    let client = start(Server {
+        room_id: PROFILE_ROOM_ID,
+        state,
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "PROFILE",
+        requests: requests.clone(),
+        state_writes,
+        routes: None,
+    })
+    .await;
+    (client, requests)
+}
+
+struct Server<'a> {
+    room_id: &'a str,
+    state: Vec<Value>,
     timeline: Vec<Value>,
     ephemeral: Vec<Value>,
     messages: Arc<MessagesHandler>,
-    device_id: &str,
+    device_id: &'a str,
     requests: Requests,
+    state_writes: StateWrites,
     routes: Option<Arc<RouteHandler>>,
-) -> Client {
+}
+
+async fn start(server: Server<'_>) -> Client {
+    let Server {
+        room_id,
+        state,
+        timeline,
+        ephemeral,
+        messages,
+        device_id,
+        requests,
+        state_writes,
+        routes,
+    } = server;
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
         Err(error) => panic!("binding failed: {error:?}"),
@@ -163,7 +237,7 @@ async fn start(
         Ok(address) => address,
         Err(error) => panic!("reading the address failed: {error:?}"),
     };
-    let sync = Arc::new(sync_response(room_id, timeline, ephemeral));
+    let sync = Arc::new(sync_response(room_id, state, timeline, ephemeral));
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             tokio::spawn(serve(
@@ -171,6 +245,7 @@ async fn start(
                 sync.clone(),
                 messages.clone(),
                 requests.clone(),
+                state_writes,
                 routes.clone(),
             ));
         }
@@ -206,28 +281,35 @@ async fn start(
     client
 }
 
-fn sync_response(room_id: &str, timeline: Vec<Value>, ephemeral: Vec<Value>) -> Value {
+fn sync_response(
+    room_id: &str,
+    extra_state: Vec<Value>,
+    timeline: Vec<Value>,
+    ephemeral: Vec<Value>,
+) -> Value {
+    let mut state = vec![
+        json!({
+            "type": "m.room.create",
+            "state_key": "",
+            "sender": OWN_USER_ID,
+            "event_id": "$create",
+            "origin_server_ts": 1,
+            "content": { "creator": OWN_USER_ID, "room_version": "10" },
+        }),
+        json!({
+            "type": "m.room.member",
+            "state_key": OWN_USER_ID,
+            "sender": OWN_USER_ID,
+            "event_id": "$member",
+            "origin_server_ts": 2,
+            "content": { "membership": "join" },
+        }),
+    ];
+    state.extend(extra_state);
     json!({
         "next_batch": "s1",
         "rooms": { "join": { room_id: {
-            "state": { "events": [
-                {
-                    "type": "m.room.create",
-                    "state_key": "",
-                    "sender": OWN_USER_ID,
-                    "event_id": "$create",
-                    "origin_server_ts": 1,
-                    "content": { "creator": OWN_USER_ID, "room_version": "10" },
-                },
-                {
-                    "type": "m.room.member",
-                    "state_key": OWN_USER_ID,
-                    "sender": OWN_USER_ID,
-                    "event_id": "$member",
-                    "origin_server_ts": 2,
-                    "content": { "membership": "join" },
-                },
-            ] },
+            "state": { "events": state },
             "timeline": { "events": timeline, "limited": true, "prev_batch": "p0" },
             "ephemeral": { "events": ephemeral },
         } } },
@@ -248,14 +330,16 @@ async fn serve(
     sync: Arc<Value>,
     messages: Arc<MessagesHandler>,
     requests: Requests,
+    state_writes: StateWrites,
     routes: Option<Arc<RouteHandler>>,
 ) {
     let mut buffer = Vec::new();
     loop {
-        let Some(request_line) = read_request(&mut stream, &mut buffer).await else {
+        let Some((request_line, request_body)) = read_request(&mut stream, &mut buffer).await
+        else {
             return;
         };
-        requests.record(&request_line);
+        requests.record(&request_line, request_body);
         let routed = routes.as_ref().and_then(|routes| routes(&request_line));
         let (status, body) = if let Some(route) = routed {
             tokio::time::sleep(route.delay).await;
@@ -266,6 +350,21 @@ async fn serve(
             ("200 OK", next_sync_response(&sync).to_string())
         } else if request_line.contains("/messages") {
             ("200 OK", messages().to_string())
+        } else if request_line.starts_with("PUT") && request_line.contains("/state/") {
+            match state_writes {
+                StateWrites::Accept => ("200 OK", json!({ "event_id": "$sent" }).to_string()),
+                StateWrites::Forbid => (
+                    "403 Forbidden",
+                    json!({ "errcode": "M_FORBIDDEN", "error": "power level too low" }).to_string(),
+                ),
+            }
+        } else if request_line.contains("/media/config") {
+            ("200 OK", json!({ "m.upload.size": 1_000_000 }).to_string())
+        } else if request_line.starts_with("POST") && request_line.contains("/media/v3/upload") {
+            (
+                "200 OK",
+                json!({ "content_uri": "mxc://localhost/uploaded" }).to_string(),
+            )
         } else {
             (
                 "404 Not Found",
@@ -282,8 +381,8 @@ async fn serve(
     }
 }
 
-/// Reads one request, returns its request line and drops its body.
-async fn read_request(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<String> {
+/// Reads one request and returns its request line and body.
+async fn read_request(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<(String, Vec<u8>)> {
     let mut chunk = [0u8; 4096];
     let header_end = loop {
         if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
@@ -312,6 +411,7 @@ async fn read_request(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<St
         }
         buffer.extend_from_slice(&chunk[..read]);
     }
+    let body = buffer[header_end..header_end + content_length].to_vec();
     buffer.drain(..header_end + content_length);
-    headers.lines().next().map(ToOwned::to_owned)
+    Some((headers.lines().next()?.to_owned(), body))
 }

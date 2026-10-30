@@ -9,6 +9,7 @@
 
 use super::{
     describe_error,
+    room_profile::emit_room_details_changes,
     rooms::{request_room_list_refresh, retry_failed_read_receipts},
     root_cause,
     send_queue::resume_all_send_queues,
@@ -194,7 +195,12 @@ fn spawn_room_update_listener(client: &Client, cancel: CancellationToken) {
             tokio::select! {
                 _ = cancel.cancelled() => break,
                 update = updates.recv() => match update {
-                    Ok(_) | Err(RecvError::Lagged(_)) => {
+                    Ok(updates) => {
+                        emit_room_details_changes(&updates);
+                        request_room_list_refresh();
+                        retry_failed_read_receipts(false);
+                    }
+                    Err(RecvError::Lagged(_)) => {
                         request_room_list_refresh();
                         retry_failed_read_receipts(false);
                     }

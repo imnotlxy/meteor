@@ -1263,7 +1263,7 @@ impl From<ClientUnavailable> for HubError {
         match unavailable {
             ClientUnavailable::NotLoggedIn => HubError::from("Not logged in"),
             ClientUnavailable::SessionReplaced => HubError::new(
-                ErrorCode::Forbidden,
+                ErrorCode::SessionEnded,
                 "The session the command was issued in has ended",
             ),
         }

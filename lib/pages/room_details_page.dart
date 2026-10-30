@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -13,9 +14,10 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
-/// Hub page for a single room: shows room metadata, per-room personal settings
-/// such as the user's nickname, and links to secondary pages (members,
-/// media, ...).
+/// Hub page for a single room: shows room metadata, which users whose power
+/// level allows it can edit, per-room personal settings such as the user's
+/// nickname, and links to secondary pages (members, media, ...). It reloads
+/// whenever sync changes the room's state.
 class RoomDetailsPage extends StatefulWidget {
   final String roomId;
   final String roomName;
@@ -35,19 +37,27 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   HubException? _error;
   bool _isLoading = true;
   bool _isSavingNickname = false;
+  // Sync can start a reload while another is still running; only the latest
+  // may show its result, or an older read could replace a newer one.
+  int _latestDetailsRequest = 0;
   late final StreamSubscription<RoomNotificationMode> _notificationModeUpdates;
+  late final StreamSubscription<String> _stateChanges;
 
   @override
   void initState() {
     super.initState();
     _notificationModeUpdates = roomNotificationModeUpdates(widget.roomId)
         .listen(_showNotificationMode);
+    _stateChanges = HubEvents.roomDetailsChanged
+        .where((roomId) => roomId == widget.roomId)
+        .listen((_) => unawaited(_requestDetails()));
     _requestDetails();
   }
 
   @override
   void dispose() {
     unawaited(_notificationModeUpdates.cancel());
+    unawaited(_stateChanges.cancel());
     super.dispose();
   }
 
@@ -58,6 +68,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   }
 
   Future<void> _requestDetails() async {
+    final request = ++_latestDetailsRequest;
     setState(() {
       _isLoading = true;
       _error = null;
@@ -69,7 +80,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    if (!mounted || request != _latestDetailsRequest) return;
     setState(() {
       _isLoading = false;
       _error = error;
@@ -96,6 +107,12 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       return;
     }
     await _requestDetails();
+  }
+
+  Future<void> _editRoomProfile(RoomDetails details) async {
+    await showEditRoomProfileDialog(context, details);
+    // Even a partly failed edit may have changed something.
+    if (mounted) unawaited(_requestDetails());
   }
 
   Future<void> _chooseNotificationMode(RoomDetails details) async {
@@ -173,7 +190,12 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          _RoomDetailsHero(details: details),
+          _RoomDetailsHero(
+            details: details,
+            onEdit: details.profilePermissions.canEditAny
+                ? () => unawaited(_editRoomProfile(details))
+                : null,
+          ),
           const SizedBox(height: 20),
           _SectionTitle(l10n.roomDetailsYouInThisRoom),
           _MyNicknameField(
@@ -214,7 +236,10 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
 class _RoomDetailsHero extends StatelessWidget {
   final RoomDetails details;
 
-  const _RoomDetailsHero({required this.details});
+  /// `null` when the user may not change any of the room's profile.
+  final VoidCallback? onEdit;
+
+  const _RoomDetailsHero({required this.details, required this.onEdit});
 
   @override
   Widget build(BuildContext context) {
@@ -283,6 +308,20 @@ class _RoomDetailsHero extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onEdit case final onEdit?) ...[
+                  const SizedBox(width: 8),
+                  IconButton.filledTonal(
+                    tooltip: context.l10n.roomProfileEdit,
+                    onPressed: onEdit,
+                    style: IconButton.styleFrom(
+                      backgroundColor: colorScheme.surface.withValues(
+                        alpha: 0.68,
+                      ),
+                      foregroundColor: colorScheme.onPrimaryContainer,
+                    ),
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                ],
               ],
             ),
             if (topic != null && topic.isNotEmpty) ...[

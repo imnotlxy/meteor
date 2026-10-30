@@ -82,9 +82,16 @@ pub struct RoomMemberData {
 #[serde(rename_all = "camelCase")]
 pub struct RoomDetailsData {
     pub id: String,
+    /// The name to show, computed from the members when the room has none.
     pub name: String,
+    /// The room's own `m.room.name`, which is what editing the name changes.
+    pub explicit_name: Option<String>,
     pub topic: Option<String>,
+    /// The avatar to show, the other member's in a direct chat.
     pub avatar_url: Option<String>,
+    /// The room's own `m.room.avatar`, which is what editing the avatar
+    /// changes even in a direct chat.
+    pub room_avatar_url: Option<String>,
     pub is_encrypted: bool,
     pub is_direct: bool,
     pub joined_members_count: u64,
@@ -93,6 +100,17 @@ pub struct RoomDetailsData {
     /// The account-wide display name, used as the fallback when no room nickname is set.
     pub my_global_display_name: Option<String>,
     pub notification_mode: RoomNotificationModeData,
+    pub profile_permissions: RoomProfilePermissionsData,
+}
+
+/// Which parts of the room profile the current user's power level allows
+/// changing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomProfilePermissionsData {
+    pub can_edit_name: bool,
+    pub can_edit_topic: bool,
+    pub can_edit_avatar: bool,
 }
 
 #[derive(Serialize)]

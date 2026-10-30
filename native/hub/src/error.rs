@@ -51,6 +51,9 @@ pub enum ErrorCode {
     RateLimited,
     /// Missing permission, or the session is no longer valid.
     Forbidden,
+    /// The session the command was issued in was signed out or replaced by
+    /// another account's: there is nothing left to tell the user about it.
+    SessionEnded,
     NotFound,
     /// The upload exceeds the homeserver's size limit.
     TooLarge,
@@ -70,6 +73,7 @@ impl ErrorCode {
             Self::Timeout => "timeout",
             Self::RateLimited => "rateLimited",
             Self::Forbidden => "forbidden",
+            Self::SessionEnded => "sessionEnded",
             Self::NotFound => "notFound",
             Self::TooLarge => "tooLarge",
             Self::Unsupported => "unsupported",

@@ -336,7 +336,7 @@ mod tests {
         let sent = run_in_session(ended_session, send_typing_notice(ROOM_ID, true)).await;
         assert_eq!(
             sent.err().map(|error| error.code),
-            Some(ErrorCode::Forbidden)
+            Some(ErrorCode::SessionEnded)
         );
     }
 

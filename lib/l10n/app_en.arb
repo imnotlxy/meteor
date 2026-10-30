@@ -8,6 +8,7 @@
   "errorRateLimited": "Too many requests, try again later",
   "errorForbidden": "Not allowed",
   "errorNotFound": "Not found",
+  "errorSessionEnded": "You were signed out",
   "errorTooLarge": "The file is too large",
   "errorUnsupported": "The server doesn't support this",
   "errorServer": "Server error",
@@ -302,6 +303,33 @@
   },
   "roomDetailsNicknameHelp": "Only visible in this room. Leave empty to use your account name.",
   "roomDetailsClearNickname": "Clear nickname",
+  "roomProfileEdit": "Edit room profile",
+  "roomProfileEditTitle": "Edit room profile",
+  "roomProfileName": "Room name",
+  "roomProfileNameRequired": "Enter a room name",
+  "roomProfileNameNotAllowed": "Your role in this room can't change its name",
+  "roomProfileTopic": "Topic",
+  "roomProfileTopicHelp": "Leave empty to remove the topic",
+  "roomProfileTopicNotAllowed": "Your role in this room can't change its topic",
+  "roomProfileAvatarNotAllowed": "Your role in this room can't change its avatar",
+  "roomProfileChangeAvatar": "Choose avatar",
+  "roomProfileChooseImage": "Choose image",
+  "roomProfileRemoveAvatar": "Remove avatar",
+  "roomProfileDirectChatAvatarHint": "This is the room's avatar. The chat keeps showing the other person's avatar while they have one.",
+  "roomProfileSaving": "Saving…",
+  "roomProfileNameSaveFailed": "Could not change the room name",
+  "roomProfileTopicSaveFailed": "Could not change the topic",
+  "roomProfileAvatarSaveFailed": "Could not change the avatar",
+  "roomProfileAvatarRemoveFailed": "Could not remove the avatar",
+  "roomProfileSaveForbidden": "{action}: your role in this room no longer allows it. Your edits are kept.",
+  "@roomProfileSaveForbidden": {
+    "description": "Shown when the user's power level was lowered while they were editing the room profile.",
+    "placeholders": {
+      "action": {
+        "type": "String"
+      }
+    }
+  },
   "membersUnbanned": "Unbanned {name}",
   "@membersUnbanned": {
     "placeholders": {

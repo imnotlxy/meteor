@@ -31,6 +31,7 @@ import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/transfer.dart';
@@ -328,6 +329,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   PinnedBannerSelection _pinnedBannerSelection = PinnedBannerSelection.empty;
   List<ChatMessage> _messages = [];
   late final StreamSubscription<TypingUsers> _typingUsersSubscription;
+  late StreamSubscription<RoomSummary> _roomUpdatesSubscription;
+
+  /// The room's name as sync last reported it, which may be newer than the
+  /// one this page was opened with.
+  String? _syncedRoomName;
+
+  String get _roomName => _syncedRoomName ?? widget.roomName;
   List<String> _typingUsers = const [];
   bool _hasTypingUsersUpdate = false;
   late TypingNoticeSender _typingNotices;
@@ -448,6 +456,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         setState(() => _typingUsers = typing.displayNames);
       }
     });
+    _listenToRoomUpdates();
     _typingNotices = TypingNoticeSender(widget.roomId);
     unawaited(_loadTypingUsers());
     _drafts = _attachDrafts();
@@ -474,9 +483,26 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
+  void _listenToRoomUpdates() {
+    _roomUpdatesSubscription = HubEvents.roomUpdates(widget.roomId)
+        .listen((room) {
+          if (mounted && room.name != _roomName) {
+            setState(() => _syncedRoomName = room.name);
+          }
+        });
+  }
+
   @override
   void didUpdateWidget(covariant ChatRoomPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomName != widget.roomName) {
+      _syncedRoomName = null;
+    }
+    if (oldWidget.roomId != widget.roomId) {
+      unawaited(_roomUpdatesSubscription.cancel());
+      _syncedRoomName = null;
+      _listenToRoomUpdates();
+    }
     if (oldWidget.roomId != widget.roomId ||
         oldWidget.threadRootEventId != widget.threadRootEventId) {
       _MessageAudioPlaybackController.instance.stopForRoom(oldWidget.roomId);
@@ -519,6 +545,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _pinnedMessagesSubscription.cancel();
     _syncStatusSubscription.cancel();
     _typingUsersSubscription.cancel();
+    unawaited(_roomUpdatesSubscription.cancel());
     _typingNotices.stop();
     _previousMessagesRetryTimer?.cancel();
     _audioRecorder.dispose();
@@ -3151,7 +3178,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) =>
-            RoomDetailsPage(roomId: widget.roomId, roomName: widget.roomName),
+            RoomDetailsPage(roomId: widget.roomId, roomName: _roomName),
       ),
     );
   }
@@ -3182,7 +3209,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         MaterialPageRoute(
           builder: (routeContext) => ChatRoomPage(
             roomId: widget.roomId,
-            roomName: widget.roomName,
+            roomName: _roomName,
             threadRootEventId: rootEventId,
             initialJumpEventId: jumpToEventId,
             timelineFactory: widget.timelineFactory,
@@ -3209,7 +3236,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final rootEventId = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (context) =>
-            ThreadListPage(roomId: widget.roomId, roomName: widget.roomName),
+            ThreadListPage(roomId: widget.roomId, roomName: _roomName),
       ),
     );
     if (mounted && rootEventId != null) {
@@ -3347,7 +3374,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final threadPane = ChatRoomPage(
       key: _sidePaneThreadKey,
       roomId: widget.roomId,
-      roomName: widget.roomName,
+      roomName: _roomName,
       threadRootEventId: threadRootEventId,
       initialJumpEventId: _sidePaneThreadJumpEventId,
       timelineFactory: widget.timelineFactory,
@@ -3434,14 +3461,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                     : _isThread
                     ? _ThreadHeader(
                         key: const ValueKey('thread-header'),
-                        roomName: widget.roomName,
+                        roomName: _roomName,
                         chatFontScale: chatFontScale,
                         onBack: widget.onBack,
                         backIcon: widget.backIcon,
                       )
                     : _ChatHeader(
                         key: const ValueKey('room-header'),
-                        roomName: widget.roomName,
+                        roomName: _roomName,
                         directUserId: widget.directUserId,
                         chatFontScale: chatFontScale,
                         onBack: widget.onBack,

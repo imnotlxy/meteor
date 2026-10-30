@@ -147,6 +147,12 @@ abstract class AppLocalizations {
   /// **'Not found'**
   String get errorNotFound;
 
+  /// No description provided for @errorSessionEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'You were signed out'**
+  String get errorSessionEnded;
+
   /// No description provided for @errorTooLarge.
   ///
   /// In en, this message translates to:
@@ -674,6 +680,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clear nickname'**
   String get roomDetailsClearNickname;
+
+  /// No description provided for @roomProfileEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit room profile'**
+  String get roomProfileEdit;
+
+  /// No description provided for @roomProfileEditTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit room profile'**
+  String get roomProfileEditTitle;
+
+  /// No description provided for @roomProfileName.
+  ///
+  /// In en, this message translates to:
+  /// **'Room name'**
+  String get roomProfileName;
+
+  /// No description provided for @roomProfileNameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a room name'**
+  String get roomProfileNameRequired;
+
+  /// No description provided for @roomProfileNameNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your role in this room can\'t change its name'**
+  String get roomProfileNameNotAllowed;
+
+  /// No description provided for @roomProfileTopic.
+  ///
+  /// In en, this message translates to:
+  /// **'Topic'**
+  String get roomProfileTopic;
+
+  /// No description provided for @roomProfileTopicHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave empty to remove the topic'**
+  String get roomProfileTopicHelp;
+
+  /// No description provided for @roomProfileTopicNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your role in this room can\'t change its topic'**
+  String get roomProfileTopicNotAllowed;
+
+  /// No description provided for @roomProfileAvatarNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your role in this room can\'t change its avatar'**
+  String get roomProfileAvatarNotAllowed;
+
+  /// No description provided for @roomProfileChangeAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose avatar'**
+  String get roomProfileChangeAvatar;
+
+  /// No description provided for @roomProfileChooseImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose image'**
+  String get roomProfileChooseImage;
+
+  /// No description provided for @roomProfileRemoveAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove avatar'**
+  String get roomProfileRemoveAvatar;
+
+  /// No description provided for @roomProfileDirectChatAvatarHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This is the room\'s avatar. The chat keeps showing the other person\'s avatar while they have one.'**
+  String get roomProfileDirectChatAvatarHint;
+
+  /// No description provided for @roomProfileSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving…'**
+  String get roomProfileSaving;
+
+  /// No description provided for @roomProfileNameSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the room name'**
+  String get roomProfileNameSaveFailed;
+
+  /// No description provided for @roomProfileTopicSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the topic'**
+  String get roomProfileTopicSaveFailed;
+
+  /// No description provided for @roomProfileAvatarSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the avatar'**
+  String get roomProfileAvatarSaveFailed;
+
+  /// No description provided for @roomProfileAvatarRemoveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not remove the avatar'**
+  String get roomProfileAvatarRemoveFailed;
+
+  /// Shown when the user's power level was lowered while they were editing the room profile.
+  ///
+  /// In en, this message translates to:
+  /// **'{action}: your role in this room no longer allows it. Your edits are kept.'**
+  String roomProfileSaveForbidden(String action);
 
   /// No description provided for @membersUnbanned.
   ///

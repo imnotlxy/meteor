@@ -1562,7 +1562,7 @@ mod tests {
 
     fn assert_session_ended(result: HubResult<()>, send: &str) {
         match result {
-            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden, "{send}"),
+            Err(error) => assert_eq!(error.code, ErrorCode::SessionEnded, "{send}"),
             Ok(()) => panic!("{send} was sent by the next session"),
         }
     }

@@ -34,6 +34,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorNotFound => 'Not found';
 
   @override
+  String get errorSessionEnded => 'You were signed out';
+
+  @override
   String get errorTooLarge => 'The file is too large';
 
   @override
@@ -403,6 +406,69 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomDetailsClearNickname => 'Clear nickname';
+
+  @override
+  String get roomProfileEdit => 'Edit room profile';
+
+  @override
+  String get roomProfileEditTitle => 'Edit room profile';
+
+  @override
+  String get roomProfileName => 'Room name';
+
+  @override
+  String get roomProfileNameRequired => 'Enter a room name';
+
+  @override
+  String get roomProfileNameNotAllowed =>
+      'Your role in this room can\'t change its name';
+
+  @override
+  String get roomProfileTopic => 'Topic';
+
+  @override
+  String get roomProfileTopicHelp => 'Leave empty to remove the topic';
+
+  @override
+  String get roomProfileTopicNotAllowed =>
+      'Your role in this room can\'t change its topic';
+
+  @override
+  String get roomProfileAvatarNotAllowed =>
+      'Your role in this room can\'t change its avatar';
+
+  @override
+  String get roomProfileChangeAvatar => 'Choose avatar';
+
+  @override
+  String get roomProfileChooseImage => 'Choose image';
+
+  @override
+  String get roomProfileRemoveAvatar => 'Remove avatar';
+
+  @override
+  String get roomProfileDirectChatAvatarHint =>
+      'This is the room\'s avatar. The chat keeps showing the other person\'s avatar while they have one.';
+
+  @override
+  String get roomProfileSaving => 'Saving…';
+
+  @override
+  String get roomProfileNameSaveFailed => 'Could not change the room name';
+
+  @override
+  String get roomProfileTopicSaveFailed => 'Could not change the topic';
+
+  @override
+  String get roomProfileAvatarSaveFailed => 'Could not change the avatar';
+
+  @override
+  String get roomProfileAvatarRemoveFailed => 'Could not remove the avatar';
+
+  @override
+  String roomProfileSaveForbidden(String action) {
+    return '$action: your role in this room no longer allows it. Your edits are kept.';
+  }
 
   @override
   String membersUnbanned(String name) {
@@ -4117,6 +4183,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get errorNotFound => '找不到对应的内容';
 
   @override
+  String get errorSessionEnded => '已退出登录';
+
+  @override
   String get errorTooLarge => '文件太大';
 
   @override
@@ -4473,6 +4542,65 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomDetailsClearNickname => '清除昵称';
+
+  @override
+  String get roomProfileEdit => '编辑房间资料';
+
+  @override
+  String get roomProfileEditTitle => '编辑房间资料';
+
+  @override
+  String get roomProfileName => '房间名称';
+
+  @override
+  String get roomProfileNameRequired => '请输入房间名称';
+
+  @override
+  String get roomProfileNameNotAllowed => '你在此房间的权限不能修改名称';
+
+  @override
+  String get roomProfileTopic => '主题';
+
+  @override
+  String get roomProfileTopicHelp => '留空即可移除主题';
+
+  @override
+  String get roomProfileTopicNotAllowed => '你在此房间的权限不能修改主题';
+
+  @override
+  String get roomProfileAvatarNotAllowed => '你在此房间的权限不能修改头像';
+
+  @override
+  String get roomProfileChangeAvatar => '选择头像';
+
+  @override
+  String get roomProfileChooseImage => '选择图片';
+
+  @override
+  String get roomProfileRemoveAvatar => '移除头像';
+
+  @override
+  String get roomProfileDirectChatAvatarHint => '这是房间头像。对方设置了头像时，私聊仍显示对方的头像。';
+
+  @override
+  String get roomProfileSaving => '正在保存…';
+
+  @override
+  String get roomProfileNameSaveFailed => '无法修改房间名称';
+
+  @override
+  String get roomProfileTopicSaveFailed => '无法修改主题';
+
+  @override
+  String get roomProfileAvatarSaveFailed => '无法修改头像';
+
+  @override
+  String get roomProfileAvatarRemoveFailed => '无法移除头像';
+
+  @override
+  String roomProfileSaveForbidden(String action) {
+    return '$action：你在此房间的权限已不允许此修改。已保留你的编辑内容。';
+  }
 
   @override
   String membersUnbanned(String name) {
