@@ -2,17 +2,23 @@
 //!
 //! The SDK timeline groups reactions by key but keeps no other reaction
 //! content, so `com.beeper.reaction.shortcode` is looked up in the event cache
-//! ahead of each projection and remembered by reaction event id, which lets the
-//! synchronous projection attach it to the grouped reaction.
+//! (or on the homeserver) in the background and remembered by reaction event
+//! id, which lets the synchronous projection attach it to the grouped
+//! reaction once it is known.
 
 use futures_util::future::join_all;
 use matrix_sdk::{
     Room,
-    ruma::{EventId, OwnedEventId},
+    ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId},
 };
 use matrix_sdk_ui::timeline::{ReactionInfo, ReactionStatus, TimelineItem};
 use once_cell::sync::Lazy;
-use std::{collections::HashMap, sync::RwLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Mutex, RwLock},
+};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 pub(super) const SHORTCODE_FIELD: &str = "com.beeper.reaction.shortcode";
 
@@ -20,6 +26,20 @@ pub(super) const SHORTCODE_FIELD: &str = "com.beeper.reaction.shortcode";
 /// looked up again.
 static SHORTCODES_BY_REACTION_EVENT_ID: Lazy<RwLock<HashMap<OwnedEventId, Option<String>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// Reaction events whose lookup is under way, so it isn't started twice.
+static PENDING_REACTION_EVENT_IDS: Lazy<Mutex<HashSet<OwnedEventId>>> =
+    Lazy::new(|| Mutex::new(HashSet::new()));
+
+/// Bumped whenever shortcodes looked up in a room are remembered, for the
+/// timelines of that room to project them again. Kept for good: a timeline
+/// following a room stops once its sender is gone.
+static RESOLVED_SHORTCODES_BY_ROOM: Lazy<Mutex<HashMap<OwnedRoomId, watch::Sender<u64>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Bumped by [`clear_reaction_shortcodes`], so a lookup the ended session
+/// started remembers nothing.
+static SHORTCODES_GENERATION: Lazy<RwLock<u64>> = Lazy::new(|| RwLock::new(0));
 
 /// Shortcodes this device sent, by reaction key. The local echo of a reaction
 /// has no event id yet, and the SDK hides its transaction id.
@@ -77,6 +97,9 @@ fn unresolved_reaction_event_ids<'a>(
     let Ok(by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.read() else {
         return Vec::new();
     };
+    let mut pending = PENDING_REACTION_EVENT_IDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut event_ids = Vec::new();
     for item in items {
         let Some(reactions) = item
@@ -92,7 +115,7 @@ fn unresolved_reaction_event_ids<'a>(
             for reaction in by_sender.values() {
                 if let ReactionStatus::RemoteToRemote(event_id) = &reaction.status
                     && !by_event_id.contains_key(event_id)
-                    && !event_ids.contains(event_id)
+                    && pending.insert(event_id.clone())
                 {
                     event_ids.push(event_id.clone());
                 }
@@ -102,27 +125,84 @@ fn unresolved_reaction_event_ids<'a>(
     event_ids
 }
 
-/// Loads the shortcodes of image reactions in `items` that haven't been seen
-/// yet, so the projection that follows can show them.
-pub(super) async fn resolve_reaction_shortcodes<'a>(
+fn resolved_shortcodes_of(room_id: &RoomId) -> watch::Sender<u64> {
+    RESOLVED_SHORTCODES_BY_ROOM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry(room_id.to_owned())
+        .or_insert_with(|| watch::channel(0).0)
+        .clone()
+}
+
+/// Changes whenever shortcodes looked up by [`resolve_reaction_shortcodes`]
+/// in `room_id` are known.
+pub(super) fn subscribe_to_resolved_shortcodes(room_id: &RoomId) -> watch::Receiver<u64> {
+    resolved_shortcodes_of(room_id).subscribe()
+}
+
+/// Starts looking up the shortcodes of image reactions in `items` that haven't
+/// been seen yet. Timeline updates don't wait for them: the projection shows
+/// a reaction without its shortcode until
+/// [`subscribe_to_resolved_shortcodes`] tells that it is known.
+///
+/// `closed` belongs to the timeline that shows `items`, which is bound to the
+/// session of `room`: once it is cancelled, nothing is started and a lookup
+/// under way is dropped without remembering anything, as the next session
+/// may be using the cache by then.
+pub(super) fn resolve_reaction_shortcodes<'a>(
     room: &Room,
     items: impl IntoIterator<Item = &'a TimelineItem>,
+    closed: &CancellationToken,
 ) {
+    if closed.is_cancelled() {
+        return;
+    }
     let event_ids = unresolved_reaction_event_ids(items);
     if event_ids.is_empty() {
         return;
     }
-    let resolved = join_all(
-        event_ids
-            .iter()
-            .map(|event_id| load_reaction_shortcode(room, event_id)),
-    )
-    .await;
-    // A failed lookup is remembered as "no shortcode" too: retrying it on
-    // every timeline update would delay them all, and only the label suffers.
-    if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.write() {
-        by_event_id.extend(event_ids.into_iter().zip(resolved));
-    }
+    let generation = *SHORTCODES_GENERATION
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let room = room.clone();
+    let closed = closed.clone();
+    tokio::spawn(async move {
+        let lookups = join_all(
+            event_ids
+                .iter()
+                .map(|event_id| load_reaction_shortcode(&room, event_id)),
+        );
+        let resolved = tokio::select! {
+            resolved = lookups => Some(resolved),
+            () = closed.cancelled() => None,
+        };
+        let current_generation = SHORTCODES_GENERATION
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Checked under the generation, which clearing the cache takes for
+        // writing only after the session's timelines are closed.
+        if *current_generation != generation {
+            return;
+        }
+        let mut pending = PENDING_REACTION_EVENT_IDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for event_id in &event_ids {
+            pending.remove(event_id);
+        }
+        drop(pending);
+        let Some(resolved) = resolved.filter(|_| !closed.is_cancelled()) else {
+            return;
+        };
+        // A failed lookup is remembered as "no shortcode" too: only the label
+        // suffers, and asking again on every timeline update would only repeat
+        // the failure.
+        if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.write() {
+            by_event_id.extend(event_ids.into_iter().zip(resolved));
+        }
+        drop(current_generation);
+        resolved_shortcodes_of(room.room_id()).send_modify(|resolved| *resolved += 1);
+    });
 }
 
 async fn load_reaction_shortcode(room: &Room, event_id: &EventId) -> Option<String> {
@@ -132,6 +212,14 @@ async fn load_reaction_shortcode(room: &Room, event_id: &EventId) -> Option<Stri
 }
 
 pub(super) fn clear_reaction_shortcodes() {
+    let mut generation = SHORTCODES_GENERATION
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *generation += 1;
+    PENDING_REACTION_EVENT_IDS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
     if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.write() {
         by_event_id.clear();
     }

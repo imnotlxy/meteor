@@ -21,6 +21,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/models/timeline_lifecycle.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/models/user_presence.dart';
@@ -328,6 +329,26 @@ abstract final class Hub {
       'threadRootEventId': threadRootEventId,
       'focusedEventId': focusedEventId,
       'limit': limit,
+    });
+    return result.value as bool;
+  }
+
+  /// Fetches the message the reply [eventId] quotes with a single request;
+  /// the reply's `replyDetails` in the timeline then show it.
+  ///
+  /// Returns `false` when the timeline does not hold the reply yet, e.g. one
+  /// carried over from the timeline a rebuilt one replaced.
+  static Future<bool> timelineFetchReplyDetails(
+    String roomId,
+    String eventId, {
+    String? threadRootEventId,
+    String? focusedEventId,
+  }) async {
+    final result = await _run('timeline_fetch_reply_details', {
+      'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
+      'focusedEventId': focusedEventId,
+      'eventId': eventId,
     });
     return result.value as bool;
   }
@@ -1343,6 +1364,16 @@ abstract final class HubEvents {
           revision: json.integer('revision'),
         );
       });
+
+  /// In the order Rust emitted them, across their kinds.
+  static Stream<TimelineLifecycle> get timelineLifecycle => MeteorNative
+      .instance
+      .events
+      .where((event) => TimelineLifecycle.eventNames.contains(event.name))
+      .map(
+        (event) =>
+            TimelineLifecycle.fromEvent(event.name, event.payload as JsonMap),
+      );
 
   static Stream<PinnedMessages> get pinnedMessages => _on(
     'pinned_messages',

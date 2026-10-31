@@ -14,8 +14,8 @@ use super::{
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
-    ChatPollData, ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData,
-    RoomEventData, ThreadEventPreviewData,
+    ChatPollData, ChatReplyDetailsData, ChatThreadSummaryData, ChatVideoData, MessageContentKind,
+    MessagePreviewData, RoomEventData, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -363,6 +363,10 @@ pub(super) fn timeline_item_to_chat_message(
         is_edited,
         reactions,
         read_receipt_user_ids,
+        reply_details: reply_to_event_id
+            .as_ref()
+            .and(content.in_reply_to())
+            .map(|in_reply_to| chat_reply_details(&in_reply_to.event)),
         reply_to_event_id,
         thread_summary: content.thread_summary().map(chat_thread_summary_data),
         send_state: event
@@ -491,6 +495,17 @@ fn chat_thread_summary_data(summary: ThreadSummary) -> ChatThreadSummaryData {
     ChatThreadSummaryData {
         num_replies: summary.num_replies,
         latest_reply,
+    }
+}
+
+fn chat_reply_details(details: &TimelineDetails<Box<EmbeddedEvent>>) -> ChatReplyDetailsData {
+    match details {
+        TimelineDetails::Unavailable => ChatReplyDetailsData::Unavailable,
+        TimelineDetails::Pending => ChatReplyDetailsData::Pending,
+        TimelineDetails::Ready(event) => ChatReplyDetailsData::Ready {
+            preview: Box::new(embedded_event_preview(event)),
+        },
+        TimelineDetails::Error(_) => ChatReplyDetailsData::Error,
     }
 }
 

@@ -5,8 +5,11 @@ import 'dart:ffi';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/timeline_lifecycle.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+
+export 'package:meteor/models/timeline_lifecycle.dart';
 
 /// A timeline the chat page can show; [NativeTimeline] in the app.
 abstract interface class ChatTimelineSource {
@@ -17,6 +20,9 @@ abstract interface class ChatTimelineSource {
   /// Emits whenever [readMessages] would return something new.
   Stream<int> get changes;
 
+  /// What happens to the timeline as a whole, e.g. when it is rebuilt.
+  Stream<TimelineLifecycle> get lifecycle;
+
   /// For a focused timeline, the result tells whether the event turned out to
   /// belong to a thread the view cannot show.
   Future<FocusedTimelineOpening> open();
@@ -26,6 +32,11 @@ abstract interface class ChatTimelineSource {
 
   /// Returns whether the newest message has been reached.
   Future<bool> loadNext(int limit);
+
+  /// Fetches the message the reply [replyEventId] quotes, which its
+  /// [ChatMessage.replyDetails] then show. Returns `false` when the timeline
+  /// does not hold the reply yet.
+  Future<bool> fetchReplyDetails(String replyEventId);
 
   /// Returns `null` until the timeline has been loaded.
   List<ChatMessage>? readMessages();
@@ -86,6 +97,14 @@ class NativeTimeline implements ChatTimelineSource {
   }
 
   @override
+  Stream<TimelineLifecycle> get lifecycle {
+    final key = _key(roomId, threadRootEventId, focusedEventId);
+    return HubEvents.timelineLifecycle.where(
+      (event) => event.timelineKey == key,
+    );
+  }
+
+  @override
   Future<FocusedTimelineOpening> open() async {
     final focusedEventId = this.focusedEventId;
     _opened = true;
@@ -119,6 +138,15 @@ class NativeTimeline implements ChatTimelineSource {
     threadRootEventId: threadRootEventId,
     focusedEventId: focusedEventId,
   );
+
+  @override
+  Future<bool> fetchReplyDetails(String replyEventId) =>
+      Hub.timelineFetchReplyDetails(
+        roomId,
+        replyEventId,
+        threadRootEventId: threadRootEventId,
+        focusedEventId: focusedEventId,
+      );
 
   /// Returns `null` until Rust has published a snapshot for this room.
   @override

@@ -4911,6 +4911,18 @@ abstract class AppLocalizations {
   /// **'Message not loaded'**
   String get messageNotLoaded;
 
+  /// Shown in a reply preview while the replied-to message is being fetched.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading message…'**
+  String get messageReplyLoading;
+
+  /// Shown in a reply preview when the replied-to message cannot be fetched, e.g. it was deleted or is not visible to the user.
+  ///
+  /// In en, this message translates to:
+  /// **'Message unavailable'**
+  String get messageReplyUnavailable;
+
   /// No description provided for @messageJumpToReplied.
   ///
   /// In en, this message translates to:

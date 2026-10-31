@@ -800,6 +800,8 @@
   "messageEdited": "已编辑",
   "messageOriginal": "原消息",
   "messageNotLoaded": "消息未加载",
+  "messageReplyLoading": "正在加载消息…",
+  "messageReplyUnavailable": "无法加载原消息",
   "messageJumpToReplied": "跳转到被回复的消息",
   "transcriptionUnavailable": "无法转文字",
   "transcriptionTitle": "转文字结果",

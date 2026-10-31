@@ -1594,6 +1594,7 @@ name = "hub"
 version = "0.1.0"
 dependencies = [
  "allo-isolate",
+ "async-trait",
  "blurhash",
  "dirs",
  "eyeball-im",
@@ -1601,6 +1602,7 @@ dependencies = [
  "image",
  "libsqlite3-sys",
  "matrix-sdk",
+ "matrix-sdk-base",
  "matrix-sdk-crypto",
  "matrix-sdk-ui",
  "mime",

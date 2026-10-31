@@ -4,9 +4,13 @@
 //! uploads, and rejects everything else with a 404.
 
 use matrix_sdk::{
-    Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
-    config::SyncSettings, ruma::owned_user_id,
+    Client, SessionMeta, SessionTokens,
+    authentication::matrix::MatrixSession,
+    config::{StoreConfig, SyncSettings},
+    cross_process_lock::CrossProcessLockConfig,
+    ruma::owned_user_id,
 };
+use matrix_sdk_base::event_cache::store::DynEventCacheStore;
 use serde_json::{Value, json};
 use std::{
     sync::{
@@ -96,6 +100,7 @@ pub(super) async fn synced_client_with_ephemeral(
         requests: Requests::default(),
         state_writes: StateWrites::Accept,
         routes: None,
+        event_cache_store: None,
     })
     .await
 }
@@ -158,6 +163,7 @@ pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
         requests: requests.clone(),
         state_writes: StateWrites::Accept,
         routes: None,
+        event_cache_store: None,
     })
     .await;
     (client, requests)
@@ -180,6 +186,30 @@ pub(super) async fn routed_client(
         requests: requests.clone(),
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(routes)),
+        event_cache_store: None,
+    })
+    .await;
+    (client, requests)
+}
+
+/// Like [`routed_client`], keeping the event cache in `event_cache_store`.
+pub(super) async fn routed_client_with_event_cache_store(
+    room_id: &str,
+    event_cache_store: Arc<DynEventCacheStore>,
+    routes: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> (Client, Requests) {
+    let requests = Requests::default();
+    let client = start(Server {
+        room_id,
+        state: Vec::new(),
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "DEVICE",
+        requests: requests.clone(),
+        state_writes: StateWrites::Accept,
+        routes: Some(Arc::new(routes)),
+        event_cache_store: Some(event_cache_store),
     })
     .await;
     (client, requests)
@@ -202,6 +232,7 @@ pub(super) async fn profile_client(
         requests: requests.clone(),
         state_writes,
         routes: None,
+        event_cache_store: None,
     })
     .await;
     (client, requests)
@@ -241,6 +272,7 @@ pub(super) async fn moderation_client(
                 routes(line)
             }
         })),
+        event_cache_store: None,
     })
     .await;
     (client, requests)
@@ -256,6 +288,7 @@ struct Server<'a> {
     requests: Requests,
     state_writes: StateWrites,
     routes: Option<Arc<RouteHandler>>,
+    event_cache_store: Option<Arc<DynEventCacheStore>>,
 }
 
 async fn start(server: Server<'_>) -> Client {
@@ -269,6 +302,7 @@ async fn start(server: Server<'_>) -> Client {
         requests,
         state_writes,
         routes,
+        event_cache_store,
     } = server;
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
@@ -292,11 +326,14 @@ async fn start(server: Server<'_>) -> Client {
         }
     });
 
-    let client = match Client::builder()
-        .homeserver_url(format!("http://{address}"))
-        .build()
-        .await
-    {
+    let mut builder = Client::builder().homeserver_url(format!("http://{address}"));
+    if let Some(event_cache_store) = event_cache_store {
+        builder = builder.store_config(
+            StoreConfig::new(CrossProcessLockConfig::SingleProcess)
+                .event_cache_store(event_cache_store),
+        );
+    }
+    let client = match builder.build().await {
         Ok(client) => client,
         Err(error) => panic!("building the client failed: {error:?}"),
     };

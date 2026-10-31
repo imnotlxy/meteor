@@ -80,26 +80,40 @@ impl SnapshotItems {
         }
     }
 
-    pub(super) fn apply(&mut self, diff: &MessageListDiff) {
+    /// Starts from the snapshot published under `timeline_key`, so messages it
+    /// already holds keep their stamps, e.g. when a timeline is rebuilt.
+    pub(super) fn continuing(timeline_key: &str, messages: &[ChatMessageData]) -> Self {
+        let mut items = Self {
+            items: current(timeline_key)
+                .map(|snapshot| snapshot.items.clone())
+                .unwrap_or_default(),
+        };
+        items.reset(messages);
+        items
+    }
+
+    /// Replays `diff` of messages shown after the first `offset` items, which
+    /// it leaves alone. A `Reset` replaces everything, offset or not.
+    pub(super) fn apply(&mut self, offset: usize, diff: &MessageListDiff) {
         match diff {
             MessageListDiff::Reset(messages) => self.reset(messages),
-            MessageListDiff::Clear => self.items.clear(),
+            MessageListDiff::Clear => self.items.truncate(offset),
             MessageListDiff::Insert { index, messages } => {
-                let index = (*index).min(self.items.len());
+                let index = (offset + *index).min(self.items.len());
                 self.items
                     .splice(index..index, messages.iter().map(encode_item));
             }
             MessageListDiff::Set { index, message } => {
-                if let Some(slot) = self.items.get_mut(*index) {
+                if let Some(slot) = self.items.get_mut(offset + *index) {
                     *slot = encode_item(message);
                 }
             }
             MessageListDiff::Remove { index } => {
-                if *index < self.items.len() {
-                    self.items.remove(*index);
+                if offset + *index < self.items.len() {
+                    self.items.remove(offset + *index);
                 }
             }
-            MessageListDiff::Truncate { length } => self.items.truncate(*length),
+            MessageListDiff::Truncate { length } => self.items.truncate(offset + *length),
         }
     }
 
@@ -116,7 +130,7 @@ impl SnapshotItems {
 
     /// Rebuilds from scratch while keeping stamps of byte-identical items, so a
     /// `Reset` (e.g. poll recomputation) does not invalidate Dart's whole cache.
-    fn reset(&mut self, messages: &[ChatMessageData]) {
+    pub(super) fn reset(&mut self, messages: &[ChatMessageData]) {
         let previous: HashMap<&str, &Arc<SnapshotItem>> = self
             .items
             .iter()

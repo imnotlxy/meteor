@@ -2960,6 +2960,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageNotLoaded => 'Message not loaded';
 
   @override
+  String get messageReplyLoading => 'Loading message…';
+
+  @override
+  String get messageReplyUnavailable => 'Message unavailable';
+
+  @override
   String get messageJumpToReplied => 'Jump to replied message';
 
   @override

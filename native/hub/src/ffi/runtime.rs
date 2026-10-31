@@ -166,7 +166,23 @@ pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput,
     ]);
 }
 
+/// Every event posted so far, for tests to see what Dart would be told.
+#[cfg(test)]
+static POSTED_EVENTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// The payloads of the `name` events posted so far.
+#[cfg(test)]
+pub(crate) fn posted_events_for_tests(name: &str) -> Vec<serde_json::Value> {
+    lock_ignoring_poison(&POSTED_EVENTS)
+        .iter()
+        .filter(|(posted, _)| posted == name)
+        .filter_map(|(_, json)| serde_json::from_str(json).ok())
+        .collect()
+}
+
 pub(super) fn post_event(name: &str, json: String) {
+    #[cfg(test)]
+    lock_ignoring_poison(&POSTED_EVENTS).push((name.to_owned(), json.clone()));
     post(vec![
         TAG_EVENT.into_dart(),
         name.into_dart(),

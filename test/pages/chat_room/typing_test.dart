@@ -77,6 +77,12 @@ class _FakeTimeline implements ChatTimelineSource {
   Stream<int> get changes => const Stream.empty();
 
   @override
+  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
+
+  @override
+  Future<bool> fetchReplyDetails(String replyEventId) async => true;
+
+  @override
   Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
 
   @override

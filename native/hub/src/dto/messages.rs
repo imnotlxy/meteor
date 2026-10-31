@@ -160,6 +160,9 @@ pub struct ChatMessageData {
     pub reactions: Vec<ChatMessageReactionData>,
     pub read_receipt_user_ids: Vec<String>,
     pub reply_to_event_id: Option<String>,
+    /// What the SDK knows of the replied-to message, which the reply block
+    /// shows when that message is not loaded itself.
+    pub reply_details: Option<ChatReplyDetailsData>,
     /// Set on thread roots in the room's main timeline.
     pub thread_summary: Option<ChatThreadSummaryData>,
     /// `None` once the server has acknowledged the event.
@@ -233,6 +236,24 @@ pub struct ChatMessageReactionData {
     pub shortcode: Option<String>,
     pub count: u32,
     pub is_me: bool,
+}
+
+/// The replied-to message of a reply, mirroring the SDK's `TimelineDetails`.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ChatReplyDetailsData {
+    /// Not fetched yet; `timeline_fetch_reply_details` fetches it.
+    Unavailable,
+    Pending,
+    /// The reply was carried over from a timeline that a rebuilt one
+    /// replaced, which can fetch it only once it holds the reply itself.
+    AwaitingTimeline,
+    Ready {
+        preview: Box<ThreadEventPreviewData>,
+    },
+    /// It could not be fetched, e.g. because it was deleted for good or the
+    /// user may not see it.
+    Error,
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -380,6 +401,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         reactions: Vec::new(),
         read_receipt_user_ids: Vec::new(),
         reply_to_event_id: None,
+        reply_details: None,
         thread_summary: None,
         send_state: None,
         transaction_id: None,

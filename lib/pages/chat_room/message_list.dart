@@ -30,7 +30,14 @@ class _MessageList extends StatefulWidget {
   final MessageSelectionController selection;
   final ValueChanged<ChatMessage> onSelectMessage;
   final ValueChanged<String> onOpenReplyTarget;
-  final ValueChanged<Set<String>> onMissingReplyReferences;
+
+  /// Fetches the quote of the reply with this event id; `false` when the
+  /// timeline does not hold the reply yet.
+  final Future<bool> Function(String replyEventId) onReplyDetailsNeeded;
+
+  /// Changes whenever another timeline instance is shown, which the reply
+  /// quotes requested so far were not requested of.
+  final int timelineGeneration;
   final bool Function(String eventId, String key) isReactionTogglePending;
   final void Function(String eventId, String key, {String? shortcode})
   onToggleReaction;
@@ -68,7 +75,8 @@ class _MessageList extends StatefulWidget {
     required this.selection,
     required this.onSelectMessage,
     required this.onOpenReplyTarget,
-    required this.onMissingReplyReferences,
+    required this.onReplyDetailsNeeded,
+    required this.timelineGeneration,
     required this.isReactionTogglePending,
     required this.onToggleReaction,
     required this.onVotePoll,
@@ -125,7 +133,14 @@ class _MessageListState extends State<_MessageList> {
   List<ChatMessage>? _replyLookupSource;
   int? _replyLookupRevision;
   Map<String, ChatMessage> _replyLookupByEventId = const {};
-  Set<String> _lastReportedMissingReplyEventIds = const {};
+
+  /// Replies whose quote was requested while the SDK had none; a reply is
+  /// dropped once the SDK has one. Both sets hold for the timeline instance
+  /// of [_MessageList.timelineGeneration] only.
+  final Set<String> _replyDetailsRequested = {};
+
+  /// Replies whose quote could not even be requested, which isn't retried.
+  final Set<String> _replyDetailsFailed = {};
   static const int _maxRevealAttempts = 3;
   int _revealGeneration = 0;
 
@@ -277,6 +292,10 @@ class _MessageListState extends State<_MessageList> {
   @override
   void didUpdateWidget(covariant _MessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.timelineGeneration != widget.timelineGeneration) {
+      _replyDetailsRequested.clear();
+      _replyDetailsFailed.clear();
+    }
     if (_itemInputsChanged(oldWidget)) {
       _itemCache.clear();
     }
@@ -318,7 +337,8 @@ class _MessageListState extends State<_MessageList> {
         old.selection != widget.selection ||
         old.onSelectMessage != widget.onSelectMessage ||
         old.onOpenReplyTarget != widget.onOpenReplyTarget ||
-        old.onMissingReplyReferences != widget.onMissingReplyReferences ||
+        old.onReplyDetailsNeeded != widget.onReplyDetailsNeeded ||
+        old.timelineGeneration != widget.timelineGeneration ||
         old.isReactionTogglePending != widget.isReactionTogglePending ||
         old.onToggleReaction != widget.onToggleReaction ||
         old.onVotePoll != widget.onVotePoll ||
@@ -392,6 +412,7 @@ class _MessageListState extends State<_MessageList> {
         );
         final messagesChanged =
             _geometryMessagesRevision != widget.messageRevision;
+        final bottomAnchor = messagesChanged ? _captureBottomAnchor() : null;
         _syncStableNewestMessageCount(messagesChanged);
         _geometry.configure(
           itemCount: itemCount,
@@ -409,8 +430,8 @@ class _MessageListState extends State<_MessageList> {
               _estimateExtentForIndex(index, showHistoryStatus),
           previousIndexOf: _previousViewportIndexOf,
         );
-        if (messagesChanged) {
-          _keepPositionOnNewestInsertions();
+        if (bottomAnchor != null) {
+          _keepPositionOnNewerInsertions(bottomAnchor);
         }
         if (messagesChanged || _geometryDataToken != dataToken) {
           _syncGeometryMessagesSnapshot(dataToken);
@@ -436,34 +457,54 @@ class _MessageListState extends State<_MessageList> {
     );
   }
 
-  /// Scroll offsets count from the newest message, so messages added at the
-  /// newest end push everything else up. Unless the viewport follows the
-  /// newest message (see [_RenderHistoryViewport.followsNewest]), the offset
-  /// moves along before the rows are materialized: the viewport's layout
-  /// anchor cannot do it, as the rows it would anchor to are no longer in
-  /// the window by then. This happens when a focused timeline loads a page of
-  /// newer messages.
-  void _keepPositionOnNewestInsertions() {
+  /// The message at the bottom edge of the viewport and its offset, taken
+  /// before the geometry is configured for a changed list.
+  _BottomAnchor? _captureBottomAnchor() {
     final previous = _geometryMessagesSnapshot;
     final offset = _viewportOffset;
     if (previous.isEmpty ||
         offset == null ||
         !offset.hasPixels ||
         (widget.focusedEventId == null && offset.pixels <= 0.5)) {
-      return;
-    }
-    final previousNewestId = previous.last.id;
-    final messages = widget.messages;
-    final previousNewestIndex = messages.lastIndexWhere(
-      (message) => message.id == previousNewestId,
-    );
-    final insertedCount = messages.length - 1 - previousNewestIndex;
-    if (previousNewestIndex < 0 || insertedCount <= 0) {
-      return;
+      return null;
     }
     // Viewport indices 0 and 1 are the bottom padding and typing rows.
-    final correction =
-        _geometry.offsetOf(insertedCount + 2) - _geometry.offsetOf(2);
+    final viewportIndex = math.max(_geometry.indexAtOffset(offset.pixels), 2);
+    final messageIndex = previous.length - viewportIndex + 1;
+    if (messageIndex < 0 || messageIndex >= previous.length) {
+      return null;
+    }
+    return _BottomAnchor(
+      messageId: previous[messageIndex].id,
+      offset: _geometry.offsetOf(viewportIndex),
+    );
+  }
+
+  /// Scroll offsets count from the newest message, so messages added below
+  /// the viewport push everything else up: at the newest end, or into a gap,
+  /// as when a timeline rebuilt after reconnecting loads the messages missed
+  /// meanwhile. Unless the viewport follows the newest message (see
+  /// [_RenderHistoryViewport.followsNewest]), the offset moves along before
+  /// the rows are materialized: the viewport's layout anchor cannot do it, as
+  /// the rows it would anchor to are no longer in the window by then. This
+  /// also happens when a focused timeline loads a page of newer messages.
+  void _keepPositionOnNewerInsertions(_BottomAnchor anchor) {
+    final offset = _viewportOffset;
+    if (offset == null || !offset.hasPixels) {
+      return;
+    }
+    final messages = widget.messages;
+    final messageIndex = messages.lastIndexWhere(
+      (message) => message.id == anchor.messageId,
+    );
+    if (messageIndex < 0) {
+      return;
+    }
+    final viewportIndex = messages.length - messageIndex + 1;
+    final correction = _geometry.offsetOf(viewportIndex) - anchor.offset;
+    if (correction <= 0.5) {
+      return;
+    }
     offset.correctBy(correction);
     _geometry.pendingLayoutCorrection += correction;
     _refreshVisibleRange(notify: false);
@@ -732,6 +773,7 @@ class _MessageListState extends State<_MessageList> {
         !cached.matches(
           metrics: metrics,
           repliedToMessage: _repliedToMessage(metrics.message),
+          replyDetails: _replyDetails(metrics.message),
           readReceipts:
               widget.readReceiptsByMessageId[metrics.message.id] ?? const [],
         )) {
@@ -751,6 +793,7 @@ class _MessageListState extends State<_MessageList> {
       item: rewrapped,
       metrics: cached.metrics,
       repliedToMessage: cached.repliedToMessage,
+      replyDetails: cached.replyDetails,
       readReceipts: cached.readReceipts,
     );
     return rewrapped;
@@ -779,6 +822,7 @@ class _MessageListState extends State<_MessageList> {
         item: item,
         metrics: metrics,
         repliedToMessage: _repliedToMessage(metrics.message),
+        replyDetails: _replyDetails(metrics.message),
         readReceipts:
             widget.readReceiptsByMessageId[metrics.message.id] ?? const [],
       );
@@ -1092,24 +1136,53 @@ class _MessageListState extends State<_MessageList> {
     }
     final repliedToMessage = _messagesByEventId()[replyToEventId];
     if (repliedToMessage == null) {
-      _reportMissingReplyReference(replyToEventId);
+      _requestReplyDetailsIfMissing(message);
     }
     return repliedToMessage;
   }
 
-  void _reportMissingReplyReference(String eventId) {
-    if (_lastReportedMissingReplyEventIds.contains(eventId)) {
+  static const _unrequestableReplyDetails = ChatReplyDetails(
+    ChatReplyStatus.error,
+  );
+
+  ChatReplyDetails? _replyDetails(ChatMessage message) =>
+      _replyDetailsFailed.contains(message.eventId)
+      ? _unrequestableReplyDetails
+      : message.replyDetails;
+
+  /// Only rows being built get here, so only visible replies are fetched.
+  void _requestReplyDetailsIfMissing(ChatMessage reply) {
+    final eventId = reply.eventId;
+    final status = reply.replyDetails?.status;
+    if (eventId == null || status == null) {
       return;
     }
-
-    _lastReportedMissingReplyEventIds = {
-      ..._lastReportedMissingReplyEventIds,
-      eventId,
-    };
+    if (status != ChatReplyStatus.unavailable) {
+      _replyDetailsRequested.remove(eventId);
+      _replyDetailsFailed.remove(eventId);
+      return;
+    }
+    if (!_replyDetailsRequested.add(eventId)) {
+      return;
+    }
+    final generation = widget.timelineGeneration;
+    bool isStale() => !mounted || generation != widget.timelineGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        widget.onMissingReplyReferences({eventId});
+      if (isStale()) {
+        return;
       }
+      // A timeline that does not hold the reply yet shows it as awaiting the
+      // timeline until it does, which asks again.
+      widget
+          .onReplyDetailsNeeded(eventId)
+          .then<void>(
+            (_) {},
+            onError: (_) {
+              if (!isStale()) {
+                setState(() => _replyDetailsFailed.add(eventId));
+              }
+            },
+          );
     });
   }
 
@@ -1194,6 +1267,7 @@ class _MessageListState extends State<_MessageList> {
                 isFirstInGroup: messageMetrics.isFirstInGroup,
                 isLastInGroup: messageMetrics.isLastInGroup,
                 repliedToMessage: repliedToMessage,
+                replyDetails: _replyDetails(message),
                 readReceipts:
                     widget.readReceiptsByMessageId[message.id] ?? const [],
                 onOpenUserProfile: widget.onOpenUserProfile,
@@ -1366,24 +1440,36 @@ String formatMessageTime(DateTime timestamp) {
 
 String _twoDigits(int value) => value.toString().padLeft(2, '0');
 
+class _BottomAnchor {
+  final String messageId;
+
+  /// Of the message's bottom edge, counted from the newest end.
+  final double offset;
+
+  const _BottomAnchor({required this.messageId, required this.offset});
+}
+
 /// A materialized message row together with the inputs it was built from, so
 /// the widget can be reused verbatim while those inputs stay unchanged.
 class _CachedHistoryItem {
   final _HistoryViewportItem item;
   final _MessageMetrics metrics;
   final ChatMessage? repliedToMessage;
+  final ChatReplyDetails? replyDetails;
   final List<_ReadReceiptUser> readReceipts;
 
   const _CachedHistoryItem({
     required this.item,
     required this.metrics,
     required this.repliedToMessage,
+    required this.replyDetails,
     required this.readReceipts,
   });
 
   bool matches({
     required _MessageMetrics metrics,
     required ChatMessage? repliedToMessage,
+    required ChatReplyDetails? replyDetails,
     required List<_ReadReceiptUser> readReceipts,
   }) {
     return identical(this.metrics.message, metrics.message) &&
@@ -1391,6 +1477,7 @@ class _CachedHistoryItem {
         this.metrics.isLastInGroup == metrics.isLastInGroup &&
         this.metrics.daySeparatorLabel == metrics.daySeparatorLabel &&
         identical(this.repliedToMessage, repliedToMessage) &&
+        identical(this.replyDetails, replyDetails) &&
         _sameReadReceipts(this.readReceipts, readReceipts);
   }
 

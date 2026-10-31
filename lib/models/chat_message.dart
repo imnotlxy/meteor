@@ -207,6 +207,43 @@ enum ChatMessageSendState {
   };
 }
 
+enum ChatReplyStatus {
+  /// Not fetched yet; `NativeTimeline.fetchReplyDetails` fetches it.
+  unavailable,
+  pending,
+
+  /// The reply was carried over from a timeline a rebuilt one replaced,
+  /// which can fetch it only once it holds the reply itself.
+  awaitingTimeline,
+  ready,
+
+  /// It could not be fetched, e.g. because it was deleted for good or the
+  /// user may not see it.
+  error,
+}
+
+/// What the timeline knows of the message a reply quotes.
+class ChatReplyDetails {
+  final ChatReplyStatus status;
+
+  /// Set when [status] is [ChatReplyStatus.ready].
+  final ThreadEventPreview? preview;
+
+  const ChatReplyDetails(this.status, {this.preview});
+
+  /// Decodes `ChatReplyDetailsData` from `native/hub/src/dto/messages.rs`.
+  factory ChatReplyDetails.fromJson(JsonMap json) {
+    final preview = json.mapOrNull('preview');
+    return ChatReplyDetails(switch (json.string('status')) {
+      'pending' => ChatReplyStatus.pending,
+      'awaitingTimeline' => ChatReplyStatus.awaitingTimeline,
+      'ready' => ChatReplyStatus.ready,
+      'error' => ChatReplyStatus.error,
+      _ => ChatReplyStatus.unavailable,
+    }, preview: preview == null ? null : ThreadEventPreview.fromJson(preview));
+  }
+}
+
 /// Represents a single chat message in a room.
 class ChatMessage {
   final String id;
@@ -269,6 +306,10 @@ class ChatMessage {
   final List<ChatMessageReaction> reactions;
   final List<String> readReceiptUserIds;
   final String? replyToEventId;
+
+  /// Set on replies; the quote shows it when the replied-to message isn't
+  /// loaded itself.
+  final ChatReplyDetails? replyDetails;
 
   /// Set on thread roots in the room's main timeline.
   final ChatThreadSummary? threadSummary;
@@ -418,6 +459,7 @@ class ChatMessage {
     this.reactions = const [],
     this.readReceiptUserIds = const [],
     this.replyToEventId,
+    this.replyDetails,
     this.threadSummary,
     this.sendState,
     this.transactionId,
@@ -430,6 +472,7 @@ class ChatMessage {
     final threadSummary = json.mapOrNull('threadSummary');
     final roomEvent = json.mapOrNull('roomEvent');
     final redaction = json.mapOrNull('redaction');
+    final replyDetails = json.mapOrNull('replyDetails');
     return ChatMessage(
       id: json.string('id'),
       eventId: json.stringOrNull('eventId'),
@@ -476,6 +519,9 @@ class ChatMessage {
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
       readReceiptUserIds: json.stringList('readReceiptUserIds'),
       replyToEventId: json.stringOrNull('replyToEventId'),
+      replyDetails: replyDetails == null
+          ? null
+          : ChatReplyDetails.fromJson(replyDetails),
       threadSummary: threadSummary == null
           ? null
           : ChatThreadSummary.fromJson(threadSummary),

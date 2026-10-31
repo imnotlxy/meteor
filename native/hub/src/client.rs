@@ -6,6 +6,7 @@ mod blurhash;
 mod devices;
 mod discovery;
 mod drafts;
+mod handled_events;
 mod image_packs;
 mod media;
 mod media_cache;
@@ -18,6 +19,8 @@ mod preview_emoticons;
 mod push;
 mod reaction_shortcodes;
 mod redactions;
+#[cfg(test)]
+mod reply_details_tests;
 mod room_events;
 mod room_latest_message;
 mod room_media_history;
@@ -27,6 +30,10 @@ mod rooms;
 mod send_queue;
 mod session;
 mod session_validity;
+#[cfg(test)]
+mod shortcode_lookup_tests;
+#[cfg(test)]
+mod slow_event_store;
 mod spaces;
 mod spoilers;
 #[cfg(test)]
@@ -38,6 +45,8 @@ mod threads;
 mod timeline;
 mod timeline_projection;
 mod timeline_queries;
+#[cfg(test)]
+mod timeline_reconnect_tests;
 pub mod timeline_snapshot;
 #[cfg(test)]
 mod transfer_tests;
@@ -98,8 +107,8 @@ pub use spoilers::MediaSpoiler;
 pub use sync::{current_sync_state, retry_sync_now};
 pub use threads::{room_threads, thread_latest_reply};
 pub use timeline::{
-    TimelineTarget, close_timeline, load_next_room_messages, load_previous_room_messages,
-    open_focused_timeline, open_room_timeline, retry_room_decryption,
+    TimelineTarget, close_timeline, fetch_reply_details, load_next_room_messages,
+    load_previous_room_messages, open_focused_timeline, open_room_timeline, retry_room_decryption,
 };
 pub use timeline_queries::{cancel_message_search, load_room_media_page, search_room_messages};
 pub use transfers::{cancel_transfer, dismiss_transfer, list_transfers, retry_transfer};

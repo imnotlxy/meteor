@@ -1899,6 +1899,14 @@
     "description": "Shown in a reply preview when the replied-to sender is unknown."
   },
   "messageNotLoaded": "Message not loaded",
+  "messageReplyLoading": "Loading message…",
+  "@messageReplyLoading": {
+    "description": "Shown in a reply preview while the replied-to message is being fetched."
+  },
+  "messageReplyUnavailable": "Message unavailable",
+  "@messageReplyUnavailable": {
+    "description": "Shown in a reply preview when the replied-to message cannot be fetched, e.g. it was deleted or is not visible to the user."
+  },
   "messageJumpToReplied": "Jump to replied message",
   "transcriptionUnavailable": "Transcription unavailable",
   "transcriptionTitle": "Transcript",

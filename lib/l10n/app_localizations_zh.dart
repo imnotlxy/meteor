@@ -2960,6 +2960,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageNotLoaded => 'Message not loaded';
 
   @override
+  String get messageReplyLoading => 'Loading message…';
+
+  @override
+  String get messageReplyUnavailable => 'Message unavailable';
+
+  @override
   String get messageJumpToReplied => 'Jump to replied message';
 
   @override
@@ -7222,6 +7228,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageNotLoaded => '消息未加载';
+
+  @override
+  String get messageReplyLoading => '正在加载消息…';
+
+  @override
+  String get messageReplyUnavailable => '无法加载原消息';
 
   @override
   String get messageJumpToReplied => '跳转到被回复的消息';

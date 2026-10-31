@@ -2,27 +2,31 @@
 
 use super::{
     backwards_pagination::BackwardsPagination,
+    handled_events::HandledEvents,
     pinned_messages::{self, pinned_event_id_set},
-    reaction_shortcodes::{clear_reaction_shortcodes, resolve_reaction_shortcodes},
+    reaction_shortcodes::{
+        clear_reaction_shortcodes, resolve_reaction_shortcodes, subscribe_to_resolved_shortcodes,
+    },
     redactions::{clear_redactions, resolve_redactions},
     rooms::{push_room_list_update, push_room_summary_update},
     send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
     session::{
         check_issuing_session, current_client, current_session, is_same_session, issuing_session,
     },
-    sync::subscribe_to_room,
+    sync::{subscribe_to_room, subscribe_to_sync_recoveries},
     timeline_projection::{
-        RoomMessagePermissions, poll_results_from_timeline_items, room_message_permissions,
-        timeline_item_is_poll_related, timeline_item_is_visible_message,
+        PollResultData, RoomMessagePermissions, poll_results_from_timeline_items,
+        room_message_permissions, timeline_item_is_poll_related, timeline_item_is_visible_message,
         timeline_item_to_chat_message,
     },
     timeline_snapshot::{self, MessageListDiff, SnapshotItems},
     typing,
 };
 use crate::dto::{
-    ChatMessageData, FocusedTimelineData, RoomKeyDownloadData, RoomKeyDownloadStatus,
+    ChatMessageData, ChatReplyDetailsData, FocusedTimelineData, RoomKeyDownloadData,
+    RoomKeyDownloadStatus,
 };
-use crate::error::{HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult};
 use eyeball_im::VectorDiff;
 use futures_util::{
     StreamExt,
@@ -43,15 +47,15 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
 };
 use tokio::{
     spawn,
     sync::{RwLock, broadcast::error::RecvError, mpsc, oneshot},
     task::JoinHandle,
 };
+use tokio_util::sync::CancellationToken;
 
 /// Keyed by [`TimelineTarget::key`], so a room's main timeline, its open
 /// thread timelines and any focused timelines live side by side.
@@ -285,10 +289,19 @@ static IS_RETRYING_TIMELINE_DECRYPTION: AtomicBool = AtomicBool::new(false);
 
 pub(super) struct RoomTimelineState {
     pub(super) timeline: Arc<Timeline>,
+    handled_events: Arc<HandledEvents>,
+    /// Cancelled once the timeline is dropped from the registry, or once the
+    /// creation it came from is: ends the work it started, such as shortcode
+    /// lookups and loading carried history back.
+    closed: CancellationToken,
     pub(super) messages: Arc<RwLock<Vec<ChatMessageData>>>,
     unable_to_decrypt_session_ids: Arc<RwLock<Vec<String>>>,
     is_downloading_room_keys: AtomicBool,
     pub(super) backwards_pagination: BackwardsPagination,
+    /// Set on live thread timelines, whose history comes from the thread's
+    /// own pagination.
+    live_thread_root_event_id: Option<OwnedEventId>,
+    carried: Arc<CarriedHistory>,
     projection_flushes: mpsc::UnboundedSender<oneshot::Sender<Option<TimelineUniqueId>>>,
     /// Live timelines are always at the end; only focused ones paginate
     /// forwards.
@@ -316,6 +329,7 @@ impl RoomTimelineState {
     }
 
     fn abort_subscriptions(&self) {
+        self.closed.cancel();
         self.subscription.abort();
         if let Some(pinned_messages_subscription) = &self.pinned_messages_subscription {
             pinned_messages_subscription.abort();
@@ -343,6 +357,27 @@ enum RoomTimelineEntry {
 struct TimelineCreation {
     client: Arc<Client>,
     timeline: Shared<BoxFuture<'static, HubResult<Arc<RoomTimelineState>>>>,
+    /// Set once the session that started the creation ended; a cancelled
+    /// creation publishes nothing. Also tells this creation apart from a
+    /// later one under the same key.
+    cancelled: Arc<CancellationToken>,
+}
+
+impl TimelineCreation {
+    fn cancel(&self) {
+        self.cancelled.cancel();
+    }
+}
+
+fn is_cancelled(cancelled: Option<&CancellationToken>) -> bool {
+    cancelled.is_some_and(CancellationToken::is_cancelled)
+}
+
+fn timeline_session_ended() -> HubError {
+    HubError::new(
+        ErrorCode::SessionEnded,
+        "The session the timeline was opened in has ended",
+    )
 }
 
 pub(super) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData> {
@@ -377,11 +412,11 @@ pub(super) async fn cached_latest_event_id(room_id: &str) -> Option<OwnedEventId
 
 pub(super) async fn clear_room_timelines() {
     let mut timelines = ROOM_TIMELINES.write().await;
-    for timeline in timelines.drain().filter_map(|(_, entry)| match entry {
-        RoomTimelineEntry::Ready(timeline) => Some(timeline),
-        RoomTimelineEntry::Creating(_) => None,
-    }) {
-        timeline.abort_subscriptions();
+    for (_, entry) in timelines.drain() {
+        match entry {
+            RoomTimelineEntry::Ready(timeline) => timeline.abort_subscriptions(),
+            RoomTimelineEntry::Creating(creation) => creation.cancel(),
+        }
     }
     drop(timelines);
     MainTimelineRetention::lock().clear(current_session());
@@ -542,7 +577,7 @@ pub(super) async fn try_ensure_timeline(
 ) -> HubResult<Arc<RoomTimelineState>> {
     let client = current_client().await?;
     let key = target.key();
-    let creation = {
+    let (creation, cancelled) = {
         let mut timelines = ROOM_TIMELINES.write().await;
         match timelines.get(&key) {
             Some(RoomTimelineEntry::Ready(timeline)) if is_bound_to(timeline, &client) => {
@@ -551,15 +586,17 @@ pub(super) async fn try_ensure_timeline(
             Some(RoomTimelineEntry::Creating(creation))
                 if Arc::ptr_eq(&creation.client, &client) =>
             {
-                creation.timeline.clone()
+                (creation.timeline.clone(), creation.cancelled.clone())
             }
             _ => {
                 check_issuing_session()?;
+                let cancelled = Arc::new(CancellationToken::new());
                 let timeline = create_room_timeline(
                     client.clone(),
                     target.room_id.to_owned(),
                     target.thread_root_event_id.map(str::to_owned),
                     target.focused_event_id.map(str::to_owned),
+                    cancelled.clone(),
                 )
                 .boxed()
                 .shared();
@@ -568,28 +605,45 @@ pub(super) async fn try_ensure_timeline(
                     RoomTimelineEntry::Creating(TimelineCreation {
                         client: client.clone(),
                         timeline: timeline.clone(),
+                        cancelled: cancelled.clone(),
                     }),
                 );
-                if let Some(RoomTimelineEntry::Ready(stale)) = replaced {
-                    stale.abort_subscriptions();
+                match replaced {
+                    Some(RoomTimelineEntry::Ready(stale)) => stale.abort_subscriptions(),
+                    Some(RoomTimelineEntry::Creating(stale)) => stale.cancel(),
+                    None => {}
                 }
-                timeline
+                (timeline, cancelled)
             }
         }
     };
 
-    let timeline = creation.await;
+    let timeline = settle_creation(&key, &client, &cancelled, creation.await).await?;
+    // A rebuild this command waited for may have outlived the session.
+    check_issuing_session()?;
+    Ok(timeline)
+}
 
+/// Publishes a finished creation under `key` unless something else replaced
+/// it meanwhile, in which case that is handed out instead.
+async fn settle_creation(
+    key: &str,
+    client: &Arc<Client>,
+    cancelled: &Arc<CancellationToken>,
+    timeline: HubResult<Arc<RoomTimelineState>>,
+) -> HubResult<Arc<RoomTimelineState>> {
     let mut timelines = ROOM_TIMELINES.write().await;
-    match timelines.get(&key) {
-        Some(RoomTimelineEntry::Ready(existing)) if is_bound_to(existing, &client) => {
+    match timelines.get(key) {
+        Some(RoomTimelineEntry::Ready(existing)) if is_bound_to(existing, client) => {
             Ok(existing.clone())
         }
-        Some(RoomTimelineEntry::Creating(creation)) if Arc::ptr_eq(&creation.client, &client) => {
+        Some(RoomTimelineEntry::Creating(creation))
+            if Arc::ptr_eq(&creation.cancelled, cancelled) =>
+        {
             if let Ok(timeline) = &timeline {
-                timelines.insert(key, RoomTimelineEntry::Ready(timeline.clone()));
+                timelines.insert(key.to_owned(), RoomTimelineEntry::Ready(timeline.clone()));
             } else {
-                timelines.remove(&key);
+                timelines.remove(key);
             }
             timeline
         }
@@ -610,41 +664,82 @@ async fn create_room_timeline(
     room_id: String,
     thread_root_event_id: Option<String>,
     focused_event_id: Option<String>,
+    cancelled: Arc<CancellationToken>,
 ) -> HubResult<Arc<RoomTimelineState>> {
     let target = TimelineTarget {
         room_id: &room_id,
         thread_root_event_id: thread_root_event_id.as_deref(),
         focused_event_id: focused_event_id.as_deref(),
     };
-    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(&room_id)
+    let built = build_timeline(&client, target, None).await?;
+    let tracking = Tracking {
+        cancelled: Some(cancelled.clone()),
+        ..Tracking::default()
+    };
+    let room_timeline = track_timeline(built, target, tracking).await;
+    if cancelled.is_cancelled() {
+        return Err(timeline_session_ended());
+    }
+    Ok(room_timeline)
+}
+
+/// An SDK timeline with what its event filter saw.
+struct BuiltTimeline {
+    timeline: Arc<Timeline>,
+    handled_events: Arc<HandledEvents>,
+}
+
+impl BuiltTimeline {
+    async fn build(
+        builder: matrix_sdk_ui::timeline::TimelineBuilder,
+    ) -> Result<Self, matrix_sdk_ui::timeline::Error> {
+        let handled_events = Arc::new(HandledEvents::default());
+        let timeline = builder
+            .event_filter(handled_events.filter())
+            .build()
+            .await?;
+        Ok(Self {
+            timeline: Arc::new(timeline),
+            handled_events,
+        })
+    }
+}
+
+async fn build_timeline(
+    client: &Client,
+    target: TimelineTarget<'_>,
+    internal_id_prefix: Option<String>,
+) -> HubResult<BuiltTimeline> {
+    let room_id = matrix_sdk::ruma::RoomId::parse(target.room_id)
         .map_err(|error| HubError::sdk("Invalid room id", &error))?;
     let room = client
-        .get_room(&room_id_parsed)
+        .get_room(&room_id)
         .ok_or_else(|| HubError::not_found("Room not found"))?;
-
-    let timeline = matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
+    let mut builder = matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
         .with_focus(target.focus()?)
-        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
-        .build()
+        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents);
+    if let Some(prefix) = internal_id_prefix {
+        builder = builder.with_internal_id_prefix(prefix);
+    }
+    BuiltTimeline::build(builder)
         .await
-        .map_err(|error| HubError::sdk("Could not load the timeline", &error))?;
-    Ok(track_timeline(Arc::new(timeline), target).await)
+        .map_err(|error| HubError::sdk("Could not load the timeline", &error))
 }
 
 #[cfg(test)]
 pub(super) async fn track_live_timeline_for_test(
     room: &matrix_sdk::Room,
 ) -> Arc<RoomTimelineState> {
-    let timeline = match matrix_sdk_ui::timeline::RoomExt::timeline_builder(room)
-        .build()
+    let built = match BuiltTimeline::build(matrix_sdk_ui::timeline::RoomExt::timeline_builder(room))
         .await
     {
-        Ok(timeline) => timeline,
+        Ok(built) => built,
         Err(error) => panic!("building the timeline failed: {error:?}"),
     };
     track_timeline(
-        Arc::new(timeline),
+        built,
         TimelineTarget::room(room.room_id().as_str()),
+        Tracking::default(),
     )
     .await
 }
@@ -655,7 +750,11 @@ async fn rehome_timeline(
     room_timeline: &RoomTimelineState,
     target: TimelineTarget<'_>,
 ) -> Arc<RoomTimelineState> {
-    let state = track_timeline(room_timeline.timeline.clone(), target).await;
+    let built = BuiltTimeline {
+        timeline: room_timeline.timeline.clone(),
+        handled_events: room_timeline.handled_events.clone(),
+    };
+    let state = track_timeline(built, target, Tracking::default()).await;
     if room_timeline.backwards_pagination.reached_start() {
         state.backwards_pagination.mark_reached_start();
     }
@@ -666,12 +765,216 @@ async fn rehome_timeline(
     state
 }
 
+/// Message ids a rebuilt timeline takes over from the one it replaces, so Dart
+/// sees the messages it already shows, with their layout and scroll position,
+/// rather than new ones. The rebuilt timeline's own ids carry a prefix of
+/// their own and cannot collide with these.
+#[derive(Default)]
+struct InheritedMessageIds {
+    by_event_id: HashMap<String, String>,
+    by_transaction_id: HashMap<String, String>,
+}
+
+impl InheritedMessageIds {
+    fn of(messages: &[ChatMessageData]) -> Self {
+        let mut inherited = Self::default();
+        for message in messages {
+            if let Some(event_id) = &message.event_id {
+                inherited
+                    .by_event_id
+                    .insert(event_id.clone(), message.id.clone());
+            }
+            if let Some(transaction_id) = &message.transaction_id {
+                inherited
+                    .by_transaction_id
+                    .insert(transaction_id.clone(), message.id.clone());
+            }
+        }
+        inherited
+    }
+
+    fn is_empty(&self) -> bool {
+        self.by_event_id.is_empty() && self.by_transaction_id.is_empty()
+    }
+
+    fn apply(&self, mut message: ChatMessageData) -> ChatMessageData {
+        let inherited = message
+            .event_id
+            .as_ref()
+            .and_then(|event_id| self.by_event_id.get(event_id))
+            .or_else(|| {
+                message
+                    .transaction_id
+                    .as_ref()
+                    .and_then(|transaction_id| self.by_transaction_id.get(transaction_id))
+            });
+        if let Some(id) = inherited {
+            message.id.clone_from(id);
+        }
+        message
+    }
+}
+
+/// How [`track_timeline`] takes over from what came before it.
+#[derive(Default)]
+struct Tracking {
+    inherited_ids: InheritedMessageIds,
+    carried: CarriedHistory,
+    /// Event cache clears followed since before the timeline was built, so
+    /// none slips by between building and tracking it.
+    clears: Option<BoxStream<'static, ()>>,
+    /// Publishes no snapshot once set.
+    cancelled: Option<Arc<CancellationToken>>,
+    /// Takes over from another instance under the same key.
+    replaces: bool,
+}
+
+/// History a rebuilt timeline shows ahead of its own items. The cleared event
+/// cache it was built from only holds its last chunk, and dropping what the
+/// stale timeline showed would cost Dart the scroll position and the history
+/// the user paginated through. Carried messages stay until the timeline
+/// paginates back to them (or past them) itself; once none is left, the
+/// carried history is released for good.
+#[derive(Default)]
+struct CarriedHistory {
+    messages: Mutex<Option<Vec<ChatMessageData>>>,
+    /// The carried history goes back to the start of the room (or thread).
+    reaches_start: bool,
+}
+
+impl CarriedHistory {
+    /// Local echoes are left out: the send queue hands them to the rebuilt
+    /// timeline itself.
+    fn of(shown: Vec<ChatMessageData>, reaches_start: bool) -> Self {
+        let messages = shown
+            .into_iter()
+            .filter(|message| message.event_id.is_some())
+            .map(awaiting_timeline_reply_details)
+            .collect::<Vec<_>>();
+        Self {
+            messages: Mutex::new((!messages.is_empty()).then_some(messages)),
+            reaches_start,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Vec<ChatMessageData>>> {
+        self.messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn is_carrying(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    fn release(&self) {
+        self.lock().take();
+    }
+
+    /// The carried messages to show ahead of the timeline's own `messages`:
+    /// those older than the oldest of `messages` that was carried too, or all
+    /// of them if the timeline holds none of the carried ones yet, as when
+    /// everything it holds is newer.
+    fn prefix(&self, messages: &[ChatMessageData]) -> Vec<ChatMessageData> {
+        let mut carried = self.lock();
+        let Some(carried_messages) = carried.as_ref() else {
+            return Vec::new();
+        };
+        let carried_positions = carried_messages
+            .iter()
+            .enumerate()
+            .filter_map(|(position, message)| Some((message.event_id.as_deref()?, position)))
+            .collect::<HashMap<_, _>>();
+        let own_event_ids = messages
+            .iter()
+            .filter_map(|message| message.event_id.as_deref())
+            .collect::<HashSet<_>>();
+        let end = messages
+            .iter()
+            .find_map(|message| carried_positions.get(message.event_id.as_deref()?).copied())
+            .unwrap_or(carried_messages.len());
+        let prefix = carried_messages[..end]
+            .iter()
+            .filter(|message| {
+                message
+                    .event_id
+                    .as_deref()
+                    .is_some_and(|event_id| !own_event_ids.contains(event_id))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if prefix.is_empty() {
+            *carried = None;
+        }
+        prefix
+    }
+}
+
+/// The SDK can only fetch what a reply quotes once its timeline holds the
+/// reply, and a fetch the replaced timeline had under way is lost with it.
+fn awaiting_timeline_reply_details(mut message: ChatMessageData) -> ChatMessageData {
+    if matches!(
+        message.reply_details,
+        Some(ChatReplyDetailsData::Unavailable | ChatReplyDetailsData::Pending)
+    ) {
+        message.reply_details = Some(ChatReplyDetailsData::AwaitingTimeline);
+    }
+    message
+}
+
+fn shown_messages(
+    prefix: &[ChatMessageData],
+    messages: &[ChatMessageData],
+) -> Vec<ChatMessageData> {
+    prefix.iter().chain(messages).cloned().collect()
+}
+
+/// Brings the snapshot, which shows `prefix` ahead of the timeline's own
+/// `messages`, up to date with `diffs` of those. Returns whether it changed.
+fn update_snapshot(
+    snapshot_items: &mut SnapshotItems,
+    carried: &CarriedHistory,
+    prefix: &mut Vec<ChatMessageData>,
+    messages: &[ChatMessageData],
+    diffs: &[MessageListDiff],
+) -> bool {
+    let next_prefix = carried.prefix(messages);
+    let resets = diffs
+        .iter()
+        .any(|diff| matches!(diff, MessageListDiff::Reset(_)));
+    if next_prefix != *prefix || (resets && !prefix.is_empty()) {
+        *prefix = next_prefix;
+        snapshot_items.reset(&shown_messages(prefix, messages));
+        return true;
+    }
+    for diff in diffs {
+        snapshot_items.apply(prefix.len(), diff);
+    }
+    !diffs.is_empty()
+}
+
 /// Mirrors the timeline into `ChatMessageData` and publishes it as the
 /// snapshot of `target`'s key whenever it changes.
 async fn track_timeline(
-    timeline: Arc<Timeline>,
+    built: BuiltTimeline,
     target: TimelineTarget<'_>,
+    tracking: Tracking,
 ) -> Arc<RoomTimelineState> {
+    let BuiltTimeline {
+        timeline,
+        handled_events,
+    } = built;
+    let Tracking {
+        inherited_ids,
+        carried,
+        clears,
+        cancelled,
+        replaces,
+    } = tracking;
+    let closed = cancelled
+        .as_deref()
+        .map_or_else(CancellationToken::new, CancellationToken::child_token);
+    let carried = Arc::new(carried);
     let room = timeline.room().clone();
     let room_id = target.room_id.to_owned();
     let key = target.key();
@@ -679,23 +982,41 @@ async fn track_timeline(
     let (initial_items, mut timeline_stream) = timeline.subscribe().await;
     let mut room_info_stream = room.subscribe_info();
     let mut send_queue_pause_changes = subscribe_to_send_queue_pause_changes();
-    let mut event_cache_clears = subscribe_to_event_cache_clears(&room, target).await;
+    let mut event_cache_clears = match clears {
+        Some(clears) => clears,
+        None => subscribe_to_event_cache_clears(&room, target).await,
+    };
     let mut items = initial_items.into_iter().collect::<Vec<_>>();
     let mut permissions = room_message_permissions(&room).await;
     let mut pinned_event_ids = pinned_event_id_set(&room);
     let mut send_queue_paused = is_send_queue_paused(&room);
     let own_user_id = room.own_user_id().to_owned();
-    resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref)).await;
+    let mut resolved_shortcodes = subscribe_to_resolved_shortcodes(room.room_id());
+    resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref), &closed);
     resolve_redactions(&room, items.iter().map(AsRef::as_ref)).await;
     let initial_messages = timeline_items_to_chat_messages(
         &items,
-        permissions,
-        &own_user_id,
-        &pinned_event_ids,
-        send_queue_paused,
+        &MessageProjection {
+            permissions,
+            own_user_id: &own_user_id,
+            pinned_event_ids: &pinned_event_ids,
+            send_queue_paused,
+            inherited_ids: &inherited_ids,
+        },
     );
-    let mut snapshot_items = SnapshotItems::from_messages(&initial_messages);
-    snapshot_items.publish(&key);
+    let mut prefix = carried.prefix(&initial_messages);
+    let initial_shown = shown_messages(&prefix, &initial_messages);
+    let mut snapshot_items = if inherited_ids.is_empty() {
+        SnapshotItems::from_messages(&initial_shown)
+    } else {
+        SnapshotItems::continuing(&key, &initial_shown)
+    };
+    if !is_cancelled(cancelled.as_deref()) {
+        if replaces {
+            crate::ffi::events::timeline_replaced(&key);
+        }
+        snapshot_items.publish(&key);
+    }
     let messages = Arc::new(RwLock::new(initial_messages));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
         timeline_items_to_unable_to_decrypt_session_ids(&items),
@@ -710,13 +1031,29 @@ async fn track_timeline(
         mpsc::unbounded_channel::<oneshot::Sender<Option<TimelineUniqueId>>>();
     let stream_thread_root_event_id = target.thread_root_event_id.map(str::to_owned);
     let stream_timeline = timeline.clone();
+    let stream_carried = carried.clone();
+    let stream_closed = closed.clone();
 
     let subscription = spawn(async move {
+        let mut shortcodes_resolved = false;
         loop {
             let diffs = tokio::select! {
                 // Biased so a flush is answered only once every diff that is
-                // already waiting has been applied.
+                // already waiting has been applied, and so a clear is seen
+                // before the diffs the timeline derives from it.
                 biased;
+                Some(()) = event_cache_clears.next() => {
+                    let shown = shown_messages(&prefix, &stream_messages.read().await);
+                    spawn(rebuild_live_timeline(
+                        stream_room_id.clone(),
+                        stream_thread_root_event_id.clone(),
+                        stream_timeline.clone(),
+                        shown,
+                    ));
+                    // Dart keeps the history shown so far until the rebuilt
+                    // timeline replaces it, instead of the cleared cache.
+                    break;
+                }
                 diffs = timeline_stream.next() => match diffs {
                     Some(diffs) => diffs,
                     None => break,
@@ -733,16 +1070,27 @@ async fn track_timeline(
                     }
                     Vec::new()
                 }
-                Some(flushed) = flush_requests.recv() => {
-                    let _ = flushed.send(items.first().map(|item| item.unique_id().clone()));
-                    continue;
+                resolved = resolved_shortcodes.changed() => {
+                    if resolved.is_err() {
+                        break;
+                    }
+                    shortcodes_resolved = true;
+                    Vec::new()
                 }
-                Some(()) = event_cache_clears.next() => {
-                    spawn(rebuild_live_timeline(
-                        stream_room_id.clone(),
-                        stream_thread_root_event_id.clone(),
-                        stream_timeline.clone(),
-                    ));
+                Some(flushed) = flush_requests.recv() => {
+                    // A pagination flushes, and may have loaded what carried
+                    // messages stood in for without changing the shown ones.
+                    let changed = update_snapshot(
+                        &mut snapshot_items,
+                        &stream_carried,
+                        &mut prefix,
+                        &stream_messages.read().await,
+                        &[],
+                    );
+                    if changed && !is_cancelled(cancelled.as_deref()) {
+                        snapshot_items.publish(&stream_key);
+                    }
+                    let _ = flushed.send(items.first().map(|item| item.unique_id().clone()));
                     continue;
                 }
             };
@@ -763,7 +1111,8 @@ async fn track_timeline(
                     .chain(timeline_diff_items(&diffs)),
             )
             .await;
-            let needs_reprojection = next_permissions != permissions
+            let needs_reprojection = std::mem::take(&mut shortcodes_resolved)
+                || next_permissions != permissions
                 || next_pinned_event_ids != pinned_event_ids
                 || next_send_queue_paused != send_queue_paused
                 || items.iter().any(|item| {
@@ -777,32 +1126,32 @@ async fn track_timeline(
             if diffs.is_empty() && !needs_reprojection {
                 continue;
             }
-            resolve_reaction_shortcodes(&stream_room, timeline_diff_items(&diffs)).await;
-            let message_diffs = {
+            resolve_reaction_shortcodes(&stream_room, timeline_diff_items(&diffs), &stream_closed);
+            let snapshot_changed = {
                 let mut messages = stream_messages.write().await;
-                let mut message_diffs = apply_timeline_diffs(
-                    &mut items,
-                    &mut messages,
-                    diffs,
+                let projection = MessageProjection {
                     permissions,
-                    &stream_own_user_id,
-                    &pinned_event_ids,
+                    own_user_id: &stream_own_user_id,
+                    pinned_event_ids: &pinned_event_ids,
                     send_queue_paused,
-                );
+                    inherited_ids: &inherited_ids,
+                };
+                let mut message_diffs =
+                    apply_timeline_diffs(&mut items, &mut messages, diffs, &projection);
                 if needs_reprojection {
-                    let reprojected = timeline_items_to_chat_messages(
-                        &items,
-                        permissions,
-                        &stream_own_user_id,
-                        &pinned_event_ids,
-                        send_queue_paused,
-                    );
+                    let reprojected = timeline_items_to_chat_messages(&items, &projection);
                     if reprojected != *messages {
                         *messages = reprojected.clone();
                         message_diffs = vec![MessageListDiff::Reset(reprojected)];
                     }
                 }
-                message_diffs
+                update_snapshot(
+                    &mut snapshot_items,
+                    &stream_carried,
+                    &mut prefix,
+                    &messages,
+                    &message_diffs,
+                )
             };
             {
                 let mut unable_to_decrypt_session_ids =
@@ -811,10 +1160,7 @@ async fn track_timeline(
                     timeline_items_to_unable_to_decrypt_session_ids(&items);
             }
 
-            if !message_diffs.is_empty() {
-                for diff in &message_diffs {
-                    snapshot_items.apply(diff);
-                }
+            if snapshot_changed && !is_cancelled(cancelled.as_deref()) {
                 snapshot_items.publish(&stream_key);
             }
 
@@ -836,10 +1182,19 @@ async fn track_timeline(
     let typing_follower = is_live_main.then(|| typing::follow_room_typing(&room));
     let room_timeline = Arc::new(RoomTimelineState {
         timeline,
+        handled_events,
+        closed,
         messages,
         unable_to_decrypt_session_ids,
         is_downloading_room_keys: AtomicBool::new(false),
         backwards_pagination: BackwardsPagination::default(),
+        live_thread_root_event_id: target
+            .focused_event_id
+            .is_none()
+            .then_some(target.thread_root_event_id)
+            .flatten()
+            .and_then(|root| OwnedEventId::try_from(root).ok()),
+        carried,
         projection_flushes,
         reached_end: AtomicBool::new(target.focused_event_id.is_none()),
         is_paginating_forwards: AtomicBool::new(false),
@@ -931,12 +1286,19 @@ fn diffs_clear_events<T>(diffs: &[VectorDiff<T>]) -> bool {
 /// copy the send queue cached. A timeline built afresh from the cleared event
 /// cache is consistent again.
 ///
-/// Boxed because it re-enters `try_ensure_timeline`, which builds the
-/// timeline whose subscription spawns it.
+/// The rebuilt timeline is built from what the event cache holds locally and
+/// replaces the stale one right away, so commands never wait for the network.
+/// It carries the history the stale one showed (see [`CarriedHistory`]) and
+/// paginates back to it in turn with every other pagination of the timeline,
+/// under the SDK's request policy like any of them. A failed page leaves the
+/// carried history shown; the next pagination, e.g. Dart's, carries on.
+///
+/// Boxed because it builds the timeline whose subscription spawns it.
 fn rebuild_live_timeline(
     room_id: String,
     thread_root_event_id: Option<String>,
     stale_timeline: Arc<Timeline>,
+    shown: Vec<ChatMessageData>,
 ) -> BoxFuture<'static, ()> {
     async move {
         let target = TimelineTarget {
@@ -945,23 +1307,249 @@ fn rebuild_live_timeline(
             focused_event_id: None,
         };
         let key = target.key();
-        {
+        let Ok(client) = current_client().await else {
+            return;
+        };
+        let Some(stale) = settled_timeline(&key, &stale_timeline, &client).await else {
+            return;
+        };
+        let shown = ShownHistory {
+            messages: shown,
+            reaches_start: stale.backwards_pagination.reached_start()
+                || stale.carried.reaches_start,
+        };
+        let cancelled = Arc::new(CancellationToken::new());
+        let creation = {
             let mut timelines = ROOM_TIMELINES.write().await;
-            let is_stale = matches!(
+            if !matches!(
                 timelines.get(&key),
-                Some(RoomTimelineEntry::Ready(current))
-                    if Arc::ptr_eq(&current.timeline, &stale_timeline)
-            );
-            if !is_stale {
+                Some(RoomTimelineEntry::Ready(current)) if Arc::ptr_eq(current, &stale)
+            ) {
                 return;
             }
-            if let Some(RoomTimelineEntry::Ready(stale)) = timelines.remove(&key) {
-                stale.abort_subscriptions();
+            let creation = recreate_live_timeline(
+                client.clone(),
+                room_id.clone(),
+                thread_root_event_id.clone(),
+                shown,
+                cancelled.clone(),
+            )
+            .boxed()
+            .shared();
+            timelines.insert(
+                key.clone(),
+                RoomTimelineEntry::Creating(TimelineCreation {
+                    client: client.clone(),
+                    timeline: creation.clone(),
+                    cancelled: cancelled.clone(),
+                }),
+            );
+            stale.abort_subscriptions();
+            creation
+        };
+        let result = creation.await;
+        match settle_creation(&key, &client, &cancelled, result).await {
+            Ok(rebuilt) => fill_carried_history(&key, &rebuilt).await,
+            // Dart learns that what it paginated no longer holds; its next
+            // page opens the timeline afresh.
+            Err(_) if !cancelled.is_cancelled() => {
+                crate::ffi::events::timeline_reset(&key);
             }
+            Err(_) => {}
         }
-        let _ = try_ensure_timeline(target).await;
     }
     .boxed()
+}
+
+/// The ready timeline under `key` once it is `timeline`'s, waiting for a
+/// creation in progress: a clear the timeline saw before it was published
+/// still needs its rebuild.
+async fn settled_timeline(
+    key: &str,
+    timeline: &Arc<Timeline>,
+    client: &Arc<Client>,
+) -> Option<Arc<RoomTimelineState>> {
+    loop {
+        let creation = match ROOM_TIMELINES.read().await.get(key) {
+            Some(RoomTimelineEntry::Ready(current))
+                if Arc::ptr_eq(&current.timeline, timeline) && is_bound_to(current, client) =>
+            {
+                return Some(current.clone());
+            }
+            Some(RoomTimelineEntry::Creating(creation))
+                if Arc::ptr_eq(&creation.client, client) =>
+            {
+                creation.timeline.clone()
+            }
+            _ => return None,
+        };
+        let _ = creation.await;
+    }
+}
+
+async fn is_current_timeline(key: &str, room_timeline: &Arc<RoomTimelineState>) -> bool {
+    matches!(
+        ROOM_TIMELINES.read().await.get(key),
+        Some(RoomTimelineEntry::Ready(current)) if Arc::ptr_eq(current, room_timeline)
+    )
+}
+
+/// Whether another timeline took over from `room_timeline` under `key`, or is
+/// being built to, as opposed to it still being there or having been closed.
+async fn is_replaced_timeline(key: &str, room_timeline: &Arc<RoomTimelineState>) -> bool {
+    match ROOM_TIMELINES.read().await.get(key) {
+        Some(RoomTimelineEntry::Ready(current)) => !Arc::ptr_eq(current, room_timeline),
+        Some(RoomTimelineEntry::Creating(_)) => true,
+        None => false,
+    }
+}
+
+/// What the timeline being replaced showed.
+struct ShownHistory {
+    messages: Vec<ChatMessageData>,
+    reaches_start: bool,
+}
+
+static REBUILT_TIMELINES: AtomicU64 = AtomicU64::new(0);
+
+async fn recreate_live_timeline(
+    client: Arc<Client>,
+    room_id: String,
+    thread_root_event_id: Option<String>,
+    shown: ShownHistory,
+    cancelled: Arc<CancellationToken>,
+) -> HubResult<Arc<RoomTimelineState>> {
+    let target = TimelineTarget {
+        room_id: &room_id,
+        thread_root_event_id: thread_root_event_id.as_deref(),
+        focused_event_id: None,
+    };
+    let room = client
+        .get_room(
+            &matrix_sdk::ruma::RoomId::parse(&room_id)
+                .map_err(|error| HubError::sdk("Invalid room id", &error))?,
+        )
+        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    // Followed from before the build, so a clear right after it rebuilds
+    // again instead of slipping past both timelines.
+    let clears = subscribe_to_event_cache_clears(&room, target).await;
+    let rebuild = REBUILT_TIMELINES.fetch_add(1, Ordering::Relaxed) + 1;
+    let built = build_timeline(&client, target, Some(format!("r{rebuild}-"))).await?;
+    if cancelled.is_cancelled() {
+        return Err(timeline_session_ended());
+    }
+    let tracking = Tracking {
+        inherited_ids: InheritedMessageIds::of(&shown.messages),
+        carried: CarriedHistory::of(shown.messages, shown.reaches_start),
+        clears: Some(clears),
+        cancelled: Some(cancelled.clone()),
+        replaces: true,
+    };
+    let room_timeline = track_timeline(built, target, tracking).await;
+    if cancelled.is_cancelled() {
+        return Err(timeline_session_ended());
+    }
+    Ok(room_timeline)
+}
+
+const CARRIED_HISTORY_BATCH: u16 = 100;
+
+/// Paginates `room_timeline` back until it holds the history it carries,
+/// unless it is replaced first; its successor carries that history on.
+/// Returns whether the start of the room (or thread) is loaded, and stops at
+/// the first failure.
+async fn backfill_carried_history(
+    key: &str,
+    room_timeline: &Arc<RoomTimelineState>,
+) -> HubResult<bool> {
+    while room_timeline.carried.is_carrying() && is_current_timeline(key, room_timeline).await {
+        let reached_start = room_timeline
+            .backwards_pagination
+            .paginate(
+                CARRIED_HISTORY_BATCH,
+                std::future::pending(),
+                |batch_size| paginate_backwards_once(room_timeline, batch_size),
+            )
+            .await
+            .unwrap_or(Ok(false))?;
+        if reached_start {
+            // Whatever is still carried is gone from the room.
+            room_timeline.carried.release();
+            room_timeline.flush_projection().await;
+        }
+    }
+    if room_timeline.carried.reaches_start && !room_timeline.carried.is_carrying() {
+        room_timeline.backwards_pagination.mark_reached_start();
+    }
+    Ok(room_timeline.backwards_pagination.reached_start())
+}
+
+/// Loads the history `room_timeline` carries back. A failed page leaves the
+/// carried history shown and a gap below it, which Dart is told about: it may
+/// still believe it shows the start of the room and paginate no more. Loading
+/// carries on once sync recovers, as that is when the network is back, or
+/// with Dart's next page.
+async fn fill_carried_history(key: &str, room_timeline: &Arc<RoomTimelineState>) {
+    let mut recoveries = subscribe_to_sync_recoveries();
+    loop {
+        recoveries.mark_unchanged();
+        let filled = backfill_carried_history(key, room_timeline).await;
+        if !is_current_timeline(key, room_timeline).await {
+            return;
+        }
+        match filled {
+            Ok(reached_start) => {
+                crate::ffi::events::timeline_history_gap(key, true, reached_start);
+                return;
+            }
+            Err(_) => crate::ffi::events::timeline_history_gap(key, false, false),
+        }
+        tokio::select! {
+            () = room_timeline.closed.cancelled() => return,
+            recovered = recoveries.changed() => {
+                if recovered.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Loads one batch of older events into the event cache behind a live
+/// timeline and waits until the timeline has taken them in, which `Timeline::
+/// paginate_backwards` returns before. Returns whether the start was
+/// reached.
+async fn load_older_events(room_timeline: &RoomTimelineState, batch_size: u16) -> HubResult<bool> {
+    let timeline = &room_timeline.timeline;
+    let to_error = |error: matrix_sdk::event_cache::EventCacheError| {
+        HubError::sdk("Failed to load previous messages", &error)
+    };
+    let (room_event_cache, _drop_handles) =
+        timeline.room().event_cache().await.map_err(to_error)?;
+    let handled = room_timeline.handled_events.record_from_now();
+    let outcome = match room_timeline.live_thread_root_event_id.as_deref() {
+        None => room_event_cache
+            .pagination()
+            .run_backwards_once(batch_size)
+            .await
+            .map_err(to_error)?,
+        Some(thread_root_event_id) => room_event_cache
+            .thread_pagination(thread_root_event_id.to_owned())
+            .await
+            .map_err(to_error)?
+            .run_backwards_once(batch_size)
+            .await
+            .map_err(to_error)?,
+    };
+    tokio::select! {
+        () = handled.wait_for_any(&outcome.events) => {}
+        // The timeline stops taking in updates with its subscriptions.
+        () = room_timeline.closed.cancelled() => return Ok(outcome.reached_start),
+    }
+    // Waits for the timeline's state, held for writing while the update the
+    // filter saw is applied.
+    timeline.items().await;
+    Ok(outcome.reached_start)
 }
 
 /// The items a diff batch adds or replaces.
@@ -1000,23 +1588,11 @@ fn apply_timeline_diffs(
     items: &mut Vec<Arc<TimelineItem>>,
     messages: &mut Vec<ChatMessageData>,
     diffs: Vec<VectorDiff<Arc<TimelineItem>>>,
-    permissions: RoomMessagePermissions,
-    own_user_id: &UserId,
-    pinned_event_ids: &HashSet<String>,
-    send_queue_paused: bool,
+    projection: &MessageProjection<'_>,
 ) -> Vec<MessageListDiff> {
     let mut message_diffs = Vec::new();
     let mut should_rebuild_for_poll_update = false;
-    let to_message = |item: &Arc<TimelineItem>| {
-        timeline_item_to_chat_message(
-            item,
-            permissions,
-            own_user_id,
-            &HashMap::new(),
-            pinned_event_ids,
-            send_queue_paused,
-        )
-    };
+    let to_message = |item: &Arc<TimelineItem>| projection.message(item, &HashMap::new());
 
     for diff in diffs {
         match diff {
@@ -1164,26 +1740,14 @@ fn apply_timeline_diffs(
             }
             VectorDiff::Reset { values } => {
                 *items = values.into_iter().collect();
-                *messages = timeline_items_to_chat_messages(
-                    items,
-                    permissions,
-                    own_user_id,
-                    pinned_event_ids,
-                    send_queue_paused,
-                );
+                *messages = timeline_items_to_chat_messages(items, projection);
                 message_diffs.push(MessageListDiff::Reset(messages.clone()));
             }
         }
     }
 
     if should_rebuild_for_poll_update {
-        let rebuilt_messages = timeline_items_to_chat_messages(
-            items,
-            permissions,
-            own_user_id,
-            pinned_event_ids,
-            send_queue_paused,
-        );
+        let rebuilt_messages = timeline_items_to_chat_messages(items, projection);
         if rebuilt_messages != *messages {
             *messages = rebuilt_messages.clone();
             return vec![MessageListDiff::Reset(rebuilt_messages)];
@@ -1193,27 +1757,42 @@ fn apply_timeline_diffs(
     message_diffs
 }
 
-pub(super) fn timeline_items_to_chat_messages(
+fn timeline_items_to_chat_messages(
     items: &[Arc<TimelineItem>],
-    permissions: RoomMessagePermissions,
-    own_user_id: &UserId,
-    pinned_event_ids: &HashSet<String>,
-    send_queue_paused: bool,
+    projection: &MessageProjection<'_>,
 ) -> Vec<ChatMessageData> {
     let poll_results = poll_results_from_timeline_items(items);
     items
         .iter()
-        .filter_map(|item| {
-            timeline_item_to_chat_message(
-                item,
-                permissions,
-                own_user_id,
-                &poll_results,
-                pinned_event_ids,
-                send_queue_paused,
-            )
-        })
+        .filter_map(|item| projection.message(item, &poll_results))
         .collect()
+}
+
+/// Room and timeline state every projected message depends on.
+struct MessageProjection<'a> {
+    permissions: RoomMessagePermissions,
+    own_user_id: &'a UserId,
+    pinned_event_ids: &'a HashSet<String>,
+    send_queue_paused: bool,
+    inherited_ids: &'a InheritedMessageIds,
+}
+
+impl MessageProjection<'_> {
+    fn message(
+        &self,
+        item: &TimelineItem,
+        poll_results: &HashMap<String, PollResultData>,
+    ) -> Option<ChatMessageData> {
+        timeline_item_to_chat_message(
+            item,
+            self.permissions,
+            self.own_user_id,
+            poll_results,
+            self.pinned_event_ids,
+            self.send_queue_paused,
+        )
+        .map(|message| self.inherited_ids.apply(message))
+    }
 }
 
 fn visible_message_count(items: &[Arc<TimelineItem>]) -> usize {
@@ -1379,29 +1958,34 @@ pub async fn load_previous_room_messages(
     target: TimelineTarget<'_>,
     limit: u32,
 ) -> HubResult<bool> {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".into());
-    };
-
+    let key = target.key();
     let event_limit = limit.clamp(1, 100) as u16;
-    let timeline = room_timeline.timeline.clone();
-    room_timeline
-        .backwards_pagination
-        .paginate(
-            event_limit,
-            std::future::pending(),
-            |event_limit| async move { timeline.paginate_backwards(event_limit).await },
-        )
-        .await
-        .unwrap_or(Ok(false))
-        .map_err(|error| format!("Failed to load previous messages: {error}").into())
+    loop {
+        let Some(room_timeline) = ensure_timeline(target).await else {
+            return Err("Room timeline is not available".into());
+        };
+        let reached_start = if room_timeline.carried.is_carrying() {
+            backfill_carried_history(&key, &room_timeline).await
+        } else {
+            let timeline = room_timeline.timeline.clone();
+            room_timeline
+                .backwards_pagination
+                .paginate(
+                    event_limit,
+                    std::future::pending(),
+                    |event_limit| async move { timeline.paginate_backwards(event_limit).await },
+                )
+                .await
+                .unwrap_or(Ok(false))
+                .map_err(|error| format!("Failed to load previous messages: {error}").into())
+        };
+        // What Dart learns must hold for the timeline it shows, not for one a
+        // rebuild replaced meanwhile. A closed timeline stays closed.
+        if !is_replaced_timeline(&key, &room_timeline).await {
+            return reached_start;
+        }
+    }
 }
-
-/// How long a single pagination step waits for the timeline to show the
-/// events it loaded. Pages of only hidden events (reactions, edits, filtered
-/// state) never show up, so this bounds the wait instead of a guarantee.
-const PAGINATION_ABSORB_TIMEOUT: Duration = Duration::from_secs(1);
-const PAGINATION_ABSORB_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// One backwards pagination of a live timeline that sends at most one
 /// request and returns only once `messages` shows its result, so callers can
@@ -1435,44 +2019,31 @@ pub(super) async fn paginate_backwards_once(
         return Ok(false);
     }
 
-    let (room_event_cache, _drop_handles) = timeline
-        .room()
-        .event_cache()
-        .await
-        .map_err(|error| HubError::sdk("Failed to load previous messages", &error))?;
-    let outcome = room_event_cache
-        .pagination()
-        .run_backwards_once(batch_size)
-        .await
-        .map_err(|error| HubError::sdk("Failed to load previous messages", &error))?;
-    let loaded_event_ids = outcome
-        .events
-        .iter()
-        .filter_map(|event| event.event_id())
-        .collect::<HashSet<_>>();
-    wait_for_timeline_to_show_any(timeline, &loaded_event_ids).await;
+    let reached_start = load_older_events(room_timeline, batch_size).await?;
     room_timeline.flush_projection().await;
-    Ok(outcome.reached_start)
+    Ok(reached_start)
 }
 
-/// The timeline applies event cache updates in its own task, after the
-/// pagination returned. One loaded event showing up means that update has
-/// been applied as a whole.
-async fn wait_for_timeline_to_show_any(timeline: &Timeline, event_ids: &HashSet<OwnedEventId>) {
-    if event_ids.is_empty() {
-        return;
-    }
-    let deadline = tokio::time::Instant::now() + PAGINATION_ABSORB_TIMEOUT;
-    loop {
-        let shown = timeline.items().await.iter().any(|item| {
-            item.as_event()
-                .and_then(|event| event.event_id())
-                .is_some_and(|event_id| event_ids.contains(event_id))
-        });
-        if shown || tokio::time::Instant::now() >= deadline {
-            return;
-        }
-        tokio::time::sleep(PAGINATION_ABSORB_POLL_INTERVAL).await;
+/// Fetches the message the reply `event_id` quotes with a single request,
+/// unless the SDK already has it or is fetching it; the reply's details in the
+/// timeline then show it. Returns `false` if the timeline does not hold the
+/// reply, e.g. one carried over from the timeline a rebuilt one replaced: it
+/// can be asked for again once the timeline holds it.
+pub async fn fetch_reply_details(target: TimelineTarget<'_>, event_id: &str) -> HubResult<bool> {
+    let event_id = OwnedEventId::try_from(event_id)
+        .map_err(|error| HubError::sdk("Invalid event id", &error))?;
+    let room_timeline = try_ensure_timeline(target).await?;
+    match room_timeline
+        .timeline
+        .fetch_details_for_event(&event_id)
+        .await
+    {
+        Ok(()) => Ok(true),
+        Err(matrix_sdk_ui::timeline::Error::EventNotInTimeline(_)) => Ok(false),
+        Err(error) => Err(HubError::sdk(
+            "Could not load the replied-to message",
+            &error,
+        )),
     }
 }
 

@@ -315,6 +315,9 @@ class _MessageBubble extends StatelessWidget {
   final bool isFirstInGroup;
   final bool isLastInGroup;
   final ChatMessage? repliedToMessage;
+
+  /// Quoted when [repliedToMessage] isn't loaded.
+  final ChatReplyDetails? replyDetails;
   final List<_ReadReceiptUser> readReceipts;
   final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<String> onOpenUserProfileByUserId;
@@ -345,6 +348,7 @@ class _MessageBubble extends StatelessWidget {
     required this.isFirstInGroup,
     required this.isLastInGroup,
     required this.repliedToMessage,
+    required this.replyDetails,
     required this.readReceipts,
     required this.onOpenUserProfile,
     required this.onOpenUserProfileByUserId,
@@ -489,6 +493,7 @@ class _MessageBubble extends StatelessWidget {
             children: [
               _BubbleReplyPreview(
                 message: repliedToMessage,
+                details: replyDetails,
                 isMe: isMe,
                 chatFontScale: chatFontScale,
                 onTap: () {
@@ -2528,12 +2533,14 @@ class _RenderContentWithTrailingFooter extends RenderBox
 
 class _BubbleReplyPreview extends StatelessWidget {
   final ChatMessage? message;
+  final ChatReplyDetails? details;
   final bool isMe;
   final double chatFontScale;
   final VoidCallback onTap;
 
   const _BubbleReplyPreview({
     required this.message,
+    required this.details,
     required this.isMe,
     required this.chatFontScale,
     required this.onTap,
@@ -2544,8 +2551,21 @@ class _BubbleReplyPreview extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final l10n = context.l10n;
-    final title = message?.senderName ?? l10n.messageOriginal;
-    final preview = message?.previewText(l10n) ?? l10n.messageNotLoaded;
+    final message = this.message;
+    final fetched = details?.preview;
+    final title =
+        message?.senderName ?? fetched?.senderName ?? l10n.messageOriginal;
+    final preview = message != null
+        ? message.previewText(l10n)
+        : fetched != null
+        ? fetched.preview.describe(l10n)
+        : switch (details?.status) {
+            ChatReplyStatus.unavailable ||
+            ChatReplyStatus.pending ||
+            ChatReplyStatus.awaitingTimeline => l10n.messageReplyLoading,
+            ChatReplyStatus.error => l10n.messageReplyUnavailable,
+            ChatReplyStatus.ready || null => l10n.messageNotLoaded,
+          };
     final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
     final background = isMe
         ? colorScheme.onPrimary.withValues(alpha: 0.14)

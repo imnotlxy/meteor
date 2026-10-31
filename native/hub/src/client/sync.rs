@@ -34,7 +34,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::{
-    sync::{Notify, RwLock, broadcast::error::RecvError, mpsc},
+    sync::{Notify, RwLock, broadcast::error::RecvError, mpsc, watch},
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -43,6 +43,8 @@ static SYNC_SERVICE: Lazy<RwLock<Option<Arc<SyncService>>>> = Lazy::new(|| RwLoc
 static SYNC_STATUS: Mutex<SyncStatusData> =
     Mutex::new(SyncStatusData::without_error(SyncState::Updating));
 static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
+/// Bumped whenever sync is up to date again after failing.
+static SYNC_RECOVERIES: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
 /// Rooms opened most recently first; all of them keep a room subscription so
 /// switching between a few conversations does not leave timeline gaps.
 static SUBSCRIBED_ROOMS: Mutex<VecDeque<OwnedRoomId>> = Mutex::new(VecDeque::new());
@@ -93,6 +95,17 @@ pub fn current_sync_state() -> SyncStatusData {
 
 pub(super) fn emit_current_sync_state() {
     events::sync_state(&current_sync_state());
+}
+
+/// Changes whenever sync is up to date again after failing, e.g. once the
+/// network is back.
+pub(super) fn subscribe_to_sync_recoveries() -> watch::Receiver<u64> {
+    SYNC_RECOVERIES.subscribe()
+}
+
+#[cfg(test)]
+pub(super) fn announce_sync_recovery_for_tests() {
+    SYNC_RECOVERIES.send_modify(|recoveries| *recoveries += 1);
 }
 
 /// Leaves offline mode or skips a pending restart delay and syncs right away.
@@ -362,8 +375,11 @@ impl SyncSupervisor {
     }
 
     /// A recoverable send failure pauses the room's send queue; syncing again
-    /// after failures means the network is back, so resume queued messages.
+    /// after failures means the network is back, so resume queued messages,
+    /// and whatever else waits for the network (see
+    /// [`subscribe_to_sync_recoveries`]).
     fn on_recovered(&self) {
+        SYNC_RECOVERIES.send_modify(|recoveries| *recoveries += 1);
         let client = self.client.clone();
         tokio::spawn(async move {
             resume_all_send_queues(&client).await;

@@ -2,6 +2,8 @@
 //! are mirrored by `HubEvents` in `lib/services/native/hub.dart`.
 
 use super::runtime::post_event;
+#[cfg(test)]
+pub(crate) use super::runtime::posted_events_for_tests;
 use crate::dto::{
     LoginResponse, PinnedMessagesData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
     SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserPresenceData,
@@ -105,6 +107,48 @@ pub fn timeline_changed(timeline_key: &str, revision: u64) {
         &Payload {
             timeline_key,
             revision,
+        },
+    );
+}
+
+/// A live timeline had to be rebuilt from scratch, so whatever Dart learned
+/// from paginating the previous one no longer holds.
+pub fn timeline_reset(timeline_key: &str) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload<'a> {
+        timeline_key: &'a str,
+    }
+    emit("timeline_reset", &Payload { timeline_key });
+}
+
+/// Another instance took over the timeline, e.g. one rebuilt after a
+/// reconnect: what Dart requested of the previous one no longer applies.
+pub fn timeline_replaced(timeline_key: &str) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload<'a> {
+        timeline_key: &'a str,
+    }
+    emit("timeline_replaced", &Payload { timeline_key });
+}
+
+/// Loading back the history a rebuilt timeline carries failed (`filled` is
+/// false), leaving a gap below it, or it is loaded now.
+pub fn timeline_history_gap(timeline_key: &str, filled: bool, reached_start: bool) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload<'a> {
+        timeline_key: &'a str,
+        filled: bool,
+        reached_start: bool,
+    }
+    emit(
+        "timeline_history_gap",
+        &Payload {
+            timeline_key,
+            filled,
+            reached_start,
         },
     );
 }

@@ -278,6 +278,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 client::load_previous_room_messages(a.timeline.target(), a.limit).await?;
             CommandOutput::json(&reached_start)
         }
+        "timeline_fetch_reply_details" => {
+            let a: RoomEventArgs = parse(args)?;
+            let held = client::fetch_reply_details(a.timeline.target(), &a.event_id).await?;
+            CommandOutput::json(&held)
+        }
         "timeline_load_next" => {
             let a: TimelinePageArgs = parse(args)?;
             let reached_end = client::load_next_room_messages(a.timeline.target(), a.limit).await?;

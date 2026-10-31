@@ -1,0 +1,113 @@
+//! Tells when an SDK timeline has taken in the events a pagination loaded.
+//!
+//! The timeline applies event cache updates in a task of its own, after the
+//! pagination that caused them has returned, and reports nothing for events
+//! that get no item of their own (reactions, edits, hidden state). Its event
+//! filter, however, sees every event it handles, and only while it holds the
+//! timeline's state for writing. So once the filter has seen one of the loaded
+//! events, the next read of the timeline's items waits until the whole update
+//! is applied.
+
+use matrix_sdk::{
+    deserialized_responses::TimelineEvent,
+    ruma::{OwnedEventId, events::AnySyncTimelineEvent, room_version_rules::RoomVersionRules},
+};
+use matrix_sdk_ui::timeline::default_event_filter;
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, Weak},
+};
+use tokio::sync::Notify;
+
+/// Fed by the event filter of one SDK timeline, see [`Self::filter`].
+#[derive(Default)]
+pub(super) struct HandledEvents {
+    recordings: Mutex<Vec<Weak<Recording>>>,
+}
+
+#[derive(Default)]
+struct Recording {
+    seen: Mutex<HashSet<OwnedEventId>>,
+    handled: Notify,
+}
+
+/// Collects the events the timeline handles from its start on.
+pub(super) struct HandledEventsRecording {
+    recording: Arc<Recording>,
+}
+
+impl HandledEvents {
+    /// The event filter to build the timeline with: the SDK's own, which also
+    /// records what it is asked about.
+    pub(super) fn filter(
+        self: &Arc<Self>,
+    ) -> impl Fn(&AnySyncTimelineEvent, &RoomVersionRules) -> bool + Send + Sync + 'static {
+        let handled = self.clone();
+        move |event, rules| {
+            handled.record(event.event_id());
+            default_event_filter(event, rules)
+        }
+    }
+
+    fn record(&self, event_id: &matrix_sdk::ruma::EventId) {
+        let mut recordings = self
+            .recordings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        recordings.retain(|recording| {
+            let Some(recording) = recording.upgrade() else {
+                return false;
+            };
+            recording
+                .seen
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(event_id.to_owned());
+            recording.handled.notify_waiters();
+            true
+        });
+    }
+
+    /// Starts collecting; start before the pagination, whose update the
+    /// timeline may handle before the pagination returns.
+    pub(super) fn record_from_now(&self) -> HandledEventsRecording {
+        let recording = Arc::new(Recording::default());
+        self.recordings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(Arc::downgrade(&recording));
+        HandledEventsRecording { recording }
+    }
+}
+
+impl HandledEventsRecording {
+    /// Waits until the timeline handled one of `events`, unless none of them
+    /// reaches the filter: an event that does not even deserialize gets at
+    /// most an error item, and nothing announces that.
+    pub(super) async fn wait_for_any(&self, events: &[TimelineEvent]) {
+        let expected = events
+            .iter()
+            .filter(|event| event.raw().deserialize().is_ok())
+            .filter_map(TimelineEvent::event_id)
+            .collect::<HashSet<_>>();
+        if expected.is_empty() {
+            return;
+        }
+        loop {
+            let handled = self.recording.handled.notified();
+            tokio::pin!(handled);
+            handled.as_mut().enable();
+            let seen = self
+                .recording
+                .seen
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .any(|event_id| expected.contains(event_id));
+            if seen {
+                return;
+            }
+            handled.await;
+        }
+    }
+}

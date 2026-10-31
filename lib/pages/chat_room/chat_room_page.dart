@@ -282,7 +282,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   static const int _defaultPreviousMessagesPageSize = 80;
   static const int _expandedPreviousMessagesPageSize = 100;
   static const int _viewportFillPreviousMessagesPageLimit = 4;
-  static const int _missingReplyBackfillPageLimit = 12;
   static const int _newerMessagesPageSize = 40;
   static const double _newerMessagesPrefetchViewportFraction = 1.5;
   static const int _initialPreviousMessagesTargetBacklog = 120;
@@ -307,6 +306,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   final MessageSelectionController _selection = MessageSelectionController();
   late ChatTimelineSource _liveTimeline;
   late StreamSubscription<int> _liveTimelineChangesSubscription;
+  late StreamSubscription<TimelineLifecycle> _liveTimelineLifecycleSubscription;
 
   /// Shown instead of [_liveTimeline] after jumping to a message that was not
   /// loaded; the live timeline stays open meanwhile, so going back is instant.
@@ -380,7 +380,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   /// composer, where it happened, with a way to try it again.
   _AttachmentFailure? _attachmentFailure;
   bool _isRecordingVoice = false;
-  bool _isBackfillingMissingReplies = false;
   bool _showJumpToBottomButton = false;
   Stopwatch? _voiceRecordingStopwatch;
   String? _voiceRecordingPath;
@@ -426,12 +425,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   // Bumped when bubble-visible state that is only reachable through
   // callbacks (e.g. pending reaction toggles) changes.
   int _messageInteractionRevision = 0;
+
+  /// Bumped whenever another timeline instance is shown, as what was
+  /// requested of the previous one no longer applies.
+  int _timelineGeneration = 0;
   int _roomMembersRevision = 0;
   int _readReceiptsMessageRevision = -1;
   int _readReceiptsMembersRevision = -1;
   Map<String, List<_ReadReceiptUser>> _cachedReadReceiptsByMessageId = const {};
-  int _missingReplyBackfillPagesRequested = 0;
-  final Set<String> _missingReplyEventIds = <String>{};
   final Map<String, Set<String>> _pendingReactionToggles = {};
   final List<MentionTarget> _mentionEntries = [];
   final Map<String, ImagePackImage> _emoticonsByShortcode = {};
@@ -1340,6 +1341,18 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _refreshMessagesFromSnapshot();
       }
     });
+    _liveTimelineLifecycleSubscription = timeline.lifecycle.listen((event) {
+      if (mounted && identical(timeline, _timeline)) {
+        switch (event) {
+          case TimelineReset():
+            _onLiveTimelineReset();
+          case TimelineReplaced():
+            setState(() => _timelineGeneration++);
+          case TimelineHistoryGap():
+            _onHistoryGap(event);
+        }
+      }
+    });
     _resetPagination(hasMoreNewerMessages: false);
     _showMessagesOf(timeline);
 
@@ -1381,6 +1394,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(_scrollController.position.minScrollExtent);
     }
+    _timelineGeneration++;
     final messages = timeline.readMessages();
     if (messages != null) {
       _applyMessagesSnapshot(messages, jumpToBottom: jumpToBottom);
@@ -1441,12 +1455,48 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _isFillingPreviousMessagesBacklog = false;
     _viewportFillPreviousMessagesPageCount = 0;
     _previousMessagesTargetBacklog = _initialPreviousMessagesTargetBacklog;
-    _isBackfillingMissingReplies = false;
-    _missingReplyEventIds.clear();
-    _missingReplyBackfillPagesRequested = 0;
     _hasMoreNewerMessages = hasMoreNewerMessages;
     _isLoadingNewerMessages = false;
     _newerMessagesBackoff.reset();
+  }
+
+  /// Rust had to rebuild the live timeline from scratch, so whatever
+  /// paginating the previous one learnt about older history no longer holds.
+  void _onLiveTimelineReset() {
+    setState(() {
+      _resetPagination(hasMoreNewerMessages: false);
+      _timelineGeneration++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _loadPreviousMessagesIfViewportUnderfilled();
+        _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
+      }
+    });
+  }
+
+  /// A rebuilt timeline shows the history it carried over above a gap it
+  /// could not load yet. Paginating loads it, so a start of the room learnt
+  /// earlier must not stop that, and the failure shows like a failed page,
+  /// with its retry button. Rust tries again on its own once sync recovers.
+  void _onHistoryGap(TimelineHistoryGap gap) {
+    if (!gap.filled) {
+      setState(() {
+        _hasMorePreviousMessages = true;
+        _hasPreviousMessagesLoadFailed = true;
+        _isFillingPreviousMessagesBacklog = false;
+      });
+      return;
+    }
+    setState(() {
+      _clearPreviousMessagesLoadFailure();
+      _hasMorePreviousMessages = !gap.reachedStart;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _resumePreviousMessagesPrefetch();
+      }
+    });
   }
 
   void _reopenTimeline() {
@@ -1533,6 +1583,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _focusRequestGeneration++;
     _detachFocusedTimeline();
     _liveTimelineChangesSubscription.cancel();
+    _liveTimelineLifecycleSubscription.cancel();
     _liveTimeline.dispose();
   }
 
@@ -1562,7 +1613,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (!_isSameMessageList(previousTimelineMessages, timelineMessages)) {
         setState(() => _messageDataRevision++);
         _resolveDraftTargetFromTimeline();
-        _resolveMissingReplyBackfillTargets();
       }
       return;
     }
@@ -1585,7 +1635,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     });
     _selection.syncWith(messages);
     _resolveDraftTargetFromTimeline();
-    _resolveMissingReplyBackfillTargets();
     _requestRoomMembersForReadReceipts();
     _markLatestLoadedMessageAsRead();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1658,8 +1707,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         success &&
         !reachedStart &&
         (_queuedPreviousMessagesLoad || _isFillingPreviousMessagesBacklog);
-    final shouldContinueMissingReplyBackfill =
-        success && !reachedStart && _isBackfillingMissingReplies;
     _queuedPreviousMessagesLoad = false;
 
     if (success) {
@@ -1673,7 +1720,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (success && reachedStart) {
         _hasMorePreviousMessages = false;
         _isFillingPreviousMessagesBacklog = false;
-        _isBackfillingMissingReplies = false;
       }
     });
     if (success) {
@@ -1683,16 +1729,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           if (shouldContinueBacklogFill) {
             _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
           }
-          if (shouldContinueMissingReplyBackfill) {
-            _continueMissingReplyBackfill();
-          }
         }
       });
       return;
     }
 
     _isFillingPreviousMessagesBacklog = false;
-    _isBackfillingMissingReplies = false;
     showHubErrorSnackBar(
       context,
       context.l10n.chatRoomLoadPreviousFailed,
@@ -1872,61 +1914,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
-  void _requestMissingReplyMessages(
-    Set<String> eventIds, {
-    bool resetBackfillBudget = false,
-  }) {
-    final unresolvedEventIds = eventIds
-        .where((eventId) => !_timelineHasMessageWithEventId(eventId))
-        .toSet();
-    if (unresolvedEventIds.isEmpty) {
-      return;
-    }
-
-    if (resetBackfillBudget || !_isBackfillingMissingReplies) {
-      _missingReplyBackfillPagesRequested = 0;
-    }
-    _missingReplyEventIds.addAll(unresolvedEventIds);
-    _isBackfillingMissingReplies = true;
-    _continueMissingReplyBackfill();
-  }
-
-  void _continueMissingReplyBackfill() {
-    _resolveMissingReplyBackfillTargets();
-    if (!_isBackfillingMissingReplies ||
-        !_canLoadPreviousMessagesAutomatically) {
-      return;
-    }
-
-    if (_isLoadingPreviousMessages) {
-      _queuedPreviousMessagesLoad = true;
-      return;
-    }
-
-    _missingReplyBackfillPagesRequested++;
-    _loadPreviousMessages(queueIfBusy: true);
-  }
-
-  void _resolveMissingReplyBackfillTargets() {
-    _missingReplyEventIds.removeWhere(_timelineHasMessageWithEventId);
-    if (_missingReplyEventIds.isEmpty) {
-      _isBackfillingMissingReplies = false;
-      _missingReplyBackfillPagesRequested = 0;
-      return;
-    }
-
-    if (!_hasMorePreviousMessages ||
-        _missingReplyBackfillPagesRequested >= _missingReplyBackfillPageLimit) {
-      _isBackfillingMissingReplies = false;
-    }
-  }
+  Future<bool> _fetchReplyDetails(String replyEventId) =>
+      _timeline.fetchReplyDetails(replyEventId);
 
   bool _hasMessageWithEventId(String eventId) {
     return _messages.any((message) => message.eventId == eventId);
-  }
-
-  bool _timelineHasMessageWithEventId(String eventId) {
-    return _timelineMessages.any((message) => message.eventId == eventId);
   }
 
   int get _previousMessagesPageSize {
@@ -3659,8 +3651,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                             selection: _selection,
                             onSelectMessage: _startSelection,
                             onOpenReplyTarget: _jumpToEvent,
-                            onMissingReplyReferences:
-                                _requestMissingReplyMessages,
+                            onReplyDetailsNeeded: _fetchReplyDetails,
+                            timelineGeneration: _timelineGeneration,
                             isReactionTogglePending: _isReactionTogglePending,
                             onToggleReaction: _toggleMessageReaction,
                             onVotePoll: _votePoll,
