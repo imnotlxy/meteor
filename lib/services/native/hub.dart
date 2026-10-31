@@ -8,6 +8,7 @@ import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/forward_result.dart';
+import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
@@ -1192,6 +1193,19 @@ abstract final class Hub {
     'userId': userId,
   }, UserVerificationStatusResult.fromJson);
 
+  /// Updates arrive through [HubEvents.roomIdentityWarnings] while a chat
+  /// view shows the room.
+  static Future<RoomIdentityWarnings> roomIdentityWarnings(String roomId) =>
+      _decode('room_identity_warnings', {
+        'roomId': roomId,
+      }, RoomIdentityWarnings.fromJson);
+
+  /// Accepts the user's changed identity so it no longer raises a warning: a
+  /// verification the identity no longer satisfies is withdrawn, an
+  /// unverified one is pinned.
+  static Future<void> acknowledgeIdentityChange(String userId) =>
+      _call('acknowledge_identity_change', {'userId': userId});
+
   static Future<void> recoverWithKey(String recoveryKey) =>
       _call('recover_with_key', {'recoveryKey': recoveryKey});
 
@@ -1405,6 +1419,20 @@ abstract final class HubEvents {
   static Stream<TypingUsers> get typingUsers => _on(
     'typing_users',
     (payload) => TypingUsers.fromJson(payload as JsonMap),
+  );
+
+  /// The full list for a room each time it changes; an empty list clears
+  /// the warning.
+  static Stream<RoomIdentityWarnings> get roomIdentityWarnings => _on(
+    'room_identity_warnings',
+    (payload) => RoomIdentityWarnings.fromJson(payload as JsonMap),
+  );
+
+  /// Statuses shown for these users, e.g. from [Hub.userVerificationStatus]
+  /// or [Hub.roomMembers], are stale.
+  static Stream<UserIdentitiesChanged> get userIdentitiesChanged => _on(
+    'user_identities_changed',
+    (payload) => UserIdentitiesChanged.fromJson(payload as JsonMap),
   );
 
   static Stream<RoomKeyDownload> get roomKeyDownload => _on(

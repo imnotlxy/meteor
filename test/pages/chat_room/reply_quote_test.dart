@@ -45,6 +45,10 @@ class _FakeNative extends MeteorNative {
           'isLoading': false,
           'messages': <Object>[],
         }),
+        'room_identity_warnings' => jsonEncode({
+          'roomId': args['roomId'],
+          'warnings': <Object>[],
+        }),
         'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
         _ => null,
       },

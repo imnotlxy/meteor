@@ -99,6 +99,10 @@ class _FakeNative extends MeteorNative {
         'isLoading': false,
         'messages': <Object>[],
       }),
+      'room_identity_warnings' => jsonEncode({
+        'roomId': args['roomId'],
+        'warnings': <Object>[],
+      }),
       'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
       'load_composer_draft' => switch (drafts[args['slot']]) {
         final draft? => jsonEncode(draft),

@@ -39,6 +39,7 @@ import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
+import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
@@ -992,6 +993,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         ],
                       ),
               ),
+              // Identity changes concern the whole room, which only its main
+              // view follows.
+              if (!_isThread && !isSelecting)
+                IdentityWarningBanner(
+                  key: ValueKey('identity-warnings-${widget.roomId}'),
+                  roomId: widget.roomId,
+                ),
               // Kept mounted while hidden so a half-written draft, reply or
               // voice recording survives a round trip through selection mode.
               Visibility(

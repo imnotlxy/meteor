@@ -248,7 +248,21 @@ class VerificationEmoji {
   }
 }
 
-enum UserVerificationStatus { unknown, verified, unverified, noIdentity }
+/// How far the signed-in user trusts another user's encryption identity.
+enum UserVerificationStatus {
+  unknown,
+  verified,
+  unverified,
+  noIdentity,
+
+  /// The unverified identity changed since the user last accepted it.
+  pinViolation,
+
+  /// The identity changed after the user had verified it.
+  verificationViolation;
+
+  bool get isChanged => this == pinViolation || this == verificationViolation;
+}
 
 /// Result of `user_verification_status` for a single user.
 class UserVerificationStatusResult {

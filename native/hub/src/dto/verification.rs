@@ -47,13 +47,51 @@ pub struct UserVerificationStatusResponse {
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UserVerificationStatusData {
     Unknown,
     Verified,
     Unverified,
     NoIdentity,
+    /// The unverified identity changed since the user last accepted it.
+    PinViolation,
+    /// The identity changed after the user had verified it.
+    VerificationViolation,
+}
+
+/// The members of a room whose identity changed without the user having
+/// accepted the change yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomIdentityWarningsData {
+    pub room_id: String,
+    pub warnings: Vec<IdentityWarningData>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityWarningData {
+    pub user_id: String,
+    pub display_name: String,
+    pub kind: IdentityWarningKindData,
+}
+
+/// Users whose stored identity, or the user's trust in it, changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserIdentitiesChangedData {
+    pub user_ids: Vec<String>,
+    /// The user's own identity changed, which can change whether any other
+    /// identity counts as verified.
+    pub own_identity_changed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IdentityWarningKindData {
+    PinViolation,
+    VerificationViolation,
 }
 
 #[derive(Serialize)]

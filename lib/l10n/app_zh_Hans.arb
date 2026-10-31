@@ -1178,5 +1178,18 @@
   "playbackFailedBody": "可下载后用其他应用打开。",
   "playbackTooLargeTitle": "文件太大，无法在此播放",
   "playbackTooLargeBody": "可下载后用其他应用播放。",
-  "playbackDownload": "下载"
+  "playbackDownload": "下载",
+  "identityWarningChanged": "{name} 的身份已改变",
+  "identityWarningManyChanged": "{count} 位成员的身份已改变",
+  "identityWarningVerifiedHint": "你曾验证过 TA。请重新验证；如果信任新身份，也可以直接确认。",
+  "identityWarningPinnedHint": "对方可能重置了加密身份。",
+  "identityWarningManyHint": "请逐一确认后再继续。",
+  "identityWarningVerificationRequested": "已发送验证请求。对方接受并比对表情后，提示就会消失。",
+  "identityWarningVerifyAgain": "重新验证",
+  "identityWarningAcknowledge": "知道了",
+  "identityWarningReview": "查看",
+  "identityWarningAcknowledgeFailed": "无法接受新身份",
+  "memberIdentityVerified": "已验证",
+  "memberIdentityChanged": "身份已改变",
+  "memberIdentityAccept": "接受新身份"
 }

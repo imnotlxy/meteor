@@ -84,7 +84,7 @@ impl MainTimelineRetention {
         }
     }
 
-    fn is_shown(&self, room_id: &str) -> bool {
+    pub(super) fn is_shown(&self, room_id: &str) -> bool {
         self.open_views
             .get(room_id)
             .is_some_and(|balance| *balance > 0)

@@ -23,6 +23,7 @@ Map<String, Object?> _member(
   bool canBan = false,
   bool canUnban = false,
   bool canChangePowerLevel = false,
+  String verification = 'unknown',
 }) => {
   'userId': userId,
   'displayName': name,
@@ -35,6 +36,7 @@ Map<String, Object?> _member(
   'canBan': canBan,
   'canUnban': canUnban,
   'canChangePowerLevel': canChangePowerLevel,
+  'verification': verification,
 };
 
 class _FakeNative extends MeteorNative {
@@ -84,6 +86,8 @@ class _FakeNative extends MeteorNative {
     'ban_room_member',
     'unban_room_member',
     'set_room_member_power_level',
+    'acknowledge_identity_change',
+    'start_user_verification',
   };
 
   @override
@@ -524,6 +528,105 @@ void main() {
       expect(native.moderationCommands, hasLength(2));
       expect(native.moderationCommands.last['powerLevel'], 50);
       expect(find.byType(ChangeMemberRoleDialog), findsNothing);
+    });
+  });
+
+  group('identity', () {
+    testWidgets('shows verified and changed identities', (tester) async {
+      native.members[1] = _member(
+        _bobId,
+        'Bob',
+        verification: 'verificationViolation',
+      );
+      native.members[2] = _member(
+        '@carol:localhost',
+        'Carol',
+        verification: 'verified',
+      );
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Identity changed'), findsOneWidget);
+      expect(find.text('Verified'), findsOneWidget);
+      expect(_actionsButtonOf('@carol:localhost'), findsNothing);
+
+      await _openActions(tester, _bobId);
+      expect(find.text('Verify again'), findsOneWidget);
+      expect(find.text('Accept new identity'), findsOneWidget);
+    });
+
+    testWidgets('accepting a changed identity refreshes the member', (
+      tester,
+    ) async {
+      native.members[1] = _member(_bobId, 'Bob', verification: 'pinViolation');
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      await _openActions(tester, _bobId);
+      expect(find.text('Verify again'), findsNothing);
+
+      native.members[1] = _member(_bobId, 'Bob', verification: 'unverified');
+      await _choose(tester, 'Accept new identity');
+
+      expect(native.moderationCommands, [
+        {'command': 'acknowledge_identity_change', 'userId': _bobId},
+      ]);
+      expect(find.text('Identity changed'), findsNothing);
+      expect(_actionsButtonOf(_bobId), findsNothing);
+    });
+
+    testWidgets('a failed acceptance is explained on the card', (tester) async {
+      native.members[1] = _member(_bobId, 'Bob', verification: 'pinViolation');
+      native.moderationResults.add(Future.value(_sessionEnded));
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      await _openActions(tester, _bobId);
+      await _choose(tester, 'Accept new identity');
+
+      expect(
+        find.textContaining('Could not accept the new identity'),
+        findsOneWidget,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('verifying a member elsewhere shows them as verified', (
+      tester,
+    ) async {
+      native.members[1] = _member(_bobId, 'Bob', verification: 'unverified');
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      final requests = native.memberRequests;
+      expect(find.text('Verified'), findsNothing);
+
+      native.members[1] = _member(_bobId, 'Bob', verification: 'verified');
+      native.emit('user_identities_changed', {
+        'userIds': [_bobId],
+        'ownIdentityChanged': false,
+      });
+      await tester.pumpAndSettle();
+
+      expect(native.memberRequests, requests + 1);
+      expect(find.text('Verified'), findsOneWidget);
+    });
+
+    testWidgets('identity changes of non-members are ignored', (tester) async {
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      final requests = native.memberRequests;
+
+      native.emit('user_identities_changed', {
+        'userIds': ['@stranger:localhost'],
+        'ownIdentityChanged': false,
+      });
+      await tester.pumpAndSettle();
+      expect(native.memberRequests, requests);
+
+      native.emit('user_identities_changed', {
+        'userIds': <String>[],
+        'ownIdentityChanged': true,
+      });
+      await tester.pumpAndSettle();
+      expect(native.memberRequests, requests + 1);
     });
   });
 }

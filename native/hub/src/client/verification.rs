@@ -33,6 +33,7 @@ use tokio::{spawn, sync::RwLock, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 use super::{
+    identity_warnings::stored_identity_status,
     rooms::push_room_list_update_for_client,
     session::{check_issuing_session, current_client},
     timeline::{retry_active_timeline_decryption, spawn_active_timeline_decryption_retry},
@@ -501,11 +502,17 @@ async fn build_user_verification_status(user_id: &str) -> HubResult<UserVerifica
         return Ok(UserVerificationStatusData::NoIdentity);
     };
 
-    if identity.is_verified() {
-        Ok(UserVerificationStatusData::Verified)
-    } else {
-        Ok(UserVerificationStatusData::Unverified)
+    if let Some(room) = client.rooms().into_iter().next() {
+        return Ok(stored_identity_status(&room, &parsed_user_id).await);
     }
+    Ok(if identity.is_verified() {
+        UserVerificationStatusData::Verified
+    } else if identity.has_verification_violation() {
+        UserVerificationStatusData::VerificationViolation
+    } else {
+        // Pin violations can only be read through a room.
+        UserVerificationStatusData::Unverified
+    })
 }
 
 async fn build_verification_status() -> HubResult<VerificationStatusResponse> {

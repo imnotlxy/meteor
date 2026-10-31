@@ -4496,6 +4496,60 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playbackDownload => 'Download';
+
+  @override
+  String identityWarningChanged(String name) {
+    return '$name\'s identity has changed';
+  }
+
+  @override
+  String identityWarningManyChanged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members\' identities have changed',
+      one: '1 member\'s identity has changed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get identityWarningVerifiedHint =>
+      'You had verified them. Verify them again, or accept the new identity if you trust it.';
+
+  @override
+  String get identityWarningPinnedHint =>
+      'They may have reset their encryption identity.';
+
+  @override
+  String get identityWarningManyHint =>
+      'Review each of them before you continue.';
+
+  @override
+  String get identityWarningVerificationRequested =>
+      'Verification request sent. The warning goes away once they accept it and you compare emoji.';
+
+  @override
+  String get identityWarningVerifyAgain => 'Verify again';
+
+  @override
+  String get identityWarningAcknowledge => 'Got it';
+
+  @override
+  String get identityWarningReview => 'Review';
+
+  @override
+  String get identityWarningAcknowledgeFailed =>
+      'Could not accept the new identity';
+
+  @override
+  String get memberIdentityVerified => 'Verified';
+
+  @override
+  String get memberIdentityChanged => 'Identity changed';
+
+  @override
+  String get memberIdentityAccept => 'Accept new identity';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -8818,4 +8872,48 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get playbackDownload => '下载';
+
+  @override
+  String identityWarningChanged(String name) {
+    return '$name 的身份已改变';
+  }
+
+  @override
+  String identityWarningManyChanged(int count) {
+    return '$count 位成员的身份已改变';
+  }
+
+  @override
+  String get identityWarningVerifiedHint => '你曾验证过 TA。请重新验证；如果信任新身份，也可以直接确认。';
+
+  @override
+  String get identityWarningPinnedHint => '对方可能重置了加密身份。';
+
+  @override
+  String get identityWarningManyHint => '请逐一确认后再继续。';
+
+  @override
+  String get identityWarningVerificationRequested =>
+      '已发送验证请求。对方接受并比对表情后，提示就会消失。';
+
+  @override
+  String get identityWarningVerifyAgain => '重新验证';
+
+  @override
+  String get identityWarningAcknowledge => '知道了';
+
+  @override
+  String get identityWarningReview => '查看';
+
+  @override
+  String get identityWarningAcknowledgeFailed => '无法接受新身份';
+
+  @override
+  String get memberIdentityVerified => '已验证';
+
+  @override
+  String get memberIdentityChanged => '身份已改变';
+
+  @override
+  String get memberIdentityAccept => '接受新身份';
 }

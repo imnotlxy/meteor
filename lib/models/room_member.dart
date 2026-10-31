@@ -1,4 +1,5 @@
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/verification.dart';
 
 /// Represents a member's current membership state in the room.
 enum RoomMemberMembership { joined, invited, banned, left }
@@ -24,6 +25,10 @@ class RoomMember {
   final bool canUnban;
   final bool canChangePowerLevel;
 
+  /// [UserVerificationStatus.unknown] for the current user, members no
+  /// longer in the room and unencrypted rooms.
+  final UserVerificationStatus verification;
+
   const RoomMember({
     required this.userId,
     required this.displayName,
@@ -36,6 +41,7 @@ class RoomMember {
     this.canBan = false,
     this.canUnban = false,
     this.canChangePowerLevel = false,
+    this.verification = UserVerificationStatus.unknown,
   });
 
   bool get hasModerationActions =>
@@ -58,6 +64,10 @@ class RoomMember {
       canBan: json.boolean('canBan'),
       canUnban: json.boolean('canUnban'),
       canChangePowerLevel: json.boolean('canChangePowerLevel'),
+      verification: enumFromJson(
+        UserVerificationStatus.values,
+        json.string('verification'),
+      ),
     );
   }
 }

@@ -290,6 +290,46 @@ pub(super) async fn moderation_client(
     (client, requests)
 }
 
+/// A synced client joined to `room_id` whose state also holds `state`
+/// (other members, encryption). Its homeserver lists the members in `state`
+/// on `/members`, records every request in `requests` before answering it,
+/// and lets `routes` answer what it does not handle itself; `routes` may read
+/// `requests` to answer with what the client uploaded.
+pub(super) async fn routed_client_with_state(
+    room_id: &str,
+    state: Vec<Value>,
+    requests: Requests,
+    routes: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> Client {
+    let mut members = vec![own_member_event()];
+    members.extend(
+        state
+            .iter()
+            .filter(|event| event["type"] == "m.room.member")
+            .cloned(),
+    );
+    let members = json!({ "chunk": members });
+    start(Server {
+        room_id,
+        state,
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "DEVICE",
+        requests,
+        state_writes: StateWrites::Accept,
+        routes: Some(Arc::new(move |line: &str| {
+            if line.starts_with("GET") && line.contains("/members") {
+                Some(Route::ok(members.clone()))
+            } else {
+                routes(line)
+            }
+        })),
+        event_cache_store: None,
+    })
+    .await
+}
+
 struct Server<'a> {
     room_id: &'a str,
     state: Vec<Value>,

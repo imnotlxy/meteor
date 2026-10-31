@@ -3,19 +3,24 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/verification.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/member_moderation_dialogs.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/user_presence.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
 /// left) along with their room-level roles, and offers moderators the
 /// actions their power level allows on each member: removing, banning,
-/// lifting bans and changing roles. The list follows sync, so changes made
-/// here or elsewhere show up once the server has applied them.
+/// lifting bans and changing roles. In encrypted rooms it also shows how far
+/// the user trusts each member's identity and lets them accept or verify a
+/// changed one. The list follows sync, so changes made here or elsewhere show
+/// up once the server has applied them.
 class RoomMembersPage extends StatefulWidget {
   final String roomId;
   final String roomName;
@@ -33,6 +38,12 @@ class RoomMembersPage extends StatefulWidget {
 class _RoomMembersPageState extends State<RoomMembersPage> {
   final TextEditingController _searchController = TextEditingController();
   late final StreamSubscription<String> _stateChanges;
+  late final StreamSubscription<UserIdentitiesChanged> _identityChanges;
+
+  /// The outcome of the latest identity action on each member, shown on
+  /// their card.
+  final Map<String, _IdentityFeedback> _identityFeedback = {};
+  final Set<String> _identityActionUserIds = {};
   RoomMembers _roomMembers = const RoomMembers(members: []);
   String _query = '';
   HubException? _error;
@@ -47,12 +58,23 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     _stateChanges = HubEvents.roomDetailsChanged
         .where((roomId) => roomId == widget.roomId)
         .listen((_) => unawaited(_requestMembers(showLoading: false)));
+    // Verifying a member changes no warning, so the room's warnings alone
+    // would miss it. Until the first list arrives, any change may concern
+    // it.
+    _identityChanges = HubEvents.userIdentitiesChanged
+        .where(
+          (changes) =>
+              _members.isEmpty ||
+              _members.any((member) => changes.concerns(member.userId)),
+        )
+        .listen((_) => unawaited(_requestMembers(showLoading: false)));
     _requestMembers();
   }
 
   @override
   void dispose() {
     unawaited(_stateChanges.cancel());
+    unawaited(_identityChanges.cancel());
     _searchController.dispose();
     super.dispose();
   }
@@ -141,6 +163,65 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     );
     if (mounted) {
       _requestMembers();
+    }
+  }
+
+  void _onMemberAction(RoomMember member, _MemberAction action) {
+    switch (action) {
+      case _MemberAction.acceptIdentity || _MemberAction.verifyAgain:
+        unawaited(_changeIdentityTrust(member, action));
+      case _MemberAction.changeRole ||
+          _MemberAction.kick ||
+          _MemberAction.ban ||
+          _MemberAction.unban:
+        unawaited(_moderate(member, action));
+    }
+  }
+
+  /// Verifying again only sends the request; the SAS dialog opens app-wide
+  /// once the member accepts it, and the list follows when it succeeds.
+  Future<void> _changeIdentityTrust(
+    RoomMember member,
+    _MemberAction action,
+  ) async {
+    final userId = member.userId;
+    if (!_identityActionUserIds.add(userId)) return;
+    setState(() => _identityFeedback.remove(userId));
+    final isVerifying = action == _MemberAction.verifyAgain;
+    HubException? failure;
+    try {
+      if (isVerifying) {
+        await Hub.startUserVerification(userId);
+      } else {
+        await Hub.acknowledgeIdentityChange(userId);
+      }
+    } on HubException catch (error) {
+      failure = error;
+    }
+    _identityActionUserIds.remove(userId);
+    if (!mounted) return;
+    final l10n = context.l10n;
+    setState(() {
+      if (failure != null) {
+        _identityFeedback[userId] = _IdentityFeedback(
+          hubErrorMessage(
+            l10n,
+            isVerifying
+                ? l10n.userProfileVerificationRequestFailed
+                : l10n.identityWarningAcknowledgeFailed,
+            failure,
+          ),
+          isError: true,
+        );
+      } else if (isVerifying) {
+        _identityFeedback[userId] = _IdentityFeedback(
+          l10n.userProfileVerificationRequestSent,
+          isError: false,
+        );
+      }
+    });
+    if (failure == null && !isVerifying) {
+      await _requestMembers(showLoading: false);
     }
   }
 
@@ -253,8 +334,8 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
               : _MemberList(
                   roomId: widget.roomId,
                   sections: _memberSections(filteredMembers),
-                  onAction: (member, action) =>
-                      unawaited(_moderate(member, action)),
+                  identityFeedback: _identityFeedback,
+                  onAction: _onMemberAction,
                 ),
         ),
       ],
@@ -528,14 +609,24 @@ class _MemberSection {
   });
 }
 
+/// A message about an identity action on one member, shown on their card.
+class _IdentityFeedback {
+  final String message;
+  final bool isError;
+
+  const _IdentityFeedback(this.message, {required this.isError});
+}
+
 class _MemberList extends StatelessWidget {
   final String roomId;
   final List<_MemberSection> sections;
+  final Map<String, _IdentityFeedback> identityFeedback;
   final void Function(RoomMember member, _MemberAction action) onAction;
 
   const _MemberList({
     required this.roomId,
     required this.sections,
+    required this.identityFeedback,
     required this.onAction,
   });
 
@@ -563,6 +654,7 @@ class _MemberList extends StatelessWidget {
                 return _MemberCard(
                   roomId: roomId,
                   member: member,
+                  identityFeedback: identityFeedback[member.userId],
                   onAction: (action) => onAction(member, action),
                 );
               },
@@ -578,11 +670,13 @@ class _MemberList extends StatelessWidget {
 class _MemberCard extends StatelessWidget {
   final String roomId;
   final RoomMember member;
+  final _IdentityFeedback? identityFeedback;
   final ValueChanged<_MemberAction> onAction;
 
   const _MemberCard({
     required this.roomId,
     required this.member,
+    required this.identityFeedback,
     required this.onAction,
   });
 
@@ -609,8 +703,13 @@ class _MemberCard extends StatelessWidget {
               radius: 24,
             ),
             const SizedBox(width: 14),
-            Expanded(child: _MemberDetails(member: member)),
-            if (member.hasModerationActions) ...[
+            Expanded(
+              child: _MemberDetails(
+                member: member,
+                identityFeedback: identityFeedback,
+              ),
+            ),
+            if (_actionsFor(member).isNotEmpty) ...[
               const SizedBox(width: 4),
               _MemberActionsButton(
                 key: ValueKey('member-actions-${member.userId}'),
@@ -626,17 +725,21 @@ class _MemberCard extends StatelessWidget {
   }
 }
 
-enum _MemberAction { changeRole, kick, ban, unban }
+enum _MemberAction { verifyAgain, acceptIdentity, changeRole, kick, ban, unban }
 
-/// The moderation actions [member] is open to, in the order offered.
+/// The actions [member] is open to, in the order offered: resolving a changed
+/// identity first, then moderation.
 List<_MemberAction> _actionsFor(RoomMember member) => [
+  if (member.verification == UserVerificationStatus.verificationViolation)
+    _MemberAction.verifyAgain,
+  if (member.verification.isChanged) _MemberAction.acceptIdentity,
   if (member.canChangePowerLevel) _MemberAction.changeRole,
   if (member.canKick) _MemberAction.kick,
   if (member.canBan) _MemberAction.ban,
   if (member.canUnban) _MemberAction.unban,
 ];
 
-/// Opens a member's moderation actions: a menu on desktop, a bottom sheet
+/// Opens a member's actions: a menu on desktop, a bottom sheet
 /// that also names the member on touch devices.
 class _MemberActionsButton extends StatelessWidget {
   final String roomId;
@@ -689,6 +792,14 @@ class _MemberActionsButton extends StatelessWidget {
   _MemberAction action,
 ) {
   return switch (action) {
+    _MemberAction.verifyAgain => (
+      Icons.verified_user_outlined,
+      l10n.identityWarningVerifyAgain,
+    ),
+    _MemberAction.acceptIdentity => (
+      Icons.how_to_reg_outlined,
+      l10n.memberIdentityAccept,
+    ),
     _MemberAction.changeRole => (
       Icons.admin_panel_settings_outlined,
       l10n.membersChangeRole,
@@ -779,8 +890,9 @@ class _MemberActionsSheet extends StatelessWidget {
 
 class _MemberDetails extends StatelessWidget {
   final RoomMember member;
+  final _IdentityFeedback? identityFeedback;
 
-  const _MemberDetails({required this.member});
+  const _MemberDetails({required this.member, this.identityFeedback});
 
   @override
   Widget build(BuildContext context) {
@@ -816,6 +928,17 @@ class _MemberDetails extends StatelessWidget {
           _MemberPresence(userId: member.userId),
         const SizedBox(height: 9),
         _MemberBadges(member: member),
+        if (identityFeedback case final feedback?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: feedback.isError
+                ? InlineError(feedback.message)
+                : Text(
+                    feedback.message,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.onSurfaceVariant),
+                  ),
+          ),
       ],
     );
   }
@@ -886,9 +1009,35 @@ class _MemberBadges extends StatelessWidget {
           icon: Icons.shield_outlined,
           tone: _BadgeTone.tertiary,
         ),
+      ?_identityBadge(l10n, member.verification),
     ];
 
     return Wrap(spacing: 6, runSpacing: 6, children: badges);
+  }
+
+  _MemberBadge? _identityBadge(
+    AppLocalizations l10n,
+    UserVerificationStatus verification,
+  ) {
+    return switch (verification) {
+      UserVerificationStatus.verified => _MemberBadge(
+        label: l10n.memberIdentityVerified,
+        icon: Icons.verified_outlined,
+      ),
+      UserVerificationStatus.verificationViolation => _MemberBadge(
+        label: l10n.memberIdentityChanged,
+        icon: Icons.gpp_maybe_outlined,
+        tone: _BadgeTone.error,
+      ),
+      UserVerificationStatus.pinViolation => _MemberBadge(
+        label: l10n.memberIdentityChanged,
+        icon: Icons.published_with_changes,
+        tone: _BadgeTone.secondary,
+      ),
+      UserVerificationStatus.unknown ||
+      UserVerificationStatus.unverified ||
+      UserVerificationStatus.noIdentity => null,
+    };
   }
 
   String _roleLabel(AppLocalizations l10n, RoomMemberRole role) {

@@ -804,6 +804,14 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: UserArgs = parse(args)?;
             CommandOutput::json(&client::user_verification_status(a.user_id).await)
         }
+        "room_identity_warnings" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::room_identity_warnings(&a.room_id)?)
+        }
+        "acknowledge_identity_change" => {
+            let a: UserArgs = parse(args)?;
+            client::acknowledge_identity_change(&a.user_id).await.unit()
+        }
         "recover_with_key" => {
             let a: RecoverWithKeyArgs = parse(args)?;
             client::recover_with_key(a.recovery_key).await.unit()

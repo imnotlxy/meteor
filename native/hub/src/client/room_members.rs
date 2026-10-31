@@ -3,11 +3,15 @@
 //! user's power level allows.
 
 use super::{
+    identity_warnings::stored_identity_status,
     room_profile::wait_for_state_echo,
     rooms::joined_room,
     session::{check_issuing_session, current_client},
 };
-use crate::dto::{RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData, RoomMembersData};
+use crate::dto::{
+    RoomMemberData, RoomMemberMembershipData, RoomMemberRoleData, RoomMembersData,
+    UserVerificationStatusData,
+};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     Client, Room, RoomMemberships,
@@ -113,7 +117,8 @@ pub(super) async fn room_members(room: &Room) -> HubResult<RoomMembersData> {
     let own_user_id = room.own_user_id().to_owned();
     // Rooms without a power levels event fall back to the spec defaults.
     let power_levels = room.power_levels_or_default().await;
-    let mut members = room
+    let is_encrypted = room.encryption_state().is_encrypted();
+    let room_members = room
         .members(
             RoomMemberships::JOIN
                 | RoomMemberships::INVITE
@@ -121,37 +126,48 @@ pub(super) async fn room_members(room: &Room) -> HubResult<RoomMembersData> {
                 | RoomMemberships::LEAVE,
         )
         .await
-        .map_err(|error| HubError::sdk("Failed to load room members", &error))?
-        .into_iter()
-        .filter_map(|member| {
-            let membership = match member.membership() {
-                MembershipState::Join => RoomMemberMembershipData::Joined,
-                MembershipState::Invite => RoomMemberMembershipData::Invited,
-                MembershipState::Ban => RoomMemberMembershipData::Banned,
-                MembershipState::Leave => RoomMemberMembershipData::Left,
-                _ => return None,
-            };
-            let actions = member_actions(
-                &power_levels,
-                &own_user_id,
-                member.user_id(),
-                member.membership(),
-            );
-            Some(RoomMemberData {
-                user_id: member.user_id().to_string(),
-                display_name: member.name().to_string(),
-                avatar_url: member.avatar_url().map(|url| url.to_string()),
+        .map_err(|error| HubError::sdk("Failed to load room members", &error))?;
+    let mut members = Vec::with_capacity(room_members.len());
+    for member in room_members {
+        let membership = match member.membership() {
+            MembershipState::Join => RoomMemberMembershipData::Joined,
+            MembershipState::Invite => RoomMemberMembershipData::Invited,
+            MembershipState::Ban => RoomMemberMembershipData::Banned,
+            MembershipState::Leave => RoomMemberMembershipData::Left,
+            _ => continue,
+        };
+        let is_current_user = member.user_id() == own_user_id;
+        let verification = if is_encrypted
+            && !is_current_user
+            && matches!(
                 membership,
-                role: room_member_role_data(member.suggested_role_for_power_level()),
-                is_current_user: member.user_id() == own_user_id,
-                power_level: power_level_data(power_levels.for_user(member.user_id())),
-                can_kick: actions.can_kick,
-                can_ban: actions.can_ban,
-                can_unban: actions.can_unban,
-                can_change_power_level: actions.can_change_power_level,
-            })
-        })
-        .collect::<Vec<_>>();
+                RoomMemberMembershipData::Joined | RoomMemberMembershipData::Invited
+            ) {
+            stored_identity_status(room, member.user_id()).await
+        } else {
+            UserVerificationStatusData::Unknown
+        };
+        let actions = member_actions(
+            &power_levels,
+            &own_user_id,
+            member.user_id(),
+            member.membership(),
+        );
+        members.push(RoomMemberData {
+            user_id: member.user_id().to_string(),
+            display_name: member.name().to_string(),
+            avatar_url: member.avatar_url().map(|url| url.to_string()),
+            membership,
+            role: room_member_role_data(member.suggested_role_for_power_level()),
+            is_current_user,
+            power_level: power_level_data(power_levels.for_user(member.user_id())),
+            can_kick: actions.can_kick,
+            can_ban: actions.can_ban,
+            can_unban: actions.can_unban,
+            can_change_power_level: actions.can_change_power_level,
+            verification,
+        });
+    }
 
     members.sort_by(|left, right| {
         let left_name = left.display_name.to_lowercase();

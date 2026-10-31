@@ -1,4 +1,4 @@
-use super::MessagePreviewData;
+use super::{MessagePreviewData, UserVerificationStatusData};
 use serde::{Deserialize, Serialize};
 
 /// A room just created. Creating it inside a space also links it from the
@@ -80,6 +80,9 @@ pub struct RoomMemberData {
     pub can_ban: bool,
     pub can_unban: bool,
     pub can_change_power_level: bool,
+    /// How far the user trusts this member's identity; `unknown` for the
+    /// user themselves, members no longer in the room and unencrypted rooms.
+    pub verification: UserVerificationStatusData,
 }
 
 /// A room's member list together with the room-wide limits on changing

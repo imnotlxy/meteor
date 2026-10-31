@@ -8,6 +8,9 @@ mod discovery;
 mod drafts;
 mod handled_events;
 mod identity_reset;
+mod identity_warnings;
+#[cfg(test)]
+mod identity_warnings_tests;
 mod image_packs;
 mod media;
 mod media_cache;
@@ -66,6 +69,7 @@ pub use identity_reset::{
     await_identity_reset_approval, cancel_identity_reset, start_identity_reset,
     submit_identity_reset_password,
 };
+pub use identity_warnings::{acknowledge_identity_change, room_identity_warnings};
 pub use image_packs::{
     add_image_to_user_pack, image_packs, remove_image_from_user_pack, send_sticker,
     set_image_pack_enabled_globally, upload_image_to_user_pack,

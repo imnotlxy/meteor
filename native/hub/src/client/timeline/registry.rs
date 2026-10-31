@@ -6,6 +6,7 @@ use super::{
     tracking::{Tracking, build_timeline, rehome_timeline, track_timeline},
 };
 use crate::client::{
+    identity_warnings,
     reaction_shortcodes::clear_reaction_shortcodes,
     redactions::clear_redactions,
     session::{
@@ -99,6 +100,7 @@ pub(in crate::client) async fn clear_room_timelines() {
     crate::client::threads::clear_thread_lists().await;
     crate::client::rooms::clear_locally_read_events().await;
     typing::forget_typing_users();
+    identity_warnings::forget_identity_warnings();
     clear_reaction_shortcodes();
     clear_redactions();
     timeline_snapshot::clear();
@@ -138,6 +140,8 @@ pub async fn close_timeline(target: TimelineTarget<'_>) {
             issuing_session().unwrap_or(current),
             current,
         );
+        drop(retention);
+        follow_identity_warnings_while_shown(target.room_id, None);
         return;
     }
     // The view that opened it went away with its session; the next session
@@ -151,6 +155,15 @@ pub async fn close_timeline(target: TimelineTarget<'_>) {
         timeline.abort_subscriptions();
     }
     timeline_snapshot::remove(&key);
+}
+
+/// Identity warnings are followed per chat view rather than per timeline:
+/// retained main timelines outlive their view, and other commands build them
+/// for rooms nobody looks at.
+fn follow_identity_warnings_while_shown(room_id: &str, room: Option<&matrix_sdk::Room>) {
+    identity_warnings::follow_while_shown(room_id, room, || {
+        MainTimelineRetention::lock().is_shown(room_id)
+    });
 }
 
 /// Creates the room timeline if needed so that a snapshot is published for
@@ -170,15 +183,17 @@ pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
         );
     }
     let room_id = matrix_sdk::ruma::RoomId::parse(target.room_id).ok();
+    let live_main_room = match &room_id {
+        Some(room_id) if target.is_live_main() => live_room(room_id).await,
+        _ => None,
+    };
     // Kept until the timeline holds its own, so typing that arrives with the
     // subscription's first sync while the timeline is still being built is
     // not missed.
-    let _typing_follower = match &room_id {
-        Some(room_id) if target.is_live_main() => live_room(room_id)
-            .await
-            .map(|room| typing::follow_room_typing(&room)),
-        _ => None,
-    };
+    let _typing_follower = live_main_room.as_ref().map(typing::follow_room_typing);
+    if let Some(room) = &live_main_room {
+        follow_identity_warnings_while_shown(target.room_id, Some(room));
+    }
     check_issuing_session()?;
     if let Some(room_id) = &room_id {
         subscribe_to_room(room_id).await;

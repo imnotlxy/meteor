@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -12,6 +14,7 @@ import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 /// Displays a Matrix user's public profile with quick actions from a room.
 class UserProfilePage extends StatefulWidget {
@@ -35,10 +38,14 @@ class UserProfilePage extends StatefulWidget {
 class _UserProfilePageState extends State<UserProfilePage> {
   late final StreamSubscription _verificationFlowSubscription;
   late final StreamSubscription _ignoredUsersSubscription;
+  late final StreamSubscription<UserIdentitiesChanged> _identityChanges;
   UserVerificationStatus? _verificationStatus;
+  int _latestVerificationStatusRequest = 0;
   String? _ownUserId;
   bool _isOpeningDirectChat = false;
   bool _isStartingVerification = false;
+  bool _isAcceptingIdentity = false;
+  String? _identityError;
   bool _isIgnored = false;
   bool _isLoadingIgnoredState = true;
   bool _hasIgnoredStateLoadFailed = false;
@@ -61,6 +68,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
     _ignoredUsersSubscription = HubEvents.ignoredUsers.listen(
       _applyIgnoredUsers,
     );
+    _identityChanges = HubEvents.userIdentitiesChanged
+        .where((changes) => changes.concerns(widget.userId))
+        .listen((_) => unawaited(_refreshVerificationStatus()));
     _refreshVerificationStatus();
     _loadIgnoredState();
     unawaited(PresenceStore.instance.refresh(widget.userId));
@@ -73,6 +83,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   void dispose() {
     _verificationFlowSubscription.cancel();
     _ignoredUsersSubscription.cancel();
+    unawaited(_identityChanges.cancel());
     super.dispose();
   }
 
@@ -200,10 +211,41 @@ class _UserProfilePageState extends State<UserProfilePage> {
     _refreshVerificationStatus();
   }
 
+  Future<void> _acceptIdentity() async {
+    if (_isAcceptingIdentity) {
+      return;
+    }
+    setState(() {
+      _isAcceptingIdentity = true;
+      _identityError = null;
+    });
+    HubException? failure;
+    try {
+      await Hub.acknowledgeIdentityChange(widget.userId);
+    } on HubException catch (error) {
+      failure = error;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isAcceptingIdentity = false;
+      if (failure != null) {
+        _identityError = hubErrorMessage(
+          context.l10n,
+          context.l10n.identityWarningAcknowledgeFailed,
+          failure,
+        );
+      }
+    });
+    await _refreshVerificationStatus();
+  }
+
   Future<void> _refreshVerificationStatus() async {
+    final request = ++_latestVerificationStatusRequest;
     try {
       final result = await Hub.userVerificationStatus(widget.userId);
-      if (!mounted) return;
+      // Identity changes can come in quick succession; an earlier query
+      // finishing last must not bring back an older status.
+      if (!mounted || request != _latestVerificationStatusRequest) return;
       setState(() {
         _verificationStatus = result.status;
       });
@@ -336,6 +378,19 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     onMessage: _openDirectChat,
                     onVerify: _startVerification,
                   ),
+                  if (_verificationStatus case final status?
+                      when status.isChanged) ...[
+                    const SizedBox(height: 18),
+                    _IdentityChangedNotice(
+                      name: _profileName,
+                      status: status,
+                      isAccepting: _isAcceptingIdentity,
+                      isStartingVerification: _isStartingVerification,
+                      error: _identityError,
+                      onAccept: _acceptIdentity,
+                      onVerifyAgain: _startVerification,
+                    ),
+                  ],
                   if (_ownUserId != null && !_isOwnProfile) ...[
                     const SizedBox(height: 18),
                     _IgnoredUserAction(
@@ -727,6 +782,111 @@ class _ProfileActionRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Explains that the user's identity changed since it was trusted, with the
+/// same choices as the chat's identity warning.
+class _IdentityChangedNotice extends StatelessWidget {
+  final String name;
+  final UserVerificationStatus status;
+  final bool isAccepting;
+  final bool isStartingVerification;
+  final String? error;
+  final VoidCallback onAccept;
+  final VoidCallback onVerifyAgain;
+
+  const _IdentityChangedNotice({
+    required this.name,
+    required this.status,
+    required this.isAccepting,
+    required this.isStartingVerification,
+    required this.error,
+    required this.onAccept,
+    required this.onVerifyAgain,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final l10n = context.l10n;
+    final wasVerified = status == UserVerificationStatus.verificationViolation;
+    final background = wasVerified
+        ? colorScheme.errorContainer
+        : colorScheme.tertiaryContainer;
+    final foreground = wasVerified
+        ? colorScheme.onErrorContainer
+        : colorScheme.onTertiaryContainer;
+    final buttonStyle = TextButton.styleFrom(foregroundColor: foreground);
+    final isBusy = isAccepting || isStartingVerification;
+
+    return Card.filled(
+      key: const ValueKey('profile-identity-changed'),
+      margin: EdgeInsets.zero,
+      color: background,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 8, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  wasVerified
+                      ? Icons.gpp_maybe_outlined
+                      : Icons.published_with_changes,
+                  color: foreground,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.identityWarningChanged(name),
+                        style: textTheme.titleSmall?.copyWith(
+                          color: foreground,
+                        ),
+                      ),
+                      Text(
+                        wasVerified
+                            ? l10n.identityWarningVerifiedHint
+                            : l10n.identityWarningPinnedHint,
+                        style: textTheme.bodySmall?.copyWith(color: foreground),
+                      ),
+                      if (error case final error?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: InlineError(error),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 4,
+              children: [
+                if (wasVerified)
+                  TextButton(
+                    style: buttonStyle,
+                    onPressed: isBusy ? null : onVerifyAgain,
+                    child: Text(l10n.identityWarningVerifyAgain),
+                  ),
+                TextButton(
+                  style: buttonStyle,
+                  onPressed: isBusy ? null : onAccept,
+                  child: Text(l10n.identityWarningAcknowledge),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

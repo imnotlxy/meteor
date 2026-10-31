@@ -7220,6 +7220,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Download'**
   String get playbackDownload;
+
+  /// No description provided for @identityWarningChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}\'s identity has changed'**
+  String identityWarningChanged(String name);
+
+  /// No description provided for @identityWarningManyChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 member\'s identity has changed} other{{count} members\' identities have changed}}'**
+  String identityWarningManyChanged(int count);
+
+  /// No description provided for @identityWarningVerifiedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You had verified them. Verify them again, or accept the new identity if you trust it.'**
+  String get identityWarningVerifiedHint;
+
+  /// No description provided for @identityWarningPinnedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'They may have reset their encryption identity.'**
+  String get identityWarningPinnedHint;
+
+  /// No description provided for @identityWarningManyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Review each of them before you continue.'**
+  String get identityWarningManyHint;
+
+  /// No description provided for @identityWarningVerificationRequested.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification request sent. The warning goes away once they accept it and you compare emoji.'**
+  String get identityWarningVerificationRequested;
+
+  /// No description provided for @identityWarningVerifyAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify again'**
+  String get identityWarningVerifyAgain;
+
+  /// No description provided for @identityWarningAcknowledge.
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get identityWarningAcknowledge;
+
+  /// No description provided for @identityWarningReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Review'**
+  String get identityWarningReview;
+
+  /// No description provided for @identityWarningAcknowledgeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not accept the new identity'**
+  String get identityWarningAcknowledgeFailed;
+
+  /// No description provided for @memberIdentityVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'Verified'**
+  String get memberIdentityVerified;
+
+  /// No description provided for @memberIdentityChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Identity changed'**
+  String get memberIdentityChanged;
+
+  /// No description provided for @memberIdentityAccept.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept new identity'**
+  String get memberIdentityAccept;
 }
 
 class _AppLocalizationsDelegate

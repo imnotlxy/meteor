@@ -1,6 +1,7 @@
 //! Session persistence, authentication, and Matrix sync lifecycle.
 
 use super::{
+    identity_warnings::spawn_identity_changes_listener,
     notification_modes::{clear_notification_settings, start_notification_settings},
     presence::{clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker},
     rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
@@ -1198,6 +1199,7 @@ async fn run_session(client: Arc<Client>) -> Result<(), String> {
     start_sync_service(client.clone(), cancel.clone()).await?;
 
     spawn_recovery_state_listener(client.clone(), cancel.clone());
+    spawn_identity_changes_listener(client.clone(), cancel.clone());
     spawn_ignored_users_listener(client, cancel);
 
     Ok(())

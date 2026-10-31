@@ -3071,5 +3071,32 @@
   "playbackFailedBody": "Download it to open it in another app.",
   "playbackTooLargeTitle": "Too large to play here",
   "playbackTooLargeBody": "Download it to play it in another app.",
-  "playbackDownload": "Download"
+  "playbackDownload": "Download",
+  "identityWarningChanged": "{name}'s identity has changed",
+  "@identityWarningChanged": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "identityWarningManyChanged": "{count, plural, =1{1 member's identity has changed} other{{count} members' identities have changed}}",
+  "@identityWarningManyChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "identityWarningVerifiedHint": "You had verified them. Verify them again, or accept the new identity if you trust it.",
+  "identityWarningPinnedHint": "They may have reset their encryption identity.",
+  "identityWarningManyHint": "Review each of them before you continue.",
+  "identityWarningVerificationRequested": "Verification request sent. The warning goes away once they accept it and you compare emoji.",
+  "identityWarningVerifyAgain": "Verify again",
+  "identityWarningAcknowledge": "Got it",
+  "identityWarningReview": "Review",
+  "identityWarningAcknowledgeFailed": "Could not accept the new identity",
+  "memberIdentityVerified": "Verified",
+  "memberIdentityChanged": "Identity changed",
+  "memberIdentityAccept": "Accept new identity"
 }

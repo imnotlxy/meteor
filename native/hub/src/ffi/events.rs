@@ -5,9 +5,10 @@ use super::runtime::post_event;
 #[cfg(test)]
 pub(crate) use super::runtime::posted_events_for_tests;
 use crate::dto::{
-    LoginResponse, PinnedMessagesData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
-    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserPresenceData,
-    VerificationCancellationData, VerificationStatusResponse,
+    LoginResponse, PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData,
+    RoomSummaryData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
+    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationCancellationData,
+    VerificationStatusResponse,
 };
 use crate::error::ErrorCode;
 use serde::Serialize;
@@ -157,6 +158,18 @@ pub fn timeline_history_gap(timeline_key: &str, filled: bool, reached_start: boo
 /// the indicator.
 pub fn typing_users(typing_users: &TypingUsersData) {
     emit("typing_users", typing_users);
+}
+
+/// The members of an open room whose identity changed; an empty list clears
+/// the warning.
+pub fn room_identity_warnings(warnings: &RoomIdentityWarningsData) {
+    emit("room_identity_warnings", warnings);
+}
+
+/// Users whose identity or the user's trust in it changed, so that any
+/// status shown for them is stale.
+pub fn user_identities_changed(changes: &UserIdentitiesChangedData) {
+    emit("user_identities_changed", changes);
 }
 
 pub fn pinned_messages(pinned_messages: &PinnedMessagesData) {

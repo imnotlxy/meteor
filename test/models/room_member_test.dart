@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/verification.dart';
 
 Map<String, Object?> _memberJson({
   required String membership,
@@ -8,6 +9,7 @@ Map<String, Object?> _memberJson({
   bool canBan = false,
   bool canUnban = false,
   bool canChangePowerLevel = false,
+  String verification = 'unknown',
 }) => {
   'userId': '@someone:localhost',
   'displayName': 'Someone',
@@ -20,6 +22,7 @@ Map<String, Object?> _memberJson({
   'canBan': canBan,
   'canUnban': canUnban,
   'canChangePowerLevel': canChangePowerLevel,
+  'verification': verification,
 };
 
 void main() {
@@ -65,6 +68,15 @@ void main() {
       );
 
       expect(member.powerLevel, isNull);
+    });
+
+    test('decodes how far the member\'s identity is trusted', () {
+      final member = RoomMember.fromJson(
+        _memberJson(membership: 'joined', verification: 'pinViolation'),
+      );
+
+      expect(member.verification, UserVerificationStatus.pinViolation);
+      expect(member.verification.isChanged, isTrue);
     });
   });
 

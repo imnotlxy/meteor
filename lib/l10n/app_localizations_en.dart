@@ -4496,4 +4496,58 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playbackDownload => 'Download';
+
+  @override
+  String identityWarningChanged(String name) {
+    return '$name\'s identity has changed';
+  }
+
+  @override
+  String identityWarningManyChanged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members\' identities have changed',
+      one: '1 member\'s identity has changed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get identityWarningVerifiedHint =>
+      'You had verified them. Verify them again, or accept the new identity if you trust it.';
+
+  @override
+  String get identityWarningPinnedHint =>
+      'They may have reset their encryption identity.';
+
+  @override
+  String get identityWarningManyHint =>
+      'Review each of them before you continue.';
+
+  @override
+  String get identityWarningVerificationRequested =>
+      'Verification request sent. The warning goes away once they accept it and you compare emoji.';
+
+  @override
+  String get identityWarningVerifyAgain => 'Verify again';
+
+  @override
+  String get identityWarningAcknowledge => 'Got it';
+
+  @override
+  String get identityWarningReview => 'Review';
+
+  @override
+  String get identityWarningAcknowledgeFailed =>
+      'Could not accept the new identity';
+
+  @override
+  String get memberIdentityVerified => 'Verified';
+
+  @override
+  String get memberIdentityChanged => 'Identity changed';
+
+  @override
+  String get memberIdentityAccept => 'Accept new identity';
 }
