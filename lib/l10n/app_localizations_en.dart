@@ -1639,6 +1639,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save deleted messages setting';
 
   @override
+  String get settingsAnimateMessageDeletion => 'Animate deleted messages';
+
+  @override
+  String get settingsAnimateMessageDeletionDescription =>
+      'Deleted messages crumble away instead of vanishing at once';
+
+  @override
+  String get settingsAnimateMessageDeletionSaveFailed =>
+      'Could not save deletion animation setting';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override

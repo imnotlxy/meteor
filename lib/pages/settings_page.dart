@@ -660,6 +660,25 @@ class _GeneralSettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setAnimateMessageDeletion(
+    BuildContext context,
+    AppSettingsController settings,
+    bool animateMessageDeletion,
+  ) async {
+    try {
+      await settings.setAnimateMessageDeletion(animateMessageDeletion);
+    } catch (error) {
+      if (!context.mounted) {
+        return;
+      }
+      showErrorSnackBar(
+        context,
+        context.l10n.settingsAnimateMessageDeletionSaveFailed,
+        details: '$error',
+      );
+    }
+  }
+
   Future<void> _setEmojiSkinTone(
     BuildContext context,
     AppSettingsController settings,
@@ -805,6 +824,14 @@ class _GeneralSettingsPage extends StatelessWidget {
                 value: settings.showDeletedMessages,
                 onChanged: (value) =>
                     _setShowDeletedMessages(context, settings, value),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.blur_on_outlined),
+                title: Text(l10n.settingsAnimateMessageDeletion),
+                subtitle: Text(l10n.settingsAnimateMessageDeletionDescription),
+                value: settings.animateMessageDeletion,
+                onChanged: (value) =>
+                    _setAnimateMessageDeletion(context, settings, value),
               ),
               _EmojiSkinToneSetting(
                 selected: settings.emojiSkinTone,

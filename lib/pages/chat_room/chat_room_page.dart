@@ -94,6 +94,7 @@ import 'package:meteor/widgets/user_presence.dart';
 part 'chat_room_header.dart';
 part 'message_list.dart';
 part 'message_list_items.dart';
+part 'message_deletion_dissolve.dart';
 part 'history_viewport.dart';
 part 'history_extent_estimator.dart';
 part 'message_bubble.dart';
@@ -372,6 +373,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     super.didChangeDependencies();
     final showDeletedMessages =
         AppSettingsScope.maybeOf(context)?.showDeletedMessages ?? true;
+    _animateMessageDeletion =
+        AppSettingsScope.maybeOf(context)?.animateMessageDeletion ?? true;
     if (showDeletedMessages != _showDeletedMessages) {
       _showDeletedMessages = showDeletedMessages;
       // Not applied right away: it notifies the selection's listeners, which
@@ -443,6 +446,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
     _detachDrafts();
     _detachTimeline();
+    _discardDissolves();
     _preparedSearchFocus?.timeline.dispose();
     _preparedSearchFocus = null;
     HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
@@ -943,6 +947,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                             onToggleReaction: _toggleMessageReaction,
                             onVotePoll: _votePoll,
                             onEndPoll: _confirmEndPoll,
+                            onDeleteMessage: _deleteMessage,
+                            dissolveCaptures: _animateMessageDeletion
+                                ? _dissolveCaptures
+                                : null,
+                            dissolvingMessages: _dissolvingMessages,
+                            onDissolveFinished: _finishDissolving,
                             onOpenThread: _isThread ? null : _openThread,
                             onReplyInThread: _isThread
                                 ? null

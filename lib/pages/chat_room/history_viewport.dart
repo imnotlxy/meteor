@@ -41,15 +41,21 @@ class _HistoryViewportItem
     extends ParentDataWidget<_HistoryViewportParentData> {
   final int index;
 
+  /// Set while the row animates its height, which makes it a poor anchor for
+  /// keeping the rows around it in place.
+  final bool isResizing;
+
   const _HistoryViewportItem({
     super.key,
     required this.index,
+    this.isResizing = false,
     required super.child,
   });
 
   @override
   void applyParentData(RenderObject renderObject) {
     final parentData = renderObject.parentData! as _HistoryViewportParentData;
+    parentData.isResizing = isResizing;
     if (parentData.index == index) {
       return;
     }
@@ -67,6 +73,7 @@ class _HistoryViewportItem
 
 class _HistoryViewportParentData extends ContainerBoxParentData<RenderBox> {
   int index = 0;
+  bool isResizing = false;
 }
 
 class _HistoryLayoutAnchor {
@@ -244,7 +251,7 @@ class _RenderHistoryViewport extends RenderBox
     var child = firstChild;
     while (child != null) {
       final parentData = child.parentData! as _HistoryViewportParentData;
-      if (!child.hasSize) {
+      if (!child.hasSize || parentData.isResizing) {
         child = parentData.nextSibling;
         continue;
       }
@@ -362,13 +369,15 @@ class _RenderHistoryViewport extends RenderBox
     );
   }
 
+  /// Older rows first: a deleted message's particles drift up over the
+  /// rows above it rather than behind them.
   void _paintVisibleChildren(PaintingContext context, Offset offset) {
     final scrollTranslation = Offset(0, _paintScrollPixels());
-    var child = firstChild;
+    var child = lastChild;
     while (child != null) {
       final parentData = child.parentData! as _HistoryViewportParentData;
       context.paintChild(child, offset + parentData.offset + scrollTranslation);
-      child = parentData.nextSibling;
+      child = parentData.previousSibling;
     }
   }
 

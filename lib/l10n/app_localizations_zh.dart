@@ -1639,6 +1639,17 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save deleted messages setting';
 
   @override
+  String get settingsAnimateMessageDeletion => 'Animate deleted messages';
+
+  @override
+  String get settingsAnimateMessageDeletionDescription =>
+      'Deleted messages crumble away instead of vanishing at once';
+
+  @override
+  String get settingsAnimateMessageDeletionSaveFailed =>
+      'Could not save deletion animation setting';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override
@@ -6054,6 +6065,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsShowDeletedMessagesSaveFailed => '无法保存已删除消息设置';
+
+  @override
+  String get settingsAnimateMessageDeletion => '删除消息动画';
+
+  @override
+  String get settingsAnimateMessageDeletionDescription =>
+      '被删除的消息碎成粒子飘散，而不是立即消失';
+
+  @override
+  String get settingsAnimateMessageDeletionSaveFailed => '无法保存删除消息动画设置';
 
   @override
   String get settingsPrivacy => '隐私';

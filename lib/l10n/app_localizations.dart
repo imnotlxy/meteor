@@ -2655,6 +2655,24 @@ abstract class AppLocalizations {
   /// **'Could not save deleted messages setting'**
   String get settingsShowDeletedMessagesSaveFailed;
 
+  /// No description provided for @settingsAnimateMessageDeletion.
+  ///
+  /// In en, this message translates to:
+  /// **'Animate deleted messages'**
+  String get settingsAnimateMessageDeletion;
+
+  /// No description provided for @settingsAnimateMessageDeletionDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted messages crumble away instead of vanishing at once'**
+  String get settingsAnimateMessageDeletionDescription;
+
+  /// No description provided for @settingsAnimateMessageDeletionSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save deletion animation setting'**
+  String get settingsAnimateMessageDeletionSaveFailed;
+
   /// No description provided for @settingsPrivacy.
   ///
   /// In en, this message translates to:

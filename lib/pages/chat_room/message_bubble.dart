@@ -152,6 +152,7 @@ class _MessageBubble extends StatelessWidget {
   onToggleReaction;
   final void Function(String pollEventId, String answerId) onVotePoll;
   final ValueChanged<String> onEndPoll;
+  final Future<void> Function(String eventId) onDeleteMessage;
   final ValueChanged<String>? onOpenThread;
   final ValueChanged<String>? onReplyInThread;
 
@@ -182,6 +183,7 @@ class _MessageBubble extends StatelessWidget {
     required this.onToggleReaction,
     required this.onVotePoll,
     required this.onEndPoll,
+    required this.onDeleteMessage,
     required this.onOpenThread,
     required this.onReplyInThread,
   });
@@ -700,12 +702,7 @@ class _MessageBubble extends StatelessWidget {
           return;
         }
         try {
-          await Hub.deleteMessage(
-            roomId,
-            eventId,
-            threadRootEventId: threadRootEventId,
-            focusedEventId: focusedEventId,
-          );
+          await onDeleteMessage(eventId);
         } on HubException catch (error) {
           if (context.mounted) {
             showHubErrorSnackBar(

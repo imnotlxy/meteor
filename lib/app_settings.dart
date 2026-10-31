@@ -170,6 +170,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _treatMessagesAsMarkdown = false;
   SendMessageShortcut _sendMessageShortcut = SendMessageShortcut.enter;
   bool _showDeletedMessages = true;
+  bool _animateMessageDeletion = true;
   EmojiSkinTone _emojiSkinTone = EmojiSkinTone.none;
   bool _shareOnlineStatus = true;
   bool _showMoreErrorMessages = false;
@@ -206,6 +207,10 @@ class AppSettingsController extends ChangeNotifier {
   bool get treatMessagesAsMarkdown => _treatMessagesAsMarkdown;
   SendMessageShortcut get sendMessageShortcut => _sendMessageShortcut;
   bool get showDeletedMessages => _showDeletedMessages;
+
+  /// Whether a deleted message crumbles away and its row resizes smoothly,
+  /// instead of being replaced at once.
+  bool get animateMessageDeletion => _animateMessageDeletion;
   EmojiSkinTone get emojiSkinTone => _emojiSkinTone;
   bool get shareOnlineStatus => _shareOnlineStatus;
   bool get showMoreErrorMessages => _showMoreErrorMessages;
@@ -258,6 +263,8 @@ class AppSettingsController extends ChangeNotifier {
         );
         _showDeletedMessages =
             settingsJson['showDeletedMessages'] as bool? ?? true;
+        _animateMessageDeletion =
+            settingsJson['animateMessageDeletion'] as bool? ?? true;
         _emojiSkinTone = EmojiSkinTone.byId(settingsJson['emojiSkinTone']);
         _shareOnlineStatus = settingsJson['shareOnlineStatus'] as bool? ?? true;
         _showMoreErrorMessages =
@@ -283,6 +290,7 @@ class AppSettingsController extends ChangeNotifier {
       _treatMessagesAsMarkdown = false;
       _sendMessageShortcut = SendMessageShortcut.enter;
       _showDeletedMessages = true;
+      _animateMessageDeletion = true;
       _emojiSkinTone = EmojiSkinTone.none;
       _shareOnlineStatus = true;
       _showMoreErrorMessages = false;
@@ -422,6 +430,15 @@ class AppSettingsController extends ChangeNotifier {
     return _changed();
   }
 
+  Future<void> setAnimateMessageDeletion(bool animateMessageDeletion) async {
+    if (_animateMessageDeletion == animateMessageDeletion) {
+      return;
+    }
+
+    _animateMessageDeletion = animateMessageDeletion;
+    return _changed();
+  }
+
   Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) async {
     if (_emojiSkinTone == emojiSkinTone) {
       return;
@@ -518,6 +535,7 @@ class AppSettingsController extends ChangeNotifier {
       'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
       'sendMessageShortcut': _sendMessageShortcut.id,
       'showDeletedMessages': _showDeletedMessages,
+      'animateMessageDeletion': _animateMessageDeletion,
       'emojiSkinTone': _emojiSkinTone.id,
       'shareOnlineStatus': _shareOnlineStatus,
       'showMoreErrorMessages': _showMoreErrorMessages,

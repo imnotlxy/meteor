@@ -44,6 +44,18 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   @override
   List<ChatMessage> _timelineMessages = [];
   bool _showDeletedMessages = true;
+  bool _animateMessageDeletion = true;
+
+  final _DissolveCaptures _dissolveCaptures = _DissolveCaptures();
+
+  /// Rows of messages deleted while on screen that are still crumbling away,
+  /// by message id. While deleted messages are hidden, these stay in
+  /// [_messages] until done.
+  Map<String, _MessageDissolve> _dissolvingMessages = const {};
+
+  /// The [_timelineGeneration] the last snapshot came from. A snapshot of
+  /// another one replaces messages wholesale, which deletes none of them.
+  int? _dissolveBaselineGeneration;
 
   _PendingJump? _pendingJump;
 
@@ -80,6 +92,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   int _timelineGeneration = 0;
 
   MessageSelectionController get _selection;
+  _OwnDeletions get _ownDeletions;
   bool get _isThread;
   void focusComposer();
   void _openThread(String rootEventId, {String? jumpToEventId});
@@ -344,6 +357,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       _scrollController.jumpTo(_scrollController.position.minScrollExtent);
     }
     _timelineGeneration++;
+    _discardDissolves();
     final messages = timeline.readMessages();
     if (messages != null) {
       _applyMessagesSnapshot(messages, jumpToBottom: jumpToBottom);
@@ -517,9 +531,16 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   }) {
     final previousTimelineMessages = _timelineMessages;
     _timelineMessages = timelineMessages;
+    _startDissolvingDeletedMessages(previousTimelineMessages, timelineMessages);
     final messages = _showDeletedMessages
         ? timelineMessages
-        : timelineMessages.where((message) => !message.isDeleted).toList();
+        : timelineMessages
+              .where(
+                (message) =>
+                    !message.isDeleted ||
+                    _dissolvingMessages.containsKey(message.id),
+              )
+              .toList();
     final change = _classifyMessageListChange(_messages, messages);
     if (change == _MessageListChange.unchanged && !_isLoading) {
       // Only hidden deleted messages changed, yet replies and the draft may
@@ -563,6 +584,124 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         ..loadPreviousMessagesIfNeeded()
         ..onFocusedTimelineScroll();
     });
+  }
+
+  /// Lets every message that turned from shown to deleted since [previous]
+  /// crumble away, if its row is on screen. The user's own deletions buzz
+  /// once per batch, as soon as one of them is sure to show its particles.
+  void _startDissolvingDeletedMessages(
+    List<ChatMessage> previous,
+    List<ChatMessage> next,
+  ) {
+    final generation = _timelineGeneration;
+    final isSameTimeline = _dissolveBaselineGeneration == generation;
+    _dissolveBaselineGeneration = generation;
+    if (!isSameTimeline || _isLoading || identical(previous, next)) {
+      return;
+    }
+    Set<String>? shownEventIds;
+    final animate =
+        _animateMessageDeletion && !MediaQuery.disableAnimationsOf(context);
+    final list = _messageListKey.currentState;
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    Map<String, _MessageDissolve>? started;
+    final ownDissolves = <_OwnDeletionBatch, List<_MessageDissolve>>{};
+    for (final message in next) {
+      final eventId = message.eventId;
+      if (!message.isDeleted || eventId == null) {
+        continue;
+      }
+      shownEventIds ??= {
+        for (final message in previous)
+          if (!message.isDeleted && message.eventId != null) message.eventId!,
+      };
+      if (!shownEventIds.contains(eventId)) {
+        continue;
+      }
+      final ownBatch = _ownDeletions.settle(eventId);
+      if (!animate || list == null || !list.isMessageOnScreen(message.id)) {
+        continue;
+      }
+      final dissolve = _dissolveCaptures.capture(
+        message.id,
+        pixelRatio: pixelRatio,
+        leavesNote: _showDeletedMessages,
+      );
+      if (dissolve == null) {
+        continue;
+      }
+      (started ??= Map.of(_dissolvingMessages))[message.id]?.dispose();
+      started[message.id] = dissolve;
+      if (dissolve.picture != null && ownBatch != null && !ownBatch.hasBuzzed) {
+        (ownDissolves[ownBatch] ??= []).add(dissolve);
+      }
+    }
+    if (started == null) {
+      return;
+    }
+    _dissolvingMessages = started;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) => _settleUnmountedDissolves(generation))
+      ..ensureVisualUpdate();
+    for (final MapEntry(key: batch, value: dissolves) in ownDissolves.entries) {
+      unawaited(_buzzOnceCrumbling(batch, dissolves));
+    }
+  }
+
+  /// One at a time, as each check reads a picture back.
+  Future<void> _buzzOnceCrumbling(
+    _OwnDeletionBatch batch,
+    List<_MessageDissolve> dissolves,
+  ) async {
+    for (final dissolve in dissolves) {
+      if (batch.hasBuzzed || !await dissolve.rasterizes()) {
+        continue;
+      }
+      if (batch.hasBuzzed || !mounted || dissolve.isDisposed) {
+        continue;
+      }
+      batch.hasBuzzed = true;
+      await HapticFeedback.mediumImpact();
+      return;
+    }
+  }
+
+  /// A row pushed out of the built part of the list before its first frame,
+  /// e.g. by a burst of new messages, never plays its dissolve, which would
+  /// otherwise hold on to its picture and play once scrolled back to.
+  void _settleUnmountedDissolves(int generation) {
+    if (!mounted || generation != _timelineGeneration) {
+      return;
+    }
+    final unmounted = [
+      for (final MapEntry(key: messageId, value: dissolve)
+          in _dissolvingMessages.entries)
+        if (!dissolve.hasMounted) messageId,
+    ];
+    for (final messageId in unmounted) {
+      _finishDissolving(messageId);
+    }
+  }
+
+  void _finishDissolving(String messageId) {
+    final dissolve = _dissolvingMessages[messageId];
+    if (!mounted || dissolve == null) {
+      return;
+    }
+    setState(() {
+      _dissolvingMessages = Map.of(_dissolvingMessages)..remove(messageId);
+    });
+    dissolve.dispose();
+    if (!dissolve.leavesNote) {
+      _applyMessagesSnapshot(_timelineMessages);
+    }
+  }
+
+  void _discardDissolves() {
+    for (final dissolve in _dissolvingMessages.values) {
+      dissolve.dispose();
+    }
+    _dissolvingMessages = const {};
   }
 
   static bool _isSameMessageList(

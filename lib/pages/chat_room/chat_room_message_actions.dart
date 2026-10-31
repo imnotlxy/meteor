@@ -12,6 +12,8 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
 
   final Map<String, Set<String>> _pendingReactionToggles = {};
 
+  final _OwnDeletions _ownDeletions = _OwnDeletions();
+
   FocusNode get _inputFocusNode;
   List<ChatMessage> get _messages;
   ChatTimelineSource? get _focusedTimeline;
@@ -359,6 +361,31 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
         .showSnackBar(SnackBar(content: Text(summary)));
   }
 
+  Future<void> _deleteMessage(String eventId) {
+    _ownDeletions.begin([eventId]);
+    return _requestDeletion(
+      eventId,
+      focusedEventId: _focusedTimeline?.focusedEventId,
+    );
+  }
+
+  Future<void> _requestDeletion(
+    String eventId, {
+    required String? focusedEventId,
+  }) async {
+    try {
+      await Hub.deleteMessage(
+        widget.roomId,
+        eventId,
+        threadRootEventId: widget.threadRootEventId,
+        focusedEventId: focusedEventId,
+      );
+    } on HubException {
+      _ownDeletions.cancel(eventId);
+      rethrow;
+    }
+  }
+
   Future<void> _deleteSelectedMessages() async {
     final messages = _selection.selectedIn(_messages);
     if (messages.isEmpty || !_selection.canDeleteAll) {
@@ -372,17 +399,12 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
       return;
     }
     _selection.clear();
-    final roomId = widget.roomId;
-    final threadRootEventId = widget.threadRootEventId;
+    final eventIds = [for (final message in messages) message.eventId!];
+    _ownDeletions.begin(eventIds);
     final focusedEventId = _focusedTimeline?.focusedEventId;
     final failures = await countFailures(
-      messages.map((message) => message.eventId!),
-      (eventId) => Hub.deleteMessage(
-        roomId,
-        eventId,
-        threadRootEventId: threadRootEventId,
-        focusedEventId: focusedEventId,
-      ),
+      eventIds,
+      (eventId) => _requestDeletion(eventId, focusedEventId: focusedEventId),
     );
     if (!mounted) {
       return;

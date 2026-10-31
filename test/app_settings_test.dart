@@ -109,6 +109,19 @@ void main() {
       expect(restored.showDeletedMessages, isFalse);
     },
   );
+  test('deleted messages animate by default and the choice persists', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.animateMessageDeletion, isTrue);
+
+    await settings.setAnimateMessageDeletion(false);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['animateMessageDeletion'], isFalse);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.animateMessageDeletion, isFalse);
+  });
 
   test('emoji skin tone defaults to yellow and is persisted', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);

@@ -43,6 +43,15 @@ class _MessageList extends StatefulWidget {
   onToggleReaction;
   final void Function(String pollEventId, String answerId) onVotePoll;
   final ValueChanged<String> onEndPoll;
+  final Future<void> Function(String eventId) onDeleteMessage;
+
+  /// Set when deleted messages crumble away, to picture their rows.
+  final _DissolveCaptures? dissolveCaptures;
+
+  /// The rows of deleted messages that are still crumbling away, by message
+  /// id.
+  final Map<String, _MessageDissolve> dissolvingMessages;
+  final ValueChanged<String> onDissolveFinished;
 
   /// Both `null` inside a thread view, which cannot nest threads.
   final ValueChanged<String>? onOpenThread;
@@ -81,6 +90,10 @@ class _MessageList extends StatefulWidget {
     required this.onToggleReaction,
     required this.onVotePoll,
     required this.onEndPoll,
+    required this.onDeleteMessage,
+    this.dissolveCaptures,
+    this.dissolvingMessages = const {},
+    required this.onDissolveFinished,
     required this.onOpenThread,
     required this.onReplyInThread,
   });
@@ -232,6 +245,18 @@ class _MessageListState extends State<_MessageList> {
       ? _viewportHeight
       : widget.scrollController.position.viewportDimension;
 
+  /// Whether any part of the message's row is within the viewport.
+  bool isMessageOnScreen(String messageId) {
+    final messageIndex = _messageIndexOf(messageId);
+    if (messageIndex < 0 || !widget.scrollController.hasClients) {
+      return false;
+    }
+    final viewportIndex = widget.messages.length - messageIndex + 1;
+    final pixels = widget.scrollController.position.pixels;
+    return _geometry.offsetOf(viewportIndex + 1) > pixels &&
+        _geometry.offsetOf(viewportIndex) < pixels + _effectiveViewportHeight;
+  }
+
   int _messageIndexOf(String messageId) =>
       widget.messages.indexWhere((message) => message.id == messageId);
 
@@ -342,7 +367,10 @@ class _MessageListState extends State<_MessageList> {
         old.isReactionTogglePending != widget.isReactionTogglePending ||
         old.onToggleReaction != widget.onToggleReaction ||
         old.onVotePoll != widget.onVotePoll ||
-        old.onEndPoll != widget.onEndPoll;
+        old.onEndPoll != widget.onEndPoll ||
+        old.onDeleteMessage != widget.onDeleteMessage ||
+        old.dissolveCaptures != widget.dissolveCaptures ||
+        old.onDissolveFinished != widget.onDissolveFinished;
   }
 
   void _handleTranscriptionLayoutChanged(String transcriptionKey) {
@@ -566,8 +594,10 @@ class _MessageListState extends State<_MessageList> {
     final messages = widget.messages;
     final message = messages[messageIndex];
     final previousMessageIndex = _geometryMessageIndexById[message.id];
+    // A crumbling row starts out exactly as tall as the message it replaces.
     if (previousMessageIndex == null ||
-        !identical(previousMessages[previousMessageIndex], message)) {
+        (!identical(previousMessages[previousMessageIndex], message) &&
+            !widget.dissolvingMessages.containsKey(message.id))) {
       return null;
     }
     // Grouping (sender header, bubble tail) depends on the neighbours.
@@ -776,6 +806,7 @@ class _MessageListState extends State<_MessageList> {
           replyDetails: _replyDetails(metrics.message),
           readReceipts:
               widget.readReceiptsByMessageId[metrics.message.id] ?? const [],
+          dissolve: widget.dissolvingMessages[metrics.message.id],
         )) {
       return null;
     }
@@ -787,6 +818,7 @@ class _MessageListState extends State<_MessageList> {
     final rewrapped = _HistoryViewportItem(
       key: key,
       index: index,
+      isResizing: cached.item.isResizing,
       child: cached.item.child,
     );
     _itemCache[key] = _CachedHistoryItem(
@@ -795,6 +827,7 @@ class _MessageListState extends State<_MessageList> {
       repliedToMessage: cached.repliedToMessage,
       replyDetails: cached.replyDetails,
       readReceipts: cached.readReceipts,
+      dissolve: cached.dissolve,
     );
     return rewrapped;
   }
@@ -806,9 +839,13 @@ class _MessageListState extends State<_MessageList> {
     _MessageTextStyles messageTextStyles,
     _MessageMetrics? metrics,
   ) {
+    final dissolve = metrics == null
+        ? null
+        : widget.dissolvingMessages[metrics.message.id];
     final item = _HistoryViewportItem(
       key: _viewportItemKey(index, showHistoryStatus, metrics?.message),
       index: index,
+      isResizing: dissolve != null || metrics?.regroupedBy != null,
       child: _buildItem(
         index,
         showHistoryStatus,
@@ -825,6 +862,7 @@ class _MessageListState extends State<_MessageList> {
         replyDetails: _replyDetails(metrics.message),
         readReceipts:
             widget.readReceiptsByMessageId[metrics.message.id] ?? const [],
+        dissolve: dissolve,
       );
     }
     return item;
@@ -1238,7 +1276,83 @@ class _MessageListState extends State<_MessageList> {
     final message = messageMetrics.message;
     final repliedToMessage = _repliedToMessage(message);
     final daySeparatorLabel = messageMetrics.daySeparatorLabel;
-    final messageRow = message.isSystem
+    final dissolve = widget.dissolvingMessages[message.id];
+    final dissolveCaptures = widget.dissolveCaptures;
+    final Widget messageRow;
+    if (dissolve != null) {
+      messageRow = _DissolvingRow(
+        key: ValueKey('dissolving-${message.id}'),
+        dissolve: dissolve,
+        onFinished: () => widget.onDissolveFinished(message.id),
+        child: dissolve.leavesNote
+            ? _SystemTimelineEvent(
+                message: message,
+                textStyle: messageTextStyles.systemStyle,
+              )
+            : const SizedBox.shrink(),
+      );
+    } else if (message.isSystem || dissolveCaptures == null) {
+      messageRow = _buildMessageRow(
+        message,
+        messageMetrics,
+        repliedToMessage,
+        maxBubbleWidth,
+        messageTextStyles,
+      );
+    } else {
+      messageRow = _DissolveCaptureBoundary(
+        messageId: message.id,
+        captures: dissolveCaptures,
+        child: _buildMessageRow(
+          message,
+          messageMetrics,
+          repliedToMessage,
+          maxBubbleWidth,
+          messageTextStyles,
+        ),
+      );
+    }
+    final Widget? daySeparator = daySeparatorLabel == null
+        ? null
+        : _DaySeparator(
+            label: daySeparatorLabel,
+            textStyle: messageTextStyles.daySeparatorStyle,
+          );
+    // Always there, so the row is not rebuilt from scratch and still knows
+    // its height when a neighbour's crumbling starts resizing it.
+    return _HeightTransition(
+      transition: messageMetrics.regroupedBy?.progress,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
+        child: daySeparator == null
+            ? messageRow
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (messageMetrics.daySeparatorLeaves && dissolve != null)
+                    _HeightTransition(
+                      transition: dissolve.progress,
+                      collapses: true,
+                      child: daySeparator,
+                    )
+                  else
+                    daySeparator,
+                  messageRow,
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildMessageRow(
+    ChatMessage message,
+    _MessageMetrics messageMetrics,
+    ChatMessage? repliedToMessage,
+    double maxBubbleWidth,
+    _MessageTextStyles messageTextStyles,
+  ) {
+    return message.isSystem
         ? _SystemTimelineEvent(
             message: message,
             textStyle: messageTextStyles.systemStyle,
@@ -1282,27 +1396,12 @@ class _MessageListState extends State<_MessageList> {
                 onToggleReaction: widget.onToggleReaction,
                 onVotePoll: widget.onVotePoll,
                 onEndPoll: widget.onEndPoll,
+                onDeleteMessage: widget.onDeleteMessage,
                 onOpenThread: widget.onOpenThread,
                 onReplyInThread: widget.onReplyInThread,
               ),
             ),
           );
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-      child: daySeparatorLabel == null
-          ? messageRow
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _DaySeparator(
-                  label: daySeparatorLabel,
-                  textStyle: messageTextStyles.daySeparatorStyle,
-                ),
-                messageRow,
-              ],
-            ),
-    );
   }
 
   _MessageMetrics? _messageMetricsForViewportIndex(int index) {
@@ -1318,18 +1417,18 @@ class _MessageListState extends State<_MessageList> {
     final nextMessage = messageIndex < widget.messages.length - 1
         ? widget.messages[messageIndex + 1]
         : null;
-
-    final isFirstInGroup =
-        previousMessage == null ||
-        previousMessage.isSystem ||
-        previousMessage.senderId != message.senderId;
-    final isLastInGroup =
-        nextMessage == null ||
-        nextMessage.isSystem ||
-        nextMessage.senderId != message.senderId;
+    // A hidden deleted message shrinking away is about to leave the list, so
+    // its neighbours group as they will without it.
+    final nextGroupMessage = _groupNeighbour(messageIndex, 1);
+    final isFirstInGroup = _breaksGroup(
+      message,
+      _groupNeighbour(messageIndex, -1),
+    );
+    final isLastInGroup = _breaksGroup(message, nextGroupMessage);
     final startsNewDay =
         previousMessage == null ||
         !_isSameLocalDay(previousMessage.timestamp, message.timestamp);
+    final dissolve = widget.dissolvingMessages[message.id];
     // A day separator or a system event between two rows sits outside both
     // selection highlights, so it splits them into separate blocks.
     final nextStartsNewDay =
@@ -1355,7 +1454,55 @@ class _MessageListState extends State<_MessageList> {
               context.l10n,
             )
           : null,
+      daySeparatorLeaves:
+          startsNewDay &&
+          dissolve != null &&
+          !dissolve.leavesNote &&
+          (nextGroupMessage == null ||
+              !_isSameLocalDay(message.timestamp, nextGroupMessage.timestamp)),
+      regroupedBy:
+          _regroupedBy(message, previousMessage, isFirstInGroup) ??
+          _regroupedBy(message, nextMessage, isLastInGroup),
     );
+  }
+
+  static bool _breaksGroup(ChatMessage message, ChatMessage? neighbour) =>
+      neighbour == null ||
+      neighbour.isSystem ||
+      neighbour.senderId != message.senderId;
+
+  /// The crumbling of [neighbour] when it turns [message] from grouping with
+  /// it to not, or the other way round, which changes the height of
+  /// [message]'s row.
+  _MessageDissolve? _regroupedBy(
+    ChatMessage message,
+    ChatMessage? neighbour,
+    bool breaksGroup,
+  ) {
+    final dissolve = neighbour == null
+        ? null
+        : widget.dissolvingMessages[neighbour.id];
+    if (dissolve == null) {
+      return null;
+    }
+    // Only messages that were shown crumble, so it was one before.
+    final brokeGroup = neighbour!.senderId != message.senderId;
+    return brokeGroup == breaksGroup ? null : dissolve;
+  }
+
+  ChatMessage? _groupNeighbour(int messageIndex, int step) {
+    final messages = widget.messages;
+    for (
+      var index = messageIndex + step;
+      index >= 0 && index < messages.length;
+      index += step
+    ) {
+      final message = messages[index];
+      if (widget.dissolvingMessages[message.id]?.leavesNote != false) {
+        return message;
+      }
+    }
+    return null;
   }
 
   void _preloadVisibleAudioMessages() {
@@ -1392,6 +1539,14 @@ class _MessageMetrics {
   /// Non-null when this message is the first one of its calendar day.
   final String? daySeparatorLabel;
 
+  /// Whether the day separator goes along with this message as it shrinks
+  /// away, being the last one of its day.
+  final bool daySeparatorLeaves;
+
+  /// The crumbling of a neighbour that changes this message's grouping, and
+  /// so its height, which follows along.
+  final _MessageDissolve? regroupedBy;
+
   const _MessageMetrics({
     required this.message,
     required this.isFirstInGroup,
@@ -1399,6 +1554,8 @@ class _MessageMetrics {
     required this.highlightJoinsPreviousId,
     required this.highlightJoinsNextId,
     required this.daySeparatorLabel,
+    required this.daySeparatorLeaves,
+    required this.regroupedBy,
   });
 }
 
@@ -1457,6 +1614,7 @@ class _CachedHistoryItem {
   final ChatMessage? repliedToMessage;
   final ChatReplyDetails? replyDetails;
   final List<_ReadReceiptUser> readReceipts;
+  final _MessageDissolve? dissolve;
 
   const _CachedHistoryItem({
     required this.item,
@@ -1464,6 +1622,7 @@ class _CachedHistoryItem {
     required this.repliedToMessage,
     required this.replyDetails,
     required this.readReceipts,
+    required this.dissolve,
   });
 
   bool matches({
@@ -1471,11 +1630,15 @@ class _CachedHistoryItem {
     required ChatMessage? repliedToMessage,
     required ChatReplyDetails? replyDetails,
     required List<_ReadReceiptUser> readReceipts,
+    required _MessageDissolve? dissolve,
   }) {
     return identical(this.metrics.message, metrics.message) &&
+        identical(this.dissolve, dissolve) &&
         this.metrics.isFirstInGroup == metrics.isFirstInGroup &&
         this.metrics.isLastInGroup == metrics.isLastInGroup &&
         this.metrics.daySeparatorLabel == metrics.daySeparatorLabel &&
+        this.metrics.daySeparatorLeaves == metrics.daySeparatorLeaves &&
+        identical(this.metrics.regroupedBy, metrics.regroupedBy) &&
         identical(this.repliedToMessage, repliedToMessage) &&
         identical(this.replyDetails, replyDetails) &&
         _sameReadReceipts(this.readReceipts, readReceipts);
