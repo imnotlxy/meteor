@@ -11,6 +11,7 @@ import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/login_types.dart';
+import 'package:meteor/models/media_file.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
@@ -512,10 +513,36 @@ abstract final class Hub {
     'original': original,
   });
 
-  static Future<Uint8List?> messageAudio({
+  /// Returns a local, decrypted copy of a message's media for playing it,
+  /// fetching it first unless it is cached. The cache keeps the copy until
+  /// the lease is released, which the caller does once its player is done
+  /// with it. Progress arrives on [HubEvents.mediaFileProgress]. [fileName]
+  /// and [mimeType] give the copy the extension some players go by.
+  static Future<MediaFileLease> mediaFile({
     required String roomId,
-    required String audioSource,
-  }) => _bytes('message_audio', {'roomId': roomId, 'audioSource': audioSource});
+    required String mediaSource,
+    String? fileName,
+    String? mimeType,
+    int? declaredSize,
+  }) async {
+    final result = await _run('message_media_file', {
+      'roomId': roomId,
+      'mediaSource': mediaSource,
+      'fileName': ?fileName,
+      'mimeType': ?mimeType,
+      'declaredSize': ?declaredSize,
+    });
+    final json = result.value as JsonMap;
+    final lease = json.integer('lease');
+    return MediaFileLease(
+      json.string('path'),
+      () => unawaited(
+        _call('message_media_file_release', {
+          'lease': lease,
+        }).then<void>((_) {}, onError: (_) {}),
+      ),
+    );
+  }
 
   /// Starts saving a message's file to [destinationPath] and returns the id
   /// of the [Transfer] that reports its progress. [declaredSize], the size
@@ -642,6 +669,36 @@ abstract final class Hub {
     'mimeType': mimeType,
     'sourcePath': sourcePath,
     'fileSize': fileSize,
+    'caption': caption,
+    'replyToEventId': replyToEventId,
+  });
+
+  /// Sends a video with the size, length and still frame the platform read
+  /// of it. Without a [thumbnail] it is sent without a still frame.
+  static Future<void> sendVideo({
+    required String roomId,
+    String? threadRootEventId,
+    required String fileName,
+    required String mimeType,
+    required String sourcePath,
+    required int fileSize,
+    required int width,
+    required int height,
+    Duration? duration,
+    VideoThumbnailFile? thumbnail,
+    String? caption,
+    String? replyToEventId,
+  }) => _call('send_video', {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'fileName': fileName,
+    'mimeType': mimeType,
+    'sourcePath': sourcePath,
+    'fileSize': fileSize,
+    'width': width,
+    'height': height,
+    'durationMillis': duration?.inMilliseconds,
+    'thumbnail': thumbnail?.toJson(),
     'caption': caption,
     'replyToEventId': replyToEventId,
   });
@@ -1194,6 +1251,11 @@ abstract final class HubEvents {
   static Stream<Transfer> get transferUpdated => _on(
     'transfer_updated',
     (payload) => Transfer.fromJson(payload as JsonMap),
+  );
+
+  static Stream<MediaFileProgress> get mediaFileProgress => _on(
+    'media_file_progress',
+    (payload) => MediaFileProgress.fromJson(payload as JsonMap),
   );
 
   static Stream<String> get transferRemoved =>

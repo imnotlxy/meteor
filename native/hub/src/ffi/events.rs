@@ -131,6 +131,26 @@ pub fn transfer_updated(transfer: &TransferData) {
     emit("transfer_updated", transfer);
 }
 
+/// How far fetching a message's video or audio for playback got. Keyed by
+/// the media source as Dart sent it.
+pub fn media_file_progress(media_source: &str, transferred: u64, total: Option<u64>) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload<'a> {
+        source: &'a str,
+        transferred: u64,
+        total: Option<u64>,
+    }
+    emit(
+        "media_file_progress",
+        &Payload {
+            source: media_source,
+            transferred,
+            total,
+        },
+    );
+}
+
 /// The transfer is gone: dismissed, replaced by a new upload of the same
 /// file, or dropped with the session it belonged to.
 pub fn transfer_removed(transfer_id: &str) {

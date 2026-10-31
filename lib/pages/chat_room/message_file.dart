@@ -247,7 +247,14 @@ class _FileDownloadAction extends StatelessWidget {
   final FileDownload? download;
   final Color color;
 
-  const _FileDownloadAction({required this.download, required this.color});
+  /// Makes the action a button of its own, for media whose own tap plays it.
+  final VoidCallback? onStart;
+
+  const _FileDownloadAction({
+    required this.download,
+    required this.color,
+    this.onStart,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -275,7 +282,55 @@ class _FileDownloadAction extends StatelessWidget {
       FileDownloadStage.exportFailed => Icon(Icons.error_outline, color: color),
       _ => Icon(Icons.download_outlined, color: color),
     };
-    return Padding(padding: const EdgeInsets.all(8), child: indicator);
+    final onStart = this.onStart;
+    if (onStart == null) {
+      return Padding(padding: const EdgeInsets.all(8), child: indicator);
+    }
+    return IconButton(
+      tooltip: context.l10n.messageFileDownload(download.fileName),
+      onPressed: download.isBusy ? null : onStart,
+      icon: indicator,
+    );
+  }
+}
+
+/// The download action of an audio or video message, which saves the file
+/// the way file messages do, whether or not it can be played.
+class _MediaDownloadButton extends StatelessWidget {
+  final String roomId;
+  final String source;
+  final String? fileName;
+  final String? mimeType;
+  final int? size;
+  final Color color;
+
+  const _MediaDownloadButton({
+    required this.roomId,
+    required this.source,
+    required this.fileName,
+    required this.mimeType,
+    required this.size,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final download = FileDownloads.instance.of(
+      roomId: roomId,
+      source: source,
+      fileName: fileName,
+      mimeType: mimeType,
+      declaredSize: size,
+    );
+    return ListenableBuilder(
+      listenable: download,
+      builder: (context, _) => _FileDownloadAction(
+        download: download,
+        color: color,
+        onStart: () =>
+            unawaited(download.start(confirmButtonText: context.l10n.save)),
+      ),
+    );
   }
 }
 

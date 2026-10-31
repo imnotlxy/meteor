@@ -4328,6 +4328,62 @@ class AppLocalizationsZh extends AppLocalizations {
   String avatarCropZoomValue(String zoom) {
     return 'Zoom $zoom×';
   }
+
+  @override
+  String messageVideoPlay(String fileName) {
+    return 'Play video $fileName';
+  }
+
+  @override
+  String get videoPlayerPreparing => 'Preparing the video…';
+
+  @override
+  String get videoPlayerLoadFailed => 'The video could not be loaded.';
+
+  @override
+  String get videoPlayerPlay => 'Play';
+
+  @override
+  String get videoPlayerPause => 'Pause';
+
+  @override
+  String get playbackMissingCodecsTitle =>
+      'Codecs needed to play this are not installed';
+
+  @override
+  String playbackMissingCodecsList(String codecs) {
+    return 'Missing: $codecs';
+  }
+
+  @override
+  String get playbackInstallCodecsFlatpak =>
+      'Install the codecs extension from Flathub, then try again:';
+
+  @override
+  String get playbackInstallCodecsSystem =>
+      'Install the GStreamer plugins gst-libav, gst-plugins-good and gst-plugins-bad with your distribution\'s package manager, then try again.';
+
+  @override
+  String get playbackUnavailableTitle => 'Media playback is not available';
+
+  @override
+  String get playbackUnavailableBody =>
+      'Meteor plays media with GStreamer, which could not be loaded. Install GStreamer with gst-plugins-base and gst-plugins-good, then restart Meteor.';
+
+  @override
+  String get playbackFailedTitle => 'This cannot be played here';
+
+  @override
+  String get playbackFailedBody => 'Download it to open it in another app.';
+
+  @override
+  String get playbackTooLargeTitle => 'Too large to play here';
+
+  @override
+  String get playbackTooLargeBody => 'Download it to play it in another app.';
+
+  @override
+  String get playbackDownload => 'Download';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -8493,4 +8549,58 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String avatarCropZoomValue(String zoom) {
     return '缩放 $zoom×';
   }
+
+  @override
+  String messageVideoPlay(String fileName) {
+    return '播放视频 $fileName';
+  }
+
+  @override
+  String get videoPlayerPreparing => '正在准备视频…';
+
+  @override
+  String get videoPlayerLoadFailed => '无法加载视频。';
+
+  @override
+  String get videoPlayerPlay => '播放';
+
+  @override
+  String get videoPlayerPause => '暂停';
+
+  @override
+  String get playbackMissingCodecsTitle => '缺少播放所需的解码器';
+
+  @override
+  String playbackMissingCodecsList(String codecs) {
+    return '缺少：$codecs';
+  }
+
+  @override
+  String get playbackInstallCodecsFlatpak => '请从 Flathub 安装解码器扩展，然后重试：';
+
+  @override
+  String get playbackInstallCodecsSystem =>
+      '请用发行版的包管理器安装 GStreamer 插件 gst-libav、gst-plugins-good 和 gst-plugins-bad，然后重试。';
+
+  @override
+  String get playbackUnavailableTitle => '无法播放媒体';
+
+  @override
+  String get playbackUnavailableBody =>
+      'Meteor 通过 GStreamer 播放媒体，但未能加载它。请安装 GStreamer 及 gst-plugins-base、gst-plugins-good，然后重启 Meteor。';
+
+  @override
+  String get playbackFailedTitle => '无法在此播放';
+
+  @override
+  String get playbackFailedBody => '可下载后用其他应用打开。';
+
+  @override
+  String get playbackTooLargeTitle => '文件太大，无法在此播放';
+
+  @override
+  String get playbackTooLargeBody => '可下载后用其他应用播放。';
+
+  @override
+  String get playbackDownload => '下载';
 }

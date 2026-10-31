@@ -64,11 +64,34 @@ pub unsafe fn initialize(post_cobject: DartPostCObjectFnType, port: i64) -> u32 
     unsafe { store_dart_post_cobject(post_cobject) };
     lock_ignoring_poison(&DART_PORT).replace(Isolate::new(port));
     ensure_runtime();
-    next_port_generation()
+    let generation = next_port_generation();
+    crate::client::void_media_leases_of_earlier_isolates(generation);
+    generation
 }
 
 fn next_port_generation() -> u32 {
     PORT_GENERATION.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// The generation of the isolate listening now. Read it synchronously where
+/// a command is issued, like the session.
+pub(super) fn port_generation() -> u32 {
+    PORT_GENERATION.load(Ordering::Relaxed)
+}
+
+tokio::task_local! {
+    static ISSUING_PORT: u32;
+}
+
+/// Runs `command` as issued by the isolate of port `generation`.
+pub(super) async fn run_in_port_generation<F: Future>(generation: u32, command: F) -> F::Output {
+    ISSUING_PORT.scope(generation, command).await
+}
+
+/// The port generation of the isolate that issued the running command,
+/// `None` outside commands.
+pub(crate) fn issuing_port_generation() -> Option<u32> {
+    ISSUING_PORT.try_with(|generation| *generation).ok()
 }
 
 fn ensure_runtime() {

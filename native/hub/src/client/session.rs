@@ -139,6 +139,7 @@ pub async fn configure_app_data_dir(path: String) {
         return;
     }
     super::media_download::remove_stale_temporary_files();
+    super::media_cache::remove_partial_files();
     try_restore_session().await;
 }
 
@@ -154,6 +155,11 @@ pub(super) fn app_data_dir() -> PathBuf {
 
 fn data_path() -> PathBuf {
     app_data_dir().join(DATA_DIR)
+}
+
+/// Inside the store folder, so it goes with the account's other data.
+pub(super) fn media_cache_dir() -> PathBuf {
+    data_path().join("media-cache")
 }
 
 fn encryption_settings() -> EncryptionSettings {
@@ -1276,6 +1282,7 @@ fn clear_transfers_of_ended_sessions() {
 fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {
     *slot = client;
     let replaced = SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
+    super::media_cache::void_media_leases_of_ended_sessions(replaced + 1);
     // The command that switches the session goes on to work in the new one,
     // e.g. a login that loads the account it just signed in to.
     let _ = ISSUING_SESSION.try_with(|session| session.set(replaced + 1));
@@ -1365,8 +1372,14 @@ fn client_of_session(
 /// command's session. Work outside commands (sync, event handlers) is bound
 /// to no session and always passes.
 pub(super) fn check_issuing_session() -> HubResult<()> {
-    ensure_session_is(SESSION_GENERATION.load(Ordering::SeqCst), issuing_session())
-        .map_err(HubError::from)
+    check_session(issuing_session())
+}
+
+/// Like [`check_issuing_session`] for work that outlives the command that
+/// started it, such as a download several commands wait for: fails once
+/// `session` has been replaced. `None` is bound to no session.
+pub(super) fn check_session(session: Option<u64>) -> HubResult<()> {
+    ensure_session_is(SESSION_GENERATION.load(Ordering::SeqCst), session).map_err(HubError::from)
 }
 
 /// The main client, as seen by the session the running command was issued

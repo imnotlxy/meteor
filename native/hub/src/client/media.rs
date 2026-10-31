@@ -14,7 +14,6 @@ const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// The gallery asks for originals directly, which can be many megabytes; they
 /// get the same budget as audio rather than the per-step thumbnail one.
 const MESSAGE_ORIGINAL_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
-const MESSAGE_AUDIO_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub async fn get_room_avatar(
     room_id: &str,
@@ -182,31 +181,4 @@ pub async fn get_message_image(
     }
 
     Err(format!("Failed to load image: {}", errors.join("; ")).into())
-}
-
-pub async fn get_message_audio(room_id: &str, audio_source: &str) -> HubResult<Option<Vec<u8>>> {
-    let client = current_client().await?;
-    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id_parsed)
-        .ok_or_else(|| "Room not found".to_string())?;
-
-    let source = serde_json::from_str::<MediaSource>(audio_source)
-        .map_err(|error| HubError::invalid(format!("Invalid audio source: {error}")))?;
-    let request = MediaRequestParameters {
-        source,
-        format: MediaFormat::File,
-    };
-
-    match timeout(
-        MESSAGE_AUDIO_DOWNLOAD_TIMEOUT,
-        client.media().get_media_content(&request, true),
-    )
-    .await
-    {
-        Ok(Ok(bytes)) => Ok(Some(bytes)),
-        Ok(Err(error)) => Err(format!("Failed to load audio: {error}").into()),
-        Err(_) => Err("Failed to load audio: timed out".into()),
-    }
 }

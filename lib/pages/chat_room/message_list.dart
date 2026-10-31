@@ -2280,7 +2280,11 @@ class _HistoryExtentEstimator {
     final imageSize = imagePreviewSize(message, imageMaxWidth);
     final imageHeight = imageSize.height;
     final audioHeight = message.hasAudio ? _audioContentExtent : 0.0;
-    final fileHeight = message.hasFile ? _fileContentExtent : 0.0;
+    final fileHeight = message.video != null
+        ? videoPreviewSize(message, bodyMaxWidth).height
+        : message.hasFile
+        ? _fileContentExtent
+        : 0.0;
     final transcriptionHeight = audioTranscriptionExtent(
       roomId: roomId,
       message: message,
@@ -2393,6 +2397,26 @@ class _HistoryExtentEstimator {
     return message.hasImage &&
         (message.body.isEmpty || message.isSticker) &&
         message.replyToEventId == null;
+  }
+
+  static const double _videoMaxWidth = 320;
+  static const double _videoMaxHeight = 260;
+
+  /// The still frame's size in the bubble, from the size the sender gave
+  /// and widescreen without one.
+  static Size videoPreviewSize(ChatMessage message, double maxWidth) {
+    final video = message.video;
+    if (video == null || maxWidth <= 0) {
+      return Size.zero;
+    }
+    final aspectRatio = video.aspectRatio ?? 16 / 9;
+    var width = math.min(maxWidth, _videoMaxWidth);
+    var height = width / aspectRatio;
+    if (height > _videoMaxHeight) {
+      height = _videoMaxHeight;
+      width = height * aspectRatio;
+    }
+    return Size(width, height);
   }
 
   static Size imagePreviewSize(ChatMessage message, double maxWidth) {

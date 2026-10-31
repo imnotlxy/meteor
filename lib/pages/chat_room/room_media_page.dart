@@ -9,8 +9,8 @@ typedef RoomMediaHistoryLoader = Future<RoomMediaHistoryPage> Function({
 /// Grid of a room's images and videos, newest first and grouped by month.
 /// It pages through the room's history on its own, so browsing old media
 /// never back-paginates the chat's live timeline. Images open in the image
-/// gallery, which keeps paging through this grid; videos download like video
-/// messages do, since there is no video player yet.
+/// gallery, which keeps paging through this grid; videos open in the video
+/// player.
 class RoomMediaGridPage extends StatefulWidget {
   final String roomId;
 
@@ -179,12 +179,34 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
       case RoomMediaKind.image:
         _openGallery(item);
       case RoomMediaKind.video:
-        _downloadVideo(item);
+        _playVideo(item);
     }
   }
 
-  void _downloadVideo(RoomMediaHistoryItem item) {
-    unawaited(_videoDownload(item).start(confirmButtonText: context.l10n.save));
+  void _playVideo(RoomMediaHistoryItem item) {
+    _MessageAudioPlaybackController.instance.stop();
+    final width = item.width;
+    final height = item.height;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => VideoPlayerPage(
+            video: PlayableVideo(
+              roomId: widget.roomId,
+              source: item.source,
+              fileName: item.fileName,
+              mimeType: item.mimeType,
+              size: item.size,
+              thumbnailSource: item.thumbnailSource,
+              blurhash: item.blurhash,
+              aspectRatio: width != null && height != null && height > 0
+                  ? width / height
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   FileDownload _videoDownload(RoomMediaHistoryItem item) =>

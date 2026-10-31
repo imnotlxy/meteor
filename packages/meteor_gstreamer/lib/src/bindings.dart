@@ -1,0 +1,140 @@
+import 'dart:ffi';
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
+
+/// The C ABI of the Rust player, `rust/src/ffi.rs`.
+final class GstBindings {
+  GstBindings(DynamicLibrary library)
+    : init = library
+          .lookupFunction<
+            Void Function(Pointer<Void>, Int64),
+            void Function(Pointer<Void>, int)
+          >('meteor_gst_init'),
+      available = library.lookupFunction<Bool Function(), bool Function()>(
+        'meteor_gst_available',
+      ),
+      _create = library
+          .lookupFunction<
+            Int64 Function(Int32, Pointer<Int64>),
+            int Function(int, Pointer<Int64>)
+          >('meteor_gst_create'),
+      _open = library
+          .lookupFunction<
+            Void Function(Int64, Pointer<Utf8>),
+            void Function(int, Pointer<Utf8>)
+          >('meteor_gst_open'),
+      play = library.lookupFunction<Void Function(Int64), void Function(int)>(
+        'meteor_gst_play',
+      ),
+      pause = library.lookupFunction<Void Function(Int64), void Function(int)>(
+        'meteor_gst_pause',
+      ),
+      seek = library
+          .lookupFunction<Void Function(Int64, Int64), void Function(int, int)>(
+            'meteor_gst_seek',
+          ),
+      setVolume = library
+          .lookupFunction<
+            Void Function(Int64, Double),
+            void Function(int, double)
+          >('meteor_gst_set_volume'),
+      setRate = library
+          .lookupFunction<
+            Void Function(Int64, Double),
+            void Function(int, double)
+          >('meteor_gst_set_rate'),
+      setLooping = library
+          .lookupFunction<Void Function(Int64, Bool), void Function(int, bool)>(
+            'meteor_gst_set_looping',
+          ),
+      position = library
+          .lookupFunction<Int64 Function(Int64), int Function(int)>(
+            'meteor_gst_position',
+          ),
+      dispose = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_dispose',
+          ),
+      _probeVideo = library
+          .lookupFunction<
+            Void Function(Int64, Pointer<Utf8>, Pointer<Utf8>),
+            void Function(int, Pointer<Utf8>, Pointer<Utf8>)
+          >('meteor_gst_probe_video'),
+      cancelProbe = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_cancel_probe',
+          );
+
+  /// Stands in for the library in tests, with no GStreamer behind it.
+  @visibleForTesting
+  GstBindings.from({
+    required this.init,
+    required this.available,
+    required this._create,
+    required this._open,
+    required this.play,
+    required this.pause,
+    required this.seek,
+    required this.setVolume,
+    required this.setRate,
+    required this.setLooping,
+    required this.position,
+    required this.dispose,
+    required this._probeVideo,
+    required this.cancelProbe,
+  });
+
+  /// Installs the isolate's port and starts loading GStreamer.
+  final void Function(Pointer<Void> postCObject, int port) init;
+
+  /// Whether GStreamer loaded, waiting for it to finish loading.
+  final bool Function() available;
+  final int Function(int kind, Pointer<Int64> textureId) _create;
+  final void Function(int id, Pointer<Utf8> uri) _open;
+  final void Function(int id) play;
+  final void Function(int id) pause;
+  final void Function(int id, int positionMs) seek;
+  final void Function(int id, double volume) setVolume;
+  final void Function(int id, double rate) setRate;
+  final void Function(int id, bool looping) setLooping;
+  final int Function(int id) position;
+  final void Function(int id) dispose;
+  final void Function(int request, Pointer<Utf8> uri, Pointer<Utf8> path)
+  _probeVideo;
+
+  /// Ends a probe, which then answers as failed.
+  final void Function(int request) cancelProbe;
+
+  /// Returns the player id, 0 when none could be made, and the texture id
+  /// of a video player.
+  (int, int?) create({required bool video}) {
+    final textureId = calloc<Int64>();
+    try {
+      final id = _create(video ? 0 : 1, textureId);
+      return (id, video && textureId.value >= 0 ? textureId.value : null);
+    } finally {
+      calloc.free(textureId);
+    }
+  }
+
+  void open(int id, String uri) {
+    final native = uri.toNativeUtf8();
+    try {
+      _open(id, native);
+    } finally {
+      calloc.free(native);
+    }
+  }
+
+  void probeVideo(int request, String uri, String thumbnailPath) {
+    final nativeUri = uri.toNativeUtf8();
+    final nativePath = thumbnailPath.toNativeUtf8();
+    try {
+      _probeVideo(request, nativeUri, nativePath);
+    } finally {
+      calloc.free(nativeUri);
+      calloc.free(nativePath);
+    }
+  }
+}

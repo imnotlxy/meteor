@@ -1,0 +1,55 @@
+/// GStreamer playback on Linux, as the `video_player` and `just_audio`
+/// backend, plus what else the app needs from GStreamer: why a file could
+/// not be played and a video's still frame.
+library;
+
+import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+import 'src/backend.dart';
+import 'src/events.dart';
+import 'src/just_audio.dart';
+import 'src/video_player.dart';
+
+export 'src/events.dart'
+    show
+        GstFileNotFound,
+        GstMissingPlugins,
+        GstOtherFailure,
+        GstPlaybackFailure,
+        GstUnavailable,
+        GstUnsupportedFile,
+        GstVideoProbe,
+        MissingGstPlugin;
+
+class MeteorGstreamer {
+  MeteorGstreamer._();
+
+  /// Called by Flutter's plugin registrant on Linux as every isolate starts,
+  /// hot restarts included.
+  static void registerWith() {
+    VideoPlayerPlatform.instance = GstVideoPlayer();
+    JustAudioPlatform.instance = GstJustAudio();
+    GstBackend.instance;
+  }
+
+  /// Why the last player that opened [uri] could not play it, if it could
+  /// not. Typed from GStreamer's own signals, unlike the message that
+  /// `video_player` and `just_audio` keep of an error.
+  static GstPlaybackFailure? failureFor(String uri) =>
+      GstBackend.instance.failureFor(uri);
+
+  /// Reads the video at [path], writing a JPEG still frame to
+  /// [thumbnailPath]. Null when GStreamer cannot read it, or once
+  /// [cancelled] completes, which is the only way to stop waiting on a file
+  /// that keeps GStreamer from ever answering.
+  static Future<GstVideoProbe?> probeVideo(
+    String path, {
+    required String thumbnailPath,
+    Future<void>? cancelled,
+  }) => GstBackend.instance.probeVideo(
+    Uri.file(path).toString(),
+    thumbnailPath,
+    cancelled: cancelled,
+  );
+}

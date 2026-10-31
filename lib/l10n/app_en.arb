@@ -3001,5 +3001,37 @@
         "type": "String"
       }
     }
-  }
+  },
+  "messageVideoPlay": "Play video {fileName}",
+  "@messageVideoPlay": {
+    "description": "Accessibility label of a video message's play button.",
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "videoPlayerPreparing": "Preparing the video…",
+  "videoPlayerLoadFailed": "The video could not be loaded.",
+  "videoPlayerPlay": "Play",
+  "videoPlayerPause": "Pause",
+  "playbackMissingCodecsTitle": "Codecs needed to play this are not installed",
+  "playbackMissingCodecsList": "Missing: {codecs}",
+  "@playbackMissingCodecsList": {
+    "description": "GStreamer's descriptions of the missing decoders, joined by commas.",
+    "placeholders": {
+      "codecs": {
+        "type": "String"
+      }
+    }
+  },
+  "playbackInstallCodecsFlatpak": "Install the codecs extension from Flathub, then try again:",
+  "playbackInstallCodecsSystem": "Install the GStreamer plugins gst-libav, gst-plugins-good and gst-plugins-bad with your distribution's package manager, then try again.",
+  "playbackUnavailableTitle": "Media playback is not available",
+  "playbackUnavailableBody": "Meteor plays media with GStreamer, which could not be loaded. Install GStreamer with gst-plugins-base and gst-plugins-good, then restart Meteor.",
+  "playbackFailedTitle": "This cannot be played here",
+  "playbackFailedBody": "Download it to open it in another app.",
+  "playbackTooLargeTitle": "Too large to play here",
+  "playbackTooLargeBody": "Download it to play it in another app.",
+  "playbackDownload": "Download"
 }

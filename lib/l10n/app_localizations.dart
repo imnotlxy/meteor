@@ -6932,6 +6932,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Zoom {zoom}×'**
   String avatarCropZoomValue(String zoom);
+
+  /// Accessibility label of a video message's play button.
+  ///
+  /// In en, this message translates to:
+  /// **'Play video {fileName}'**
+  String messageVideoPlay(String fileName);
+
+  /// No description provided for @videoPlayerPreparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing the video…'**
+  String get videoPlayerPreparing;
+
+  /// No description provided for @videoPlayerLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The video could not be loaded.'**
+  String get videoPlayerLoadFailed;
+
+  /// No description provided for @videoPlayerPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get videoPlayerPlay;
+
+  /// No description provided for @videoPlayerPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get videoPlayerPause;
+
+  /// No description provided for @playbackMissingCodecsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Codecs needed to play this are not installed'**
+  String get playbackMissingCodecsTitle;
+
+  /// GStreamer's descriptions of the missing decoders, joined by commas.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing: {codecs}'**
+  String playbackMissingCodecsList(String codecs);
+
+  /// No description provided for @playbackInstallCodecsFlatpak.
+  ///
+  /// In en, this message translates to:
+  /// **'Install the codecs extension from Flathub, then try again:'**
+  String get playbackInstallCodecsFlatpak;
+
+  /// No description provided for @playbackInstallCodecsSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Install the GStreamer plugins gst-libav, gst-plugins-good and gst-plugins-bad with your distribution\'s package manager, then try again.'**
+  String get playbackInstallCodecsSystem;
+
+  /// No description provided for @playbackUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Media playback is not available'**
+  String get playbackUnavailableTitle;
+
+  /// No description provided for @playbackUnavailableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor plays media with GStreamer, which could not be loaded. Install GStreamer with gst-plugins-base and gst-plugins-good, then restart Meteor.'**
+  String get playbackUnavailableBody;
+
+  /// No description provided for @playbackFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'This cannot be played here'**
+  String get playbackFailedTitle;
+
+  /// No description provided for @playbackFailedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Download it to open it in another app.'**
+  String get playbackFailedBody;
+
+  /// No description provided for @playbackTooLargeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Too large to play here'**
+  String get playbackTooLargeTitle;
+
+  /// No description provided for @playbackTooLargeBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Download it to play it in another app.'**
+  String get playbackTooLargeBody;
+
+  /// No description provided for @playbackDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get playbackDownload;
 }
 
 class _AppLocalizationsDelegate

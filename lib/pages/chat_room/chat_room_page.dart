@@ -28,6 +28,7 @@ import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/image_pack.dart';
+import 'package:meteor/models/media_file.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
@@ -48,11 +49,12 @@ import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
+import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/attachments/attachment_transfer.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
-import 'package:meteor/services/byte_budget_cache.dart';
+import 'package:meteor/services/cancellation.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
@@ -62,9 +64,11 @@ import 'package:meteor/services/formatting/message_html.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/playback_problem.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/typing_notice_sender.dart';
+import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
@@ -81,6 +85,7 @@ import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/widgets/mxc_image.dart';
+import 'package:meteor/widgets/playback_problem_view.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
 import 'package:meteor/widgets/transfers_button.dart';
@@ -3002,15 +3007,22 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _AttachmentSendSheet(
           attachments: attachments,
           replyingToName: replyingTo?.senderName,
-          onSend: (attachment, {required caption, required isSpoiler}) async {
-            await _sendAttachment(
-              attachment,
-              caption: caption,
-              isSpoiler: isSpoiler,
-              replyToEventId: replyToEventId,
-            );
-            sentAny = true;
-          },
+          onSend:
+              (
+                attachment, {
+                required caption,
+                required isSpoiler,
+                required cancellation,
+              }) async {
+                await _sendAttachment(
+                  attachment,
+                  caption: caption,
+                  isSpoiler: isSpoiler,
+                  replyToEventId: replyToEventId,
+                  cancellation: cancellation,
+                );
+                sentAny = true;
+              },
           onEditImage: _editAttachmentImage,
         ),
       );
@@ -3035,6 +3047,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     required String? caption,
     required bool isSpoiler,
     required String? replyToEventId,
+    required Cancellation cancellation,
   }) async {
     final data = attachment.data;
     if (attachment.isImage) {
@@ -3064,6 +3077,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       return;
     }
     switch (data) {
+      case AttachmentFile(:final path, :final size)
+          when attachment.mimeType.startsWith('video/'):
+        await _sendVideo(
+          attachment,
+          path: path,
+          size: size,
+          caption: caption,
+          replyToEventId: replyToEventId,
+          cancellation: cancellation,
+        );
       case AttachmentFile(:final path, :final size):
         await Hub.sendFile(
           roomId: widget.roomId,
@@ -3081,6 +3104,48 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           'attachment',
           'only images are sent from memory',
         );
+    }
+  }
+
+  /// A video the platform cannot read is still sent, only without a still
+  /// frame or size for the timeline to show before it is played; one given
+  /// up on while it is read is not sent.
+  Future<void> _sendVideo(
+    PendingAttachment attachment, {
+    required String path,
+    required int size,
+    required String? caption,
+    required String? replyToEventId,
+    required Cancellation cancellation,
+  }) async {
+    final metadata = await VideoMetadataReader.read(
+      path,
+      cancelled: cancellation.whenCancelled,
+    );
+    try {
+      if (cancellation.isCancelled) {
+        return;
+      }
+      await Hub.sendVideo(
+        roomId: widget.roomId,
+        threadRootEventId: widget.threadRootEventId,
+        fileName: attachment.name,
+        mimeType: attachment.mimeType,
+        sourcePath: path,
+        fileSize: size,
+        width: metadata?.width ?? 0,
+        height: metadata?.height ?? 0,
+        duration: metadata?.duration,
+        thumbnail: metadata?.thumbnail,
+        caption: caption,
+        replyToEventId: replyToEventId,
+      );
+    } finally {
+      if (metadata?.thumbnail case final thumbnail?) {
+        unawaited(
+          File(thumbnail.path).delete().then<void>((_) {}, onError: (_) {}),
+        );
+      }
     }
   }
 

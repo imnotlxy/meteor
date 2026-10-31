@@ -106,7 +106,27 @@ class ChatMessageVideo {
   final String? blurhash;
   final Duration? duration;
 
-  const ChatMessageVideo({this.thumbnailSource, this.blurhash, this.duration});
+  /// Lets the timeline size the video's place before its frame loads.
+  final int? width;
+  final int? height;
+
+  const ChatMessageVideo({
+    this.thumbnailSource,
+    this.blurhash,
+    this.duration,
+    this.width,
+    this.height,
+  });
+
+  /// Width over height, when the sender gave both.
+  double? get aspectRatio {
+    final width = this.width;
+    final height = this.height;
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return null;
+    }
+    return width / height;
+  }
 
   factory ChatMessageVideo.fromJson(JsonMap json) {
     final durationMillis = json.integerOrNull('durationMillis');
@@ -116,6 +136,8 @@ class ChatMessageVideo {
       duration: durationMillis == null
           ? null
           : Duration(milliseconds: durationMillis),
+      width: json.integerOrNull('width'),
+      height: json.integerOrNull('height'),
     );
   }
 }
@@ -221,6 +243,9 @@ class ChatMessage {
   final String? audioMimeType;
   final int? audioDurationMillis;
   final int? audioSize;
+
+  /// What saving the audio names the file.
+  final String? audioFileName;
   final List<int> audioWaveform;
   final bool isVoiceMessage;
   final String? fileSource;
@@ -373,6 +398,7 @@ class ChatMessage {
     this.audioMimeType,
     this.audioDurationMillis,
     this.audioSize,
+    this.audioFileName,
     this.audioWaveform = const [],
     this.isVoiceMessage = false,
     this.fileSource,
@@ -428,6 +454,7 @@ class ChatMessage {
       audioMimeType: json.stringOrNull('audioMimeType'),
       audioDurationMillis: json.integerOrNull('audioDurationMillis'),
       audioSize: json.integerOrNull('audioSize'),
+      audioFileName: json.stringOrNull('audioFileName'),
       audioWaveform: json.intList('audioWaveform'),
       isVoiceMessage: json.boolean('isVoiceMessage'),
       fileSource: json.stringOrNull('fileSource'),

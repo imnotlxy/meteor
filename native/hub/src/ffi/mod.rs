@@ -76,12 +76,16 @@ pub unsafe extern "C" fn meteor_command(
     };
     let payload = unsafe { bytes_arg(payload, payload_len) };
     let session = crate::client::current_session();
+    let port = runtime::port_generation();
     runtime::spawn_command(
         request_id,
-        crate::client::run_in_session(session, async move {
-            let result = commands::dispatch(&name, &args, payload).await;
-            runtime::post_command_result(request_id, result);
-        }),
+        runtime::run_in_port_generation(
+            port,
+            crate::client::run_in_session(session, async move {
+                let result = commands::dispatch(&name, &args, payload).await;
+                runtime::post_command_result(request_id, result);
+            }),
+        ),
     );
 }
 

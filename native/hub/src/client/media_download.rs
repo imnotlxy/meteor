@@ -112,7 +112,7 @@ pub(super) fn remove_stale_temporary_files() {
     let _ = std::fs::remove_dir_all(temporary_root());
 }
 
-enum DownloadError {
+pub(super) enum DownloadError {
     /// Cancelled, or replaced by a retry: whoever stopped it reported that.
     Stopped,
     Failed(TransferError),
@@ -181,7 +181,14 @@ async fn download(
         })?,
     );
     let downloaded = folder.path.join("download");
-    fetch(id, attempt, client, request, &downloaded).await?;
+    fetch(
+        client,
+        &request.source,
+        request.declared_size,
+        &downloaded,
+        |step| report(id, attempt, step),
+    )
+    .await?;
 
     let plain = match &request.source {
         MediaSource::Plain(_) => downloaded,
@@ -196,7 +203,7 @@ async fn download(
             );
             run_blocking(move || {
                 let _folder = folder;
-                decrypt(&id, attempt, &input, &output, info)
+                decrypt(&input, &output, info, |step| report(&id, attempt, step))
             })
             .await?;
             let _ = std::fs::remove_file(&downloaded);
@@ -237,27 +244,25 @@ async fn run_blocking<T: Send + 'static>(
     })?
 }
 
-async fn fetch(
-    id: &str,
-    attempt: u32,
+/// Downloads the media at `source` to `path` as the server stores it, still
+/// encrypted if it is. `report` hears of the progress and can stop it.
+pub(super) async fn fetch(
     client: &Client,
-    request: &DownloadRequest,
+    source: &MediaSource,
+    declared_size: Option<u64>,
     path: &Path,
+    mut report: impl FnMut(Step) -> Result<(), DownloadError>,
 ) -> Result<(), DownloadError> {
-    let uri = match &request.source {
+    let uri = match source {
         MediaSource::Plain(uri) => uri,
         MediaSource::Encrypted(file) => &file.url,
     };
     let url = download_url(client, uri).await?;
-    report(
-        id,
-        attempt,
-        Step::Progress {
-            phase: TransferPhase::Downloading,
-            transferred: 0,
-            total: None,
-        },
-    )?;
+    report(Step::Progress {
+        phase: TransferPhase::Downloading,
+        transferred: 0,
+        total: None,
+    })?;
     let mut http_request = client.http_client().get(url).timeout(DOWNLOAD_TIMEOUT);
     if let Some(access_token) = client.access_token() {
         http_request = http_request.bearer_auth(access_token);
@@ -275,13 +280,13 @@ async fn fetch(
         .into());
     }
     let content_length = response.content_length();
-    let expected = content_length.or(request.declared_size);
-    let mut file = tokio::fs::File::create(path).await.map_err(|error| {
+    let expected = content_length.or(declared_size);
+    let mut file = tokio::fs::File::from_std(create_private_file(path).map_err(|error| {
         TransferError::new(
             local_failure(&error),
             format!("Could not store the download: {error}"),
         )
-    })?;
+    })?);
     let mut transferred = 0u64;
     loop {
         let chunk = tokio::time::timeout(IDLE_TIMEOUT, response.chunk())
@@ -298,16 +303,12 @@ async fn fetch(
             )
         })?;
         transferred += chunk.len() as u64;
-        report(
-            id,
-            attempt,
-            Step::Progress {
-                phase: TransferPhase::Downloading,
-                transferred,
-                // A declared size can be wrong; past it, the size is unknown.
-                total: expected.filter(|total| transferred <= *total),
-            },
-        )?;
+        report(Step::Progress {
+            phase: TransferPhase::Downloading,
+            transferred,
+            // A declared size can be wrong; past it, the size is unknown.
+            total: expected.filter(|total| transferred <= *total),
+        })?;
     }
     file.flush().await.map_err(|error| {
         TransferError::new(
@@ -379,12 +380,22 @@ fn destination_failure(error: &std::io::Error) -> TransferFailure {
     }
 }
 
-fn decrypt(
-    id: &str,
-    attempt: u32,
+/// Creates a file only this user can read, failing if `path` exists. Even a
+/// symbolic link there stops it, so nothing planted can redirect the write.
+pub(super) fn create_private_file(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// Decrypts the downloaded `input` into `output`, reporting like [`fetch`].
+pub(super) fn decrypt(
     input: &Path,
     output: &Path,
     info: MediaEncryptionInfo,
+    mut report: impl FnMut(Step) -> Result<(), DownloadError>,
 ) -> Result<(), DownloadError> {
     let store_error = |error: std::io::Error| {
         TransferError::new(
@@ -401,13 +412,13 @@ fn decrypt(
             format!("Could not decrypt the download: {error}"),
         )
     })?;
-    let mut writer = File::create(output).map_err(store_error)?;
+    let mut writer = create_private_file(output).map_err(store_error)?;
     let progress = |transferred| Step::Progress {
         phase: TransferPhase::Decrypting,
         transferred,
         total: Some(total),
     };
-    report(id, attempt, progress(0))?;
+    report(progress(0))?;
     let mut buffer = vec![0u8; COPY_CHUNK_SIZE];
     let mut transferred = 0u64;
     loop {
@@ -424,7 +435,7 @@ fn decrypt(
         }
         writer.write_all(&buffer[..read]).map_err(store_error)?;
         transferred += read as u64;
-        report(id, attempt, progress(transferred))?;
+        report(progress(transferred))?;
     }
     writer.sync_all().map_err(store_error)?;
     Ok(())

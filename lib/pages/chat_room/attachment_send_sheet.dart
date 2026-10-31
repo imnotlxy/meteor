@@ -1,9 +1,12 @@
 part of 'chat_room_page.dart';
 
+/// Gives up on what is left of preparing the attachment once
+/// [cancellation] is cancelled.
 typedef _AttachmentSender = Future<void> Function(
   PendingAttachment attachment, {
   required String? caption,
   required bool isSpoiler,
+  required Cancellation cancellation,
 });
 
 /// Opens the editor only while [isStillWanted] holds once the image is
@@ -19,7 +22,9 @@ typedef _AttachmentImageEditor = Future<PendingAttachment?> Function(
 /// composer is never touched, so cancelling keeps whatever was typed there.
 ///
 /// A failed send keeps the sheet open with the error on the attachment;
-/// attachments sent before it leave the list. While an image is being edited
+/// attachments sent before it leave the list. Cancelling while sending
+/// closes the sheet and sends nothing more, including a video whose still
+/// frame is still being taken, which a broken file can make take forever. While an image is being edited
 /// nothing else in the sheet can change, so the edit always lands on the
 /// attachment it started from.
 class _AttachmentSendSheet extends StatefulWidget {
@@ -58,6 +63,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   ];
   bool _isSpoiler = false;
   bool _isSending = false;
+  final Cancellation _cancellation = Cancellation();
   _PreviewedAttachment? _editing;
 
   bool get _isBusy => _isSending || _editing != null;
@@ -67,6 +73,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
 
   @override
   void dispose() {
+    _cancellation.cancel();
     _captionController.dispose();
     _captionFocusNode.dispose();
     super.dispose();
@@ -84,6 +91,11 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
     } else {
       navigator.removeRoute(route);
     }
+  }
+
+  void _cancel() {
+    _cancellation.cancel();
+    _close();
   }
 
   void _remove(_PreviewedAttachment item) {
@@ -157,13 +169,14 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
           attachment,
           caption: _items.length == 1 && caption.isNotEmpty ? caption : null,
           isSpoiler: _isSpoiler && attachment.isImage,
+          cancellation: _cancellation,
         );
       } on HubException catch (exception) {
         error = hubErrorMessage(l10n, failure, exception);
       } catch (_) {
         error = failure;
       }
-      if (!mounted) {
+      if (!mounted || _cancellation.isCancelled) {
         return;
       }
       if (error != null) {
@@ -305,7 +318,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
-                    onPressed: _isBusy ? null : _close,
+                    onPressed: _editing != null ? null : _cancel,
                     child: Text(l10n.cancel),
                   ),
                   const SizedBox(width: 8),
@@ -536,6 +549,7 @@ Widget attachmentSendSheetForTesting({
     PendingAttachment attachment, {
     required String? caption,
     required bool isSpoiler,
+    required Cancellation cancellation,
   })
   onSend,
   String? replyingToName,

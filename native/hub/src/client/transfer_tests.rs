@@ -2,13 +2,15 @@
 //! its cleanup, retries, and encrypted files.
 
 use super::{
+    media_cache::{CacheRequest, CachedFile, cached_file, release_media_file},
     media_download::{DownloadRequest, SAVE_CHUNK_PAUSE_MS},
     messages::{send_test_image, send_test_voice},
-    session::MAIN_SESSION_TESTS,
+    session::{MAIN_SESSION_TESTS, current_session, replace_session_for_tests},
     test_homeserver::{Requests, Route, routed_client},
     transfers::{cancel_transfer, history, retry_transfer, snapshot, track_download, upload_id},
 };
 use crate::dto::{TransferData, TransferFailure, TransferPhase};
+use crate::error::ErrorCode;
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens,
     authentication::matrix::MatrixSession,
@@ -45,6 +47,17 @@ enum Body {
 
 /// Serves `/versions` and `content` as every media download.
 async fn media_client(content: Vec<u8>, body: Body) -> Client {
+    counted_media_client(content, body, "DEVICE").await.0
+}
+
+/// Like [`media_client`] for the given device, also counting the media
+/// downloads the server answered.
+async fn counted_media_client(
+    content: Vec<u8>,
+    body: Body,
+    device_id: &str,
+) -> (Client, Arc<AtomicUsize>) {
+    let media_requests = Arc::new(AtomicUsize::new(0));
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
         Err(error) => panic!("binding failed: {error:?}"),
@@ -54,9 +67,11 @@ async fn media_client(content: Vec<u8>, body: Body) -> Client {
         Err(error) => panic!("reading the address failed: {error:?}"),
     };
     let content = Arc::new(content);
+    let counted = media_requests.clone();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let content = content.clone();
+            let counted = counted.clone();
             tokio::spawn(async move {
                 let mut request = Vec::new();
                 let mut buffer = [0u8; 4096];
@@ -79,6 +94,9 @@ async fn media_client(content: Vec<u8>, body: Body) -> Client {
                         )
                         .await;
                     return;
+                }
+                if request.contains("/download/") {
+                    counted.fetch_add(1, Ordering::SeqCst);
                 }
                 let length = match body {
                     Body::Unsized { .. } => String::new(),
@@ -119,7 +137,7 @@ async fn media_client(content: Vec<u8>, body: Body) -> Client {
     let session = MatrixSession {
         meta: SessionMeta {
             user_id: owned_user_id!("@me:localhost"),
-            device_id: "DEVICE".into(),
+            device_id: device_id.into(),
         },
         tokens: SessionTokens {
             access_token: "token".to_owned(),
@@ -129,7 +147,7 @@ async fn media_client(content: Vec<u8>, body: Body) -> Client {
     if let Err(error) = client.restore_session(session).await {
         panic!("restoring the session failed: {error:?}");
     }
-    client
+    (client, media_requests)
 }
 
 /// A directory under the system temporary directory, removed on drop.
@@ -859,4 +877,286 @@ async fn a_cancelled_voice_message_is_sent_again_after_its_recording_is_deleted(
         sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(sent_messages(&requests).len(), 1);
+}
+
+/// Every file below `folder`, in the folder of each device.
+fn cached_files(folder: &std::path::Path) -> Vec<PathBuf> {
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|device| std::fs::read_dir(device.path()).into_iter().flatten())
+        .flatten()
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn cache_request(source: MediaSource, root: PathBuf) -> CacheRequest<'static> {
+    CacheRequest {
+        source,
+        declared_size: None,
+        root,
+        file_name: Some("clip.mp4"),
+        mime_type: Some("video/mp4"),
+        session: None,
+        port: None,
+        budget: 1024 * 1024 * 1024,
+    }
+}
+
+#[tokio::test]
+async fn encrypted_media_is_cached_decrypted_and_served_from_the_cache_afterwards() {
+    let content = test_content(200 * 1024);
+    let (ciphertext, source) = encrypted(&content);
+    let client = Arc::new(
+        media_client(
+            ciphertext,
+            Body::Paced {
+                chunk: 32 * 1024,
+                pause: Duration::from_millis(1),
+            },
+        )
+        .await,
+    );
+    let dir = scratch_dir("cache");
+
+    let first = cached_file(
+        client.clone(),
+        cache_request(source.clone(), dir.join("cache")),
+        |_, _| {},
+    )
+    .await;
+    let path = match first {
+        Ok(file) => file.path,
+        Err(error) => panic!("caching failed: {error:?}"),
+    };
+    assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("mp4"));
+    assert_eq!(std::fs::read(&path).ok(), Some(content.clone()));
+    assert_eq!(cached_files(&dir.join("cache")), vec![path.clone()]);
+
+    let offline = Arc::new(
+        match Client::builder()
+            .homeserver_url("http://127.0.0.1:9")
+            .server_versions([matrix_sdk::ruma::api::MatrixVersion::V1_11])
+            .build()
+            .await
+        {
+            Ok(client) => client,
+            Err(error) => panic!("building the client failed: {error:?}"),
+        },
+    );
+    let session = MatrixSession {
+        meta: SessionMeta {
+            user_id: owned_user_id!("@me:localhost"),
+            device_id: "DEVICE".into(),
+        },
+        tokens: SessionTokens {
+            access_token: "token".to_owned(),
+            refresh_token: None,
+        },
+    };
+    if let Err(error) = offline.restore_session(session).await {
+        panic!("restoring the session failed: {error:?}");
+    }
+    let again = cached_file(offline, cache_request(source, dir.join("cache")), |_, _| {}).await;
+    assert_eq!(again.ok().map(|file| file.path), Some(path));
+}
+
+#[tokio::test]
+async fn concurrent_requests_for_one_file_share_one_download() {
+    let content = test_content(256 * 1024);
+    let (client, media_requests) = counted_media_client(
+        content.clone(),
+        Body::Paced {
+            chunk: 16 * 1024,
+            pause: Duration::from_millis(2),
+        },
+        "DEVICE",
+    )
+    .await;
+    let client = Arc::new(client);
+    let dir = scratch_dir("cache-shared");
+    let request = || CacheRequest {
+        declared_size: Some(content.len() as u64),
+        file_name: Some("voice.ogg"),
+        mime_type: None,
+        ..cache_request(plain_source(), dir.join("cache"))
+    };
+    let reports = Arc::new(AtomicUsize::new(0));
+    let counted = {
+        let reports = reports.clone();
+        move |_, _| {
+            reports.fetch_add(1, Ordering::Relaxed);
+        }
+    };
+    let (first, second) = tokio::join!(
+        cached_file(client.clone(), request(), counted),
+        cached_file(client.clone(), request(), |_, _| {}),
+    );
+    let (Ok(first), Ok(second)) = (first, second) else {
+        panic!("caching failed");
+    };
+    assert_eq!(first.path, second.path);
+    assert_ne!(first.lease, second.lease, "each caller holds its own lease");
+    assert_eq!(std::fs::read(&first.path).ok(), Some(content));
+    assert!(reports.load(Ordering::Relaxed) > 0);
+    assert_eq!(media_requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_copy_handed_out_stays_cached_until_its_lease_is_released() {
+    let content = test_content(16 * 1024);
+    let (client, _) = counted_media_client(
+        content.clone(),
+        Body::Paced {
+            chunk: 16 * 1024,
+            pause: Duration::from_millis(1),
+        },
+        "DEVICE",
+    )
+    .await;
+    let client = Arc::new(client);
+    let root = scratch_dir("cache-leased").join("cache");
+    let fetch = async |name: &str| -> CachedFile {
+        let request = CacheRequest {
+            budget: content.len() as u64,
+            ..cache_request(
+                MediaSource::Plain(format!("mxc://localhost/{name}").into()),
+                root.clone(),
+            )
+        };
+        match cached_file(client.clone(), request, |_, _| {}).await {
+            Ok(file) => file,
+            Err(error) => panic!("caching {name} failed: {error:?}"),
+        }
+    };
+
+    let playing = fetch("playing").await;
+    let next = fetch("next").await;
+    assert!(
+        playing.path.exists(),
+        "the cache outgrew its budget, but the copy is leased"
+    );
+
+    release_media_file(playing.lease);
+    let last = fetch("last").await;
+    assert!(!playing.path.exists(), "a released copy is evicted");
+    assert!(next.path.exists() && last.path.exists());
+}
+
+#[tokio::test]
+async fn a_download_that_outlives_its_session_leaves_nothing_for_the_next() {
+    let content = test_content(512 * 1024);
+    let paced = Body::Paced {
+        chunk: 16 * 1024,
+        pause: Duration::from_millis(5),
+    };
+    let (old_client, _) = counted_media_client(content.clone(), paced, "OLD").await;
+    let (new_client, _) = counted_media_client(content.clone(), paced, "NEW").await;
+    let dir = scratch_dir("cache-session");
+    let root = dir.join("cache");
+    let session = current_session();
+
+    let progressed = Arc::new(tokio::sync::Notify::new());
+    let mut downloading = tokio::spawn({
+        let (root, progressed) = (root.clone(), progressed.clone());
+        async move {
+            cached_file(
+                Arc::new(old_client),
+                CacheRequest {
+                    session: Some(session),
+                    ..cache_request(plain_source(), root)
+                },
+                move |transferred, _| {
+                    if transferred > 0 {
+                        progressed.notify_one();
+                    }
+                },
+            )
+            .await
+        }
+    });
+    // Other tests replace the session too, which may end it before it got
+    // anywhere.
+    let ended_early = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::select! {
+            _ = progressed.notified() => None,
+            result = &mut downloading => Some(result),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the download never progressed"));
+    replace_session_for_tests();
+    let new_path = match cached_file(
+        Arc::new(new_client),
+        cache_request(plain_source(), root.clone()),
+        |_, _| {},
+    )
+    .await
+    {
+        Ok(file) => file.path,
+        Err(error) => panic!("caching for the new session failed: {error:?}"),
+    };
+
+    let finished = match ended_early {
+        Some(result) => result,
+        None => downloading.await,
+    };
+    match finished {
+        Ok(Err(error)) => assert_eq!(error.code, ErrorCode::SessionEnded),
+        Ok(Ok(path)) => panic!("the ended session's download landed at {path:?}"),
+        Err(error) => panic!("the download panicked: {error:?}"),
+    }
+    let new_folder = new_path.parent().map(PathBuf::from).unwrap_or_default();
+    let in_new_folder = std::fs::read_dir(&new_folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    assert_eq!(in_new_folder, vec![new_path.clone()]);
+    assert_eq!(
+        cached_files(&root),
+        vec![new_path],
+        "the old session's copy stays out of every cache folder"
+    );
+}
+
+#[tokio::test]
+async fn a_file_larger_than_the_cache_is_not_cached() {
+    let content = test_content(64 * 1024);
+    let (client, media_requests) = counted_media_client(
+        content.clone(),
+        Body::Unsized {
+            chunk: 8 * 1024,
+            pause: Duration::from_millis(1),
+        },
+        "DEVICE",
+    )
+    .await;
+    let client = Arc::new(client);
+    let dir = scratch_dir("cache-too-large");
+    let small = |declared_size| CacheRequest {
+        declared_size,
+        budget: 16 * 1024,
+        ..cache_request(plain_source(), dir.join("cache"))
+    };
+
+    let declared = cached_file(client.clone(), small(Some(content.len() as u64)), |_, _| {}).await;
+    assert_eq!(
+        declared.err().map(|error| error.code),
+        Some(ErrorCode::TooLarge)
+    );
+    assert_eq!(
+        media_requests.load(Ordering::SeqCst),
+        0,
+        "nothing was fetched"
+    );
+
+    let undeclared = cached_file(client, small(None), |_, _| {}).await;
+    assert_eq!(
+        undeclared.err().map(|error| error.code),
+        Some(ErrorCode::TooLarge)
+    );
+    assert!(cached_files(&dir.join("cache")).is_empty());
 }

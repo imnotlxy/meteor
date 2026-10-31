@@ -52,6 +52,11 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            "meteor/video_metadata"
+        ).setMethodCallHandler(VideoMetadataReader())
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             "meteor/image_saver"
         ).setMethodCallHandler { call, result ->
             when (call.method) {

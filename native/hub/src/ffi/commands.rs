@@ -344,11 +344,22 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .optional_bytes()
         }
-        "message_audio" => {
-            let a: MessageAudioArgs = parse(args)?;
-            client::get_message_audio(&a.room_id, &a.audio_source)
-                .await
-                .optional_bytes()
+        "message_media_file" => {
+            let a: MessageMediaFileArgs = parse(args)?;
+            let file = client::media_file(
+                &a.room_id,
+                a.media_source,
+                a.file_name,
+                a.mime_type,
+                a.declared_size,
+            )
+            .await?;
+            CommandOutput::json(&file)
+        }
+        "message_media_file_release" => {
+            let a: MessageMediaFileReleaseArgs = parse(args)?;
+            client::release_media_file(a.lease);
+            Ok(CommandOutput::default())
         }
         "message_file_download" => {
             let a: MessageFileDownloadArgs = parse(args)?;
@@ -452,6 +463,31 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.source_path,
                 a.file_size,
                 non_blank(a.caption),
+                a.reply_to_event_id,
+            )
+            .await
+            .unit()
+        }
+        "send_video" => {
+            let a: SendVideoArgs = parse(args)?;
+            client::send_room_video(
+                a.timeline.target(),
+                client::VideoAttachment {
+                    file_name: a.file_name,
+                    mime_type: a.mime_type,
+                    source_path: a.source_path,
+                    file_size: a.file_size,
+                    width: a.width,
+                    height: a.height,
+                    duration_millis: a.duration_millis,
+                    thumbnail: a.thumbnail.map(|thumbnail| client::VideoThumbnailFile {
+                        path: thumbnail.path,
+                        mime_type: thumbnail.mime_type,
+                        width: thumbnail.width,
+                        height: thumbnail.height,
+                    }),
+                    caption: non_blank(a.caption),
+                },
                 a.reply_to_event_id,
             )
             .await
@@ -1297,9 +1333,18 @@ struct MxcImageArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MessageAudioArgs {
+struct MessageMediaFileReleaseArgs {
+    lease: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageMediaFileArgs {
     room_id: String,
-    audio_source: String,
+    media_source: String,
+    file_name: Option<String>,
+    mime_type: Option<String>,
+    declared_size: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1370,6 +1415,32 @@ struct SendFileArgs {
     file_size: u64,
     caption: Option<String>,
     reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendVideoArgs {
+    #[serde(flatten)]
+    timeline: TimelineArgs,
+    file_name: String,
+    mime_type: String,
+    source_path: String,
+    file_size: u64,
+    width: u32,
+    height: u32,
+    duration_millis: Option<u64>,
+    thumbnail: Option<VideoThumbnailArgs>,
+    caption: Option<String>,
+    reply_to_event_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoThumbnailArgs {
+    path: String,
+    mime_type: String,
+    width: u32,
+    height: u32,
 }
 
 #[derive(Deserialize)]

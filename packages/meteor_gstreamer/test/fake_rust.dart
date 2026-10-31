@@ -1,0 +1,64 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:isolate';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor_gstreamer/src/backend.dart';
+import 'package:meteor_gstreamer/src/bindings.dart';
+
+/// A player library that answers nothing by itself: the test posts what
+/// Rust would.
+class FakeRust {
+  final port = ReceivePort('meteor_gstreamer_test');
+  final seeks = <int>[];
+  final cancelledProbes = <int>[];
+  late final backend = GstBackend.forTesting(
+    GstBindings.from(
+      init: (_, _) {},
+      available: () => true,
+      create: (_, textureId) {
+        textureId.value = -1;
+        return 1;
+      },
+      open: (_, _) {},
+      play: (_) {},
+      pause: (_) {},
+      seek: (_, positionMs) => seeks.add(positionMs),
+      setVolume: (_, _) {},
+      setRate: (_, _) {},
+      setLooping: (_, _) {},
+      position: (_) => 0,
+      dispose: (_) {},
+      probeVideo: (_, _, _) {},
+      cancelProbe: cancelledProbes.add,
+    ),
+    port,
+  );
+
+  void post(Map<String, Object?> event) =>
+      port.sendPort.send(jsonEncode({'player': 1, ...event}));
+
+  void fail() => post({
+    'type': 'failed',
+    'failure': {'kind': 'unsupported'},
+  });
+
+  void initialize() => post({
+    'type': 'initialized',
+    'durationMs': 4000,
+    'width': 0,
+    'height': 0,
+  });
+
+  void close() => port.close();
+}
+
+/// Whether [future] completed by the time everything already posted was
+/// handled, with no time passing.
+Future<bool> isDone(Future<void> future) async {
+  var done = false;
+  unawaited(future.then((_) => done = true));
+  await pumpEventQueue();
+  return done;
+}

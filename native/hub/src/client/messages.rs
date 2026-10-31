@@ -19,7 +19,9 @@ use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     Room, RoomState,
-    attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo},
+    attachment::{
+        AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail,
+    },
     room::{
         edit::EditedContent,
         reply::{EnforceThread, Reply},
@@ -209,6 +211,8 @@ pub(super) enum AttachmentKind {
     Image(BaseImageInfo),
     File(BaseFileInfo),
     Voice(BaseAudioInfo),
+    /// The still frame goes with it, so a resent video keeps its picture.
+    Video(BaseVideoInfo, Option<VideoThumbnail>),
 }
 
 impl From<AttachmentKind> for AttachmentInfo {
@@ -217,8 +221,34 @@ impl From<AttachmentKind> for AttachmentInfo {
             AttachmentKind::Image(info) => Self::Image(info),
             AttachmentKind::File(info) => Self::File(info),
             AttachmentKind::Voice(info) => Self::Voice(info),
+            AttachmentKind::Video(info, _) => Self::Video(info),
         }
     }
+}
+
+impl AttachmentKind {
+    fn thumbnail(&self) -> Option<Thumbnail> {
+        let Self::Video(_, Some(thumbnail)) = self else {
+            return None;
+        };
+        Some(Thumbnail {
+            data: thumbnail.data.as_ref().clone(),
+            content_type: thumbnail.content_type.clone(),
+            height: UInt::from(thumbnail.height),
+            width: UInt::from(thumbnail.width),
+            size: UInt::new(thumbnail.data.len() as u64).unwrap_or_default(),
+        })
+    }
+}
+
+/// A video's still frame, which unlike [`Thumbnail`] can be kept to send the
+/// video again.
+#[derive(Clone, Debug)]
+pub(super) struct VideoThumbnail {
+    data: Arc<Vec<u8>>,
+    content_type: mime::Mime,
+    width: u32,
+    height: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -341,6 +371,7 @@ async fn send_tracked_attachment(
     let config = matrix_sdk::attachment::AttachmentConfig {
         txn_id: Some(transaction_id.clone()),
         info: Some(recipe.info.clone().into()),
+        thumbnail: recipe.info.thumbnail(),
         caption: recipe.caption.clone().map(TextMessageEventContent::plain),
         reply: attachment_reply(
             recipe.thread_root.clone(),
@@ -615,16 +646,7 @@ pub async fn send_room_file(
         return Err("The selected file changed before it could be sent".into());
     }
 
-    let client = current_client().await?;
-    if let Ok(max_upload_size) = client.load_or_fetch_max_upload_size().await
-        && file_size > u64::from(max_upload_size)
-    {
-        return Err(format!(
-            "File exceeds the homeserver upload limit ({})",
-            format_file_size(u64::from(max_upload_size))
-        )
-        .into());
-    }
+    ensure_within_upload_limit(file_size).await?;
 
     let source_path_for_retry = source_path.clone();
     let bytes = read_attachment_file(source_path, &file_name).await?;
@@ -650,6 +672,102 @@ pub async fn send_room_file(
         "Failed to send file",
     )
     .await
+}
+
+pub struct VideoAttachment {
+    pub file_name: String,
+    pub mime_type: String,
+    pub source_path: String,
+    pub file_size: u64,
+    pub width: u32,
+    pub height: u32,
+    pub duration_millis: Option<u64>,
+    /// A JPEG or PNG still frame the platform took from the video.
+    pub thumbnail: Option<VideoThumbnailFile>,
+    pub caption: Option<String>,
+}
+
+pub struct VideoThumbnailFile {
+    pub path: String,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Sends a video with what the platform could read of it. A still frame
+/// that cannot be read leaves the video without one rather than unsent.
+pub async fn send_room_video(
+    target: TimelineTarget<'_>,
+    video: VideoAttachment,
+    reply_to_event_id: Option<String>,
+) -> HubResult<()> {
+    let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
+    ensure_within_upload_limit(video.file_size).await?;
+    let source_path = PathBuf::from(&video.source_path);
+    let bytes = read_attachment_file(source_path.clone(), &video.file_name).await?;
+    if bytes.is_empty() {
+        return Err("Cannot send an empty file".into());
+    }
+    if bytes.len() as u64 != video.file_size {
+        return Err("The selected file changed before it could be sent".into());
+    }
+    let (thumbnail, blurhash) = match video.thumbnail {
+        Some(file) => match tokio::fs::read(&file.path).await {
+            Ok(data) if !data.is_empty() => {
+                let (data, blurhash) = compute_image_blurhash(data).await;
+                let thumbnail = VideoThumbnail {
+                    data: Arc::new(data),
+                    content_type: file.mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
+                    width: file.width,
+                    height: file.height,
+                };
+                (Some(thumbnail), blurhash)
+            }
+            _ => (None, None),
+        },
+        None => (None, None),
+    };
+    let info = BaseVideoInfo {
+        duration: video.duration_millis.map(Duration::from_millis),
+        height: positive_uint(video.height),
+        width: positive_uint(video.width),
+        size: UInt::new(video.file_size),
+        blurhash,
+    };
+    queue_attachment(
+        target,
+        QueuedAttachment {
+            file_name: video.file_name,
+            mime_type: video
+                .mime_type
+                .parse()
+                .unwrap_or(mime::APPLICATION_OCTET_STREAM),
+            bytes,
+            info: AttachmentKind::Video(info, thumbnail),
+            caption: video.caption,
+            retry_source: Some(RetrySource::File {
+                path: source_path,
+                size: video.file_size,
+            }),
+        },
+        relations,
+        "Failed to send video",
+    )
+    .await
+}
+
+async fn ensure_within_upload_limit(file_size: u64) -> HubResult<()> {
+    let client = current_client().await?;
+    if let Ok(max_upload_size) = client.load_or_fetch_max_upload_size().await
+        && file_size > u64::from(max_upload_size)
+    {
+        return Err(format!(
+            "File exceeds the homeserver upload limit ({})",
+            format_file_size(u64::from(max_upload_size))
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn format_file_size(bytes: u64) -> String {

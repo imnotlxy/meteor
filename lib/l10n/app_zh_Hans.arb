@@ -1130,5 +1130,21 @@
   "avatarCropAnimatedNote": "动图只会保存第一帧，作为静态头像。",
   "avatarCropZoomIn": "放大",
   "avatarCropZoomOut": "缩小",
-  "avatarCropZoomValue": "缩放 {zoom}×"
+  "avatarCropZoomValue": "缩放 {zoom}×",
+  "messageVideoPlay": "播放视频 {fileName}",
+  "videoPlayerPreparing": "正在准备视频…",
+  "videoPlayerLoadFailed": "无法加载视频。",
+  "videoPlayerPlay": "播放",
+  "videoPlayerPause": "暂停",
+  "playbackMissingCodecsTitle": "缺少播放所需的解码器",
+  "playbackMissingCodecsList": "缺少：{codecs}",
+  "playbackInstallCodecsFlatpak": "请从 Flathub 安装解码器扩展，然后重试：",
+  "playbackInstallCodecsSystem": "请用发行版的包管理器安装 GStreamer 插件 gst-libav、gst-plugins-good 和 gst-plugins-bad，然后重试。",
+  "playbackUnavailableTitle": "无法播放媒体",
+  "playbackUnavailableBody": "Meteor 通过 GStreamer 播放媒体，但未能加载它。请安装 GStreamer 及 gst-plugins-base、gst-plugins-good，然后重启 Meteor。",
+  "playbackFailedTitle": "无法在此播放",
+  "playbackFailedBody": "可下载后用其他应用打开。",
+  "playbackTooLargeTitle": "文件太大，无法在此播放",
+  "playbackTooLargeBody": "可下载后用其他应用播放。",
+  "playbackDownload": "下载"
 }

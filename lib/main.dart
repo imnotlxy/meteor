@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -38,7 +37,6 @@ Future<void> main() async {
   // saved language usually follows the system.
   final systemFontLanguage = _fontLanguage(AppLanguage.system);
   final systemFonts = _resolveFonts(systemFontLanguage);
-  JustAudioMediaKit.ensureInitialized();
   await LinuxWindowFrame.initialize();
   final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();

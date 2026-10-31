@@ -8,6 +8,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
+import 'package:meteor/services/cancellation.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 
@@ -47,6 +48,7 @@ void main() {
     PendingAttachment attachment, {
     required String? caption,
     required bool isSpoiler,
+    required Cancellation cancellation,
   }) async {
     if (failing.contains(attachment.name)) {
       throw HubException('upload limit', code: HubErrorCode.tooLarge);
@@ -64,6 +66,7 @@ void main() {
       PendingAttachment attachment, {
       required String? caption,
       required bool isSpoiler,
+      required Cancellation cancellation,
     })?
     onSend,
     TargetPlatform? platform,
@@ -159,6 +162,64 @@ void main() {
     expect(sent, isEmpty);
     expect(find.byType(Dialog), findsNothing);
     expect(composer.text, 'half-written message');
+  });
+
+  testWidgets('cancelling while an attachment is prepared gives up on it '
+      'and sends nothing more', (tester) async {
+    final preparing = <String, Cancellation>{};
+    await openSheet(
+      tester,
+      [_file('clip.webm'), _file('b.pdf')],
+      onSend:
+          (
+            attachment, {
+            required caption,
+            required isSpoiler,
+            required cancellation,
+          }) async {
+            preparing[attachment.name] = cancellation;
+            // Like a still frame that never comes, until given up on.
+            await cancellation.whenCancelled;
+          },
+    );
+
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    expect(preparing.keys, ['clip.webm']);
+    expect(preparing['clip.webm']!.isCancelled, isFalse);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(preparing['clip.webm']!.isCancelled, isTrue);
+    expect(preparing.keys, ['clip.webm'], reason: 'b.pdf is not sent');
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('a preview that goes away gives up on what it prepares', (
+    tester,
+  ) async {
+    Cancellation? preparing;
+    await openSheet(
+      tester,
+      [_file('clip.webm')],
+      onSend:
+          (
+            attachment, {
+            required caption,
+            required isSpoiler,
+            required cancellation,
+          }) {
+            preparing = cancellation;
+            return cancellation.whenCancelled;
+          },
+    );
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox());
+
+    expect(preparing?.isCancelled, isTrue);
   });
 
   testWidgets('images can be sent as spoilers, files never are', (
@@ -319,8 +380,12 @@ void main() {
       await openSheet(
         tester,
         [_image('shot.png')],
-        onSend: (attachment, {required caption, required isSpoiler}) =>
-            sending.future,
+        onSend: (
+          attachment, {
+          required caption,
+          required isSpoiler,
+          required cancellation,
+        }) => sending.future,
       );
 
       await tester.tap(find.text('Send'));

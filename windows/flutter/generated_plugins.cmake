@@ -6,9 +6,10 @@ list(APPEND FLUTTER_PLUGIN_LIST
   dynamic_color
   file_selector_windows
   firebase_core
-  media_kit_libs_windows_audio
+  just_audio_windows
   record_windows
   url_launcher_windows
+  video_player_win
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

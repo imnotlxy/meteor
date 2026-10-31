@@ -4,18 +4,16 @@ part of 'chat_room_page.dart';
 
 typedef _MessageAudioChangeListener = void Function();
 
+/// Local copies of audio messages, which Rust downloads, decrypts and keeps
+/// in its media cache. Only their paths are held here; what plays one holds
+/// a lease on it, which keeps the cache from evicting it meanwhile.
 class _MessageAudioRepository {
   static const Duration retryDelay = Duration(seconds: 10);
   static const Duration pendingTimeout = Duration(seconds: 70);
   static const Duration preloadDurationLimit = Duration(minutes: 1);
-  static const int maxCachedBytes = 16 * 1024 * 1024;
   static final _MessageAudioRepository instance = _MessageAudioRepository._();
 
-  late final ByteBudgetCache<Uint8List> _cache = ByteBudgetCache<Uint8List>(
-    maxBytes: maxCachedBytes,
-    sizeOf: (bytes) => bytes.lengthInBytes,
-    isRetained: _listeners.containsKey,
-  );
+  final Map<String, String> _paths = <String, String>{};
   final Map<String, DateTime> _pendingAtByKey = <String, DateTime>{};
   final Map<String, DateTime> _failedAtByKey = <String, DateTime>{};
   final Map<String, Set<_MessageAudioChangeListener>> _listeners =
@@ -24,7 +22,7 @@ class _MessageAudioRepository {
   _MessageAudioRepository._();
 
   void clear() {
-    _cache.clear();
+    _paths.clear();
     _pendingAtByKey.clear();
     _failedAtByKey.clear();
   }
@@ -33,8 +31,51 @@ class _MessageAudioRepository {
     return '$roomId|$audioSource';
   }
 
-  Uint8List? cachedBytesFor(String key) {
-    return _cache.get(key);
+  String? cachedPathFor(String key) {
+    return _paths[key];
+  }
+
+  /// Forgets a copy that could not be played, e.g. because the cache let
+  /// it go, so the next request fetches it again.
+  void forget(String key) {
+    _paths.remove(key);
+  }
+
+  /// Asks Rust for the copy again right before it is played or read: that
+  /// leases it to the caller, who releases it, and fetches it again if the
+  /// cache let it go since.
+  Future<MediaFileLease?> lease({
+    required String roomId,
+    required ChatMessage message,
+  }) async {
+    final audioSource = message.audioSource;
+    if (audioSource == null) {
+      return null;
+    }
+    final key = buildKey(roomId, audioSource);
+    final session = AccountSession.current;
+    MediaFileLease? lease;
+    try {
+      lease = await Hub.mediaFile(
+        roomId: roomId,
+        mediaSource: audioSource,
+        fileName: message.audioFileName,
+        mimeType: message.audioMimeType,
+        declaredSize: message.audioSize,
+      );
+    } on HubException {
+      lease = null;
+    }
+    if (!session.isCurrent) {
+      lease?.release();
+      return null;
+    }
+    if (lease == null) {
+      _paths.remove(key);
+    } else {
+      _paths[key] = lease.path;
+    }
+    return lease;
   }
 
   bool isPending(String key) {
@@ -62,7 +103,6 @@ class _MessageAudioRepository {
       listeners.remove(listener);
       if (listeners.isEmpty) {
         _listeners.remove(key);
-        _cache.trim();
       }
     });
   }
@@ -76,15 +116,19 @@ class _MessageAudioRepository {
       return;
     }
 
-    request(roomId: roomId, audioSource: audioSource);
+    request(roomId: roomId, message: message);
   }
 
   Future<void> request({
     required String roomId,
-    required String audioSource,
+    required ChatMessage message,
   }) async {
+    final audioSource = message.audioSource;
+    if (audioSource == null) {
+      return;
+    }
     final key = buildKey(roomId, audioSource);
-    if (_cache.containsKey(key)) {
+    if (_paths.containsKey(key)) {
       return;
     }
 
@@ -108,11 +152,20 @@ class _MessageAudioRepository {
     _notify(key);
     final session = AccountSession.current;
 
-    Uint8List? bytes;
+    String? path;
     try {
-      bytes = await Hub.messageAudio(roomId: roomId, audioSource: audioSource);
+      final lease = await Hub.mediaFile(
+        roomId: roomId,
+        mediaSource: audioSource,
+        fileName: message.audioFileName,
+        mimeType: message.audioMimeType,
+        declaredSize: message.audioSize,
+      );
+      // Only fetches the copy: playing it takes a lease of its own.
+      lease.release();
+      path = lease.path;
     } on HubException {
-      bytes = null;
+      path = null;
     }
     // A logout, the pending timeout or a newer request already resolved
     // this key.
@@ -121,8 +174,8 @@ class _MessageAudioRepository {
     }
     _pendingAtByKey.remove(key);
 
-    if (bytes != null && bytes.isNotEmpty) {
-      _cache.put(key, bytes);
+    if (path != null) {
+      _paths[key] = path;
       _failedAtByKey.remove(key);
     } else {
       _failedAtByKey[key] = DateTime.now();
@@ -175,6 +228,9 @@ class _AudioPlaybackSnapshot {
   final Duration? duration;
   final String? error;
 
+  /// Why the active file could not be played, when the player can tell.
+  final PlaybackProblem? problem;
+
   const _AudioPlaybackSnapshot({
     required this.activeKey,
     required this.playing,
@@ -184,6 +240,7 @@ class _AudioPlaybackSnapshot {
     required this.bufferedPosition,
     required this.duration,
     required this.error,
+    this.problem,
   });
 
   static const idle = _AudioPlaybackSnapshot(
@@ -204,21 +261,29 @@ class _AudioPlaybackSnapshot {
 }
 
 class _MessageAudioPlaybackController {
-  static final _MessageAudioPlaybackController instance =
+  /// Replaced only by tests, which need a player of their own each.
+  static _MessageAudioPlaybackController instance =
       _MessageAudioPlaybackController._();
 
   final AudioPlayer _player = AudioPlayer();
+
+  /// Replaceable so widget tests need no real player to explain a failure.
+  PlaybackProblemResolver resolveProblem = PlaybackProblem.forFile;
   final ValueNotifier<_AudioPlaybackSnapshot> snapshot =
       ValueNotifier<_AudioPlaybackSnapshot>(_AudioPlaybackSnapshot.idle);
 
   String? _activeKey;
   String? _pendingRequestedKey;
+
+  /// Keeps the cache from evicting the file the player has.
+  MediaFileLease? _lease;
   bool _playing = false;
   ProcessingState _processingState = ProcessingState.idle;
   Duration _position = Duration.zero;
   Duration _bufferedPosition = Duration.zero;
   Duration? _duration;
   String? _error;
+  PlaybackProblem? _problem;
   int _requestRevision = 0;
 
   _MessageAudioPlaybackController._() {
@@ -257,19 +322,31 @@ class _MessageAudioPlaybackController {
     _bufferedPosition = Duration.zero;
     _duration = null;
     _error = null;
-    unawaited(_player.stop());
+    _problem = null;
+    _stopPlayer();
     _publish();
+  }
+
+  /// Releases the file's lease once the player let go of it.
+  void _stopPlayer() {
+    final lease = _lease;
+    _lease = null;
+    unawaited(_player.stop().whenComplete(() => lease?.release()));
   }
 
   bool shouldAutoplay(String key) {
     return _pendingRequestedKey == key && _activeKey == key;
   }
 
-  Future<void> playBytes({
+  /// Plays [path], or the copy [leaseFile] leases instead when given, which
+  /// is released once the player let go of it; null from it means the file
+  /// is no longer available.
+  Future<void> playFile({
     required String key,
-    required Uint8List bytes,
-    required String? mimeType,
+    required String path,
     required Duration? fallbackDuration,
+    Future<MediaFileLease?> Function()? leaseFile,
+    VoidCallback? onFailed,
   }) async {
     if (_activeKey == key &&
         _pendingRequestedKey == null &&
@@ -287,18 +364,37 @@ class _MessageAudioPlaybackController {
     _bufferedPosition = Duration.zero;
     _duration = fallbackDuration;
     _error = null;
+    _problem = null;
     _publish();
 
+    final previous = _lease;
+    _lease = null;
     try {
       await _player.stop();
+      previous?.release();
       if (requestRevision != _requestRevision || _activeKey != key) {
         return;
       }
 
-      await _player.setAudioSource(
-        _MemoryAudioSource(bytes, contentType: mimeType ?? 'audio/mpeg'),
-        preload: true,
-      );
+      final String playable;
+      if (leaseFile == null) {
+        playable = path;
+      } else {
+        final lease = await leaseFile();
+        if (requestRevision != _requestRevision || _activeKey != key) {
+          lease?.release();
+          return;
+        }
+        if (lease == null) {
+          onFailed?.call();
+          markLoadFailed(key);
+          return;
+        }
+        _lease = lease;
+        playable = lease.path;
+      }
+
+      await _player.setFilePath(playable, preload: true);
       if (requestRevision != _requestRevision || _activeKey != key) {
         return;
       }
@@ -309,54 +405,13 @@ class _MessageAudioPlaybackController {
       if (requestRevision != _requestRevision || _activeKey != key) {
         return;
       }
+      onFailed?.call();
+      _lease?.release();
+      _lease = null;
       _playing = false;
       _processingState = ProcessingState.idle;
       _error = 'Failed to play audio';
-      _publish();
-    }
-  }
-
-  Future<void> playFile({
-    required String key,
-    required String path,
-    required Duration? fallbackDuration,
-  }) async {
-    if (_activeKey == key && _processingState != ProcessingState.idle) {
-      await _toggleCurrentPlayback();
-      return;
-    }
-
-    final requestRevision = ++_requestRevision;
-    _pendingRequestedKey = null;
-    _activeKey = key;
-    _playing = false;
-    _processingState = ProcessingState.loading;
-    _position = Duration.zero;
-    _bufferedPosition = Duration.zero;
-    _duration = fallbackDuration;
-    _error = null;
-    _publish();
-
-    try {
-      await _player.stop();
-      if (requestRevision != _requestRevision || _activeKey != key) {
-        return;
-      }
-
-      await _player.setFilePath(path, preload: true);
-      if (requestRevision != _requestRevision || _activeKey != key) {
-        return;
-      }
-
-      _duration = _player.duration ?? fallbackDuration;
-      await _player.play();
-    } catch (_) {
-      if (requestRevision != _requestRevision || _activeKey != key) {
-        return;
-      }
-      _playing = false;
-      _processingState = ProcessingState.idle;
-      _error = 'Failed to play audio';
+      _problem = resolveProblem(path);
       _publish();
     }
   }
@@ -391,7 +446,7 @@ class _MessageAudioPlaybackController {
     _playing = false;
     _processingState = ProcessingState.idle;
     _error = 'Failed to load audio';
-    unawaited(_player.stop());
+    _stopPlayer();
     _publish();
   }
 
@@ -413,7 +468,8 @@ class _MessageAudioPlaybackController {
     _bufferedPosition = Duration.zero;
     _duration = null;
     _error = null;
-    unawaited(_player.stop());
+    _problem = null;
+    _stopPlayer();
     _publish();
   }
 
@@ -427,32 +483,7 @@ class _MessageAudioPlaybackController {
       bufferedPosition: _bufferedPosition,
       duration: _duration,
       error: _error,
-    );
-  }
-}
-
-class _MemoryAudioSource extends StreamAudioSource {
-  final Uint8List bytes;
-  final String contentType;
-
-  _MemoryAudioSource(this.bytes, {required this.contentType});
-
-  @override
-  Future<StreamAudioResponse> request([int? start, int? end]) async {
-    final resolvedStart = (start ?? 0).clamp(0, bytes.length).toInt();
-    final resolvedEnd = (end ?? bytes.length)
-        .clamp(resolvedStart, bytes.length)
-        .toInt();
-    final resolvedLength = resolvedEnd - resolvedStart;
-
-    return StreamAudioResponse(
-      sourceLength: bytes.length,
-      contentLength: resolvedLength,
-      offset: resolvedStart,
-      stream: Stream<Uint8List>.value(
-        Uint8List.sublistView(bytes, resolvedStart, resolvedEnd),
-      ),
-      contentType: contentType,
+      problem: _error == null ? null : _problem,
     );
   }
 }

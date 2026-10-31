@@ -176,7 +176,7 @@ class _MessageAudioTranscriptionRepository {
       final bytes = await _loadAudioBytes(
         key: key,
         roomId: roomId,
-        audioSource: audioSource,
+        message: message,
       );
       updateIfCurrent(
         const _AudioTranscriptionSnapshot.loading(
@@ -224,26 +224,58 @@ class _MessageAudioTranscriptionRepository {
   Future<Uint8List> _loadAudioBytes({
     required String key,
     required String roomId,
-    required String audioSource,
+    required ChatMessage message,
+  }) async {
+    final lease = await _leaseAudio(key: key, roomId: roomId, message: message);
+    try {
+      return await File(lease.path).readAsBytes();
+    } on FileSystemException {
+      _MessageAudioRepository.instance.forget(key);
+      throw PlatformException(code: 'audio_unavailable');
+    } finally {
+      lease.release();
+    }
+  }
+
+  Future<MediaFileLease> _leaseAudio({
+    required String key,
+    required String roomId,
+    required ChatMessage message,
   }) async {
     final repository = _MessageAudioRepository.instance;
-    final cachedBytes = repository.cachedBytesFor(key);
-    if (cachedBytes != null) {
-      return cachedBytes;
+    if (repository.cachedPathFor(key) != null) {
+      final lease = await repository.lease(roomId: roomId, message: message);
+      if (lease != null) {
+        return lease;
+      }
     }
+    await _waitUntilFetched(key: key, roomId: roomId, message: message);
+    final lease = await repository.lease(roomId: roomId, message: message);
+    if (lease == null) {
+      throw PlatformException(code: 'audio_unavailable');
+    }
+    return lease;
+  }
 
-    final completer = Completer<Uint8List>();
+  Future<void> _waitUntilFetched({
+    required String key,
+    required String roomId,
+    required ChatMessage message,
+  }) async {
+    final repository = _MessageAudioRepository.instance;
+
+    final completer = Completer<void>();
     late final _MessageAudioSubscription subscription;
     subscription = repository.watch(key, () {
-      final bytes = repository.cachedBytesFor(key);
-      if (bytes != null && !completer.isCompleted) {
-        completer.complete(bytes);
+      final path = repository.cachedPathFor(key);
+      if (path != null && !completer.isCompleted) {
+        completer.complete();
       } else if (repository.isUnavailable(key) && !completer.isCompleted) {
         completer.completeError(PlatformException(code: 'audio_unavailable'));
       }
     });
 
-    repository.request(roomId: roomId, audioSource: audioSource);
+    repository.request(roomId: roomId, message: message);
     try {
       return await completer.future.timeout(_audioLoadTimeout);
     } on TimeoutException {

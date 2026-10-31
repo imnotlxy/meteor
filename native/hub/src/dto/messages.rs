@@ -2,6 +2,15 @@ use super::{MessagePreviewData, RoomEventData};
 use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
 
+/// A local copy of a message's media, kept in the cache until `lease` is
+/// released.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaFileLease {
+    pub path: String,
+    pub lease: u64,
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RoomMediaPageDirection {
@@ -127,6 +136,8 @@ pub struct ChatMessageData {
     pub audio_mime_type: Option<String>,
     pub audio_duration_millis: Option<u32>,
     pub audio_size: Option<u64>,
+    /// What saving the audio names the file.
+    pub audio_file_name: Option<String>,
     pub audio_waveform: Vec<u32>,
     pub is_voice_message: bool,
     pub file_source: Option<String>,
@@ -179,6 +190,9 @@ pub struct ChatVideoData {
     /// Already validated, so Dart can decode it without further checks.
     pub blurhash: Option<String>,
     pub duration_millis: Option<u32>,
+    /// Lets the timeline size the video's place before its frame loads.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -347,6 +361,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         audio_mime_type: None,
         audio_duration_millis: None,
         audio_size: None,
+        audio_file_name: None,
         audio_waveform: Vec::new(),
         is_voice_message: false,
         file_source: None,

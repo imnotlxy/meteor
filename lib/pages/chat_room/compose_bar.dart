@@ -736,7 +736,7 @@ class _PendingVoiceRecordingPlayer extends StatefulWidget {
 
 class _PendingVoiceRecordingPlayerState
     extends State<_PendingVoiceRecordingPlayer> {
-  static final _MessageAudioPlaybackController _playback =
+  static _MessageAudioPlaybackController get _playback =>
       _MessageAudioPlaybackController.instance;
 
   String get _playbackKey => 'pending-voice|${widget.recording.path}';

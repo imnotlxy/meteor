@@ -23,42 +23,6 @@ cleanup:
   - '*.la'
 
 modules:
-  # media_kit loads libmpv at runtime; the GNOME runtime does not ship it.
-  - name: libass
-    config-opts:
-      - --disable-static
-    sources:
-      - type: archive
-        url: https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
-        sha256: 2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc
-
-  - name: libplacebo
-    buildsystem: meson
-    config-opts:
-      - -Ddemos=false
-      - -Dtests=false
-    sources:
-      - type: git
-        url: https://code.videolan.org/videolan/libplacebo.git
-        tag: v7.387.0
-        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
-
-  - name: mpv
-    buildsystem: meson
-    config-opts:
-      - -Dlibmpv=true
-      - -Dcplayer=false
-      - -Dlua=disabled
-      - -Djavascript=disabled
-      - -Dmanpage-build=disabled
-      - -Dhtml-build=disabled
-      - -Dpdf-build=disabled
-    sources:
-      - type: git
-        url: https://github.com/mpv-player/mpv.git
-        tag: v0.41.0
-        commit: 41f6a645068483470267271e1d09966ca3b9f413
-
   - name: meteor
     buildsystem: simple
     build-options:

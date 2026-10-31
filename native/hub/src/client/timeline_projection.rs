@@ -63,6 +63,7 @@ struct MessageAudioPreviewData {
     mime_type: Option<String>,
     duration_millis: Option<u32>,
     size: Option<u64>,
+    file_name: String,
     waveform: Vec<u32>,
     is_voice_message: bool,
 }
@@ -332,6 +333,7 @@ pub(super) fn timeline_item_to_chat_message(
             .as_ref()
             .and_then(|audio| audio.duration_millis),
         audio_size: audio_preview.as_ref().and_then(|audio| audio.size),
+        audio_file_name: audio_preview.as_ref().map(|audio| audio.file_name.clone()),
         audio_waveform: audio_preview
             .as_ref()
             .map(|audio| audio.waveform.clone())
@@ -401,6 +403,12 @@ fn video_data(
         duration_millis: info
             .and_then(|info| info.duration)
             .and_then(duration_millis_u32),
+        width: info
+            .and_then(|info| info.width)
+            .and_then(|width| u32::try_from(width).ok()),
+        height: info
+            .and_then(|info| info.height)
+            .and_then(|height| u32::try_from(height).ok()),
     })
 }
 
@@ -1019,6 +1027,7 @@ fn audio_preview_data(
         mime_type: info.and_then(|info| info.mimetype.clone()),
         duration_millis,
         size,
+        file_name: audio.filename().to_owned(),
         waveform,
         is_voice_message: audio.voice.is_some(),
     })
@@ -1222,9 +1231,11 @@ mod tests {
     }
 
     #[test]
-    fn videos_carry_their_thumbnail_blurhash_and_duration() {
+    fn videos_carry_their_thumbnail_blurhash_duration_and_size() {
         let msgtype = video_msgtype(json!({
             "duration": 83_000,
+            "w": 1280,
+            "h": 720,
             "thumbnail_url": "mxc://localhost/still",
             "xyz.amorgan.blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
         }));
@@ -1234,6 +1245,8 @@ mod tests {
                 thumbnail_source: Some(r#"{"url":"mxc://localhost/still"}"#.to_owned()),
                 blurhash: Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".to_owned()),
                 duration_millis: Some(83_000),
+                width: Some(1280),
+                height: Some(720),
             })
         );
     }
@@ -1247,6 +1260,8 @@ mod tests {
                 thumbnail_source: None,
                 blurhash: Some("raw".to_owned()),
                 duration_millis: None,
+                width: None,
+                height: None,
             })
         );
     }

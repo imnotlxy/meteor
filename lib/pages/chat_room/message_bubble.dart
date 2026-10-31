@@ -421,6 +421,20 @@ class _MessageBubble extends StatelessWidget {
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
           )
+        : message.video != null && message.fileSource != null
+        ? _VideoMessageContent(
+            roomId: roomId,
+            message: message,
+            size: _HistoryExtentEstimator.videoPreviewSize(
+              message,
+              bodyMaxWidth,
+            ),
+            bodyStyle: bodyStyle,
+            onMentionTap: onOpenUserProfileByUserId,
+            mentionColor: mentionColor,
+            linkColor: linkColor,
+            bodyTrailingInset: bodyTrailingInset,
+          )
         : message.hasAudio
         ? _AudioMessageContent(
             roomId: roomId,
@@ -1888,6 +1902,44 @@ Widget sendStatusSlotForTesting({
 }) => _SendStatusSlot(state: state, onTapUnsent: onTapUnsent);
 
 @visibleForTesting
+Widget videoMessageContentForTesting({
+  required String roomId,
+  required ChatMessage message,
+}) => _VideoMessageContent(
+  roomId: roomId,
+  message: message,
+  size: _HistoryExtentEstimator.videoPreviewSize(message, 320),
+  bodyStyle: const TextStyle(),
+);
+
+@visibleForTesting
+Widget audioMessageContentForTesting({
+  required String roomId,
+  required ChatMessage message,
+}) => _AudioMessageContent(
+  roomId: roomId,
+  message: message,
+  bodyStyle: const TextStyle(),
+);
+
+/// Forgets every voice message's file and starts over with a new player, so
+/// each test starts from nothing; [resolveProblem] stands in for asking
+/// GStreamer. Call it outside a test's fake clock, e.g. in `setUp`.
+@visibleForTesting
+Future<void> resetVoicePlaybackForTesting({
+  PlaybackProblemResolver resolveProblem = PlaybackProblem.forFile,
+}) async {
+  _MessageAudioRepository.instance.clear();
+  final previous = _MessageAudioPlaybackController.instance;
+  previous.stop();
+  _MessageAudioPlaybackController.instance = _MessageAudioPlaybackController._()
+    ..resolveProblem = resolveProblem;
+  // The old player may be waiting on a test clock that no longer runs, so
+  // its disposal is not awaited.
+  unawaited(previous._player.dispose());
+}
+
+@visibleForTesting
 Widget uploadProgressCaptionForTesting({required String transactionId}) =>
     _UploadProgressCaption(transactionId: transactionId);
 
@@ -2640,6 +2692,203 @@ class _ImageMessageContent extends StatelessWidget {
   }
 }
 
+/// A video's still frame with its length, a play button that opens the
+/// player and a download button that saves the file either way.
+class _VideoMessageContent extends StatelessWidget {
+  final String roomId;
+  final ChatMessage message;
+  final Size size;
+  final TextStyle bodyStyle;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
+  final Color? linkColor;
+  final double? bodyTrailingInset;
+
+  const _VideoMessageContent({
+    required this.roomId,
+    required this.message,
+    required this.size,
+    required this.bodyStyle,
+    this.onMentionTap,
+    this.mentionColor,
+    this.linkColor,
+    this.bodyTrailingInset,
+  });
+
+  void _open(BuildContext context) {
+    final video = message.video;
+    final source = message.fileSource;
+    if (video == null || source == null) {
+      return;
+    }
+    _MessageAudioPlaybackController.instance.stop();
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => VideoPlayerPage(
+            video: PlayableVideo(
+              roomId: roomId,
+              source: source,
+              fileName: safeFileName(message.fileName),
+              mimeType: message.fileMimeType,
+              size: message.fileSize,
+              thumbnailSource: video.thumbnailSource,
+              blurhash: video.blurhash,
+              aspectRatio: video.aspectRatio,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final video = message.video!;
+    final fileName = safeFileName(message.fileName);
+    const borderRadius = BorderRadius.all(Radius.circular(12));
+    final overlayForeground = colorScheme.brightness == Brightness.dark
+        ? colorScheme.onSurface
+        : colorScheme.surface;
+    final overlayBackground = colorScheme.scrim.withValues(alpha: 0.55);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: borderRadius,
+          child: _MediaSpoilerCover(
+            messageId: message.id,
+            isSpoiler: message.isSpoiler,
+            reason: message.spoilerReason,
+            child: SizedBox(
+              width: size.width,
+              height: size.height,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  VideoThumbnail(
+                    roomId: roomId,
+                    thumbnailSource: video.thumbnailSource,
+                    blurhash: video.blurhash,
+                    width: size.width,
+                    height: size.height,
+                    borderRadius: borderRadius,
+                  ),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: () => _open(context),
+                      child: Semantics(
+                        button: true,
+                        label: context.l10n.messageVideoPlay(fileName),
+                        child: Center(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: overlayBackground,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Icon(
+                                Icons.play_arrow_rounded,
+                                size: 32,
+                                color: overlayForeground,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (video.duration case final duration?)
+                    PositionedDirectional(
+                      start: 8,
+                      bottom: 8,
+                      child: IgnorePointer(
+                        child: _VideoDurationLabel(
+                          duration: duration,
+                          foreground: overlayForeground,
+                          background: overlayBackground,
+                        ),
+                      ),
+                    ),
+                  PositionedDirectional(
+                    top: 4,
+                    end: 4,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: overlayBackground,
+                        shape: BoxShape.circle,
+                      ),
+                      child: _MediaDownloadButton(
+                        roomId: roomId,
+                        source: message.fileSource!,
+                        fileName: message.fileName,
+                        mimeType: message.fileMimeType,
+                        size: message.fileSize,
+                        color: overlayForeground,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (message.body.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _MessageText(
+            text: message.body,
+            formattedText: message.formattedBody,
+            style: bodyStyle,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
+            linkColor: linkColor,
+            selectable: true,
+            trailingInset: bodyTrailingInset,
+            spoilerScope: _textSpoilerScope(message),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _VideoDurationLabel extends StatelessWidget {
+  final Duration duration;
+  final Color foreground;
+  final Color background;
+
+  const _VideoDurationLabel({
+    required this.duration,
+    required this.foreground,
+    required this.background,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Text(
+          formatMediaDuration(duration),
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: foreground,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AudioMessageContent extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
@@ -2665,7 +2914,20 @@ class _AudioMessageContent extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _MessageAudioPlayer(roomId: roomId, message: message),
+        _MessageAudioPlayer(
+          roomId: roomId,
+          message: message,
+          trailing: _MediaDownloadButton(
+            roomId: roomId,
+            source: message.audioSource!,
+            fileName: message.audioFileName,
+            mimeType: message.audioMimeType,
+            size: message.audioSize,
+            color: message.isMe
+                ? Theme.of(context).colorScheme.onPrimary
+                : Theme.of(context).colorScheme.primary,
+          ),
+        ),
         _AudioTranscriptionContent(roomId: roomId, message: message),
         if (message.body.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -2838,7 +3100,14 @@ class _MessageAudioPlayer extends StatefulWidget {
   final String roomId;
   final ChatMessage message;
 
-  const _MessageAudioPlayer({required this.roomId, required this.message});
+  /// Shown beside the player, above any explanation of why it cannot play.
+  final Widget? trailing;
+
+  const _MessageAudioPlayer({
+    required this.roomId,
+    required this.message,
+    this.trailing,
+  });
 
   @override
   State<_MessageAudioPlayer> createState() => _MessageAudioPlayerState();
@@ -2847,12 +3116,12 @@ class _MessageAudioPlayer extends StatefulWidget {
 class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
   static final _MessageAudioRepository _repository =
       _MessageAudioRepository.instance;
-  static final _MessageAudioPlaybackController _playback =
+  static _MessageAudioPlaybackController get _playback =>
       _MessageAudioPlaybackController.instance;
 
   _MessageAudioSubscription? _subscription;
   String? _activeKey;
-  Uint8List? _bytes;
+  String? _path;
   bool _isPending = false;
   bool _isUnavailable = false;
 
@@ -2890,14 +3159,14 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
       _subscription = _repository.watch(key, _handleAudioChanged);
     }
 
-    _bytes = _repository.cachedBytesFor(key);
+    _path = _repository.cachedPathFor(key);
     _isPending = _repository.isPending(key);
     _isUnavailable = _repository.isUnavailable(key);
     if (_isUnavailable) {
       _playback.markLoadFailed(key);
     }
-    if (_bytes != null && _playback.shouldAutoplay(key)) {
-      unawaited(_playCachedBytes(key));
+    if (_path != null && _playback.shouldAutoplay(key)) {
+      unawaited(_playCachedFile(key));
     }
   }
 
@@ -2916,32 +3185,31 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
     }
 
     final key = _repository.buildKey(widget.roomId, audioSource);
-    final bytes = _repository.cachedBytesFor(key) ?? _bytes;
-    if (bytes != null) {
-      await _playback.playBytes(
-        key: key,
-        bytes: bytes,
-        mimeType: widget.message.audioMimeType,
-        fallbackDuration: widget.message.audioDuration,
-      );
+    if (_repository.cachedPathFor(key) != null) {
+      await _playCachedFile(key);
       return;
     }
 
     _playback.requestPlaybackWhenReady(key);
-    _repository.request(roomId: widget.roomId, audioSource: audioSource);
+    _repository.request(roomId: widget.roomId, message: widget.message);
     setState(_syncAudioRequest);
   }
 
-  Future<void> _playCachedBytes(String key) {
-    final bytes = _repository.cachedBytesFor(key) ?? _bytes;
-    if (bytes == null) {
+  /// Asks for the copy again even right after it was fetched, as only that
+  /// leases it to the player.
+  Future<void> _playCachedFile(String key) {
+    final path = _repository.cachedPathFor(key);
+    if (path == null) {
       return Future.value();
     }
-    return _playback.playBytes(
+    final roomId = widget.roomId;
+    final message = widget.message;
+    return _playback.playFile(
       key: key,
-      bytes: bytes,
-      mimeType: widget.message.audioMimeType,
-      fallbackDuration: widget.message.audioDuration,
+      path: path,
+      fallbackDuration: message.audioDuration,
+      leaseFile: () => _repository.lease(roomId: roomId, message: message),
+      onFailed: () => _repository.forget(key),
     );
   }
 
@@ -2958,12 +3226,13 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
             : widget.message.audioDuration;
         final bufferedPosition = isActive
             ? snapshot.bufferedPosition
-            : (_bytes == null ? Duration.zero : duration ?? Duration.zero);
+            : (_path == null ? Duration.zero : duration ?? Duration.zero);
         final isLoading =
-            (isActive && snapshot.isLoading) || (_bytes == null && _isPending);
+            (isActive && snapshot.isLoading) || (_path == null && _isPending);
         final hasError = _isUnavailable || (isActive && snapshot.error != null);
 
-        return _AudioPlayerSurface(
+        final problem = isActive ? snapshot.problem : null;
+        final surface = _AudioPlayerSurface(
           message: widget.message,
           isActive: isActive,
           isPlaying: isActive && snapshot.playing,
@@ -2976,6 +3245,38 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
           onSeek: key == null
               ? null
               : (position) => _playback.seek(key, position),
+        );
+        final trailing = widget.trailing;
+        final player = trailing == null
+            ? surface
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: surface),
+                  trailing,
+                ],
+              );
+        if (problem == null || problem is MediaNotPlayable) {
+          return player;
+        }
+        final colorScheme = Theme.of(context).colorScheme;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            player,
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: PlaybackProblemView(
+                problem: problem,
+                compact: true,
+                color: widget.message.isMe
+                    ? colorScheme.onPrimary
+                    : colorScheme.onSurface,
+              ),
+            ),
+          ],
         );
       },
     );
@@ -3041,6 +3342,16 @@ class _AudioPlayerSurface extends StatelessWidget {
                 height: 42,
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 160),
+                  // Loading can flip back to an icon that has not faded
+                  // out yet; two children with one key would break the
+                  // stack, so only the newest of each is kept.
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.center,
+                    children: {
+                      for (final child in [...previous, ?current])
+                        child.key: child,
+                    }.values.toList(),
+                  ),
                   child: isLoading
                       ? Padding(
                           key: const ValueKey('loading'),
