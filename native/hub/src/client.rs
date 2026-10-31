@@ -19,8 +19,6 @@ mod preview_emoticons;
 mod push;
 mod reaction_shortcodes;
 mod redactions;
-#[cfg(test)]
-mod reply_details_tests;
 mod room_events;
 mod room_latest_message;
 mod room_media_history;
@@ -45,8 +43,6 @@ mod threads;
 mod timeline;
 mod timeline_projection;
 mod timeline_queries;
-#[cfg(test)]
-mod timeline_reconnect_tests;
 pub mod timeline_snapshot;
 #[cfg(test)]
 mod transfer_tests;

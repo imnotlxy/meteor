@@ -1,0 +1,704 @@
+part of 'chat_room_page.dart';
+
+/// Shows a chat room's timeline: the live one, or a focused one loaded
+/// around a message the user jumped to, and keeps the message list, its
+/// scroll position and pagination in step with it.
+mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
+  static const double _jumpToBottomButtonViewportThreshold = 1;
+
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey<_MessageListState> _messageListKey =
+      GlobalKey<_MessageListState>();
+
+  late ChatTimelineSource _liveTimeline;
+  late StreamSubscription<int> _liveTimelineChangesSubscription;
+  late StreamSubscription<TimelineLifecycle> _liveTimelineLifecycleSubscription;
+
+  /// Shown instead of [_liveTimeline] after jumping to a message that was not
+  /// loaded; the live timeline stays open meanwhile, so going back is instant.
+  @override
+  ChatTimelineSource? _focusedTimeline;
+  StreamSubscription<int>? _focusedTimelineChangesSubscription;
+
+  /// Bumped to drop the result of a focused timeline that is still loading.
+  int _focusRequestGeneration = 0;
+
+  /// A focused timeline loaded for a message search result while the search
+  /// page is still open, shown once it closes with that result.
+  _PreparedFocus? _preparedSearchFocus;
+
+  /// Bumped to drop a focused timeline for a search result that is still
+  /// loading once nothing will show it anymore.
+  int _searchFocusGeneration = 0;
+
+  SyncState? _lastSyncState;
+  PinnedMessages? _pinnedMessages;
+  PinnedBannerSelection _pinnedBannerSelection = PinnedBannerSelection.empty;
+
+  /// What the list shows: [_timelineMessages] without the deleted messages
+  /// the user chose to hide.
+  List<ChatMessage> _messages = [];
+
+  /// Everything the shown timeline holds. Replies and drafts are resolved
+  /// against it, so a hidden deleted message still reads as deleted there.
+  @override
+  List<ChatMessage> _timelineMessages = [];
+  bool _showDeletedMessages = true;
+
+  _PendingJump? _pendingJump;
+
+  bool _isLoading = true;
+
+  bool _hasTimelineOpenFailed = false;
+  bool _showJumpToBottomButton = false;
+  late final TimelinePaginationController _pagination =
+      TimelinePaginationController(
+        readViewport: _paginationViewport,
+        onPreviousPageFailed: (error) => showHubErrorSnackBar(
+          context,
+          context.l10n.chatRoomLoadPreviousFailed,
+          asHubException(error),
+          kind: ErrorVisibility.background,
+        ),
+        onNewerPageFailed: (error) => showHubErrorSnackBar(
+          context,
+          context.l10n.chatRoomLoadNewerFailed,
+          asHubException(error),
+          kind: ErrorVisibility.background,
+        ),
+        onCaughtUpWithLive: _returnToLive,
+      )..addListener(_handlePaginationChanged);
+
+  ChatTimelineSource get _timeline => _focusedTimeline ?? _liveTimeline;
+  bool get _isFocused => _focusedTimeline != null;
+
+  int _messageExtentRevision = 0;
+  int _messageDataRevision = 0;
+
+  /// Bumped whenever another timeline instance is shown, as what was
+  /// requested of the previous one no longer applies.
+  int _timelineGeneration = 0;
+
+  MessageSelectionController get _selection;
+  bool get _isThread;
+  void focusComposer();
+  void _openThread(String rootEventId, {String? jumpToEventId});
+  void _requestRoomMembersForReadReceipts();
+  void _markLatestLoadedMessageAsRead();
+
+  Future<void> _openMessageSearch() async {
+    final message = await Navigator.of(context).push<ChatMessage>(
+      MaterialPageRoute(
+        builder: (context) => RoomMessageSearchPage(
+          roomId: widget.roomId,
+          prepareResult: _prepareSearchResult,
+          discardPreparedResult: _discardPreparedSearchFocus,
+        ),
+      ),
+    );
+    final preparedFocus = _preparedSearchFocus;
+    _preparedSearchFocus = null;
+    _searchFocusGeneration++;
+    if (!mounted) {
+      preparedFocus?.timeline.dispose();
+      return;
+    }
+    focusComposer();
+    final eventId = message?.eventId;
+    if (preparedFocus != null && preparedFocus.eventId == eventId) {
+      _focusRequestGeneration++;
+      _showOpenedFocusedTimeline(
+        preparedFocus.timeline,
+        preparedFocus.opening,
+        preparedFocus.eventId,
+      );
+      return;
+    }
+    preparedFocus?.timeline.dispose();
+    if (message == null) {
+      return;
+    }
+    if (eventId != null) {
+      _jumpToEvent(eventId);
+      return;
+    }
+    // Search runs over the live timeline, so results without an event id
+    // (local echoes) can only be found there.
+    _returnToLive();
+    _scrollToJump(_PendingJump.message(message.id));
+  }
+
+  /// Checks a search result while the search page is still open, so one that
+  /// cannot be shown is reported there instead of after the page is gone. A
+  /// result the live timeline no longer holds, e.g. one deleted since, is
+  /// loaded into a focused timeline right away and shown once the page
+  /// closes.
+  Future<bool> _prepareSearchResult(ChatMessage message) async {
+    _discardPreparedSearchFocus();
+    final generation = _searchFocusGeneration;
+    final eventId = message.eventId;
+    final liveMessages = _liveTimeline.readMessages() ?? const <ChatMessage>[];
+    if (eventId == null) {
+      return liveMessages.any((loaded) => loaded.id == message.id);
+    }
+    if (_hasMessageWithEventId(eventId) ||
+        liveMessages.any((loaded) => loaded.eventId == eventId)) {
+      return true;
+    }
+
+    final timeline = widget.timelineFactory(
+      widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+      focusedEventId: eventId,
+    );
+    final FocusedTimelineOpening opening;
+    try {
+      opening = await timeline.open();
+    } on HubException {
+      timeline.dispose();
+      return false;
+    }
+    final loaded = timeline.readMessages();
+    final isShown =
+        opening.threadRootEventId != null ||
+        loaded == null ||
+        loaded.any((message) => message.eventId == eventId);
+    if (!mounted || generation != _searchFocusGeneration || !isShown) {
+      timeline.dispose();
+      return false;
+    }
+    _preparedSearchFocus = _PreparedFocus(eventId, timeline, opening);
+    return true;
+  }
+
+  void _discardPreparedSearchFocus() {
+    _searchFocusGeneration++;
+    _preparedSearchFocus?.timeline.dispose();
+    _preparedSearchFocus = null;
+  }
+
+  /// Shows the message with [eventId] and briefly highlights it.
+  ///
+  /// A message loaded in the shown timeline, or in the live one behind a
+  /// focused timeline, is scrolled to without any request. Any other is
+  /// loaded together with its surroundings into a focused timeline: a single
+  /// `/context` request however old the message is.
+  void _jumpToEvent(String eventId) {
+    _focusRequestGeneration++;
+    if (_hasMessageWithEventId(eventId)) {
+      _scrollToJump(_PendingJump.event(eventId));
+      return;
+    }
+    if (_timelineMessages.any(
+      (message) => message.eventId == eventId && message.isDeleted,
+    )) {
+      return;
+    }
+    final liveMessages = _isFocused ? _liveTimeline.readMessages() : null;
+    if (liveMessages?.any((message) => message.eventId == eventId) ?? false) {
+      _returnToLive(jump: _PendingJump.event(eventId, animate: false));
+      return;
+    }
+    unawaited(_openFocusedTimeline(eventId));
+  }
+
+  Future<void> _openFocusedTimeline(String eventId) async {
+    final generation = _focusRequestGeneration;
+    final timeline = widget.timelineFactory(
+      widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+      focusedEventId: eventId,
+    );
+    final FocusedTimelineOpening opening;
+    try {
+      opening = await timeline.open();
+    } on HubException {
+      timeline.dispose();
+      if (mounted && generation == _focusRequestGeneration) {
+        // A deliberate tap that did nothing needs an answer, but the cause
+        // (offline, no access, deleted) is not actionable here.
+        showErrorSnackBar(
+          context,
+          context.l10n.chatRoomJumpTargetUnavailable,
+          kind: ErrorVisibility.essential,
+        );
+      }
+      return;
+    }
+    if (!mounted || generation != _focusRequestGeneration) {
+      timeline.dispose();
+      return;
+    }
+    _showOpenedFocusedTimeline(timeline, opening, eventId);
+  }
+
+  /// Shows a focused timeline that has finished opening, or, when its event
+  /// turned out to be in a thread, that thread.
+  void _showOpenedFocusedTimeline(
+    ChatTimelineSource timeline,
+    FocusedTimelineOpening opening,
+    String eventId,
+  ) {
+    if (opening.threadRootEventId case final threadRootEventId?) {
+      timeline.dispose();
+      _openThread(threadRootEventId, jumpToEventId: eventId);
+      return;
+    }
+    _showFocusedTimeline(timeline, _PendingJump.event(eventId, animate: false));
+  }
+
+  void _scrollToJump(_PendingJump jump) {
+    _pendingJump = jump;
+    _scrollToPendingJump();
+  }
+
+  void _scrollToPendingJump() {
+    final jump = _pendingJump;
+    if (jump == null) {
+      return;
+    }
+    final message = _messages.where(jump.matches).firstOrNull;
+    if (message == null) {
+      return;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingJump != jump) {
+        return;
+      }
+
+      final didScroll =
+          _messageListKey.currentState?.scrollToMessage(
+            message.id,
+            animate: jump.animate,
+          ) ??
+          false;
+      if (didScroll) {
+        _pendingJump = null;
+      }
+    });
+  }
+
+  void _attachTimeline() {
+    final timeline = widget.timelineFactory(
+      widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    );
+    _liveTimeline = timeline;
+    _liveTimelineChangesSubscription = timeline.changes.listen((_) {
+      if (mounted && identical(timeline, _timeline)) {
+        _refreshMessagesFromSnapshot();
+      }
+    });
+    _liveTimelineLifecycleSubscription = timeline.lifecycle.listen((event) {
+      if (mounted && identical(timeline, _timeline)) {
+        switch (event) {
+          case TimelineReset():
+            _onLiveTimelineReset(timeline);
+          case TimelineReplaced():
+            setState(() => _timelineGeneration++);
+          case TimelineHistoryGap():
+            _onHistoryGap(event);
+        }
+      }
+    });
+    _pagination.reset(timeline, isFocused: false);
+    _showMessagesOf(timeline);
+
+    // The pinned banner belongs to the room; a thread view could not jump to
+    // most of its messages.
+    if (!_isThread) {
+      unawaited(_loadPinnedMessages());
+    }
+    unawaited(
+      timeline.open().then(
+        (_) {
+          if (mounted && identical(timeline, _timeline)) {
+            _refreshMessagesFromSnapshot();
+          }
+        },
+        onError: (Object error) {
+          if (mounted && identical(timeline, _liveTimeline)) {
+            setState(() => _hasTimelineOpenFailed = true);
+            showErrorSnackBar(
+              context,
+              context.l10n.chatRoomOpenTimelineFailed,
+              details: '$error',
+              kind: ErrorVisibility.background,
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  /// Swaps the list over to [timeline]'s messages, which have nothing in
+  /// common with the ones shown before.
+  void _showMessagesOf(
+    ChatTimelineSource timeline, {
+    bool jumpToBottom = false,
+  }) {
+    // The old offset means nothing for the new messages, and out of range
+    // for a shorter list it would make the list bounce back.
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+    }
+    _timelineGeneration++;
+    final messages = timeline.readMessages();
+    if (messages != null) {
+      _applyMessagesSnapshot(messages, jumpToBottom: jumpToBottom);
+    } else if (!_isLoading) {
+      setState(() {
+        _messages = [];
+        _timelineMessages = [];
+        _messageExtentRevision++;
+        _messageDataRevision++;
+        _isLoading = true;
+      });
+    }
+  }
+
+  void _showFocusedTimeline(ChatTimelineSource timeline, _PendingJump jump) {
+    _detachFocusedTimeline();
+    _focusedTimeline = timeline;
+    _focusedTimelineChangesSubscription = timeline.changes.listen((_) {
+      if (mounted && identical(timeline, _timeline)) {
+        _refreshMessagesFromSnapshot();
+      }
+    });
+    _pagination.reset(timeline, isFocused: true);
+    _pendingJump = jump;
+    _showMessagesOf(timeline);
+    _updateJumpToBottomButtonVisibility();
+  }
+
+  /// Drops the focused timeline, if any, and shows the live one again, at
+  /// the newest message unless [jump] says where. A focused timeline still
+  /// loading is abandoned too.
+  @override
+  void _returnToLive({_PendingJump? jump}) {
+    _focusRequestGeneration++;
+    if (!_isFocused) {
+      return;
+    }
+    _detachFocusedTimeline();
+    _pagination.reset(_liveTimeline, isFocused: false);
+    _pendingJump = jump;
+    _showMessagesOf(_liveTimeline, jumpToBottom: jump == null);
+    _updateJumpToBottomButtonVisibility();
+  }
+
+  void _detachFocusedTimeline() {
+    _focusedTimelineChangesSubscription?.cancel();
+    _focusedTimelineChangesSubscription = null;
+    _focusedTimeline?.dispose();
+    _focusedTimeline = null;
+  }
+
+  /// Rust had to rebuild the live timeline from scratch, so whatever
+  /// paginating the previous one learnt about older history no longer holds.
+  void _onLiveTimelineReset(ChatTimelineSource timeline) {
+    setState(() {
+      _pagination.reset(timeline, isFocused: false);
+      _timelineGeneration++;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _pagination.loadPreviousMessagesIfNeeded();
+      }
+    });
+  }
+
+  void _onHistoryGap(TimelineHistoryGap gap) {
+    _pagination.onHistoryGap(
+      filled: gap.filled,
+      reachedStart: gap.reachedStart,
+    );
+  }
+
+  void _reopenTimeline() {
+    setState(() => _hasTimelineOpenFailed = false);
+    _detachTimeline();
+    _attachTimeline();
+  }
+
+  void _onSyncStatus(SyncStatus status) {
+    final recovered =
+        status.state == SyncState.idle && _lastSyncState != SyncState.idle;
+    _lastSyncState = status.state;
+    if (!recovered || !mounted) {
+      return;
+    }
+    if (_hasTimelineOpenFailed) {
+      _reopenTimeline();
+    }
+    _pagination.onSyncRecovered();
+  }
+
+  Future<void> _loadPinnedMessages() async {
+    final roomId = widget.roomId;
+    try {
+      final pinned = await Hub.pinnedMessages(roomId);
+      // A live update may already have delivered a newer list.
+      if (mounted && roomId == widget.roomId && _pinnedMessages == null) {
+        _applyPinnedMessages(pinned);
+      }
+    } on HubException {
+      // The banner appears with the next `pinned_messages` event instead.
+    }
+  }
+
+  void _applyPinnedMessages(PinnedMessages pinned) {
+    setState(() {
+      _pinnedMessages = pinned;
+      _pinnedBannerSelection = _pinnedBannerSelection.update(
+        pinned.newestFirst.map((pinned) => pinned.eventId).toList(),
+      );
+    });
+  }
+
+  void _showNextPinnedMessage() {
+    final selection = _pinnedBannerSelection.next();
+    setState(() => _pinnedBannerSelection = selection);
+    final eventId = selection.selectedEventId;
+    if (eventId != null) {
+      _jumpToPinnedMessage(eventId);
+    }
+  }
+
+  void _jumpToPinnedMessage(String eventId) => _jumpToEvent(eventId);
+
+  Future<void> _openPinnedMessages() async {
+    final pinned = _pinnedMessages;
+    if (pinned == null) {
+      return;
+    }
+    final eventId = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (context) => _PinnedMessagesPage(
+          roomId: widget.roomId,
+          initialPinnedMessages: pinned,
+        ),
+      ),
+    );
+    if (!mounted || eventId == null) {
+      return;
+    }
+    final index = _pinnedBannerSelection.eventIds.indexOf(eventId);
+    if (index >= 0) {
+      setState(() {
+        _pinnedBannerSelection = _pinnedBannerSelection.select(index);
+      });
+    }
+    _jumpToPinnedMessage(eventId);
+  }
+
+  void _detachTimeline() {
+    _focusRequestGeneration++;
+    _detachFocusedTimeline();
+    _liveTimelineChangesSubscription.cancel();
+    _liveTimelineLifecycleSubscription.cancel();
+    _liveTimeline.dispose();
+  }
+
+  void _refreshMessagesFromSnapshot() {
+    final messages = _timeline.readMessages();
+    if (messages != null) {
+      _applyMessagesSnapshot(messages);
+    }
+  }
+
+  /// Swaps in a freshly pulled snapshot. Because unchanged messages keep their
+  /// object identity, the kind of change can be classified cheaply and the
+  /// same follow-up behaviour as the old per-diff handlers is preserved.
+  void _applyMessagesSnapshot(
+    List<ChatMessage> timelineMessages, {
+    bool jumpToBottom = false,
+  }) {
+    final previousTimelineMessages = _timelineMessages;
+    _timelineMessages = timelineMessages;
+    final messages = _showDeletedMessages
+        ? timelineMessages
+        : timelineMessages.where((message) => !message.isDeleted).toList();
+    final change = _classifyMessageListChange(_messages, messages);
+    if (change == _MessageListChange.unchanged && !_isLoading) {
+      // Only hidden deleted messages changed, yet replies and the draft may
+      // point at them.
+      if (!_isSameMessageList(previousTimelineMessages, timelineMessages)) {
+        setState(() => _messageDataRevision++);
+        _resolveDraftTargetFromTimeline();
+      }
+      return;
+    }
+
+    // A focused timeline only grows at the bottom by paginating forwards,
+    // which must not carry the user along.
+    final shouldJumpToBottom =
+        jumpToBottom ||
+        _isLoading ||
+        (!_isFocused && change == _MessageListChange.append && _isNearBottom);
+    setState(() {
+      _messages = messages;
+      _messageDataRevision++;
+      // Older insertions keep every newer message in place; the list detects
+      // the unchanged suffix itself and keeps its measurements.
+      if (change != _MessageListChange.olderInserted) {
+        _messageExtentRevision++;
+      }
+      _isLoading = false;
+    });
+    _selection.syncWith(messages);
+    _resolveDraftTargetFromTimeline();
+    _requestRoomMembersForReadReceipts();
+    _markLatestLoadedMessageAsRead();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      if (shouldJumpToBottom) {
+        _jumpToBottom();
+      }
+      _scrollToPendingJump();
+      _pagination
+        ..loadPreviousMessagesIfNeeded()
+        ..onFocusedTimelineScroll();
+    });
+  }
+
+  static bool _isSameMessageList(
+    List<ChatMessage> previous,
+    List<ChatMessage> next,
+  ) {
+    if (previous.length != next.length) {
+      return false;
+    }
+    for (var index = 0; index < next.length; index++) {
+      if (!identical(previous[index], next[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static _MessageListChange _classifyMessageListChange(
+    List<ChatMessage> previous,
+    List<ChatMessage> next,
+  ) {
+    if (next.length < previous.length) {
+      return _MessageListChange.other;
+    }
+
+    var retained = 0;
+    for (final message in next) {
+      if (retained < previous.length &&
+          identical(message, previous[retained])) {
+        retained++;
+      }
+    }
+    if (retained != previous.length) {
+      return _MessageListChange.other;
+    }
+    if (next.length == previous.length) {
+      return _MessageListChange.unchanged;
+    }
+    if (previous.isNotEmpty && identical(previous.last, next.last)) {
+      return _MessageListChange.olderInserted;
+    }
+    return _MessageListChange.append;
+  }
+
+  void _onScroll() {
+    _updateJumpToBottomButtonVisibility();
+    _pagination.onScroll();
+  }
+
+  TimelineViewport? _paginationViewport() {
+    if (!_scrollController.hasClients || _isLoading) {
+      return null;
+    }
+    final position = _scrollController.position;
+    return TimelineViewport(
+      metrics: position,
+      messageCount: _messages.length,
+      isUserScrolling: position.userScrollDirection != ScrollDirection.idle,
+    );
+  }
+
+  void _handlePaginationChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<bool> _fetchReplyDetails(String replyEventId) =>
+      _timeline.fetchReplyDetails(replyEventId);
+
+  bool _hasMessageWithEventId(String eventId) {
+    return _messages.any((message) => message.eventId == eventId);
+  }
+
+  bool get _isNearBottom {
+    if (!_scrollController.hasClients) {
+      return true;
+    }
+
+    final position = _scrollController.position;
+    return position.pixels <= position.minScrollExtent + 80;
+  }
+
+  void _updateJumpToBottomButtonVisibility() {
+    final shouldShow = _shouldShowJumpToBottomButton;
+    if (shouldShow == _showJumpToBottomButton) {
+      return;
+    }
+
+    setState(() {
+      _showJumpToBottomButton = shouldShow;
+    });
+  }
+
+  /// Always shown on a focused timeline, where it leads back to the latest
+  /// messages even from the bottom of the loaded ones.
+  bool get _shouldShowJumpToBottomButton {
+    if (_isFocused) {
+      return true;
+    }
+    if (!_scrollController.hasClients || _isLoading) {
+      return false;
+    }
+
+    final position = _scrollController.position;
+    final threshold =
+        position.viewportDimension * _jumpToBottomButtonViewportThreshold;
+    return position.pixels - position.minScrollExtent > threshold;
+  }
+
+  void _jumpToBottom() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.jumpTo(_scrollController.position.minScrollExtent);
+    if (_showJumpToBottomButton && !_isFocused) {
+      setState(() {
+        _showJumpToBottomButton = false;
+      });
+    }
+  }
+
+  void _animateToBottom() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+
+    unawaited(
+      _scrollController.animateTo(
+        _scrollController.position.minScrollExtent,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+}
+
+/// How a freshly pulled message snapshot differs from the displayed list.
+enum _MessageListChange { unchanged, append, olderInserted, other }

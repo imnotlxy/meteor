@@ -1,0 +1,432 @@
+//! Building an SDK timeline and mirroring it into the published snapshot.
+
+use super::{
+    RoomTimelineState, TimelineTarget,
+    decryption::{download_missing_room_keys, timeline_items_to_unable_to_decrypt_session_ids},
+    diffs::{
+        MessageProjection, apply_timeline_diffs, timeline_diff_items,
+        timeline_items_to_chat_messages,
+    },
+    reconnect::{
+        CarriedHistory, InheritedMessageIds, rebuild_live_timeline, subscribe_to_event_cache_clears,
+    },
+};
+use crate::client::{
+    backwards_pagination::BackwardsPagination,
+    handled_events::HandledEvents,
+    pinned_messages::{self, pinned_event_id_set},
+    reaction_shortcodes::{resolve_reaction_shortcodes, subscribe_to_resolved_shortcodes},
+    redactions::resolve_redactions,
+    rooms::push_room_summary_update,
+    send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
+    timeline_projection::room_message_permissions,
+    timeline_snapshot::{MessageListDiff, SnapshotItems},
+    typing,
+};
+use crate::dto::ChatMessageData;
+use crate::error::{HubError, HubResult};
+use futures_util::{StreamExt, stream::BoxStream};
+use matrix_sdk::{Client, ruma::OwnedEventId};
+use matrix_sdk_ui::timeline::{Timeline, TimelineReadReceiptTracking, TimelineUniqueId};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::{
+    spawn,
+    sync::{RwLock, mpsc, oneshot},
+};
+use tokio_util::sync::CancellationToken;
+
+/// An SDK timeline with what its event filter saw.
+pub(super) struct BuiltTimeline {
+    pub(super) timeline: Arc<Timeline>,
+    pub(super) handled_events: Arc<HandledEvents>,
+}
+
+impl BuiltTimeline {
+    async fn build(
+        builder: matrix_sdk_ui::timeline::TimelineBuilder,
+    ) -> Result<Self, matrix_sdk_ui::timeline::Error> {
+        let handled_events = Arc::new(HandledEvents::default());
+        let timeline = builder
+            .event_filter(handled_events.filter())
+            .build()
+            .await?;
+        Ok(Self {
+            timeline: Arc::new(timeline),
+            handled_events,
+        })
+    }
+}
+
+pub(super) async fn build_timeline(
+    client: &Client,
+    target: TimelineTarget<'_>,
+    internal_id_prefix: Option<String>,
+) -> HubResult<BuiltTimeline> {
+    let room_id = matrix_sdk::ruma::RoomId::parse(target.room_id)
+        .map_err(|error| HubError::sdk("Invalid room id", &error))?;
+    let room = client
+        .get_room(&room_id)
+        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let mut builder = matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
+        .with_focus(target.focus()?)
+        .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents);
+    if let Some(prefix) = internal_id_prefix {
+        builder = builder.with_internal_id_prefix(prefix);
+    }
+    BuiltTimeline::build(builder)
+        .await
+        .map_err(|error| HubError::sdk("Could not load the timeline", &error))
+}
+
+#[cfg(test)]
+pub(in crate::client) async fn track_live_timeline_for_test(
+    room: &matrix_sdk::Room,
+) -> Arc<RoomTimelineState> {
+    let built = match BuiltTimeline::build(matrix_sdk_ui::timeline::RoomExt::timeline_builder(room))
+        .await
+    {
+        Ok(built) => built,
+        Err(error) => panic!("building the timeline failed: {error:?}"),
+    };
+    track_timeline(
+        built,
+        TimelineTarget::room(room.room_id().as_str()),
+        Tracking::default(),
+    )
+    .await
+}
+
+/// Gives an already built timeline a new identity, e.g. a focused timeline
+/// that turned out to show a thread.
+pub(super) async fn rehome_timeline(
+    room_timeline: &RoomTimelineState,
+    target: TimelineTarget<'_>,
+) -> Arc<RoomTimelineState> {
+    let built = BuiltTimeline {
+        timeline: room_timeline.timeline.clone(),
+        handled_events: room_timeline.handled_events.clone(),
+    };
+    let state = track_timeline(built, target, Tracking::default()).await;
+    if room_timeline.backwards_pagination.reached_start() {
+        state.backwards_pagination.mark_reached_start();
+    }
+    state.reached_end.store(
+        room_timeline.reached_end.load(Ordering::Acquire),
+        Ordering::Release,
+    );
+    state
+}
+
+/// How [`track_timeline`] takes over from what came before it.
+#[derive(Default)]
+pub(super) struct Tracking {
+    pub(super) inherited_ids: InheritedMessageIds,
+    pub(super) carried: CarriedHistory,
+    /// Event cache clears followed since before the timeline was built, so
+    /// none slips by between building and tracking it.
+    pub(super) clears: Option<BoxStream<'static, ()>>,
+    /// Publishes no snapshot once set.
+    pub(super) cancelled: Option<Arc<CancellationToken>>,
+    /// Takes over from another instance under the same key.
+    pub(super) replaces: bool,
+}
+
+fn is_cancelled(cancelled: Option<&CancellationToken>) -> bool {
+    cancelled.is_some_and(CancellationToken::is_cancelled)
+}
+
+fn shown_messages(
+    prefix: &[ChatMessageData],
+    messages: &[ChatMessageData],
+) -> Vec<ChatMessageData> {
+    prefix.iter().chain(messages).cloned().collect()
+}
+
+/// Brings the snapshot, which shows `prefix` ahead of the timeline's own
+/// `messages`, up to date with `diffs` of those. Returns whether it changed.
+fn update_snapshot(
+    snapshot_items: &mut SnapshotItems,
+    carried: &CarriedHistory,
+    prefix: &mut Vec<ChatMessageData>,
+    messages: &[ChatMessageData],
+    diffs: &[MessageListDiff],
+) -> bool {
+    let next_prefix = carried.prefix(messages);
+    let resets = diffs
+        .iter()
+        .any(|diff| matches!(diff, MessageListDiff::Reset(_)));
+    if next_prefix != *prefix || (resets && !prefix.is_empty()) {
+        *prefix = next_prefix;
+        snapshot_items.reset(&shown_messages(prefix, messages));
+        return true;
+    }
+    for diff in diffs {
+        snapshot_items.apply(prefix.len(), diff);
+    }
+    !diffs.is_empty()
+}
+
+/// Mirrors the timeline into `ChatMessageData` and publishes it as the
+/// snapshot of `target`'s key whenever it changes.
+pub(super) async fn track_timeline(
+    built: BuiltTimeline,
+    target: TimelineTarget<'_>,
+    tracking: Tracking,
+) -> Arc<RoomTimelineState> {
+    let BuiltTimeline {
+        timeline,
+        handled_events,
+    } = built;
+    let Tracking {
+        inherited_ids,
+        carried,
+        clears,
+        cancelled,
+        replaces,
+    } = tracking;
+    let closed = cancelled
+        .as_deref()
+        .map_or_else(CancellationToken::new, CancellationToken::child_token);
+    let carried = Arc::new(carried);
+    let room = timeline.room().clone();
+    let room_id = target.room_id.to_owned();
+    let key = target.key();
+    let is_live_main = target.is_live_main();
+    let (initial_items, mut timeline_stream) = timeline.subscribe().await;
+    let mut room_info_stream = room.subscribe_info();
+    let mut send_queue_pause_changes = subscribe_to_send_queue_pause_changes();
+    let mut event_cache_clears = match clears {
+        Some(clears) => clears,
+        None => subscribe_to_event_cache_clears(&room, target).await,
+    };
+    let mut items = initial_items.into_iter().collect::<Vec<_>>();
+    let mut permissions = room_message_permissions(&room).await;
+    let mut pinned_event_ids = pinned_event_id_set(&room);
+    let mut send_queue_paused = is_send_queue_paused(&room);
+    let own_user_id = room.own_user_id().to_owned();
+    let mut resolved_shortcodes = subscribe_to_resolved_shortcodes(room.room_id());
+    resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref), &closed);
+    resolve_redactions(&room, items.iter().map(AsRef::as_ref)).await;
+    let initial_messages = timeline_items_to_chat_messages(
+        &items,
+        &MessageProjection {
+            permissions,
+            own_user_id: &own_user_id,
+            pinned_event_ids: &pinned_event_ids,
+            send_queue_paused,
+            inherited_ids: &inherited_ids,
+        },
+    );
+    let mut prefix = carried.prefix(&initial_messages);
+    let initial_shown = shown_messages(&prefix, &initial_messages);
+    let mut snapshot_items = if inherited_ids.is_empty() {
+        SnapshotItems::from_messages(&initial_shown)
+    } else {
+        SnapshotItems::continuing(&key, &initial_shown)
+    };
+    if !is_cancelled(cancelled.as_deref()) {
+        if replaces {
+            crate::ffi::events::timeline_replaced(&key);
+        }
+        snapshot_items.publish(&key);
+    }
+    let messages = Arc::new(RwLock::new(initial_messages));
+    let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
+        timeline_items_to_unable_to_decrypt_session_ids(&items),
+    ));
+    let stream_messages = messages.clone();
+    let stream_unable_to_decrypt_session_ids = unable_to_decrypt_session_ids.clone();
+    let stream_room = room.clone();
+    let stream_room_id = room_id.clone();
+    let stream_key = key.clone();
+    let stream_own_user_id = own_user_id.clone();
+    let (projection_flushes, mut flush_requests) =
+        mpsc::unbounded_channel::<oneshot::Sender<Option<TimelineUniqueId>>>();
+    let stream_thread_root_event_id = target.thread_root_event_id.map(str::to_owned);
+    let stream_timeline = timeline.clone();
+    let stream_carried = carried.clone();
+    let stream_closed = closed.clone();
+
+    let subscription = spawn(async move {
+        let mut shortcodes_resolved = false;
+        loop {
+            let diffs = tokio::select! {
+                // Biased so a flush is answered only once every diff that is
+                // already waiting has been applied, and so a clear is seen
+                // before the diffs the timeline derives from it.
+                biased;
+                Some(()) = event_cache_clears.next() => {
+                    let shown = shown_messages(&prefix, &stream_messages.read().await);
+                    spawn(rebuild_live_timeline(
+                        stream_room_id.clone(),
+                        stream_thread_root_event_id.clone(),
+                        stream_timeline.clone(),
+                        shown,
+                    ));
+                    // Dart keeps the history shown so far until the rebuilt
+                    // timeline replaces it, instead of the cleared cache.
+                    break;
+                }
+                diffs = timeline_stream.next() => match diffs {
+                    Some(diffs) => diffs,
+                    None => break,
+                },
+                room_info = room_info_stream.next() => {
+                    if room_info.is_none() {
+                        break;
+                    }
+                    Vec::new()
+                }
+                pause_change = send_queue_pause_changes.changed() => {
+                    if pause_change.is_err() {
+                        break;
+                    }
+                    Vec::new()
+                }
+                resolved = resolved_shortcodes.changed() => {
+                    if resolved.is_err() {
+                        break;
+                    }
+                    shortcodes_resolved = true;
+                    Vec::new()
+                }
+                Some(flushed) = flush_requests.recv() => {
+                    // A pagination flushes, and may have loaded what carried
+                    // messages stood in for without changing the shown ones.
+                    let changed = update_snapshot(
+                        &mut snapshot_items,
+                        &stream_carried,
+                        &mut prefix,
+                        &stream_messages.read().await,
+                        &[],
+                    );
+                    if changed && !is_cancelled(cancelled.as_deref()) {
+                        snapshot_items.publish(&stream_key);
+                    }
+                    let _ = flushed.send(items.first().map(|item| item.unique_id().clone()));
+                    continue;
+                }
+            };
+            // Pins, power levels and a paused send queue change flags on
+            // messages the diffs don't touch, so those are re-projected as a
+            // whole.
+            let next_permissions = room_message_permissions(&stream_room).await;
+            let next_pinned_event_ids = pinned_event_id_set(&stream_room);
+            let next_send_queue_paused = is_send_queue_paused(&stream_room);
+            // A redaction the event cache had not applied yet when its message
+            // was projected is named only now, so the shown message changes
+            // without a diff.
+            let resolved_redactions = resolve_redactions(
+                &stream_room,
+                items
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .chain(timeline_diff_items(&diffs)),
+            )
+            .await;
+            let needs_reprojection = std::mem::take(&mut shortcodes_resolved)
+                || next_permissions != permissions
+                || next_pinned_event_ids != pinned_event_ids
+                || next_send_queue_paused != send_queue_paused
+                || items.iter().any(|item| {
+                    item.as_event()
+                        .and_then(|event| event.event_id())
+                        .is_some_and(|event_id| resolved_redactions.contains(event_id))
+                });
+            permissions = next_permissions;
+            pinned_event_ids = next_pinned_event_ids;
+            send_queue_paused = next_send_queue_paused;
+            if diffs.is_empty() && !needs_reprojection {
+                continue;
+            }
+            resolve_reaction_shortcodes(&stream_room, timeline_diff_items(&diffs), &stream_closed);
+            let snapshot_changed = {
+                let mut messages = stream_messages.write().await;
+                let projection = MessageProjection {
+                    permissions,
+                    own_user_id: &stream_own_user_id,
+                    pinned_event_ids: &pinned_event_ids,
+                    send_queue_paused,
+                    inherited_ids: &inherited_ids,
+                };
+                let mut message_diffs =
+                    apply_timeline_diffs(&mut items, &mut messages, diffs, &projection);
+                if needs_reprojection {
+                    let reprojected = timeline_items_to_chat_messages(&items, &projection);
+                    if reprojected != *messages {
+                        *messages = reprojected.clone();
+                        message_diffs = vec![MessageListDiff::Reset(reprojected)];
+                    }
+                }
+                update_snapshot(
+                    &mut snapshot_items,
+                    &stream_carried,
+                    &mut prefix,
+                    &messages,
+                    &message_diffs,
+                )
+            };
+            {
+                let mut unable_to_decrypt_session_ids =
+                    stream_unable_to_decrypt_session_ids.write().await;
+                *unable_to_decrypt_session_ids =
+                    timeline_items_to_unable_to_decrypt_session_ids(&items);
+            }
+
+            if snapshot_changed && !is_cancelled(cancelled.as_deref()) {
+                snapshot_items.publish(&stream_key);
+            }
+
+            if is_live_main {
+                push_room_summary_update(&stream_room_id).await;
+            }
+        }
+    });
+
+    let has_unable_to_decrypt_messages = !unable_to_decrypt_session_ids.read().await.is_empty();
+    let pinned_messages = pinned_messages::PinnedMessagesCache::default();
+    let pinned_messages_subscription = is_live_main.then(|| {
+        pinned_messages::spawn_pinned_messages_task(
+            room.clone(),
+            messages.clone(),
+            pinned_messages.clone(),
+        )
+    });
+    let typing_follower = is_live_main.then(|| typing::follow_room_typing(&room));
+    let room_timeline = Arc::new(RoomTimelineState {
+        timeline,
+        handled_events,
+        closed,
+        messages,
+        unable_to_decrypt_session_ids,
+        is_downloading_room_keys: AtomicBool::new(false),
+        backwards_pagination: BackwardsPagination::default(),
+        live_thread_root_event_id: target
+            .focused_event_id
+            .is_none()
+            .then_some(target.thread_root_event_id)
+            .flatten()
+            .and_then(|root| OwnedEventId::try_from(root).ok()),
+        carried,
+        projection_flushes,
+        reached_end: AtomicBool::new(target.focused_event_id.is_none()),
+        is_paginating_forwards: AtomicBool::new(false),
+        pinned_messages,
+        subscription,
+        pinned_messages_subscription,
+        typing_follower: std::sync::Mutex::new(typing_follower),
+    });
+    // The SDK also downloads missing keys from backup on its own, but only
+    // logs failures; doing it here lets the chat explain why messages stay
+    // undecryptable.
+    if has_unable_to_decrypt_messages {
+        let room_timeline = room_timeline.clone();
+        spawn(async move {
+            let _ = download_missing_room_keys(&room_timeline).await;
+        });
+    }
+    room_timeline
+}

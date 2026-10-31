@@ -7,15 +7,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
+
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 Map<String, Object?> _room(String id, String name) => {
@@ -79,37 +79,6 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-class _FakeTimeline implements ChatTimelineSource {
-  final StreamController<int> _changes = StreamController.broadcast();
-
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async => true;
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
-
-  @override
-  List<ChatMessage>? readMessages() => const [];
-
-  @override
-  void dispose() {}
-}
-
 /// Runs the real room list, with its chat rooms, against a fake native layer
 /// to check that shortcuts keep working as rooms open, close and change
 /// layout.
@@ -136,7 +105,7 @@ void main() {
             coordinator: NotificationCoordinator(settings: settings),
             child: RoomListPage(
               timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  _FakeTimeline(),
+                  FakeTimeline(),
             ),
           ),
         ),

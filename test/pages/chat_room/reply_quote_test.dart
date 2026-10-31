@@ -8,12 +8,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
 
 const _roomId = '!room:localhost';
 const _replyEventId = r'$reply';
@@ -60,31 +61,18 @@ final _ancientMessage = ThreadEventPreview(
   timestamp: DateTime(2020),
 );
 
-/// A room whose start is loaded and whose only message replies to a message
-/// that isn't, as if it were thousands of messages back.
-class _FakeTimeline implements ChatTimelineSource {
+class _FakeTimeline extends FakeTimeline {
   _FakeTimeline(this.details);
 
   ChatReplyDetails details;
   final List<String> fetchedReplies = [];
-  int loadPreviousCalls = 0;
 
   /// Makes [fetchReplyDetails] fail, as when the timeline is gone.
   bool failFetching = false;
 
   /// What the SDK reports once [fetchReplyDetails] was called.
   ChatReplyDetails? fetchedDetails;
-  final StreamController<int> _changes = StreamController.broadcast();
   int _revision = 0;
-
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  final StreamController<TimelineLifecycle> _lifecycle =
-      StreamController.broadcast();
 
   /// What [fetchReplyDetails] says about whether the timeline holds the
   /// reply.
@@ -93,23 +81,8 @@ class _FakeTimeline implements ChatTimelineSource {
   /// Holds [fetchReplyDetails] back until completed.
   Future<void>? fetchGate;
 
-  @override
-  Stream<TimelineLifecycle> get lifecycle => _lifecycle.stream;
-
   /// Another instance took over, e.g. one rebuilt after a reconnect.
-  void replace() => _lifecycle.add(const TimelineReplaced(_roomId));
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async {
-    loadPreviousCalls++;
-    return true;
-  }
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
+  void replace() => emitLifecycle(const TimelineReplaced(_roomId));
 
   @override
   Future<bool> fetchReplyDetails(String replyEventId) async {
@@ -128,7 +101,8 @@ class _FakeTimeline implements ChatTimelineSource {
 
   void update(ChatReplyDetails details) {
     this.details = details;
-    _changes.add(++_revision);
+    _revision++;
+    notifyChanged();
   }
 
   @override
@@ -144,9 +118,6 @@ class _FakeTimeline implements ChatTimelineSource {
       replyDetails: details,
     ),
   ];
-
-  @override
-  void dispose() {}
 }
 
 void main() {

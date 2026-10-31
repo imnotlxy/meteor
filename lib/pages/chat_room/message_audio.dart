@@ -1,0 +1,826 @@
+part of 'chat_room_page.dart';
+
+@visibleForTesting
+Widget audioMessageContentForTesting({
+  required String roomId,
+  required ChatMessage message,
+}) => _AudioMessageContent(
+  roomId: roomId,
+  message: message,
+  bodyStyle: const TextStyle(),
+);
+
+/// Forgets every voice message's file and starts over with a new player, so
+/// each test starts from nothing; [resolveProblem] stands in for asking
+/// GStreamer. Call it outside a test's fake clock, e.g. in `setUp`.
+@visibleForTesting
+Future<void> resetVoicePlaybackForTesting({
+  PlaybackProblemResolver resolveProblem = PlaybackProblem.forFile,
+}) async {
+  _MessageAudioRepository.instance.clear();
+  final previous = _MessageAudioPlaybackController.instance;
+  previous.stop();
+  _MessageAudioPlaybackController.instance = _MessageAudioPlaybackController._()
+    ..resolveProblem = resolveProblem;
+  // The old player may be waiting on a test clock that no longer runs, so
+  // its disposal is not awaited.
+  unawaited(previous._player.dispose());
+}
+
+class _AudioMessageContent extends StatelessWidget {
+  final String roomId;
+  final ChatMessage message;
+  final TextStyle bodyStyle;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
+  final Color? linkColor;
+  final double? bodyTrailingInset;
+
+  const _AudioMessageContent({
+    required this.roomId,
+    required this.message,
+    required this.bodyStyle,
+    this.onMentionTap,
+    this.mentionColor,
+    this.linkColor,
+    this.bodyTrailingInset,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _MessageAudioPlayer(
+          roomId: roomId,
+          message: message,
+          trailing: _MediaDownloadButton(
+            roomId: roomId,
+            source: message.audioSource!,
+            fileName: message.audioFileName,
+            mimeType: message.audioMimeType,
+            size: message.audioSize,
+            color: message.isMe
+                ? Theme.of(context).colorScheme.onPrimary
+                : Theme.of(context).colorScheme.primary,
+          ),
+        ),
+        _AudioTranscriptionContent(roomId: roomId, message: message),
+        if (message.body.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _MessageText(
+            text: message.body,
+            formattedText: message.formattedBody,
+            style: bodyStyle,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
+            linkColor: linkColor,
+            selectable: true,
+            trailingInset: bodyTrailingInset,
+            spoilerScope: _textSpoilerScope(message),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _AudioTranscriptionContent extends StatefulWidget {
+  final String roomId;
+  final ChatMessage message;
+
+  const _AudioTranscriptionContent({
+    required this.roomId,
+    required this.message,
+  });
+
+  @override
+  State<_AudioTranscriptionContent> createState() =>
+      _AudioTranscriptionContentState();
+}
+
+class _AudioTranscriptionContentState
+    extends State<_AudioTranscriptionContent> {
+  static final _MessageAudioTranscriptionRepository _repository =
+      _MessageAudioTranscriptionRepository.instance;
+
+  _MessageAudioSubscription? _subscription;
+  String? _activeKey;
+  _AudioTranscriptionSnapshot _snapshot = _AudioTranscriptionSnapshot.idle;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncSubscription();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AudioTranscriptionContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.message.audioSource != widget.message.audioSource) {
+      _syncSubscription();
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _syncSubscription() {
+    final audioSource = widget.message.audioSource;
+    if (audioSource == null) {
+      return;
+    }
+
+    final key = _MessageAudioRepository.instance.buildKey(
+      widget.roomId,
+      audioSource,
+    );
+    if (_activeKey != key) {
+      _subscription?.cancel();
+      _activeKey = key;
+      _subscription = _repository.watch(key, _handleTranscriptionChanged);
+    }
+    _snapshot = _repository.snapshotFor(key);
+  }
+
+  void _handleTranscriptionChanged() {
+    if (!mounted) {
+      return;
+    }
+
+    setState(_syncSubscription);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_snapshot.status == _AudioTranscriptionStatus.idle) {
+      return const SizedBox.shrink();
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    final isMe = widget.message.isMe;
+    final foreground = isMe ? colorScheme.onPrimary : colorScheme.onSurface;
+    final subtleForeground = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.76)
+        : colorScheme.onSurfaceVariant;
+    final dividerColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.18)
+        : colorScheme.outlineVariant.withValues(alpha: 0.72);
+    final isLoading = _snapshot.status == _AudioTranscriptionStatus.loading;
+    final isError = _snapshot.status == _AudioTranscriptionStatus.error;
+    final body = _snapshot.text ?? _snapshot.message(context.l10n) ?? '';
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Divider(height: 1, thickness: 1, color: dividerColor),
+              const SizedBox(height: 9),
+              Row(
+                children: [
+                  if (isLoading)
+                    SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: subtleForeground,
+                      ),
+                    )
+                  else
+                    Icon(
+                      isError
+                          ? Icons.info_outline_rounded
+                          : Icons.auto_awesome_rounded,
+                      size: 16,
+                      color: subtleForeground,
+                    ),
+                  const SizedBox(width: 6),
+                  Text(
+                    isError
+                        ? context.l10n.transcriptionUnavailable
+                        : context.l10n.transcriptionTitle,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: subtleForeground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                body,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: foreground, height: 1.35),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageAudioPlayer extends StatefulWidget {
+  final String roomId;
+  final ChatMessage message;
+
+  /// Shown beside the player, above any explanation of why it cannot play.
+  final Widget? trailing;
+
+  const _MessageAudioPlayer({
+    required this.roomId,
+    required this.message,
+    this.trailing,
+  });
+
+  @override
+  State<_MessageAudioPlayer> createState() => _MessageAudioPlayerState();
+}
+
+class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
+  static final _MessageAudioRepository _repository =
+      _MessageAudioRepository.instance;
+  static _MessageAudioPlaybackController get _playback =>
+      _MessageAudioPlaybackController.instance;
+
+  _MessageAudioSubscription? _subscription;
+  String? _activeKey;
+  String? _path;
+  bool _isPending = false;
+  bool _isUnavailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncAudioRequest();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageAudioPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId ||
+        oldWidget.message.audioSource != widget.message.audioSource) {
+      _syncAudioRequest();
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _syncAudioRequest() {
+    final audioSource = widget.message.audioSource;
+    if (audioSource == null) {
+      return;
+    }
+
+    final key = _repository.buildKey(widget.roomId, audioSource);
+    if (_activeKey != key) {
+      _subscription?.cancel();
+      _activeKey = key;
+      _subscription = _repository.watch(key, _handleAudioChanged);
+    }
+
+    _path = _repository.cachedPathFor(key);
+    _isPending = _repository.isPending(key);
+    _isUnavailable = _repository.isUnavailable(key);
+    if (_isUnavailable) {
+      _playback.markLoadFailed(key);
+    }
+    if (_path != null && _playback.shouldAutoplay(key)) {
+      unawaited(_playCachedFile(key));
+    }
+  }
+
+  void _handleAudioChanged() {
+    if (!mounted) {
+      return;
+    }
+
+    setState(_syncAudioRequest);
+  }
+
+  Future<void> _togglePlayback() async {
+    final audioSource = widget.message.audioSource;
+    if (audioSource == null) {
+      return;
+    }
+
+    final key = _repository.buildKey(widget.roomId, audioSource);
+    if (_repository.cachedPathFor(key) != null) {
+      await _playCachedFile(key);
+      return;
+    }
+
+    _playback.requestPlaybackWhenReady(key);
+    _repository.request(roomId: widget.roomId, message: widget.message);
+    setState(_syncAudioRequest);
+  }
+
+  /// Asks for the copy again even right after it was fetched, as only that
+  /// leases it to the player.
+  Future<void> _playCachedFile(String key) {
+    final path = _repository.cachedPathFor(key);
+    if (path == null) {
+      return Future.value();
+    }
+    final roomId = widget.roomId;
+    final message = widget.message;
+    return _playback.playFile(
+      key: key,
+      path: path,
+      fallbackDuration: message.audioDuration,
+      leaseFile: () => _repository.lease(roomId: roomId, message: message),
+      onFailed: () => _repository.forget(key),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<_AudioPlaybackSnapshot>(
+      valueListenable: _playback.snapshot,
+      builder: (context, snapshot, _) {
+        final key = _activeKey;
+        final isActive = key != null && snapshot.activeKey == key;
+        final position = isActive ? snapshot.position : Duration.zero;
+        final duration = isActive
+            ? snapshot.duration ?? widget.message.audioDuration
+            : widget.message.audioDuration;
+        final bufferedPosition = isActive
+            ? snapshot.bufferedPosition
+            : (_path == null ? Duration.zero : duration ?? Duration.zero);
+        final isLoading =
+            (isActive && snapshot.isLoading) || (_path == null && _isPending);
+        final hasError = _isUnavailable || (isActive && snapshot.error != null);
+
+        final problem = isActive ? snapshot.problem : null;
+        final surface = _AudioPlayerSurface(
+          message: widget.message,
+          isActive: isActive,
+          isPlaying: isActive && snapshot.playing,
+          isLoading: isLoading,
+          hasError: hasError,
+          position: position,
+          bufferedPosition: bufferedPosition,
+          duration: duration,
+          onTogglePlayback: _togglePlayback,
+          onSeek: key == null
+              ? null
+              : (position) => _playback.seek(key, position),
+        );
+        final trailing = widget.trailing;
+        final player = trailing == null
+            ? surface
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: surface),
+                  trailing,
+                ],
+              );
+        if (problem == null || problem is MediaNotPlayable) {
+          return player;
+        }
+        final colorScheme = Theme.of(context).colorScheme;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            player,
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: PlaybackProblemView(
+                problem: problem,
+                compact: true,
+                color: widget.message.isMe
+                    ? colorScheme.onPrimary
+                    : colorScheme.onSurface,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _AudioPlayerSurface extends StatelessWidget {
+  final ChatMessage message;
+  final bool isActive;
+  final bool isPlaying;
+  final bool isLoading;
+  final bool hasError;
+  final Duration position;
+  final Duration bufferedPosition;
+  final Duration? duration;
+  final VoidCallback onTogglePlayback;
+  final ValueChanged<Duration>? onSeek;
+
+  const _AudioPlayerSurface({
+    required this.message,
+    required this.isActive,
+    required this.isPlaying,
+    required this.isLoading,
+    required this.hasError,
+    required this.position,
+    required this.bufferedPosition,
+    required this.duration,
+    required this.onTogglePlayback,
+    required this.onSeek,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isMe = message.isMe;
+    final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
+    final subtleForeground = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.76)
+        : colorScheme.onSurfaceVariant;
+    final trackColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.22)
+        : colorScheme.primary.withValues(alpha: 0.18);
+    final bufferedColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.36)
+        : colorScheme.primary.withValues(alpha: 0.32);
+    final buttonColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.16)
+        : colorScheme.primaryContainer;
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: buttonColor,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: hasError ? null : onTogglePlayback,
+              child: SizedBox(
+                width: 42,
+                height: 42,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 160),
+                  // Loading can flip back to an icon that has not faded
+                  // out yet; two children with one key would break the
+                  // stack, so only the newest of each is kept.
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.center,
+                    children: {
+                      for (final child in [...previous, ?current])
+                        child.key: child,
+                    }.values.toList(),
+                  ),
+                  child: isLoading
+                      ? Padding(
+                          key: const ValueKey('loading'),
+                          padding: const EdgeInsets.all(11),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: foreground,
+                          ),
+                        )
+                      : Icon(
+                          key: ValueKey(hasError ? 'error' : isPlaying),
+                          hasError
+                              ? Icons.error_outline_rounded
+                              : isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: foreground,
+                          size: 26,
+                        ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _AudioProgressSlider(
+                  position: position,
+                  bufferedPosition: bufferedPosition,
+                  duration: duration,
+                  waveformSamples: message.audioWaveform,
+                  activeColor: foreground,
+                  bufferedColor: bufferedColor,
+                  inactiveColor: trackColor,
+                  onSeek: hasError ? null : onSeek,
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Icon(
+                      message.isVoiceMessage
+                          ? Icons.mic_none_rounded
+                          : Icons.graphic_eq_rounded,
+                      size: 14,
+                      color: subtleForeground,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      hasError
+                          ? context.l10n.audioUnableToLoad
+                          : isLoading
+                          ? context.l10n.audioLoading
+                          : _formatAudioTime(position, duration),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: subtleForeground,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AudioProgressSlider extends StatefulWidget {
+  final Duration position;
+  final Duration bufferedPosition;
+  final Duration? duration;
+  final List<int> waveformSamples;
+  final Color activeColor;
+  final Color bufferedColor;
+  final Color inactiveColor;
+  final ValueChanged<Duration>? onSeek;
+  final double height;
+
+  const _AudioProgressSlider({
+    required this.position,
+    required this.bufferedPosition,
+    required this.duration,
+    required this.waveformSamples,
+    required this.activeColor,
+    required this.bufferedColor,
+    required this.inactiveColor,
+    required this.onSeek,
+    this.height = 28,
+  });
+
+  @override
+  State<_AudioProgressSlider> createState() => _AudioProgressSliderState();
+}
+
+class _AudioProgressSliderState extends State<_AudioProgressSlider> {
+  double? _dragValue;
+
+  void _updateDragValue(Offset localPosition, double width) {
+    if (widget.onSeek == null || width <= 0) {
+      return;
+    }
+
+    final duration = widget.duration;
+    final maxMillis = duration?.inMilliseconds ?? 1;
+    final safeMaxMillis = maxMillis <= 0 ? 1.0 : maxMillis.toDouble();
+    final fraction = (localPosition.dx / width).clamp(0.0, 1.0).toDouble();
+    setState(() => _dragValue = fraction * safeMaxMillis);
+  }
+
+  void _commitDragValue() {
+    final value = _dragValue;
+    if (widget.onSeek == null || value == null) {
+      return;
+    }
+
+    setState(() => _dragValue = null);
+    widget.onSeek!(Duration(milliseconds: value.round()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = widget.duration;
+    final maxMillis = duration?.inMilliseconds ?? 1;
+    final safeMaxMillis = maxMillis <= 0 ? 1.0 : maxMillis.toDouble();
+    final positionMillis =
+        (_dragValue ?? widget.position.inMilliseconds.toDouble())
+            .clamp(0.0, safeMaxMillis)
+            .toDouble();
+    final progressFraction = positionMillis / safeMaxMillis;
+    final bufferedFraction =
+        widget.bufferedPosition.inMilliseconds.clamp(0, safeMaxMillis.toInt()) /
+        safeMaxMillis;
+    final canSeek = widget.onSeek != null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 0.0;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: canSeek
+              ? (details) {
+                  _updateDragValue(details.localPosition, width);
+                  _commitDragValue();
+                }
+              : null,
+          onHorizontalDragStart: canSeek
+              ? (details) => _updateDragValue(details.localPosition, width)
+              : null,
+          onHorizontalDragUpdate: canSeek
+              ? (details) => _updateDragValue(details.localPosition, width)
+              : null,
+          onHorizontalDragEnd: canSeek ? (_) => _commitDragValue() : null,
+          onHorizontalDragCancel: canSeek
+              ? () => setState(() => _dragValue = null)
+              : null,
+          child: SizedBox(
+            height: widget.height,
+            child: CustomPaint(
+              painter: _AudioWaveProgressPainter(
+                progressFraction: progressFraction,
+                bufferedFraction: bufferedFraction,
+                waveformSamples: widget.waveformSamples,
+                activeColor: widget.activeColor,
+                bufferedColor: widget.bufferedColor,
+                inactiveColor: widget.inactiveColor,
+                enabled: canSeek,
+              ),
+              size: Size.infinite,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AudioWaveProgressPainter extends CustomPainter {
+  final double progressFraction;
+  final double bufferedFraction;
+  final List<int> waveformSamples;
+  final Color activeColor;
+  final Color bufferedColor;
+  final Color inactiveColor;
+  final bool enabled;
+
+  const _AudioWaveProgressPainter({
+    required this.progressFraction,
+    required this.bufferedFraction,
+    required this.waveformSamples,
+    required this.activeColor,
+    required this.bufferedColor,
+    required this.inactiveColor,
+    required this.enabled,
+  });
+
+  static const double _minPillarHeight = 5;
+  static const double _maxPillarHeight = 17;
+  static const double _pillarWidth = 3.2;
+  static const double _pillarGap = 3.6;
+  static const double _thumbRadius = 5;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) {
+      return;
+    }
+
+    final progress = progressFraction.clamp(0.0, 1.0).toDouble();
+    final buffered = bufferedFraction.clamp(0.0, 1.0).toDouble();
+    final progressX = size.width * progress;
+    final bufferedX = size.width * buffered;
+    final centerY = size.height / 2;
+    final inactivePaint = Paint()..color = inactiveColor;
+    final bufferedPaint = Paint()..color = bufferedColor;
+    final activePaint = Paint()..color = activeColor;
+
+    _drawWavePillars(canvas, size, inactivePaint, 0, size.width);
+    if (bufferedX > 0) {
+      _drawWavePillars(canvas, size, bufferedPaint, 0, bufferedX);
+    }
+    if (progressX > 0) {
+      _drawWavePillars(canvas, size, activePaint, 0, progressX);
+    }
+
+    final thumbPaint = Paint()
+      ..color = enabled ? activeColor : activeColor.withValues(alpha: 0.72)
+      ..style = PaintingStyle.fill;
+    final thumbStrokePaint = Paint()
+      ..color = activeColor.withValues(alpha: 0.22)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+
+    canvas.drawCircle(
+      Offset(progressX, centerY),
+      _thumbRadius + 2,
+      thumbStrokePaint,
+    );
+    canvas.drawCircle(Offset(progressX, centerY), _thumbRadius, thumbPaint);
+  }
+
+  void _drawWavePillars(
+    Canvas canvas,
+    Size size,
+    Paint paint,
+    double startX,
+    double endX,
+  ) {
+    final clippedEndX = endX.clamp(0.0, size.width).toDouble();
+    if (clippedEndX <= startX) {
+      return;
+    }
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(startX, 0, clippedEndX, size.height));
+
+    final centerY = size.height / 2;
+    final step = _pillarWidth + _pillarGap;
+    final count = math.max(1, (size.width / step).ceil());
+    for (var index = 0; index <= count; index++) {
+      final x = count == 0 ? 0.0 : size.width * index / count;
+      final normalized = size.width <= 0 ? 0.0 : x / size.width;
+      final heightFactor = _heightFactorFor(normalized);
+      final pillarHeight =
+          _minPillarHeight +
+          (_maxPillarHeight - _minPillarHeight) * heightFactor;
+      final rect = Rect.fromCenter(
+        center: Offset(x, centerY),
+        width: _pillarWidth,
+        height: pillarHeight,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(999)),
+        paint,
+      );
+    }
+
+    canvas.restore();
+  }
+
+  double _heightFactorFor(double normalized) {
+    if (waveformSamples.isEmpty) {
+      final wave = math.sin(normalized * math.pi * 5.2);
+      final overtone = math.sin(normalized * math.pi * 13.0 + 0.8);
+      final forwardLift = 0.16 + normalized * 0.2;
+      return (0.58 + wave * 0.22 + overtone * 0.13 + forwardLift)
+          .clamp(0.0, 1.0)
+          .toDouble();
+    }
+
+    if (waveformSamples.length == 1) {
+      return _normalizeAmplitude(waveformSamples.first);
+    }
+
+    final samplePosition = normalized * (waveformSamples.length - 1);
+    final lowerIndex = samplePosition.floor();
+    final upperIndex = math.min(lowerIndex + 1, waveformSamples.length - 1);
+    final mix = samplePosition - lowerIndex;
+    final lower = _normalizeAmplitude(waveformSamples[lowerIndex]);
+    final upper = _normalizeAmplitude(waveformSamples[upperIndex]);
+    return lower + (upper - lower) * mix;
+  }
+
+  double _normalizeAmplitude(int amplitude) {
+    final normalized = (amplitude.clamp(0, 1024) / 1024).toDouble();
+    return math.max(0.08, math.pow(normalized, 0.72).toDouble());
+  }
+
+  @override
+  bool shouldRepaint(covariant _AudioWaveProgressPainter oldDelegate) {
+    return oldDelegate.progressFraction != progressFraction ||
+        oldDelegate.bufferedFraction != bufferedFraction ||
+        oldDelegate.waveformSamples != waveformSamples ||
+        oldDelegate.activeColor != activeColor ||
+        oldDelegate.bufferedColor != bufferedColor ||
+        oldDelegate.inactiveColor != inactiveColor ||
+        oldDelegate.enabled != enabled;
+  }
+}
+
+String _formatAudioTime(Duration position, Duration? duration) {
+  final total = duration;
+  if (total == null || total == Duration.zero) {
+    return formatMediaDuration(position);
+  }
+  return '${formatMediaDuration(position)} / ${formatMediaDuration(total)}';
+}

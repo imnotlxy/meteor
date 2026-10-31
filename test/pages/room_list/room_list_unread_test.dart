@@ -7,14 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
+
 import 'package:meteor/services/notification_coordinator.dart';
 
 Map<String, Object?> _room(
@@ -125,37 +125,6 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-class _FakeTimeline implements ChatTimelineSource {
-  final StreamController<int> _changes = StreamController.broadcast();
-
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async => true;
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
-
-  @override
-  List<ChatMessage>? readMessages() => const [];
-
-  @override
-  void dispose() {}
-}
-
 /// Checks the room list's unread, mention and direct filters and the manual
 /// unread mark against a fake native layer, in both layouts.
 void main() {
@@ -184,7 +153,7 @@ void main() {
             coordinator: NotificationCoordinator(settings: settings),
             child: RoomListPage(
               timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  _FakeTimeline(),
+                  FakeTimeline(),
             ),
           ),
         ),

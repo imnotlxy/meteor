@@ -8,11 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
+
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:record/record.dart';
 
@@ -133,53 +134,26 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-class _FakeTimeline implements ChatTimelineSource {
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => const Stream.empty();
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async => true;
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
-
-  @override
-  List<ChatMessage>? readMessages() => [
-    ChatMessage(
-      id: 'id0',
-      eventId: r'$event0',
-      senderId: '@bob:localhost',
-      senderName: 'bob',
-      body: 'hello',
-      timestamp: DateTime(2026, 10, 30),
-    ),
-    ChatMessage(
-      id: 'id1',
-      eventId: _ownEventId,
-      senderId: '@me:localhost',
-      senderName: 'me',
-      body: 'original',
-      timestamp: DateTime(2026, 10, 30, 1),
-      isMe: true,
-      canEdit: true,
-    ),
-  ];
-
-  @override
-  void dispose() {}
-}
+List<ChatMessage> _timelineMessages() => [
+  ChatMessage(
+    id: 'id0',
+    eventId: r'$event0',
+    senderId: '@bob:localhost',
+    senderName: 'bob',
+    body: 'hello',
+    timestamp: DateTime(2026, 10, 30),
+  ),
+  ChatMessage(
+    id: 'id1',
+    eventId: _ownEventId,
+    senderId: '@me:localhost',
+    senderName: 'me',
+    body: 'original',
+    timestamp: DateTime(2026, 10, 30, 1),
+    isMe: true,
+    canEdit: true,
+  ),
+];
 
 Future<void> _openRoom(
   WidgetTester tester,
@@ -212,7 +186,7 @@ Future<void> _openRoom(
           roomName: 'Room',
           threadRootEventId: threadRootEventId,
           timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              _FakeTimeline(),
+              FakeTimeline(messages: _timelineMessages()),
         ),
       ),
     ),

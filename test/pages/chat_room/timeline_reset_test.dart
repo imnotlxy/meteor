@@ -8,10 +8,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
 
 const _roomId = '!room:localhost';
 
@@ -62,45 +63,20 @@ ChatMessage _message(int index) => ChatMessage(
 const _messageCount = 30;
 const _replyIndex = _messageCount - 1;
 
-/// The live timeline of a room with [_messageCount] messages, of which the
-/// newest replies to the oldest. Each backwards pagination shows ten more.
-class _FakeTimeline implements ChatTimelineSource {
+class _FakeTimeline extends FakeTimeline {
   int oldestShown = _messageCount - 10;
-  int loadPreviousCalls = 0;
 
   /// Holds [loadPrevious] back until completed.
   Future<void>? loadPreviousGate;
-
-  final StreamController<int> _changes = StreamController.broadcast();
-  final StreamController<TimelineLifecycle> _lifecycle =
-      StreamController.broadcast();
-
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => _lifecycle.stream;
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
 
   @override
   Future<bool> loadPrevious(int limit) async {
     loadPreviousCalls++;
     await loadPreviousGate;
     oldestShown = (oldestShown - 10).clamp(0, _messageCount);
-    _changes.add(loadPreviousCalls);
+    notifyChanged();
     return oldestShown == 0;
   }
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
 
   @override
   List<ChatMessage>? readMessages() => [
@@ -111,19 +87,16 @@ class _FakeTimeline implements ChatTimelineSource {
   /// with only the newest messages.
   void reset({required int oldestShown}) {
     this.oldestShown = oldestShown;
-    _changes.add(-1);
-    _lifecycle.add(const TimelineReset(_roomId));
+    notifyChanged();
+    emitLifecycle(const TimelineReset(_roomId));
   }
 
   /// Loading back the history a rebuilt timeline carries over failed
   /// ([filled] false), or it is loaded now.
   void historyGap({required bool filled, bool reachedStart = false}) =>
-      _lifecycle.add(
+      emitLifecycle(
         TimelineHistoryGap(_roomId, filled: filled, reachedStart: reachedStart),
       );
-
-  @override
-  void dispose() {}
 }
 
 void main() {

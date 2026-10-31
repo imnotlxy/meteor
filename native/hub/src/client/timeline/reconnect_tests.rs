@@ -5,7 +5,7 @@
 //! handed out to commands, its pagination and the published snapshot), so the
 //! tests hold for any way of rebuilding it.
 
-use super::{
+use crate::client::{
     messages::send_room_message,
     session::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests, run_in_session},
     slow_event_store::SlowEventLookup,

@@ -8,10 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
 
 const _roomId = '!room:localhost';
 
@@ -70,45 +70,12 @@ ChatMessage _message(int index) => _messages.putIfAbsent(
   ),
 );
 
-/// After a reconnect, Rust shows the history loaded before it followed by
-/// the newest messages, and fills the gap between them once it has loaded
-/// the messages missed meanwhile.
-class _FakeTimeline implements ChatTimelineSource {
-  List<int> shown = [for (var i = 0; i < _shownBefore; i++) i];
-  final StreamController<int> _changes = StreamController.broadcast();
-  int _revision = 0;
+class _FakeTimeline extends FakeTimeline {
+  _FakeTimeline()
+    : super(messages: [for (var i = 0; i < _shownBefore; i++) _message(i)]);
 
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async => true;
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
-
-  @override
-  List<ChatMessage>? readMessages() => [for (final i in shown) _message(i)];
-
-  void show(List<int> shown) {
-    this.shown = shown;
-    _changes.add(++_revision);
-  }
-
-  @override
-  void dispose() {}
+  void show(List<int> shown) =>
+      replaceMessages([for (final i in shown) _message(i)]);
 }
 
 void main() {

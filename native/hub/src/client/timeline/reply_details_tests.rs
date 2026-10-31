@@ -1,7 +1,7 @@
 //! A reply quotes its replied-to message from a single `/event` request, no
 //! matter how far back in the room that message is.
 
-use super::{
+use crate::client::{
     session::{MAIN_SESSION_TESTS, replace_client_for_tests},
     test_homeserver::{Requests, Route, routed_client, text_event},
     timeline::{TimelineTarget, fetch_reply_details, remove_room_timeline, try_ensure_timeline},

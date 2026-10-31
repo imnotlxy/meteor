@@ -77,7 +77,7 @@ class NativeTimeline implements ChatTimelineSource {
   bool _opened = false;
   Map<int, ChatMessage> _decodedByRevision = {};
 
-  /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline.rs`.
+  /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline/mod.rs`.
   static String _key(
     String roomId,
     String? threadRootEventId,

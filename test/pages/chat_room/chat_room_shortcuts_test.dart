@@ -13,7 +13,9 @@ import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
+
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 const _roomId = '!shortcuts:localhost';
@@ -52,73 +54,39 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-class _FakeTimeline implements ChatTimelineSource {
-  final StreamController<int> _changes = StreamController.broadcast();
-
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async => true;
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
-
-  @override
-  List<ChatMessage>? readMessages() => [
-    ChatMessage(
-      id: 'id0',
-      eventId: r'$event0',
-      senderId: '@bob:localhost',
-      senderName: 'bob',
-      body: 'hello',
-      timestamp: DateTime(2026, 10, 30, 12),
-    ),
-  ];
-
-  @override
-  void dispose() {}
-}
+List<ChatMessage> _timelineMessages() => [
+  ChatMessage(
+    id: 'id0',
+    eventId: r'$event0',
+    senderId: '@bob:localhost',
+    senderName: 'bob',
+    body: 'hello',
+    timestamp: DateTime(2026, 10, 30, 12),
+  ),
+];
 
 /// A focused timeline whose opening the test finishes, recording whether
 /// the page released it.
-class _PendingFocusedTimeline extends _FakeTimeline {
-  @override
-  final String focusedEventId;
-  final Completer<FocusedTimelineOpening> opening = Completer();
-  bool isDisposed = false;
+class _PendingFocusedTimeline extends FakeTimeline {
+  _PendingFocusedTimeline(String focusedEventId)
+    : super(
+        focusedEventId: focusedEventId,
+        messages: [
+          ChatMessage(
+            id: focusedEventId,
+            eventId: focusedEventId,
+            senderId: '@bob:localhost',
+            senderName: 'bob',
+            body: 'old',
+            timestamp: DateTime(2026, 10, 1),
+          ),
+        ],
+      );
 
-  _PendingFocusedTimeline(this.focusedEventId);
+  final Completer<FocusedTimelineOpening> opening = Completer();
 
   @override
   Future<FocusedTimelineOpening> open() => opening.future;
-
-  @override
-  List<ChatMessage>? readMessages() => [
-    ChatMessage(
-      id: focusedEventId,
-      eventId: focusedEventId,
-      senderId: '@bob:localhost',
-      senderName: 'bob',
-      body: 'old',
-      timestamp: DateTime(2026, 10, 1),
-    ),
-  ];
-
-  @override
-  void dispose() => isDisposed = true;
 }
 
 /// Runs the real chat room under the app's shortcut bindings, standing in
@@ -159,7 +127,7 @@ void main() {
               focusComposerOnOpen: true,
               timelineFactory: (roomId, {threadRootEventId, focusedEventId}) {
                 if (focusedEventId == null) {
-                  return _FakeTimeline();
+                  return FakeTimeline(messages: _timelineMessages());
                 }
                 final timeline = _PendingFocusedTimeline(focusedEventId);
                 focusedTimelines.add(timeline);

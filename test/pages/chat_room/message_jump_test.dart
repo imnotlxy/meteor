@@ -8,10 +8,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
 
 const _roomId = '!room:localhost';
 
@@ -84,15 +85,13 @@ Map<String, Object?> _searchHit(String eventId) => {
   'audioWaveform': <Object>[],
 };
 
-class _FakeTimeline implements ChatTimelineSource {
+class _FakeTimeline extends FakeTimeline {
   _FakeTimeline(
-    this.messages, {
-    this.focusedEventId,
+    List<ChatMessage> messages, {
+    super.focusedEventId,
     this.newerPages = const [],
     this.newerPagesGate,
-  });
-
-  List<ChatMessage> messages;
+  }) : super(messages: messages);
 
   /// Pages [loadNext] appends, oldest first.
   final List<List<ChatMessage>> newerPages;
@@ -100,33 +99,14 @@ class _FakeTimeline implements ChatTimelineSource {
   /// Holds [loadNext] back until completed.
   final Future<void>? newerPagesGate;
   int loadNextCalls = 0;
-  bool isDisposed = false;
-  final StreamController<int> _changes = StreamController.broadcast();
-
-  @override
-  final String? focusedEventId;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async => true;
 
   @override
   Future<bool> loadNext(int limit) async {
     await newerPagesGate;
     if (loadNextCalls < newerPages.length) {
       final last = messages.last;
-      messages = [
+      loadNextCalls++;
+      replaceMessages([
         ...messages.take(messages.length - 1),
         ChatMessage(
           id: last.id,
@@ -136,18 +116,11 @@ class _FakeTimeline implements ChatTimelineSource {
           body: last.body,
           timestamp: last.timestamp,
         ),
-        ...newerPages[loadNextCalls],
-      ];
-      _changes.add(++loadNextCalls);
+        ...newerPages[loadNextCalls - 1],
+      ]);
     }
     return loadNextCalls == newerPages.length;
   }
-
-  @override
-  List<ChatMessage>? readMessages() => messages;
-
-  @override
-  void dispose() => isDisposed = true;
 }
 
 ChatMessage _message(int index, {String? body, String? replyTo}) => ChatMessage(

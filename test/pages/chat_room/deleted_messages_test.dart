@@ -8,10 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/native/native_timeline.dart';
+
+import '../../support/fake_timeline.dart';
 
 const _roomId = '!deleted:localhost';
 
@@ -48,49 +48,6 @@ class _FakeNative extends MeteorNative {
       bytes: null,
     );
   }
-}
-
-class _FakeTimeline implements ChatTimelineSource {
-  _FakeTimeline(this.messages);
-
-  List<ChatMessage> messages;
-  int reads = 0;
-  final StreamController<int> _changes = StreamController.broadcast();
-
-  void replaceMessages(List<ChatMessage> next) {
-    messages = next;
-    _changes.add(next.length);
-  }
-
-  @override
-  String? get focusedEventId => null;
-
-  @override
-  Stream<int> get changes => _changes.stream;
-
-  @override
-  Stream<TimelineLifecycle> get lifecycle => const Stream.empty();
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) async => true;
-
-  @override
-  Future<FocusedTimelineOpening> open() async => const FocusedTimelineOpening();
-
-  @override
-  Future<bool> loadPrevious(int limit) async => true;
-
-  @override
-  Future<bool> loadNext(int limit) async => true;
-
-  @override
-  List<ChatMessage>? readMessages() {
-    reads++;
-    return messages;
-  }
-
-  @override
-  void dispose() {}
 }
 
 final _messages = [
@@ -147,7 +104,7 @@ void main() {
     addTearDown(tester.view.reset);
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
-    final timeline = _FakeTimeline(_messages);
+    final timeline = FakeTimeline(messages: _messages);
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
@@ -201,7 +158,7 @@ void main() {
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
     await tester.runAsync(() => settings.setShowDeletedMessages(false));
-    final timeline = _FakeTimeline([_messages[0], _messages[2]]);
+    final timeline = FakeTimeline(messages: [_messages[0], _messages[2]]);
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,

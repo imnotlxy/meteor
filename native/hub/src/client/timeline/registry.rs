@@ -1,0 +1,453 @@
+//! The registry of open timelines: creating, handing out, and closing them.
+
+use super::{
+    RoomTimelineState, TimelineTarget, is_room_timeline_key,
+    retention::{MainTimelineRetention, evict_stale_main_timelines},
+    tracking::{Tracking, build_timeline, rehome_timeline, track_timeline},
+};
+use crate::client::{
+    reaction_shortcodes::clear_reaction_shortcodes,
+    redactions::clear_redactions,
+    session::{
+        check_issuing_session, current_client, current_session, is_same_session, issuing_session,
+    },
+    sync::subscribe_to_room,
+    timeline_snapshot, typing,
+};
+use crate::dto::{ChatMessageData, FocusedTimelineData};
+use crate::error::{ErrorCode, HubError, HubResult};
+use futures_util::future::{BoxFuture, FutureExt, Shared};
+use matrix_sdk::{Client, ruma::OwnedEventId};
+use matrix_sdk_ui::timeline::Timeline;
+use once_cell::sync::Lazy;
+use std::{collections::HashMap, sync::Arc};
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
+
+/// Keyed by [`TimelineTarget::key`], so a room's main timeline, its open
+/// thread timelines and any focused timelines live side by side.
+pub(super) static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
+    Lazy::new(|| RwLock::new(HashMap::new()));
+
+pub(super) enum RoomTimelineEntry {
+    Ready(Arc<RoomTimelineState>),
+    Creating(TimelineCreation),
+}
+
+pub(super) struct TimelineCreation {
+    pub(super) client: Arc<Client>,
+    pub(super) timeline: Shared<BoxFuture<'static, HubResult<Arc<RoomTimelineState>>>>,
+    /// Set once the session that started the creation ended; a cancelled
+    /// creation publishes nothing. Also tells this creation apart from a
+    /// later one under the same key.
+    pub(super) cancelled: Arc<CancellationToken>,
+}
+
+impl TimelineCreation {
+    pub(super) fn cancel(&self) {
+        self.cancelled.cancel();
+    }
+}
+
+pub(super) fn timeline_session_ended() -> HubError {
+    HubError::new(
+        ErrorCode::SessionEnded,
+        "The session the timeline was opened in has ended",
+    )
+}
+
+pub(in crate::client) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData> {
+    let timeline = {
+        let timelines = ROOM_TIMELINES.read().await;
+        match timelines.get(room_id) {
+            Some(RoomTimelineEntry::Ready(timeline)) => Some(timeline.clone()),
+            _ => None,
+        }
+    }?;
+    // The room list keeps previewing the latest message that is still there.
+    timeline
+        .messages
+        .read()
+        .await
+        .iter()
+        .rev()
+        .find(|message| message.redaction.is_none())
+        .cloned()
+}
+
+pub(in crate::client) async fn cached_latest_event_id(room_id: &str) -> Option<OwnedEventId> {
+    let timeline = {
+        let timelines = ROOM_TIMELINES.read().await;
+        match timelines.get(room_id) {
+            Some(RoomTimelineEntry::Ready(timeline)) => Some(timeline.clone()),
+            _ => None,
+        }
+    }?;
+    timeline.timeline.latest_event_id().await
+}
+
+pub(in crate::client) async fn clear_room_timelines() {
+    let mut timelines = ROOM_TIMELINES.write().await;
+    for (_, entry) in timelines.drain() {
+        match entry {
+            RoomTimelineEntry::Ready(timeline) => timeline.abort_subscriptions(),
+            RoomTimelineEntry::Creating(creation) => creation.cancel(),
+        }
+    }
+    drop(timelines);
+    MainTimelineRetention::lock().clear(current_session());
+    crate::client::threads::clear_thread_lists().await;
+    crate::client::rooms::clear_locally_read_events().await;
+    typing::forget_typing_users();
+    clear_reaction_shortcodes();
+    clear_redactions();
+    timeline_snapshot::clear();
+}
+
+pub(in crate::client) async fn remove_room_timeline(room_id: &str) {
+    MainTimelineRetention::lock().forget(room_id);
+    let removed_keys = {
+        let mut timelines = ROOM_TIMELINES.write().await;
+        let keys = timelines
+            .keys()
+            .filter(|key| is_room_timeline_key(room_id, key))
+            .cloned()
+            .collect::<Vec<_>>();
+        for key in &keys {
+            if let Some(RoomTimelineEntry::Ready(timeline)) = timelines.remove(key) {
+                timeline.abort_subscriptions();
+            }
+        }
+        keys
+    };
+    timeline_snapshot::remove(room_id);
+    for key in removed_keys {
+        timeline_snapshot::remove(&key);
+    }
+}
+
+/// Drops a thread or focused timeline once its view no longer shows it. The
+/// room's live main timeline is only released here; it stays alive for the
+/// room list until [`MainTimelineRetention`] evicts it.
+pub async fn close_timeline(target: TimelineTarget<'_>) {
+    if target.is_live_main() {
+        let mut retention = MainTimelineRetention::lock();
+        let current = current_session();
+        retention.close(
+            target.room_id,
+            issuing_session().unwrap_or(current),
+            current,
+        );
+        return;
+    }
+    // The view that opened it went away with its session; the next session
+    // may have opened the same room since.
+    if check_issuing_session().is_err() {
+        return;
+    }
+    let key = target.key();
+    let entry = ROOM_TIMELINES.write().await.remove(&key);
+    if let Some(RoomTimelineEntry::Ready(timeline)) = entry {
+        timeline.abort_subscriptions();
+    }
+    timeline_snapshot::remove(&key);
+}
+
+/// Creates the room timeline if needed so that a snapshot is published for
+/// synchronous reads from Dart, and subscribes to the room so sliding sync
+/// delivers its full recent timeline while it is open.
+///
+/// Every successful or failed open of a live main timeline must be paired
+/// with a [`close_timeline`] once the view goes away.
+pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
+    if target.is_live_main() {
+        let mut retention = MainTimelineRetention::lock();
+        let current = current_session();
+        retention.open(
+            target.room_id,
+            issuing_session().unwrap_or(current),
+            current,
+        );
+    }
+    let room_id = matrix_sdk::ruma::RoomId::parse(target.room_id).ok();
+    // Kept until the timeline holds its own, so typing that arrives with the
+    // subscription's first sync while the timeline is still being built is
+    // not missed.
+    let _typing_follower = match &room_id {
+        Some(room_id) if target.is_live_main() => live_room(room_id)
+            .await
+            .map(|room| typing::follow_room_typing(&room)),
+        _ => None,
+    };
+    check_issuing_session()?;
+    if let Some(room_id) = &room_id {
+        subscribe_to_room(room_id).await;
+    }
+    if !target.is_live_main() {
+        return try_ensure_timeline(target).await.map(|_| ());
+    }
+    let opened = try_ensure_timeline(target).await.map(|_| ());
+    evict_stale_main_timelines().await;
+    opened
+}
+
+/// Loads the timeline around `target.focused_event_id` with one `/context`
+/// request and publishes its snapshot.
+///
+/// In a room's main view, an event that belongs to a thread can only be shown
+/// in that thread's view. Its root is returned instead, and the already
+/// loaded timeline is kept as the thread's focused timeline so the thread view
+/// opens it without another request.
+pub async fn open_focused_timeline(target: TimelineTarget<'_>) -> HubResult<FocusedTimelineData> {
+    let Some(focused_event_id) = target.focused_event_id else {
+        return Err(HubError::invalid("No event to focus on"));
+    };
+    let room_timeline = try_ensure_timeline(target).await?;
+    if target.thread_root_event_id.is_some() || !room_timeline.timeline.is_threaded() {
+        return Ok(FocusedTimelineData::default());
+    }
+
+    let thread_root_event_id = match OwnedEventId::try_from(focused_event_id) {
+        Ok(event_id) => room_timeline
+            .timeline
+            .item_by_event_id(&event_id)
+            .await
+            .and_then(|item| item.content().thread_root()),
+        Err(_) => None,
+    };
+    let key = target.key();
+    if let Some(RoomTimelineEntry::Ready(timeline)) = ROOM_TIMELINES.write().await.remove(&key) {
+        timeline.abort_subscriptions();
+    }
+    timeline_snapshot::remove(&key);
+    let Some(thread_root_event_id) = thread_root_event_id else {
+        return Err(HubError::not_found("The event's thread could not be found"));
+    };
+    let thread_target = TimelineTarget {
+        thread_root_event_id: Some(thread_root_event_id.as_str()),
+        ..target
+    };
+    let thread_timeline = rehome_timeline(&room_timeline, thread_target).await;
+    ROOM_TIMELINES.write().await.insert(
+        thread_target.key(),
+        RoomTimelineEntry::Ready(thread_timeline),
+    );
+    Ok(FocusedTimelineData {
+        thread_root_event_id: Some(thread_root_event_id.to_string()),
+    })
+}
+
+pub(in crate::client) async fn ensure_room_timeline(
+    room_id: &str,
+) -> Option<Arc<RoomTimelineState>> {
+    ensure_timeline(TimelineTarget::room(room_id)).await
+}
+
+pub(in crate::client) async fn ensure_timeline(
+    target: TimelineTarget<'_>,
+) -> Option<Arc<RoomTimelineState>> {
+    try_ensure_timeline(target).await.ok()
+}
+
+/// The cached timeline of `target`, or a newly built one, bound to the client
+/// of the running command's session: a timeline of another session is never
+/// handed out, so nothing sent through it can go out as another account.
+pub(in crate::client) async fn try_ensure_timeline(
+    target: TimelineTarget<'_>,
+) -> HubResult<Arc<RoomTimelineState>> {
+    let client = current_client().await?;
+    let key = target.key();
+    let (creation, cancelled) = {
+        let mut timelines = ROOM_TIMELINES.write().await;
+        match timelines.get(&key) {
+            Some(RoomTimelineEntry::Ready(timeline)) if is_bound_to(timeline, &client) => {
+                return Ok(timeline.clone());
+            }
+            Some(RoomTimelineEntry::Creating(creation))
+                if Arc::ptr_eq(&creation.client, &client) =>
+            {
+                (creation.timeline.clone(), creation.cancelled.clone())
+            }
+            _ => {
+                check_issuing_session()?;
+                let cancelled = Arc::new(CancellationToken::new());
+                let timeline = create_room_timeline(
+                    client.clone(),
+                    target.room_id.to_owned(),
+                    target.thread_root_event_id.map(str::to_owned),
+                    target.focused_event_id.map(str::to_owned),
+                    cancelled.clone(),
+                )
+                .boxed()
+                .shared();
+                let replaced = timelines.insert(
+                    key.clone(),
+                    RoomTimelineEntry::Creating(TimelineCreation {
+                        client: client.clone(),
+                        timeline: timeline.clone(),
+                        cancelled: cancelled.clone(),
+                    }),
+                );
+                match replaced {
+                    Some(RoomTimelineEntry::Ready(stale)) => stale.abort_subscriptions(),
+                    Some(RoomTimelineEntry::Creating(stale)) => stale.cancel(),
+                    None => {}
+                }
+                (timeline, cancelled)
+            }
+        }
+    };
+
+    let timeline = settle_creation(&key, &client, &cancelled, creation.await).await?;
+    // A rebuild this command waited for may have outlived the session.
+    check_issuing_session()?;
+    Ok(timeline)
+}
+
+/// Publishes a finished creation under `key` unless something else replaced
+/// it meanwhile, in which case that is handed out instead.
+pub(super) async fn settle_creation(
+    key: &str,
+    client: &Arc<Client>,
+    cancelled: &Arc<CancellationToken>,
+    timeline: HubResult<Arc<RoomTimelineState>>,
+) -> HubResult<Arc<RoomTimelineState>> {
+    let mut timelines = ROOM_TIMELINES.write().await;
+    match timelines.get(key) {
+        Some(RoomTimelineEntry::Ready(existing)) if is_bound_to(existing, client) => {
+            Ok(existing.clone())
+        }
+        Some(RoomTimelineEntry::Creating(creation))
+            if Arc::ptr_eq(&creation.cancelled, cancelled) =>
+        {
+            if let Ok(timeline) = &timeline {
+                timelines.insert(key.to_owned(), RoomTimelineEntry::Ready(timeline.clone()));
+            } else {
+                timelines.remove(key);
+            }
+            timeline
+        }
+        _ => timeline,
+    }
+}
+
+fn is_bound_to(timeline: &RoomTimelineState, client: &Client) -> bool {
+    is_same_session(&timeline.timeline.room().client(), client)
+}
+
+async fn live_room(room_id: &matrix_sdk::ruma::RoomId) -> Option<matrix_sdk::Room> {
+    current_client().await.ok()?.get_room(room_id)
+}
+
+async fn create_room_timeline(
+    client: Arc<Client>,
+    room_id: String,
+    thread_root_event_id: Option<String>,
+    focused_event_id: Option<String>,
+    cancelled: Arc<CancellationToken>,
+) -> HubResult<Arc<RoomTimelineState>> {
+    let target = TimelineTarget {
+        room_id: &room_id,
+        thread_root_event_id: thread_root_event_id.as_deref(),
+        focused_event_id: focused_event_id.as_deref(),
+    };
+    let built = build_timeline(&client, target, None).await?;
+    let tracking = Tracking {
+        cancelled: Some(cancelled.clone()),
+        ..Tracking::default()
+    };
+    let room_timeline = track_timeline(built, target, tracking).await;
+    if cancelled.is_cancelled() {
+        return Err(timeline_session_ended());
+    }
+    Ok(room_timeline)
+}
+
+/// The ready timeline under `key` once it is `timeline`'s, waiting for a
+/// creation in progress: a clear the timeline saw before it was published
+/// still needs its rebuild.
+pub(super) async fn settled_timeline(
+    key: &str,
+    timeline: &Arc<Timeline>,
+    client: &Arc<Client>,
+) -> Option<Arc<RoomTimelineState>> {
+    loop {
+        let creation = match ROOM_TIMELINES.read().await.get(key) {
+            Some(RoomTimelineEntry::Ready(current))
+                if Arc::ptr_eq(&current.timeline, timeline) && is_bound_to(current, client) =>
+            {
+                return Some(current.clone());
+            }
+            Some(RoomTimelineEntry::Creating(creation))
+                if Arc::ptr_eq(&creation.client, client) =>
+            {
+                creation.timeline.clone()
+            }
+            _ => return None,
+        };
+        let _ = creation.await;
+    }
+}
+
+pub(super) async fn is_current_timeline(key: &str, room_timeline: &Arc<RoomTimelineState>) -> bool {
+    matches!(
+        ROOM_TIMELINES.read().await.get(key),
+        Some(RoomTimelineEntry::Ready(current)) if Arc::ptr_eq(current, room_timeline)
+    )
+}
+
+/// Whether another timeline took over from `room_timeline` under `key`, or is
+/// being built to, as opposed to it still being there or having been closed.
+pub(super) async fn is_replaced_timeline(
+    key: &str,
+    room_timeline: &Arc<RoomTimelineState>,
+) -> bool {
+    match ROOM_TIMELINES.read().await.get(key) {
+        Some(RoomTimelineEntry::Ready(current)) => !Arc::ptr_eq(current, room_timeline),
+        Some(RoomTimelineEntry::Creating(_)) => true,
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A timeline left behind by the previous account, e.g. one whose
+    /// creation finished after the switch cleared the cache.
+    #[tokio::test]
+    async fn a_cached_timeline_of_another_session_is_never_handed_out() {
+        use crate::client::{
+            session::{MAIN_SESSION_TESTS, replace_client_for_tests},
+            test_homeserver::{RECORDED_ROOM_ID, recorded_client},
+            timeline::track_live_timeline_for_test,
+        };
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let (previous, _) = recorded_client("PREVIOUS").await;
+        let (next, _) = recorded_client("NEXT").await;
+        let next = Arc::new(next);
+        let room_id = match matrix_sdk::ruma::RoomId::parse(RECORDED_ROOM_ID) {
+            Ok(room_id) => room_id,
+            Err(error) => panic!("invalid room id: {error:?}"),
+        };
+        let Some(room) = previous.get_room(&room_id) else {
+            panic!("the synced room is missing");
+        };
+        let left_behind = track_live_timeline_for_test(&room).await;
+        ROOM_TIMELINES.write().await.insert(
+            RECORDED_ROOM_ID.to_owned(),
+            RoomTimelineEntry::Ready(left_behind),
+        );
+        replace_client_for_tests(Some(next.clone())).await;
+
+        let handed_out = ensure_room_timeline(RECORDED_ROOM_ID).await;
+
+        remove_room_timeline(RECORDED_ROOM_ID).await;
+        replace_client_for_tests(None).await;
+        let Some(handed_out) = handed_out else {
+            panic!("no timeline was handed out");
+        };
+        assert!(is_bound_to(&handed_out, &next));
+        assert!(!is_bound_to(&handed_out, &previous));
+    }
+}
