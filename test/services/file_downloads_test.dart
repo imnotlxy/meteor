@@ -104,6 +104,24 @@ void main() {
   FileDownload of(FileDownloads downloads) =>
       unlistened(downloads)..addListener(noop);
 
+  /// An export ends by deleting its temporary file, real file I/O that can
+  /// take longer than any fixed number of event-queue turns.
+  Future<void> exportEnded(FileDownload download) async {
+    while (download.stage == FileDownloadStage.exporting) {
+      final changed = Completer<void>();
+      void complete() {
+        if (!changed.isCompleted) {
+          changed.complete();
+        }
+      }
+
+      download.addListener(complete);
+      await changed.future;
+      download.removeListener(complete);
+    }
+    await pumpEventQueue();
+  }
+
   setUp(() {
     store = TransferStore.forTesting();
     native = _FakeNative();
@@ -214,7 +232,7 @@ void main() {
     expect(exported, isEmpty);
 
     store.apply(_download(TransferPhase.completed));
-    await pumpEventQueue();
+    await exportEnded(download);
 
     expect(exported, ['video']);
     expect(download.stage, FileDownloadStage.exported);
@@ -229,7 +247,7 @@ void main() {
     File(destinations.single).writeAsStringSync('video');
 
     store.apply(_download(TransferPhase.completed));
-    await pumpEventQueue();
+    await exportEnded(download);
 
     expect(download.stage, FileDownloadStage.notSaved);
     expect(File(destinations.single).existsSync(), isFalse);
@@ -339,7 +357,7 @@ void main() {
       expect(native.commands, isEmpty);
 
       exporting.complete(true);
-      await pumpEventQueue();
+      await exportEnded(download);
       expect(store.transfers.single.phase, TransferPhase.completed);
     });
 
@@ -352,7 +370,7 @@ void main() {
         File(destinations.single).writeAsStringSync('video');
 
         store.apply(_download(TransferPhase.completed));
-        await pumpEventQueue();
+        await exportEnded(download);
 
         expect(download.stage, FileDownloadStage.notSaved);
         expect(native.commands, ['transfer_dismiss download:1']);
@@ -370,7 +388,7 @@ void main() {
         File(destinations.single).writeAsStringSync('video');
 
         store.apply(_download(TransferPhase.completed));
-        await pumpEventQueue();
+        await exportEnded(download);
 
         expect(download.stage, FileDownloadStage.exportFailed);
         final failed = store.transfers.single;
@@ -386,7 +404,7 @@ void main() {
         expect(download.stage, FileDownloadStage.transferring);
         File(destinations.last).writeAsStringSync('video');
         store.apply(_download(TransferPhase.completed, id: 'download:2'));
-        await pumpEventQueue();
+        await exportEnded(download);
         expect(download.stage, FileDownloadStage.exported);
       },
     );

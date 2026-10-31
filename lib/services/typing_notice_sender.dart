@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Tells a room when the user is typing in its composer.
@@ -28,6 +29,11 @@ class TypingNoticeSender {
   final Future<void> Function(String roomId, {required bool typing}) _send;
 
   static final Map<String, Future<void>> _lastNoticeByRoom = {};
+
+  /// A test's fake clock stops with the test, so a notice it left queued
+  /// would never settle and hold up every later notice to the same room.
+  @visibleForTesting
+  static void forgetQueuedNotices() => _lastNoticeByRoom.clear();
 
   bool _isTyping = false;
   String _lastText = '';

@@ -1132,6 +1132,7 @@ mod live_pagination_tests {
     use super::{
         MessageSearch, MessageSearchCriteria, paginate_backwards_once, search_with_backfill,
     };
+    use crate::client::session::MAIN_SESSION_TESTS;
     use crate::client::test_homeserver::{ROOM_ID, synced_client, text_event};
     use crate::client::timeline::{RoomTimelineState, track_live_timeline_for_test};
     use crate::dto::{MessageContentKind, MessageSearchFilterData};
@@ -1191,6 +1192,7 @@ mod live_pagination_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn search_sees_history_the_timeline_held_back() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         // One full event cache chunk: far more than the SDK shows at first,
         // so the whole search window is revealed without any request.
         let timeline = (0..128)
@@ -1217,6 +1219,7 @@ mod live_pagination_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn search_reads_older_cached_chunks_before_deciding() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         // More than one event cache chunk: the older one is loaded from the
         // cache by a real pagination, not revealed.
         let timeline = (0..200)
@@ -1238,6 +1241,7 @@ mod live_pagination_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn empty_server_pages_count_against_the_window_one_request_each() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         let requests = Arc::new(AtomicUsize::new(0));
         let counter = requests.clone();
         let client = synced_client(vec![text_event("$e0", "hello", 1_000)], move || {
@@ -1348,6 +1352,7 @@ mod live_pagination_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn filters_real_timeline_items_across_pages() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         let client = synced_client(mixed_history(), || json!({ "chunk": [], "start": "p0" })).await;
         let room_timeline = live_timeline(&client).await;
         let Some(criteria) = MessageSearchCriteria::new(
@@ -1373,6 +1378,7 @@ mod live_pagination_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn filters_find_nothing_in_undecryptable_events() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         let client = synced_client(mixed_history(), || json!({ "chunk": [], "start": "p0" })).await;
         let room_timeline = live_timeline(&client).await;
         let Some(criteria) = MessageSearchCriteria::new(
@@ -1404,6 +1410,7 @@ mod live_pagination_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn kind_filter_narrows_a_query() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         let client = synced_client(mixed_history(), || json!({ "chunk": [], "start": "p0" })).await;
         let room_timeline = live_timeline(&client).await;
         let Some(criteria) = MessageSearchCriteria::new(
@@ -1424,6 +1431,7 @@ mod live_pagination_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn only_voice_messages_are_voice_and_other_audio_is_a_file() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
         let history = vec![
             event(
                 "$voice",

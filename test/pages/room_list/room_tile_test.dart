@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
@@ -56,6 +57,8 @@ void main() {
     setUp(() {
       imageRequests.clear();
       imageFetch = Completer<Uint8List?>();
+      // A failed fetch is backed off, so an earlier test's request for the
+      // same image would suppress this one's.
       MessageImageRepository.instance.clear();
       MessageImageRepository.instance.fetcher =
           ({
@@ -317,6 +320,11 @@ void main() {
   });
 
   group('formatRoomListTimestamp', () {
+    // In the app the localizations delegates load the date symbols; these
+    // tests pump no widget, so they must not rely on an earlier test having
+    // pumped one.
+    setUpAll(initializeDateFormatting);
+
     final today = DateTime(2026, 10, 29);
     final en = lookupAppLocalizations(const Locale('en'));
     final zh = lookupAppLocalizations(

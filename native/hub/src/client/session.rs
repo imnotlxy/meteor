@@ -80,6 +80,7 @@ static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
 const DATA_DIR: &str = "data";
+const DOOMED_DATA_DIR: &str = "data.removing";
 /// A stalled connection must not keep the user waiting on the logout button;
 /// the local sign-out goes ahead once this elapses.
 const REMOTE_LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -217,10 +218,62 @@ fn parse_stored_session_at(dir: &Path) -> Option<Result<StoredSession, serde_jso
 async fn remove_stored_session_at(dir: PathBuf) {
     let removal = tokio::task::spawn_blocking(move || {
         let _ = std::fs::remove_file(dir.join(SESSION_FILE));
-        let _ = std::fs::remove_dir_all(dir.join(DATA_DIR));
+        remove_store_at(&dir);
     });
     if let Err(error) = removal.await {
         eprintln!("meteor: removing the stored session failed: {error}");
+    }
+}
+
+/// The ended client's stores are closed before this runs (see
+/// [`close_ended_stores`]), but a client that never got that far, or a
+/// connection that outlived the close, could still recreate a database file
+/// inside a directory that is being deleted in place. Moving the directory
+/// away first makes such connections fail instead, so nothing can refill it.
+/// Whatever is left over is removed on the next start by
+/// [`remove_orphaned_store_at`].
+fn remove_store_at(dir: &Path) {
+    let store = dir.join(DATA_DIR);
+    let doomed = dir.join(DOOMED_DATA_DIR);
+    remove_dir_if_present(&doomed);
+    match std::fs::rename(&store, &doomed) {
+        Ok(()) => remove_dir_if_present(&doomed),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            eprintln!("meteor: moving the ended session's store away failed: {error}");
+            remove_dir_if_present(&store);
+        }
+    }
+}
+
+fn remove_dir_if_present(path: &Path) {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!("meteor: removing {} failed: {error}", path.display()),
+    }
+}
+
+/// A store without a session file belongs to no session: its removal was
+/// interrupted (a crash, or a file another process held open) after the
+/// session file was already gone.
+fn remove_orphaned_store_at(dir: &Path) {
+    remove_dir_if_present(&dir.join(DOOMED_DATA_DIR));
+    if !dir.join(SESSION_FILE).exists() {
+        remove_store_at(dir);
+    }
+}
+
+/// Waits for the ended client's in-flight store operations and releases its
+/// database connections and file locks, so its background tasks can neither
+/// keep the store from being deleted nor reopen it once the next account
+/// has created a store at the same path.
+async fn close_ended_stores(client: Option<Arc<Client>>) {
+    let Some(client) = client else {
+        return;
+    };
+    if let Err(error) = client.pause().await {
+        eprintln!("meteor: closing the ended session's store failed: {error}");
     }
 }
 
@@ -335,6 +388,10 @@ pub(super) async fn build_standalone_client(
 
 pub async fn try_restore_session() {
     let _switch = SESSION_SWITCH.lock().await;
+    let dir = app_data_dir();
+    if let Err(error) = tokio::task::spawn_blocking(move || remove_orphaned_store_at(&dir)).await {
+        eprintln!("meteor: removing an orphaned store failed: {error}");
+    }
     let stored = match parse_stored_session_at(&app_data_dir()) {
         Some(Ok(stored)) => stored,
         Some(Err(_)) => {
@@ -406,13 +463,19 @@ async fn clear_existing_session() {
 /// way out of a session ends here, so no path can leave stale state behind.
 async fn teardown_local_session_at(dir: PathBuf) {
     stop_sync().await;
-    replace_client(&mut *CLIENT.write().await, None);
+    let ended = {
+        let mut slot = CLIENT.write().await;
+        let ended = slot.clone();
+        replace_client(&mut slot, None);
+        ended
+    };
     clear_transfers_of_ended_sessions();
     clear_room_timelines().await;
     clear_space_state();
     clear_verification_state().await;
     clear_presence_state();
     clear_notification_settings().await;
+    close_ended_stores(ended).await;
     remove_stored_session_at(dir).await;
 }
 
@@ -1339,10 +1402,10 @@ pub(super) fn is_same_session(client: &Client, other: &Client) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        CLIENT, ClientUnavailable, DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS, SESSION_FILE,
-        SESSION_SWITCH, SessionValidity, classify_build_error, classify_restore_error,
-        client_of_session, current_session, main_app_client_builder, replace_client,
-        run_in_session, sign_out_at,
+        CLIENT, ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
+        SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
+        classify_restore_error, client_of_session, current_session, main_app_client_builder,
+        remove_orphaned_store_at, replace_client, run_in_session, sign_out_at,
     };
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
@@ -1366,6 +1429,52 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("meteor-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn leave_store_files(dir: &std::path::Path, store: &str) {
+        let database = dir.join(store).join("matrix-sdk-crypto.sqlite3");
+        let created = database
+            .parent()
+            .map(std::fs::create_dir_all)
+            .and_then(Result::ok)
+            .and_then(|()| std::fs::write(&database, "old account").ok());
+        assert!(created.is_some(), "could not create {}", database.display());
+    }
+
+    /// A removal interrupted after the session file was deleted, e.g. by a
+    /// crash, left the old account's store behind with no session to own it.
+    #[test]
+    fn an_interrupted_store_removal_is_finished_on_the_next_start() {
+        let dir = scratch_dir("orphaned-store");
+        leave_store_files(&dir, DATA_DIR);
+        leave_store_files(&dir, DOOMED_DATA_DIR);
+
+        remove_orphaned_store_at(&dir);
+
+        let left = (
+            dir.join(DATA_DIR).exists(),
+            dir.join(DOOMED_DATA_DIR).exists(),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, (false, false));
+    }
+
+    #[test]
+    fn the_store_of_a_stored_session_survives_the_start() {
+        let dir = scratch_dir("owned-store");
+        leave_store_files(&dir, DATA_DIR);
+        leave_store_files(&dir, DOOMED_DATA_DIR);
+        let written = std::fs::write(dir.join(SESSION_FILE), "{}");
+        assert!(written.is_ok(), "{written:?}");
+
+        remove_orphaned_store_at(&dir);
+
+        let left = (
+            dir.join(DATA_DIR).exists(),
+            dir.join(DOOMED_DATA_DIR).exists(),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, (true, false));
     }
 
     #[tokio::test]
@@ -1529,7 +1638,7 @@ mod tests {
         .await;
 
         let session_file_left = dir.join(SESSION_FILE).exists();
-        let store_left = store.exists();
+        let store_left = store.exists() || dir.join(DOOMED_DATA_DIR).exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(remote_logout_attempted.load(Ordering::SeqCst));
         assert!(CLIENT.read().await.is_none());

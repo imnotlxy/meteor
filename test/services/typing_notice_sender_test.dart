@@ -8,6 +8,7 @@ void main() {
   late TypingNoticeSender sender;
 
   setUp(() {
+    TypingNoticeSender.forgetQueuedNotices();
     sent = [];
     sender = TypingNoticeSender(
       '!room:localhost',
