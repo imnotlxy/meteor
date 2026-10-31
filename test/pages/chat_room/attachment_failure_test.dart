@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +11,7 @@ import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_timeline.dart';
+import '../../support/test_settings.dart';
 
 const _roomId = '!attachments:localhost';
 const _transferChannel = MethodChannel('cc.lxy.meteor/attachment_transfer');
@@ -59,7 +59,7 @@ Future<void> _openRoom(WidgetTester tester) async {
   tester.view.physicalSize = const Size(600, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+  final settings = createTestSettings();
   addTearDown(settings.dispose);
   await tester.pumpWidget(
     AppSettingsScope(

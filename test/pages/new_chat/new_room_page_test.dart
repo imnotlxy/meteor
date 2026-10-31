@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +8,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+
+import '../../support/test_settings.dart';
 
 /// Creates the room, but fails to add it to its space.
 class _FakeNative extends MeteorNative {
@@ -44,7 +45,7 @@ void main() {
       'added to the space', (tester) async {
     final native = _FakeNative();
     MeteorNative.instanceForTesting = native;
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(

@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +11,8 @@ import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
+
+import '../../support/test_settings.dart';
 
 const _roomId = '!search:test';
 const _stillSource = '{"url":"mxc://test/still"}';
@@ -83,7 +84,7 @@ void main() {
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     await tester.pumpWidget(
       AppSettingsScope(

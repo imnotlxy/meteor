@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +9,8 @@ import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
+
+import '../../support/test_settings.dart';
 
 const _roomId = '!search:test';
 
@@ -78,7 +79,7 @@ class _Harness {
     tester.view.physicalSize = const Size(1000, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     await tester.pumpWidget(
       AppSettingsScope(

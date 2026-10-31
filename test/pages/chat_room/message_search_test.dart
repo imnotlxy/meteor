@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +10,8 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
+
+import '../../support/test_settings.dart';
 
 const _roomId = '!search:test';
 
@@ -62,7 +63,7 @@ Future<List<ChatMessage?>> _openSearch(
   tester.view.physicalSize = const Size(800, 600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+  final settings = createTestSettings();
   addTearDown(settings.dispose);
   final picked = <ChatMessage?>[];
   await tester.pumpWidget(

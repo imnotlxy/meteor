@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +8,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+
+import '../../support/test_settings.dart';
 
 const _space = SpaceRoom(
   roomId: '!space:localhost',
@@ -55,7 +56,7 @@ void main() {
   testWidgets('a room created from a space opens even when it could not be '
       'added to the space', (tester) async {
     MeteorNative.instanceForTesting = _FakeNative();
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     final openedRoomIds = <String>[];
     await tester.pumpWidget(

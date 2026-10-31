@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +12,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 
 import '../../support/fake_timeline.dart';
+import '../../support/test_settings.dart';
 
 const _roomId = '!room:localhost';
 
@@ -193,7 +193,7 @@ void main() {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     await tester.pumpWidget(
       AppSettingsScope(

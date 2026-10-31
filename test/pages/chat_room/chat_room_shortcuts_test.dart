@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -13,10 +12,10 @@ import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 import '../../support/fake_timeline.dart';
-
-import 'package:meteor/shortcuts/app_shortcuts.dart';
+import '../../support/test_settings.dart';
 
 const _roomId = '!shortcuts:localhost';
 
@@ -106,7 +105,7 @@ void main() {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     await tester.pumpWidget(
       AppSettingsScope(

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +12,8 @@ import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/mxc_image.dart';
+
+import '../support/test_settings.dart';
 
 /// Stands in for Rust: answers commands from [responses] and, like the real
 /// `logout`, emits `logged_out` before the command completes.
@@ -94,7 +95,7 @@ void main() {
     tester.view.physicalSize = const Size(600, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     await tester.pumpWidget(
       SignOutScope(

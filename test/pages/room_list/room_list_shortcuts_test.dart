@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +16,8 @@ import 'package:meteor/services/notification_coordinator.dart';
 import '../../support/fake_timeline.dart';
 
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+
+import '../../support/test_settings.dart';
 
 Map<String, Object?> _room(String id, String name) => {
   'id': id,
@@ -92,7 +93,7 @@ void main() {
     tester.view.physicalSize = Size(width, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final settings = AppSettingsController(dataDir: Directory.systemTemp.path);
+    final settings = createTestSettings();
     addTearDown(settings.dispose);
     await tester.pumpWidget(
       AppSettingsScope(
