@@ -1,0 +1,10 @@
+# Per-test time limit, so a test awaiting an event that never comes fails
+# fast and by name instead of stalling the whole run.
+#
+# The slowest test (meteor_gstreamer's video pipeline test) takes about 3.6s
+# under a fully parallel run; the slowest hub tests take about 3s. Flagging
+# a test as slow after 10s and killing it after 30s leaves roughly 8x
+# headroom for a loaded machine while still surfacing a hang within seconds.
+# No grace period: a hung test is killed outright rather than asked to stop.
+[profile.default]
+slow-timeout = { period = "10s", terminate-after = 3, grace-period = "0s" }
