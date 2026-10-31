@@ -92,6 +92,11 @@ class PendingAttachment {
 
   bool get isImage => inlineImageMimeTypes.contains(mimeType);
 
+  /// Sent as `m.video`, with the size, length and still frame the platform
+  /// can read from the file.
+  bool get isVideo =>
+      isSendable && data is AttachmentFile && mimeType.startsWith('video/');
+
   int get size => switch (data) {
     AttachmentFile(:final size) => size,
     AttachmentBytes(:final bytes) => bytes.length,

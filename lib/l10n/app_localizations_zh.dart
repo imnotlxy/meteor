@@ -829,16 +829,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get composeCancelReply => 'Cancel reply';
 
   @override
-  String get composeAttachImage => 'Image';
-
-  @override
-  String get composeAttachVideo => 'Video';
-
-  @override
-  String get composeAttachFile => 'File';
+  String get composeAttachMedia => 'Media';
 
   @override
   String get composeAttachCamera => 'Camera';
+
+  @override
+  String get composeAttachTakePhoto => 'Take photo';
+
+  @override
+  String get composeAttachRecordVideo => 'Record video';
+
+  @override
+  String get composeNoCameraApp => 'No camera app is available';
+
+  @override
+  String get composeAttachFile => 'File';
 
   @override
   String get composeAttachPoll => 'Poll';
@@ -5355,16 +5361,22 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get composeCancelReply => '取消回复';
 
   @override
-  String get composeAttachImage => '图片';
+  String get composeAttachMedia => '媒体';
 
   @override
-  String get composeAttachVideo => '视频';
+  String get composeAttachCamera => '相机';
+
+  @override
+  String get composeAttachTakePhoto => '拍照';
+
+  @override
+  String get composeAttachRecordVideo => '录像';
+
+  @override
+  String get composeNoCameraApp => '没有可用的相机应用';
 
   @override
   String get composeAttachFile => '文件';
-
-  @override
-  String get composeAttachCamera => '拍摄';
 
   @override
   String get composeAttachPoll => '投票';

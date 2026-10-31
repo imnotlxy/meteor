@@ -4,7 +4,7 @@ class _ComposeBar extends StatelessWidget {
   final FormattingTextEditingController textController;
   final FocusNode focusNode;
   final bool canSend;
-  final bool isPickingImages;
+  final bool isPreparingAttachments;
   final _AttachmentFailure? attachmentFailure;
   final VoidCallback onDismissAttachmentFailure;
   final bool isRecordingVoice;
@@ -17,7 +17,10 @@ class _ComposeBar extends StatelessWidget {
   final ValueChanged<RoomMember> onSelectMention;
   final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
-  final Future<void> Function() onPickImages;
+  final Future<void> Function() onPickMedia;
+  final Future<void> Function() onCaptureMedia;
+  final Future<void> Function() onTakePhoto;
+  final Future<void> Function() onRecordVideo;
   final Future<void> Function() onPickFile;
   final Future<bool> Function()? onPasteAttachments;
   final Future<void> Function() onStartVoiceRecording;
@@ -35,7 +38,7 @@ class _ComposeBar extends StatelessWidget {
     required this.textController,
     required this.focusNode,
     required this.canSend,
-    required this.isPickingImages,
+    required this.isPreparingAttachments,
     required this.attachmentFailure,
     required this.onDismissAttachmentFailure,
     required this.isRecordingVoice,
@@ -48,7 +51,10 @@ class _ComposeBar extends StatelessWidget {
     required this.onSelectMention,
     required this.onFormatAction,
     required this.onSend,
-    required this.onPickImages,
+    required this.onPickMedia,
+    required this.onCaptureMedia,
+    required this.onTakePhoto,
+    required this.onRecordVideo,
     required this.onPickFile,
     required this.onPasteAttachments,
     required this.onStartVoiceRecording,
@@ -119,11 +125,14 @@ class _ComposeBar extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   _AttachmentButton(
-                    isPickingImages: isPickingImages,
+                    isPreparingAttachments: isPreparingAttachments,
                     isEditing: editingMessage != null,
                     hasVoiceRecordingState:
                         isRecordingVoice || pendingVoiceRecording != null,
-                    onPickImages: onPickImages,
+                    onPickMedia: onPickMedia,
+                    onCaptureMedia: onCaptureMedia,
+                    onTakePhoto: onTakePhoto,
+                    onRecordVideo: onRecordVideo,
                     onPickFile: onPickFile,
                     onCreatePoll: onCreatePoll,
                   ),
@@ -431,19 +440,27 @@ class _AttachmentFailureBanner extends StatelessWidget {
   }
 }
 
+/// Opens what can be attached: photos and videos from the system picker,
+/// the system camera on phones, any file, or a new poll.
 class _AttachmentButton extends StatelessWidget {
-  final bool isPickingImages;
+  final bool isPreparingAttachments;
   final bool isEditing;
   final bool hasVoiceRecordingState;
-  final Future<void> Function() onPickImages;
+  final Future<void> Function() onPickMedia;
+  final Future<void> Function() onCaptureMedia;
+  final Future<void> Function() onTakePhoto;
+  final Future<void> Function() onRecordVideo;
   final Future<void> Function() onPickFile;
   final Future<void> Function() onCreatePoll;
 
   const _AttachmentButton({
-    required this.isPickingImages,
+    required this.isPreparingAttachments,
     required this.isEditing,
     required this.hasVoiceRecordingState,
-    required this.onPickImages,
+    required this.onPickMedia,
+    required this.onCaptureMedia,
+    required this.onTakePhoto,
+    required this.onRecordVideo,
     required this.onPickFile,
     required this.onCreatePoll,
   });
@@ -451,10 +468,10 @@ class _AttachmentButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton.filledTonal(
-      onPressed: isPickingImages || isEditing || hasVoiceRecordingState
+      onPressed: isPreparingAttachments || isEditing || hasVoiceRecordingState
           ? null
           : () => _showAttachmentMenu(context),
-      icon: isPickingImages
+      icon: isPreparingAttachments
           ? const SizedBox.square(
               dimension: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
@@ -468,52 +485,70 @@ class _AttachmentButton extends StatelessWidget {
     final renderBox = context.findRenderObject() as RenderBox;
     final offset = renderBox.localToGlobal(Offset.zero);
     final l10n = context.l10n;
+    final camera = mediaCameraOf(defaultTargetPlatform);
 
     final action = await showPopDialogMenu<_AttachmentAction>(
       context: context,
       position: RelativeRect.fromLTRB(
         offset.dx,
-        offset.dy - 220,
+        offset.dy - 8,
         offset.dx + renderBox.size.width,
         offset.dy,
       ),
-      items: [
-        PopDialogMenuItem(
-          value: _AttachmentAction.image,
-          icon: Icons.image_outlined,
-          label: l10n.composeAttachImage,
-        ),
-        PopDialogMenuItem(
-          value: _AttachmentAction.video,
-          icon: Icons.videocam_outlined,
-          label: l10n.composeAttachVideo,
-        ),
-        PopDialogMenuItem(
-          value: _AttachmentAction.file,
-          icon: Icons.insert_drive_file_outlined,
-          label: l10n.composeAttachFile,
-        ),
-        PopDialogMenuItem(
-          value: _AttachmentAction.camera,
-          icon: Icons.photo_camera_outlined,
-          label: l10n.composeAttachCamera,
-        ),
-        PopDialogMenuItem(
-          value: _AttachmentAction.poll,
-          icon: Icons.poll_outlined,
-          label: l10n.composeAttachPoll,
-        ),
-      ],
+      opensAbove: true,
+      items: popDialogMenuGroups([
+        [
+          PopDialogMenuItem(
+            value: _AttachmentAction.media,
+            icon: Icons.photo_library_outlined,
+            label: l10n.composeAttachMedia,
+          ),
+          if (camera == MediaCamera.photoOrVideo)
+            PopDialogMenuItem(
+              value: _AttachmentAction.camera,
+              icon: Icons.photo_camera_outlined,
+              label: l10n.composeAttachCamera,
+            ),
+          if (camera == MediaCamera.photoAndVideoApart) ...[
+            PopDialogMenuItem(
+              value: _AttachmentAction.takePhoto,
+              icon: Icons.photo_camera_outlined,
+              label: l10n.composeAttachTakePhoto,
+            ),
+            PopDialogMenuItem(
+              value: _AttachmentAction.recordVideo,
+              icon: Icons.videocam_outlined,
+              label: l10n.composeAttachRecordVideo,
+            ),
+          ],
+        ],
+        [
+          PopDialogMenuItem(
+            value: _AttachmentAction.file,
+            icon: Icons.insert_drive_file_outlined,
+            label: l10n.composeAttachFile,
+          ),
+          PopDialogMenuItem(
+            value: _AttachmentAction.poll,
+            icon: Icons.poll_outlined,
+            label: l10n.composeAttachPoll,
+          ),
+        ],
+      ]),
     );
     switch (action) {
-      case _AttachmentAction.image:
-        await onPickImages();
-      case _AttachmentAction.poll:
-        await onCreatePoll();
-      case _AttachmentAction.video:
+      case _AttachmentAction.media:
+        await onPickMedia();
+      case _AttachmentAction.camera:
+        await onCaptureMedia();
+      case _AttachmentAction.takePhoto:
+        await onTakePhoto();
+      case _AttachmentAction.recordVideo:
+        await onRecordVideo();
       case _AttachmentAction.file:
         await onPickFile();
-      case _AttachmentAction.camera:
+      case _AttachmentAction.poll:
+        await onCreatePoll();
       case null:
         break;
     }
@@ -1253,7 +1288,7 @@ class _SendMessageButton extends StatelessWidget {
   }
 }
 
-enum _AttachmentAction { image, video, file, camera, poll }
+enum _AttachmentAction { media, camera, takePhoto, recordVideo, file, poll }
 
 class _MentionSuggestionsList extends StatelessWidget {
   final List<RoomMember> suggestions;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -22,6 +23,13 @@ class VideoMetadata {
   });
 }
 
+/// Reads a video's [VideoMetadata] the way [VideoMetadataReader.read] does;
+/// tests substitute their own.
+typedef VideoMetadataRead = Future<VideoMetadata?> Function(
+  String path, {
+  Future<void>? cancelled,
+});
+
 /// Reads [VideoMetadata] with each platform's own media framework:
 /// GStreamer on Linux, MediaMetadataRetriever on Android,
 /// AVAssetImageGenerator on Apple platforms and Media Foundation on Windows.
@@ -32,34 +40,76 @@ abstract final class VideoMetadataReader {
   /// without a size or still frame, and once [cancelled] completes, which
   /// is what ends the wait on a file the platform never finishes reading.
   /// The still frame is written to a temporary file the caller deletes once
-  /// the video is sent.
+  /// it is no longer shown or sent.
   static Future<VideoMetadata?> read(
     String path, {
     Future<void>? cancelled,
   }) async {
     final thumbnailPath = await _thumbnailPath();
+    if (!kIsWeb && Platform.isLinux) {
+      return _fromGstreamer(
+        await MeteorGstreamer.probeVideo(
+          path,
+          thumbnailPath: thumbnailPath,
+          cancelled: cancelled,
+        ),
+      );
+    }
+    return readWithChannel(
+      path,
+      thumbnailPath: thumbnailPath,
+      cancelled: cancelled,
+    );
+  }
+
+  /// Reads through the platform channel, which cannot stop a read already
+  /// started. A read given up on keeps running, so its still frame is
+  /// deleted only once the platform is done writing it; no caller ever sees
+  /// that file.
+  @visibleForTesting
+  static Future<VideoMetadata?> readWithChannel(
+    String path, {
+    required String thumbnailPath,
+    Future<void>? cancelled,
+  }) async {
+    final reading = _channel.invokeMapMethod<String, Object?>('readVideo', {
+      'path': path,
+      'thumbnailPath': thumbnailPath,
+    });
     try {
-      if (!kIsWeb && Platform.isLinux) {
-        return _fromGstreamer(
-          await MeteorGstreamer.probeVideo(
-            path,
-            thumbnailPath: thumbnailPath,
-            cancelled: cancelled,
-          ),
+      final answered = await Future.any<(Map<String, Object?>?,)?>([
+        reading.then((result) => (result,)),
+        if (cancelled != null) cancelled.then((_) => null),
+      ]);
+      if (answered == null) {
+        unawaited(
+          reading
+              .then<void>((_) {}, onError: (_) {})
+              .whenComplete(() => _deleteThumbnail(thumbnailPath)),
         );
+        return null;
       }
-      final reading = _channel.invokeMapMethod<String, Object?>('readVideo', {
-        'path': path,
-        'thumbnailPath': thumbnailPath,
-      });
-      final result = cancelled == null
-          ? await reading
-          : await Future.any([reading, cancelled.then((_) => null)]);
-      return result == null ? null : _fromChannel(result, thumbnailPath);
+      final metadata = switch (answered.$1) {
+        final result? => _fromChannel(result, thumbnailPath),
+        null => null,
+      };
+      if (metadata?.thumbnail == null) {
+        await _deleteThumbnail(thumbnailPath);
+      }
+      return metadata;
     } on PlatformException {
+      await _deleteThumbnail(thumbnailPath);
       return null;
     } on MissingPluginException {
       return null;
+    }
+  }
+
+  static Future<void> _deleteThumbnail(String path) async {
+    try {
+      await File(path).delete();
+    } on PathNotFoundException {
+      // Nothing was written.
     }
   }
 

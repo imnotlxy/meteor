@@ -1353,29 +1353,41 @@ abstract class AppLocalizations {
   /// **'Cancel reply'**
   String get composeCancelReply;
 
-  /// Attachment menu item that picks images.
+  /// Attachment menu item that opens the system picker for photos and videos, and the name of the file dialog filter it uses on desktop.
   ///
   /// In en, this message translates to:
-  /// **'Image'**
-  String get composeAttachImage;
+  /// **'Media'**
+  String get composeAttachMedia;
 
-  /// Attachment menu item that picks a video.
+  /// Attachment menu item on iPhone and iPad that opens the system camera, where the user can take a photo or switch to recording a video.
   ///
   /// In en, this message translates to:
-  /// **'Video'**
-  String get composeAttachVideo;
+  /// **'Camera'**
+  String get composeAttachCamera;
+
+  /// Attachment menu item on Android that opens the camera app to take a photo.
+  ///
+  /// In en, this message translates to:
+  /// **'Take photo'**
+  String get composeAttachTakePhoto;
+
+  /// Attachment menu item on Android that opens the camera app to record a video.
+  ///
+  /// In en, this message translates to:
+  /// **'Record video'**
+  String get composeAttachRecordVideo;
+
+  /// Shown above the composer when taking a photo or recording a video finds no camera app on the device.
+  ///
+  /// In en, this message translates to:
+  /// **'No camera app is available'**
+  String get composeNoCameraApp;
 
   /// Attachment menu item that picks a file.
   ///
   /// In en, this message translates to:
   /// **'File'**
   String get composeAttachFile;
-
-  /// Attachment menu item that opens the camera.
-  ///
-  /// In en, this message translates to:
-  /// **'Camera'**
-  String get composeAttachCamera;
 
   /// Attachment menu item that creates a poll.
   ///

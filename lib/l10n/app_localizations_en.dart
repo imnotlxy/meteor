@@ -829,16 +829,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get composeCancelReply => 'Cancel reply';
 
   @override
-  String get composeAttachImage => 'Image';
-
-  @override
-  String get composeAttachVideo => 'Video';
-
-  @override
-  String get composeAttachFile => 'File';
+  String get composeAttachMedia => 'Media';
 
   @override
   String get composeAttachCamera => 'Camera';
+
+  @override
+  String get composeAttachTakePhoto => 'Take photo';
+
+  @override
+  String get composeAttachRecordVideo => 'Record video';
+
+  @override
+  String get composeNoCameraApp => 'No camera app is available';
+
+  @override
+  String get composeAttachFile => 'File';
 
   @override
   String get composeAttachPoll => 'Poll';

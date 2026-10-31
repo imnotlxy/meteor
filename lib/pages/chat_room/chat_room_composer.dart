@@ -41,12 +41,13 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   String? _mentionQuery;
 
+  final ImagePicker _imagePicker = ImagePicker();
+
   TypingNoticeSender get _typingNotices;
   List<ChatMessage> get _timelineMessages;
   ChatTimelineSource? get _focusedTimeline;
   List<RoomMember> get _roomMembers;
   bool get _roomMembersLoaded;
-  ImagePicker get _imagePicker;
   Future<void> _requestRoomMembers();
   Future<void> _runRoomCommand(
     Future<void> Function() command,

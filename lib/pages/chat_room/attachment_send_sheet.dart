@@ -1,12 +1,12 @@
 part of 'chat_room_page.dart';
 
-/// Gives up on what is left of preparing the attachment once
-/// [cancellation] is cancelled.
+/// Sends one attachment; [video] is what the preview read of a video, so it
+/// is not read twice. The preview deletes its still frame afterwards.
 typedef _AttachmentSender = Future<void> Function(
   PendingAttachment attachment, {
   required String? caption,
   required bool isSpoiler,
-  required Cancellation cancellation,
+  required VideoMetadata? video,
 });
 
 /// Opens the editor only while [isStillWanted] holds once the image is
@@ -21,22 +21,29 @@ typedef _AttachmentImageEditor = Future<PendingAttachment?> Function(
 /// marked as spoilers, and a caption goes with the last attachment. The
 /// composer is never touched, so cancelling keeps whatever was typed there.
 ///
+/// Videos are read once, as soon as the sheet opens, for the still frame and
+/// length shown here and sent along. Each still frame is a temporary file
+/// the sheet deletes once its video is sent, removed or the sheet closes;
+/// a video already being sent keeps its still frame until that send ends.
+///
 /// A failed send keeps the sheet open with the error on the attachment;
 /// attachments sent before it leave the list. Cancelling while sending
 /// closes the sheet and sends nothing more, including a video whose still
-/// frame is still being taken, which a broken file can make take forever. While an image is being edited
-/// nothing else in the sheet can change, so the edit always lands on the
-/// attachment it started from.
+/// frame is still being taken, which a broken file can make take forever.
+/// While an image is being edited nothing else in the sheet can change, so
+/// the edit always lands on the attachment it started from.
 class _AttachmentSendSheet extends StatefulWidget {
   final List<PendingAttachment> attachments;
   final String? replyingToName;
   final _AttachmentSender onSend;
   final _AttachmentImageEditor? onEditImage;
+  final VideoMetadataRead readVideoMetadata;
 
   const _AttachmentSendSheet({
     required this.attachments,
     required this.replyingToName,
     required this.onSend,
+    required this.readVideoMetadata,
     this.onEditImage,
   });
 
@@ -49,6 +56,13 @@ class _PreviewedAttachment {
   PendingAttachment attachment;
   String? sendError;
 
+  /// What is read of a video; null for anything else.
+  Future<VideoMetadata?>? video;
+
+  /// While a send is under way the send owns the still frame, which it may
+  /// still read after the sheet is gone.
+  bool isSending = false;
+
   _PreviewedAttachment(this.id, this.attachment);
 }
 
@@ -59,7 +73,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   );
   late final List<_PreviewedAttachment> _items = [
     for (final (index, attachment) in widget.attachments.indexed)
-      _PreviewedAttachment(index, attachment),
+      _PreviewedAttachment(index, attachment)..video = _readVideo(attachment),
   ];
   bool _isSpoiler = false;
   bool _isSending = false;
@@ -74,6 +88,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   @override
   void dispose() {
     _cancellation.cancel();
+    _items.where((item) => !item.isSending).forEach(_discardVideo);
     _captionController.dispose();
     _captionFocusNode.dispose();
     super.dispose();
@@ -98,7 +113,36 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
     _close();
   }
 
+  /// Reading stops once the sheet is cancelled, which is what ends the wait
+  /// on a file the platform never finishes reading.
+  Future<VideoMetadata?>? _readVideo(PendingAttachment attachment) {
+    if (!attachment.isVideo) {
+      return null;
+    }
+    final path = (attachment.data as AttachmentFile).path;
+    return widget
+        .readVideoMetadata(path, cancelled: _cancellation.whenCancelled)
+        .then<VideoMetadata?>((video) => video, onError: (_) => null);
+  }
+
+  /// Deletes the still frame once the read finishes, also when that is only
+  /// after the attachment left the sheet.
+  void _discardVideo(_PreviewedAttachment item) {
+    final video = item.video;
+    item.video = null;
+    unawaited(
+      video
+          ?.then((video) async {
+            if (video?.thumbnail case final thumbnail?) {
+              await File(thumbnail.path).delete();
+            }
+          })
+          .then<void>((_) {}, onError: (_) {}),
+    );
+  }
+
   void _remove(_PreviewedAttachment item) {
+    _discardVideo(item);
     setState(() => _items.remove(item));
   }
 
@@ -163,18 +207,30 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
       final failure = attachment.isImage
           ? l10n.chatRoomSendImageFailed
           : l10n.messageFileSendFailed;
+      final video = await item.video;
+      if (!mounted || _cancellation.isCancelled) {
+        return;
+      }
       String? error;
+      item.isSending = true;
       try {
         await widget.onSend(
           attachment,
           caption: _items.length == 1 && caption.isNotEmpty ? caption : null,
           isSpoiler: _isSpoiler && attachment.isImage,
-          cancellation: _cancellation,
+          video: video,
         );
       } on HubException catch (exception) {
         error = hubErrorMessage(l10n, failure, exception);
       } catch (_) {
         error = failure;
+      } finally {
+        item.isSending = false;
+        // A failed send keeps its still frame for the retry, unless no
+        // retry can come any more.
+        if (error == null || !mounted || _cancellation.isCancelled) {
+          _discardVideo(item);
+        }
       }
       if (!mounted || _cancellation.isCancelled) {
         return;
@@ -195,10 +251,11 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colorScheme = Theme.of(context).colorScheme;
+    final single = _items.length == 1 ? _items.single : null;
     final showsLargePreview =
-        _items.length == 1 &&
-        _items.single.attachment.isImage &&
-        _items.single.attachment.isSendable;
+        single != null &&
+        (single.video != null ||
+            (single.attachment.isImage && single.attachment.isSendable));
     final failedSend = _items.any((item) => item.sendError != null);
     final isDesktop = isDesktopPlatform(Theme.of(context).platform);
 
@@ -211,7 +268,13 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
             24,
             22,
             24,
-            18 + MediaQuery.viewInsetsOf(context).bottom,
+            // A bottom sheet reaches under the navigation bar, which the
+            // keyboard covers while it is up.
+            18 +
+                math.max(
+                  MediaQuery.viewInsetsOf(context).bottom,
+                  MediaQuery.paddingOf(context).bottom,
+                ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -228,17 +291,21 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (showsLargePreview) ...[
-                        _AttachmentImagePreview(
-                          attachment: _items.single.attachment,
-                          isSpoiler: _isSpoiler,
-                          size: 240,
-                        ),
+                        if (single.video case final video?)
+                          _AttachmentVideoPreview(video: video, size: 240)
+                        else
+                          _AttachmentImagePreview(
+                            attachment: single.attachment,
+                            isSpoiler: _isSpoiler,
+                            size: 240,
+                          ),
                         const SizedBox(height: 12),
                       ],
                       for (final item in _items)
                         _AttachmentPreviewTile(
                           key: ValueKey(item.id),
                           attachment: item.attachment,
+                          video: item.video,
                           sendError: item.sendError,
                           isSpoiler: _isSpoiler,
                           showThumbnail: !showsLargePreview,
@@ -339,6 +406,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
 
 class _AttachmentPreviewTile extends StatelessWidget {
   final PendingAttachment attachment;
+  final Future<VideoMetadata?>? video;
   final String? sendError;
   final bool isSpoiler;
 
@@ -351,6 +419,7 @@ class _AttachmentPreviewTile extends StatelessWidget {
   const _AttachmentPreviewTile({
     super.key,
     required this.attachment,
+    required this.video,
     required this.sendError,
     required this.isSpoiler,
     required this.showThumbnail,
@@ -380,28 +449,39 @@ class _AttachmentPreviewTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                _FileSummary(
-                  fileName: name,
-                  mimeType: attachment.mimeType,
-                  size: attachment.isSendable ? attachment.size : null,
-                  foreground: colorScheme.onSurface,
-                  secondary: colorScheme.onSurfaceVariant,
-                  iconBackground: problem == null
-                      ? colorScheme.primaryContainer
-                      : colorScheme.errorContainer,
-                  iconForeground: problem == null
-                      ? colorScheme.onPrimaryContainer
-                      : colorScheme.onErrorContainer,
-                  leading:
-                      showThumbnail &&
-                          attachment.isImage &&
-                          attachment.isSendable
-                      ? _AttachmentImagePreview(
+                FutureBuilder<VideoMetadata?>(
+                  future: video,
+                  builder: (context, snapshot) => _FileSummary(
+                    detail: switch (snapshot.data?.duration) {
+                      final duration? => formatMediaDuration(duration),
+                      null => null,
+                    },
+                    fileName: name,
+                    mimeType: attachment.mimeType,
+                    size: attachment.isSendable ? attachment.size : null,
+                    foreground: colorScheme.onSurface,
+                    secondary: colorScheme.onSurfaceVariant,
+                    iconBackground: problem == null
+                        ? colorScheme.primaryContainer
+                        : colorScheme.errorContainer,
+                    iconForeground: problem == null
+                        ? colorScheme.onPrimaryContainer
+                        : colorScheme.onErrorContainer,
+                    leading: switch (video) {
+                      final video? when showThumbnail =>
+                        _AttachmentVideoPreview(video: video, size: 44),
+                      _
+                          when showThumbnail &&
+                              attachment.isImage &&
+                              attachment.isSendable =>
+                        _AttachmentImagePreview(
                           attachment: attachment,
                           isSpoiler: isSpoiler,
                           size: 44,
-                        )
-                      : null,
+                        ),
+                      _ => null,
+                    },
+                  ),
                 ),
                 if (error != null) ...[
                   const SizedBox(height: 4),
@@ -427,6 +507,76 @@ class _AttachmentPreviewTile extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A video attachment's still frame once it is read, a placeholder until
+/// then and for a video the platform cannot read. The large preview also
+/// shows the video's length, which the list shows beside its name.
+class _AttachmentVideoPreview extends StatelessWidget {
+  final Future<VideoMetadata?> video;
+  final double size;
+
+  const _AttachmentVideoPreview({required this.video, required this.size});
+
+  @override
+  Widget build(BuildContext context) {
+    final isLarge = size > 100;
+    final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).round();
+    return FutureBuilder<VideoMetadata?>(
+      future: video,
+      builder: (context, snapshot) {
+        final metadata = snapshot.data;
+        final thumbnail = metadata?.thumbnail;
+        const placeholder = VideoPlaceholder(blurhash: null);
+        final frame = Stack(
+          fit: StackFit.expand,
+          children: [
+            if (thumbnail == null)
+              placeholder
+            else
+              Image.file(
+                File(thumbnail.path),
+                fit: BoxFit.cover,
+                cacheWidth: cacheWidth,
+                errorBuilder: (context, error, stack) => placeholder,
+              ),
+            if (isLarge)
+              PositionedDirectional(
+                end: 8,
+                bottom: 8,
+                child: VideoBadge(duration: metadata?.duration),
+              )
+            else
+              const Center(child: VideoBadge(duration: null)),
+          ],
+        );
+        if (!isLarge) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox.square(dimension: size, child: frame),
+          );
+        }
+        final aspectRatio = switch (metadata) {
+          VideoMetadata(:final width, :final height)
+              when width > 0 && height > 0 =>
+            width / height,
+          _ => 16 / 9,
+        };
+        return SizedBox(
+          height: size,
+          child: Center(
+            child: AspectRatio(
+              aspectRatio: aspectRatio,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: frame,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -549,7 +699,7 @@ Widget attachmentSendSheetForTesting({
     PendingAttachment attachment, {
     required String? caption,
     required bool isSpoiler,
-    required Cancellation cancellation,
+    required VideoMetadata? video,
   })
   onSend,
   String? replyingToName,
@@ -558,11 +708,13 @@ Widget attachmentSendSheetForTesting({
     required bool Function() isStillWanted,
   })?
   onEditImage,
+  VideoMetadataRead? readVideoMetadata,
 }) {
   return _AttachmentSendSheet(
     attachments: attachments,
     replyingToName: replyingToName,
     onSend: onSend,
     onEditImage: onEditImage,
+    readVideoMetadata: readVideoMetadata ?? (path, {cancelled}) async => null,
   );
 }

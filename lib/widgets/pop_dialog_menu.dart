@@ -5,10 +5,15 @@ import 'package:material_ui/material_ui.dart';
 
 /// Shows a popup menu through `showGeneralDialog` with a fade-only transition
 /// instead of the default top-down menu expansion.
+///
+/// With [opensAbove] the menu ends at the top of [position] instead of
+/// starting there, for buttons at the bottom of the screen whatever the
+/// number of items.
 Future<T?> showPopDialogMenu<T>({
   required BuildContext context,
   required RelativeRect position,
   required List<PopupMenuEntry<T>> items,
+  bool opensAbove = false,
   BoxConstraints? constraints,
   EdgeInsetsGeometry padding = const EdgeInsets.symmetric(vertical: 8),
   ShapeBorder? shape,
@@ -24,6 +29,7 @@ Future<T?> showPopDialogMenu<T>({
       return _PopDialogMenuRoute<T>(
         position: position,
         items: items,
+        opensAbove: opensAbove,
         constraints: constraints,
         padding: padding,
         shape: shape,
@@ -142,6 +148,7 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
 
   final RelativeRect position;
   final List<PopupMenuEntry<T>> items;
+  final bool opensAbove;
   final BoxConstraints? constraints;
   final EdgeInsetsGeometry padding;
   final ShapeBorder? shape;
@@ -150,6 +157,7 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
   const _PopDialogMenuRoute({
     required this.position,
     required this.items,
+    required this.opensAbove,
     required this.constraints,
     required this.padding,
     required this.shape,
@@ -172,6 +180,7 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
     return CustomSingleChildLayout(
       delegate: _PopDialogMenuLayoutDelegate(
         position: position,
+        opensAbove: opensAbove,
         screenPadding: screenPadding,
       ),
       child: Material(
@@ -221,10 +230,12 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
 /// than the screen it is capped to the available height and scrolls.
 class _PopDialogMenuLayoutDelegate extends SingleChildLayoutDelegate {
   final RelativeRect position;
+  final bool opensAbove;
   final EdgeInsets screenPadding;
 
   const _PopDialogMenuLayoutDelegate({
     required this.position,
+    required this.opensAbove,
     required this.screenPadding,
   });
 
@@ -246,15 +257,17 @@ class _PopDialogMenuLayoutDelegate extends SingleChildLayoutDelegate {
       screenPadding.top,
       size.height - screenPadding.bottom - childSize.height,
     );
+    final top = opensAbove ? position.top - childSize.height : position.top;
     return Offset(
       position.left.clamp(screenPadding.left, maxLeft),
-      position.top.clamp(screenPadding.top, maxTop),
+      top.clamp(screenPadding.top, maxTop),
     );
   }
 
   @override
   bool shouldRelayout(_PopDialogMenuLayoutDelegate oldDelegate) {
     return position != oldDelegate.position ||
+        opensAbove != oldDelegate.opensAbove ||
         screenPadding != oldDelegate.screenPadding;
   }
 }

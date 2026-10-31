@@ -3,8 +3,6 @@ part of 'chat_room_page.dart';
 /// Adds attachments to a chat room: picked, dropped or pasted ones are
 /// previewed in a sheet and sent from there, each as a message of its own.
 mixin _ChatRoomAttachments on State<ChatRoomPage> {
-  final ImagePicker _imagePicker = ImagePicker();
-
   bool _isPreparingAttachments = false;
   bool _isPreviewingAttachments = false;
 
@@ -22,13 +20,33 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
       !_isPreparingAttachments &&
       !_isPreviewingAttachments;
 
-  Future<void> _pickAndSendImages() => _addAttachments(() async {
-    final images = await _imagePicker.pickMultiImage();
-    return [
-      for (final image in images)
-        await inspectAttachmentPath(image.path, mimeType: image.mimeType),
-    ];
+  Future<void> _pickMedia() {
+    final filterLabel = context.l10n.composeAttachMedia;
+    return _addAttachments(() async {
+      final picked = await widget.mediaPicker.pickMedia(
+        filterLabel: filterLabel,
+      );
+      return [for (final media in picked) await _inspectMedia(media)];
+    });
+  }
+
+  Future<void> _captureMedia() => _addAttachments(() async {
+    final media = await widget.mediaPicker.captureMedia();
+    return [if (media != null) await _inspectMedia(media)];
   });
+
+  Future<void> _takePhoto() => _addAttachments(() async {
+    final photo = await widget.mediaPicker.takePhoto();
+    return [if (photo != null) await _inspectMedia(photo)];
+  });
+
+  Future<void> _recordVideo() => _addAttachments(() async {
+    final video = await widget.mediaPicker.recordVideo();
+    return [if (video != null) await _inspectMedia(video)];
+  });
+
+  Future<PendingAttachment> _inspectMedia(PickedMedia media) =>
+      inspectAttachmentPath(media.path, mimeType: media.mimeType);
 
   Future<void> _pickAndSendFile() => _addAttachments(() async {
     final files = await file_selector.openFiles();
@@ -116,11 +134,13 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     List<PendingAttachment> attachments;
     try {
       attachments = await collect();
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() {
           _attachmentFailure = _AttachmentFailure(
-            context.l10n.attachmentAddFailed,
+            error is NoCameraAppException
+                ? context.l10n.composeNoCameraApp
+                : context.l10n.attachmentAddFailed,
             retry: () => unawaited(_addAttachments(collect)),
           );
         });
@@ -157,18 +177,19 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
                 attachment, {
                 required caption,
                 required isSpoiler,
-                required cancellation,
+                required video,
               }) async {
                 await _sendAttachment(
                   attachment,
                   caption: caption,
                   isSpoiler: isSpoiler,
                   replyToEventId: replyToEventId,
-                  cancellation: cancellation,
+                  video: video,
                 );
                 sentAny = true;
               },
           onEditImage: _editAttachmentImage,
+          readVideoMetadata: widget.readVideoMetadata,
         ),
       );
     } finally {
@@ -192,7 +213,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     required String? caption,
     required bool isSpoiler,
     required String? replyToEventId,
-    required Cancellation cancellation,
+    required VideoMetadata? video,
   }) async {
     final data = attachment.data;
     if (attachment.isImage) {
@@ -222,15 +243,22 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
       return;
     }
     switch (data) {
-      case AttachmentFile(:final path, :final size)
-          when attachment.mimeType.startsWith('video/'):
-        await _sendVideo(
-          attachment,
-          path: path,
-          size: size,
+      case AttachmentFile(:final path, :final size) when attachment.isVideo:
+        // One the platform could not read still goes out, only without a size
+        // or still frame for the timeline to show before it is played.
+        await Hub.sendVideo(
+          roomId: widget.roomId,
+          threadRootEventId: widget.threadRootEventId,
+          fileName: attachment.name,
+          mimeType: attachment.mimeType,
+          sourcePath: path,
+          fileSize: size,
+          width: video?.width ?? 0,
+          height: video?.height ?? 0,
+          duration: video?.duration,
+          thumbnail: video?.thumbnail,
           caption: caption,
           replyToEventId: replyToEventId,
-          cancellation: cancellation,
         );
       case AttachmentFile(:final path, :final size):
         await Hub.sendFile(
@@ -249,48 +277,6 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
           'attachment',
           'only images are sent from memory',
         );
-    }
-  }
-
-  /// A video the platform cannot read is still sent, only without a still
-  /// frame or size for the timeline to show before it is played; one given
-  /// up on while it is read is not sent.
-  Future<void> _sendVideo(
-    PendingAttachment attachment, {
-    required String path,
-    required int size,
-    required String? caption,
-    required String? replyToEventId,
-    required Cancellation cancellation,
-  }) async {
-    final metadata = await VideoMetadataReader.read(
-      path,
-      cancelled: cancellation.whenCancelled,
-    );
-    try {
-      if (cancellation.isCancelled) {
-        return;
-      }
-      await Hub.sendVideo(
-        roomId: widget.roomId,
-        threadRootEventId: widget.threadRootEventId,
-        fileName: attachment.name,
-        mimeType: attachment.mimeType,
-        sourcePath: path,
-        fileSize: size,
-        width: metadata?.width ?? 0,
-        height: metadata?.height ?? 0,
-        duration: metadata?.duration,
-        thumbnail: metadata?.thumbnail,
-        caption: caption,
-        replyToEventId: replyToEventId,
-      );
-    } finally {
-      if (metadata?.thumbnail case final thumbnail?) {
-        unawaited(
-          File(thumbnail.path).delete().then<void>((_) {}, onError: (_) {}),
-        );
-      }
     }
   }
 

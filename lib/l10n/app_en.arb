@@ -631,21 +631,29 @@
   },
   "composeCancelEdit": "Cancel edit",
   "composeCancelReply": "Cancel reply",
-  "composeAttachImage": "Image",
-  "@composeAttachImage": {
-    "description": "Attachment menu item that picks images."
+  "composeAttachMedia": "Media",
+  "@composeAttachMedia": {
+    "description": "Attachment menu item that opens the system picker for photos and videos, and the name of the file dialog filter it uses on desktop."
   },
-  "composeAttachVideo": "Video",
-  "@composeAttachVideo": {
-    "description": "Attachment menu item that picks a video."
+  "composeAttachCamera": "Camera",
+  "@composeAttachCamera": {
+    "description": "Attachment menu item on iPhone and iPad that opens the system camera, where the user can take a photo or switch to recording a video."
+  },
+  "composeAttachTakePhoto": "Take photo",
+  "@composeAttachTakePhoto": {
+    "description": "Attachment menu item on Android that opens the camera app to take a photo."
+  },
+  "composeAttachRecordVideo": "Record video",
+  "@composeAttachRecordVideo": {
+    "description": "Attachment menu item on Android that opens the camera app to record a video."
+  },
+  "composeNoCameraApp": "No camera app is available",
+  "@composeNoCameraApp": {
+    "description": "Shown above the composer when taking a photo or recording a video finds no camera app on the device."
   },
   "composeAttachFile": "File",
   "@composeAttachFile": {
     "description": "Attachment menu item that picks a file."
-  },
-  "composeAttachCamera": "Camera",
-  "@composeAttachCamera": {
-    "description": "Attachment menu item that opens the camera."
   },
   "composeAttachPoll": "Poll",
   "@composeAttachPoll": {

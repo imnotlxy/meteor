@@ -176,6 +176,9 @@ class _FileSummary extends StatelessWidget {
   final Color iconForeground;
   final String? subtitleOverride;
 
+  /// Follows the type and size, e.g. a video's length.
+  final String? detail;
+
   /// Replaces the file type icon, e.g. with an image thumbnail.
   final Widget? leading;
 
@@ -188,6 +191,7 @@ class _FileSummary extends StatelessWidget {
     required this.iconBackground,
     required this.iconForeground,
     this.subtitleOverride,
+    this.detail,
     this.leading,
   });
 
@@ -196,7 +200,11 @@ class _FileSummary extends StatelessWidget {
     final typeLabel = _fileTypeLabel(context.l10n, fileName, mimeType);
     final subtitle =
         subtitleOverride ??
-        (size == null ? typeLabel : '$typeLabel · ${formatFileSize(size!)}');
+        [
+          typeLabel,
+          if (size case final size?) formatFileSize(size),
+          ?detail,
+        ].join(' · ');
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

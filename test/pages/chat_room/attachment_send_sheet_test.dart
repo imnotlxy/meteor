@@ -8,8 +8,9 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
-import 'package:meteor/services/cancellation.dart';
+import 'package:meteor/models/media_file.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 
 typedef _Sent = ({String name, String? caption, bool isSpoiler});
@@ -24,6 +25,123 @@ PendingAttachment _file(String name, {int size = 10}) => PendingAttachment(
   mimeType: 'application/pdf',
   data: AttachmentFile(path: '/tmp/$name', size: size),
 );
+
+PendingAttachment _video(String name, {int size = 10}) => PendingAttachment(
+  name: name,
+  mimeType: 'video/mp4',
+  data: AttachmentFile(path: '/videos/$name', size: size),
+);
+
+/// A real JPEG, so the preview can decode the still frame.
+const _jpegFrame = [
+  0xFF,
+  0xD8,
+  0xFF,
+  0xDB,
+  0x00,
+  0x43,
+  0x00,
+  0x03,
+  0x02,
+  0x02,
+  0x02,
+  0x02,
+  0x02,
+  0x03,
+  0x02,
+  0x02,
+  0x02,
+  0x03,
+  0x03,
+  0x03,
+  0x03,
+  0x04,
+  0x06,
+  0x04,
+  0x04,
+  0x04,
+  0x04,
+  0x04,
+  0x08,
+  0x06,
+  0x06,
+  0x05,
+  0x06,
+  0x09,
+  0x08,
+  0x0A,
+  0x0A,
+  0x09,
+  0x08,
+  0x09,
+  0x09,
+  0x0A,
+  0x0C,
+  0x0F,
+  0x0C,
+  0x0A,
+  0x0B,
+  0x0E,
+  0x0B,
+  0x09,
+  0x09,
+  0x0D,
+  0x11,
+  0x0D,
+  0x0E,
+  0x0F,
+  0x10,
+  0x10,
+  0x11,
+  0x10,
+  0x0A,
+  0x0C,
+  0x12,
+  0x13,
+  0x12,
+  0x10,
+  0x13,
+  0x0F,
+  0x10,
+  0x10,
+  0x10,
+  0xFF,
+  0xC9,
+  0x00,
+  0x0B,
+  0x08,
+  0x00,
+  0x01,
+  0x00,
+  0x01,
+  0x01,
+  0x01,
+  0x11,
+  0x00,
+  0xFF,
+  0xCC,
+  0x00,
+  0x06,
+  0x00,
+  0x10,
+  0x10,
+  0x05,
+  0xFF,
+  0xDA,
+  0x00,
+  0x08,
+  0x01,
+  0x01,
+  0x00,
+  0x00,
+  0x3F,
+  0x00,
+  0xD2,
+  0xCF,
+  0x20,
+  0xFF,
+  0xD9,
+];
 
 PendingAttachment _image(String name) => PendingAttachment(
   name: name,
@@ -48,7 +166,7 @@ void main() {
     PendingAttachment attachment, {
     required String? caption,
     required bool isSpoiler,
-    required Cancellation cancellation,
+    required VideoMetadata? video,
   }) async {
     if (failing.contains(attachment.name)) {
       throw HubException('upload limit', code: HubErrorCode.tooLarge);
@@ -66,11 +184,12 @@ void main() {
       PendingAttachment attachment, {
       required String? caption,
       required bool isSpoiler,
-      required Cancellation cancellation,
+      required VideoMetadata? video,
     })?
     onSend,
     TargetPlatform? platform,
     SendMessageShortcut? sendMessageShortcut,
+    VideoMetadataRead? readVideoMetadata,
   }) async {
     final dataDir = Directory.systemTemp.createTempSync('meteor_caption_test');
     addTearDown(() => dataDir.deleteSync(recursive: true));
@@ -99,6 +218,7 @@ void main() {
                           attachments: attachments,
                           onSend: onSend ?? send,
                           onEditImage: onEditImage,
+                          readVideoMetadata: readVideoMetadata,
                         ),
                       ),
                     ),
@@ -164,62 +284,322 @@ void main() {
     expect(composer.text, 'half-written message');
   });
 
-  testWidgets('cancelling while an attachment is prepared gives up on it '
-      'and sends nothing more', (tester) async {
-    final preparing = <String, Cancellation>{};
+  testWidgets('cancelling while a video is read gives up on it and sends '
+      'nothing', (tester) async {
+    final reading = <String, Future<void>?>{};
     await openSheet(
       tester,
-      [_file('clip.webm'), _file('b.pdf')],
-      onSend:
-          (
-            attachment, {
-            required caption,
-            required isSpoiler,
-            required cancellation,
-          }) async {
-            preparing[attachment.name] = cancellation;
-            // Like a still frame that never comes, until given up on.
-            await cancellation.whenCancelled;
-          },
+      [_video('clip.mp4'), _file('b.pdf')],
+      readVideoMetadata: (path, {cancelled}) async {
+        reading[path] = cancelled;
+        // Like a still frame that never comes, until given up on.
+        await cancelled;
+        return null;
+      },
     );
 
     await tester.tap(find.text('Send'));
     await tester.pump();
-    expect(preparing.keys, ['clip.webm']);
-    expect(preparing['clip.webm']!.isCancelled, isFalse);
+    expect(reading.keys, ['/videos/clip.mp4']);
+    expect(sent, isEmpty);
 
+    var givenUp = false;
+    unawaited(reading['/videos/clip.mp4']!.then((_) => givenUp = true));
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    expect(preparing['clip.webm']!.isCancelled, isTrue);
-    expect(preparing.keys, ['clip.webm'], reason: 'b.pdf is not sent');
+    expect(givenUp, isTrue);
+    expect(sent, isEmpty, reason: 'b.pdf is not sent either');
     expect(find.byType(Dialog), findsNothing);
   });
 
-  testWidgets('a preview that goes away gives up on what it prepares', (
+  testWidgets('a preview that goes away gives up on reading its videos', (
     tester,
   ) async {
-    Cancellation? preparing;
+    Future<void>? whenCancelled;
     await openSheet(
       tester,
-      [_file('clip.webm')],
-      onSend:
-          (
+      [_video('clip.mp4')],
+      readVideoMetadata: (path, {cancelled}) {
+        whenCancelled = cancelled;
+        return Completer<VideoMetadata?>().future;
+      },
+    );
+    var givenUp = false;
+    unawaited(whenCancelled!.then((_) => givenUp = true));
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    expect(givenUp, isTrue);
+  });
+
+  group('videos', () {
+    late Directory frames;
+    late List<String> reads;
+    late List<VideoMetadata?> sentVideos;
+
+    setUp(() {
+      frames = Directory.systemTemp.createTempSync('meteor_video_frames');
+      reads = [];
+      sentVideos = [];
+    });
+
+    tearDown(() => frames.deleteSync(recursive: true));
+
+    Future<VideoMetadata?> read(String path, {Future<void>? cancelled}) async {
+      reads.add(path);
+      if (path.contains('broken')) {
+        return null;
+      }
+      final frame = File('${frames.path}/${reads.length}.jpg')
+        ..writeAsBytesSync(_jpegFrame);
+      return VideoMetadata(
+        width: 1280,
+        height: 720,
+        duration: const Duration(minutes: 1, seconds: 5),
+        thumbnail: VideoThumbnailFile(
+          path: frame.path,
+          mimeType: 'image/jpeg',
+          width: 1,
+          height: 1,
+        ),
+      );
+    }
+
+    Future<void> sendVideo(
+      PendingAttachment attachment, {
+      required String? caption,
+      required bool isSpoiler,
+      required VideoMetadata? video,
+    }) async {
+      sentVideos.add(video);
+      if (video?.thumbnail case final thumbnail?) {
+        expect(File(thumbnail.path).existsSync(), isTrue);
+      }
+      await send(
+        attachment,
+        caption: caption,
+        isSpoiler: isSpoiler,
+        video: video,
+      );
+    }
+
+    List<String> framesLeft() =>
+        frames.listSync().map((entry) => entry.path).toList();
+
+    testWidgets('show their still frame and length beside the photos', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => openSheet(tester, [
+          _image('shot.png'),
+          _video('clip.mp4'),
+          _video('broken.mp4'),
+        ], readVideoMetadata: read),
+      );
+      await tester.pumpAndSettle();
+
+      final clipTile = find.ancestor(
+        of: find.text('clip.mp4'),
+        matching: find.byType(Row),
+      );
+      expect(
+        find.descendant(of: clipTile.first, matching: find.byType(Image)),
+        findsOne,
+      );
+      expect(find.textContaining('1:05'), findsOne);
+      expect(
+        find.byIcon(Icons.movie_outlined),
+        findsOne,
+        reason: 'the unreadable video shows a placeholder',
+      );
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNWidgets(2));
+    });
+
+    testWidgets('a single video previews large with its length', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => openSheet(tester, [_video('clip.mp4')], readVideoMetadata: read),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AspectRatio), findsOne);
+      expect(find.text('1:05'), findsOne);
+    });
+
+    testWidgets('are read once and sent with what the preview read', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => openSheet(
+          tester,
+          [_video('clip.mp4'), _video('broken.mp4')],
+          readVideoMetadata: read,
+          onSend: sendVideo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Send'));
+        await tester.pumpAndSettle();
+        // Deleting the still frames is left to run on its own.
+        await Future<void>.delayed(Duration.zero);
+      });
+      await tester.pumpAndSettle();
+
+      expect(reads, ['/videos/clip.mp4', '/videos/broken.mp4']);
+      expect(sent.map((sent) => sent.name), ['clip.mp4', 'broken.mp4']);
+      expect(
+        sentVideos.first?.duration,
+        const Duration(minutes: 1, seconds: 5),
+      );
+      expect(sentVideos.last, isNull);
+      expect(framesLeft(), isEmpty);
+    });
+
+    testWidgets('removing a video deletes its still frame', (tester) async {
+      await tester.runAsync(
+        () => openSheet(tester, [
+          _video('clip.mp4'),
+          _file('a.pdf'),
+        ], readVideoMetadata: read),
+      );
+      await tester.pumpAndSettle();
+      expect(framesLeft(), hasLength(1));
+
+      await tester.runAsync(() async {
+        await tester.tap(find.byTooltip('Remove clip.mp4'));
+        await tester.pumpAndSettle();
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      expect(framesLeft(), isEmpty);
+      expect(find.text('clip.mp4'), findsNothing);
+    });
+
+    testWidgets('cancelling the preview deletes every still frame', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => openSheet(tester, [
+          _video('a.mp4'),
+          _video('b.mp4'),
+        ], readVideoMetadata: read),
+      );
+      await tester.pumpAndSettle();
+      expect(framesLeft(), hasLength(2));
+
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      expect(framesLeft(), isEmpty);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('a video being sent keeps its still frame after the preview '
+        'closes, until its send ends', (tester) async {
+      final sending = Completer<void>();
+      await tester.runAsync(
+        () => openSheet(
+          tester,
+          [_video('clip.mp4')],
+          readVideoMetadata: read,
+          onSend: (
             attachment, {
             required caption,
             required isSpoiler,
-            required cancellation,
-          }) {
-            preparing = cancellation;
-            return cancellation.whenCancelled;
-          },
-    );
-    await tester.tap(find.text('Send'));
-    await tester.pump();
+            required video,
+          }) => sending.future,
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.pumpWidget(const SizedBox());
+      await tester.tap(find.text('Send'));
+      await tester.pump();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
 
-    expect(preparing?.isCancelled, isTrue);
+      expect(find.byType(Dialog), findsNothing);
+      expect(framesLeft(), hasLength(1));
+
+      await tester.runAsync(() async {
+        sending.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+
+      expect(framesLeft(), isEmpty);
+    });
+
+    testWidgets('a failed video keeps its still frame and retries with what '
+        'the preview read', (tester) async {
+      failing.add('clip.mp4');
+      await tester.runAsync(
+        () => openSheet(
+          tester,
+          [_video('clip.mp4')],
+          readVideoMetadata: read,
+          onSend: sendVideo,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Send'));
+        await tester.pumpAndSettle();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      expect(find.text('Retry'), findsOne);
+      expect(framesLeft(), hasLength(1));
+
+      failing.clear();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pumpAndSettle();
+
+      expect(reads, ['/videos/clip.mp4']);
+      expect(sent.map((sent) => sent.name), ['clip.mp4']);
+      expect(sentVideos, hasLength(2));
+      expect(sentVideos.last, isNotNull);
+      expect(sentVideos.last, same(sentVideos.first));
+      expect(framesLeft(), isEmpty);
+      expect(find.byType(Dialog), findsNothing);
+    });
+
+    testWidgets('a still frame read after its video was removed is deleted', (
+      tester,
+    ) async {
+      final reading = Completer<void>();
+      await openSheet(
+        tester,
+        [_video('clip.mp4'), _file('a.pdf')],
+        readVideoMetadata: (path, {cancelled}) async {
+          await reading.future;
+          return read(path);
+        },
+      );
+
+      await tester.tap(find.byTooltip('Remove clip.mp4'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        reading.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+
+      expect(reads, ['/videos/clip.mp4']);
+      expect(framesLeft(), isEmpty);
+    });
   });
 
   testWidgets('images can be sent as spoilers, files never are', (
@@ -384,7 +764,7 @@ void main() {
           attachment, {
           required caption,
           required isSpoiler,
-          required cancellation,
+          required video,
         }) => sending.future,
       );
 

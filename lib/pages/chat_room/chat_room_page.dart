@@ -54,6 +54,7 @@ import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/attachments/attachment_transfer.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
+import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/cancellation.dart';
 import 'package:meteor/services/composer_drafts.dart';
@@ -194,6 +195,12 @@ class ChatRoomPage extends StatefulWidget {
   @visibleForTesting
   final ChatTimelineFactory timelineFactory;
 
+  @visibleForTesting
+  final MediaPicker mediaPicker;
+
+  @visibleForTesting
+  final VideoMetadataRead readVideoMetadata;
+
   /// The other member of a direct chat; the header shows their presence.
   final String? directUserId;
   final VoidCallback? onBack;
@@ -210,6 +217,8 @@ class ChatRoomPage extends StatefulWidget {
     this.threadRootEventId,
     this.initialJumpEventId,
     this.timelineFactory = NativeTimeline.new,
+    this.mediaPicker = const SystemMediaPicker(),
+    this.readVideoMetadata = VideoMetadataReader.read,
     this.directUserId,
     this.onBack,
     this.backIcon = Icons.arrow_back,
@@ -1009,7 +1018,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   textController: _textController,
                   focusNode: _inputFocusNode,
                   canSend: _canSend,
-                  isPickingImages: _isPreparingAttachments,
+                  isPreparingAttachments: _isPreparingAttachments,
                   attachmentFailure: _attachmentFailure,
                   onDismissAttachmentFailure: _dismissAttachmentFailure,
                   isRecordingVoice: _isRecordingVoice,
@@ -1021,7 +1030,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                       : context.l10n.composeMessageHint,
                   chatFontScale: chatFontScale,
                   onSend: _submitComposeAction,
-                  onPickImages: _pickAndSendImages,
+                  onPickMedia: _pickMedia,
+                  onCaptureMedia: _captureMedia,
+                  onTakePhoto: _takePhoto,
+                  onRecordVideo: _recordVideo,
                   onPickFile: _pickAndSendFile,
                   onPasteAttachments: AttachmentTransfer.instance.isSupported
                       ? _pasteAttachments
