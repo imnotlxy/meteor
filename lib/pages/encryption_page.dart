@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/pages/devices_page.dart';
+import 'package:meteor/pages/identity_reset_dialog.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/recovery_key_dialog_content.dart';
 
 /// Shows the encryption status, manages key backup and lets the user verify
 /// this device with a recovery key. Device-to-device verification lives in
@@ -120,6 +122,8 @@ class _EncryptionPageState extends State<EncryptionPage> {
                       .length,
                   onOpen: _openDevices,
                 ),
+                const Divider(),
+                _DangerZoneSection(onResetIdentity: _showResetIdentityDialog),
                 const SizedBox(height: 24),
               ],
             ),
@@ -148,6 +152,11 @@ class _EncryptionPageState extends State<EncryptionPage> {
   Future<void> _openDevices() async {
     await Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const DevicesPage()));
+    if (mounted) _refresh();
+  }
+
+  Future<void> _showResetIdentityDialog() async {
+    await IdentityResetDialog.show(context);
     if (mounted) _refresh();
   }
 
@@ -240,7 +249,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
         return StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
             title: Text(title),
-            content: _BackupDialogContent(
+            content: RecoveryKeyDialogContent(
               isLoading: isLoading,
               recoveryKey: result?.recoveryKey,
               error: result?.error,
@@ -375,65 +384,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
       details: error,
       kind: ErrorVisibility.background,
     );
-  }
-}
-
-class _BackupDialogContent extends StatelessWidget {
-  final bool isLoading;
-  final String? recoveryKey;
-  final String? error;
-  final String idleMessage;
-  final String loadingMessage;
-  final String successMessage;
-
-  const _BackupDialogContent({
-    required this.isLoading,
-    required this.recoveryKey,
-    required this.error,
-    required this.idleMessage,
-    required this.loadingMessage,
-    required this.successMessage,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    if (isLoading) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(
-            height: 20,
-            width: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-          const SizedBox(width: 12),
-          Flexible(child: Text(loadingMessage)),
-        ],
-      );
-    }
-
-    if (recoveryKey != null) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(successMessage),
-          const SizedBox(height: 12),
-          SelectableText(
-            recoveryKey!,
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
-        ],
-      );
-    }
-
-    if (error != null) {
-      return Text(error!, style: TextStyle(color: colorScheme.error));
-    }
-
-    return Text(idleMessage);
   }
 }
 
@@ -646,6 +596,46 @@ class _DevicesLinkSection extends StatelessWidget {
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: onOpen,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Actions that cannot be undone, kept apart at the bottom of the page.
+class _DangerZoneSection extends StatelessWidget {
+  final VoidCallback onResetIdentity;
+
+  const _DangerZoneSection({required this.onResetIdentity});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.encryptionDangerZone,
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(color: colorScheme.error),
+          ),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            iconColor: colorScheme.error,
+            textColor: colorScheme.error,
+            leading: const Icon(Icons.restart_alt),
+            title: Text(l10n.encryptionResetIdentity),
+            subtitle: Text(
+              l10n.encryptionResetIdentityDescription,
+              style: TextStyle(color: colorScheme.onSurfaceVariant),
+            ),
+            onTap: onResetIdentity,
           ),
         ],
       ),

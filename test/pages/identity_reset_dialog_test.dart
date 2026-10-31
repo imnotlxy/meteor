@@ -1,0 +1,254 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/app_localizations.dart';
+import 'package:meteor/pages/identity_reset_dialog.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+
+NativeCommandResult _ok(Object? value) => NativeCommandResult(
+  ok: true,
+  error: null,
+  json: jsonEncode(value),
+  bytes: null,
+);
+
+const _serverError = NativeCommandResult(
+  ok: false,
+  error: 'Failed to reset the encryption identity: 500',
+  errorCode: 'server',
+  json: null,
+  bytes: null,
+);
+
+class _FakeNative extends MeteorNative {
+  _FakeNative() : super.forTesting();
+
+  final commands = <String>[];
+  final passwords = <String>[];
+
+  /// Answers to the next commands of each name, in order.
+  final answers = <String, List<NativeCommandResult>>{};
+
+  /// Created by the widget's first wait so that it completes inside the
+  /// test's fake async zone.
+  Completer<NativeCommandResult>? _approval;
+
+  Completer<NativeCommandResult> get approval =>
+      _approval ??= Completer<NativeCommandResult>();
+
+  @override
+  Stream<NativeEvent> get events => const Stream.empty();
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    commands.add(name);
+    if (name == 'submit_identity_reset_password') {
+      passwords.add(args['password']! as String);
+    }
+    if (name == 'await_identity_reset_approval') return approval.future;
+    if (name == 'cancel_identity_reset' && !approval.isCompleted) {
+      approval.complete(_ok({'kind': 'cancelled'}));
+    }
+    final queued = answers[name];
+    if (queued != null && queued.isNotEmpty) return queued.removeAt(0);
+    return _ok(null);
+  }
+}
+
+final _openedUrls = <Uri>[];
+
+Widget _app() => MaterialApp(
+  locale: const Locale('en'),
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: Builder(
+    builder: (context) => Scaffold(
+      body: TextButton(
+        onPressed: () => IdentityResetDialog.show(
+          context,
+          openUrl: (url) async {
+            _openedUrls.add(url);
+            return true;
+          },
+        ),
+        child: const Text('open'),
+      ),
+    ),
+  ),
+);
+
+Finder get _dialog => find.byType(AlertDialog);
+Finder _inDialog(Finder finder) =>
+    find.descendant(of: _dialog, matching: finder);
+Finder get _understoodBox =>
+    find.byKey(const ValueKey('identity-reset-understood'));
+Finder get _confirmButton =>
+    find.byKey(const ValueKey('identity-reset-confirm'));
+Finder get _passwordField =>
+    find.byKey(const ValueKey('identity-reset-password'));
+
+/// The browser approval shows a spinner that never settles, so its tests
+/// pass `settle: false`.
+Future<void> _openAndConfirm(WidgetTester tester, {bool settle = true}) async {
+  await tester.pumpWidget(_app());
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(_understoodBox);
+  await tester.tap(_understoodBox);
+  await tester.pump();
+  await tester.tap(_confirmButton);
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+}
+
+Future<void> _submitPassword(WidgetTester tester, String password) async {
+  await tester.enterText(_passwordField, password);
+  await tester.pump();
+  await tester.tap(_inDialog(find.widgetWithText(FilledButton, 'Reset')));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  late _FakeNative native;
+
+  setUp(() {
+    native = _FakeNative();
+    MeteorNative.instanceForTesting = native;
+    _openedUrls.clear();
+  });
+
+  tearDown(() => MeteorNative.instanceForTesting = null);
+
+  testWidgets('the reset only starts once the consequences are acknowledged', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app());
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Your contacts will see that your identity changed and will need to '
+        'verify you again.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Keys already on this device are kept.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(_confirmButton).onPressed, isNull);
+    await tester.tap(_confirmButton);
+    await tester.pump();
+    expect(native.commands, isEmpty);
+
+    await tester.ensureVisible(_understoodBox);
+    await tester.tap(_understoodBox);
+    await tester.pump();
+    expect(tester.widget<FilledButton>(_confirmButton).onPressed, isNotNull);
+  });
+
+  testWidgets(
+    'a rejected password is reported in the field and can be entered again, '
+    'then a new recovery key is set up',
+    (tester) async {
+      native.answers['start_identity_reset'] = [
+        _ok({'kind': 'passwordRequired', 'passwordRejected': false}),
+      ];
+      native.answers['submit_identity_reset_password'] = [
+        _ok({'kind': 'passwordRequired', 'passwordRejected': true}),
+        _ok({'kind': 'done'}),
+      ];
+      native.answers['enable_backup'] = [_ok('EsTc new recovery key')];
+
+      await _openAndConfirm(tester);
+      expect(find.text('Confirm your password'), findsOneWidget);
+
+      await _submitPassword(tester, 'wrong');
+      expect(find.text('Incorrect password. Try again.'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await _submitPassword(tester, 'right');
+      expect(native.passwords, ['wrong', 'right']);
+      expect(find.text('Encryption identity reset'), findsOneWidget);
+
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Set up recovery key'),
+      );
+      await tester.pumpAndSettle();
+      expect(native.commands, contains('enable_backup'));
+      expect(find.text('EsTc new recovery key'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a browser approval opens the approval page and can be cancelled',
+    (tester) async {
+      native.answers['start_identity_reset'] = [
+        _ok({
+          'kind': 'oauthApprovalRequired',
+          'approvalUrl': 'https://auth.localhost/approve',
+        }),
+      ];
+
+      await _openAndConfirm(tester, settle: false);
+      expect(_openedUrls, [Uri.parse('https://auth.localhost/approve')]);
+      expect(find.text('Approve in your browser'), findsOneWidget);
+      expect(_inDialog(find.byType(CircularProgressIndicator)), findsOneWidget);
+      expect(native.commands, contains('await_identity_reset_approval'));
+
+      await tester.tap(_inDialog(find.text('Cancel')));
+      await tester.pumpAndSettle();
+      expect(native.commands, contains('cancel_identity_reset'));
+      expect(_dialog, findsNothing);
+    },
+  );
+
+  testWidgets('an approval in the browser finishes the reset', (tester) async {
+    native.answers['start_identity_reset'] = [
+      _ok({
+        'kind': 'oauthApprovalRequired',
+        'approvalUrl': 'https://auth.localhost/approve',
+      }),
+    ];
+
+    await _openAndConfirm(tester, settle: false);
+    native.approval.complete(_ok({'kind': 'done'}));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Encryption identity reset'), findsOneWidget);
+    expect(find.text('Set up recovery key'), findsOneWidget);
+  });
+
+  testWidgets('a failure is shown in the dialog and the reset can start over', (
+    tester,
+  ) async {
+    native.answers['start_identity_reset'] = [
+      _serverError,
+      _ok({'kind': 'done'}),
+    ];
+
+    await _openAndConfirm(tester);
+    expect(
+      _inDialog(find.textContaining('Could not reset the encryption identity')),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+    await tester.pumpAndSettle();
+    expect(
+      native.commands.where((name) => name == 'start_identity_reset'),
+      hasLength(2),
+    );
+    expect(find.text('Encryption identity reset'), findsOneWidget);
+  });
+}

@@ -73,6 +73,7 @@ static REPORTED_CANCELLATIONS: Lazy<Mutex<HashSet<(String, String)>>> =
     Lazy::new(|| Mutex::new(HashSet::new()));
 
 pub(super) async fn clear_verification_state() {
+    super::identity_reset::clear_identity_reset().await;
     PENDING_SAS_REQUESTS.write().await.clear();
     *ACTIVE_SAS.write().await = None;
     reported_cancellations().clear();

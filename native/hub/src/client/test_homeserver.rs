@@ -138,6 +138,18 @@ impl Requests {
             .and_then(|request| serde_json::from_slice(&request.body).ok())
     }
 
+    /// The JSON bodies of every request whose line contains `fragment`, in
+    /// the order they arrived.
+    pub(super) fn json_bodies(&self, fragment: &str) -> Vec<Value> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|request| request.line.contains(fragment))
+            .filter_map(|request| serde_json::from_slice(&request.body).ok())
+            .collect()
+    }
+
     fn record(&self, request_line: &str, body: Vec<u8>) {
         self.0
             .lock()

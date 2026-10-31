@@ -273,3 +273,44 @@ class UserVerificationStatusResult {
     );
   }
 }
+
+/// Where an encryption identity reset stands after a hub command drove it.
+sealed class IdentityResetStep {
+  const IdentityResetStep();
+
+  factory IdentityResetStep.fromJson(JsonMap json) {
+    return switch (json.string('kind')) {
+      'done' => const IdentityResetDone(),
+      'passwordRequired' => IdentityResetPasswordRequired(
+        passwordRejected: json.boolean('passwordRejected'),
+      ),
+      'oauthApprovalRequired' => IdentityResetApprovalRequired(
+        approvalUrl: json.string('approvalUrl'),
+      ),
+      'cancelled' => const IdentityResetCancelled(),
+      final kind => throw FormatException('Unknown identity reset step: $kind'),
+    };
+  }
+}
+
+class IdentityResetDone extends IdentityResetStep {
+  const IdentityResetDone();
+}
+
+class IdentityResetPasswordRequired extends IdentityResetStep {
+  /// Whether the homeserver turned the previous password down.
+  final bool passwordRejected;
+
+  const IdentityResetPasswordRequired({required this.passwordRejected});
+}
+
+/// The user approves the reset in the browser at [approvalUrl].
+class IdentityResetApprovalRequired extends IdentityResetStep {
+  final String approvalUrl;
+
+  const IdentityResetApprovalRequired({required this.approvalUrl});
+}
+
+class IdentityResetCancelled extends IdentityResetStep {
+  const IdentityResetCancelled();
+}

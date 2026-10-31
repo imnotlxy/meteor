@@ -3609,6 +3609,168 @@ abstract class AppLocalizations {
   /// **'All other devices are verified'**
   String get encryptionAllDevicesVerified;
 
+  /// No description provided for @encryptionDangerZone.
+  ///
+  /// In en, this message translates to:
+  /// **'Danger zone'**
+  String get encryptionDangerZone;
+
+  /// No description provided for @encryptionResetIdentity.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset encryption identity'**
+  String get encryptionResetIdentity;
+
+  /// No description provided for @encryptionResetIdentityDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Start over with new encryption keys when messages can no longer be decrypted or your recovery key is lost.'**
+  String get encryptionResetIdentityDescription;
+
+  /// No description provided for @encryptionResetIdentityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset encryption identity?'**
+  String get encryptionResetIdentityTitle;
+
+  /// No description provided for @encryptionResetIdentityMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Only do this if you can no longer use your other verified devices or recovery key, or new messages cannot be decrypted.'**
+  String get encryptionResetIdentityMessage;
+
+  /// No description provided for @encryptionResetIdentityConsequenceContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Your contacts will see that your identity changed and will need to verify you again.'**
+  String get encryptionResetIdentityConsequenceContacts;
+
+  /// No description provided for @encryptionResetIdentityConsequenceDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Your other devices will need to be verified again.'**
+  String get encryptionResetIdentityConsequenceDevices;
+
+  /// No description provided for @encryptionResetIdentityConsequenceBackup.
+  ///
+  /// In en, this message translates to:
+  /// **'Your key backup will be deleted. Past messages whose keys are only in the backup, not on this device, can no longer be decrypted.'**
+  String get encryptionResetIdentityConsequenceBackup;
+
+  /// No description provided for @encryptionResetIdentityConsequenceLocalKeys.
+  ///
+  /// In en, this message translates to:
+  /// **'Keys already on this device are kept.'**
+  String get encryptionResetIdentityConsequenceLocalKeys;
+
+  /// No description provided for @encryptionResetIdentityUnderstand.
+  ///
+  /// In en, this message translates to:
+  /// **'I understand the consequences'**
+  String get encryptionResetIdentityUnderstand;
+
+  /// No description provided for @encryptionResetIdentityConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get encryptionResetIdentityConfirm;
+
+  /// No description provided for @encryptionResettingIdentity.
+  ///
+  /// In en, this message translates to:
+  /// **'Resetting encryption identity...'**
+  String get encryptionResettingIdentity;
+
+  /// No description provided for @encryptionResetIdentityPasswordTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm your password'**
+  String get encryptionResetIdentityPasswordTitle;
+
+  /// No description provided for @encryptionResetIdentityPasswordMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your account password to upload your new encryption identity.'**
+  String get encryptionResetIdentityPasswordMessage;
+
+  /// No description provided for @encryptionResetIdentityPasswordLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Password'**
+  String get encryptionResetIdentityPasswordLabel;
+
+  /// No description provided for @encryptionResetIdentityWrongPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect password. Try again.'**
+  String get encryptionResetIdentityWrongPassword;
+
+  /// No description provided for @encryptionResetIdentityApprovalTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Approve in your browser'**
+  String get encryptionResetIdentityApprovalTitle;
+
+  /// No description provided for @encryptionResetIdentityApprovalMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Approve the reset on your account page in the browser. This continues by itself once you have approved it.'**
+  String get encryptionResetIdentityApprovalMessage;
+
+  /// No description provided for @encryptionResetIdentityOpenBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Open again'**
+  String get encryptionResetIdentityOpenBrowser;
+
+  /// No description provided for @encryptionResetIdentityOpenBrowserFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the browser.'**
+  String get encryptionResetIdentityOpenBrowserFailed;
+
+  /// No description provided for @encryptionResetIdentityDoneTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Encryption identity reset'**
+  String get encryptionResetIdentityDoneTitle;
+
+  /// No description provided for @encryptionResetIdentityDoneMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up a new recovery key so you can verify new devices and restore your messages. Your old recovery key no longer works.'**
+  String get encryptionResetIdentityDoneMessage;
+
+  /// No description provided for @encryptionResetIdentitySetUpRecovery.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up recovery key'**
+  String get encryptionResetIdentitySetUpRecovery;
+
+  /// No description provided for @encryptionResetIdentityLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get encryptionResetIdentityLater;
+
+  /// No description provided for @encryptionResetIdentityFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reset the encryption identity'**
+  String get encryptionResetIdentityFailed;
+
+  /// No description provided for @encryptionResetIdentityRetryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'It is safe to try again: starting over repairs a reset that stopped halfway.'**
+  String get encryptionResetIdentityRetryHint;
+
+  /// No description provided for @encryptionRecoveryKeyCopiedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get encryptionRecoveryKeyCopiedLabel;
+
   /// No description provided for @ignoredUsersUnblocked.
   ///
   /// In en, this message translates to:

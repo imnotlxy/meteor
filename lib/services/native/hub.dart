@@ -1207,6 +1207,27 @@ abstract final class Hub {
     return result.value as String?;
   }
 
+  /// Deletes the key backup and secret storage and replaces the
+  /// cross-signing identity; the homeserver usually asks to authenticate.
+  static Future<IdentityResetStep> startIdentityReset() =>
+      _decode('start_identity_reset', const {}, IdentityResetStep.fromJson);
+
+  static Future<IdentityResetStep> submitIdentityResetPassword(
+    String password,
+  ) => _decode('submit_identity_reset_password', {
+    'password': password,
+  }, IdentityResetStep.fromJson);
+
+  /// Completes once the user approved the reset in the browser, or with
+  /// [IdentityResetCancelled] after [cancelIdentityReset].
+  static Future<IdentityResetStep> awaitIdentityResetApproval() => _decode(
+    'await_identity_reset_approval',
+    const {},
+    IdentityResetStep.fromJson,
+  );
+
+  static Future<void> cancelIdentityReset() => _call('cancel_identity_reset');
+
   static Future<void> startSasVerification(String deviceId) =>
       _call('start_sas_verification', {'deviceId': deviceId});
 

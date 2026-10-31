@@ -2207,6 +2207,101 @@ class AppLocalizationsEn extends AppLocalizations {
   String get encryptionAllDevicesVerified => 'All other devices are verified';
 
   @override
+  String get encryptionDangerZone => 'Danger zone';
+
+  @override
+  String get encryptionResetIdentity => 'Reset encryption identity';
+
+  @override
+  String get encryptionResetIdentityDescription =>
+      'Start over with new encryption keys when messages can no longer be decrypted or your recovery key is lost.';
+
+  @override
+  String get encryptionResetIdentityTitle => 'Reset encryption identity?';
+
+  @override
+  String get encryptionResetIdentityMessage =>
+      'Only do this if you can no longer use your other verified devices or recovery key, or new messages cannot be decrypted.';
+
+  @override
+  String get encryptionResetIdentityConsequenceContacts =>
+      'Your contacts will see that your identity changed and will need to verify you again.';
+
+  @override
+  String get encryptionResetIdentityConsequenceDevices =>
+      'Your other devices will need to be verified again.';
+
+  @override
+  String get encryptionResetIdentityConsequenceBackup =>
+      'Your key backup will be deleted. Past messages whose keys are only in the backup, not on this device, can no longer be decrypted.';
+
+  @override
+  String get encryptionResetIdentityConsequenceLocalKeys =>
+      'Keys already on this device are kept.';
+
+  @override
+  String get encryptionResetIdentityUnderstand =>
+      'I understand the consequences';
+
+  @override
+  String get encryptionResetIdentityConfirm => 'Reset';
+
+  @override
+  String get encryptionResettingIdentity => 'Resetting encryption identity...';
+
+  @override
+  String get encryptionResetIdentityPasswordTitle => 'Confirm your password';
+
+  @override
+  String get encryptionResetIdentityPasswordMessage =>
+      'Enter your account password to upload your new encryption identity.';
+
+  @override
+  String get encryptionResetIdentityPasswordLabel => 'Password';
+
+  @override
+  String get encryptionResetIdentityWrongPassword =>
+      'Incorrect password. Try again.';
+
+  @override
+  String get encryptionResetIdentityApprovalTitle => 'Approve in your browser';
+
+  @override
+  String get encryptionResetIdentityApprovalMessage =>
+      'Approve the reset on your account page in the browser. This continues by itself once you have approved it.';
+
+  @override
+  String get encryptionResetIdentityOpenBrowser => 'Open again';
+
+  @override
+  String get encryptionResetIdentityOpenBrowserFailed =>
+      'Could not open the browser.';
+
+  @override
+  String get encryptionResetIdentityDoneTitle => 'Encryption identity reset';
+
+  @override
+  String get encryptionResetIdentityDoneMessage =>
+      'Set up a new recovery key so you can verify new devices and restore your messages. Your old recovery key no longer works.';
+
+  @override
+  String get encryptionResetIdentitySetUpRecovery => 'Set up recovery key';
+
+  @override
+  String get encryptionResetIdentityLater => 'Later';
+
+  @override
+  String get encryptionResetIdentityFailed =>
+      'Could not reset the encryption identity';
+
+  @override
+  String get encryptionResetIdentityRetryHint =>
+      'It is safe to try again: starting over repairs a reset that stopped halfway.';
+
+  @override
+  String get encryptionRecoveryKeyCopiedLabel => 'Copied';
+
+  @override
   String get ignoredUsersUnblocked => 'User unblocked';
 
   @override

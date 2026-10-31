@@ -152,3 +152,22 @@ pub struct RoomKeyDownloadData {
     /// The raw error, shown only with "Show more error messages".
     pub details: Option<String>,
 }
+
+/// Where an encryption identity reset stands after a command drove it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum IdentityResetStep {
+    Done,
+    /// `password_rejected` once the homeserver turned a password down.
+    #[serde(rename_all = "camelCase")]
+    PasswordRequired {
+        password_rejected: bool,
+    },
+    /// The user approves the reset at `approval_url`, then the UI waits for it.
+    #[serde(rename = "oauthApprovalRequired", rename_all = "camelCase")]
+    OAuthApprovalRequired {
+        approval_url: String,
+    },
+    /// Cancelled while the command waited.
+    Cancelled,
+}

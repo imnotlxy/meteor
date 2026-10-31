@@ -810,6 +810,18 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "enable_backup" => CommandOutput::json(&client::enable_backup().await?),
         "reset_backup" => CommandOutput::json(&client::reset_backup().await?),
+        "start_identity_reset" => CommandOutput::json(&client::start_identity_reset().await?),
+        "submit_identity_reset_password" => {
+            let a: IdentityResetPasswordArgs = parse(args)?;
+            CommandOutput::json(&client::submit_identity_reset_password(a.password).await?)
+        }
+        "await_identity_reset_approval" => {
+            CommandOutput::json(&client::await_identity_reset_approval().await?)
+        }
+        "cancel_identity_reset" => {
+            client::cancel_identity_reset().await;
+            unit()
+        }
         "start_sas_verification" => {
             let a: DeviceArgs = parse(args)?;
             client::start_sas_verification(a.device_id).await.unit()
@@ -1578,6 +1590,12 @@ struct DeactivateAccountArgs {
 #[serde(rename_all = "camelCase")]
 struct RecoverWithKeyArgs {
     recovery_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IdentityResetPasswordArgs {
+    password: String,
 }
 
 #[derive(Deserialize)]
