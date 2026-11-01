@@ -1,7 +1,10 @@
+/// Bound to the `hub` library that `hook/build.dart` bundles with the app.
+@DefaultAsset('package:meteor/hub')
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -20,16 +23,19 @@ import 'package:meta/meta.dart';
 /// Typed wrappers live in `hub.dart`; UI code should not use this class
 /// directly.
 class MeteorNative {
-  MeteorNative._(this._library) {
+  MeteorNative._() {
     _port.listen(_dispatch);
-    final generation = _init(NativeApi.postCObject, _port.sendPort.nativePort);
+    final generation = _meteorInit(
+      NativeApi.postCObject,
+      _port.sendPort.nativePort,
+    );
     _nextRequestId = firstRequestId(generation);
   }
 
-  /// A stand-in for widget tests, which run without the Rust library;
+  /// A stand-in for widget tests, which never call into the Rust library;
   /// subclasses override [command] and [events].
   @visibleForTesting
-  MeteorNative.forTesting() : _library = DynamicLibrary.process() {
+  MeteorNative.forTesting() {
     _port.close();
   }
 
@@ -37,7 +43,7 @@ class MeteorNative {
 
   /// Must be called once before any use, typically from `main()`.
   static void initialize() {
-    _instance ??= MeteorNative._(_openLibrary());
+    _instance ??= MeteorNative._();
   }
 
   @visibleForTesting
@@ -53,41 +59,10 @@ class MeteorNative {
     return instance;
   }
 
-  /// Opens the hub library without registering a Dart port. Used by
-  /// [initialize] and by isolates that only need the blocking entry points
-  /// (e.g. the Android background push handler).
-  static DynamicLibrary openLibrary() => _openLibrary();
-
-  static DynamicLibrary _openLibrary() {
-    if (Platform.isLinux || Platform.isAndroid) {
-      return DynamicLibrary.open('libhub.so');
-    }
-    if (Platform.isWindows) {
-      return DynamicLibrary.open('hub.dll');
-    }
-    if (Platform.isIOS || Platform.isMacOS) {
-      // Hub is statically linked into the process (SPM has no rust_builder.framework).
-      final process = DynamicLibrary.process();
-      if (process.providesSymbol('meteor_init')) {
-        return process;
-      }
-      final executable = DynamicLibrary.executable();
-      if (executable.providesSymbol('meteor_init')) {
-        return executable;
-      }
-      throw StateError(
-        'meteor_init is not linked into the process. '
-        'libhub.a must be force-loaded and its FFI symbols exported.',
-      );
-    }
-    throw UnsupportedError('Unsupported platform for MeteorNative');
-  }
-
   // Message tags shared with `native/hub/src/ffi/runtime.rs`.
   static const int _tagCommandResult = 0;
   static const int _tagEvent = 1;
 
-  final DynamicLibrary _library;
   final ReceivePort _port = ReceivePort('meteor_native');
   final Map<int, Completer<NativeCommandResult>> _pendingCommands = {};
   final StreamController<NativeEvent> _events = StreamController.broadcast();
@@ -100,75 +75,22 @@ class MeteorNative {
   @visibleForTesting
   static int firstRequestId(int portGeneration) => (portGeneration << 32) + 1;
 
-  late final _init = _library
-      .lookupFunction<
-        Uint32 Function(
-          Pointer<NativeFunction<Int8 Function(Int64, Pointer<Dart_CObject>)>>,
-          Int64,
-        ),
-        int Function(
-          Pointer<NativeFunction<Int8 Function(Int64, Pointer<Dart_CObject>)>>,
-          int,
-        )
-      >('meteor_init');
+  Pointer<Void> timelineSnapshot(Pointer<Uint8> key, int keyLength) =>
+      _meteorTimelineSnapshot(key, keyLength);
 
-  late final _command = _library
-      .lookupFunction<
-        Void Function(
-          Pointer<Uint8>,
-          Size,
-          Pointer<Uint8>,
-          Size,
-          Pointer<Uint8>,
-          Size,
-          Uint64,
-        ),
-        void Function(
-          Pointer<Uint8>,
-          int,
-          Pointer<Uint8>,
-          int,
-          Pointer<Uint8>,
-          int,
-          int,
-        )
-      >('meteor_command', isLeaf: true);
+  int snapshotRevision(Pointer<Void> snapshot) =>
+      _meteorSnapshotRevision(snapshot);
 
-  late final timelineSnapshot = _library
-      .lookupFunction<
-        Pointer<Void> Function(Pointer<Uint8>, Size),
-        Pointer<Void> Function(Pointer<Uint8>, int)
-      >('meteor_timeline_snapshot', isLeaf: true);
+  int snapshotLen(Pointer<Void> snapshot) => _meteorSnapshotLen(snapshot);
 
-  late final snapshotRevision = _library
-      .lookupFunction<
-        Uint64 Function(Pointer<Void>),
-        int Function(Pointer<Void>)
-      >('meteor_snapshot_revision', isLeaf: true);
+  int snapshotItemRevision(Pointer<Void> snapshot, int index) =>
+      _meteorSnapshotItemRevision(snapshot, index);
 
-  late final snapshotLen = _library
-      .lookupFunction<
-        Uint32 Function(Pointer<Void>),
-        int Function(Pointer<Void>)
-      >('meteor_snapshot_len', isLeaf: true);
+  MeteorSlice snapshotItemBytes(Pointer<Void> snapshot, int index) =>
+      _meteorSnapshotItemBytes(snapshot, index);
 
-  late final snapshotItemRevision = _library
-      .lookupFunction<
-        Uint64 Function(Pointer<Void>, Uint32),
-        int Function(Pointer<Void>, int)
-      >('meteor_snapshot_item_revision', isLeaf: true);
-
-  late final snapshotItemBytes = _library
-      .lookupFunction<
-        MeteorSlice Function(Pointer<Void>, Uint32),
-        MeteorSlice Function(Pointer<Void>, int)
-      >('meteor_snapshot_item_bytes', isLeaf: true);
-
-  late final snapshotRelease = _library
-      .lookupFunction<
-        Void Function(Pointer<Void>),
-        void Function(Pointer<Void>)
-      >('meteor_snapshot_release', isLeaf: true);
+  void snapshotRelease(Pointer<Void> snapshot) =>
+      _meteorSnapshotRelease(snapshot);
 
   /// All Rust-initiated events; filter by [NativeEvent.name] at the call site.
   Stream<NativeEvent> get events => _events.stream;
@@ -198,7 +120,7 @@ class MeteorNative {
       }
       final argsPointer = buffer + nameBytes.length;
       final payloadPointer = argsPointer + argsBytes.length;
-      _command(
+      _meteorCommand(
         buffer,
         nameBytes.length,
         argsPointer,
@@ -238,6 +160,80 @@ class MeteorNative {
     }
   }
 }
+
+@Native<
+  Uint32 Function(
+    Pointer<NativeFunction<Int8 Function(Int64, Pointer<Dart_CObject>)>>,
+    Int64,
+  )
+>(symbol: 'meteor_init')
+external int _meteorInit(
+  Pointer<NativeFunction<Int8 Function(Int64, Pointer<Dart_CObject>)>> post,
+  int port,
+);
+
+@Native<
+  Void Function(
+    Pointer<Uint8>,
+    Size,
+    Pointer<Uint8>,
+    Size,
+    Pointer<Uint8>,
+    Size,
+    Uint64,
+  )
+>(symbol: 'meteor_command', isLeaf: true)
+external void _meteorCommand(
+  Pointer<Uint8> name,
+  int nameLength,
+  Pointer<Uint8> args,
+  int argsLength,
+  Pointer<Uint8> payload,
+  int payloadLength,
+  int requestId,
+);
+
+@Native<Pointer<Void> Function(Pointer<Uint8>, Size)>(
+  symbol: 'meteor_timeline_snapshot',
+  isLeaf: true,
+)
+external Pointer<Void> _meteorTimelineSnapshot(
+  Pointer<Uint8> key,
+  int keyLength,
+);
+
+@Native<Uint64 Function(Pointer<Void>)>(
+  symbol: 'meteor_snapshot_revision',
+  isLeaf: true,
+)
+external int _meteorSnapshotRevision(Pointer<Void> snapshot);
+
+@Native<Uint32 Function(Pointer<Void>)>(
+  symbol: 'meteor_snapshot_len',
+  isLeaf: true,
+)
+external int _meteorSnapshotLen(Pointer<Void> snapshot);
+
+@Native<Uint64 Function(Pointer<Void>, Uint32)>(
+  symbol: 'meteor_snapshot_item_revision',
+  isLeaf: true,
+)
+external int _meteorSnapshotItemRevision(Pointer<Void> snapshot, int index);
+
+@Native<MeteorSlice Function(Pointer<Void>, Uint32)>(
+  symbol: 'meteor_snapshot_item_bytes',
+  isLeaf: true,
+)
+external MeteorSlice _meteorSnapshotItemBytes(
+  Pointer<Void> snapshot,
+  int index,
+);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'meteor_snapshot_release',
+  isLeaf: true,
+)
+external void _meteorSnapshotRelease(Pointer<Void> snapshot);
 
 /// `MeteorSlice` from `native/hub/src/ffi/mod.rs`: a borrowed byte range.
 final class MeteorSlice extends Struct {

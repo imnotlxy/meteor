@@ -2,7 +2,7 @@ import UserNotifications
 
 /// Turns hedwig's generic `event_id_only` alert into the actual message.
 ///
-/// The push carries `room_id` / `event_id`; the Rust hub linked into this
+/// The push carries `room_id` / `event_id`; the Rust hub loaded by this
 /// extension opens the session store shared through the App Group, fetches
 /// and decrypts the event, and reports whether push rules allow showing it.
 /// If anything fails within the time budget the gateway's fallback content is

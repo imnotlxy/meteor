@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Decoded `PushNotificationData` from `native/hub/src/dto/push.rs`, shared by
 /// the iOS and macOS Notification Service Extensions.
@@ -146,10 +147,55 @@ struct NotificationPreview: Decodable {
   }
 }
 
-/// Blocking entry points of the Rust hub declared in `MeteorHub.h`.
+/// Blocking entry points of the Rust hub (`native/hub/src/ffi/mod.rs`).
+///
+/// Flutter builds hub as a native asset into the containing app's
+/// `hub.framework` only after the extension is linked, so the extension
+/// loads that same library at run time through a runpath into the app's
+/// `Frameworks` directory instead of linking a copy of its own.
 enum MeteorHub {
+  private typealias FetchNotification = @convention(c) (
+    UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>
+  ) -> UnsafeMutablePointer<CChar>?
+  private typealias StringFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
+
   private static let appGroupIdentifier = "group.cc.lxy.meteor"
   private static let dataDirectoryName = "meteor"
+
+  private static let libraryPath = "@rpath/hub.framework/hub"
+  private static let log = OSLog(subsystem: "cc.lxy.meteor.NotificationService", category: "hub")
+
+  private static let entryPoints: (fetch: FetchNotification, free: StringFree)? = {
+    guard let library = dlopen(libraryPath, RTLD_NOW) else {
+      logLoadFailure("Cannot load \(libraryPath)")
+      return nil
+    }
+    guard
+      let fetch = symbol("meteor_fetch_notification", in: library),
+      let free = symbol("meteor_string_free", in: library)
+    else {
+      return nil
+    }
+    return (
+      unsafeBitCast(fetch, to: FetchNotification.self),
+      unsafeBitCast(free, to: StringFree.self)
+    )
+  }()
+
+  private static func symbol(_ name: String, in library: UnsafeMutableRawPointer)
+    -> UnsafeMutableRawPointer?
+  {
+    guard let symbol = dlsym(library, name) else {
+      logLoadFailure("Cannot find \(name) in \(libraryPath)")
+      return nil
+    }
+    return symbol
+  }
+
+  private static func logLoadFailure(_ failure: String) {
+    let reason = dlerror().map { String(cString: $0) } ?? "unknown error"
+    os_log("%{public}@: %{public}@", log: log, type: .error, failure, reason)
+  }
 
   /// Session store shared with the app through the App Group container.
   static func dataDirectory() -> String? {
@@ -164,10 +210,13 @@ enum MeteorHub {
     roomId: String,
     eventId: String
   ) -> ResolvedNotification? {
-    guard let raw = meteor_fetch_notification(dataDirectory, roomId, eventId) else {
+    guard
+      let hub = entryPoints,
+      let raw = hub.fetch(dataDirectory, roomId, eventId)
+    else {
       return nil
     }
-    defer { meteor_string_free(raw) }
+    defer { hub.free(raw) }
     let json = Data(String(cString: raw).utf8)
     return try? JSONDecoder().decode(ResolvedNotification.self, from: json)
   }

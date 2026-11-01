@@ -30,11 +30,13 @@ modules:
       # crates, during the build.
       build-args:
         - --share=network
-      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin:/run/build/meteor/flutter-sdk/bin:/run/build/meteor/flatpak
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin:/run/build/meteor/flutter-sdk/bin
       prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
       env:
+        # Build hooks only see a few variables such as HOME, not CARGO_HOME,
+        # so cargo keeps its crates in the build directory through HOME.
+        HOME: /run/build/meteor
         PUB_CACHE: /run/build/meteor/.pub-cache
-        CARGO_HOME: /run/build/meteor/.cargo
     build-commands:
       # The shallow clone carries no tags, so Flutter would report its version
       # as 0.0.0-unknown and fail SDK constraints; keep in sync with the source tag.

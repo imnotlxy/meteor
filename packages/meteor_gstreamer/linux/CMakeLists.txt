@@ -20,18 +20,15 @@ target_include_directories(${PLUGIN_NAME} INTERFACE
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter)
 target_link_libraries(${PLUGIN_NAME} PRIVATE PkgConfig::GTK)
 
-# Flutter reaches this directory through a symlink; the Rust crate and the
-# cargokit scripts are found from where it really is.
-get_filename_component(PLUGIN_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." REALPATH)
-get_filename_component(REPOSITORY_ROOT "${PLUGIN_ROOT}/../.." REALPATH)
-include("${REPOSITORY_ROOT}/rust_builder/cargokit/cmake/cargokit.cmake")
-# Links the GStreamer player into the plugin, which Dart then opens by name.
-apply_cargokit(${PLUGIN_NAME} "${PLUGIN_ROOT}/rust" meteor_gstreamer "")
+# hook/build.dart builds the Rust player as a native asset while
+# flutter_assemble runs, which every target linking `flutter` waits for. It is
+# linked by name because no CMake rule produces the file.
+target_link_directories(${PLUGIN_NAME} PRIVATE
+  "${PROJECT_BUILD_DIR}native_assets/linux")
+target_link_libraries(${PLUGIN_NAME} PRIVATE meteor_gstreamer)
 set_target_properties(${PLUGIN_NAME} PROPERTIES
   BUILD_RPATH "$ORIGIN"
   INSTALL_RPATH "$ORIGIN")
 
-set(meteor_gstreamer_bundled_libraries
-  "${${PLUGIN_NAME}_cargokit_lib}"
-  PARENT_SCOPE
-)
+# The runner bundles native assets itself.
+set(meteor_gstreamer_bundled_libraries "" PARENT_SCOPE)

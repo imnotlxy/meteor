@@ -1,7 +1,2 @@
 #include "Generated.xcconfig"
 #include? "Local.xcconfig"
-
-// Force-load hub, then export the FFI surface. -dead_strip would otherwise
-// discard the archive because nothing in Runner references these symbols, and
-// SwiftPM does not produce rust_builder.framework for Dart to dlopen.
-OTHER_LDFLAGS=$(inherited) -force_load $(BUILT_PRODUCTS_DIR)/libhub.a -Wl,-exported_symbol,_meteor_init -Wl,-exported_symbol,_meteor_command -Wl,-exported_symbol,_meteor_timeline_snapshot -Wl,-exported_symbol,_meteor_snapshot_revision -Wl,-exported_symbol,_meteor_snapshot_len -Wl,-exported_symbol,_meteor_snapshot_item_revision -Wl,-exported_symbol,_meteor_snapshot_item_bytes -Wl,-exported_symbol,_meteor_snapshot_release

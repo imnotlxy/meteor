@@ -1,16 +1,25 @@
+@DefaultAsset('package:meteor/hub')
+library;
+
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:meteor/models/json.dart';
-import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
 
-typedef _FetchNative =
-    Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
-typedef _FreeNative = Void Function(Pointer<Utf8>);
-typedef _FreeDart = void Function(Pointer<Utf8>);
+@Native<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)>(
+  symbol: 'meteor_fetch_notification',
+)
+external Pointer<Utf8> _fetchNotification(
+  Pointer<Utf8> dataDir,
+  Pointer<Utf8> roomId,
+  Pointer<Utf8> eventId,
+);
+
+@Native<Void Function(Pointer<Utf8>)>(symbol: 'meteor_string_free')
+external void _freeString(Pointer<Utf8> string);
 
 /// Resolves an `event_id_only` push through `meteor_fetch_notification`.
 ///
@@ -46,24 +55,16 @@ abstract final class PushNotificationFetcher {
   }
 
   static String? _fetchBlocking(String dataDir, String roomId, String eventId) {
-    final library = MeteorNative.openLibrary();
-    final fetch = library.lookupFunction<_FetchNative, _FetchNative>(
-      'meteor_fetch_notification',
-    );
-    final free = library.lookupFunction<_FreeNative, _FreeDart>(
-      'meteor_string_free',
-    );
-
     final dataDirPtr = dataDir.toNativeUtf8();
     final roomIdPtr = roomId.toNativeUtf8();
     final eventIdPtr = eventId.toNativeUtf8();
     Pointer<Utf8> result = nullptr;
     try {
-      result = fetch(dataDirPtr, roomIdPtr, eventIdPtr);
+      result = _fetchNotification(dataDirPtr, roomIdPtr, eventIdPtr);
       return result == nullptr ? null : result.toDartString();
     } finally {
       if (result != nullptr) {
-        free(result);
+        _freeString(result);
       }
       malloc.free(dataDirPtr);
       malloc.free(roomIdPtr);

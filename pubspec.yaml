@@ -18,6 +18,8 @@ dependencies:
   image_picker_platform_interface: ^2.11.2
   just_audio: ^0.10.6
   just_audio_windows: ^0.2.3
+  meteor_cargo:
+    path: packages/meteor_cargo
   meteor_files:
     path: packages/meteor_files
   meteor_gstreamer:
@@ -26,10 +28,10 @@ dependencies:
     path: packages/meteor_media
   meteor_speech:
     path: packages/meteor_speech
+  code_assets: ^2.1.0
+  hooks: ^2.2.0
   path_provider: ^2.1.6
   record: ^7.1.2
-  rust_builder:
-    path: rust_builder
   tuple: ^2.0.2
   characters: ^1.4.1
   url_launcher: ^6.3.3
