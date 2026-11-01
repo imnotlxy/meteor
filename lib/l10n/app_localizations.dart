@@ -3759,6 +3759,12 @@ abstract class AppLocalizations {
   /// **'Could not open the browser.'**
   String get encryptionResetIdentityOpenBrowserFailed;
 
+  /// No description provided for @encryptionResetIdentityApproved.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'ve approved'**
+  String get encryptionResetIdentityApproved;
+
   /// No description provided for @encryptionResetIdentityDoneTitle.
   ///
   /// In en, this message translates to:

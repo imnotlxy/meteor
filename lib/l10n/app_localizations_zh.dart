@@ -2302,6 +2302,9 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not open the browser.';
 
   @override
+  String get encryptionResetIdentityApproved => 'I\'ve approved';
+
+  @override
   String get encryptionResetIdentityDoneTitle => 'Encryption identity reset';
 
   @override
@@ -6761,6 +6764,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get encryptionResetIdentityOpenBrowserFailed => '无法打开浏览器。';
+
+  @override
+  String get encryptionResetIdentityApproved => '我已批准';
 
   @override
   String get encryptionResetIdentityDoneTitle => '加密身份已重置';

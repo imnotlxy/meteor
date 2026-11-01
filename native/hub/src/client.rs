@@ -67,8 +67,8 @@ pub use discovery::{
 };
 pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
 pub use identity_reset::{
-    await_identity_reset_approval, cancel_identity_reset, start_identity_reset,
-    submit_identity_reset_password,
+    await_identity_reset_approval, cancel_identity_reset, retry_identity_reset_approval,
+    start_identity_reset, submit_identity_reset_password,
 };
 pub use identity_warnings::{acknowledge_identity_change, room_identity_warnings};
 pub use image_packs::{

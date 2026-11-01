@@ -39,6 +39,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 [dev-dependencies]
 async-trait = "0.1.92"
 matrix-sdk-base = "0.18.0"
+tokio = { version = "1.53.1", features = ["test-util"] }
 
 # Uncomment below to target the web.
 # tokio_with_wasm = { version = "0.8.5", features = ["rt", "macros", "time"] }

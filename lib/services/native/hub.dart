@@ -1240,6 +1240,11 @@ abstract final class Hub {
     IdentityResetStep.fromJson,
   );
 
+  /// Makes [awaitIdentityResetApproval] ask the homeserver again at once,
+  /// as when the user is back from the browser.
+  static Future<void> retryIdentityResetApproval() =>
+      _call('retry_identity_reset_approval');
+
   static Future<void> cancelIdentityReset() => _call('cancel_identity_reset');
 
   /// Returns the flow ID; the flow shows up in [VerificationStatus.flows].

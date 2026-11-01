@@ -826,6 +826,10 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "await_identity_reset_approval" => {
             CommandOutput::json(&client::await_identity_reset_approval().await?)
         }
+        "retry_identity_reset_approval" => {
+            client::retry_identity_reset_approval();
+            unit()
+        }
         "cancel_identity_reset" => {
             client::cancel_identity_reset().await;
             unit()

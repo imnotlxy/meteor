@@ -52,6 +52,8 @@ enum _Stage {
 class _IdentityResetDialogState extends State<IdentityResetDialog> {
   final _passwordController = TextEditingController();
 
+  late final AppLifecycleListener _lifecycleListener;
+
   _Stage _stage = _Stage.confirm;
   bool _understood = false;
   bool _isSubmittingPassword = false;
@@ -69,8 +71,18 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
       _stage == _Stage.password || _stage == _Stage.approval;
 
   @override
+  void initState() {
+    super.initState();
+    // Coming back from the browser is when the approval has most likely
+    // been given, and when a request cut off in the background needs
+    // replacing.
+    _lifecycleListener = AppLifecycleListener(onResume: _retryApproval);
+  }
+
+  @override
   void dispose() {
     if (_awaitsAuthentication) unawaited(Hub.cancelIdentityReset());
+    _lifecycleListener.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -169,6 +181,10 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
       if (_stage != _Stage.approval) return;
       _failReset(error);
     }
+  }
+
+  void _retryApproval() {
+    if (_stage == _Stage.approval) unawaited(Hub.retryIdentityResetApproval());
   }
 
   /// Leaving the password prompt or the browser approval abandons the reset
@@ -301,10 +317,14 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
         ),
         actions: [
           TextButton(onPressed: _cancel, child: Text(l10n.cancel)),
-          FilledButton.tonalIcon(
+          TextButton.icon(
             onPressed: _openApprovalUrl,
             icon: const Icon(Icons.open_in_new),
             label: Text(l10n.encryptionResetIdentityOpenBrowser),
+          ),
+          FilledButton(
+            onPressed: _retryApproval,
+            child: Text(l10n.encryptionResetIdentityApproved),
           ),
         ],
       ),

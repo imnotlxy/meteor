@@ -2302,6 +2302,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not open the browser.';
 
   @override
+  String get encryptionResetIdentityApproved => 'I\'ve approved';
+
+  @override
   String get encryptionResetIdentityDoneTitle => 'Encryption identity reset';
 
   @override

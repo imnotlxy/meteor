@@ -62,6 +62,13 @@ class _FakeNative extends MeteorNative {
   }
 }
 
+const _retry = 'retry_identity_reset_approval';
+
+final _approvalRequired = _ok({
+  'kind': 'oauthApprovalRequired',
+  'approvalUrl': 'https://auth.localhost/approve',
+});
+
 final _openedUrls = <Uri>[];
 
 Widget _app() => MaterialApp(
@@ -211,6 +218,59 @@ void main() {
       expect(_dialog, findsNothing);
     },
   );
+
+  testWidgets(
+    'coming back from the browser asks the homeserver again at once',
+    (tester) async {
+      native.answers['start_identity_reset'] = [_approvalRequired];
+
+      await _openAndConfirm(tester, settle: false);
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      expect(native.commands, isNot(contains(_retry)));
+
+      for (final state in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump();
+      expect(native.commands.where((name) => name == _retry), hasLength(1));
+
+      native.approval.complete(_ok({'kind': 'done'}));
+      await tester.pumpAndSettle();
+      expect(find.text('Encryption identity reset'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(native.commands.where((name) => name == _retry), hasLength(1));
+    },
+  );
+
+  testWidgets('telling the dialog the reset was approved asks again', (
+    tester,
+  ) async {
+    native.answers['start_identity_reset'] = [_approvalRequired];
+
+    await _openAndConfirm(tester, settle: false);
+    await tester.tap(_inDialog(find.text("I've approved")));
+    await tester.pump();
+    expect(native.commands, contains(_retry));
+    expect(find.text('Approve in your browser'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+
+    native.approval.complete(_ok({'kind': 'done'}));
+    await tester.pumpAndSettle();
+    expect(find.text('Encryption identity reset'), findsOneWidget);
+  });
 
   testWidgets('an approval in the browser finishes the reset', (tester) async {
     native.answers['start_identity_reset'] = [

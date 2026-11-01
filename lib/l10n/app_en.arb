@@ -1514,6 +1514,7 @@
   "encryptionResetIdentityApprovalMessage": "Approve the reset on your account page in the browser. This continues by itself once you have approved it.",
   "encryptionResetIdentityOpenBrowser": "Open again",
   "encryptionResetIdentityOpenBrowserFailed": "Could not open the browser.",
+  "encryptionResetIdentityApproved": "I've approved",
   "encryptionResetIdentityDoneTitle": "Encryption identity reset",
   "encryptionResetIdentityDoneMessage": "Set up a new recovery key so you can verify new devices and restore your messages. Your old recovery key no longer works.",
   "encryptionResetIdentitySetUpRecovery": "Set up recovery key",

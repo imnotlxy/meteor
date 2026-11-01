@@ -608,6 +608,7 @@
   "encryptionResetIdentityApprovalMessage": "请在浏览器打开的账号页面中批准重置，批准后这里会自动继续。",
   "encryptionResetIdentityOpenBrowser": "重新打开",
   "encryptionResetIdentityOpenBrowserFailed": "无法打开浏览器。",
+  "encryptionResetIdentityApproved": "我已批准",
   "encryptionResetIdentityDoneTitle": "加密身份已重置",
   "encryptionResetIdentityDoneMessage": "请设置新的恢复密钥，以便验证新设备和恢复消息。旧的恢复密钥已失效。",
   "encryptionResetIdentitySetUpRecovery": "设置恢复密钥",
