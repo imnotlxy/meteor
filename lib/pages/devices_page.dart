@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/sign_out.dart';
-import 'package:meteor/widgets/sas_verification_dialog_content.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -30,9 +28,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   String? _loadError;
   _DeviceSort _sort = _DeviceSort.name;
   final Set<String> _busyDeviceIds = {};
-  final _activeSasNotifier = ValueNotifier<SasVerification?>(null);
-  final _isStartingSasNotifier = ValueNotifier<bool>(false);
-  SasVerificationState? _lastSasState;
+  final Set<String> _finishedFlowIds = {};
 
   @override
   void initState() {
@@ -40,15 +36,12 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _statusSubscription = HubEvents.verificationStatus.listen(_applyStatus);
     unawaited(_loadDevices());
-    unawaited(_loadVerificationStatus());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _statusSubscription.cancel();
-    _activeSasNotifier.dispose();
-    _isStartingSasNotifier.dispose();
     super.dispose();
   }
 
@@ -79,24 +72,15 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadVerificationStatus() async {
-    try {
-      _applyStatus(await Hub.verificationStatus());
-    } on HubException {
-      // The device list is still useful without the SAS state.
-    }
-  }
-
+  /// A finished verification changes trust flags; reload to reflect them.
   void _applyStatus(VerificationStatus status) {
     if (!mounted) return;
-    _activeSasNotifier.value = status.activeSas;
-    final sasState = status.activeSas?.state;
-    // A finished verification changes trust flags; reload to reflect them.
-    if (sasState != _lastSasState &&
-        (sasState == SasVerificationState.done || sasState == null)) {
-      unawaited(_loadDevices());
-    }
-    _lastSasState = sasState;
+    final newlyFinished = status.flows.where(
+      (flow) =>
+          flow.state == VerificationFlowState.done &&
+          _finishedFlowIds.add(flow.flowId),
+    );
+    if (newlyFinished.isNotEmpty) unawaited(_loadDevices());
   }
 
   List<DeviceInfo> _sortedOtherDevices(List<DeviceInfo> devices) {
@@ -172,15 +156,6 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       child: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          ValueListenableBuilder<SasVerification?>(
-            valueListenable: _activeSasNotifier,
-            builder: (context, sas, _) => sas == null
-                ? const SizedBox.shrink()
-                : _ActiveSasBanner(
-                    sas: sas,
-                    onOpen: _showSasVerificationDialog,
-                  ),
-          ),
           if (currentDevice != null) ...[
             _SectionHeader(context.l10n.devicesThisDevice),
             _DeviceTile(
@@ -429,13 +404,13 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     }
   }
 
+  /// The app-wide verification dialog takes over once the flow exists. A
+  /// second request to the same device would make the SDK cancel both, so
+  /// the device stays busy until the first one is out.
   Future<void> _verifyDevice(DeviceInfo device) async {
-    _isStartingSasNotifier.value = true;
-    unawaited(_startSas(device.deviceId));
-    await _showSasVerificationDialog();
-  }
-
-  Future<void> _startSas(String deviceId) async {
+    final deviceId = device.deviceId;
+    if (_busyDeviceIds.contains(deviceId)) return;
+    setState(() => _busyDeviceIds.add(deviceId));
     try {
       await Hub.startSasVerification(deviceId);
     } on HubException catch (error) {
@@ -448,31 +423,8 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
         );
       }
     } finally {
-      if (mounted) _isStartingSasNotifier.value = false;
-    }
-  }
-
-  Future<void> _showSasVerificationDialog() async {
-    unawaited(Hub.pollSasVerification());
-    final pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      unawaited(Hub.pollSasVerification());
-    });
-
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => _SasVerificationDialog(
-          activeSas: _activeSasNotifier,
-          isStarting: _isStartingSasNotifier,
-          onDone: () {
-            if (mounted) _showSnackBar(context.l10n.sasVerificationConfirmed);
-          },
-        ),
-      );
-    } finally {
-      pollTimer.cancel();
-      unawaited(_loadDevices());
-      unawaited(_loadVerificationStatus());
+      _busyDeviceIds.remove(deviceId);
+      if (mounted) setState(() {});
     }
   }
 
@@ -480,171 +432,6 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
-  }
-}
-
-/// Emoji comparison dialog driven by the hub's `verification_status` events.
-class _SasVerificationDialog extends StatefulWidget {
-  final ValueListenable<SasVerification?> activeSas;
-  final ValueListenable<bool> isStarting;
-  final VoidCallback onDone;
-
-  const _SasVerificationDialog({
-    required this.activeSas,
-    required this.isStarting,
-    required this.onDone,
-  });
-
-  @override
-  State<_SasVerificationDialog> createState() => _SasVerificationDialogState();
-}
-
-class _SasVerificationDialogState extends State<_SasVerificationDialog> {
-  bool _isConfirming = false;
-  bool _isWaitingForOtherDevice = false;
-  bool _didFinish = false;
-  bool _didSeeSas = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.activeSas.addListener(_handleSasChanged);
-  }
-
-  @override
-  void dispose() {
-    widget.activeSas.removeListener(_handleSasChanged);
-    super.dispose();
-  }
-
-  void _handleSasChanged() {
-    final sas = widget.activeSas.value;
-    if (sas != null) _didSeeSas = true;
-    final isDone = sas?.state == SasVerificationState.done;
-    // main.dart shows the reason when the flow was cancelled.
-    final isOver =
-        isDone ||
-        sas?.state == SasVerificationState.cancelled ||
-        sas == null && _didSeeSas;
-    if (!isOver || _didFinish) return;
-    _didFinish = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      closeDialogRoute(context);
-      if (isDone) widget.onDone();
-    });
-  }
-
-  Future<void> _reportMismatch() async {
-    try {
-      await Hub.mismatchSasVerification();
-    } on HubException catch (exception) {
-      if (!mounted) return;
-      setState(() => _error = describeHubError(context.l10n, exception));
-    }
-  }
-
-  Future<void> _confirm() async {
-    setState(() {
-      _isConfirming = true;
-      _error = null;
-    });
-    HubException? error;
-    try {
-      await Hub.confirmSasVerification();
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!mounted) return;
-    setState(() {
-      _isConfirming = false;
-      _isWaitingForOtherDevice = error == null;
-      _error = error == null ? null : describeHubError(context.l10n, error);
-    });
-    if (error == null) unawaited(Hub.pollSasVerification());
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: widget.isStarting,
-      builder: (context, isStarting, _) => ValueListenableBuilder(
-        valueListenable: widget.activeSas,
-        builder: (context, sas, _) {
-          final canCompare =
-              sas?.state == SasVerificationState.readyToCompare &&
-              sas?.emojis.isNotEmpty == true &&
-              !_isWaitingForOtherDevice &&
-              !_isConfirming;
-
-          return AlertDialog(
-            title: Text(context.l10n.sasCompareEmojis),
-            content: SasVerificationDialogContent(
-              sas: sas,
-              error: _error,
-              isStarting: isStarting,
-              isWaitingForOtherDevice: _isWaitingForOtherDevice,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  unawaited(Hub.cancelSasVerification());
-                  Navigator.of(context).pop();
-                },
-                child: Text(context.l10n.cancel),
-              ),
-              TextButton(
-                onPressed: canCompare ? _reportMismatch : null,
-                child: Text(context.l10n.sasTheyDontMatch),
-              ),
-              FilledButton(
-                onPressed: canCompare ? _confirm : null,
-                child: _isConfirming
-                    ? const SizedBox(
-                        height: 18,
-                        width: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(
-                        _isWaitingForOtherDevice
-                            ? context.l10n.sasWaiting
-                            : context.l10n.sasTheyMatch,
-                      ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _ActiveSasBanner extends StatelessWidget {
-  final SasVerification sas;
-  final VoidCallback onOpen;
-
-  const _ActiveSasBanner({required this.sas, required this.onOpen});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      color: colorScheme.primaryContainer,
-      child: ListTile(
-        leading: Icon(
-          Icons.verified_user,
-          color: colorScheme.onPrimaryContainer,
-        ),
-        title: Text(context.l10n.devicesSasInProgress),
-        subtitle: Text(context.l10n.sasDevice(sas.deviceId)),
-        trailing: FilledButton(
-          onPressed: onOpen,
-          child: Text(context.l10n.devicesSasCompare),
-        ),
-      ),
-    );
   }
 }
 

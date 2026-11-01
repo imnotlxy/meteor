@@ -597,6 +597,17 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
 }
 
 pub async fn login(homeserver_url: String, username: String, password: String) -> LoginResponse {
+    login_as_device(homeserver_url, username, password, None).await
+}
+
+/// Tests pick the device ID because the SDK settles concurrent verification
+/// starts by comparing device IDs.
+pub(super) async fn login_as_device(
+    homeserver_url: String,
+    username: String,
+    password: String,
+    device_id: Option<&str>,
+) -> LoginResponse {
     let _switch = SESSION_SWITCH.lock().await;
     clear_existing_session().await;
     let url = match url::Url::parse(&homeserver_url) {
@@ -667,13 +678,14 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
     install_session_persistence(&client);
     enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
 
-    if let Err(e) = client
+    let mut login = client
         .matrix_auth()
         .login_username(&user_id, &password)
-        .request_refresh_token()
-        .send()
-        .await
-    {
+        .request_refresh_token();
+    if let Some(device_id) = device_id {
+        login = login.device_id(device_id);
+    }
+    if let Err(e) = login.send().await {
         return LoginResponse {
             success: false,
             error: Some(HubError::sdk("Login failed", &e)),
@@ -1166,12 +1178,15 @@ async fn install_client(client: &Arc<Client>) {
 
     clear_room_timelines().await;
     clear_space_state();
-    clear_verification_state().await;
     clear_presence_state();
 
     let mut client_guard = CLIENT.write().await;
     replace_client(&mut client_guard, Some(client.clone()));
     clear_transfers_of_ended_sessions();
+    drop(client_guard);
+    // After the replacement, so that nothing still tracking a verification
+    // for the ended session can write it back afterwards.
+    clear_verification_state().await;
 }
 
 /// Starts sync and every background worker of the installed `client`.

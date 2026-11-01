@@ -158,7 +158,7 @@ void main() {
         'ownDeviceStatus': 'verified',
         'recoveryState': 'enabled',
         'devices': <Object>[],
-        'pendingSasRequests': <Object>[],
+        'flows': <Object>[],
       };
       await pumpPage(tester, const DevicesPage());
 

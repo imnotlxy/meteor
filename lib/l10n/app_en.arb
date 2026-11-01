@@ -1238,7 +1238,6 @@
   "settingsUnavailable": "Unavailable",
   "settingsAccountUnavailable": "Account unavailable",
   "settingsCopyId": "Copy ID",
-  "sasVerificationConfirmed": "Emoji verification confirmed",
   "sasCompareEmojis": "Compare emojis",
   "sasTheyDontMatch": "They Don't Match",
   "sasTheyMatch": "They Match",
@@ -1264,7 +1263,22 @@
     }
   },
   "sasWaitingForOtherDevice": "Waiting for the other device to confirm.",
-  "sasWaitingForEmojis": "Waiting for emoji comparison to be ready.",
+  "verificationWaitingToStart": "Waiting for the other side to start the emoji comparison.",
+  "verificationStartSas": "Compare emoji",
+  "verificationDoneTitle": "Verification complete",
+  "verificationDone": "{party, select, self{Your other device is now verified.} other{{userId} is now verified.}}",
+  "@verificationDone": {
+    "placeholders": {
+      "party": {
+        "type": "String",
+        "description": "'self' when verifying our own other device, otherwise 'user'."
+      },
+      "userId": {
+        "type": "String",
+        "example": "@alice:example.org"
+      }
+    }
+  },
   "verificationWaitingTitle": "Waiting for verification",
   "verificationRequestsTitle": "{count, plural, =1{Verification request} other{Verification requests}}",
   "@verificationRequestsTitle": {
@@ -1331,8 +1345,6 @@
   "devicesOpenAccountManagementFailed": "Could not open the account management page",
   "devicesLogOut": "Log out",
   "devicesLogOutCurrentMessage": "Log out of this device? Your local chat history will be cleared.",
-  "devicesSasInProgress": "Emoji verification in progress",
-  "devicesSasCompare": "Compare",
   "devicesActiveNow": "Active now",
   "devicesVerify": "Verify",
   "devicesOptions": "Device options",

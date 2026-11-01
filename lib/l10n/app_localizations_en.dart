@@ -1731,9 +1731,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsCopyId => 'Copy ID';
 
   @override
-  String get sasVerificationConfirmed => 'Emoji verification confirmed';
-
-  @override
   String get sasCompareEmojis => 'Compare emojis';
 
   @override
@@ -1764,7 +1761,23 @@ class AppLocalizationsEn extends AppLocalizations {
       'Waiting for the other device to confirm.';
 
   @override
-  String get sasWaitingForEmojis => 'Waiting for emoji comparison to be ready.';
+  String get verificationWaitingToStart =>
+      'Waiting for the other side to start the emoji comparison.';
+
+  @override
+  String get verificationStartSas => 'Compare emoji';
+
+  @override
+  String get verificationDoneTitle => 'Verification complete';
+
+  @override
+  String verificationDone(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Your other device is now verified.',
+      'other': '$userId is now verified.',
+    });
+    return '$_temp0';
+  }
 
   @override
   String get verificationWaitingTitle => 'Waiting for verification';
@@ -1885,12 +1898,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get devicesLogOutCurrentMessage =>
       'Log out of this device? Your local chat history will be cleared.';
-
-  @override
-  String get devicesSasInProgress => 'Emoji verification in progress';
-
-  @override
-  String get devicesSasCompare => 'Compare';
 
   @override
   String get devicesActiveNow => 'Active now';

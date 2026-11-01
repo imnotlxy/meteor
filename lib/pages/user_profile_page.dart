@@ -130,12 +130,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   void _handleVerificationFlowStatus(VerificationStatus status) {
-    final activeSas = status.activeSas;
-    if (!mounted || activeSas?.userId != widget.userId) {
-      return;
-    }
-    if (activeSas?.state == SasVerificationState.done ||
-        activeSas?.state == SasVerificationState.cancelled) {
+    if (!mounted) return;
+    if (status.flows.any(
+      (flow) => flow.userId == widget.userId && flow.isOver,
+    )) {
       _refreshVerificationStatus();
     }
   }
@@ -205,8 +203,6 @@ class _UserProfilePageState extends State<UserProfilePage> {
         error,
         kind: ErrorVisibility.essential,
       );
-    } else {
-      _showSnackBar(context.l10n.userProfileVerificationRequestSent);
     }
     _refreshVerificationStatus();
   }

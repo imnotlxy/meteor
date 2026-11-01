@@ -55,7 +55,7 @@ use matrix_sdk::{
 use serde::Deserialize;
 use serde_json::value::to_raw_value;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::Notify;
@@ -64,6 +64,7 @@ use tokio_util::sync::CancellationToken;
 const WAKE_EVENT_TYPE: &str = "cc.lxy.meteor.encryption_sync_wake";
 const VERIFICATION_EVENT_PREFIX: &str = "m.key.verification.";
 const VERIFICATION_REQUEST_MSGTYPE: &str = "m.key.verification.request";
+const ENDED_FLOWS_KEPT: usize = 16;
 const MISSED_STEPS: &str =
     "Some verification messages never arrived. Start the verification again.";
 
@@ -327,12 +328,30 @@ impl VerificationSync {
     }
 }
 
+#[cfg(test)]
+impl VerificationSync {
+    /// Follows `request` as a flow in `room_id`, returning the task that
+    /// releases the room once the flow ends.
+    pub(super) async fn follow_for_tests(
+        self: &Arc<Self>,
+        room_id: &RoomId,
+        request: VerificationRequest,
+    ) -> tokio::task::JoinHandle<()> {
+        let key = FlowKey::new(room_id, request.flow_id());
+        self.flows()
+            .track(key.clone(), request.other_user_id().to_owned());
+        self.sync_pinned_rooms().await;
+        tokio::spawn(self.clone().release_when_finished(key, request))
+    }
+}
+
 /// Keeps the room of an in-room `request` this device takes part in
 /// subscribed (see the module docs) until the flow ends (done, cancelled,
 /// answered elsewhere) or the session ends. Flows are also followed on their
 /// own as their events arrive; this covers flows started or accepted here
-/// before any event of theirs synced back.
-pub(super) async fn keep_verification_room_subscribed(request: &VerificationRequest) {
+/// before any event of theirs synced back. Does nothing once `session` has
+/// ended.
+pub(super) async fn keep_verification_room_subscribed(session: u64, request: &VerificationRequest) {
     let Some(room_id) = request.room_id() else {
         return;
     };
@@ -342,6 +361,9 @@ pub(super) async fn keep_verification_room_subscribed(request: &VerificationRequ
     let Some(sync) = current_verification_sync().await else {
         return;
     };
+    if sync.session != session {
+        return;
+    }
     let key = FlowKey::new(room_id, request.flow_id());
     sync.follow(key, request.other_user_id().to_owned(), request.clone())
         .await;
@@ -374,27 +396,38 @@ fn is_finished(request: &VerificationRequest) -> bool {
 }
 
 /// Returns once `request` is done, cancelled or answered by another of our
-/// devices (which the SDK reports as cancelled), or its SAS has ended.
+/// devices (which the SDK reports as cancelled), or its current SAS has
+/// ended. When both sides start SAS the SDK replaces ours with theirs without
+/// ending ours, so the request is followed throughout and the SAS it holds is
+/// looked up again on every change.
 async fn wait_until_finished(request: &VerificationRequest) {
-    let mut changes = request.changes();
+    let mut request_changes = request.changes();
     loop {
-        if let VerificationRequestState::Transitioned { verification, .. } = request.state()
-            && let Some(sas) = verification.sas()
-        {
-            return wait_until_sas_finished(&sas).await;
-        }
-        if is_finished(request) || changes.next().await.is_none() {
+        let mut sas_changes = current_sas(request).map(|sas| sas.changes());
+        if is_finished(request) {
             return;
+        }
+        let sas_change = async {
+            match &mut sas_changes {
+                Some(changes) => changes.next().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            change = request_changes.next() => {
+                if change.is_none() {
+                    return;
+                }
+            }
+            Some(_) = sas_change => {}
         }
     }
 }
 
-async fn wait_until_sas_finished(sas: &SasVerification) {
-    let mut changes = sas.changes();
-    while !sas.is_done() && !sas.is_cancelled() {
-        if changes.next().await.is_none() {
-            return;
-        }
+fn current_sas(request: &VerificationRequest) -> Option<SasVerification> {
+    match request.state() {
+        VerificationRequestState::Transitioned { verification, .. } => verification.sas(),
+        _ => None,
     }
 }
 
@@ -419,13 +452,17 @@ struct Flow {
     seen: HashSet<OwnedEventId>,
 }
 
-/// The flows this device took part in during the session. Ended flows are
-/// kept so that their last steps, which may reach us after the SDK reported
-/// the end (e.g. our `done` queued while ending on their `mac`), still wake
-/// the encryption sync once.
+/// The flows under way and the last ones that ended. Ended flows are kept so
+/// that their last steps, which may reach us after the SDK reported the end
+/// (e.g. our `done` queued while ending on their `mac`), still wake the
+/// encryption sync once. Those steps come within a response or two of the
+/// end, so only the most recently ended flows are kept; a step of an older
+/// one would merely wait for the long-poll.
 #[derive(Default)]
 struct Flows {
     flows: HashMap<FlowKey, Flow>,
+    /// The ended flows still in `flows`, oldest first.
+    ended: VecDeque<FlowKey>,
     /// The last event seen in each room with a flow under way, `None` after
     /// missing room updates.
     anchors: HashMap<OwnedRoomId, Option<OwnedEventId>>,
@@ -467,8 +504,14 @@ impl Flows {
     }
 
     fn finish(&mut self, key: &FlowKey) {
-        if let Some(flow) = self.flows.get_mut(key) {
+        if let Some(flow) = self.flows.get_mut(key).filter(|flow| flow.under_way) {
             flow.under_way = false;
+            self.ended.push_back(key.clone());
+            if self.ended.len() > ENDED_FLOWS_KEPT
+                && let Some(oldest) = self.ended.pop_front()
+            {
+                self.flows.remove(&oldest);
+            }
         }
         if !self.room_has_flows_under_way(&key.room_id) {
             self.anchors.remove(&key.room_id);
@@ -663,15 +706,16 @@ async fn send_wake_up(client: &Client) -> Result<(), matrix_sdk::Error> {
 #[cfg(test)]
 mod tests {
     use super::{
-        EventKind, Flow, FlowKey, Flows, VerificationEvent, VerificationSync,
+        ENDED_FLOWS_KEPT, EventKind, Flow, FlowKey, Flows, VerificationEvent, VerificationSync,
         keep_verification_room_subscribed,
     };
     use crate::client::{
         session::{current_session, replace_session_for_tests},
         sync::{RoomSubscriptions, start_sync_service, subscribe_to_room},
         test_homeserver::read_request,
+        verification::{current_sas_flows, register_verification_handlers},
     };
-    use crate::ffi::events::posted_events_for_tests;
+    use crate::dto::{VerificationCancelCodeData, VerificationFlowStateData};
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
         authentication::matrix::MatrixSession,
@@ -868,6 +912,33 @@ mod tests {
         let done = verification_event(&step("done", "$done", PEER_USER_ID, json!({})));
         assert_eq!(flows.observe(room, &done, own), Some(true));
         assert_eq!(flows.observe(room, &done, own), Some(false));
+    }
+
+    #[test]
+    fn only_the_most_recently_ended_flows_are_kept() {
+        let mut flows = Flows::default();
+        let own = user_id!("@me:localhost");
+        let room = room_id!("!verify:localhost");
+        let keys: Vec<FlowKey> = (0..=ENDED_FLOWS_KEPT)
+            .map(|n| FlowKey::new(room, &format!("$request{n}")))
+            .collect();
+        for key in &keys {
+            flows.track(key.clone(), owned_user_id!("@peer:localhost"));
+            flows.finish(key);
+            flows.finish(key);
+        }
+        assert_eq!(flows.flows.len(), ENDED_FLOWS_KEPT);
+        let done = |flow_id: &str| {
+            verification_event(&event(
+                "m.key.verification.done",
+                &format!("$done-{flow_id}"),
+                PEER_USER_ID,
+                json!({ "m.relates_to": { "rel_type": "m.reference", "event_id": flow_id } }),
+            ))
+        };
+        assert_eq!(flows.observe(room, &done("$request0"), own), None);
+        let newest = format!("$request{ENDED_FLOWS_KEPT}");
+        assert_eq!(flows.observe(room, &done(&newest), own), Some(true));
     }
 
     #[test]
@@ -1460,7 +1531,7 @@ mod tests {
                 .any(|body| subscribes(body, ROOM_ID))
         );
 
-        keep_verification_room_subscribed(&request).await;
+        keep_verification_room_subscribed(current_session(), &request).await;
         server
             .wait_until(|state| {
                 state
@@ -1494,7 +1565,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_gap_that_lost_a_peer_step_ends_the_flow_and_releases_the_room() {
-        let (_client, server, cancel) = syncing_client().await;
+        let (client, server, cancel) = syncing_client().await;
+        register_verification_handlers(&client);
         receive_request(&server).await;
 
         server.state.send_modify(|state| {
@@ -1511,12 +1583,22 @@ mod tests {
                     .any(|event_type| event_type == "m.key.verification.cancel")
             })
             .await;
-        let failures = posted_events_for_tests("verification_cancelled");
+        let flows = current_sas_flows();
         assert!(
-            failures
+            flows.iter().any(|flow| flow.flow_id == REQUEST_ID
+                && flow.state == VerificationFlowStateData::Cancelled
+                && flow
+                    .cancellation
+                    .as_ref()
+                    .is_some_and(|cancellation| matches!(
+                        cancellation.code,
+                        VerificationCancelCodeData::Failed
+                    ))),
+            "{:?}",
+            flows
                 .iter()
-                .any(|failure| failure["flowId"] == REQUEST_ID && failure["code"] == "failed"),
-            "{failures:?}"
+                .map(|flow| (&flow.flow_id, flow.state))
+                .collect::<Vec<_>>()
         );
         // Dropping a subscription does not cut the long-poll short, so it only
         // shows in the requests after the release.

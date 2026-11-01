@@ -7,8 +7,7 @@ pub struct VerificationStatusResponse {
     pub own_device_status: OwnDeviceVerificationStatusData,
     pub recovery_state: RecoveryStateData,
     pub devices: Vec<VerificationDeviceData>,
-    pub pending_sas_requests: Vec<PendingSasVerificationRequestData>,
-    pub active_sas: Option<SasVerificationData>,
+    pub flows: Vec<VerificationFlowData>,
     pub error: Option<String>,
 }
 
@@ -94,41 +93,45 @@ pub enum IdentityWarningKindData {
     VerificationViolation,
 }
 
-#[derive(Serialize)]
+/// One verification with another device or user, from the request until the
+/// UI dismisses its outcome. Keyed by `(user_id, flow_id)`.
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PendingSasVerificationRequestData {
+pub struct VerificationFlowData {
     pub user_id: String,
+    /// Empty until the other side answers a request sent to all of a user's
+    /// devices.
     pub device_id: String,
     pub flow_id: String,
-    pub we_started: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SasVerificationData {
-    pub user_id: String,
-    pub device_id: String,
-    pub flow_id: String,
-    pub state: SasVerificationStateData,
-    pub emojis: Vec<VerificationEmojiData>,
+    /// Whether this device sent the request.
     pub we_started: bool,
     pub is_self_verification: bool,
+    pub state: VerificationFlowStateData,
+    /// Whether the user can start the emoji comparison: we accepted the
+    /// request and the other side has not started it.
+    pub can_start: bool,
+    /// Set from `ready_to_compare` on.
+    pub emojis: Vec<VerificationEmojiData>,
+    /// Set once the flow is `cancelled`.
+    pub cancellation: Option<VerificationCancellationData>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum SasVerificationStateData {
+pub enum VerificationFlowStateData {
+    /// Waiting for the other side, or the user, to accept the request.
     Requested,
-    Accepted,
+    /// Accepted; waiting for the emoji comparison to begin.
+    Ready,
     ReadyToCompare,
+    /// We confirmed; waiting for the other side.
     Confirmed,
     Done,
     Cancelled,
 }
 
 /// Why a verification request or emoji comparison ended without success.
-/// Pushed once per flow through the `verification_cancelled` event.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerificationCancellationData {
     pub user_id: String,
@@ -141,7 +144,7 @@ pub struct VerificationCancellationData {
 
 /// Mirrors the Matrix `m.key.verification.cancel` codes. `Failed` marks flows
 /// that stopped because of a local error rather than a cancel event.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum VerificationCancelCodeData {
     User,
@@ -159,7 +162,7 @@ pub enum VerificationCancelCodeData {
     Failed,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerificationEmojiData {
     pub symbol: String,

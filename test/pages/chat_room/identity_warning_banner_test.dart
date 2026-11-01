@@ -58,10 +58,10 @@ class _FakeNative extends MeteorNative {
     }
     commands.add({'command': name, ...args});
     if (results.isNotEmpty) return results.removeAt(0);
-    return const NativeCommandResult(
+    return NativeCommandResult(
       ok: true,
       error: null,
-      json: null,
+      json: name == 'start_user_verification' ? jsonEncode(r'$flow') : null,
       bytes: null,
     );
   }

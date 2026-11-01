@@ -8,3 +8,9 @@
 # No grace period: a hung test is killed outright rather than asked to stop.
 [profile.default]
 slow-timeout = { period = "10s", terminate-after = 3, grace-period = "0s" }
+
+# The ignored live verification tests run against a real homeserver whose
+# long polls can sleep through an event for 30s (see STEP_LIMIT there).
+[[profile.default.overrides]]
+filter = 'test(/live_tests::/)'
+slow-timeout = { period = "60s", terminate-after = 3, grace-period = "0s" }

@@ -2823,12 +2823,6 @@ abstract class AppLocalizations {
   /// **'Copy ID'**
   String get settingsCopyId;
 
-  /// No description provided for @sasVerificationConfirmed.
-  ///
-  /// In en, this message translates to:
-  /// **'Emoji verification confirmed'**
-  String get sasVerificationConfirmed;
-
   /// No description provided for @sasCompareEmojis.
   ///
   /// In en, this message translates to:
@@ -2877,11 +2871,29 @@ abstract class AppLocalizations {
   /// **'Waiting for the other device to confirm.'**
   String get sasWaitingForOtherDevice;
 
-  /// No description provided for @sasWaitingForEmojis.
+  /// No description provided for @verificationWaitingToStart.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for emoji comparison to be ready.'**
-  String get sasWaitingForEmojis;
+  /// **'Waiting for the other side to start the emoji comparison.'**
+  String get verificationWaitingToStart;
+
+  /// No description provided for @verificationStartSas.
+  ///
+  /// In en, this message translates to:
+  /// **'Compare emoji'**
+  String get verificationStartSas;
+
+  /// No description provided for @verificationDoneTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification complete'**
+  String get verificationDoneTitle;
+
+  /// No description provided for @verificationDone.
+  ///
+  /// In en, this message translates to:
+  /// **'{party, select, self{Your other device is now verified.} other{{userId} is now verified.}}'**
+  String verificationDone(String party, String userId);
 
   /// No description provided for @verificationWaitingTitle.
   ///
@@ -3086,18 +3098,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Log out of this device? Your local chat history will be cleared.'**
   String get devicesLogOutCurrentMessage;
-
-  /// No description provided for @devicesSasInProgress.
-  ///
-  /// In en, this message translates to:
-  /// **'Emoji verification in progress'**
-  String get devicesSasInProgress;
-
-  /// No description provided for @devicesSasCompare.
-  ///
-  /// In en, this message translates to:
-  /// **'Compare'**
-  String get devicesSasCompare;
 
   /// No description provided for @devicesActiveNow.
   ///

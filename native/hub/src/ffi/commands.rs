@@ -832,31 +832,44 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "start_sas_verification" => {
             let a: DeviceArgs = parse(args)?;
-            client::start_sas_verification(a.device_id).await.unit()
+            CommandOutput::json(&client::start_sas_verification(a.device_id).await?)
         }
         "start_user_verification" => {
             let a: UserArgs = parse(args)?;
-            client::start_user_verification(a.user_id).await.unit()
+            CommandOutput::json(&client::start_user_verification(a.user_id).await?)
         }
         "accept_sas_verification" => {
             let a: VerificationFlowArgs = parse(args)?;
-            client::accept_pending_sas_verification(a.user_id, a.flow_id)
+            client::accept_sas_verification(a.user_id, a.flow_id)
                 .await
                 .unit()
         }
-        "cancel_sas_verification_request" => {
+        "start_sas_comparison" => {
             let a: VerificationFlowArgs = parse(args)?;
-            client::cancel_pending_sas_verification(a.user_id, a.flow_id).await;
-            unit()
+            client::start_sas_comparison(a.user_id, a.flow_id)
+                .await
+                .unit()
         }
-        "poll_sas_verification" => {
-            client::poll_sas_verification().await;
-            unit()
+        "confirm_sas_verification" => {
+            let a: VerificationFlowArgs = parse(args)?;
+            client::confirm_sas_verification(a.user_id, a.flow_id)
+                .await
+                .unit()
         }
-        "confirm_sas_verification" => client::confirm_sas_verification().await.unit(),
-        "mismatch_sas_verification" => client::mismatch_sas_verification().await.unit(),
+        "mismatch_sas_verification" => {
+            let a: VerificationFlowArgs = parse(args)?;
+            client::mismatch_sas_verification(a.user_id, a.flow_id)
+                .await
+                .unit()
+        }
         "cancel_sas_verification" => {
-            client::cancel_sas_verification().await;
+            let a: VerificationFlowArgs = parse(args)?;
+            client::cancel_sas_verification(a.user_id, a.flow_id).await;
+            unit()
+        }
+        "dismiss_sas_verification" => {
+            let a: VerificationFlowArgs = parse(args)?;
+            client::dismiss_sas_verification(a.user_id, a.flow_id).await;
             unit()
         }
 

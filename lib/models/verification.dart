@@ -6,21 +6,18 @@ class VerificationStatus {
   final OwnDeviceVerificationStatus ownDeviceStatus;
   final RecoveryState recoveryState;
   final List<VerificationDevice> devices;
-  final List<PendingSasVerificationRequest> pendingSasRequests;
-  final SasVerification? activeSas;
+  final List<VerificationFlow> flows;
   final String? error;
 
   const VerificationStatus({
     required this.ownDeviceStatus,
     required this.recoveryState,
     required this.devices,
-    this.pendingSasRequests = const [],
-    this.activeSas,
+    this.flows = const [],
     this.error,
   });
 
   factory VerificationStatus.fromJson(JsonMap json) {
-    final activeSas = json.mapOrNull('activeSas');
     return VerificationStatus(
       ownDeviceStatus: enumFromJson(
         OwnDeviceVerificationStatus.values,
@@ -31,11 +28,7 @@ class VerificationStatus {
         json.string('recoveryState'),
       ),
       devices: json.list('devices', VerificationDevice.fromJson),
-      pendingSasRequests: json.list(
-        'pendingSasRequests',
-        PendingSasVerificationRequest.fromJson,
-      ),
-      activeSas: activeSas == null ? null : SasVerification.fromJson(activeSas),
+      flows: json.list('flows', VerificationFlow.fromJson),
       error: json.stringOrNull('error'),
     );
   }
@@ -71,74 +64,71 @@ class VerificationDevice {
   }
 }
 
-/// A verification request waiting for an answer, identified by
-/// ([userId], [flowId]). [weStarted] requests wait for the other side.
-class PendingSasVerificationRequest {
+/// One emoji verification, from the request until the UI dismisses its
+/// outcome, identified by ([userId], [flowId]).
+class VerificationFlow {
   final String userId;
+
+  /// Empty until the other side answers a request sent to all of a user's
+  /// devices.
   final String deviceId;
   final String flowId;
-  final bool weStarted;
-
-  const PendingSasVerificationRequest({
-    required this.userId,
-    required this.deviceId,
-    required this.flowId,
-    required this.weStarted,
-  });
-
-  factory PendingSasVerificationRequest.fromJson(JsonMap json) {
-    return PendingSasVerificationRequest(
-      userId: json.string('userId'),
-      deviceId: json.string('deviceId'),
-      flowId: json.string('flowId'),
-      weStarted: json.boolean('weStarted'),
-    );
-  }
-}
-
-class SasVerification {
-  final String userId;
-  final String deviceId;
-  final String flowId;
-  final SasVerificationState state;
-  final List<VerificationEmoji> emojis;
   final bool weStarted;
   final bool isSelfVerification;
+  final VerificationFlowState state;
 
-  const SasVerification({
+  /// Whether the user can start the emoji comparison: we accepted the
+  /// request and the other side has not started it.
+  final bool canStart;
+  final List<VerificationEmoji> emojis;
+  final VerificationCancellation? cancellation;
+
+  const VerificationFlow({
     required this.userId,
     required this.deviceId,
     required this.flowId,
-    required this.state,
-    required this.emojis,
     required this.weStarted,
     required this.isSelfVerification,
+    required this.state,
+    this.canStart = false,
+    this.emojis = const [],
+    this.cancellation,
   });
 
-  factory SasVerification.fromJson(JsonMap json) {
-    return SasVerification(
+  factory VerificationFlow.fromJson(JsonMap json) {
+    final cancellation = json.mapOrNull('cancellation');
+    return VerificationFlow(
       userId: json.string('userId'),
       deviceId: json.string('deviceId'),
       flowId: json.string('flowId'),
-      state: enumFromJson(SasVerificationState.values, json.string('state')),
-      emojis: json.list('emojis', VerificationEmoji.fromJson),
       weStarted: json.boolean('weStarted'),
       isSelfVerification: json.boolean('isSelfVerification'),
+      state: enumFromJson(VerificationFlowState.values, json.string('state')),
+      canStart: json.boolean('canStart'),
+      emojis: json.list('emojis', VerificationEmoji.fromJson),
+      cancellation: cancellation == null
+          ? null
+          : VerificationCancellation.fromJson(cancellation),
     );
   }
+
+  bool get isOver =>
+      state == VerificationFlowState.done ||
+      state == VerificationFlowState.cancelled;
 }
 
-enum SasVerificationState {
+/// [ready] lasts until both sides exchanged keys, including while the side
+/// that did not start waits for the other one to begin the comparison.
+enum VerificationFlowState {
   requested,
-  accepted,
+  ready,
   readyToCompare,
   confirmed,
   done,
   cancelled,
 }
 
-/// Why a verification request or emoji comparison ended without success,
-/// pushed once per flow by the `verification_cancelled` event.
+/// Why a verification request or emoji comparison ended without success.
 class VerificationCancellation {
   final String userId;
   final String flowId;

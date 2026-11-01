@@ -7,8 +7,7 @@ pub(crate) use super::runtime::posted_events_for_tests;
 use crate::dto::{
     LoginResponse, PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData,
     RoomSummaryData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
-    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationCancellationData,
-    VerificationStatusResponse,
+    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use crate::error::ErrorCode;
 use serde::Serialize;
@@ -88,10 +87,6 @@ pub fn ignored_users(user_ids: &[String]) {
 
 pub fn verification_status(status: &VerificationStatusResponse) {
     emit("verification_status", status);
-}
-
-pub fn verification_cancelled(cancellation: &VerificationCancellationData) {
-    emit("verification_cancelled", cancellation);
 }
 
 /// `timeline_key` is the room id for a room's main timeline, or the key of a

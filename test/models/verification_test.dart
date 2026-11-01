@@ -59,13 +59,19 @@ void main() {
         'Your other device cancelled the verification.',
       );
       expect(
-        cancellation.description(lookupAppLocalizations(const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'))),
+        cancellation.description(
+          lookupAppLocalizations(
+            const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+          ),
+        ),
         '你的另一台设备取消了验证。',
       );
     });
 
     test('localizes the other party with natural spacing', () {
-      final zh = lookupAppLocalizations(const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'));
+      final zh = lookupAppLocalizations(
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+      );
 
       expect(
         _cancellation(code: 'user').description(zh),
@@ -101,32 +107,52 @@ void main() {
     });
   });
 
-  test('VerificationStatus keeps every pending request', () {
+  test('VerificationStatus keeps every flow with its outcome', () {
     final status = VerificationStatus.fromJson({
       'ownDeviceStatus': 'verified',
       'recoveryState': 'enabled',
       'devices': <Object?>[],
-      'pendingSasRequests': [
+      'flows': [
         {
           'userId': '@bob:example.org',
           'deviceId': 'BOB',
           'flowId': r'$one',
           'weStarted': false,
+          'isSelfVerification': false,
+          'state': 'readyToCompare',
+          'canStart': false,
+          'emojis': [
+            {'symbol': '🐶', 'description': 'Dog'},
+          ],
+          'cancellation': null,
         },
         {
-          'userId': '@carol:example.org',
-          'deviceId': 'CAROL',
+          'userId': '@bob:example.org',
+          'deviceId': '',
           'flowId': r'$two',
-          'weStarted': false,
+          'weStarted': true,
+          'isSelfVerification': false,
+          'state': 'cancelled',
+          'canStart': false,
+          'emojis': <Object?>[],
+          'cancellation': {
+            'userId': '@bob:example.org',
+            'flowId': r'$two',
+            'isSelfVerification': false,
+            'cancelledByUs': false,
+            'code': 'user',
+            'reason': 'The user cancelled the verification.',
+          },
         },
       ],
-      'activeSas': null,
       'error': null,
     });
 
-    expect(status.pendingSasRequests.map((request) => request.flowId), [
-      r'$one',
-      r'$two',
-    ]);
+    expect(status.flows.map((flow) => flow.flowId), [r'$one', r'$two']);
+    expect(status.flows.first.state, VerificationFlowState.readyToCompare);
+    expect(status.flows.first.emojis.single.symbol, '🐶');
+    expect(status.flows.first.isOver, isFalse);
+    expect(status.flows.last.isOver, isTrue);
+    expect(status.flows.last.cancellation?.isWorthReporting, isTrue);
   });
 }

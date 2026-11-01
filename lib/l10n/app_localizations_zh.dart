@@ -1731,9 +1731,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsCopyId => 'Copy ID';
 
   @override
-  String get sasVerificationConfirmed => 'Emoji verification confirmed';
-
-  @override
   String get sasCompareEmojis => 'Compare emojis';
 
   @override
@@ -1764,7 +1761,23 @@ class AppLocalizationsZh extends AppLocalizations {
       'Waiting for the other device to confirm.';
 
   @override
-  String get sasWaitingForEmojis => 'Waiting for emoji comparison to be ready.';
+  String get verificationWaitingToStart =>
+      'Waiting for the other side to start the emoji comparison.';
+
+  @override
+  String get verificationStartSas => 'Compare emoji';
+
+  @override
+  String get verificationDoneTitle => 'Verification complete';
+
+  @override
+  String verificationDone(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': 'Your other device is now verified.',
+      'other': '$userId is now verified.',
+    });
+    return '$_temp0';
+  }
 
   @override
   String get verificationWaitingTitle => 'Waiting for verification';
@@ -1885,12 +1898,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get devicesLogOutCurrentMessage =>
       'Log out of this device? Your local chat history will be cleared.';
-
-  @override
-  String get devicesSasInProgress => 'Emoji verification in progress';
-
-  @override
-  String get devicesSasCompare => 'Compare';
 
   @override
   String get devicesActiveNow => 'Active now';
@@ -6207,9 +6214,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsCopyId => '复制 ID';
 
   @override
-  String get sasVerificationConfirmed => '表情验证已确认';
-
-  @override
   String get sasCompareEmojis => '比对表情';
 
   @override
@@ -6238,7 +6242,22 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get sasWaitingForOtherDevice => '正在等待另一台设备确认。';
 
   @override
-  String get sasWaitingForEmojis => '正在准备表情比对。';
+  String get verificationWaitingToStart => '正在等待对方开始表情比对。';
+
+  @override
+  String get verificationStartSas => '用表情比对';
+
+  @override
+  String get verificationDoneTitle => '验证完成';
+
+  @override
+  String verificationDone(String party, String userId) {
+    String _temp0 = intl.Intl.selectLogic(party, {
+      'self': '你的另一台设备已验证。',
+      'other': '已验证 $userId。',
+    });
+    return '$_temp0';
+  }
 
   @override
   String get verificationWaitingTitle => '等待验证';
@@ -6355,12 +6374,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get devicesLogOutCurrentMessage => '要在此设备上退出登录吗？本地聊天记录将被清除。';
-
-  @override
-  String get devicesSasInProgress => '表情验证进行中';
-
-  @override
-  String get devicesSasCompare => '比对';
 
   @override
   String get devicesActiveNow => '当前活跃';

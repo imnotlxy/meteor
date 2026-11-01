@@ -120,9 +120,9 @@ pub use timeline_queries::{cancel_message_search, load_room_media_page, search_r
 pub use transfers::{cancel_transfer, dismiss_transfer, list_transfers, retry_transfer};
 pub use typing::{room_typing_users, send_typing_notice};
 pub use verification::{
-    accept_pending_sas_verification, cancel_pending_sas_verification, cancel_sas_verification,
-    confirm_sas_verification, current_verification_status, enable_backup,
-    mismatch_sas_verification, poll_sas_verification, recover_with_key, reset_backup,
+    accept_sas_verification, cancel_sas_verification, confirm_sas_verification,
+    current_verification_status, dismiss_sas_verification, enable_backup,
+    mismatch_sas_verification, recover_with_key, reset_backup, start_sas_comparison,
     start_sas_verification, start_user_verification, user_verification_status,
 };
 
