@@ -1,7 +1,7 @@
 //! Sliding sync lifecycle: runs the SDK's `SyncService`, maps its state onto
 //! the coarse `SyncStatusData` shown in the room list header, and hooks
 //! post-sync work (send queue recovery, read receipt retries, room list
-//! refreshes) onto its state and room updates.
+//! refreshes, in-room verification replies) onto its state and room updates.
 //!
 //! `SyncService` runs in offline mode: after a failed request it polls
 //! `/versions` and resumes as soon as the server answers, so a transient
@@ -14,6 +14,8 @@ use super::{
     rooms::{request_room_list_refresh, retry_failed_read_receipts},
     root_cause,
     send_queue::resume_all_send_queues,
+    session::{check_issuing_session, current_session},
+    verification_sync::VerificationSync,
 };
 use crate::dto::{SyncState, SyncStatusData};
 use crate::error::{ErrorCode, HubError, HubResult};
@@ -30,7 +32,7 @@ use matrix_sdk_ui::{
 };
 use once_cell::sync::Lazy;
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     sync::{Arc, Mutex},
 };
 use tokio::{
@@ -39,16 +41,19 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-static SYNC_SERVICE: Lazy<RwLock<Option<Arc<SyncService>>>> = Lazy::new(|| RwLock::new(None));
+static SYNC_SERVICE: Lazy<RwLock<Option<RunningSync>>> = Lazy::new(|| RwLock::new(None));
 static SYNC_STATUS: Mutex<SyncStatusData> =
     Mutex::new(SyncStatusData::without_error(SyncState::Updating));
 static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
 /// Bumped whenever sync is up to date again after failing.
 static SYNC_RECOVERIES: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
-/// Rooms opened most recently first; all of them keep a room subscription so
-/// switching between a few conversations does not leave timeline gaps.
-static SUBSCRIBED_ROOMS: Mutex<VecDeque<OwnedRoomId>> = Mutex::new(VecDeque::new());
-const MAX_SUBSCRIBED_ROOMS: usize = 5;
+const MAX_OPENED_ROOMS: usize = 5;
+
+#[derive(Clone)]
+struct RunningSync {
+    subscriptions: Arc<RoomSubscriptions>,
+    verification: Arc<VerificationSync>,
+}
 
 /// Offline mode covers network failures; these only apply when the service
 /// stops on its own (e.g. a supervisor error) and must be restarted by us.
@@ -157,52 +162,140 @@ pub(super) async fn start_sync_service(
         .await
         .map(Arc::new)
         .map_err(|error| describe_error(&error))?;
-    *SYNC_SERVICE.write().await = Some(service.clone());
+    let subscriptions = Arc::new(RoomSubscriptions::new(service.clone()));
+    let verification = VerificationSync::start(
+        (*client).clone(),
+        subscriptions.clone(),
+        current_session(),
+        cancel.clone(),
+    );
+    *SYNC_SERVICE.write().await = Some(RunningSync {
+        subscriptions,
+        verification: verification.clone(),
+    });
 
-    spawn_room_update_listener(&client, cancel.clone());
+    spawn_room_update_listener(&client, verification, cancel.clone());
     tokio::spawn(run_sync_service(client, service, cancel));
     Ok(())
 }
 
 pub(super) async fn stop_sync_service() {
-    let service = SYNC_SERVICE.write().await.take();
-    SUBSCRIBED_ROOMS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
-    if let Some(service) = service {
-        service.stop().await;
+    let running = SYNC_SERVICE.write().await.take();
+    if let Some(running) = running {
+        running.subscriptions.service.stop().await;
     }
+}
+
+/// The running session's verification bookkeeping, as seen by the session the
+/// running command was issued in.
+pub(super) async fn current_verification_sync() -> Option<Arc<VerificationSync>> {
+    let verification = SYNC_SERVICE.read().await.as_ref()?.verification.clone();
+    check_issuing_session().ok()?;
+    Some(verification)
 }
 
 /// Gives an opened room the full room subscription (more timeline events and
 /// extra state such as pinned events) instead of the room list's one event.
 pub(super) async fn subscribe_to_room(room_id: &RoomId) {
-    let Some(service) = SYNC_SERVICE.read().await.as_ref().cloned() else {
+    let Some(subscriptions) = SYNC_SERVICE
+        .read()
+        .await
+        .as_ref()
+        .map(|running| running.subscriptions.clone())
+    else {
         return;
     };
-    let room_ids: Vec<OwnedRoomId> = {
-        let mut subscribed = SUBSCRIBED_ROOMS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if subscribed.front().is_some_and(|front| front == room_id) {
-            return;
+    // The service taken above may already be the next account's.
+    if check_issuing_session().is_err() {
+        return;
+    }
+    subscriptions.open(room_id).await;
+}
+
+/// The rooms one sync service keeps room subscriptions for. The SDK replaces
+/// all room subscriptions on every change, so each change submits the union
+/// of every reason a room is subscribed for; otherwise opening a room would
+/// drop a room whose verification is still under way.
+pub(super) struct RoomSubscriptions {
+    service: Arc<SyncService>,
+    /// Held while submitting so that submissions reach the SDK in the order
+    /// their changes were made.
+    rooms: tokio::sync::Mutex<SubscribedRooms>,
+}
+
+impl RoomSubscriptions {
+    pub(super) fn new(service: Arc<SyncService>) -> Self {
+        Self {
+            service,
+            rooms: tokio::sync::Mutex::new(SubscribedRooms::default()),
         }
-        subscribed.retain(|subscribed_id| subscribed_id != room_id);
-        subscribed.push_front(room_id.to_owned());
-        subscribed.truncate(MAX_SUBSCRIBED_ROOMS);
-        subscribed.iter().cloned().collect()
-    };
-    let room_id_refs: Vec<&RoomId> = room_ids.iter().map(|id| id.as_ref()).collect();
-    service
-        .room_list_service()
-        .subscribe_to_rooms(&room_id_refs)
-        .await;
+    }
+
+    pub(super) async fn open(&self, room_id: &RoomId) {
+        self.change(|rooms| rooms.open(room_id)).await;
+    }
+
+    /// Keeps the rooms `pinned` returns subscribed, however many rooms are
+    /// opened meanwhile. `pinned` is called while the subscriptions are
+    /// locked.
+    pub(super) async fn set_pinned(&self, pinned: impl FnOnce() -> BTreeSet<OwnedRoomId>) {
+        self.change(|rooms| rooms.pinned = pinned()).await;
+    }
+
+    #[cfg(test)]
+    pub(super) async fn pinned_for_tests(&self) -> BTreeSet<OwnedRoomId> {
+        self.rooms.lock().await.pinned.clone()
+    }
+
+    async fn change(&self, change: impl FnOnce(&mut SubscribedRooms)) {
+        let mut rooms = self.rooms.lock().await;
+        change(&mut rooms);
+        let Some(room_ids) = rooms.take_changed_union() else {
+            return;
+        };
+        let room_id_refs: Vec<&RoomId> = room_ids.iter().map(|id| id.as_ref()).collect();
+        self.service
+            .room_list_service()
+            .subscribe_to_rooms(&room_id_refs)
+            .await;
+    }
+}
+
+#[derive(Default)]
+struct SubscribedRooms {
+    /// Rooms opened most recently first; all of them keep a room subscription
+    /// so switching between a few conversations does not leave timeline gaps.
+    opened: VecDeque<OwnedRoomId>,
+    pinned: BTreeSet<OwnedRoomId>,
+    submitted: BTreeSet<OwnedRoomId>,
+}
+
+impl SubscribedRooms {
+    fn open(&mut self, room_id: &RoomId) {
+        self.opened.retain(|opened| opened != room_id);
+        self.opened.push_front(room_id.to_owned());
+        self.opened.truncate(MAX_OPENED_ROOMS);
+    }
+
+    /// The rooms to subscribe to, unless they are the ones submitted last.
+    fn take_changed_union(&mut self) -> Option<BTreeSet<OwnedRoomId>> {
+        let union: BTreeSet<OwnedRoomId> =
+            self.opened.iter().chain(&self.pinned).cloned().collect();
+        if union == self.submitted {
+            return None;
+        }
+        self.submitted = union.clone();
+        Some(union)
+    }
 }
 
 /// Every processed sync response broadcasts its room updates, which is the
 /// sliding sync counterpart of the old "after each `/sync`" hook.
-fn spawn_room_update_listener(client: &Client, cancel: CancellationToken) {
+fn spawn_room_update_listener(
+    client: &Client,
+    verification: Arc<VerificationSync>,
+    cancel: CancellationToken,
+) {
     let mut updates = client.subscribe_to_all_room_updates();
     let client = client.clone();
     tokio::spawn(async move {
@@ -211,6 +304,7 @@ fn spawn_room_update_listener(client: &Client, cancel: CancellationToken) {
                 _ = cancel.cancelled() => break,
                 update = updates.recv() => match update {
                     Ok(updates) => {
+                        verification.on_room_updates(&updates).await;
                         // Before telling open member lists to reload, so that
                         // they fetch the changed members.
                         forget_changed_members(&client, &updates);
@@ -219,6 +313,7 @@ fn spawn_room_update_listener(client: &Client, cancel: CancellationToken) {
                         retry_failed_read_receipts(false);
                     }
                     Err(RecvError::Lagged(_)) => {
+                        verification.on_missed_room_updates();
                         request_room_list_refresh();
                         retry_failed_read_receipts(false);
                     }
@@ -494,13 +589,57 @@ async fn run_sync_service(
 #[cfg(test)]
 mod tests {
     use super::{
-        RESTART_MAX_DELAY, SYNC_KEEPS_FAILING, entered_offline, offline_cause, restart_delay,
-        steady_sync_state, supports_sliding_sync,
+        MAX_OPENED_ROOMS, RESTART_MAX_DELAY, SYNC_KEEPS_FAILING, SubscribedRooms, entered_offline,
+        offline_cause, restart_delay, steady_sync_state, supports_sliding_sync,
     };
     use crate::dto::SyncState;
-    use matrix_sdk::ruma::api::SupportedVersions;
+    use matrix_sdk::ruma::{OwnedRoomId, RoomId, api::SupportedVersions, owned_room_id};
     use matrix_sdk_ui::{room_list_service::State as RoomListState, sync_service::State};
-    use std::{collections::BTreeMap, time::Duration};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        time::Duration,
+    };
+
+    fn room(n: usize) -> OwnedRoomId {
+        match RoomId::parse(format!("!room{n}:localhost")) {
+            Ok(room_id) => room_id,
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+
+    #[test]
+    fn opening_rooms_never_drops_a_pinned_room() {
+        let mut rooms = SubscribedRooms::default();
+        let pinned = owned_room_id!("!verifying:localhost");
+        rooms.pinned.insert(pinned.clone());
+        assert_eq!(
+            rooms.take_changed_union(),
+            Some(BTreeSet::from([pinned.clone()]))
+        );
+        for n in 0..=MAX_OPENED_ROOMS {
+            rooms.open(&room(n));
+        }
+        let union = rooms.take_changed_union();
+        let expected: BTreeSet<OwnedRoomId> =
+            (1..=MAX_OPENED_ROOMS).map(room).chain([pinned]).collect();
+        assert_eq!(union, Some(expected));
+    }
+
+    #[test]
+    fn an_unchanged_union_is_not_submitted_again() {
+        let mut rooms = SubscribedRooms::default();
+        rooms.open(&room(1));
+        rooms.open(&room(2));
+        assert!(rooms.take_changed_union().is_some());
+        rooms.open(&room(1));
+        assert_eq!(rooms.take_changed_union(), None);
+        rooms.pinned.insert(room(2));
+        assert_eq!(rooms.take_changed_union(), None);
+        rooms.pinned.clear();
+        assert_eq!(rooms.take_changed_union(), None);
+        rooms.pinned.insert(room(3));
+        assert!(rooms.take_changed_union().is_some());
+    }
 
     #[test]
     fn room_list_must_be_running_to_be_idle() {

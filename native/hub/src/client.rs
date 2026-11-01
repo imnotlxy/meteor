@@ -54,6 +54,7 @@ mod transfers;
 mod typing;
 mod unread_marks;
 mod verification;
+mod verification_sync;
 
 pub use account::{
     cached_account_info, change_password, current_account_info, deactivate_account, ignored_users,

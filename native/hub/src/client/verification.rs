@@ -37,6 +37,7 @@ use super::{
     rooms::push_room_list_update_for_client,
     session::{check_issuing_session, current_client},
     timeline::{retry_active_timeline_decryption, spawn_active_timeline_decryption_retry},
+    verification_sync::keep_verification_room_subscribed,
 };
 use crate::dto::{
     OwnDeviceVerificationStatusData, PendingSasVerificationRequestData, RecoveryStateData,
@@ -392,7 +393,7 @@ fn report_verification_cancellation(
 
 /// Reports a flow that could not continue because of a local error, so the UI
 /// leaves its waiting state instead of waiting for events that never come.
-async fn report_verification_failure(
+pub(super) async fn report_verification_failure(
     user_id: &str,
     flow_id: &str,
     is_self_verification: bool,
@@ -662,6 +663,7 @@ pub async fn start_user_verification(user_id: String) -> HubResult<()> {
         .request_verification_with_methods(vec![VerificationMethod::SasV1])
         .await
         .map_err(|e| HubError::sdk("Failed to request verification", &e))?;
+    keep_verification_room_subscribed(&request).await;
 
     store_pending_sas_verification_request(PendingSasVerificationRequest {
         user_id: user_id.clone(),
@@ -688,6 +690,7 @@ pub async fn accept_pending_sas_verification(user_id: String, flow_id: String) -
         .accept_with_methods(vec![VerificationMethod::SasV1])
         .await
         .map_err(|e| HubError::sdk("Failed to accept verification request", &e))?;
+    keep_verification_room_subscribed(&pending_request.request).await;
 
     remove_pending_sas_verification_request(&user_id, &flow_id).await;
     crate::ffi::events::verification_status(&current_verification_status().await);
