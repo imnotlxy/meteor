@@ -2,14 +2,12 @@ import AVFoundation
 import Flutter
 import ImageIO
 import Photos
-import Speech
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
-  private var pendingFileExportResult: FlutterResult?
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var cameraCapture: CameraCapture?
   override func application(
     _ application: UIApplication,
@@ -25,14 +23,6 @@ import UserNotifications
     }
     let channel = FlutterMethodChannel(
       name: "meteor/image_saver",
-      binaryMessenger: registrar.messenger()
-    )
-    let transcriptionChannel = FlutterMethodChannel(
-      name: "meteor/audio_transcription",
-      binaryMessenger: registrar.messenger()
-    )
-    let fileExporterChannel = FlutterMethodChannel(
-      name: "meteor/file_exporter",
       binaryMessenger: registrar.messenger()
     )
     let darwinPlatformChannel = FlutterMethodChannel(
@@ -96,53 +86,6 @@ import UserNotifications
       }
     }
 
-    fileExporterChannel.setMethodCallHandler { call, result in
-      switch call.method {
-      case "exportFile":
-        guard
-          let arguments = call.arguments as? [String: Any],
-          let sourcePath = arguments["sourcePath"] as? String
-        else {
-          result(FlutterError(
-            code: "invalid_file",
-            message: "Expected a source path",
-            details: nil
-          ))
-          return
-        }
-        self.exportFile(sourcePath: sourcePath, result: result)
-      default:
-        result(FlutterMethodNotImplemented)
-      }
-    }
-
-    transcriptionChannel.setMethodCallHandler { call, result in
-      switch call.method {
-      case "transcribeAudio":
-        guard
-          let arguments = call.arguments as? [String: Any],
-          let typedData = arguments["audioBytes"] as? FlutterStandardTypedData
-        else {
-          result(FlutterError(
-            code: "invalid_audio",
-            message: "Expected audio bytes",
-            details: nil
-          ))
-          return
-        }
-        let mimeType = arguments["mimeType"] as? String
-        let localeIdentifier = arguments["localeIdentifier"] as? String
-        self.transcribeAudio(
-          typedData.data,
-          mimeType: mimeType,
-          localeIdentifier: localeIdentifier,
-          result: result
-        )
-      default:
-        result(FlutterMethodNotImplemented)
-      }
-    }
-
     channel.setMethodCallHandler { call, result in
       switch call.method {
       case "savePngToGallery":
@@ -183,42 +126,6 @@ import UserNotifications
     }
   }
 
-  private func exportFile(sourcePath: String, result: @escaping FlutterResult) {
-    guard pendingFileExportResult == nil else {
-      result(FlutterError(
-        code: "export_in_progress",
-        message: "Another file is already being saved",
-        details: nil
-      ))
-      return
-    }
-
-    let sourceURL = URL(fileURLWithPath: sourcePath)
-    guard FileManager.default.fileExists(atPath: sourceURL.path) else {
-      result(FlutterError(
-        code: "missing_file",
-        message: "The downloaded file is unavailable",
-        details: nil
-      ))
-      return
-    }
-
-    let picker = UIDocumentPickerViewController(forExporting: [sourceURL], asCopy: true)
-    picker.delegate = self
-    pendingFileExportResult = result
-
-    guard let presenter = topViewController(from: activeWindow()?.rootViewController) else {
-      pendingFileExportResult = nil
-      result(FlutterError(
-        code: "export_failed",
-        message: "Could not open the save dialog",
-        details: nil
-      ))
-      return
-    }
-    presenter.present(picker, animated: true)
-  }
-
   private func activeWindow() -> UIWindow? {
     if let window, window.isKeyWindow {
       return window
@@ -245,130 +152,6 @@ import UserNotifications
       return topViewController(from: tabs.selectedViewController)
     }
     return root
-  }
-
-  func documentPicker(
-    _ controller: UIDocumentPickerViewController,
-    didPickDocumentsAt urls: [URL]
-  ) {
-    let result = pendingFileExportResult
-    pendingFileExportResult = nil
-    result?(!urls.isEmpty)
-  }
-
-  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    let result = pendingFileExportResult
-    pendingFileExportResult = nil
-    result?(false)
-  }
-
-  private func transcribeAudio(
-    _ data: Data,
-    mimeType: String?,
-    localeIdentifier: String?,
-    result: @escaping FlutterResult
-  ) {
-    guard #available(iOS 10.0, *) else {
-      result(FlutterError(
-        code: "unsupported_platform",
-        message: "Speech recognition requires iOS 10 or later",
-        details: nil
-      ))
-      return
-    }
-
-    SFSpeechRecognizer.requestAuthorization { status in
-      guard status == .authorized else {
-        DispatchQueue.main.async {
-          result(FlutterError(
-            code: "permission_denied",
-            message: "Speech recognition permission was denied",
-            details: nil
-          ))
-        }
-        return
-      }
-
-      let recognitionLocale = Locale(identifier: localeIdentifier ?? "zh-CN")
-      let recognizer = SFSpeechRecognizer(locale: recognitionLocale)
-      guard let recognizer, recognizer.isAvailable else {
-        DispatchQueue.main.async {
-          result(FlutterError(
-            code: "speech_unavailable",
-            message: "Speech recognition is not available right now",
-            details: nil
-          ))
-        }
-        return
-      }
-
-      let fileURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString)
-        .appendingPathExtension(self.audioFileExtension(for: mimeType))
-
-      do {
-        try data.write(to: fileURL, options: .atomic)
-      } catch {
-        DispatchQueue.main.async {
-          result(FlutterError(
-            code: "write_failed",
-            message: "Could not prepare audio for transcription",
-            details: error.localizedDescription
-          ))
-        }
-        return
-      }
-
-      let request = SFSpeechURLRecognitionRequest(url: fileURL)
-      request.shouldReportPartialResults = false
-      var hasReturned = false
-      var recognitionTask: SFSpeechRecognitionTask?
-      recognitionTask = recognizer.recognitionTask(with: request) { transcriptionResult, error in
-        if hasReturned {
-          return
-        }
-
-        if let transcriptionResult, transcriptionResult.isFinal {
-          hasReturned = true
-          recognitionTask?.cancel()
-          try? FileManager.default.removeItem(at: fileURL)
-          DispatchQueue.main.async {
-            result(transcriptionResult.bestTranscription.formattedString)
-          }
-          return
-        }
-
-        if let error {
-          hasReturned = true
-          recognitionTask?.cancel()
-          try? FileManager.default.removeItem(at: fileURL)
-          DispatchQueue.main.async {
-            result(FlutterError(
-              code: "transcription_failed",
-              message: error.localizedDescription,
-              details: nil
-            ))
-          }
-        }
-      }
-    }
-  }
-
-  private func audioFileExtension(for mimeType: String?) -> String {
-    switch mimeType?.lowercased() {
-    case "audio/mp4", "audio/x-m4a", "audio/aac":
-      return "m4a"
-    case "audio/wav", "audio/x-wav":
-      return "wav"
-    case "audio/aiff", "audio/x-aiff":
-      return "aiff"
-    case "audio/mpeg", "audio/mp3":
-      return "mp3"
-    case "audio/ogg", "audio/opus":
-      return "ogg"
-    default:
-      return "m4a"
-    }
   }
 
   private func savePngToGallery(

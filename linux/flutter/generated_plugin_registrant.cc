@@ -8,6 +8,7 @@
 
 #include <dynamic_color/dynamic_color_plugin.h>
 #include <file_selector_linux/file_selector_plugin.h>
+#include <meteor_files/meteor_files_plugin.h>
 #include <meteor_gstreamer/meteor_gstreamer_plugin.h>
 #include <record_linux/record_linux_plugin.h>
 #include <url_launcher_linux/url_launcher_plugin.h>
@@ -19,6 +20,9 @@ void fl_register_plugins(FlPluginRegistry* registry) {
   g_autoptr(FlPluginRegistrar) file_selector_linux_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "FileSelectorPlugin");
   file_selector_plugin_register_with_registrar(file_selector_linux_registrar);
+  g_autoptr(FlPluginRegistrar) meteor_files_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(registry, "MeteorFilesPlugin");
+  meteor_files_plugin_register_with_registrar(meteor_files_registrar);
   g_autoptr(FlPluginRegistrar) meteor_gstreamer_registrar =
       fl_plugin_registry_get_registrar_for_plugin(registry, "MeteorGstreamerPlugin");
   meteor_gstreamer_plugin_register_with_registrar(meteor_gstreamer_registrar);

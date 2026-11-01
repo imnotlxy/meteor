@@ -3,11 +3,11 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/transfers.dart';
+import 'package:meteor_files/meteor_files.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Where saving a message's file stands, beyond what its [Transfer] says.
@@ -70,7 +70,7 @@ class FileDownloads {
   }) : _store = store ?? TransferStore.instance,
        _pickLocation = pickLocation ?? _pickSaveLocation,
        _startDownload = startDownload ?? Hub.startFileDownload,
-       _export = export ?? _exportDownloadedFile,
+       _export = export ?? FileExporter.exportFile,
        _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
        exportsDownloads =
            exportsDownloads ??
@@ -512,33 +512,4 @@ String safeFileName(String? value) {
   return candidate.length <= 180
       ? candidate
       : candidate.substring(candidate.length - 180);
-}
-
-const MethodChannel _fileExporterChannel = MethodChannel(
-  'meteor/file_exporter',
-);
-Future<void> _fileExportQueue = Future<void>.value();
-
-/// Exports run one at a time because the platform shows one sheet at once.
-Future<bool> _exportDownloadedFile({
-  required String sourcePath,
-  required String fileName,
-  required String mimeType,
-}) {
-  final completer = Completer<bool>();
-  _fileExportQueue = _fileExportQueue.catchError((_) {}).then((_) async {
-    try {
-      final saved =
-          await _fileExporterChannel.invokeMethod<bool>('exportFile', {
-            'sourcePath': sourcePath,
-            'fileName': fileName,
-            'mimeType': mimeType,
-          }) ??
-          false;
-      completer.complete(saved);
-    } catch (error, stackTrace) {
-      completer.completeError(error, stackTrace);
-    }
-  });
-  return completer.future;
 }

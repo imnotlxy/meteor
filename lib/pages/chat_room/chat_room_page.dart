@@ -52,7 +52,6 @@ import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/account_session.dart';
-import 'package:meteor/services/attachments/attachment_transfer.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
@@ -92,6 +91,8 @@ import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 import 'package:meteor/widgets/user_presence.dart';
+import 'package:meteor_files/meteor_files.dart';
+import 'package:meteor_speech/meteor_speech.dart';
 
 part 'chat_room_header.dart';
 part 'message_list.dart';

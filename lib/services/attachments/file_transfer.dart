@@ -1,8 +1,8 @@
 /// Turns files handed over by a drop or the clipboard into attachments.
 ///
-/// On Linux the files arrive as an XDG FileTransfer portal key, which the
-/// runner resolves into document portal paths (`/run/user/<uid>/doc/…`), and
-/// usually also as a `text/uri-list` of the source's own paths. Inside a
+/// On Linux `meteor_files` hands the files over as [TransferredFiles]:
+/// document portal paths resolved from an XDG FileTransfer portal key, and
+/// usually also a `text/uri-list` of the source's own paths. Inside a
 /// Flatpak sandbox only the portal paths are guaranteed to be readable, so
 /// they win, and every path is checked before it reaches the preview.
 library;
@@ -11,54 +11,7 @@ import 'dart:io';
 
 import 'package:meta/meta.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
-
-/// Why the FileTransfer portal handed over no files.
-enum PortalFailure {
-  /// No document portal on the session bus.
-  unavailable,
-
-  /// The portal refused the key: it expired, was already used, or the
-  /// source cancelled the transfer.
-  failed,
-}
-
-/// The file representations a drop or the clipboard offered.
-@immutable
-class TransferredFiles {
-  /// Document portal paths, when a portal key was offered and resolved.
-  final List<String> portalPaths;
-
-  /// Set when a portal key was offered but could not be resolved.
-  final PortalFailure? portalFailure;
-
-  /// The `text/uri-list` the source offered alongside, if any.
-  final String? uriList;
-
-  const TransferredFiles({
-    this.portalPaths = const [],
-    this.portalFailure,
-    this.uriList,
-  });
-
-  static PortalFailure? _portalFailure(Object? value) => switch (value) {
-    'unavailable' => PortalFailure.unavailable,
-    'failed' => PortalFailure.failed,
-    _ => null,
-  };
-
-  /// Reads the map the runner sends for a drop or a clipboard read.
-  factory TransferredFiles.fromChannel(Map<Object?, Object?> map) {
-    final portalPaths = map['portalPaths'];
-    final uriList = map['uriList'];
-    return TransferredFiles(
-      portalPaths: portalPaths is List
-          ? portalPaths.whereType<String>().where((p) => p.isNotEmpty).toList()
-          : const [],
-      portalFailure: _portalFailure(map['portalError']),
-      uriList: uriList is String ? uriList : null,
-    );
-  }
-}
+import 'package:meteor_files/meteor_files.dart';
 
 /// The local paths in a `text/uri-list` (RFC 2483), and how many entries
 /// were not local files, e.g. web links or `smb://` shares.

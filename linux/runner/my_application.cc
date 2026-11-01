@@ -5,7 +5,6 @@
 #include <gdk/gdkx.h>
 #endif
 
-#include "attachment_transfer.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "window_frame.h"
 
@@ -70,11 +69,6 @@ static void my_application_activate(GApplication* application) {
                                                   "MeteorWindowFrame");
   window_frame_register_channel(
       window, fl_plugin_registrar_get_messenger(window_frame_registrar));
-  g_autoptr(FlPluginRegistrar) attachment_transfer_registrar =
-      fl_plugin_registry_get_registrar_for_plugin(FL_PLUGIN_REGISTRY(view),
-                                                  "MeteorAttachmentTransfer");
-  attachment_transfer_register(
-      view, fl_plugin_registrar_get_messenger(attachment_transfer_registrar));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

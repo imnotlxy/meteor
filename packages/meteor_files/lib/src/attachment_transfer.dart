@@ -1,16 +1,60 @@
-/// Drops from other apps and clipboard attachments, delivered by the Linux
-/// runner (`linux/runner/attachment_transfer.cc`). Other platforms have no
-/// implementation yet: nothing is dropped and pastes stay plain text.
-library;
-
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:meteor/services/attachments/file_transfer.dart';
 
-/// What a paste would insert: an attachment, or plain text as usual.
+/// Why the FileTransfer portal handed over no files.
+enum PortalFailure {
+  /// No document portal on the session bus.
+  unavailable,
+
+  /// The portal refused the key: it expired, was already used, or the
+  /// source cancelled the transfer.
+  failed,
+}
+
+/// The file representations a drop or the clipboard offered.
+///
+/// Files arrive as an XDG FileTransfer portal key, resolved here into
+/// document portal paths (`/run/user/<uid>/doc/…`), and usually also as a
+/// `text/uri-list` of the source's own paths. Inside a Flatpak sandbox only
+/// the portal paths are guaranteed to be readable.
+@immutable
+class TransferredFiles {
+  /// Document portal paths, when a portal key was offered and resolved.
+  final List<String> portalPaths;
+
+  /// Set when a portal key was offered but could not be resolved.
+  final PortalFailure? portalFailure;
+
+  /// The `text/uri-list` the source offered alongside, if any.
+  final String? uriList;
+
+  const TransferredFiles({
+    this.portalPaths = const [],
+    this.portalFailure,
+    this.uriList,
+  });
+
+  factory TransferredFiles._fromChannel(Map<Object?, Object?> map) {
+    final portalPaths = map['portalPaths'];
+    final uriList = map['uriList'];
+    return TransferredFiles(
+      portalPaths: portalPaths is List
+          ? portalPaths.whereType<String>().where((p) => p.isNotEmpty).toList()
+          : const [],
+      portalFailure: switch (map['portalError']) {
+        'unavailable' => PortalFailure.unavailable,
+        'failed' => PortalFailure.failed,
+        _ => null,
+      },
+      uriList: uriList is String ? uriList : null,
+    );
+  }
+}
+
+/// What the clipboard holds: an attachment, or plain text as usual.
 sealed class ClipboardAttachment {
   const ClipboardAttachment();
 }
@@ -22,6 +66,8 @@ final class ClipboardImage extends ClipboardAttachment {
   const ClipboardImage(this.bytes, this.mimeType);
 }
 
+/// Copied files. A copied web link arrives as a `text/uri-list` too, so the
+/// files may name nothing local.
 final class ClipboardFiles extends ClipboardAttachment {
   final TransferredFiles files;
 
@@ -41,7 +87,7 @@ enum ClipboardImageError {
   unencodable,
 }
 
-/// The clipboard holds an image that could not be read. The paste must not
+/// The clipboard holds an image that could not be read. A paste must not
 /// fall back to text, which would quietly insert whatever came with it.
 final class ClipboardImageFailure extends ClipboardAttachment {
   final ClipboardImageError error;
@@ -49,14 +95,12 @@ final class ClipboardImageFailure extends ClipboardAttachment {
   const ClipboardImageFailure(this.error);
 }
 
-/// Nothing to attach; the paste inserts text.
+/// Nothing to attach; a paste inserts text.
 final class ClipboardText extends ClipboardAttachment {
   const ClipboardText();
 }
 
-/// Classifies what the runner found on the clipboard. Copied files only count
-/// when they name local files or a portal key; a copied web link is text.
-ClipboardAttachment classifyClipboard(Object? payload) {
+ClipboardAttachment _clipboardAttachment(Object? payload) {
   if (payload is! Map) {
     return const ClipboardText();
   }
@@ -74,10 +118,7 @@ ClipboardAttachment classifyClipboard(Object? payload) {
             ClipboardImageError.unreadable,
       );
     case 'files':
-      final files = TransferredFiles.fromChannel(payload);
-      if (!resolveTransferPaths(files).isEmpty) {
-        return ClipboardFiles(files);
-      }
+      return ClipboardFiles(TransferredFiles._fromChannel(payload));
   }
   return const ClipboardText();
 }
@@ -104,10 +145,21 @@ final class AttachmentDrop extends AttachmentDragEvent {
   const AttachmentDrop(super.position, this.files);
 }
 
+/// Files dragged from other apps onto the window, and attachments on the
+/// clipboard. Only Linux has an implementation: elsewhere nothing is
+/// dropped and pastes stay plain text.
 class AttachmentTransfer {
   AttachmentTransfer._();
 
-  static final AttachmentTransfer instance = AttachmentTransfer._();
+  static final AttachmentTransfer _platform = AttachmentTransfer._();
+  static AttachmentTransfer _instance = _platform;
+
+  static AttachmentTransfer get instance => _instance;
+
+  /// Replaces [instance] with a fake; null restores the platform's.
+  @visibleForTesting
+  static set instanceForTesting(AttachmentTransfer? transfer) =>
+      _instance = transfer ?? _platform;
 
   static const MethodChannel _channel = MethodChannel(
     'cc.lxy.meteor/attachment_transfer',
@@ -135,18 +187,20 @@ class AttachmentTransfer {
       case 'dragLeave':
         _drags.add(const AttachmentDragLeave());
       case 'drop':
-        _drags.add(AttachmentDrop(position, TransferredFiles.fromChannel(map)));
+        _drags.add(
+          AttachmentDrop(position, TransferredFiles._fromChannel(map)),
+        );
     }
   }
 
-  /// What a paste in the composer should do. Fails over to text whenever
-  /// the clipboard cannot be read as an attachment.
+  /// What the clipboard holds. Fails over to text whenever it cannot be
+  /// read as an attachment.
   Future<ClipboardAttachment> readClipboard() async {
     if (!isSupported) {
       return const ClipboardText();
     }
     try {
-      return classifyClipboard(await _channel.invokeMethod<Object>('read'));
+      return _clipboardAttachment(await _channel.invokeMethod<Object>('read'));
     } on PlatformException {
       return const ClipboardText();
     } on MissingPluginException {

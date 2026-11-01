@@ -597,10 +597,24 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.0"
+  meteor_files:
+    dependency: "direct main"
+    description:
+      path: "packages/meteor_files"
+      relative: true
+    source: path
+    version: "0.1.0"
   meteor_gstreamer:
     dependency: "direct main"
     description:
       path: "packages/meteor_gstreamer"
+      relative: true
+    source: path
+    version: "0.1.0"
+  meteor_speech:
+    dependency: "direct main"
+    description:
+      path: "packages/meteor_speech"
       relative: true
     source: path
     version: "0.1.0"

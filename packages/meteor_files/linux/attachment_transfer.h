@@ -1,5 +1,5 @@
-#ifndef RUNNER_ATTACHMENT_TRANSFER_H_
-#define RUNNER_ATTACHMENT_TRANSFER_H_
+#ifndef METEOR_FILES_ATTACHMENT_TRANSFER_H_
+#define METEOR_FILES_ATTACHMENT_TRANSFER_H_
 
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
@@ -10,4 +10,4 @@
 // Flatpak sandbox; a `text/uri-list` is passed along as a fallback.
 void attachment_transfer_register(FlView* view, FlBinaryMessenger* messenger);
 
-#endif  // RUNNER_ATTACHMENT_TRANSFER_H_
+#endif  // METEOR_FILES_ATTACHMENT_TRANSFER_H_

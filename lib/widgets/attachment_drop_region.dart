@@ -2,8 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/services/attachments/attachment_transfer.dart';
-import 'package:meteor/services/attachments/file_transfer.dart';
+import 'package:meteor_files/meteor_files.dart';
 
 /// Receives files dragged from other apps onto [child], highlighting it while
 /// a drag hovers. Only regions that are actually painted on the topmost route

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
+import 'package:meteor_files/meteor_files.dart';
 
 void main() {
   group('parseFileUriList', () {
@@ -81,22 +82,6 @@ void main() {
       );
       expect(resolved.isEmpty, isTrue);
     });
-  });
-
-  test('reads the runner payload, ignoring unknown error kinds', () {
-    final files = TransferredFiles.fromChannel({
-      'kind': 'files',
-      'portalPaths': ['/run/user/1/doc/x/a', '', 7],
-      'portalError': 'unavailable',
-      'uriList': 'file:///a',
-    });
-    expect(files.portalPaths, ['/run/user/1/doc/x/a']);
-    expect(files.portalFailure, PortalFailure.unavailable);
-    expect(files.uriList, 'file:///a');
-    expect(
-      TransferredFiles.fromChannel({'portalError': 'whatever'}).portalFailure,
-      isNull,
-    );
   });
 
   test('recognizes document portal paths', () {

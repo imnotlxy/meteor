@@ -3,9 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/services/attachments/attachment_transfer.dart';
-import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
+import 'package:meteor_files/meteor_files.dart';
 
 void main() {
   late StreamController<AttachmentDragEvent> drags;

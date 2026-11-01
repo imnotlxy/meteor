@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,13 +10,30 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!attachments:localhost';
-const _transferChannel = MethodChannel('cc.lxy.meteor/attachment_transfer');
 const _fileSelectorChannel = MethodChannel('plugins.flutter.io/file_selector');
+const _recorderChannel = MethodChannel('com.llfbandit.record/messages');
+
+class _FakeTransfer implements AttachmentTransfer {
+  _FakeTransfer(this.answers);
+
+  final List<ClipboardAttachment> answers;
+  int reads = 0;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Stream<AttachmentDragEvent> get drags => const Stream.empty();
+
+  @override
+  Future<ClipboardAttachment> readClipboard() async => answers[reads++];
+}
 
 class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
@@ -89,30 +107,31 @@ String _composerText(WidgetTester tester) =>
     tester.widget<TextField>(_composer).controller!.text;
 
 Future<void> _paste(WidgetTester tester) async {
+  await _pressPaste(tester);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pressPaste(WidgetTester tester) async {
   await tester.tap(_composer);
   await tester.pump();
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
   await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
   await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-  await tester.pumpAndSettle();
 }
 
 void main() {
-  late List<Object?> clipboardAnswers;
-  late int clipboardReads;
   late int textPastes;
 
+  _FakeTransfer clipboard(List<ClipboardAttachment> answers) {
+    final transfer = _FakeTransfer(answers);
+    AttachmentTransfer.instanceForTesting = transfer;
+    return transfer;
+  }
+
   setUp(() {
-    clipboardReads = 0;
     textPastes = 0;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(_transferChannel, (call) async {
-      if (call.method != 'read') {
-        return null;
-      }
-      return clipboardAnswers[clipboardReads++];
-    });
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.getData') {
         textPastes++;
@@ -120,29 +139,27 @@ void main() {
       }
       return null;
     });
+    messenger.setMockMethodCallHandler(_recorderChannel, (call) async => null);
   });
 
   tearDown(() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    AttachmentTransfer.instanceForTesting = null;
     messenger
-      ..setMockMethodCallHandler(_transferChannel, null)
       ..setMockMethodCallHandler(SystemChannels.platform, null)
-      ..setMockMethodCallHandler(_fileSelectorChannel, null);
+      ..setMockMethodCallHandler(_fileSelectorChannel, null)
+      ..setMockMethodCallHandler(_recorderChannel, null);
     MeteorNative.instanceForTesting = null;
     ComposerDraftRegistry.instance.clear();
   });
 
   testWidgets('a copied image that cannot be read is reported beside the '
       'composer instead of pasting its text', (tester) async {
-    clipboardAnswers = [
-      {'kind': 'imageError', 'error': 'undecodable'},
-      {
-        'kind': 'image',
-        'mimeType': 'image/png',
-        'bytes': Uint8List.fromList([1, 2, 3]),
-      },
-    ];
+    final transfer = clipboard([
+      const ClipboardImageFailure(ClipboardImageError.undecodable),
+      ClipboardImage(Uint8List.fromList([1, 2, 3]), 'image/png'),
+    ]);
     await _openRoom(tester);
 
     await _paste(tester);
@@ -158,12 +175,77 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Retry'));
     await tester.pumpAndSettle();
 
-    expect(clipboardReads, 2);
+    expect(transfer.reads, 2);
     expect(
       find.text('The copied image is damaged or in an unsupported format'),
       findsNothing,
     );
     expect(find.widgetWithText(FilledButton, 'Send'), findsOne);
+  });
+
+  testWidgets('a copied web link pastes as text', (tester) async {
+    final transfer = clipboard([
+      const ClipboardFiles(
+        TransferredFiles(uriList: 'https://example.org/page\n'),
+      ),
+    ]);
+    await _openRoom(tester);
+
+    await _paste(tester);
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 1);
+    expect(_composerText(tester), 'caption that came along');
+    expect(find.widgetWithText(FilledButton, 'Send'), findsNothing);
+  });
+
+  testWidgets('a copied local file is previewed as an attachment', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('meteor_paste');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/notes.txt')
+      ..writeAsStringSync('notes');
+    final transfer = clipboard([
+      ClipboardFiles(TransferredFiles(uriList: '${Uri.file(file.path)}\n')),
+    ]);
+    await _openRoom(tester);
+
+    await _pressPaste(tester);
+    // Inspecting the file is real I/O, which the fake clock never advances.
+    while (find.text('notes.txt').evaluate().isEmpty && textPastes == 0) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 0);
+    expect(find.text('notes.txt'), findsOne);
+    expect(find.widgetWithText(FilledButton, 'Send'), findsOne);
+  });
+
+  testWidgets('copied files the portal could not hand over are reported as '
+      'an attachment problem instead of pasting text', (tester) async {
+    final transfer = clipboard([
+      const ClipboardFiles(
+        TransferredFiles(portalFailure: PortalFailure.failed),
+      ),
+    ]);
+    await _openRoom(tester);
+
+    await _paste(tester);
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 0);
+    expect(
+      find.text(
+        'The files could not be received through the desktop portal. '
+        'Try again or pick them instead.',
+      ),
+      findsOne,
+    );
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('a picker that fails leaves a retry beside the composer, not a '

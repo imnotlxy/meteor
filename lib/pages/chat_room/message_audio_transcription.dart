@@ -72,10 +72,17 @@ class _AudioTranscriptionSnapshot {
       errorDetail ?? notice?.message(l10n);
 }
 
+/// The voice message could not be read for transcribing.
+class _AudioLoadFailure implements Exception {
+  final _AudioTranscriptionNotice notice;
+
+  const _AudioLoadFailure(this.notice);
+
+  const _AudioLoadFailure.unavailable()
+    : this(_AudioTranscriptionNotice.audioUnavailable);
+}
+
 class _MessageAudioTranscriptionRepository {
-  static const MethodChannel _channel = MethodChannel(
-    'meteor/audio_transcription',
-  );
   static const Duration _audioLoadTimeout = Duration(seconds: 75);
   static final _MessageAudioTranscriptionRepository instance =
       _MessageAudioTranscriptionRepository._();
@@ -95,13 +102,7 @@ class _MessageAudioTranscriptionRepository {
     _activeRequests.clear();
   }
 
-  static bool get isSupported {
-    if (kIsWeb) {
-      return false;
-    }
-    return defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS;
-  }
+  static bool get isSupported => MeteorSpeech.isSupported;
 
   _AudioTranscriptionSnapshot snapshotFor(String key) {
     return _snapshots[key] ?? _AudioTranscriptionSnapshot.idle;
@@ -184,12 +185,12 @@ class _MessageAudioTranscriptionRepository {
         ),
       );
 
-      final text = await _channel.invokeMethod<String>('transcribeAudio', {
-        'audioBytes': bytes,
-        'mimeType': message.audioMimeType,
-        'localeIdentifier': 'zh-CN',
-      });
-      final normalizedText = text?.trim() ?? '';
+      final text = await MeteorSpeech.transcribe(
+        bytes,
+        mimeType: message.audioMimeType,
+        localeIdentifier: 'zh-CN',
+      );
+      final normalizedText = text.trim();
       if (normalizedText.isEmpty) {
         updateIfCurrent(
           const _AudioTranscriptionSnapshot.error(
@@ -199,8 +200,10 @@ class _MessageAudioTranscriptionRepository {
       } else {
         updateIfCurrent(_AudioTranscriptionSnapshot.success(normalizedText));
       }
-    } on PlatformException catch (error) {
+    } on SpeechTranscriptionException catch (error) {
       updateIfCurrent(_errorSnapshotFor(error));
+    } on _AudioLoadFailure catch (failure) {
+      updateIfCurrent(_AudioTranscriptionSnapshot.error(failure.notice));
     } catch (_) {
       updateIfCurrent(
         const _AudioTranscriptionSnapshot.error(
@@ -231,7 +234,7 @@ class _MessageAudioTranscriptionRepository {
       return await File(lease.path).readAsBytes();
     } on FileSystemException {
       _MessageAudioRepository.instance.forget(key);
-      throw PlatformException(code: 'audio_unavailable');
+      throw const _AudioLoadFailure.unavailable();
     } finally {
       lease.release();
     }
@@ -252,7 +255,7 @@ class _MessageAudioTranscriptionRepository {
     await _waitUntilFetched(key: key, roomId: roomId, message: message);
     final lease = await repository.lease(roomId: roomId, message: message);
     if (lease == null) {
-      throw PlatformException(code: 'audio_unavailable');
+      throw const _AudioLoadFailure.unavailable();
     }
     return lease;
   }
@@ -271,7 +274,7 @@ class _MessageAudioTranscriptionRepository {
       if (path != null && !completer.isCompleted) {
         completer.complete();
       } else if (repository.isUnavailable(key) && !completer.isCompleted) {
-        completer.completeError(PlatformException(code: 'audio_unavailable'));
+        completer.completeError(const _AudioLoadFailure.unavailable());
       }
     });
 
@@ -279,30 +282,29 @@ class _MessageAudioTranscriptionRepository {
     try {
       return await completer.future.timeout(_audioLoadTimeout);
     } on TimeoutException {
-      throw PlatformException(code: 'audio_timeout');
+      throw const _AudioLoadFailure(_AudioTranscriptionNotice.audioTimeout);
     } finally {
       subscription.cancel();
     }
   }
 
-  _AudioTranscriptionSnapshot _errorSnapshotFor(PlatformException error) {
-    return switch (error.code) {
-      'permission_denied' => const _AudioTranscriptionSnapshot.error(
-        _AudioTranscriptionNotice.permissionDenied,
-      ),
-      'speech_unavailable' => const _AudioTranscriptionSnapshot.error(
-        _AudioTranscriptionNotice.speechUnavailable,
-      ),
-      'unsupported_platform' => const _AudioTranscriptionSnapshot.error(
-        _AudioTranscriptionNotice.unsupported,
-      ),
-      'audio_unavailable' => const _AudioTranscriptionSnapshot.error(
-        _AudioTranscriptionNotice.audioUnavailable,
-      ),
-      'audio_timeout' => const _AudioTranscriptionSnapshot.error(
-        _AudioTranscriptionNotice.audioTimeout,
-      ),
-      _ => _AudioTranscriptionSnapshot.error(
+  _AudioTranscriptionSnapshot _errorSnapshotFor(
+    SpeechTranscriptionException error,
+  ) {
+    return switch (error.error) {
+      SpeechTranscriptionError.permissionDenied =>
+        const _AudioTranscriptionSnapshot.error(
+          _AudioTranscriptionNotice.permissionDenied,
+        ),
+      SpeechTranscriptionError.speechUnavailable =>
+        const _AudioTranscriptionSnapshot.error(
+          _AudioTranscriptionNotice.speechUnavailable,
+        ),
+      SpeechTranscriptionError.unsupportedPlatform =>
+        const _AudioTranscriptionSnapshot.error(
+          _AudioTranscriptionNotice.unsupported,
+        ),
+      SpeechTranscriptionError.failed => _AudioTranscriptionSnapshot.error(
         _AudioTranscriptionNotice.failed,
         detail: error.message,
       ),

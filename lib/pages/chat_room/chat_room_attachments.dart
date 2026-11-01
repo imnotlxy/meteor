@@ -76,6 +76,11 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     switch (clipboard) {
       case ClipboardText():
         return false;
+      // Copied files only count when they name local files or a portal key;
+      // a copied web link is text.
+      case ClipboardFiles(:final files)
+          when resolveTransferPaths(files).isEmpty:
+        return false;
       case ClipboardImageFailure(:final error):
         setState(() {
           _attachmentFailure = _AttachmentFailure(
