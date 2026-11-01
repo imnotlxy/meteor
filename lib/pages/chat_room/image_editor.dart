@@ -179,9 +179,6 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     Colors.purple,
   ];
   static const List<double> _mosaicBrushScreenWidths = <double>[16, 32, 56];
-  static const MethodChannel _imageSaverChannel = MethodChannel(
-    'meteor/image_saver',
-  );
 
   final TransformationController _transformationController =
       TransformationController();
@@ -1202,10 +1199,6 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     return strokes
         .map((stroke) => stroke.copyWithPoints(List<Offset>.of(stroke.points)))
         .toList(growable: false);
-  }
-
-  static Future<void> savePngToGallery(Uint8List bytes) async {
-    await _imageSaverChannel.invokeMethod<bool>('savePngToGallery', bytes);
   }
 
   @override

@@ -1001,21 +1001,21 @@ Future<void> _saveEditedGalleryImage(
   }
 
   try {
-    await _ImageEditorPageState.savePngToGallery(bytes);
+    await SystemGallery.savePng(bytes);
     if (!context.mounted) {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(context.l10n.chatRoomSavedToGallery)),
     );
-  } on PlatformException catch (error) {
+  } on GallerySaveException catch (error) {
     if (!context.mounted) {
       return;
     }
     showErrorSnackBar(
       context,
       context.l10n.chatRoomSaveImageFailed,
-      details: error.message ?? error.code,
+      details: error.message ?? error.error.name,
       kind: ErrorVisibility.essential,
     );
   } catch (error) {

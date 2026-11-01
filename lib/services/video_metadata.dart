@@ -1,10 +1,9 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor_gstreamer/meteor_gstreamer.dart';
+import 'package:meteor_media/meteor_media.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// What the platform could read of a video about to be sent: its displayed
@@ -34,8 +33,6 @@ typedef VideoMetadataRead = Future<VideoMetadata?> Function(
 /// GStreamer on Linux, MediaMetadataRetriever on Android,
 /// AVAssetImageGenerator on Apple platforms and Media Foundation on Windows.
 abstract final class VideoMetadataReader {
-  static const MethodChannel _channel = MethodChannel('meteor/video_metadata');
-
   /// Null when the video cannot be read, which still lets it be sent, only
   /// without a size or still frame, and once [cancelled] completes, which
   /// is what ends the wait on a file the platform never finishes reading.
@@ -55,62 +52,13 @@ abstract final class VideoMetadataReader {
         ),
       );
     }
-    return readWithChannel(
-      path,
-      thumbnailPath: thumbnailPath,
-      cancelled: cancelled,
+    return _fromSystem(
+      await SystemVideoReader.read(
+        path,
+        thumbnailPath: thumbnailPath,
+        cancelled: cancelled,
+      ),
     );
-  }
-
-  /// Reads through the platform channel, which cannot stop a read already
-  /// started. A read given up on keeps running, so its still frame is
-  /// deleted only once the platform is done writing it; no caller ever sees
-  /// that file.
-  @visibleForTesting
-  static Future<VideoMetadata?> readWithChannel(
-    String path, {
-    required String thumbnailPath,
-    Future<void>? cancelled,
-  }) async {
-    final reading = _channel.invokeMapMethod<String, Object?>('readVideo', {
-      'path': path,
-      'thumbnailPath': thumbnailPath,
-    });
-    try {
-      final answered = await Future.any<(Map<String, Object?>?,)?>([
-        reading.then((result) => (result,)),
-        if (cancelled != null) cancelled.then((_) => null),
-      ]);
-      if (answered == null) {
-        unawaited(
-          reading
-              .then<void>((_) {}, onError: (_) {})
-              .whenComplete(() => _deleteThumbnail(thumbnailPath)),
-        );
-        return null;
-      }
-      final metadata = switch (answered.$1) {
-        final result? => _fromChannel(result, thumbnailPath),
-        null => null,
-      };
-      if (metadata?.thumbnail == null) {
-        await _deleteThumbnail(thumbnailPath);
-      }
-      return metadata;
-    } on PlatformException {
-      await _deleteThumbnail(thumbnailPath);
-      return null;
-    } on MissingPluginException {
-      return null;
-    }
-  }
-
-  static Future<void> _deleteThumbnail(String path) async {
-    try {
-      await File(path).delete();
-    } on PathNotFoundException {
-      // Nothing was written.
-    }
   }
 
   static Future<String> _thumbnailPath() async {
@@ -138,36 +86,23 @@ abstract final class VideoMetadataReader {
     );
   }
 
-  static VideoMetadata? _fromChannel(
-    Map<String, Object?> result,
-    String thumbnailPath,
-  ) {
-    final width = result['width'];
-    final height = result['height'];
-    if (width is! int || height is! int) {
+  static VideoMetadata? _fromSystem(SystemVideoInfo? info) {
+    if (info == null) {
       return null;
     }
-    final durationMs = result['durationMs'];
-    final thumbnailWidth = result['thumbnailWidth'];
-    final thumbnailHeight = result['thumbnailHeight'];
     return VideoMetadata(
-      width: width,
-      height: height,
-      duration: durationMs is int && durationMs > 0
-          ? Duration(milliseconds: durationMs)
-          : null,
-      thumbnail:
-          thumbnailWidth is int &&
-              thumbnailHeight is int &&
-              thumbnailWidth > 0 &&
-              thumbnailHeight > 0
-          ? VideoThumbnailFile(
-              path: thumbnailPath,
-              mimeType: 'image/jpeg',
-              width: thumbnailWidth,
-              height: thumbnailHeight,
-            )
-          : null,
+      width: info.width,
+      height: info.height,
+      duration: info.duration,
+      thumbnail: switch (info.thumbnail) {
+        (:final path, :final width, :final height) => VideoThumbnailFile(
+          path: path,
+          mimeType: 'image/jpeg',
+          width: width,
+          height: height,
+        ),
+        null => null,
+      },
     );
   }
 }

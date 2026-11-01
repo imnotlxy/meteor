@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_picker_android/image_picker_android.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:meteor_media/meteor_media.dart';
 
 /// A photo or video the system handed over, checked like any other
 /// attachment before it reaches the preview.
@@ -62,11 +63,9 @@ MediaCamera mediaCameraOf(TargetPlatform platform) => switch (platform) {
 /// intent on Android and the system camera on iOS, and the file dialog (the
 /// portal on Linux) elsewhere.
 class SystemMediaPicker implements MediaPicker {
-  const SystemMediaPicker();
+  const SystemMediaPicker({this.openCamera = SystemCamera.captureMedia});
 
-  // image_picker opens the iOS camera for either a photo or a video, never
-  // both, so the camera that offers both is opened by the app itself.
-  static const _cameraChannel = MethodChannel('meteor/camera');
+  final Future<CapturedMedia?> Function() openCamera;
 
   static const _desktopMimeTypes = ['image/*', 'video/*'];
   static const _desktopExtensions = [
@@ -128,27 +127,26 @@ class SystemMediaPicker implements MediaPicker {
   Future<PickedMedia?> recordVideo() =>
       _capture(() => _imagePicker().pickVideo(source: ImageSource.camera));
 
+  // image_picker opens the iOS camera for either a photo or a video, never
+  // both, so the camera that offers both is opened by the app itself.
   @override
-  Future<PickedMedia?> captureMedia() => _capture(() async {
-    final captured = await _cameraChannel.invokeMapMethod<String, Object?>(
-      'captureMedia',
-    );
-    if (captured == null) {
-      return null;
+  Future<PickedMedia?> captureMedia() async {
+    try {
+      return await openCamera();
+    } on CameraCaptureException catch (error) {
+      if (error.error == CameraCaptureError.noCamera) {
+        throw const NoCameraAppException();
+      }
+      rethrow;
     }
-    return XFile(
-      captured['path']! as String,
-      mimeType: captured['mimeType'] as String?,
-    );
-  });
+  }
 
   static Future<PickedMedia?> _capture(Future<XFile?> Function() open) async {
     final XFile? file;
     try {
       file = await open();
     } on PlatformException catch (error) {
-      // The code the Android plugin reports when no app takes the intent,
-      // which the iOS camera channel reports too when there is no camera.
+      // The code the Android plugin reports when no app takes the intent.
       if (error.code == 'no_available_camera') {
         throw const NoCameraAppException();
       }

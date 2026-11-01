@@ -1,0 +1,32 @@
+name: meteor_media
+description: Reads video metadata, opens the iOS camera for photos and videos together, and saves edited images to the photo library.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: cc.lxy.meteor.media
+        pluginClass: MeteorMediaPlugin
+      ios:
+        pluginClass: MeteorMediaPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: MeteorMediaPlugin
+        sharedDarwinSource: true
+      windows:
+        pluginClass: MeteorMediaPluginCApi

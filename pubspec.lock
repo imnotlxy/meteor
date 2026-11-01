@@ -611,6 +611,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  meteor_media:
+    dependency: "direct main"
+    description:
+      path: "packages/meteor_media"
+      relative: true
+    source: path
+    version: "0.1.0"
   meteor_speech:
     dependency: "direct main"
     description:

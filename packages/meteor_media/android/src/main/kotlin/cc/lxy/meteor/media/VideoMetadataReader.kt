@@ -1,4 +1,4 @@
-package cc.lxy.meteor
+package cc.lxy.meteor.media
 
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
@@ -24,6 +24,11 @@ class VideoMetadataReader : MethodChannel.MethodCallHandler {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Lets reads already asked for finish, then ends the reading thread. */
+    fun close() {
+        executor.shutdown()
+    }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         if (call.method != "readVideo") {

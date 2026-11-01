@@ -9,12 +9,23 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
+
+namespace meteor_media {
+
+// Shared by the plugin and its read threads. A thread posts its reply while
+// holding the lock, and the plugin clears the window under the same lock
+// before draining the queue, so no reply can land after the drain.
+struct ReplyTarget {
+  std::mutex mutex;
+  HWND window = nullptr;
+};
 
 namespace {
 
@@ -267,8 +278,12 @@ flutter::EncodableValue ReadVideo(const std::wstring& path,
   return flutter::EncodableValue(metadata);
 }
 
+constexpr UINT kReadFinishedMessage = WM_APP + 0x4d;
+constexpr wchar_t kReplyWindowClass[] = L"MeteorMediaVideoMetadataReplies";
+
 void ReadOnWorker(std::wstring path, std::wstring thumbnail_path,
-                  std::unique_ptr<FinishedRead> read, HWND window) {
+                  std::unique_ptr<FinishedRead> read,
+                  std::shared_ptr<ReplyTarget> target) {
   const bool com_ready =
       SUCCEEDED(::CoInitializeEx(nullptr, COINIT_MULTITHREADED));
   if (com_ready && SUCCEEDED(::MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
@@ -278,24 +293,51 @@ void ReadOnWorker(std::wstring path, std::wstring thumbnail_path,
   if (com_ready) {
     ::CoUninitialize();
   }
-  FinishedRead* posted = read.release();
-  if (!::PostMessage(window, VideoMetadataChannel::kReadFinishedMessage, 0,
-                     reinterpret_cast<LPARAM>(posted))) {
-    // The window is gone, and with it the engine the reply was for.
-    delete posted;
+  std::lock_guard<std::mutex> lock(target->mutex);
+  // A missing window means the engine the reply was for is gone.
+  if (target->window &&
+      ::PostMessage(target->window, kReadFinishedMessage, 0,
+                    reinterpret_cast<LPARAM>(read.get()))) {
+    read.release();
   }
+}
+
+HWND CreateReplyWindow(WNDPROC window_proc) {
+  HINSTANCE instance = ::GetModuleHandle(nullptr);
+  WNDCLASSEXW window_class{};
+  window_class.cbSize = sizeof(window_class);
+  window_class.lpfnWndProc = window_proc;
+  window_class.hInstance = instance;
+  window_class.lpszClassName = kReplyWindowClass;
+  // A second engine registers the class again, which fails harmlessly.
+  ::RegisterClassExW(&window_class);
+  return ::CreateWindowExW(0, kReplyWindowClass, L"", 0, 0, 0, 0, 0,
+                           HWND_MESSAGE, nullptr, instance, nullptr);
 }
 
 }  // namespace
 
-VideoMetadataChannel::VideoMetadataChannel(flutter::BinaryMessenger* messenger,
-                                           HWND window)
+// static
+void VideoMetadataPlugin::RegisterWithRegistrar(
+    flutter::PluginRegistrarWindows* registrar) {
+  registrar->AddPlugin(
+      std::make_unique<VideoMetadataPlugin>(registrar->messenger()));
+}
+
+VideoMetadataPlugin::VideoMetadataPlugin(flutter::BinaryMessenger* messenger)
     : channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           messenger, "meteor/video_metadata",
           &flutter::StandardMethodCodec::GetInstance())),
-      window_(window) {
+      reply_window_(CreateReplyWindow(&VideoMetadataPlugin::ReplyWindowProc)),
+      reply_target_(std::make_shared<ReplyTarget>()) {
+  // Without a window to reply through no handler is set, so Dart finds no
+  // reader on this platform and sends the video without metadata.
+  if (!reply_window_) {
+    return;
+  }
+  reply_target_->window = reply_window_;
   channel_->SetMethodCallHandler(
-      [window = window_](
+      [target = reply_target_](
           const flutter::MethodCall<flutter::EncodableValue>& call,
           std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
               result) {
@@ -317,19 +359,39 @@ VideoMetadataChannel::VideoMetadataChannel(flutter::BinaryMessenger* messenger,
         auto read = std::make_unique<FinishedRead>();
         read->result = std::move(result);
         std::thread(ReadOnWorker, Utf16FromUtf8(*path),
-                    Utf16FromUtf8(*thumbnail_path), std::move(read), window)
+                    Utf16FromUtf8(*thumbnail_path), std::move(read), target)
             .detach();
       });
 }
 
-bool VideoMetadataChannel::HandleReadFinished(UINT message, LPARAM lparam,
-                                              bool engine_running) {
+VideoMetadataPlugin::~VideoMetadataPlugin() {
+  if (!reply_window_) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(reply_target_->mutex);
+    reply_target_->window = nullptr;
+  }
+  // The engine these replies were for is going away with this plugin.
+  MSG message;
+  while (::PeekMessage(&message, reply_window_, kReadFinishedMessage,
+                       kReadFinishedMessage, PM_REMOVE)) {
+    delete reinterpret_cast<FinishedRead*>(message.lParam);
+  }
+  ::DestroyWindow(reply_window_);
+}
+
+// static
+LRESULT CALLBACK VideoMetadataPlugin::ReplyWindowProc(HWND window,
+                                                      UINT message,
+                                                      WPARAM wparam,
+                                                      LPARAM lparam) {
   if (message != kReadFinishedMessage) {
-    return false;
+    return ::DefWindowProc(window, message, wparam, lparam);
   }
   std::unique_ptr<FinishedRead> read(reinterpret_cast<FinishedRead*>(lparam));
-  if (engine_running) {
-    read->result->Success(read->metadata);
-  }
-  return true;
+  read->result->Success(read->metadata);
+  return 0;
 }
+
+}  // namespace meteor_media

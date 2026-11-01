@@ -22,6 +22,8 @@ dependencies:
     path: packages/meteor_files
   meteor_gstreamer:
     path: packages/meteor_gstreamer
+  meteor_media:
+    path: packages/meteor_media
   meteor_speech:
     path: packages/meteor_speech
   path_provider: ^2.1.6
