@@ -14,6 +14,7 @@ class FakeRust {
   final seeks = <int>[];
   final rates = <double>[];
   final cancelledProbes = <int>[];
+  final disposed = <int>[];
   late final backend = GstBackend.forTesting(
     GstBindings.from(
       init: (_, _) {},
@@ -30,7 +31,7 @@ class FakeRust {
       setRate: (_, rate) => rates.add(rate),
       setLooping: (_, _) {},
       position: (_) => 0,
-      dispose: (_) {},
+      dispose: disposed.add,
       probeVideo: (_, _, _) {},
       cancelProbe: cancelledProbes.add,
     ),

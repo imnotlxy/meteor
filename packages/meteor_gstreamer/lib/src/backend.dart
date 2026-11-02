@@ -52,45 +52,71 @@ class GstBackend {
   final Map<int, Completer<Map<String, Object?>>> _probes = {};
   int _nextProbe = 1;
 
-  /// The last failure of each URI a player failed to play, until a player
-  /// opens it again.
-  final Map<String, GstPlaybackFailure> _failures = {};
+  /// The URI each player opened, and why it failed if it did; kept until the
+  /// player is disposed, which its owner does after asking [failureFor].
+  final Map<int, String> _uris = {};
+  final Map<int, GstPlaybackFailure> _failures = {};
+
+  /// Why the last [open] could not make a player, for that call's URI only.
+  ({String uri, GstPlaybackFailure failure})? _openFailure;
 
   GstBindings? get bindings => _bindings;
 
-  GstPlaybackFailure? failureFor(String uri) => _failures[uri];
+  /// Why the latest player of [uri] failed, while it is not disposed.
+  GstPlaybackFailure? failureFor(String uri) {
+    final failedPlayer = _uris.entries
+        .where((player) => player.value == uri && _failures[player.key] != null)
+        .map((player) => player.key)
+        .lastOrNull;
+    if (failedPlayer != null) {
+      return _failures[failedPlayer];
+    }
+    return switch (_openFailure) {
+      (uri: final failedUri, :final failure) when failedUri == uri => failure,
+      _ => null,
+    };
+  }
+
+  @visibleForTesting
+  int get trackedPlayerCount => _uris.length;
 
   /// Creates a player and starts opening [uri]. Its events are buffered
-  /// until [events] is listened to. Returns null when none could be made,
+  /// until [events] is listened to, and the player is disposed once they
+  /// are no longer listened to. Returns null when none could be made,
   /// recording why under [uri].
   ({int id, int? textureId})? open(String uri, {required bool video}) {
-    _failures.remove(uri);
+    _openFailure = null;
     final bindings = _bindings;
     if (bindings == null || !isAvailable) {
-      _failures[uri] = const GstUnavailable();
+      _openFailure = (uri: uri, failure: const GstUnavailable());
       return null;
     }
     final (id, textureId) = bindings.create(video: video);
     if (id == 0) {
-      _failures[uri] = const GstUnavailable();
+      _openFailure = (uri: uri, failure: const GstUnavailable());
       return null;
     }
     final controller = StreamController<GstPlayerEvent>();
     _players[id] = controller;
-    controller.onCancel = () => _players.remove(id);
+    // The stream can be listened to only once, so nothing can hear of the
+    // player again.
+    controller.onCancel = () => dispose(id);
     _uris[id] = uri;
     bindings.open(id, uri);
     return (id: id, textureId: textureId);
   }
 
-  final Map<int, String> _uris = {};
-
   Stream<GstPlayerEvent> events(int id) =>
       _players[id]?.stream ?? const Stream.empty();
 
+  /// Stops the player in Rust. Disposing one that is gone already does
+  /// nothing.
   void dispose(int id) {
+    if (_uris.remove(id) == null) {
+      return;
+    }
+    _failures.remove(id);
     _bindings?.dispose(id);
-    _uris.remove(id);
     unawaited(_players.remove(id)?.close());
   }
 
@@ -165,7 +191,7 @@ class GstBackend {
     if (event is GstFailed) {
       final uri = _uris[player];
       if (uri != null) {
-        _failures[uri] = event.failure;
+        _failures[player] = event.failure;
       }
       debugPrint('GStreamer could not play $uri: ${event.failure.code}');
     }
