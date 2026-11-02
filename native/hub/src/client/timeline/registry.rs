@@ -35,6 +35,36 @@ pub(super) enum RoomTimelineEntry {
     Creating(TimelineCreation),
 }
 
+impl RoomTimelineEntry {
+    /// Stops what the entry runs: a ready timeline's subscriptions, or a
+    /// creation in progress, whose timeline then never publishes.
+    pub(super) fn retire(self) {
+        match self {
+            Self::Ready(timeline) => timeline.abort_subscriptions(),
+            Self::Creating(creation) => creation.cancel(),
+        }
+    }
+
+    /// The way an entry removed from under `key` goes: once retired, its
+    /// snapshot is removed for good, see [`SnapshotItems::publish`].
+    ///
+    /// [`SnapshotItems::publish`]: crate::client::timeline_snapshot::SnapshotItems::publish
+    pub(super) fn teardown(self, key: &str) {
+        self.retire();
+        timeline_snapshot::remove(key);
+    }
+}
+
+/// Removes the entry under `key`, if any, and tears it down. The snapshot
+/// goes even without an entry: a failed rebuild leaves the snapshot of the
+/// timeline it was to replace behind.
+pub(super) fn tear_down(timelines: &mut HashMap<String, RoomTimelineEntry>, key: &str) {
+    match timelines.remove(key) {
+        Some(entry) => entry.teardown(key),
+        None => timeline_snapshot::remove(key),
+    }
+}
+
 pub(super) struct TimelineCreation {
     pub(super) client: Arc<Client>,
     pub(super) timeline: Shared<BoxFuture<'static, HubResult<Arc<RoomTimelineState>>>>,
@@ -55,6 +85,10 @@ pub(super) fn timeline_session_ended() -> HubError {
         ErrorCode::SessionEnded,
         "The session the timeline was opened in has ended",
     )
+}
+
+pub(super) fn timeline_closed() -> HubError {
+    HubError::not_found("The timeline was closed before it was ready")
 }
 
 pub(in crate::client) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData> {
@@ -89,11 +123,8 @@ pub(in crate::client) async fn cached_latest_event_id(room_id: &str) -> Option<O
 
 pub(in crate::client) async fn clear_room_timelines() {
     let mut timelines = ROOM_TIMELINES.write().await;
-    for (_, entry) in timelines.drain() {
-        match entry {
-            RoomTimelineEntry::Ready(timeline) => timeline.abort_subscriptions(),
-            RoomTimelineEntry::Creating(creation) => creation.cancel(),
-        }
+    for (key, entry) in timelines.drain() {
+        entry.teardown(&key);
     }
     drop(timelines);
     MainTimelineRetention::lock().clear(current_session());
@@ -108,23 +139,19 @@ pub(in crate::client) async fn clear_room_timelines() {
 
 pub(in crate::client) async fn remove_room_timeline(room_id: &str) {
     MainTimelineRetention::lock().forget(room_id);
-    let removed_keys = {
-        let mut timelines = ROOM_TIMELINES.write().await;
-        let keys = timelines
-            .keys()
-            .filter(|key| is_room_timeline_key(room_id, key))
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in &keys {
-            if let Some(RoomTimelineEntry::Ready(timeline)) = timelines.remove(key) {
-                timeline.abort_subscriptions();
-            }
-        }
-        keys
-    };
-    timeline_snapshot::remove(room_id);
-    for key in removed_keys {
-        timeline_snapshot::remove(&key);
+    let mut timelines = ROOM_TIMELINES.write().await;
+    let mut keys = timelines
+        .keys()
+        .filter(|key| is_room_timeline_key(room_id, key))
+        .cloned()
+        .collect::<Vec<_>>();
+    keys.extend(
+        timeline_snapshot::keys()
+            .into_iter()
+            .filter(|key| is_room_timeline_key(room_id, key) && !timelines.contains_key(key)),
+    );
+    for key in &keys {
+        tear_down(&mut timelines, key);
     }
 }
 
@@ -149,12 +176,7 @@ pub async fn close_timeline(target: TimelineTarget<'_>) {
     if check_issuing_session().is_err() {
         return;
     }
-    let key = target.key();
-    let entry = ROOM_TIMELINES.write().await.remove(&key);
-    if let Some(RoomTimelineEntry::Ready(timeline)) = entry {
-        timeline.abort_subscriptions();
-    }
-    timeline_snapshot::remove(&key);
+    tear_down(&mut *ROOM_TIMELINES.write().await, &target.key());
 }
 
 /// Identity warnings are followed per chat view rather than per timeline:
@@ -230,11 +252,7 @@ pub async fn open_focused_timeline(target: TimelineTarget<'_>) -> HubResult<Focu
             .and_then(|item| item.content().thread_root()),
         Err(_) => None,
     };
-    let key = target.key();
-    if let Some(RoomTimelineEntry::Ready(timeline)) = ROOM_TIMELINES.write().await.remove(&key) {
-        timeline.abort_subscriptions();
-    }
-    timeline_snapshot::remove(&key);
+    tear_down(&mut *ROOM_TIMELINES.write().await, &target.key());
     let Some(thread_root_event_id) = thread_root_event_id else {
         return Err(HubError::not_found("The event's thread could not be found"));
     };
@@ -303,20 +321,20 @@ pub(in crate::client) async fn try_ensure_timeline(
                         cancelled: cancelled.clone(),
                     }),
                 );
-                match replaced {
-                    Some(RoomTimelineEntry::Ready(stale)) => stale.abort_subscriptions(),
-                    Some(RoomTimelineEntry::Creating(stale)) => stale.cancel(),
-                    None => {}
+                // The new timeline publishes under the same key.
+                if let Some(stale) = replaced {
+                    stale.retire();
                 }
                 (timeline, cancelled)
             }
         }
     };
 
-    let timeline = settle_creation(&key, &client, &cancelled, creation.await).await?;
-    // A rebuild this command waited for may have outlived the session.
+    let timeline = settle_creation(&key, &client, &cancelled, creation.await).await;
+    // A rebuild this command waited for may have outlived the session, which
+    // also cancels creations.
     check_issuing_session()?;
-    Ok(timeline)
+    timeline
 }
 
 /// Publishes a finished creation under `key` unless something else replaced
@@ -338,10 +356,14 @@ pub(super) async fn settle_creation(
             if let Ok(timeline) = &timeline {
                 timelines.insert(key.to_owned(), RoomTimelineEntry::Ready(timeline.clone()));
             } else {
+                // Nothing to retire, and the snapshot of the timeline a
+                // failed rebuild was to replace stays until Dart reopens it.
                 timelines.remove(key);
             }
             timeline
         }
+        // Torn down while it finished.
+        _ if cancelled.is_cancelled() => Err(timeline_closed()),
         _ => timeline,
     }
 }
@@ -366,14 +388,20 @@ async fn create_room_timeline(
         thread_root_event_id: thread_root_event_id.as_deref(),
         focused_event_id: focused_event_id.as_deref(),
     };
-    let built = build_timeline(&client, target, None).await?;
+    // Dropping the build drops its requests, such as a thread's or a focused
+    // timeline's first one.
+    let built = tokio::select! {
+        biased;
+        () = cancelled.cancelled() => return Err(timeline_closed()),
+        built = build_timeline(&client, target, None) => built?,
+    };
     let tracking = Tracking {
         cancelled: Some(cancelled.clone()),
         ..Tracking::default()
     };
     let room_timeline = track_timeline(built, target, tracking).await;
     if cancelled.is_cancelled() {
-        return Err(timeline_session_ended());
+        return Err(timeline_closed());
     }
     Ok(room_timeline)
 }
@@ -427,6 +455,27 @@ pub(super) async fn is_replaced_timeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a failed rebuild leaves: a snapshot without a registry entry.
+    #[tokio::test]
+    async fn closing_or_leaving_removes_a_snapshot_without_a_timeline() {
+        let publish = |key: &str| {
+            timeline_snapshot::SnapshotItems::from_messages(&[]).publish(
+                key,
+                &CancellationToken::new(),
+                false,
+            );
+        };
+        let thread_key = "!orphaned:localhost|$thread";
+        publish(thread_key);
+        tear_down(&mut HashMap::new(), thread_key);
+        assert!(timeline_snapshot::current(thread_key).is_none());
+
+        let room_id = "!left-orphaned:localhost";
+        publish(room_id);
+        remove_room_timeline(room_id).await;
+        assert!(timeline_snapshot::current(room_id).is_none());
+    }
 
     /// A timeline left behind by the previous account, e.g. one whose
     /// creation finished after the switch cleared the cache.

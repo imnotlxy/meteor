@@ -909,3 +909,44 @@ async fn signing_out_while_a_timeline_is_created_ends_the_commands_waiting_for_i
     }
     assert!(!published);
 }
+
+/// Leaving a focused timeline (or a thread) while its first request is in
+/// flight ends its creation: nothing of it reaches Dart, then or later.
+#[tokio::test]
+async fn closing_a_timeline_while_it_is_created_publishes_nothing_of_it() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = ReconnectingServer::start().await;
+    server.open_timeline().await;
+    let session = current_session();
+    let focused = TimelineTarget {
+        room_id: ROOM,
+        thread_root_event_id: None,
+        focused_event_id: Some(FOCUSED),
+    };
+
+    let creating = tokio::spawn(run_in_session(session, try_ensure_timeline(focused)));
+    eventually("the context request", || async {
+        server
+            .requests
+            .beyond_sync()
+            .iter()
+            .any(|line| line.contains("/context/"))
+    })
+    .await;
+    run_in_session(session, crate::client::timeline::close_timeline(focused)).await;
+
+    let created = creating.await;
+    let published = timeline_snapshot::current(&focused.key()).is_some();
+    let changes = posted_events_for_tests("timeline_changed")
+        .iter()
+        .filter(|event| event["timelineKey"] == focused.key().as_str())
+        .count();
+    close_timeline().await;
+    match created {
+        Ok(Err(error)) => assert_eq!(error.code, ErrorCode::NotFound, "{error:?}"),
+        Ok(Ok(_)) => panic!("the closed timeline was handed out"),
+        Err(error) => panic!("the command failed: {error:?}"),
+    }
+    assert!(!published, "the closed timeline's snapshot was left behind");
+    assert_eq!(changes, 0, "Dart was told about the closed timeline");
+}

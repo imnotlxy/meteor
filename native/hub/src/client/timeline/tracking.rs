@@ -129,14 +129,10 @@ pub(super) struct Tracking {
     /// Event cache clears followed since before the timeline was built, so
     /// none slips by between building and tracking it.
     pub(super) clears: Option<BoxStream<'static, ()>>,
-    /// Publishes no snapshot once set.
+    /// Closes the timeline once set, so it publishes no snapshot.
     pub(super) cancelled: Option<Arc<CancellationToken>>,
     /// Takes over from another instance under the same key.
     pub(super) replaces: bool,
-}
-
-fn is_cancelled(cancelled: Option<&CancellationToken>) -> bool {
-    cancelled.is_some_and(CancellationToken::is_cancelled)
 }
 
 fn shown_messages(
@@ -228,12 +224,7 @@ pub(super) async fn track_timeline(
     } else {
         SnapshotItems::continuing(&key, &initial_shown)
     };
-    if !is_cancelled(cancelled.as_deref()) {
-        if replaces {
-            crate::ffi::events::timeline_replaced(&key);
-        }
-        snapshot_items.publish(&key);
-    }
+    snapshot_items.publish(&key, &closed, replaces);
     let messages = Arc::new(RwLock::new(initial_messages));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
         timeline_items_to_unable_to_decrypt_session_ids(&items),
@@ -304,8 +295,8 @@ pub(super) async fn track_timeline(
                         &stream_messages.read().await,
                         &[],
                     );
-                    if changed && !is_cancelled(cancelled.as_deref()) {
-                        snapshot_items.publish(&stream_key);
+                    if changed {
+                        snapshot_items.publish(&stream_key, &stream_closed, false);
                     }
                     let _ = flushed.send(items.first().map(|item| item.unique_id().clone()));
                     continue;
@@ -377,8 +368,8 @@ pub(super) async fn track_timeline(
                     timeline_items_to_unable_to_decrypt_session_ids(&items);
             }
 
-            if snapshot_changed && !is_cancelled(cancelled.as_deref()) {
-                snapshot_items.publish(&stream_key);
+            if snapshot_changed {
+                snapshot_items.publish(&stream_key, &stream_closed, false);
             }
 
             if is_live_main {

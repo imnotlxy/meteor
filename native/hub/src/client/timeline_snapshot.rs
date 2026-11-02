@@ -20,6 +20,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use tokio_util::sync::CancellationToken;
 
 static SNAPSHOTS: LazyLock<RwLock<HashMap<String, Arc<TimelineSnapshot>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
@@ -62,6 +63,10 @@ pub fn current(timeline_key: &str) -> Option<Arc<TimelineSnapshot>> {
 
 pub(super) fn remove(timeline_key: &str) {
     write_snapshots().remove(timeline_key);
+}
+
+pub(super) fn keys() -> Vec<String> {
+    read_snapshots().keys().cloned().collect()
 }
 
 pub(super) fn clear() {
@@ -117,14 +122,25 @@ impl SnapshotItems {
         }
     }
 
-    /// Stores the current items as the timeline's snapshot and notifies Dart.
-    pub(super) fn publish(&self, timeline_key: &str) {
+    /// Stores the current items as the timeline's snapshot and notifies Dart,
+    /// first that the timeline was `replaced` if so, unless it is `closed`.
+    /// That is checked under the lock [`remove`] takes, and Dart is notified
+    /// under it too, so once a closed timeline's snapshot is removed, nothing
+    /// of it reappears or reaches Dart.
+    pub(super) fn publish(&self, timeline_key: &str, closed: &CancellationToken, replaced: bool) {
         let snapshot = Arc::new(TimelineSnapshot {
             revision: next_revision(),
             items: self.items.clone(),
         });
         let revision = snapshot.revision;
-        write_snapshots().insert(timeline_key.to_owned(), snapshot);
+        let mut snapshots = write_snapshots();
+        if closed.is_cancelled() {
+            return;
+        }
+        snapshots.insert(timeline_key.to_owned(), snapshot);
+        if replaced {
+            crate::ffi::events::timeline_replaced(timeline_key);
+        }
         crate::ffi::events::timeline_changed(timeline_key, revision);
     }
 

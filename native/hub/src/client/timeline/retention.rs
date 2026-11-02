@@ -2,9 +2,8 @@
 
 use super::{
     is_main_timeline_key,
-    registry::{ROOM_TIMELINES, RoomTimelineEntry},
+    registry::{ROOM_TIMELINES, RoomTimelineEntry, tear_down},
 };
-use crate::client::timeline_snapshot;
 use once_cell::sync::Lazy;
 use std::{
     collections::{HashMap, VecDeque},
@@ -116,24 +115,14 @@ impl MainTimelineRetention {
 }
 
 pub(super) async fn evict_stale_main_timelines() {
-    let evicted = {
-        let mut timelines = ROOM_TIMELINES.write().await;
-        let keys = MainTimelineRetention::lock().evictable(timelines.keys());
-        let mut evicted = Vec::new();
-        for key in keys {
-            // Timelines still being created are left to finish; the next
-            // open evicts them if they are still stale.
-            if matches!(timelines.get(&key), Some(RoomTimelineEntry::Ready(_)))
-                && let Some(RoomTimelineEntry::Ready(timeline)) = timelines.remove(&key)
-            {
-                timeline.abort_subscriptions();
-                evicted.push(key);
-            }
+    let mut timelines = ROOM_TIMELINES.write().await;
+    let keys = MainTimelineRetention::lock().evictable(timelines.keys());
+    for key in keys {
+        // Timelines still being created are left to finish; the next open
+        // evicts them if they are still stale.
+        if matches!(timelines.get(&key), Some(RoomTimelineEntry::Ready(_))) {
+            tear_down(&mut timelines, &key);
         }
-        evicted
-    };
-    for key in evicted {
-        timeline_snapshot::remove(&key);
     }
 }
 
