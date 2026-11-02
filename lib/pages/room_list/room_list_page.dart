@@ -103,7 +103,7 @@ class _RoomListPageState extends State<RoomListPage>
   /// built.
   ({String roomId, String eventId})? _linkedEvent;
   String? _roomRoutePopKeepsSelectionId;
-  bool? _wasTwoPane;
+  bool? _isTwoPane;
   bool _showSelectedRoomInlineInSinglePane = false;
   bool _isLoading = true;
   _RoomListSection _section = _RoomListSection.chats;
@@ -152,6 +152,7 @@ class _RoomListPageState extends State<RoomListPage>
       if (_selectedRoomId != null &&
           !_rooms.any((room) => room.id == _selectedRoomId)) {
         _selectedRoomId = null;
+        _showSelectedRoomInlineInSinglePane = false;
         _notificationCoordinator?.setActiveRoom(null);
       }
     });
@@ -167,6 +168,19 @@ class _RoomListPageState extends State<RoomListPage>
     super.didChangeDependencies();
     _notificationCoordinator = NotificationCoordinatorScope.of(context);
     _notificationCoordinator?.setActiveRoom(_selectedRoomId);
+    _followBreakpoint(MediaQuery.widthOf(context) >= kTwoPaneBreakpoint);
+  }
+
+  /// Collapsing to a single pane keeps the selected room on screen instead
+  /// of dropping back to the list.
+  void _followBreakpoint(bool isTwoPane) {
+    final wasTwoPane = _isTwoPane;
+    if (wasTwoPane == isTwoPane) {
+      return;
+    }
+    _isTwoPane = isTwoPane;
+    _showSelectedRoomInlineInSinglePane =
+        !isTwoPane && wasTwoPane == true && _selectedRoomId != null;
   }
 
   @override
@@ -195,21 +209,9 @@ class _RoomListPageState extends State<RoomListPage>
 
   @override
   Widget build(BuildContext context) {
-    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
-    final wasTwoPane = _wasTwoPane;
-    _wasTwoPane = isTwoPane;
-
-    if (isTwoPane) {
-      _showSelectedRoomInlineInSinglePane = false;
-    } else if (_selectedRoomId == null) {
-      _showSelectedRoomInlineInSinglePane = false;
-    } else if (wasTwoPane == true) {
-      _showSelectedRoomInlineInSinglePane = true;
-    }
-
     return _ShortcutScope(
       actions: _shortcutActions,
-      child: isTwoPane ? _buildTwoPaneLayout() : _buildSinglePaneLayout(),
+      child: _isTwoPane! ? _buildTwoPaneLayout() : _buildSinglePaneLayout(),
     );
   }
 
@@ -1073,6 +1075,7 @@ class _RoomListPageState extends State<RoomListPage>
 
     setState(() {
       _selectedRoomId = null;
+      _showSelectedRoomInlineInSinglePane = false;
       _filteredRooms = _filterRooms(_searchQuery);
     });
     _notificationCoordinator?.setActiveRoom(null);
@@ -1372,6 +1375,7 @@ class _RoomListPageState extends State<RoomListPage>
         _pendingMarkUnreadRoomIds.remove(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
+          _showSelectedRoomInlineInSinglePane = false;
         }
         _serverRooms = _serverRooms
             .where((room) => room.id != roomId)

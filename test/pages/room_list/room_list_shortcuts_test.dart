@@ -205,6 +205,24 @@ void main() {
     expect(focusedComposerRoomId(), '!design:localhost');
   }, variant: linux);
 
+  testWidgets('a room closed after collapsing to one pane stays closed '
+      'across later resizes', (tester) async {
+    await pumpPage(tester, width: 1200);
+    await switchTo(tester, 'design');
+
+    await setWidth(tester, 500);
+    expect(find.byType(ChatRoomPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatRoomPage), findsNothing);
+
+    await setWidth(tester, 1200);
+    expect(find.byType(ChatRoomPage), findsNothing);
+    await setWidth(tester, 500);
+    expect(find.byType(ChatRoomPage), findsNothing);
+    expect(find.text('Design'), findsOneWidget);
+  }, variant: linux);
+
   testWidgets('Esc brings focus back to the composer from the room search', (
     tester,
   ) async {

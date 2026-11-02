@@ -39,4 +39,21 @@ void main() {
 
     clock.removeListener(onTick);
   });
+
+  testWidgets('PresenceClock keeps ticking when a listener that already left '
+      'is removed again', (tester) async {
+    final clock = PresenceClock.instance;
+    var ticks = 0;
+    void onTick() => ticks++;
+    void gone() {}
+    clock.addListener(gone);
+    clock.addListener(onTick);
+    clock.removeListener(gone);
+    clock.removeListener(gone);
+
+    await tester.pump(const Duration(minutes: 1));
+    expect(ticks, 1);
+
+    clock.removeListener(onTick);
+  });
 }

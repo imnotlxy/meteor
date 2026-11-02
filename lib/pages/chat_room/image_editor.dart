@@ -285,6 +285,10 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   }
 
   Future<void> _handleBack() async {
+    // The export pops this route with its result once it finishes.
+    if (_phase == _EditorPhase.completing) {
+      return;
+    }
     if (_hasEditHistory) {
       final shouldExit = await showDialog<bool>(
         context: context,

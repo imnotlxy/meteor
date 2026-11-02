@@ -128,8 +128,9 @@ class PresenceClock extends ChangeNotifier
   Timer? _timer;
 
   /// Counted rather than read from [hasListeners], which stays up while a
-  /// listener that removed itself during a notification is notified.
-  int _listeners = 0;
+  /// listener that removed itself during a notification is notified. Counts
+  /// are per callback because removing one that is not registered is a no-op.
+  final Map<VoidCallback, int> _registrations = {};
 
   @override
   DateTime get value => DateTime.now();
@@ -137,14 +138,21 @@ class PresenceClock extends ChangeNotifier
   @override
   void addListener(VoidCallback listener) {
     super.addListener(listener);
-    _listeners++;
+    _registrations.update(listener, (count) => count + 1, ifAbsent: () => 1);
     _timer ??= Timer.periodic(_interval, (_) => notifyListeners());
   }
 
   @override
   void removeListener(VoidCallback listener) {
     super.removeListener(listener);
-    if (_listeners > 0 && --_listeners == 0) {
+    final count = _registrations[listener];
+    if (count == null) return;
+    if (count > 1) {
+      _registrations[listener] = count - 1;
+      return;
+    }
+    _registrations.remove(listener);
+    if (_registrations.isEmpty) {
       _timer?.cancel();
       _timer = null;
     }

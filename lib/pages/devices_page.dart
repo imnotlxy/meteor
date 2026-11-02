@@ -194,6 +194,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       context: context,
       builder: (dialogContext) => _RenameDeviceDialog(device: device),
     );
+    if (!mounted) return;
 
     final trimmed = newName?.trim();
     if (trimmed == null || trimmed == (device.displayName ?? '').trim()) {
