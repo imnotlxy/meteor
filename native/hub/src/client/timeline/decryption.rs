@@ -3,22 +3,20 @@
 use super::{
     RoomTimelineState,
     registry::{ROOM_TIMELINES, RoomTimelineEntry, ensure_room_timeline},
+    rerun::RerunGate,
 };
 use crate::client::rooms::push_room_list_update;
 use crate::dto::{RoomKeyDownloadData, RoomKeyDownloadStatus};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk_ui::timeline::TimelineItem;
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use once_cell::sync::Lazy;
+use std::{collections::BTreeSet, sync::Arc};
 use tokio::spawn;
 
-static IS_RETRYING_TIMELINE_DECRYPTION: AtomicBool = AtomicBool::new(false);
+/// A retry requested while one runs, e.g. as key backup is enabled right
+/// after verification, may concern keys the running one did not ask for.
+static TIMELINE_DECRYPTION_RETRIES: Lazy<RerunGate> = Lazy::new(RerunGate::default);
 
 pub(super) fn timeline_items_to_unable_to_decrypt_session_ids(
     items: &[Arc<TimelineItem>],
@@ -57,10 +55,12 @@ pub(in crate::client) fn spawn_active_timeline_decryption_retry() {
 }
 
 pub(in crate::client) async fn retry_active_timeline_decryption() {
-    if IS_RETRYING_TIMELINE_DECRYPTION.swap(true, Ordering::AcqRel) {
-        return;
-    }
+    TIMELINE_DECRYPTION_RETRIES
+        .run(retry_active_timeline_decryption_once)
+        .await;
+}
 
+async fn retry_active_timeline_decryption_once() {
     let timelines = {
         let timelines = ROOM_TIMELINES.read().await;
         timelines
@@ -83,8 +83,6 @@ pub(in crate::client) async fn retry_active_timeline_decryption() {
         }
         download_missing_room_keys(&room_timeline).await;
     }
-
-    IS_RETRYING_TIMELINE_DECRYPTION.store(false, Ordering::Release);
 }
 
 /// Downloads the keys of the room's undecryptable messages from key backup,
@@ -99,15 +97,16 @@ pub async fn retry_room_decryption(room_id: &str) -> HubResult<()> {
 }
 
 /// Reports via `room_key_download` whether every key could be obtained, and
-/// if not, whether retrying can help.
+/// if not, whether retrying can help. Asked for while it runs, it runs once
+/// more for the messages that are still undecryptable by then.
 pub(super) async fn download_missing_room_keys(room_timeline: &RoomTimelineState) {
-    if room_timeline
-        .is_downloading_room_keys
-        .swap(true, Ordering::AcqRel)
-    {
-        return;
-    }
+    room_timeline
+        .room_key_downloads
+        .run(|| download_missing_room_keys_once(room_timeline))
+        .await;
+}
 
+async fn download_missing_room_keys_once(room_timeline: &RoomTimelineState) {
     let session_ids = room_timeline
         .unable_to_decrypt_session_ids
         .read()
@@ -131,9 +130,6 @@ pub(super) async fn download_missing_room_keys(room_timeline: &RoomTimelineState
         room_timeline.timeline.retry_decryption(session_ids).await;
     }
 
-    room_timeline
-        .is_downloading_room_keys
-        .store(false, Ordering::Release);
     crate::ffi::events::room_key_download(&RoomKeyDownloadData {
         room_id: room_id.to_string(),
         status: outcome.status,

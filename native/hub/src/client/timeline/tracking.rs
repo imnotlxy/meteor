@@ -404,7 +404,7 @@ pub(super) async fn track_timeline(
         closed,
         messages,
         unable_to_decrypt_session_ids,
-        is_downloading_room_keys: AtomicBool::new(false),
+        room_key_downloads: super::rerun::RerunGate::default(),
         backwards_pagination: BackwardsPagination::default(),
         live_thread_root_event_id: target
             .focused_event_id

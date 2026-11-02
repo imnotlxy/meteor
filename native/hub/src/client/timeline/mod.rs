@@ -10,6 +10,7 @@ mod registry;
 mod reply_details;
 #[cfg(test)]
 mod reply_details_tests;
+mod rerun;
 mod retention;
 mod shown;
 mod tracking;
@@ -158,7 +159,7 @@ pub(super) struct RoomTimelineState {
     /// What the published snapshot shows.
     pub(super) messages: Arc<RwLock<ShownMessages>>,
     unable_to_decrypt_session_ids: Arc<RwLock<Vec<String>>>,
-    is_downloading_room_keys: AtomicBool,
+    room_key_downloads: rerun::RerunGate,
     pub(super) backwards_pagination: BackwardsPagination,
     /// Set on live thread timelines, whose history comes from the thread's
     /// own pagination.
