@@ -117,6 +117,8 @@ Map<String, Object?> _messageJson(String id) => {
 };
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late _FakeNative native;
   final timelines = <NativeTimeline>[];
 

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -223,6 +223,27 @@ void main() {
     expect(AccountInfoStore.instance.profile, isNull);
     expect(calls, ['discardPushRegistration']);
     expect(native.commands, isNot(contains('logout')));
+  });
+
+  testWidgets('a logout drops the decoded images of the account', (
+    tester,
+  ) async {
+    final image = (await tester.runAsync(createTestImage))!;
+    final imageCache = PaintingBinding.instance.imageCache;
+    const key = 'image of the first account';
+    imageCache.putIfAbsent(
+      key,
+      () => OneFrameImageStreamCompleter(
+        SynchronousFuture(ImageInfo(image: image)),
+      ),
+    );
+    expect(imageCache.containsKey(key), isTrue);
+
+    native.emit('logged_out');
+    await tester.pump();
+
+    expect(imageCache.containsKey(key), isFalse);
+    expect(imageCache.currentSizeBytes, 0);
   });
 
   group('MxcImageCache', () {

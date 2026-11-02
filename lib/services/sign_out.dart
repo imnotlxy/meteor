@@ -91,6 +91,13 @@ void resetAccountScopedCaches() {
   ComposerDraftRegistry.instance.clear();
   FileDownloads.instance.clear();
   TransferStore.instance.clear();
+  // Images decoded from the account's media are keyed by their byte buffers,
+  // which the next session never asks for again, so they would otherwise
+  // occupy the image cache, together with the native buffers they hold,
+  // until enough new images push them out.
+  PaintingBinding.instance.imageCache
+    ..clear()
+    ..clearLiveImages();
 }
 
 /// Makes the app-wide [SignOutController] available below the app root.
