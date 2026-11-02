@@ -370,13 +370,14 @@ pub(super) static POWER_LEVEL_WRITES: LazyLock<RoomLocks> = LazyLock::new(RoomLo
 
 pub(super) type RoomLocks = Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::Mutex<()>>>>;
 
+/// The lock of `room_id`. Locks nobody holds or waits for any more are
+/// dropped on the way, so the map only keeps the rooms in use.
 pub(super) fn room_lock(locks: &RoomLocks, room_id: &RoomId) -> Arc<tokio::sync::Mutex<()>> {
-    locks
+    let mut locks = locks
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .entry(room_id.to_owned())
-        .or_default()
-        .clone()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    locks.entry(room_id.to_owned()).or_default().clone()
 }
 
 /// A room without a power levels event is governed by the defaults, which
@@ -531,8 +532,8 @@ pub(super) async fn reload_members(room: &Room) {
 #[cfg(test)]
 mod tests {
     use super::{
-        MemberActions, ban_member, change_power_level, forget_changed_members, kick_member,
-        member_actions, power_level_grants, room_members, unban_member,
+        MemberActions, RoomLocks, ban_member, change_power_level, forget_changed_members,
+        kick_member, member_actions, power_level_grants, room_lock, room_members, unban_member,
     };
     use crate::client::test_homeserver::{
         MODERATION_ROOM_ID, OWN_USER_ID, Requests, Route, StateWrites, moderation_client,
@@ -542,7 +543,7 @@ mod tests {
         Client, Room,
         deserialized_responses::TimelineEvent,
         ruma::{
-            UserId,
+            OwnedRoomId, RoomId, UserId,
             events::room::{
                 member::MembershipState,
                 power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent},
@@ -600,6 +601,36 @@ mod tests {
             Ok(user_id) => user_id,
             Err(error) => panic!("invalid user id {id}: {error}"),
         }
+    }
+
+    #[tokio::test]
+    async fn room_locks_are_dropped_once_released() {
+        let locks = RoomLocks::default();
+        let held = room_lock(&locks, &owned_room_id!("!held:localhost"));
+        let _guard = held.lock().await;
+        for index in 0..100 {
+            let lock = room_lock(
+                &locks,
+                &RoomId::parse(format!("!r{index}:localhost"))
+                    .unwrap_or_else(|error| panic!("{error}")),
+            );
+            let _released = lock.lock().await;
+        }
+        let rooms = room_lock_rooms(&locks);
+        assert_eq!(rooms.len(), 2, "{rooms:?}");
+        assert!(rooms.contains(&owned_room_id!("!held:localhost")));
+
+        let again = room_lock(&locks, &owned_room_id!("!held:localhost"));
+        assert!(Arc::ptr_eq(&held, &again));
+    }
+
+    fn room_lock_rooms(locks: &RoomLocks) -> Vec<OwnedRoomId> {
+        locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .keys()
+            .cloned()
+            .collect()
     }
 
     #[test]
