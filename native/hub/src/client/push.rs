@@ -10,6 +10,7 @@
 
 use super::room_events::{RoomEventDraft, sync_state_event};
 use super::room_latest_message::{MediaPreviewHints, room_preview_from_msgtype, sticker_preview};
+use super::rooms::{known_room_name, room_identity};
 use super::session::{build_standalone_client, current_client, running_client};
 use super::timeline_projection::poll_question_from_event_json;
 use crate::dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
@@ -203,7 +204,17 @@ async fn fetch_with_standalone_client(
         NotificationClient::new(client.clone(), NotificationProcessSetup::MultipleProcesses)
             .await
             .map_err(|e| format!("Failed to create notification client: {e}"))?;
+    let mut data = notification_data(&client, &notification_client, room_id, event_id).await?;
+    attach_room_avatar(&client, data_dir, &mut data).await;
+    Ok(data)
+}
 
+async fn notification_data(
+    client: &Client,
+    notification_client: &NotificationClient,
+    room_id: &RoomId,
+    event_id: &EventId,
+) -> Result<PushNotificationData, String> {
     let status = match notification_client
         .get_notification(room_id, event_id)
         .await
@@ -224,7 +235,16 @@ async fn fetch_with_standalone_client(
                 .map(ToString::to_string)
                 .unwrap_or_default();
             let mut data = notification_item_to_data(*item, room_id, event_id, &own_user_id);
-            attach_room_avatar(&client, data_dir, &mut data).await;
+            // The parent client only holds the state loaded at startup; the
+            // notification client keeps its own store and has just synced
+            // the room. Without that sync, the `/context` fallback built the
+            // item from the parent's room, so that one is no staler.
+            if let Some(room) = notification_client
+                .get_room(room_id)
+                .or_else(|| client.get_room(room_id))
+            {
+                apply_room_identity(&mut data, &room).await;
+            }
             data
         }
         NotificationStatus::EventNotFound => {
@@ -396,20 +416,16 @@ async fn fetch_with_client(
             .unwrap_or_else(|| preview_sender_id.to_owned()),
         room.own_user_id().as_str(),
     );
-    let room_name = room
-        .cached_display_name()
-        .map(|name| name.to_string())
-        .or_else(|| room.name())
-        .unwrap_or_else(|| room_id.to_string());
+    let identity = room_identity(&room).await;
 
     Ok(PushNotificationData {
         status: PushNotificationStatus::Event,
         room_id: room_id.to_string(),
         event_id: event_id.to_string(),
-        room_name: Some(room_name),
-        room_avatar_url: room.avatar_url().map(|url| url.to_string()),
+        room_name: Some(identity.name),
+        room_avatar_url: identity.avatar_url,
         room_avatar_path: None,
-        is_direct: room.is_direct().await.unwrap_or(false),
+        is_direct: identity.is_direct,
         sender_id,
         sender_name,
         preview: Some(preview),
@@ -421,6 +437,20 @@ async fn fetch_with_client(
             .is_none_or(|actions| actions.iter().any(|action| action.sound().is_some())),
         error: None,
     })
+}
+
+/// The notification item names a direct chat after its counterpart but shows
+/// only the room's own avatar; show it the way the room list does. Whatever
+/// `room` does not know keeps the item's value, and `is_direct` is already
+/// the item's reading of the same room.
+async fn apply_room_identity(data: &mut PushNotificationData, room: &Room) {
+    let identity = room_identity(room).await;
+    if known_room_name(room).is_some() {
+        data.room_name = Some(identity.name);
+    }
+    if identity.avatar_url.is_some() {
+        data.room_avatar_url = identity.avatar_url;
+    }
 }
 
 /// Fills `room_avatar_path` with a cached thumbnail of the room avatar.
@@ -572,4 +602,153 @@ fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Opti
         }
     };
     Some(PreviewDraft::Ready(preview))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fetch_with_client, notification_data};
+    use crate::client::rooms::room_identity;
+    use crate::client::test_homeserver::{OWN_USER_ID, direct_chat_client};
+    use crate::dto::PushNotificationStatus;
+    use matrix_sdk::{
+        ruma::{event_id, room_id},
+        sliding_sync::Version as SlidingSyncVersion,
+    };
+    use matrix_sdk_ui::notification_client::{NotificationClient, NotificationProcessSetup};
+    use serde_json::{Value, json};
+
+    const DIRECT_ROOM_ID: &str = "!direct-push:localhost";
+    const BOB: &str = "@bob:localhost";
+
+    #[tokio::test]
+    async fn a_direct_chat_push_shows_the_counterpart_like_the_room_list() {
+        let bob = json!({
+            "type": "m.room.member",
+            "state_key": BOB,
+            "sender": BOB,
+            "event_id": "$bob-member",
+            "origin_server_ts": 3,
+            "content": {
+                "membership": "join",
+                "displayname": "Bob",
+                "avatar_url": "mxc://localhost/bob",
+            },
+        });
+        let message = json!({
+            "type": "m.room.message",
+            "sender": BOB,
+            "event_id": "$hello",
+            "origin_server_ts": 4,
+            "content": { "msgtype": "m.text", "body": "hello" },
+        });
+        let client = direct_chat_client(DIRECT_ROOM_ID, BOB, vec![bob], vec![message], None).await;
+        let room_id = room_id!("!direct-push:localhost");
+        let Some(room) = client.get_room(room_id) else {
+            panic!("the synced room is missing");
+        };
+
+        let data = match fetch_with_client(&client, room_id, event_id!("$hello")).await {
+            Ok(data) => data,
+            Err(error) => panic!("fetching the push failed: {error}"),
+        };
+        let listed = room_identity(&room).await;
+
+        assert!(matches!(data.status, PushNotificationStatus::Event));
+        assert!(data.is_direct);
+        assert_eq!(data.room_avatar_url.as_deref(), Some("mxc://localhost/bob"));
+        assert_eq!(data.room_avatar_url, listed.avatar_url);
+        assert_eq!(data.room_name, Some(listed.name));
+    }
+
+    fn bob_member(event_id: &str, displayname: &str, avatar_url: &str) -> Value {
+        json!({
+            "type": "m.room.member",
+            "state_key": BOB,
+            "sender": BOB,
+            "event_id": event_id,
+            "origin_server_ts": 3,
+            "content": {
+                "membership": "join",
+                "displayname": displayname,
+                "avatar_url": avatar_url,
+            },
+        })
+    }
+
+    /// A notification service extension restores the client from the state
+    /// stored when the app last ran; the notification client then syncs the
+    /// room into a store of its own.
+    #[tokio::test]
+    async fn a_standalone_push_trusts_the_notification_sync_over_the_stale_store() {
+        let message = json!({
+            "type": "m.room.message",
+            "sender": BOB,
+            "event_id": "$renamed",
+            "origin_server_ts": 5,
+            "content": { "msgtype": "m.text", "body": "new name" },
+        });
+        let own_member = json!({
+            "type": "m.room.member",
+            "state_key": OWN_USER_ID,
+            "sender": OWN_USER_ID,
+            "event_id": "$member",
+            "origin_server_ts": 2,
+            "content": { "membership": "join" },
+        });
+        let current_bob = bob_member("$bob-renamed", "Robert", "mxc://localhost/robert");
+        let sliding_sync = json!({
+            "pos": "1",
+            "lists": { "invites": { "count": 0 } },
+            "rooms": { DIRECT_ROOM_ID: {
+                "initial": true,
+                "required_state": [own_member, current_bob],
+                "timeline": [message],
+                "joined_count": 2,
+                "invited_count": 0,
+            } },
+            "extensions": { "account_data": { "global": [{
+                "type": "m.direct",
+                "content": { BOB: [DIRECT_ROOM_ID] },
+            }] } },
+        });
+        let stale_bob = bob_member("$bob-member", "Bob", "mxc://localhost/bob");
+        let client = direct_chat_client(
+            DIRECT_ROOM_ID,
+            BOB,
+            vec![stale_bob],
+            Vec::new(),
+            Some(sliding_sync),
+        )
+        .await;
+        client.set_sliding_sync_version(SlidingSyncVersion::Native);
+        let notification_client = match NotificationClient::new(
+            client.clone(),
+            NotificationProcessSetup::MultipleProcesses,
+        )
+        .await
+        {
+            Ok(notification_client) => notification_client,
+            Err(error) => panic!("creating the notification client failed: {error}"),
+        };
+
+        let data = match notification_data(
+            &client,
+            &notification_client,
+            room_id!("!direct-push:localhost"),
+            event_id!("$renamed"),
+        )
+        .await
+        {
+            Ok(data) => data,
+            Err(error) => panic!("fetching the push failed: {error}"),
+        };
+
+        assert!(matches!(data.status, PushNotificationStatus::Event));
+        assert!(data.is_direct);
+        assert_eq!(data.room_name.as_deref(), Some("Robert"));
+        assert_eq!(
+            data.room_avatar_url.as_deref(),
+            Some("mxc://localhost/robert")
+        );
+    }
 }

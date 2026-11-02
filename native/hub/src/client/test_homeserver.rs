@@ -102,6 +102,7 @@ pub(super) async fn synced_client_with_ephemeral(
         state_writes: StateWrites::Accept,
         routes: None,
         event_cache_store: None,
+        account_data: Vec::new(),
     })
     .await
 }
@@ -178,6 +179,7 @@ pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
         state_writes: StateWrites::Accept,
         routes: None,
         event_cache_store: None,
+        account_data: Vec::new(),
     })
     .await;
     (client, requests)
@@ -202,6 +204,7 @@ pub(super) async fn routed_client(
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
         event_cache_store: None,
+        account_data: Vec::new(),
     })
     .await;
     (client, requests)
@@ -226,6 +229,7 @@ pub(super) async fn routed_client_with_event_cache_store(
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
         event_cache_store: Some(event_cache_store),
+        account_data: Vec::new(),
     })
     .await;
     (client, requests)
@@ -251,6 +255,7 @@ pub(super) async fn refreshing_client(
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(routes)),
         event_cache_store: None,
+        account_data: Vec::new(),
     })
     .await;
     (client, requests)
@@ -275,6 +280,7 @@ pub(super) async fn profile_client(
         state_writes,
         routes: None,
         event_cache_store: None,
+        account_data: Vec::new(),
     })
     .await;
     (client, requests)
@@ -316,6 +322,7 @@ pub(super) async fn moderation_client(
             }
         })),
         event_cache_store: None,
+        account_data: Vec::new(),
     })
     .await;
     (client, requests)
@@ -358,6 +365,66 @@ pub(super) async fn routed_client_with_state(
             }
         })),
         event_cache_store: None,
+        account_data: Vec::new(),
+    })
+    .await
+}
+
+/// A synced client whose direct chat `room_id` with `other_user_id` holds
+/// `state` (the other member) and `timeline`. Its homeserver lists the
+/// members in `state` on `/members` and serves the events of `timeline` on
+/// `/event`, and answers sliding sync with `sliding_sync`, if any.
+pub(super) async fn direct_chat_client(
+    room_id: &str,
+    other_user_id: &str,
+    state: Vec<Value>,
+    timeline: Vec<Value>,
+    sliding_sync: Option<Value>,
+) -> Client {
+    let mut members = vec![own_member_event()];
+    members.extend(
+        state
+            .iter()
+            .filter(|event| event["type"] == "m.room.member")
+            .cloned(),
+    );
+    let members = json!({ "chunk": members });
+    let events = timeline.clone();
+    start(Server {
+        room_id,
+        state,
+        timeline,
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "DIRECT",
+        refresh_token: None,
+        requests: Requests::default(),
+        state_writes: StateWrites::Accept,
+        routes: Some(Arc::new(move |line: &str, _: Option<&str>| {
+            if line.contains("/org.matrix.simplified_msc3575/sync") {
+                sliding_sync.clone().map(Route::ok)
+            } else if !line.starts_with("GET") {
+                None
+            } else if line.contains("/members") {
+                Some(Route::ok(members.clone()))
+            } else if line.contains("/event/") {
+                events
+                    .iter()
+                    .find(|event| {
+                        event["event_id"]
+                            .as_str()
+                            .is_some_and(|id| line.contains(id.trim_start_matches('$')))
+                    })
+                    .map(|event| Route::ok(event.clone()))
+            } else {
+                None
+            }
+        })),
+        event_cache_store: None,
+        account_data: vec![json!({
+            "type": "m.direct",
+            "content": { other_user_id: [room_id] },
+        })],
     })
     .await
 }
@@ -374,6 +441,8 @@ struct Server<'a> {
     state_writes: StateWrites,
     routes: Option<Arc<RouteHandler>>,
     event_cache_store: Option<Arc<DynEventCacheStore>>,
+    /// Global account data, such as `m.direct`.
+    account_data: Vec<Value>,
 }
 
 async fn start(server: Server<'_>) -> Client {
@@ -389,6 +458,7 @@ async fn start(server: Server<'_>) -> Client {
         state_writes,
         routes,
         event_cache_store,
+        account_data,
     } = server;
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
@@ -398,7 +468,9 @@ async fn start(server: Server<'_>) -> Client {
         Ok(address) => address,
         Err(error) => panic!("reading the address failed: {error:?}"),
     };
-    let sync = Arc::new(sync_response(room_id, state, timeline, ephemeral));
+    let mut sync = sync_response(room_id, state, timeline, ephemeral);
+    sync["account_data"] = json!({ "events": account_data });
+    let sync = Arc::new(sync);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             tokio::spawn(serve(

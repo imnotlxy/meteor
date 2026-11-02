@@ -157,6 +157,43 @@ async fn direct_chat_member(room: &Room) -> Option<matrix_sdk::room::RoomMember>
     members.into_iter().find(|member| !member.is_account_user())
 }
 
+/// A room's name and avatar as the room list shows them. Room details and
+/// push notifications use the same, so a direct chat carries its
+/// counterpart's avatar everywhere rather than only in the list.
+pub(super) struct RoomIdentity {
+    pub(super) name: String,
+    pub(super) avatar_url: Option<String>,
+    pub(super) is_direct: bool,
+    pub(super) direct_user_id: Option<String>,
+}
+
+/// The room's name, if its state names it or the SDK has computed one.
+pub(super) fn known_room_name(room: &Room) -> Option<String> {
+    room.cached_display_name()
+        .map(|name| name.to_string())
+        .or_else(|| room.name())
+}
+
+pub(super) async fn room_identity(room: &Room) -> RoomIdentity {
+    let name = known_room_name(room).unwrap_or_else(|| room.room_id().to_string());
+    let is_direct = room.is_direct().await.unwrap_or(false);
+    let direct_member = if is_direct {
+        direct_chat_member(room).await
+    } else {
+        None
+    };
+    let avatar_url = direct_member
+        .as_ref()
+        .and_then(|member| member.avatar_url().map(|url| url.to_string()))
+        .or_else(|| room.avatar_url().map(|url| url.to_string()));
+    RoomIdentity {
+        name,
+        avatar_url,
+        is_direct,
+        direct_user_id: direct_member.map(|member| member.user_id().to_string()),
+    }
+}
+
 async fn build_room_summary(
     room: &Room,
     notification_settings: &NotificationSettings,
@@ -167,24 +204,12 @@ async fn build_room_summary(
         return None;
     }
     let is_invited = matches!(room_state, RoomState::Invited);
-
-    let name = room
-        .cached_display_name()
-        .map(|d| d.to_string())
-        .or_else(|| room.name())
-        .unwrap_or_else(|| id.clone());
-
-    let is_direct = room.is_direct().await.unwrap_or(false);
-    let direct_member = if is_direct {
-        direct_chat_member(room).await
-    } else {
-        None
-    };
-    let direct_member_avatar_url = direct_member
-        .as_ref()
-        .and_then(|member| member.avatar_url().map(|url| url.to_string()));
-    let avatar_url = direct_member_avatar_url.or_else(|| room.avatar_url().map(|u| u.to_string()));
-    let direct_user_id = direct_member.map(|member| member.user_id().to_string());
+    let RoomIdentity {
+        name,
+        avatar_url,
+        is_direct,
+        direct_user_id,
+    } = room_identity(room).await;
 
     let is_encrypted = matches!(
         room.encryption_state(),
@@ -700,21 +725,12 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
     let client = current_client().await?;
     let room = joined_room(&client, room_id, "view room details")?;
     let id = room.room_id().to_string();
-
-    let name = room
-        .cached_display_name()
-        .map(|d| d.to_string())
-        .or_else(|| room.name())
-        .unwrap_or_else(|| id.clone());
-    let is_direct = room.is_direct().await.unwrap_or(false);
-    let avatar_url = if is_direct {
-        direct_chat_member(&room)
-            .await
-            .and_then(|member| member.avatar_url().map(|url| url.to_string()))
-    } else {
-        None
-    }
-    .or_else(|| room.avatar_url().map(|url| url.to_string()));
+    let RoomIdentity {
+        name,
+        avatar_url,
+        is_direct,
+        ..
+    } = room_identity(&room).await;
     let is_encrypted = matches!(
         room.encryption_state(),
         matrix_sdk::EncryptionState::Encrypted
