@@ -6,3 +6,5 @@ mod client;
 mod dto;
 mod error;
 mod ffi;
+#[cfg(feature = "memdebug")]
+mod memdebug;

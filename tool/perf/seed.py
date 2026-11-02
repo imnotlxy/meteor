@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Seeds the rooms that tool/perf/timeline_perf_test.dart measures.
 
-Usage: seed.py HOMESERVER_URL WORK_DIR [--registration-token TOKEN]
+Usage: seed.py HOMESERVER_URL WORK_DIR [--registration-token TOKEN] [--mem-rooms]
 
 Writes WORK_DIR/perf.json (homeserver, accounts and room ids for
 `flutter drive --dart-define-from-file`) and generates the media it uploads
@@ -19,6 +19,11 @@ only 3%, images 10%, videos 3%, files 3%, voice 3%, plus follow-up events:
 edits (~6% of messages), redactions (~3%) and reactions (~18% of messages get
 1-3, ~1.5% get a "storm" of 12-30 keys from up to 9 users). Nine senders with
 distinct names and avatars send in runs, so grouping varies.
+
+--mem-rooms also creates "Mem room 01".."Mem room 24" for tool/perf/mem_test.dart, from random.Random(7): 80
+messages each between tpl1 and tpl2 (8% images), each room with its own avatar. They are newer than the perf
+rooms, so they push those down the room list; the timeline numbers are only comparable between runs on the
+same kind of data.
 """
 import argparse
 import json
@@ -317,12 +322,40 @@ def seed_room(hs, tokens, assets, name, segments):
     return room
 
 
+def seed_mem_rooms(hs, tokens, assets):
+    rng = random.Random(7)
+    avatars = [hs.upload(tokens[0], os.path.join(assets, f"avatar_{i}.png"), "image/png")[0]
+               for i in range(1, len(USERS) + 1)]
+    images = []
+    for file in sorted(f for f in os.listdir(assets) if f.startswith("img_"))[:6]:
+        w, h = map(int, file.rsplit("_", 1)[1][:-4].split("x"))
+        uri, size = hs.upload(tokens[1], os.path.join(assets, file), "image/jpeg")
+        images.append({"msgtype": "m.image", "body": file, "url": uri,
+                       "info": {"mimetype": "image/jpeg", "w": w, "h": h, "size": size}})
+    for i in range(1, 25):
+        room = hs.request("POST", "/_matrix/client/v3/createRoom", tokens[0], {
+            "name": f"Mem room {i:02d}", "preset": "private_chat", "invite": [f"@{REMOTE_SENDER}:localhost"],
+            "initial_state": [{"type": "m.room.avatar", "state_key": "",
+                               "content": {"url": avatars[i % len(avatars)]}}]})["room_id"]
+        hs.request("POST", f"/_matrix/client/v3/join/{room}", tokens[1], {})
+        for m in range(80):
+            token = tokens[0] if rng.random() < 0.4 else tokens[1]
+            if rng.random() < 0.08:
+                content = rng.choice(images)
+            else:
+                content = {"msgtype": "m.text", "body": f"room {i} message {m} " + "lorem ipsum " * rng.randint(1, 12)}
+            hs.send(token, room, content)
+    print("Mem room 01..24 done", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("homeserver", help="e.g. http://localhost:8100")
     parser.add_argument("work_dir", help="receives perf.json and assets/")
     parser.add_argument("--registration-token", default="meteor-dev",
                         help="for accounts that do not exist yet (default: mt-hs's token)")
+    parser.add_argument("--mem-rooms", action="store_true",
+                        help="also create the 24 small rooms the memory scenarios cycle through")
     args = parser.parse_args()
 
     assets = os.path.join(args.work_dir, "assets")
@@ -345,6 +378,8 @@ def main():
     }
     for name, key, segments in ROOMS:
         config[key] = seed_room(hs, tokens, assets, name, segments)
+    if args.mem_rooms:
+        seed_mem_rooms(hs, tokens, assets)
     with open(os.path.join(args.work_dir, "perf.json"), "w") as f:
         json.dump(config, f, indent=2)
         f.write("\n")

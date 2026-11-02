@@ -1,11 +1,16 @@
 #!/bin/bash
 # Usage: tool/perf/run.sh linux|macos prepare
 #        tool/perf/run.sh linux|macos measure NAME [RUNS]
-# Runs tool/perf/timeline_perf_test.dart of the checkout this script lives in with `flutter drive --profile`.
+#        tool/perf/run.sh linux mem SCENARIO NAME [N] [EVERY]
+# Runs tool/perf/timeline_perf_test.dart (or mem_test.dart) of the checkout this script lives in with
+# `flutter drive --profile`.
 #   prepare  restores the freshly seeded homeserver, signs the app in, opens each perf room once and saves the
 #            homeserver and app data as this platform's snapshot pair.
 #   measure  restores that pair before every run, so all runs start from the same state, and writes the results
 #            to $PERF_WORK/out/NAME (or NAME-r1 .. NAME-rRUNS).
+#   mem      restores that pair, runs one memory scenario N times with a sample every EVERY iterations (the
+#            defaults depend on the scenario, see mem_test.dart) and writes the samples to
+#            $PERF_WORK/out/NAME/metrics.json.
 # Environment (see tool/perf/README.md):
 #   PERF_WORK      directory with perf.json and hs-seeded/ from seeding (default: build/perf in this checkout)
 #   PERF_HS_DATA   the homeserver's data directory (required)
@@ -28,11 +33,14 @@ homeserver=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[
 port=${homeserver##*:}
 port=${port%%/*}
 state=$work/$platform
+target=tool/perf/timeline_perf_test.dart
+# The timeline scenarios record traces; a memory run must not, because the endless buffer keeps every event.
+drive_flags=(--endless-trace-buffer)
 
 drive_linux() { # DATA_MODE SCENARIOS OUT LOG
   mkdir -p "$state/xdg-data"
   (cd "$repo" && XDG_DATA_HOME=$state/xdg-data GDK_BACKEND=wayland PERF_OUT=$3 flutter drive --profile \
-    --endless-trace-buffer -d linux --driver=tool/perf/perf_driver.dart --target=tool/perf/timeline_perf_test.dart \
+    "${drive_flags[@]}" -d linux --driver=tool/perf/perf_driver.dart --target=$target \
     --dart-define-from-file="$config" --dart-define=PERF_DATA="$1" --dart-define=PERF_SCENARIOS="$2") > "$4" 2>&1
 }
 
@@ -91,6 +99,21 @@ case $action in
       mv "$out.log" "$out/drive.log"
       echo "results in $out"
     done
+    ;;
+  mem)
+    [ "$platform" = linux ] || { echo "the memory scenarios read glibc and /proc statistics; Linux only" >&2; exit 2; }
+    scenario=${3:?scenario}; name=${4:?name}
+    [ -d "$state/hs-snapshot" ] || { echo "no $platform snapshot; run '$0 $platform prepare' first" >&2; exit 1; }
+    target=tool/perf/mem_test.dart
+    drive_flags=(--dart-define=MEM_SCENARIO="$scenario")
+    [ -z "${5:-}" ] || drive_flags+=(--dart-define=MEM_N="$5")
+    [ -z "${6:-}" ] || drive_flags+=(--dart-define=MEM_EVERY="$6")
+    out=$work/out/$name
+    rm -rf "$out"
+    "$tool/hs-data.sh" restore "$port" "$hs_data" "$state/hs-snapshot"
+    drive restore "" "$out" "$out.log"
+    mv "$out.log" "$out/drive.log"
+    "$tool/analyze.py" mem "$out"
     ;;
   *) echo "unknown action $action" >&2; exit 2 ;;
 esac

@@ -7,6 +7,10 @@
   analyze.py frames RUN_DIR/SCENARIO.timeline.json [-n N] [--span PREFIX]
       The N slowest frames (by build time) and the framework phases inside each, plus the custom timeline spans
       whose names start with PREFIX (see "Custom spans" in tool/perf/README.md).
+  analyze.py mem RUN_DIR [--phase PHASE] [--rows N] [--markdown]
+      The samples of a memory scenario (tool/perf/run.sh linux mem), at most N rows spread evenly over the run,
+      and the growth per iteration over the second half of the run in KB (threads: count), from a least-squares
+      fit. See "Memory" in tool/perf/README.md.
 
 Times are in milliseconds. build is the UI thread (build, layout, paint), raster the raster thread.
 ">8.3" and ">16.7" count the frames over the 120 Hz and 60 Hz budgets.
@@ -177,6 +181,81 @@ def frames_command(args):
             print(f"outside frames: {name} count={len(durations)} total={sum(durations):.1f} max={max(durations):.1f}")
 
 
+MEM_COLUMNS = [  # (header, sample key); otherMalloc is computed
+    ("Dart heap", "dartHeap"), ("Dart ext", "dartExternal"), ("ImageCache", "imageCache"), ("malloc", "malloc"),
+    ("Rust", "rust"), ("SQLite", "sqlite"), ("other malloc", "otherMalloc"), ("RSS", "rss"), ("threads", "threads")]
+MB = 1 << 20
+
+
+def mem_value(sample, key):
+    if key == "otherMalloc":
+        if sample.get("rust") is None or sample.get("sqlite") is None:
+            return None
+        return sample["malloc"] - sample["rust"] - sample["sqlite"]
+    return sample.get(key)
+
+
+def mem_cell(key, value):
+    if value is None:
+        return "–"
+    return f"{value:g}" if key == "threads" else f"{value / MB:.2f}"
+
+
+def slope(points):
+    """Least-squares slope of (x, y) points."""
+    mean_x = statistics.mean(x for x, _ in points)
+    mean_y = statistics.mean(y for _, y in points)
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    return sum((x - mean_x) * (y - mean_y) for x, y in points) / spread if spread else 0.0
+
+
+def positive_int(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{value} is not a positive number")
+    return value
+
+
+def mem_command(args):
+    with open(os.path.join(args.run, "metrics.json")) as f:
+        metrics = json.load(f)
+    samples = metrics["samples"]
+    if args.phase is not None:
+        baseline, *rest = samples
+        samples = [baseline, *(s for s in rest if s.get("phase") == args.phase)]
+        if len(samples) == 1:
+            phases = sorted({s["phase"] for s in rest if s.get("phase")})
+            sys.exit(f"no samples with phase {args.phase!r}; the phases are: {', '.join(phases) or 'none'}")
+    shown = samples
+    if len(samples) > args.rows:
+        step = (len(samples) - 1) / max(args.rows - 1, 1)
+        shown = [samples[round(k * step)] for k in range(args.rows)]
+    rows = [[f"{s['i']} {s['phase']}" if s.get("phase") else str(s["i"]),
+             *(mem_cell(key, mem_value(s, key)) for _, key in MEM_COLUMNS)] for s in shown]
+    headers = ["i", *(h if key == "threads" else f"{h} MB" for h, key in MEM_COLUMNS)]
+
+    # The first samples include one-off growth (caches filling, thread pools starting), so the trend only uses
+    # the second half of the run.
+    last = max(s["i"] for s in samples)
+    tail = [s for s in samples if s["i"] >= last / 2]
+    if len({s.get("phase") for s in tail}) > 1:
+        print(f"{metrics['scenario']}: samples of several phases; pass --phase for the growth per iteration",
+              file=sys.stderr)
+    elif len({s["i"] for s in tail}) > 1:
+        trend = ["growth/iteration, KB"]
+        for _, key in MEM_COLUMNS:
+            points = [(s["i"], mem_value(s, key)) for s in tail]
+            if any(y is None for _, y in points):
+                trend.append("–")
+            elif key == "threads":
+                trend.append(f"{slope(points):+.2f}")
+            else:
+                trend.append(f"{slope(points) / 1024:+.1f}")
+        rows.append(trend)
+    print(f"{metrics['scenario']}, N={metrics['iterations']}, a sample every {metrics['every']} iterations")
+    print_table(rows, headers, args.markdown)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -192,6 +271,12 @@ def main():
     frames.add_argument("-n", type=int, default=10)
     frames.add_argument("--span", metavar="PREFIX", help="also show custom spans with this name prefix")
     frames.set_defaults(handler=frames_command)
+    mem = commands.add_parser("mem", help="samples of a memory scenario")
+    mem.add_argument("run", metavar="RUN_DIR")
+    mem.add_argument("--phase", help="only the samples of this phase (and the baseline)")
+    mem.add_argument("--rows", type=positive_int, default=12, help="at most this many samples (default: 12)")
+    mem.add_argument("--markdown", action="store_true")
+    mem.set_defaults(handler=mem_command)
     args = parser.parse_args()
     args.handler(args)
 

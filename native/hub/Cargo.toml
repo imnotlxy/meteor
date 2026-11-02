@@ -14,6 +14,11 @@ unwrap_used = "deny"
 expect_used = "deny"
 wildcard_imports = "deny"
 
+[features]
+# Counts the Rust heap and exports it with SQLite's for the memory scenarios
+# in tool/perf (see its README). Off in every normal build.
+memdebug = []
+
 [dependencies]
 allo-isolate = "0.1.27"
 serde = { version = "1.0.229", features = ["derive"] }

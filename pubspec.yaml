@@ -62,6 +62,7 @@ dev_dependencies:
   firebase_core_platform_interface: ^8.1.1
   just_audio_platform_interface: ^4.6.0
   video_player_platform_interface: ^6.9.0
+  vm_service: ^15.4.0
 
 flutter:
   generate: true

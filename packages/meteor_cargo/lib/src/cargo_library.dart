@@ -16,6 +16,7 @@ final class CargoLibrary {
     required this.crateDirectory,
     required this.assetName,
     this.targetOSes,
+    this.features = const [],
     this.cargo = 'cargo',
     this.rustc = 'rustc',
   });
@@ -28,6 +29,9 @@ final class CargoLibrary {
   /// The operating systems the crate supports; on others the hook emits no
   /// asset. Every operating system when null.
   final Set<OS>? targetOSes;
+
+  /// Cargo features of the crate to enable.
+  final List<String> features;
 
   /// The `cargo` and `rustc` executables, looked up on `PATH` by default.
   final String cargo;
@@ -64,6 +68,7 @@ final class CargoLibrary {
       'cdylib',
       '--message-format=json-render-diagnostics',
       if (release) '--release',
+      if (features.isNotEmpty) ...['--features', features.join(',')],
       // Without `--target`, host builds share dependency artifacts with
       // `cargo test` in the same target directory.
       if (target != hostTarget) ...['--target', target],
