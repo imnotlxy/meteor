@@ -24,6 +24,7 @@ import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
+import 'package:meteor/pages/room_list/selected_room_key.dart';
 import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
@@ -84,7 +85,7 @@ class _RoomListPageState extends State<RoomListPage>
   final Map<String, RoomNotificationMode> _notificationModeOverrides =
       <String, RoomNotificationMode>{};
   final Map<String, bool> _markedUnreadOverrides = <String, bool>{};
-  final Map<String, GlobalKey> _responsiveChatRoomKeys = <String, GlobalKey>{};
+  final SelectedRoomKey _responsiveChatRoomKey = SelectedRoomKey();
   final Map<String, FocusNode> _roomTileFocusNodes = <String, FocusNode>{};
   String _searchQuery = '';
   RoomListFilter _filter = RoomListFilter.all;
@@ -247,7 +248,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (roomId == null) {
       return null;
     }
-    return _shortcutTargetOf(_responsiveChatRoomKeys[roomId]);
+    return _shortcutTargetOf(_responsiveChatRoomKey.keyOf(roomId));
   }
 
   ChatRoomShortcutTarget? _shortcutTargetOf(GlobalKey? key) {
@@ -334,7 +335,7 @@ class _RoomListPageState extends State<RoomListPage>
         }
       },
       child: ChatRoomPage(
-        key: _responsiveChatRoomKeyFor(selectedRoom.id),
+        key: _responsiveChatRoomKey.keyFor(selectedRoom.id),
         roomId: selectedRoom.id,
         roomName: selectedRoom.name,
         initialJumpEventId: _linkedEventIn(selectedRoom.id),
@@ -525,7 +526,7 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     return ChatRoomPage(
-      key: _responsiveChatRoomKeyFor(selectedRoom.id),
+      key: _responsiveChatRoomKey.keyFor(selectedRoom.id),
       roomId: selectedRoom.id,
       roomName: selectedRoom.name,
       initialJumpEventId: _linkedEventIn(selectedRoom.id),
@@ -755,10 +756,6 @@ class _RoomListPageState extends State<RoomListPage>
     return confirmed == true;
   }
 
-  GlobalKey _responsiveChatRoomKeyFor(String roomId) {
-    return _responsiveChatRoomKeys.putIfAbsent(roomId, () => GlobalKey());
-  }
-
   void _openRoom(RoomSummary room, {required bool isTwoPane}) {
     _recentRoomIds
       ..remove(room.id)
@@ -953,7 +950,7 @@ class _RoomListPageState extends State<RoomListPage>
     }
     final key = _activeRoomRouteId == roomId
         ? _activeRoomRouteKey
-        : _responsiveChatRoomKeys[roomId];
+        : _responsiveChatRoomKey.keyOf(roomId);
     return switch (key?.currentState) {
       final ChatRoomLinkTarget page => page,
       _ => null,
