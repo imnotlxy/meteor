@@ -48,7 +48,7 @@ Two Meteor processes for the same user would share one data directory and crypto
 
 - **Linux**: the app owns the D-Bus name `cc.lxy.meteor` on the session bus. A second launch forwards its command line to the running instance over D-Bus, which raises its window, and exits with status 0. The check is per D-Bus session and independent of `XDG_DATA_HOME`. If the session bus forbids owning the name (e.g. a restrictive sandbox policy), Meteor starts without the guard instead of failing.
 - **macOS**: Finder, the Dock and `open` already reuse a running instance. `open -n` and running `Meteor.app/Contents/MacOS/meteor` directly activate the running instance and exit before Flutter starts. Debug and release builds share the bundle identifier and data container, so they exclude each other too.
-- **Windows**: not guarded yet.
+- **Windows**: the first process holds an exclusive lock on `instance.lock` in the app's directory under `%APPDATA%`, next to the data directory. The system releases it when the process exits or crashes, and it excludes every process of the user, including ones in other logon sessions (e.g. a second Remote Desktop session). A later launch in the same logon session (Explorer, Start, the command line) forwards its arguments to the running instance's window with `WM_COPYDATA` and exits with status 0 before Flutter starts; the running instance restores its window if minimized and brings it to the front. A launch in another logon session cannot reach that window, so it shows a message box and exits. If the lock file cannot be opened, Meteor reports it and does not start. Debug and release builds share the data directory, so they exclude each other too.
 
 During development this means the app started by `flutter run` exits right away while another Meteor is running in the same session; quit that one first. To run a separate instance on Linux, e.g. a second account side by side, give it its own data directory and session bus:
 
@@ -56,7 +56,7 @@ During development this means the app started by `flutter run` exits right away 
 XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- flutter run -d linux
 ```
 
-The same works for a built bundle: `XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- build/linux/arm64/debug/bundle/meteor` (the architecture directory is `x64` on x86-64). On macOS a second instance would need a different bundle identifier, since it also determines the sandbox container.
+The same works for a built bundle: `XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- build/linux/arm64/debug/bundle/meteor` (the architecture directory is `x64` on x86-64). On macOS a second instance would need a different bundle identifier, since it also determines the sandbox container. On Windows the guard covers all sessions of a user, matching the data directory under `%APPDATA%`, so a second instance needs another Windows account.
 
 ## Building the Flatpak
 

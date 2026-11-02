@@ -4,8 +4,9 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             SingleInstance& single_instance)
+    : project_(project), single_instance_(single_instance) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -36,10 +37,12 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
+  single_instance_.Publish(GetHandle());
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  single_instance_.Retract();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -65,7 +68,29 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_COPYDATA: {
+      std::vector<std::string> arguments;
+      if (SingleInstance::DecodeArguments(
+              *reinterpret_cast<const COPYDATASTRUCT*>(lparam), &arguments)) {
+        OnRelaunch(arguments);
+        return TRUE;
+      }
+      break;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+}
+
+void FlutterWindow::OnRelaunch(
+    const std::vector<std::string>& arguments) {
+  HWND window = GetHandle();
+  // Before its first frame the window is still hidden; it shows itself then.
+  if (!::IsWindowVisible(window)) {
+    return;
+  }
+  if (::IsIconic(window)) {
+    ::ShowWindow(window, SW_RESTORE);
+  }
+  ::SetForegroundWindow(window);
 }

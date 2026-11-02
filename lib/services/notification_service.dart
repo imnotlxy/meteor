@@ -33,6 +33,12 @@ class NotificationService {
   // Stable GUID used by Windows toast activation callbacks.
   static const _windowsGuid = 'a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c';
 
+  /// Toasts of an unpackaged app show no app icon unless its registration
+  /// names an image file; the Windows build installs one next to the data.
+  static String? get _windowsIconPath => Platform.isWindows
+      ? '${File(Platform.resolvedExecutable).parent.path}\\data\\app_icon.ico'
+      : null;
+
   final FlutterLocalNotificationsPlugin _plugin;
   final NotificationAvatarLoader _avatars;
   late final StreamController<String> _tappedRoomIds =
@@ -85,10 +91,11 @@ class NotificationService {
       final linuxSettings = LinuxInitializationSettings(
         defaultActionName: _l10n.notificationOpenAction,
       );
-      const windowsSettings = WindowsInitializationSettings(
+      final windowsSettings = WindowsInitializationSettings(
         appName: 'Meteor',
         appUserModelId: _windowsAppUserModelId,
         guid: _windowsGuid,
+        iconPath: _windowsIconPath,
       );
 
       final settings = InitializationSettings(
