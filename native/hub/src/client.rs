@@ -29,6 +29,7 @@ mod room_events;
 mod room_latest_message;
 mod room_media_history;
 mod room_members;
+mod room_power_levels;
 mod room_profile;
 mod room_security;
 mod rooms;
@@ -98,6 +99,7 @@ pub use room_members::{
     ban_room_member, get_room_members, kick_room_member, set_room_member_power_level,
     unban_room_member,
 };
+pub use room_power_levels::{room_power_level_settings, set_room_power_level_threshold};
 pub use room_profile::{remove_room_avatar, set_room_avatar, set_room_name, set_room_topic};
 pub use room_security::{
     add_room_alias, enable_room_encryption, remove_room_alias, room_security_settings,

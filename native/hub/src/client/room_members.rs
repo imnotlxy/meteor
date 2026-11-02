@@ -97,7 +97,7 @@ pub(super) fn power_level_grants(
     )
 }
 
-fn power_level_data(level: UserPowerLevel) -> Option<i64> {
+pub(super) fn power_level_data(level: UserPowerLevel) -> Option<i64> {
     match level {
         UserPowerLevel::Int(level) => Some(level.into()),
         _ => None,
@@ -366,11 +366,11 @@ pub(super) async fn change_power_level(
     Ok(())
 }
 
-static POWER_LEVEL_WRITES: LazyLock<RoomLocks> = LazyLock::new(RoomLocks::default);
+pub(super) static POWER_LEVEL_WRITES: LazyLock<RoomLocks> = LazyLock::new(RoomLocks::default);
 
-type RoomLocks = Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::Mutex<()>>>>;
+pub(super) type RoomLocks = Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::Mutex<()>>>>;
 
-fn room_lock(locks: &RoomLocks, room_id: &RoomId) -> Arc<tokio::sync::Mutex<()>> {
+pub(super) fn room_lock(locks: &RoomLocks, room_id: &RoomId) -> Arc<tokio::sync::Mutex<()>> {
     locks
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -381,7 +381,7 @@ fn room_lock(locks: &RoomLocks, room_id: &RoomId) -> Arc<tokio::sync::Mutex<()>>
 
 /// A room without a power levels event is governed by the defaults, which
 /// the first change then writes out.
-async fn server_power_levels(room: &Room) -> HubResult<Map<String, Value>> {
+pub(super) async fn server_power_levels(room: &Room) -> HubResult<Map<String, Value>> {
     let request = get_state_event_for_key::v3::Request::new(
         room.room_id().to_owned(),
         StateEventType::RoomPowerLevels,
@@ -411,7 +411,10 @@ async fn server_power_levels(room: &Room) -> HubResult<Map<String, Value>> {
     }
 }
 
-fn power_levels_of(room: &Room, content: &Map<String, Value>) -> HubResult<RoomPowerLevels> {
+pub(super) fn power_levels_of(
+    room: &Room,
+    content: &Map<String, Value>,
+) -> HubResult<RoomPowerLevels> {
     let typed =
         serde_json::from_value::<RoomPowerLevelsEventContent>(Value::Object(content.clone()))
             .map_err(|error| HubError::invalid(format!("Invalid power levels: {error}")))?;
@@ -453,7 +456,7 @@ async fn ensure_allowed(
     }
 }
 
-fn forbidden(action: &str) -> HubError {
+pub(super) fn forbidden(action: &str) -> HubError {
     HubError::new(
         ErrorCode::Forbidden,
         format!("Your power level does not allow you to {action} in this room"),

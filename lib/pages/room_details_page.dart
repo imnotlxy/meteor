@@ -10,6 +10,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
+import 'package:meteor/pages/room_roles/room_roles_page.dart';
 import 'package:meteor/pages/room_security/room_security_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
@@ -162,6 +163,15 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     if (mounted) unawaited(_requestDetails());
   }
 
+  Future<void> _openRoles() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => RoomRolesPage(roomId: widget.roomId),
+      ),
+    );
+    if (mounted) unawaited(_requestDetails());
+  }
+
   Future<void> _openInviteUsers() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -275,6 +285,11 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             icon: Icons.shield_outlined,
             title: l10n.roomDetailsSecurity,
             onTap: _openSecurity,
+          ),
+          _NavigationTile(
+            icon: Icons.admin_panel_settings_outlined,
+            title: l10n.roomDetailsRoles,
+            onTap: _openRoles,
           ),
           _NavigationTile(
             icon: Icons.person_add_alt_1_outlined,

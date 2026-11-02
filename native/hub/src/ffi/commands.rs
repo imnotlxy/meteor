@@ -9,8 +9,8 @@ use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
     ChatMessageData, ComposerDraftData, ComposerDraftSlotData, HistoryVisibilityData,
-    ImagePackImageData, JoinRuleData, MessageSearchFilterData, RoomMediaItemData,
-    RoomMediaPageDirection, RoomNotificationModeData, SpaceJoinActionData,
+    ImagePackImageData, JoinRuleData, MessageSearchFilterData, PowerLevelActionData,
+    RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData, SpaceJoinActionData,
 };
 use crate::error::HubError;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -167,6 +167,16 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "set_room_member_power_level" => {
             let a: SetRoomMemberPowerLevelArgs = parse(args)?;
             client::set_room_member_power_level(&a.room_id, &a.user_id, a.power_level)
+                .await
+                .unit()
+        }
+        "room_power_level_settings" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::room_power_level_settings(&a.room_id).await?)
+        }
+        "set_room_power_level_threshold" => {
+            let a: SetRoomPowerLevelThresholdArgs = parse(args)?;
+            client::set_room_power_level_threshold(&a.room_id, a.action, a.power_level)
                 .await
                 .unit()
         }
@@ -1151,6 +1161,14 @@ struct RoomMemberModerationArgs {
 struct SetRoomMemberPowerLevelArgs {
     room_id: String,
     user_id: String,
+    power_level: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomPowerLevelThresholdArgs {
+    room_id: String,
+    action: PowerLevelActionData,
     power_level: i64,
 }
 

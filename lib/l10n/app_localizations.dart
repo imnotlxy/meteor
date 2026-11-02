@@ -7796,6 +7796,246 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add'**
   String get roomSecurityAdd;
+
+  /// No description provided for @roomDetailsRoles.
+  ///
+  /// In en, this message translates to:
+  /// **'Roles & permissions'**
+  String get roomDetailsRoles;
+
+  /// No description provided for @rolesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Roles & permissions'**
+  String get rolesTitle;
+
+  /// No description provided for @rolesLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the roles and permissions'**
+  String get rolesLoadFailed;
+
+  /// No description provided for @rolesReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'You don\'t have permission to change roles or permissions'**
+  String get rolesReadOnly;
+
+  /// No description provided for @rolesAdminsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Admins'**
+  String get rolesAdminsTitle;
+
+  /// No description provided for @rolesModeratorsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Moderators'**
+  String get rolesModeratorsTitle;
+
+  /// No description provided for @rolesNoAdmins.
+  ///
+  /// In en, this message translates to:
+  /// **'No admins'**
+  String get rolesNoAdmins;
+
+  /// No description provided for @rolesNoModerators.
+  ///
+  /// In en, this message translates to:
+  /// **'No moderators'**
+  String get rolesNoModerators;
+
+  /// No description provided for @rolesMembersLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the admins and moderators'**
+  String get rolesMembersLoadFailed;
+
+  /// No description provided for @rolesYou.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get rolesYou;
+
+  /// No description provided for @rolesMemberActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Role actions for {name}'**
+  String rolesMemberActions(String name);
+
+  /// No description provided for @rolesRemoveRole.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove role'**
+  String get rolesRemoveRole;
+
+  /// No description provided for @rolesRemoveRoleFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not remove the role of {name}'**
+  String rolesRemoveRoleFailed(String name);
+
+  /// No description provided for @rolesRemoveOwnRoleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove your own role?'**
+  String get rolesRemoveOwnRoleTitle;
+
+  /// No description provided for @rolesRemoveOwnRoleBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You will become a member. You cannot undo this yourself: only someone with a higher role can give it back.'**
+  String get rolesRemoveOwnRoleBody;
+
+  /// No description provided for @rolesLosePermissionsWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'You will no longer be able to change roles and permissions in this room.'**
+  String get rolesLosePermissionsWarning;
+
+  /// No description provided for @rolesRemoveOwnRoleConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove my role'**
+  String get rolesRemoveOwnRoleConfirm;
+
+  /// No description provided for @rolesPermissionsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the lowest role that can do each of these.'**
+  String get rolesPermissionsHelp;
+
+  /// No description provided for @rolesMessagesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages and content'**
+  String get rolesMessagesTitle;
+
+  /// No description provided for @rolesMembershipTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Member moderation'**
+  String get rolesMembershipTitle;
+
+  /// No description provided for @rolesDetailsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Room details'**
+  String get rolesDetailsTitle;
+
+  /// No description provided for @rolesSettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Room settings'**
+  String get rolesSettingsTitle;
+
+  /// No description provided for @rolesActionSendMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Send messages'**
+  String get rolesActionSendMessages;
+
+  /// No description provided for @rolesActionRedactOthers.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete messages from others'**
+  String get rolesActionRedactOthers;
+
+  /// No description provided for @rolesActionPinMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin messages'**
+  String get rolesActionPinMessages;
+
+  /// No description provided for @rolesActionNotifyRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Notify the whole room (@room)'**
+  String get rolesActionNotifyRoom;
+
+  /// No description provided for @rolesActionInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite people'**
+  String get rolesActionInvite;
+
+  /// No description provided for @rolesActionKick.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove people'**
+  String get rolesActionKick;
+
+  /// No description provided for @rolesActionBan.
+  ///
+  /// In en, this message translates to:
+  /// **'Ban people'**
+  String get rolesActionBan;
+
+  /// No description provided for @rolesActionChangeName.
+  ///
+  /// In en, this message translates to:
+  /// **'Change the room name'**
+  String get rolesActionChangeName;
+
+  /// No description provided for @rolesActionChangeTopic.
+  ///
+  /// In en, this message translates to:
+  /// **'Change the topic'**
+  String get rolesActionChangeTopic;
+
+  /// No description provided for @rolesActionChangeAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'Change the room avatar'**
+  String get rolesActionChangeAvatar;
+
+  /// No description provided for @rolesActionChangeJoinRule.
+  ///
+  /// In en, this message translates to:
+  /// **'Change who can join'**
+  String get rolesActionChangeJoinRule;
+
+  /// No description provided for @rolesActionChangeHistoryVisibility.
+  ///
+  /// In en, this message translates to:
+  /// **'Change who can read the history'**
+  String get rolesActionChangeHistoryVisibility;
+
+  /// No description provided for @rolesActionEnableEncryption.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable encryption'**
+  String get rolesActionEnableEncryption;
+
+  /// No description provided for @rolesActionChangePowerLevels.
+  ///
+  /// In en, this message translates to:
+  /// **'Change roles and permissions'**
+  String get rolesActionChangePowerLevels;
+
+  /// No description provided for @rolesActionChangeOtherSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Change other settings'**
+  String get rolesActionChangeOtherSettings;
+
+  /// No description provided for @rolesCustomLevel.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom ({level})'**
+  String rolesCustomLevel(int level);
+
+  /// No description provided for @rolesAboveOwnRole.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs a higher role than yours'**
+  String get rolesAboveOwnRole;
+
+  /// No description provided for @rolesThresholdFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change “{permission}”'**
+  String rolesThresholdFailed(String permission);
 }
 
 class _AppLocalizationsDelegate

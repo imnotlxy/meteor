@@ -37,6 +37,7 @@ Future<bool> showChangeMemberRoleDialog(
   required RoomMember member,
   required int? maxGrantablePowerLevel,
   required int defaultPowerLevel,
+  int? powerLevelsThreshold,
 }) async {
   final applied = await showDialog<bool>(
     context: context,
@@ -46,6 +47,7 @@ Future<bool> showChangeMemberRoleDialog(
       member: member,
       maxGrantablePowerLevel: maxGrantablePowerLevel,
       defaultPowerLevel: defaultPowerLevel,
+      powerLevelsThreshold: powerLevelsThreshold,
     ),
   );
   return applied ?? false;
@@ -224,12 +226,17 @@ class ChangeMemberRoleDialog extends StatefulWidget {
   final int? maxGrantablePowerLevel;
   final int defaultPowerLevel;
 
+  /// The level needed to change roles, when known, so lowering one's own
+  /// role below it can warn that this cannot be changed back.
+  final int? powerLevelsThreshold;
+
   const ChangeMemberRoleDialog({
     super.key,
     required this.roomId,
     required this.member,
     required this.maxGrantablePowerLevel,
     required this.defaultPowerLevel,
+    this.powerLevelsThreshold,
   });
 
   @override
@@ -419,7 +426,12 @@ class _ChangeMemberRoleDialogState extends State<ChangeMemberRoleDialog> {
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 if (member.isCurrentUser && newLevel < _currentLevel)
-                  _DialogWarning(l10n.membersDemoteSelfWarning)
+                  _DialogWarning(
+                    _losesPowerLevels(newLevel)
+                        ? '${l10n.membersDemoteSelfWarning} '
+                              '${l10n.rolesLosePermissionsWarning}'
+                        : l10n.membersDemoteSelfWarning,
+                  )
                 else if (!member.isCurrentUser && newLevel == maxLevel)
                   _DialogWarning(
                     l10n.membersPromoteToOwnLevelWarning(member.displayName),
@@ -445,6 +457,13 @@ class _ChangeMemberRoleDialogState extends State<ChangeMemberRoleDialog> {
         ],
       ),
     );
+  }
+
+  bool _losesPowerLevels(int newLevel) {
+    final threshold = widget.powerLevelsThreshold;
+    return threshold != null &&
+        newLevel < threshold &&
+        _currentLevel >= threshold;
   }
 
   String _levelLabel(AppLocalizations l10n, int level) {

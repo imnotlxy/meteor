@@ -4852,4 +4852,138 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomSecurityAdd => 'Add';
+
+  @override
+  String get roomDetailsRoles => 'Roles & permissions';
+
+  @override
+  String get rolesTitle => 'Roles & permissions';
+
+  @override
+  String get rolesLoadFailed => 'Could not load the roles and permissions';
+
+  @override
+  String get rolesReadOnly =>
+      'You don\'t have permission to change roles or permissions';
+
+  @override
+  String get rolesAdminsTitle => 'Admins';
+
+  @override
+  String get rolesModeratorsTitle => 'Moderators';
+
+  @override
+  String get rolesNoAdmins => 'No admins';
+
+  @override
+  String get rolesNoModerators => 'No moderators';
+
+  @override
+  String get rolesMembersLoadFailed =>
+      'Could not load the admins and moderators';
+
+  @override
+  String get rolesYou => 'You';
+
+  @override
+  String rolesMemberActions(String name) {
+    return 'Role actions for $name';
+  }
+
+  @override
+  String get rolesRemoveRole => 'Remove role';
+
+  @override
+  String rolesRemoveRoleFailed(String name) {
+    return 'Could not remove the role of $name';
+  }
+
+  @override
+  String get rolesRemoveOwnRoleTitle => 'Remove your own role?';
+
+  @override
+  String get rolesRemoveOwnRoleBody =>
+      'You will become a member. You cannot undo this yourself: only someone with a higher role can give it back.';
+
+  @override
+  String get rolesLosePermissionsWarning =>
+      'You will no longer be able to change roles and permissions in this room.';
+
+  @override
+  String get rolesRemoveOwnRoleConfirm => 'Remove my role';
+
+  @override
+  String get rolesPermissionsHelp =>
+      'Choose the lowest role that can do each of these.';
+
+  @override
+  String get rolesMessagesTitle => 'Messages and content';
+
+  @override
+  String get rolesMembershipTitle => 'Member moderation';
+
+  @override
+  String get rolesDetailsTitle => 'Room details';
+
+  @override
+  String get rolesSettingsTitle => 'Room settings';
+
+  @override
+  String get rolesActionSendMessages => 'Send messages';
+
+  @override
+  String get rolesActionRedactOthers => 'Delete messages from others';
+
+  @override
+  String get rolesActionPinMessages => 'Pin messages';
+
+  @override
+  String get rolesActionNotifyRoom => 'Notify the whole room (@room)';
+
+  @override
+  String get rolesActionInvite => 'Invite people';
+
+  @override
+  String get rolesActionKick => 'Remove people';
+
+  @override
+  String get rolesActionBan => 'Ban people';
+
+  @override
+  String get rolesActionChangeName => 'Change the room name';
+
+  @override
+  String get rolesActionChangeTopic => 'Change the topic';
+
+  @override
+  String get rolesActionChangeAvatar => 'Change the room avatar';
+
+  @override
+  String get rolesActionChangeJoinRule => 'Change who can join';
+
+  @override
+  String get rolesActionChangeHistoryVisibility =>
+      'Change who can read the history';
+
+  @override
+  String get rolesActionEnableEncryption => 'Enable encryption';
+
+  @override
+  String get rolesActionChangePowerLevels => 'Change roles and permissions';
+
+  @override
+  String get rolesActionChangeOtherSettings => 'Change other settings';
+
+  @override
+  String rolesCustomLevel(int level) {
+    return 'Custom ($level)';
+  }
+
+  @override
+  String get rolesAboveOwnRole => 'Needs a higher role than yours';
+
+  @override
+  String rolesThresholdFailed(String permission) {
+    return 'Could not change “$permission”';
+  }
 }

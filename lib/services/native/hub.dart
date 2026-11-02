@@ -18,6 +18,7 @@ import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_power_levels.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
@@ -239,6 +240,27 @@ abstract final class Hub {
   ) => _call('set_room_member_power_level', {
     'roomId': roomId,
     'userId': userId,
+    'powerLevel': powerLevel,
+  });
+
+  /// Reads the power level each room action needs from the synced power
+  /// levels.
+  static Future<RoomPowerLevelSettings> roomPowerLevelSettings(String roomId) =>
+      _decode('room_power_level_settings', {
+        'roomId': roomId,
+      }, RoomPowerLevelSettings.fromJson);
+
+  /// Throws a [HubErrorCode.forbidden] error when the caller may not change
+  /// power levels, or when the current or the new [powerLevel] is above
+  /// their own; resolves once sync has delivered the change, or after a
+  /// short wait if sync is slow.
+  static Future<void> setRoomPowerLevelThreshold(
+    String roomId,
+    PowerLevelAction action,
+    int powerLevel,
+  ) => _call('set_room_power_level_threshold', {
+    'roomId': roomId,
+    'action': action.name,
     'powerLevel': powerLevel,
   });
 

@@ -6,8 +6,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/pages/room_security/room_security_dialogs.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/widgets/settings_status.dart';
 
 /// A room's security and privacy settings: who can join, who can read its
 /// history, encryption, publishing in the room directory and its addresses.
@@ -225,7 +225,7 @@ class _RoomSecurityPageState extends State<RoomSecurityPage> {
     final settings = _settings;
     if (settings == null) {
       if (_isLoading) return const Center(child: CircularProgressIndicator());
-      return _LoadFailure(
+      return SettingsLoadFailure(
         message: switch (_loadError) {
           final error? => hubErrorMessage(
             l10n,
@@ -243,7 +243,8 @@ class _RoomSecurityPageState extends State<RoomSecurityPage> {
       onRefresh: _load,
       child: SettingsListView(
         children: [
-          if (!permissions.canChangeAny) const _ReadOnlyNotice(),
+          if (!permissions.canChangeAny)
+            SettingsReadOnlyNotice(l10n.roomSecurityReadOnly),
           _JoinRuleGroup(
             settings: settings,
             selected: _pendingJoinRule ?? settings.joinRule,
@@ -295,60 +296,6 @@ class _RoomSecurityPageState extends State<RoomSecurityPage> {
   }
 }
 
-class _ReadOnlyNotice extends StatelessWidget {
-  const _ReadOnlyNotice();
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Material(
-        color: colorScheme.secondaryContainer,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(20)),
-        ),
-        child: ListTile(
-          leading: Icon(
-            Icons.lock_person_outlined,
-            color: colorScheme.onSecondaryContainer,
-          ),
-          title: Text(context.l10n.roomSecurityReadOnly),
-          textColor: colorScheme.onSecondaryContainer,
-        ),
-      ),
-    );
-  }
-}
-
-/// A spinner in place of a row's icon while its group is being saved.
-class _SavingIndicator extends StatelessWidget {
-  const _SavingIndicator();
-
-  @override
-  Widget build(BuildContext context) {
-    return const SizedBox.square(
-      dimension: 20,
-      child: CircularProgressIndicator(strokeWidth: 2),
-    );
-  }
-}
-
-class _GroupError extends StatelessWidget {
-  final String message;
-
-  const _GroupError(this.message);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-      child: InlineError(message),
-    );
-  }
-}
-
 class _JoinRuleGroup extends StatelessWidget {
   final RoomSecuritySettings settings;
   final RoomJoinRule selected;
@@ -390,7 +337,7 @@ class _JoinRuleGroup extends StatelessWidget {
         title: Text(title),
         subtitle: Text(subtitle),
         secondary: isSaving && rule == selected
-            ? const _SavingIndicator()
+            ? const SettingsSavingIndicator()
             : null,
       );
     }
@@ -450,7 +397,7 @@ class _JoinRuleGroup extends StatelessWidget {
             enabled: enabled,
             onTap: () => onChanged(selected),
           ),
-        if (error case final error?) _GroupError(error),
+        if (error case final error?) SettingsGroupError(error),
       ],
     );
   }
@@ -525,7 +472,7 @@ class _HistoryVisibilityGroup extends StatelessWidget {
                   enabled: enabled,
                   title: Text(_label(context, visibility)),
                   secondary: isSaving && visibility == selected
-                      ? const _SavingIndicator()
+                      ? const SettingsSavingIndicator()
                       : null,
                 ),
             ],
@@ -540,7 +487,7 @@ class _HistoryVisibilityGroup extends StatelessWidget {
             ),
           ),
         ),
-        if (error case final error?) _GroupError(error),
+        if (error case final error?) SettingsGroupError(error),
       ],
     );
   }
@@ -600,7 +547,7 @@ class _EncryptionGroup extends StatelessWidget {
         else
           SwitchListTile(
             secondary: isSaving
-                ? const _SavingIndicator()
+                ? const SettingsSavingIndicator()
                 : const Icon(Icons.lock_open_outlined),
             title: Text(l10n.roomSecurityEncryptionEnable),
             subtitle: Text(l10n.roomSecurityEncryptionEnableHelp),
@@ -611,7 +558,7 @@ class _EncryptionGroup extends StatelessWidget {
                     if (enable) onEnable();
                   },
           ),
-        if (error case final error?) _GroupError(error),
+        if (error case final error?) SettingsGroupError(error),
       ],
     );
   }
@@ -647,7 +594,7 @@ class _DirectoryGroup extends StatelessWidget {
       children: [
         SwitchListTile(
           secondary: isSaving
-              ? const _SavingIndicator()
+              ? const SettingsSavingIndicator()
               : const Icon(Icons.travel_explore_outlined),
           title: Text(l10n.roomSecurityDirectoryPublish),
           subtitle: Text(
@@ -660,7 +607,7 @@ class _DirectoryGroup extends StatelessWidget {
               ? null
               : onChanged,
         ),
-        if (error case final error?) _GroupError(error),
+        if (error case final error?) SettingsGroupError(error),
       ],
     );
   }
@@ -718,13 +665,13 @@ class _AddressesGroup extends StatelessWidget {
           ),
         ListTile(
           leading: isSaving
-              ? const _SavingIndicator()
+              ? const SettingsSavingIndicator()
               : const Icon(Icons.add_link),
           title: Text(l10n.roomSecurityAddAddress),
           enabled: !isSaving,
           onTap: onAdd,
         ),
-        if (error case final error?) _GroupError(error),
+        if (error case final error?) SettingsGroupError(error),
       ],
     );
   }
@@ -790,38 +737,6 @@ class _AddressTile extends StatelessWidget {
                   ),
               ],
             ),
-    );
-  }
-}
-
-class _LoadFailure extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
-
-  const _LoadFailure({required this.message, required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
-            const SizedBox(height: 18),
-            FilledButton.icon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: Text(context.l10n.retry),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

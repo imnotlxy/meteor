@@ -3286,5 +3286,73 @@
       }
     }
   },
-  "roomSecurityAdd": "Add"
+  "roomSecurityAdd": "Add",
+  "roomDetailsRoles": "Roles & permissions",
+  "rolesTitle": "Roles & permissions",
+  "rolesLoadFailed": "Could not load the roles and permissions",
+  "rolesReadOnly": "You don't have permission to change roles or permissions",
+  "rolesAdminsTitle": "Admins",
+  "rolesModeratorsTitle": "Moderators",
+  "rolesNoAdmins": "No admins",
+  "rolesNoModerators": "No moderators",
+  "rolesMembersLoadFailed": "Could not load the admins and moderators",
+  "rolesYou": "You",
+  "rolesMemberActions": "Role actions for {name}",
+  "@rolesMemberActions": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "rolesRemoveRole": "Remove role",
+  "rolesRemoveRoleFailed": "Could not remove the role of {name}",
+  "@rolesRemoveRoleFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "rolesRemoveOwnRoleTitle": "Remove your own role?",
+  "rolesRemoveOwnRoleBody": "You will become a member. You cannot undo this yourself: only someone with a higher role can give it back.",
+  "rolesLosePermissionsWarning": "You will no longer be able to change roles and permissions in this room.",
+  "rolesRemoveOwnRoleConfirm": "Remove my role",
+  "rolesPermissionsHelp": "Choose the lowest role that can do each of these.",
+  "rolesMessagesTitle": "Messages and content",
+  "rolesMembershipTitle": "Member moderation",
+  "rolesDetailsTitle": "Room details",
+  "rolesSettingsTitle": "Room settings",
+  "rolesActionSendMessages": "Send messages",
+  "rolesActionRedactOthers": "Delete messages from others",
+  "rolesActionPinMessages": "Pin messages",
+  "rolesActionNotifyRoom": "Notify the whole room (@room)",
+  "rolesActionInvite": "Invite people",
+  "rolesActionKick": "Remove people",
+  "rolesActionBan": "Ban people",
+  "rolesActionChangeName": "Change the room name",
+  "rolesActionChangeTopic": "Change the topic",
+  "rolesActionChangeAvatar": "Change the room avatar",
+  "rolesActionChangeJoinRule": "Change who can join",
+  "rolesActionChangeHistoryVisibility": "Change who can read the history",
+  "rolesActionEnableEncryption": "Enable encryption",
+  "rolesActionChangePowerLevels": "Change roles and permissions",
+  "rolesActionChangeOtherSettings": "Change other settings",
+  "rolesCustomLevel": "Custom ({level})",
+  "@rolesCustomLevel": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "rolesAboveOwnRole": "Needs a higher role than yours",
+  "rolesThresholdFailed": "Could not change “{permission}”",
+  "@rolesThresholdFailed": {
+    "placeholders": {
+      "permission": {
+        "type": "String"
+      }
+    }
+  }
 }

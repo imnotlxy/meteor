@@ -4852,6 +4852,140 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomSecurityAdd => 'Add';
+
+  @override
+  String get roomDetailsRoles => 'Roles & permissions';
+
+  @override
+  String get rolesTitle => 'Roles & permissions';
+
+  @override
+  String get rolesLoadFailed => 'Could not load the roles and permissions';
+
+  @override
+  String get rolesReadOnly =>
+      'You don\'t have permission to change roles or permissions';
+
+  @override
+  String get rolesAdminsTitle => 'Admins';
+
+  @override
+  String get rolesModeratorsTitle => 'Moderators';
+
+  @override
+  String get rolesNoAdmins => 'No admins';
+
+  @override
+  String get rolesNoModerators => 'No moderators';
+
+  @override
+  String get rolesMembersLoadFailed =>
+      'Could not load the admins and moderators';
+
+  @override
+  String get rolesYou => 'You';
+
+  @override
+  String rolesMemberActions(String name) {
+    return 'Role actions for $name';
+  }
+
+  @override
+  String get rolesRemoveRole => 'Remove role';
+
+  @override
+  String rolesRemoveRoleFailed(String name) {
+    return 'Could not remove the role of $name';
+  }
+
+  @override
+  String get rolesRemoveOwnRoleTitle => 'Remove your own role?';
+
+  @override
+  String get rolesRemoveOwnRoleBody =>
+      'You will become a member. You cannot undo this yourself: only someone with a higher role can give it back.';
+
+  @override
+  String get rolesLosePermissionsWarning =>
+      'You will no longer be able to change roles and permissions in this room.';
+
+  @override
+  String get rolesRemoveOwnRoleConfirm => 'Remove my role';
+
+  @override
+  String get rolesPermissionsHelp =>
+      'Choose the lowest role that can do each of these.';
+
+  @override
+  String get rolesMessagesTitle => 'Messages and content';
+
+  @override
+  String get rolesMembershipTitle => 'Member moderation';
+
+  @override
+  String get rolesDetailsTitle => 'Room details';
+
+  @override
+  String get rolesSettingsTitle => 'Room settings';
+
+  @override
+  String get rolesActionSendMessages => 'Send messages';
+
+  @override
+  String get rolesActionRedactOthers => 'Delete messages from others';
+
+  @override
+  String get rolesActionPinMessages => 'Pin messages';
+
+  @override
+  String get rolesActionNotifyRoom => 'Notify the whole room (@room)';
+
+  @override
+  String get rolesActionInvite => 'Invite people';
+
+  @override
+  String get rolesActionKick => 'Remove people';
+
+  @override
+  String get rolesActionBan => 'Ban people';
+
+  @override
+  String get rolesActionChangeName => 'Change the room name';
+
+  @override
+  String get rolesActionChangeTopic => 'Change the topic';
+
+  @override
+  String get rolesActionChangeAvatar => 'Change the room avatar';
+
+  @override
+  String get rolesActionChangeJoinRule => 'Change who can join';
+
+  @override
+  String get rolesActionChangeHistoryVisibility =>
+      'Change who can read the history';
+
+  @override
+  String get rolesActionEnableEncryption => 'Enable encryption';
+
+  @override
+  String get rolesActionChangePowerLevels => 'Change roles and permissions';
+
+  @override
+  String get rolesActionChangeOtherSettings => 'Change other settings';
+
+  @override
+  String rolesCustomLevel(int level) {
+    return 'Custom ($level)';
+  }
+
+  @override
+  String get rolesAboveOwnRole => 'Needs a higher role than yours';
+
+  @override
+  String rolesThresholdFailed(String permission) {
+    return 'Could not change “$permission”';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -9498,4 +9632,132 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomSecurityAdd => '添加';
+
+  @override
+  String get roomDetailsRoles => '角色与权限';
+
+  @override
+  String get rolesTitle => '角色与权限';
+
+  @override
+  String get rolesLoadFailed => '无法加载角色与权限';
+
+  @override
+  String get rolesReadOnly => '你没有权限更改角色与权限';
+
+  @override
+  String get rolesAdminsTitle => '管理员';
+
+  @override
+  String get rolesModeratorsTitle => '协管员';
+
+  @override
+  String get rolesNoAdmins => '没有管理员';
+
+  @override
+  String get rolesNoModerators => '没有协管员';
+
+  @override
+  String get rolesMembersLoadFailed => '无法加载管理员和协管员';
+
+  @override
+  String get rolesYou => '你';
+
+  @override
+  String rolesMemberActions(String name) {
+    return '$name 的角色操作';
+  }
+
+  @override
+  String get rolesRemoveRole => '移除角色';
+
+  @override
+  String rolesRemoveRoleFailed(String name) {
+    return '无法移除 $name 的角色';
+  }
+
+  @override
+  String get rolesRemoveOwnRoleTitle => '移除你自己的角色？';
+
+  @override
+  String get rolesRemoveOwnRoleBody => '你将成为普通成员。降级后你无法自行恢复，只有角色比你高的人才能把它调回来。';
+
+  @override
+  String get rolesLosePermissionsWarning => '你将无法再修改这个房间的角色与权限。';
+
+  @override
+  String get rolesRemoveOwnRoleConfirm => '移除我的角色';
+
+  @override
+  String get rolesPermissionsHelp => '为每项操作选择所需的最低角色。';
+
+  @override
+  String get rolesMessagesTitle => '消息与内容';
+
+  @override
+  String get rolesMembershipTitle => '成员管理';
+
+  @override
+  String get rolesDetailsTitle => '房间资料';
+
+  @override
+  String get rolesSettingsTitle => '房间设置';
+
+  @override
+  String get rolesActionSendMessages => '发送消息';
+
+  @override
+  String get rolesActionRedactOthers => '删除他人的消息';
+
+  @override
+  String get rolesActionPinMessages => '置顶消息';
+
+  @override
+  String get rolesActionNotifyRoom => '通知全体成员（@room）';
+
+  @override
+  String get rolesActionInvite => '邀请成员';
+
+  @override
+  String get rolesActionKick => '移出成员';
+
+  @override
+  String get rolesActionBan => '封禁成员';
+
+  @override
+  String get rolesActionChangeName => '修改房间名称';
+
+  @override
+  String get rolesActionChangeTopic => '修改话题';
+
+  @override
+  String get rolesActionChangeAvatar => '修改房间头像';
+
+  @override
+  String get rolesActionChangeJoinRule => '修改加入规则';
+
+  @override
+  String get rolesActionChangeHistoryVisibility => '修改历史消息可见范围';
+
+  @override
+  String get rolesActionEnableEncryption => '启用加密';
+
+  @override
+  String get rolesActionChangePowerLevels => '修改角色与权限';
+
+  @override
+  String get rolesActionChangeOtherSettings => '修改其他设置';
+
+  @override
+  String rolesCustomLevel(int level) {
+    return '自定义（$level）';
+  }
+
+  @override
+  String get rolesAboveOwnRole => '需要比你更高的角色';
+
+  @override
+  String rolesThresholdFailed(String permission) {
+    return '无法更改“$permission”';
+  }
 }
