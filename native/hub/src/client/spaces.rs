@@ -604,7 +604,7 @@ fn space_room_data(room: &SpaceRoom) -> SpaceRoomData {
     }
 }
 
-fn membership_data(state: Option<RoomState>) -> SpaceRoomMembershipData {
+pub(super) fn membership_data(state: Option<RoomState>) -> SpaceRoomMembershipData {
     match state {
         Some(RoomState::Joined) => SpaceRoomMembershipData::Joined,
         Some(RoomState::Invited) => SpaceRoomMembershipData::Invited,
@@ -615,7 +615,7 @@ fn membership_data(state: Option<RoomState>) -> SpaceRoomMembershipData {
     }
 }
 
-fn join_rule_data(join_rule: &JoinRuleSummary) -> SpaceJoinRuleData {
+pub(super) fn join_rule_data(join_rule: &JoinRuleSummary) -> SpaceJoinRuleData {
     match join_rule {
         JoinRuleSummary::Public => SpaceJoinRuleData::Public,
         JoinRuleSummary::Invite => SpaceJoinRuleData::Invite,
@@ -630,7 +630,7 @@ fn join_rule_data(join_rule: &JoinRuleSummary) -> SpaceJoinRuleData {
 /// Restricted rooms are joinable when the user is in one of the allowed rooms
 /// (usually the parent space), which only the server can check; a failed join
 /// surfaces its error instead of hiding the button.
-fn join_action(join_rule: SpaceJoinRuleData) -> SpaceJoinActionData {
+pub(super) fn join_action(join_rule: SpaceJoinRuleData) -> SpaceJoinActionData {
     match join_rule {
         SpaceJoinRuleData::Public | SpaceJoinRuleData::Restricted | SpaceJoinRuleData::Unknown => {
             SpaceJoinActionData::Join

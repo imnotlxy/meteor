@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/pages/room_link_sheet.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 
@@ -46,6 +48,7 @@ void main() {
         MatrixRoomLink(alias),
         lookup: lookup,
         join: join,
+        ownKnocks: () => OwnKnocks(changes: const Stream.empty()),
       );
 
   /// The sheets spin while busy, so they never settle.
@@ -68,7 +71,7 @@ void main() {
     roomId: '!first:example.org',
     name: 'First',
     alias: '#first:example.org',
-    isJoined: true,
+    membership: SpaceRoomMembership.joined,
   );
 
   testWidgets('a dismissed sheet whose lookup ends late leaves the next one', (

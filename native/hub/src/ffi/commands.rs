@@ -9,8 +9,9 @@ use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
     ChatMessageData, ComposerDraftData, ComposerDraftSlotData, HistoryVisibilityData,
-    ImagePackImageData, JoinRuleData, MessageSearchFilterData, PowerLevelActionData,
-    RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData, SpaceJoinActionData,
+    ImagePackImageData, JoinRuleData, MessageSearchFilterData, NewRoomAccessData,
+    PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData,
+    SpaceJoinActionData,
 };
 use crate::error::HubError;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -128,7 +129,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.topic,
                 a.room_alias_name,
                 a.invite_user_ids,
-                a.is_public,
+                a.access,
                 a.is_encrypted,
                 a.parent_space_id,
             )
@@ -155,6 +156,28 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "ban_room_member" => {
             let a: RoomMemberModerationArgs = parse(args)?;
             client::ban_room_member(&a.room_id, &a.user_id, a.reason)
+                .await
+                .unit()
+        }
+        "knock_requests" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::room_knock_requests(&a.room_id))
+        }
+        "accept_knock_request" => {
+            let a: KnockRequestArgs = parse(args)?;
+            client::accept_knock_request(&a.room_id, &a.user_id)
+                .await
+                .unit()
+        }
+        "decline_knock_request" => {
+            let a: DeclineKnockRequestArgs = parse(args)?;
+            client::decline_knock_request(&a.room_id, &a.user_id, a.reason, a.ban)
+                .await
+                .unit()
+        }
+        "mark_knock_requests_seen" => {
+            let a: MarkKnockRequestsSeenArgs = parse(args)?;
+            client::mark_knock_requests_seen(&a.room_id, a.user_ids)
                 .await
                 .unit()
         }
@@ -710,6 +733,22 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "lookup_room_address" => {
             let a: LookupRoomAddressArgs = parse(args)?;
             CommandOutput::json(&client::lookup_room_address(&a.query, &a.via).await?)
+        }
+        "knock_discovered_room" => {
+            let a: KnockRoomArgs = parse(args)?;
+            CommandOutput::json(
+                &client::knock_discovered_room(
+                    &a.room_id_or_alias,
+                    &a.via,
+                    a.reason,
+                    a.join_action,
+                )
+                .await?,
+            )
+        }
+        "retract_knock" => {
+            let a: RoomArgs = parse(args)?;
+            client::retract_knock(&a.room_id).await.unit()
         }
         "join_discovered_room" => {
             let a: JoinRoomArgs = parse(args)?;
@@ -1398,9 +1437,43 @@ struct CreateRoomArgs {
     topic: Option<String>,
     room_alias_name: Option<String>,
     invite_user_ids: Vec<String>,
-    is_public: bool,
+    #[serde(flatten)]
+    access: NewRoomAccessData,
     is_encrypted: bool,
     parent_space_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KnockRoomArgs {
+    room_id_or_alias: String,
+    #[serde(default)]
+    via: Vec<String>,
+    reason: Option<String>,
+    join_action: SpaceJoinActionData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KnockRequestArgs {
+    room_id: String,
+    user_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeclineKnockRequestArgs {
+    room_id: String,
+    user_id: String,
+    reason: Option<String>,
+    ban: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkKnockRequestsSeenArgs {
+    room_id: String,
+    user_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]

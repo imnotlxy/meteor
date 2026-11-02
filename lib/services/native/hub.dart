@@ -11,6 +11,7 @@ import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/models/message_search_filter.dart';
@@ -179,7 +180,8 @@ abstract final class Hub {
     String? topic,
     String? roomAliasName,
     required List<String> inviteUserIds,
-    required bool isPublic,
+    required RoomJoinRule joinRule,
+    required bool publishInDirectory,
     required bool isEncrypted,
     String? parentSpaceId,
   }) => _decode('create_room', {
@@ -187,7 +189,8 @@ abstract final class Hub {
     'topic': topic,
     'roomAliasName': roomAliasName,
     'inviteUserIds': inviteUserIds,
-    'isPublic': isPublic,
+    'joinRule': joinRule.name,
+    'publishInDirectory': publishInDirectory,
     'isEncrypted': isEncrypted,
     'parentSpaceId': parentSpaceId,
   }, CreatedRoom.fromJson);
@@ -300,6 +303,36 @@ abstract final class Hub {
   /// Reads the room's access, history, encryption and address settings;
   /// the directory listing and the addresses come from the homeserver and
   /// are `null` when it could not be asked.
+  /// The room's pending requests to join, as last published; changes arrive
+  /// through [HubEvents.knockRequests] while its live timeline is open.
+  static Future<KnockRequests> knockRequests(String roomId) =>
+      _decode('knock_requests', {'roomId': roomId}, KnockRequests.fromJson);
+
+  /// Invites the user; fails with [HubErrorCode.notFound] once the request
+  /// is no longer pending.
+  static Future<void> acceptKnockRequest(String roomId, String userId) =>
+      _call('accept_knock_request', {'roomId': roomId, 'userId': userId});
+
+  /// Declines by removing the user from the room, or banning them with
+  /// [ban], so they cannot ask again.
+  static Future<void> declineKnockRequest(
+    String roomId,
+    String userId, {
+    String? reason,
+    bool ban = false,
+  }) => _call('decline_knock_request', {
+    'roomId': roomId,
+    'userId': userId,
+    'reason': reason,
+    'ban': ban,
+  });
+
+  static Future<void> markKnockRequestsSeen(
+    String roomId,
+    List<String> userIds,
+  ) =>
+      _call('mark_knock_requests_seen', {'roomId': roomId, 'userIds': userIds});
+
   static Future<RoomSecuritySettings> roomSecuritySettings(String roomId) =>
       _decode('room_security_settings', {
         'roomId': roomId,
@@ -1079,6 +1112,25 @@ abstract final class Hub {
     return result.value as String;
   }
 
+  /// Asks to join a room that lets people in on request. A room that also
+  /// lets space members in ([SpaceJoinAction.joinOrKnock]) is joined right
+  /// away when the user is one of them.
+  static Future<KnockOutcome> knockRoom(
+    String roomIdOrAlias, {
+    List<String> via = const [],
+    String? reason,
+    SpaceJoinAction joinAction = SpaceJoinAction.knock,
+  }) => _decode('knock_discovered_room', {
+    'roomIdOrAlias': roomIdOrAlias,
+    'via': via,
+    'reason': reason,
+    'joinAction': joinAction.name,
+  }, KnockOutcome.fromJson);
+
+  /// Withdraws a pending request to join.
+  static Future<void> retractKnock(String roomId) =>
+      _call('retract_knock', {'roomId': roomId});
+
   /// May load the room's members first, to pick the servers that route it.
   static Future<RoomPermalinkTarget> roomPermalink(String roomId) => _decode(
     'room_permalink',
@@ -1536,6 +1588,16 @@ abstract final class HubEvents {
         (event) =>
             TimelineLifecycle.fromEvent(event.name, event.payload as JsonMap),
       );
+
+  static Stream<KnockRequests> get knockRequests => _on(
+    'knock_requests',
+    (payload) => KnockRequests.fromJson(payload as JsonMap),
+  );
+
+  static Stream<OwnMembershipChange> get ownMembershipChanged => _on(
+    'own_membership_changed',
+    (payload) => OwnMembershipChange.fromJson(payload as JsonMap),
+  );
 
   static Stream<PinnedMessages> get pinnedMessages => _on(
     'pinned_messages',

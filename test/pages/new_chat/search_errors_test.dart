@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
+import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/services/native/hub.dart';
 
 const _offline = HubException(
@@ -27,6 +28,8 @@ Future<void> _search(WidgetTester tester, String query) async {
 Future<DirectChatUserEntry?> _noUserLookup(String query) async => null;
 
 Future<DiscoverRoomEntry?> _noRoomLookup(String query) async => null;
+
+OwnKnocks _ownKnocks() => OwnKnocks(changes: const Stream.empty());
 
 void main() {
   group('new direct chat', () {
@@ -198,6 +201,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           DiscoverPage(
+            ownKnocks: _ownKnocks,
             discoverRooms: discover,
             lookupRoomAddress: _noRoomLookup,
           ),
@@ -227,7 +231,13 @@ void main() {
           DiscoverRoomEntry(roomId: '', name: query, alias: query);
 
       await tester.pumpWidget(
-        _app(DiscoverPage(discoverRooms: discover, lookupRoomAddress: lookup)),
+        _app(
+          DiscoverPage(
+            discoverRooms: discover,
+            lookupRoomAddress: lookup,
+            ownKnocks: _ownKnocks,
+          ),
+        ),
       );
       await _search(tester, '#club:example.org');
 
@@ -258,6 +268,7 @@ void main() {
       await tester.pumpWidget(
         _app(
           DiscoverPage(
+            ownKnocks: _ownKnocks,
             discoverRooms: discover,
             lookupRoomAddress: _noRoomLookup,
           ),

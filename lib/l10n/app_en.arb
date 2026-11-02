@@ -1801,7 +1801,7 @@
   "newRoomAddressHint": "local-part or #local-part:server",
   "newRoomDescription": "Room Description",
   "newRoomPublish": "Publish in room directory",
-  "newRoomPublishSubtitle": "Private rooms are invite-only by default.",
+  "newRoomPublishSubtitle": "Lets people find the room in the directory",
   "newRoomEncrypt": "Encrypt messages",
   "newRoomEncryptSubtitle": "Encryption cannot usually be disabled after room creation.",
   "newRoomCreating": "Creating…",
@@ -3354,5 +3354,101 @@
         "type": "String"
       }
     }
-  }
+  },
+  "knockRequestsTitle": "Requests to join",
+  "knockRequestsEmpty": "No pending requests to join",
+  "knockRequestsPendingCount": "{count, plural, =1{1 pending} other{{count} pending}}",
+  "@knockRequestsPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "knockRequestsAccept": "Accept",
+  "knockRequestsDecline": "Decline",
+  "knockRequestsDeclineAndBan": "Decline and ban",
+  "knockRequestsAcceptFailed": "Could not accept {name}'s request",
+  "@knockRequestsAcceptFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "knockRequestsDeclineFailed": "Could not decline {name}'s request",
+  "@knockRequestsDeclineFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "knockRequestsBanFailed": "Could not decline and ban {name}",
+  "@knockRequestsBanFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "knockRequestsNoLongerPending": "The request was withdrawn or already answered",
+  "knockRequestsDeclineTitle": "Decline {name}'s request?",
+  "@knockRequestsDeclineTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "knockRequestsDeclineDescription": "They can ask to join again later.",
+  "knockRequestsBanTitle": "Decline and ban {name}?",
+  "@knockRequestsBanTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "knockRequestsBanDescription": "They can neither join nor ask to join again until they are unbanned.",
+  "knockRequestsReasonHelp": "Visible to them and to the room's members",
+  "knockRequestsBannerOne": "{name} asks to join this room",
+  "@knockRequestsBannerOne": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "knockRequestsBannerMany": "{count} people ask to join this room",
+  "@knockRequestsBannerMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "knockRequestsView": "View",
+  "knockRequestsDismiss": "Dismiss",
+  "knockDialogTitle": "Ask to join {roomName}",
+  "@knockDialogTitle": {
+    "placeholders": {
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
+  "knockDialogDescription": "The room's members decide whether to let you in. Until then you can withdraw the request.",
+  "knockDialogReason": "Message (optional)",
+  "knockDialogReasonHelp": "Visible to the room's members",
+  "knockDialogSend": "Send request",
+  "knockFailed": "Could not ask to join",
+  "knockPending": "Request sent, waiting for approval",
+  "knockAccepted": "Your request was accepted",
+  "knockDeclined": "Your request was declined",
+  "knockBanned": "You are banned from this room",
+  "knockWithdraw": "Withdraw",
+  "knockWithdrawFailed": "Could not withdraw the request",
+  "knockAskAgain": "Ask again",
+  "newRoomJoinRule": "Who can join"
 }

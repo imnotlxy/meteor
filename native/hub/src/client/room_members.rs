@@ -518,7 +518,7 @@ async fn fetch_members(room: &Room) -> matrix_sdk::Result<()> {
 /// The server has applied the change, so fetching the members now shows it
 /// without waiting for sync. The change itself succeeded either way; a
 /// failed fetch is retried by the next listing.
-async fn reload_members(room: &Room) {
+pub(super) async fn reload_members(room: &Room) {
     room.mark_members_missing();
     if let Err(error) = fetch_members(room).await {
         eprintln!(

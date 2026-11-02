@@ -12,6 +12,7 @@ mod identity_warnings;
 #[cfg(test)]
 mod identity_warnings_tests;
 mod image_packs;
+mod knock_requests;
 mod media;
 mod media_cache;
 mod media_download;
@@ -66,8 +67,8 @@ pub use account::{
 };
 pub use devices::{delete_device, list_devices, rename_device};
 pub use discovery::{
-    discover_public_rooms, join_discovered_room, lookup_direct_chat_user, lookup_room_address,
-    search_direct_chat_users,
+    discover_public_rooms, join_discovered_room, knock_discovered_room, lookup_direct_chat_user,
+    lookup_room_address, retract_knock, search_direct_chat_users,
 };
 pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
 pub use identity_reset::{
@@ -78,6 +79,9 @@ pub use identity_warnings::{acknowledge_identity_change, room_identity_warnings}
 pub use image_packs::{
     add_image_to_user_pack, image_packs, remove_image_from_user_pack, send_sticker,
     set_image_pack_enabled_globally, upload_image_to_user_pack,
+};
+pub use knock_requests::{
+    accept_knock_request, decline_knock_request, mark_knock_requests_seen, room_knock_requests,
 };
 pub use media::{get_account_avatar, get_message_image, get_mxc_image, get_room_avatar};
 pub use media_cache::{media_file, release_media_file, void_media_leases_of_earlier_isolates};

@@ -4632,7 +4632,7 @@ abstract class AppLocalizations {
   /// No description provided for @newRoomPublishSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Private rooms are invite-only by default.'**
+  /// **'Lets people find the room in the directory'**
   String get newRoomPublishSubtitle;
 
   /// No description provided for @newRoomEncrypt.
@@ -8036,6 +8036,204 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not change “{permission}”'**
   String rolesThresholdFailed(String permission);
+
+  /// No description provided for @knockRequestsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Requests to join'**
+  String get knockRequestsTitle;
+
+  /// No description provided for @knockRequestsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No pending requests to join'**
+  String get knockRequestsEmpty;
+
+  /// No description provided for @knockRequestsPendingCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 pending} other{{count} pending}}'**
+  String knockRequestsPendingCount(int count);
+
+  /// No description provided for @knockRequestsAccept.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept'**
+  String get knockRequestsAccept;
+
+  /// No description provided for @knockRequestsDecline.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline'**
+  String get knockRequestsDecline;
+
+  /// No description provided for @knockRequestsDeclineAndBan.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline and ban'**
+  String get knockRequestsDeclineAndBan;
+
+  /// No description provided for @knockRequestsAcceptFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not accept {name}\'s request'**
+  String knockRequestsAcceptFailed(String name);
+
+  /// No description provided for @knockRequestsDeclineFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not decline {name}\'s request'**
+  String knockRequestsDeclineFailed(String name);
+
+  /// No description provided for @knockRequestsBanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not decline and ban {name}'**
+  String knockRequestsBanFailed(String name);
+
+  /// No description provided for @knockRequestsNoLongerPending.
+  ///
+  /// In en, this message translates to:
+  /// **'The request was withdrawn or already answered'**
+  String get knockRequestsNoLongerPending;
+
+  /// No description provided for @knockRequestsDeclineTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline {name}\'s request?'**
+  String knockRequestsDeclineTitle(String name);
+
+  /// No description provided for @knockRequestsDeclineDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'They can ask to join again later.'**
+  String get knockRequestsDeclineDescription;
+
+  /// No description provided for @knockRequestsBanTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline and ban {name}?'**
+  String knockRequestsBanTitle(String name);
+
+  /// No description provided for @knockRequestsBanDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'They can neither join nor ask to join again until they are unbanned.'**
+  String get knockRequestsBanDescription;
+
+  /// No description provided for @knockRequestsReasonHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Visible to them and to the room\'s members'**
+  String get knockRequestsReasonHelp;
+
+  /// No description provided for @knockRequestsBannerOne.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} asks to join this room'**
+  String knockRequestsBannerOne(String name);
+
+  /// No description provided for @knockRequestsBannerMany.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} people ask to join this room'**
+  String knockRequestsBannerMany(int count);
+
+  /// No description provided for @knockRequestsView.
+  ///
+  /// In en, this message translates to:
+  /// **'View'**
+  String get knockRequestsView;
+
+  /// No description provided for @knockRequestsDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get knockRequestsDismiss;
+
+  /// No description provided for @knockDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask to join {roomName}'**
+  String knockDialogTitle(String roomName);
+
+  /// No description provided for @knockDialogDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'The room\'s members decide whether to let you in. Until then you can withdraw the request.'**
+  String get knockDialogDescription;
+
+  /// No description provided for @knockDialogReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Message (optional)'**
+  String get knockDialogReason;
+
+  /// No description provided for @knockDialogReasonHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Visible to the room\'s members'**
+  String get knockDialogReasonHelp;
+
+  /// No description provided for @knockDialogSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send request'**
+  String get knockDialogSend;
+
+  /// No description provided for @knockFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not ask to join'**
+  String get knockFailed;
+
+  /// No description provided for @knockPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Request sent, waiting for approval'**
+  String get knockPending;
+
+  /// No description provided for @knockAccepted.
+  ///
+  /// In en, this message translates to:
+  /// **'Your request was accepted'**
+  String get knockAccepted;
+
+  /// No description provided for @knockDeclined.
+  ///
+  /// In en, this message translates to:
+  /// **'Your request was declined'**
+  String get knockDeclined;
+
+  /// No description provided for @knockBanned.
+  ///
+  /// In en, this message translates to:
+  /// **'You are banned from this room'**
+  String get knockBanned;
+
+  /// No description provided for @knockWithdraw.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw'**
+  String get knockWithdraw;
+
+  /// No description provided for @knockWithdrawFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not withdraw the request'**
+  String get knockWithdrawFailed;
+
+  /// No description provided for @knockAskAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask again'**
+  String get knockAskAgain;
+
+  /// No description provided for @newRoomJoinRule.
+  ///
+  /// In en, this message translates to:
+  /// **'Who can join'**
+  String get newRoomJoinRule;
 }
 
 class _AppLocalizationsDelegate

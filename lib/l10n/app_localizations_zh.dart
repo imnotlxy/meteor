@@ -2801,7 +2801,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get newRoomPublishSubtitle =>
-      'Private rooms are invite-only by default.';
+      'Lets people find the room in the directory';
 
   @override
   String get newRoomEncrypt => 'Encrypt messages';
@@ -4986,6 +4986,134 @@ class AppLocalizationsZh extends AppLocalizations {
   String rolesThresholdFailed(String permission) {
     return 'Could not change “$permission”';
   }
+
+  @override
+  String get knockRequestsTitle => 'Requests to join';
+
+  @override
+  String get knockRequestsEmpty => 'No pending requests to join';
+
+  @override
+  String knockRequestsPendingCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pending',
+      one: '1 pending',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get knockRequestsAccept => 'Accept';
+
+  @override
+  String get knockRequestsDecline => 'Decline';
+
+  @override
+  String get knockRequestsDeclineAndBan => 'Decline and ban';
+
+  @override
+  String knockRequestsAcceptFailed(String name) {
+    return 'Could not accept $name\'s request';
+  }
+
+  @override
+  String knockRequestsDeclineFailed(String name) {
+    return 'Could not decline $name\'s request';
+  }
+
+  @override
+  String knockRequestsBanFailed(String name) {
+    return 'Could not decline and ban $name';
+  }
+
+  @override
+  String get knockRequestsNoLongerPending =>
+      'The request was withdrawn or already answered';
+
+  @override
+  String knockRequestsDeclineTitle(String name) {
+    return 'Decline $name\'s request?';
+  }
+
+  @override
+  String get knockRequestsDeclineDescription =>
+      'They can ask to join again later.';
+
+  @override
+  String knockRequestsBanTitle(String name) {
+    return 'Decline and ban $name?';
+  }
+
+  @override
+  String get knockRequestsBanDescription =>
+      'They can neither join nor ask to join again until they are unbanned.';
+
+  @override
+  String get knockRequestsReasonHelp =>
+      'Visible to them and to the room\'s members';
+
+  @override
+  String knockRequestsBannerOne(String name) {
+    return '$name asks to join this room';
+  }
+
+  @override
+  String knockRequestsBannerMany(int count) {
+    return '$count people ask to join this room';
+  }
+
+  @override
+  String get knockRequestsView => 'View';
+
+  @override
+  String get knockRequestsDismiss => 'Dismiss';
+
+  @override
+  String knockDialogTitle(String roomName) {
+    return 'Ask to join $roomName';
+  }
+
+  @override
+  String get knockDialogDescription =>
+      'The room\'s members decide whether to let you in. Until then you can withdraw the request.';
+
+  @override
+  String get knockDialogReason => 'Message (optional)';
+
+  @override
+  String get knockDialogReasonHelp => 'Visible to the room\'s members';
+
+  @override
+  String get knockDialogSend => 'Send request';
+
+  @override
+  String get knockFailed => 'Could not ask to join';
+
+  @override
+  String get knockPending => 'Request sent, waiting for approval';
+
+  @override
+  String get knockAccepted => 'Your request was accepted';
+
+  @override
+  String get knockDeclined => 'Your request was declined';
+
+  @override
+  String get knockBanned => 'You are banned from this room';
+
+  @override
+  String get knockWithdraw => 'Withdraw';
+
+  @override
+  String get knockWithdrawFailed => 'Could not withdraw the request';
+
+  @override
+  String get knockAskAgain => 'Ask again';
+
+  @override
+  String get newRoomJoinRule => 'Who can join';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -7669,7 +7797,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get newRoomPublish => '发布到房间目录';
 
   @override
-  String get newRoomPublishSubtitle => '私有房间默认仅限邀请加入。';
+  String get newRoomPublishSubtitle => '让其他人能在房间目录中找到此房间';
 
   @override
   String get newRoomEncrypt => '加密消息';
@@ -9760,4 +9888,121 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String rolesThresholdFailed(String permission) {
     return '无法更改“$permission”';
   }
+
+  @override
+  String get knockRequestsTitle => '加入申请';
+
+  @override
+  String get knockRequestsEmpty => '没有待处理的加入申请';
+
+  @override
+  String knockRequestsPendingCount(int count) {
+    return '$count 个待处理';
+  }
+
+  @override
+  String get knockRequestsAccept => '批准';
+
+  @override
+  String get knockRequestsDecline => '拒绝';
+
+  @override
+  String get knockRequestsDeclineAndBan => '拒绝并封禁';
+
+  @override
+  String knockRequestsAcceptFailed(String name) {
+    return '无法批准 $name 的申请';
+  }
+
+  @override
+  String knockRequestsDeclineFailed(String name) {
+    return '无法拒绝 $name 的申请';
+  }
+
+  @override
+  String knockRequestsBanFailed(String name) {
+    return '无法拒绝并封禁 $name';
+  }
+
+  @override
+  String get knockRequestsNoLongerPending => '该申请已被撤回或已被处理';
+
+  @override
+  String knockRequestsDeclineTitle(String name) {
+    return '拒绝 $name 的加入申请？';
+  }
+
+  @override
+  String get knockRequestsDeclineDescription => '对方之后仍可再次申请加入。';
+
+  @override
+  String knockRequestsBanTitle(String name) {
+    return '拒绝并封禁 $name？';
+  }
+
+  @override
+  String get knockRequestsBanDescription => '在解除封禁之前，对方既不能加入，也不能再次申请。';
+
+  @override
+  String get knockRequestsReasonHelp => '对方和房间成员都能看到';
+
+  @override
+  String knockRequestsBannerOne(String name) {
+    return '$name 申请加入此房间';
+  }
+
+  @override
+  String knockRequestsBannerMany(int count) {
+    return '$count 人申请加入此房间';
+  }
+
+  @override
+  String get knockRequestsView => '查看';
+
+  @override
+  String get knockRequestsDismiss => '关闭';
+
+  @override
+  String knockDialogTitle(String roomName) {
+    return '申请加入“$roomName”';
+  }
+
+  @override
+  String get knockDialogDescription => '房间成员会决定是否让你加入。在此之前，你可以随时撤回申请。';
+
+  @override
+  String get knockDialogReason => '附言（可选）';
+
+  @override
+  String get knockDialogReasonHelp => '房间成员都能看到';
+
+  @override
+  String get knockDialogSend => '发送申请';
+
+  @override
+  String get knockFailed => '无法申请加入';
+
+  @override
+  String get knockPending => '已申请，等待批准';
+
+  @override
+  String get knockAccepted => '你的申请已获批准';
+
+  @override
+  String get knockDeclined => '你的申请被拒绝了';
+
+  @override
+  String get knockBanned => '你已被此房间封禁';
+
+  @override
+  String get knockWithdraw => '撤回';
+
+  @override
+  String get knockWithdrawFailed => '无法撤回申请';
+
+  @override
+  String get knockAskAgain => '再次申请';
+
+  @override
+  String get newRoomJoinRule => '谁可以加入';
 }

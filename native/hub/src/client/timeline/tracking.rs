@@ -14,6 +14,7 @@ use super::{
 use crate::client::{
     backwards_pagination::BackwardsPagination,
     handled_events::HandledEvents,
+    knock_requests,
     pinned_messages::{self, pinned_event_id_set},
     reaction_shortcodes::{resolve_reaction_shortcodes, subscribe_to_resolved_shortcodes},
     redactions::resolve_redactions,
@@ -396,6 +397,8 @@ pub(super) async fn track_timeline(
         )
     });
     let typing_follower = is_live_main.then(|| typing::follow_room_typing(&room));
+    let knock_requests_follower =
+        is_live_main.then(|| knock_requests::follow_room_knock_requests(&room));
     let room_timeline = Arc::new(RoomTimelineState {
         timeline,
         handled_events,
@@ -418,6 +421,7 @@ pub(super) async fn track_timeline(
         subscription,
         pinned_messages_subscription,
         typing_follower: std::sync::Mutex::new(typing_follower),
+        knock_requests_follower: std::sync::Mutex::new(knock_requests_follower),
     });
     // The SDK also downloads missing keys from backup on its own, but only
     // logs failures; doing it here lets the chat explain why messages stay

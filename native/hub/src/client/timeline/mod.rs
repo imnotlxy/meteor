@@ -31,8 +31,8 @@ pub(super) use tracking::track_live_timeline_for_test;
 
 use self::reconnect::CarriedHistory;
 use super::{
-    backwards_pagination::BackwardsPagination, handled_events::HandledEvents, pinned_messages,
-    typing,
+    backwards_pagination::BackwardsPagination, handled_events::HandledEvents, knock_requests,
+    pinned_messages, typing,
 };
 use crate::dto::ChatMessageData;
 use crate::error::{HubError, HubResult};
@@ -173,6 +173,8 @@ pub(super) struct RoomTimelineState {
     pinned_messages_subscription: Option<JoinHandle<()>>,
     /// Typing is room-wide too, so only the main timeline follows it.
     typing_follower: std::sync::Mutex<Option<Arc<typing::TypingFollower>>>,
+    /// Requests to join are room-wide as well.
+    knock_requests_follower: std::sync::Mutex<Option<Arc<knock_requests::KnockRequestsFollower>>>,
 }
 
 impl RoomTimelineState {
@@ -197,6 +199,10 @@ impl RoomTimelineState {
         // Released rather than aborted: a rebuilt timeline or an open in
         // progress may share the follower.
         self.typing_follower
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        self.knock_requests_follower
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();

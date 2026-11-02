@@ -13,7 +13,9 @@ use super::{
     timeline::{TimelineTarget, cached_latest_event_id, remove_room_timeline, try_ensure_timeline},
     unread_marks::{forget_unread_mark_writes, write_unread_mark},
 };
-use crate::dto::{CreatedRoomData, InviterData, RoomDetailsData, RoomSummaryData};
+use crate::dto::{
+    CreatedRoomData, InviterData, JoinRuleData, NewRoomAccessData, RoomDetailsData, RoomSummaryData,
+};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::{
@@ -34,6 +36,7 @@ use matrix_sdk::{
             receipt::{ReceiptThread, ReceiptType as ReceiptEventType},
             room::{
                 encryption::RoomEncryptionEventContent,
+                join_rules::{JoinRule, RoomJoinRulesEventContent},
                 member::{MembershipState, RoomMemberEventContent},
             },
         },
@@ -561,10 +564,23 @@ pub async fn create_group_room(
     topic: Option<String>,
     room_alias_name: Option<String>,
     invite_user_ids: Vec<String>,
-    is_public: bool,
+    access: NewRoomAccessData,
     is_encrypted: bool,
     parent_space_id: Option<String>,
 ) -> HubResult<CreatedRoomData> {
+    let NewRoomAccessData {
+        join_rule,
+        publish_in_directory,
+    } = access;
+    let knocks = match join_rule {
+        JoinRuleData::Public | JoinRuleData::Invite => false,
+        JoinRuleData::Knock => true,
+        JoinRuleData::Restricted | JoinRuleData::KnockRestricted | JoinRuleData::Other => {
+            return Err(HubError::invalid(
+                "New rooms are open to anyone, invite-only, or ask to join",
+            ));
+        }
+    };
     let name = name.trim();
     if name.is_empty() {
         return Err("Room name cannot be empty".into());
@@ -597,16 +613,24 @@ pub async fn create_group_room(
         })
         .collect::<Result<Vec<_>, _>>()?;
     request.is_direct = false;
-    request.preset = Some(if is_public {
+    request.preset = Some(if join_rule == JoinRuleData::Public {
         RoomPreset::PublicChat
     } else {
         RoomPreset::PrivateChat
     });
-    request.visibility = if is_public {
+    request.visibility = if publish_in_directory {
         Visibility::Public
     } else {
         Visibility::Private
     };
+    if knocks {
+        request.initial_state.push(
+            InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(
+                JoinRule::Knock,
+            ))
+            .to_raw_any(),
+        );
+    }
     if is_encrypted {
         request.initial_state.push(
             InitialStateEvent::with_empty_state_key(

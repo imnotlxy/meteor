@@ -41,6 +41,10 @@ class _FakeNative extends MeteorNative {
       ok: true,
       error: null,
       json: switch (name) {
+        'knock_requests' => jsonEncode({
+          'roomId': _roomId,
+          'requests': <Object>[],
+        }),
         'pinned_messages' => jsonEncode({
           'roomId': _roomId,
           'canPin': false,

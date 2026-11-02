@@ -107,6 +107,10 @@ class _FakeNative extends MeteorNative {
             'canEditAvatar': permissions.avatar,
           },
         }),
+        'knock_requests' => jsonEncode({
+          'roomId': _roomId,
+          'requests': <Object>[],
+        }),
         _ => null,
       },
       bytes: null,

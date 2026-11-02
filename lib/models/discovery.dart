@@ -1,4 +1,5 @@
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/space.dart';
 
 /// A public room or space returned by the room directory, or the room an
 /// entered address points to.
@@ -8,7 +9,13 @@ class DiscoverRoomEntry {
   final String alias;
   final String? avatarUrl;
   final bool isSpace;
-  final bool isJoined;
+
+  /// The user's own membership, as far as this client knows it.
+  final SpaceRoomMembership membership;
+
+  /// [SpaceJoinRule.unknown] for an address that could not be previewed.
+  final SpaceJoinRule joinRule;
+  final SpaceJoinAction joinAction;
 
   const DiscoverRoomEntry({
     required this.roomId,
@@ -16,8 +23,17 @@ class DiscoverRoomEntry {
     required this.alias,
     this.avatarUrl,
     this.isSpace = false,
-    this.isJoined = false,
+    this.membership = SpaceRoomMembership.none,
+    this.joinRule = SpaceJoinRule.unknown,
+    this.joinAction = SpaceJoinAction.join,
   });
+
+  bool get isJoined => membership == SpaceRoomMembership.joined;
+
+  /// Entering takes an accepted request to join rather than a plain join.
+  bool get asksToJoin =>
+      joinAction == SpaceJoinAction.knock ||
+      joinAction == SpaceJoinAction.joinOrKnock;
 
   factory DiscoverRoomEntry.fromJson(JsonMap json) {
     return DiscoverRoomEntry(
@@ -26,7 +42,15 @@ class DiscoverRoomEntry {
       alias: json.string('alias'),
       avatarUrl: json.stringOrNull('avatarUrl'),
       isSpace: json.boolean('isSpace'),
-      isJoined: json.boolean('isJoined'),
+      membership: enumFromJson(
+        SpaceRoomMembership.values,
+        json.string('membership'),
+      ),
+      joinRule: enumFromJson(SpaceJoinRule.values, json.string('joinRule')),
+      joinAction: enumFromJson(
+        SpaceJoinAction.values,
+        json.string('joinAction'),
+      ),
     );
   }
 }

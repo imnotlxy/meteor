@@ -1,17 +1,22 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 /// Discover page for finding public rooms and spaces from Matrix room
-/// directories, or joining one by its address or ID.
+/// directories, or joining one by its address or ID. Rooms that only let
+/// people in on request can be asked to join; the request's progress shows
+/// in place as sync reports it, and it can be withdrawn.
 ///
 /// Joining a space pops the page with the joined [SpaceRoom], so the caller
 /// can show it in the spaces pane; joined rooms keep the page open.
@@ -30,11 +35,19 @@ class DiscoverPage extends StatefulWidget {
   @visibleForTesting
   final Future<DiscoverRoomEntry?> Function(String query) lookupRoomAddress;
 
+  @visibleForTesting
+  final KnockRoom knockRoom;
+
+  @visibleForTesting
+  final OwnKnocks Function() ownKnocks;
+
   const DiscoverPage({
     super.key,
     this.spacesOnly = false,
     this.discoverRooms = Hub.discoverRooms,
     this.lookupRoomAddress = Hub.lookupRoomAddress,
+    this.knockRoom = Hub.knockRoom,
+    this.ownKnocks = OwnKnocks.new,
   });
 
   @override
@@ -47,6 +60,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   Timer? _debounce;
   late final FocusNode _homeserverFocusNode;
   final _search = roomSearchController();
+  late final OwnKnocks _ownKnocks;
 
   /// The inputs of the latest search; text field notifications without a
   /// change (focus, selection) must not restart it.
@@ -63,6 +77,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     super.initState();
     _homeserverController = TextEditingController();
     _queryController = TextEditingController();
+    _ownKnocks = widget.ownKnocks();
     _homeserverFocusNode = FocusNode()
       ..addListener(() {
         if (!_homeserverFocusNode.hasFocus) {
@@ -78,6 +93,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   void dispose() {
     _debounce?.cancel();
     _search.dispose();
+    _ownKnocks.dispose();
     _homeserverFocusNode.dispose();
     _homeserverController.dispose();
     _queryController.dispose();
@@ -154,10 +170,31 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _joinedIdentifiers.add(identifier);
       if (joinedRoomId != null) {
         _joinedIdentifiers.add(joinedRoomId);
+        _ownKnocks.joined(joinedRoomId);
       }
     });
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(context.l10n.discoverJoinedRoom)));
+  }
+
+  Future<void> _askToJoin(DiscoverRoomEntry room) async {
+    final outcome = await showKnockDialog(
+      context,
+      room: room,
+      roomIdOrAlias: _joinIdentifier(room),
+      knock: widget.knockRoom,
+    );
+    if (!mounted || outcome == null) {
+      return;
+    }
+    _ownKnocks.knocked(outcome);
+    if (outcome.outcome == JoinSpaceRoomOutcome.joined) {
+      if (room.isSpace) {
+        _openSpace(room, outcome.roomId);
+        return;
+      }
+      setState(() => _joinedIdentifiers.add(outcome.roomId));
+    }
   }
 
   void _openSpace(DiscoverRoomEntry space, String roomId) {
@@ -260,7 +297,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
             const SizedBox(height: 12),
             Expanded(
               child: ListenableBuilder(
-                listenable: _search,
+                listenable: Listenable.merge([_search, _ownKnocks]),
                 builder: (context, _) => _buildResults(l10n),
               ),
             ),
@@ -291,6 +328,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
               final item = results[index];
               final identifier = _joinIdentifier(item);
               final isJoining = _pendingJoinIdentifiers.contains(identifier);
+              final isJoined =
+                  _ownKnocks.membershipOf(item) == SpaceRoomMembership.joined ||
+                  _joinedIdentifiers.contains(item.roomId) ||
+                  _joinedIdentifiers.contains(identifier);
+              final knockStatus = isJoined
+                  ? OwnKnockStatus.none
+                  : _ownKnocks.statusOf(item);
+              final statusLabel = ownKnockStatusLabel(l10n, knockStatus);
+              final withdrawFailure = _ownKnocks.withdrawFailureOf(item);
               return ListTile(
                 leading: Avatar(
                   name: item.name,
@@ -298,19 +344,34 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   isSpace: item.isSpace,
                 ),
                 title: Text(item.name),
-                subtitle: Text(
-                  item.isSpace
-                      ? l10n.discoverSpaceSubtitle(item.alias)
-                      : item.alias,
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.isSpace
+                          ? l10n.discoverSpaceSubtitle(item.alias)
+                          : item.alias,
+                    ),
+                    if (statusLabel != null) Text(statusLabel),
+                    if (withdrawFailure != null)
+                      InlineError(
+                        hubErrorMessage(
+                          l10n,
+                          l10n.knockWithdrawFailed,
+                          withdrawFailure,
+                        ),
+                      ),
+                  ],
                 ),
                 trailing: _JoinButton(
-                  isJoining: isJoining,
-                  isJoined:
-                      item.isJoined ||
-                      _joinedIdentifiers.contains(item.roomId) ||
-                      _joinedIdentifiers.contains(identifier),
+                  isJoining: isJoining || _ownKnocks.isBusy(item),
+                  isJoined: isJoined,
                   isSpace: item.isSpace,
+                  asksToJoin: item.asksToJoin,
+                  knockStatus: knockStatus,
                   onJoin: () => _joinRoom(item),
+                  onAskToJoin: () => unawaited(_askToJoin(item)),
+                  onWithdraw: () => unawaited(_ownKnocks.withdraw(item)),
                   onOpen: () => _openSpace(item, item.roomId),
                 ),
               );
@@ -322,19 +383,29 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 }
 
-/// Joins a directory entry; an already joined space can be opened instead.
+/// Joins a directory entry, or asks to join one that only lets people in on
+/// request; a pending request can be withdrawn, and an already joined space
+/// can be opened instead.
 class _JoinButton extends StatelessWidget {
   final bool isJoining;
   final bool isJoined;
   final bool isSpace;
+  final bool asksToJoin;
+  final OwnKnockStatus knockStatus;
   final VoidCallback onJoin;
+  final VoidCallback onAskToJoin;
+  final VoidCallback onWithdraw;
   final VoidCallback onOpen;
 
   const _JoinButton({
     required this.isJoining,
     required this.isJoined,
     required this.isSpace,
+    required this.asksToJoin,
+    required this.knockStatus,
     required this.onJoin,
+    required this.onAskToJoin,
+    required this.onWithdraw,
     required this.onOpen,
   });
 
@@ -346,14 +417,33 @@ class _JoinButton extends StatelessWidget {
           ? OutlinedButton(onPressed: onOpen, child: Text(l10n.discoverOpen))
           : FilledButton(onPressed: null, child: Text(l10n.discoverJoined));
     }
-    return FilledButton(
-      onPressed: isJoining ? null : onJoin,
-      child: isJoining
-          ? const SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Text(l10n.discoverJoin),
+    const spinner = SizedBox.square(
+      dimension: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
     );
+    return switch (knockStatus) {
+      OwnKnockStatus.pending => OutlinedButton(
+        onPressed: isJoining ? null : onWithdraw,
+        child: isJoining ? spinner : Text(l10n.knockWithdraw),
+      ),
+      OwnKnockStatus.banned => FilledButton(
+        onPressed: null,
+        child: Text(l10n.discoverJoin),
+      ),
+      OwnKnockStatus.declined => FilledButton(
+        onPressed: isJoining ? null : onAskToJoin,
+        child: Text(l10n.knockAskAgain),
+      ),
+      OwnKnockStatus.none when asksToJoin => FilledButton(
+        onPressed: isJoining ? null : onAskToJoin,
+        child: Text(l10n.spaceRoomAskToJoin),
+      ),
+      OwnKnockStatus.none ||
+      OwnKnockStatus.accepted ||
+      OwnKnockStatus.invited => FilledButton(
+        onPressed: isJoining ? null : onJoin,
+        child: isJoining ? spinner : Text(l10n.discoverJoin),
+      ),
+    };
   }
 }

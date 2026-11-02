@@ -47,6 +47,7 @@ import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/encryption_page.dart';
+import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/forward_message_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
@@ -916,6 +917,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   selection: _pinnedBannerSelection,
                   onTap: _showNextPinnedMessage,
                   onViewAll: () => unawaited(_openPinnedMessages()),
+                ),
+              if (!_isThread)
+                KnockRequestsBanner(
+                  key: ValueKey('knock-requests-${widget.roomId}'),
+                  roomId: widget.roomId,
                 ),
               Expanded(
                 child: _hasTimelineOpenFailed && _messages.isEmpty

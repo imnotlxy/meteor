@@ -16,6 +16,7 @@ class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
 
   int createCalls = 0;
+  Map<String, Object?>? createArgs;
 
   @override
   Stream<NativeEvent> get events => const Stream.empty();
@@ -26,7 +27,10 @@ class _FakeNative extends MeteorNative {
     Map<String, Object?> args = const {},
     Uint8List? payload,
   ]) async {
-    if (name == 'create_room') createCalls++;
+    if (name == 'create_room') {
+      createCalls++;
+      createArgs = args;
+    }
     final json = switch (name) {
       'create_room' => jsonEncode({
         'roomId': '!new:localhost',
@@ -79,5 +83,45 @@ void main() {
       find.text('The room was created, but it could not be added to Club'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a room can let people ask to join and be listed', (
+    tester,
+  ) async {
+    final native = _FakeNative();
+    MeteorNative.instanceForTesting = native;
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(
+      AppSettingsScope(
+        controller: settings,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const NewRoomPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final publish = find.widgetWithText(
+      SwitchListTile,
+      'Publish in room directory',
+    );
+    expect(tester.widget<SwitchListTile>(publish).onChanged, isNull);
+
+    await tester.enterText(find.byType(TextField).first, 'Book club');
+    await tester.ensureVisible(find.text('Ask to join'));
+    await tester.tap(find.text('Ask to join'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(publish);
+    await tester.tap(publish);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Create Room'));
+    await tester.tap(find.text('Create Room'));
+    await tester.pumpAndSettle();
+
+    expect(native.createArgs, containsPair('joinRule', 'knock'));
+    expect(native.createArgs, containsPair('publishInDirectory', true));
   });
 }

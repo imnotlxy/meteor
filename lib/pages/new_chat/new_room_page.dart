@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/room_security.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -29,7 +30,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
   Timer? _searchDebounce;
   final _search = userSearchController();
   final List<DirectChatUserEntry> _invitees = [];
-  bool _isPublic = false;
+  RoomJoinRule _joinRule = RoomJoinRule.invite;
+  bool _publishInDirectory = false;
   bool _isEncrypted = true;
   bool _isCreating = false;
 
@@ -106,7 +108,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
         topic: _optionalText(_topicController),
         roomAliasName: _optionalText(_aliasController),
         inviteUserIds: _invitees.map((invitee) => invitee.mxid).toList(),
-        isPublic: _isPublic,
+        joinRule: _joinRule,
+        publishInDirectory: _publishInDirectory,
         isEncrypted: _isEncrypted,
         parentSpaceId: widget.parentSpace?.roomId,
       );
@@ -195,17 +198,26 @@ class _NewRoomPageState extends State<NewRoomPage> {
                 alignLabelWithHint: true,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+            _JoinRuleChoice(
+              joinRule: _joinRule,
+              onChanged: (joinRule) => setState(() {
+                _joinRule = joinRule;
+                if (joinRule == RoomJoinRule.invite) {
+                  _publishInDirectory = false;
+                }
+              }),
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(l10n.newRoomPublish),
               subtitle: Text(l10n.newRoomPublishSubtitle),
-              value: _isPublic,
-              onChanged: (value) {
-                setState(() {
-                  _isPublic = value;
-                });
-              },
+              value: _publishInDirectory,
+              // Nobody found through the directory could get into an
+              // invite-only room.
+              onChanged: _joinRule == RoomJoinRule.invite
+                  ? null
+                  : (value) => setState(() => _publishInDirectory = value),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -249,6 +261,63 @@ class _NewRoomPageState extends State<NewRoomPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Who may join the new room: only invited people, anyone who asks and is
+/// let in by a member, or anyone.
+class _JoinRuleChoice extends StatelessWidget {
+  final RoomJoinRule joinRule;
+  final ValueChanged<RoomJoinRule> onChanged;
+
+  const _JoinRuleChoice({required this.joinRule, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final options = [
+      (
+        RoomJoinRule.invite,
+        l10n.roomSecurityJoinInvite,
+        l10n.roomSecurityJoinInviteHelp,
+      ),
+      (
+        RoomJoinRule.knock,
+        l10n.roomSecurityJoinKnock,
+        l10n.roomSecurityJoinKnockHelp,
+      ),
+      (
+        RoomJoinRule.public,
+        l10n.roomSecurityJoinPublic,
+        l10n.roomSecurityJoinPublicHelp,
+      ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l10n.newRoomJoinRule,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        RadioGroup<RoomJoinRule>(
+          groupValue: joinRule,
+          onChanged: (value) {
+            if (value != null) onChanged(value);
+          },
+          child: Column(
+            children: [
+              for (final (rule, title, help) in options)
+                RadioListTile<RoomJoinRule>(
+                  contentPadding: EdgeInsets.zero,
+                  value: rule,
+                  title: Text(title),
+                  subtitle: Text(help),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

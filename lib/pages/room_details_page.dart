@@ -9,6 +9,8 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/invite_users_page.dart';
+import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';
+import 'package:meteor/pages/knock_requests/knock_requests_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/pages/room_roles/room_roles_page.dart';
 import 'package:meteor/pages/room_security/room_security_page.dart';
@@ -52,6 +54,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   int _latestDetailsRequest = 0;
   late final StreamSubscription<RoomNotificationMode> _notificationModeUpdates;
   late final StreamSubscription<String> _stateChanges;
+  late final KnockRequestsController _knockRequests;
 
   @override
   void initState() {
@@ -61,6 +64,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     _stateChanges = HubEvents.roomDetailsChanged
         .where((roomId) => roomId == widget.roomId)
         .listen((_) => unawaited(_requestDetails()));
+    _knockRequests = KnockRequestsController(widget.roomId);
     _requestDetails();
   }
 
@@ -68,6 +72,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   void dispose() {
     unawaited(_notificationModeUpdates.cancel());
     unawaited(_stateChanges.cancel());
+    _knockRequests.dispose();
     super.dispose();
   }
 
@@ -149,6 +154,16 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (context) => RoomMediaGridPage(roomId: widget.roomId),
+        ),
+      ),
+    );
+  }
+
+  void _openKnockRequests() {
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => KnockRequestsPage(roomId: widget.roomId),
         ),
       ),
     );
@@ -275,6 +290,21 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             title: l10n.roomDetailsMembers,
             subtitle: l10n.roomDetailsMemberCount(details.joinedMembersCount),
             onTap: _openMembers,
+          ),
+          ListenableBuilder(
+            listenable: _knockRequests,
+            builder: (context, _) {
+              final count = _knockRequests.requests.length;
+              if (count == 0) {
+                return const SizedBox.shrink();
+              }
+              return _NavigationTile(
+                icon: Icons.person_search_outlined,
+                title: l10n.knockRequestsTitle,
+                subtitle: l10n.knockRequestsPendingCount(count),
+                onTap: _openKnockRequests,
+              );
+            },
           ),
           _NavigationTile(
             icon: Icons.photo_library_outlined,

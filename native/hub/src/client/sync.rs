@@ -9,6 +9,7 @@
 
 use super::{
     describe_error,
+    discovery::emit_own_membership_changes,
     room_members::forget_changed_members,
     room_profile::emit_room_details_changes,
     rooms::{request_room_list_refresh, retry_failed_read_receipts},
@@ -309,6 +310,7 @@ fn spawn_room_update_listener(
                         // they fetch the changed members.
                         forget_changed_members(&client, &updates);
                         emit_room_details_changes(&updates);
+                        emit_own_membership_changes(&client, &updates);
                         request_room_list_refresh();
                         retry_failed_read_receipts(false);
                     }

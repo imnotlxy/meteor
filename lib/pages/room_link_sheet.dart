@@ -4,9 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/space.dart';
+import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 typedef RoomLinkLookup = Future<DiscoverRoomEntry?> Function(
   String query, {
@@ -19,7 +22,9 @@ typedef RoomLinkJoin = Future<String> Function(
 });
 
 /// Bottom sheet for a link to a room the user is not in: previews the room
-/// and offers to join it through the servers the link names.
+/// and offers to join it through the servers the link names, or to ask to
+/// join a room that only lets people in on request. A request's progress
+/// shows in place as sync reports it, and it can be withdrawn.
 ///
 /// Resolves to the room once it is joined, so the caller can open it; a room
 /// the lookup finds joined already resolves right away.
@@ -28,13 +33,20 @@ Future<DiscoverRoomEntry?> showRoomLinkSheet(
   MatrixRoomLink link, {
   RoomLinkLookup lookup = Hub.lookupRoomAddress,
   RoomLinkJoin join = Hub.joinDiscoveredRoom,
+  KnockRoom knock = Hub.knockRoom,
+  OwnKnocks Function() ownKnocks = OwnKnocks.new,
 }) {
   return showModalBottomSheet<DiscoverRoomEntry>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (context) =>
-        _RoomLinkSheet(link: link, lookup: lookup, join: join),
+    builder: (context) => _RoomLinkSheet(
+      link: link,
+      lookup: lookup,
+      join: join,
+      knock: knock,
+      ownKnocks: ownKnocks,
+    ),
   );
 }
 
@@ -42,11 +54,15 @@ class _RoomLinkSheet extends StatefulWidget {
   final MatrixRoomLink link;
   final RoomLinkLookup lookup;
   final RoomLinkJoin join;
+  final KnockRoom knock;
+  final OwnKnocks Function() ownKnocks;
 
   const _RoomLinkSheet({
     required this.link,
     required this.lookup,
     required this.join,
+    required this.knock,
+    required this.ownKnocks,
   });
 
   @override
@@ -59,11 +75,25 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
   bool _isJoining = false;
   HubException? _joinError;
   ModalRoute<Object?>? _route;
+  late final OwnKnocks _ownKnocks;
 
   @override
   void initState() {
     super.initState();
+    _ownKnocks = widget.ownKnocks()..addListener(_onOwnKnocksChanged);
     unawaited(_lookUp());
+  }
+
+  @override
+  void dispose() {
+    _ownKnocks.dispose();
+    super.dispose();
+  }
+
+  void _onOwnKnocksChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   @override
@@ -106,6 +136,37 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
     });
   }
 
+  Future<void> _askToJoin(DiscoverRoomEntry room) async {
+    final link = widget.link;
+    final outcome = await showKnockDialog(
+      context,
+      room: room,
+      roomIdOrAlias: link.roomIdOrAlias,
+      via: link.via,
+      knock: widget.knock,
+    );
+    if (!mounted || outcome == null) {
+      return;
+    }
+    _ownKnocks.knocked(outcome);
+    if (outcome.outcome == JoinSpaceRoomOutcome.joined) {
+      _closeWith(_joinedEntry(outcome.roomId));
+    }
+  }
+
+  DiscoverRoomEntry _joinedEntry(String roomId) {
+    final room = _room;
+    final link = widget.link;
+    return DiscoverRoomEntry(
+      roomId: roomId,
+      name: room?.name ?? link.roomIdOrAlias,
+      alias: room?.alias ?? link.roomIdOrAlias,
+      avatarUrl: room?.avatarUrl,
+      isSpace: room?.isSpace ?? false,
+      membership: SpaceRoomMembership.joined,
+    );
+  }
+
   Future<void> _join() async {
     setState(() {
       _isJoining = true;
@@ -114,17 +175,7 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
     final link = widget.link;
     try {
       final roomId = await widget.join(link.roomIdOrAlias, via: link.via);
-      final room = _room;
-      _closeWith(
-        DiscoverRoomEntry(
-          roomId: roomId,
-          name: room?.name ?? link.roomIdOrAlias,
-          alias: room?.alias ?? link.roomIdOrAlias,
-          avatarUrl: room?.avatarUrl,
-          isSpace: room?.isSpace ?? false,
-          isJoined: true,
-        ),
-      );
+      _closeWith(_joinedEntry(roomId));
     } on HubException catch (error) {
       if (mounted) {
         setState(() {
@@ -145,6 +196,13 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
     final isSpace = room?.isSpace ?? false;
     final address = room == null || room.alias == name ? null : room.alias;
     final joinError = _joinError;
+    final knockStatus = room == null
+        ? OwnKnockStatus.none
+        : _ownKnocks.statusOf(room);
+    final statusLabel = ownKnockStatusLabel(l10n, knockStatus);
+    final withdrawFailure = room == null
+        ? null
+        : _ownKnocks.withdrawFailureOf(room);
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -203,22 +261,77 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
                   ),
                 ),
               ),
+            if (statusLabel != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  statusLabel,
+                  key: const ValueKey('room-link-knock-status'),
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodyMedium,
+                ),
+              ),
+            if (withdrawFailure != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: InlineError(
+                  hubErrorMessage(
+                    l10n,
+                    l10n.knockWithdrawFailed,
+                    withdrawFailure,
+                  ),
+                ),
+              ),
             const SizedBox(height: 20),
             SizedBox(
               width: double.infinity,
-              child: FilledButton(
-                onPressed: _isLookingUp || _isJoining ? null : _join,
-                child: _isLookingUp || _isJoining
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(l10n.discoverJoin),
-              ),
+              child: _buildAction(l10n, room, knockStatus),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildAction(
+    AppLocalizations l10n,
+    DiscoverRoomEntry? room,
+    OwnKnockStatus knockStatus,
+  ) {
+    const spinner = SizedBox.square(
+      dimension: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
+    if (_isLookingUp || _isJoining) {
+      return const FilledButton(onPressed: null, child: spinner);
+    }
+    if (room == null) {
+      return FilledButton(onPressed: _join, child: Text(l10n.discoverJoin));
+    }
+    final isBusy = _ownKnocks.isBusy(room);
+    return switch (knockStatus) {
+      OwnKnockStatus.pending => OutlinedButton(
+        onPressed: isBusy ? null : () => unawaited(_ownKnocks.withdraw(room)),
+        child: isBusy ? spinner : Text(l10n.knockWithdraw),
+      ),
+      OwnKnockStatus.banned => FilledButton(
+        onPressed: null,
+        child: Text(l10n.discoverJoin),
+      ),
+      OwnKnockStatus.declined => FilledButton(
+        onPressed: () => unawaited(_askToJoin(room)),
+        child: Text(l10n.knockAskAgain),
+      ),
+      OwnKnockStatus.none when room.asksToJoin => FilledButton(
+        onPressed: () => unawaited(_askToJoin(room)),
+        child: Text(l10n.spaceRoomAskToJoin),
+      ),
+      OwnKnockStatus.none ||
+      OwnKnockStatus.accepted ||
+      OwnKnockStatus.invited => FilledButton(
+        onPressed: _join,
+        child: Text(l10n.discoverJoin),
+      ),
+    };
   }
 }

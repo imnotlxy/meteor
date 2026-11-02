@@ -163,3 +163,12 @@ pub enum RoomMemberRoleData {
     Moderator,
     User,
 }
+
+/// Who may join a room made with `create_room`, and whether the room
+/// directory lists it.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRoomAccessData {
+    pub join_rule: super::JoinRuleData,
+    pub publish_in_directory: bool,
+}

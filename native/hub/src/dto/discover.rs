@@ -1,3 +1,6 @@
+use super::{
+    JoinSpaceRoomOutcomeData, SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomMembershipData,
+};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -8,7 +11,11 @@ pub struct DiscoverRoomData {
     pub alias: String,
     pub avatar_url: Option<String>,
     pub is_space: bool,
-    pub is_joined: bool,
+    /// The user's own membership, as far as this client knows it.
+    pub membership: SpaceRoomMembershipData,
+    /// `Unknown` for an address that could not be previewed.
+    pub join_rule: SpaceJoinRuleData,
+    pub join_action: SpaceJoinActionData,
 }
 
 /// What a link to a room or one of its events is built from: the alias to
@@ -19,4 +26,12 @@ pub struct RoomPermalinkData {
     pub room_id: String,
     pub alias: Option<String>,
     pub via: Vec<String>,
+}
+
+/// Where asking to join a room left the user.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnockOutcomeData {
+    pub room_id: String,
+    pub outcome: JoinSpaceRoomOutcomeData,
 }

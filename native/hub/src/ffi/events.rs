@@ -5,9 +5,10 @@ use super::runtime::post_event;
 #[cfg(test)]
 pub(crate) use super::runtime::posted_events_for_tests;
 use crate::dto::{
-    LoginResponse, PinnedMessagesData, RoomIdentityWarningsData, RoomKeyDownloadData,
-    RoomSummaryData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
-    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
+    RoomIdentityWarningsData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
+    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
+    UserPresenceData, VerificationStatusResponse,
 };
 use crate::error::ErrorCode;
 use serde::Serialize;
@@ -165,6 +166,18 @@ pub fn room_identity_warnings(warnings: &RoomIdentityWarningsData) {
 /// status shown for them is stale.
 pub fn user_identities_changed(changes: &UserIdentitiesChangedData) {
     emit("user_identities_changed", changes);
+}
+
+/// The pending requests to join a room whose live timeline is open; empty
+/// once the room stops accepting knocks or the user may no longer answer.
+pub fn knock_requests(knock_requests: &KnockRequestsData) {
+    emit("knock_requests", knock_requests);
+}
+
+/// The user's own membership of a room they are not joined to changed, e.g.
+/// a knock was accepted with an invite, declined, or withdrawn.
+pub fn own_membership_changed(membership: &OwnMembershipData) {
+    emit("own_membership_changed", membership);
 }
 
 pub fn pinned_messages(pinned_messages: &PinnedMessagesData) {

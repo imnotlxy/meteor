@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/space.dart';
 
 void main() {
   test('directory entries tell spaces and joined rooms apart', () {
@@ -9,11 +10,15 @@ void main() {
       'alias': '#club:localhost',
       'avatarUrl': null,
       'isSpace': true,
-      'isJoined': false,
+      'membership': 'knocked',
+      'joinRule': 'knock',
+      'joinAction': 'knock',
     });
 
     expect(entry.isSpace, isTrue);
     expect(entry.isJoined, isFalse);
+    expect(entry.membership, SpaceRoomMembership.knocked);
+    expect(entry.asksToJoin, isTrue);
     expect(entry.alias, '#club:localhost');
   });
 }

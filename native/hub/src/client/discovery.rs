@@ -13,13 +13,20 @@ use matrix_sdk::{
             user_directory::search_users::v3::Request as UserSearchRequest,
         },
         directory::{Filter, PublicRoomsChunk, RoomTypeFilter},
-        room::RoomType,
+        room::{JoinRuleKind, RoomType},
     },
 };
 use std::{future::Future, time::Duration};
 
-use super::{rooms::push_room_list_update_for_client, session::current_client};
-use crate::dto::{DirectChatUserData, DiscoverRoomData};
+use super::{
+    rooms::push_room_list_update_for_client,
+    session::{check_issuing_session, current_client},
+    spaces::{join_action, join_rule_data, membership_data},
+};
+use crate::dto::{
+    DirectChatUserData, DiscoverRoomData, JoinSpaceRoomOutcomeData, KnockOutcomeData,
+    OwnMembershipData, SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomMembershipData,
+};
 
 const DIRECTORY_PAGE_SIZE: u32 = 20;
 
@@ -101,7 +108,7 @@ async fn discover_rooms_with(
         .map(public_room_data)
         .filter(|room| room.is_space || !spaces_only)
         .collect();
-    mark_joined_rooms(client, &mut rooms);
+    mark_memberships(client, &mut rooms);
     Ok(rooms)
 }
 
@@ -139,7 +146,7 @@ async fn lookup_room_address_with(
     // Joining needs only the address, so it stays offered even when the room
     // cannot be previewed (offline, private, or another server's failure).
     let mut room = [preview.unwrap_or_else(|| bare_address_room(address))];
-    mark_joined_rooms(client, &mut room);
+    mark_memberships(client, &mut room);
     let [room] = room;
     room
 }
@@ -155,7 +162,9 @@ fn bare_address_room(address: &RoomOrAliasId) -> DiscoverRoomData {
         alias: address.to_string(),
         avatar_url: None,
         is_space: false,
-        is_joined: false,
+        membership: SpaceRoomMembershipData::None,
+        join_rule: SpaceJoinRuleData::Unknown,
+        join_action: SpaceJoinActionData::Join,
     }
 }
 
@@ -186,12 +195,16 @@ fn routing_servers(address: &RoomOrAliasId, via: &[String]) -> Vec<OwnedServerNa
     servers
 }
 
-fn mark_joined_rooms(client: &Client, rooms: &mut [DiscoverRoomData]) {
+/// The client's own record wins over what a directory or preview said, since
+/// sync keeps it current.
+fn mark_memberships(client: &Client, rooms: &mut [DiscoverRoomData]) {
     for room in rooms {
-        room.is_joined = RoomId::parse(&room.room_id)
+        if let Some(known) = RoomId::parse(&room.room_id)
             .ok()
             .and_then(|room_id| client.get_room(&room_id))
-            .is_some_and(|joined| joined.state() == RoomState::Joined);
+        {
+            room.membership = membership_data(Some(known.state()));
+        }
     }
 }
 
@@ -207,6 +220,145 @@ pub async fn join_discovered_room(room_id_or_alias: &str, via: &[String]) -> Hub
 
     push_room_list_update_for_client(&client).await;
     Ok(room.room_id().to_string())
+}
+
+/// Asks to join a room that only lets people in on request, with an optional
+/// note for the members who answer. With [`SpaceJoinActionData::JoinOrKnock`]
+/// joining is tried first, since members of the allowed spaces need no
+/// invite.
+pub async fn knock_discovered_room(
+    room_id_or_alias: &str,
+    via: &[String],
+    reason: Option<String>,
+    action: SpaceJoinActionData,
+) -> HubResult<KnockOutcomeData> {
+    let client = current_client().await?;
+    let room_id_or_alias = RoomOrAliasId::parse(room_id_or_alias.trim())
+        .map_err(|error| HubError::invalid(format!("Invalid room identifier: {error}")))?;
+    let server_names = routing_servers(&room_id_or_alias, via);
+    if action == SpaceJoinActionData::JoinOrKnock {
+        match client
+            .join_room_by_id_or_alias(room_id_or_alias.as_ref(), &server_names)
+            .await
+        {
+            Ok(room) => {
+                push_room_list_update_for_client(&client).await;
+                return Ok(KnockOutcomeData {
+                    room_id: room.room_id().to_string(),
+                    outcome: JoinSpaceRoomOutcomeData::Joined,
+                });
+            }
+            Err(error) if !is_join_refusal(&error) => {
+                return Err(HubError::sdk("Failed to join the room", &error));
+            }
+            Err(_) => {}
+        }
+    }
+    check_issuing_session()?;
+    let reason = reason
+        .map(|reason| reason.trim().to_owned())
+        .filter(|reason| !reason.is_empty());
+    let room = client
+        .knock(room_id_or_alias, reason, server_names)
+        .await
+        .map_err(|error| HubError::sdk("Failed to request to join", &error))?;
+    emit_own_membership(&room);
+    Ok(KnockOutcomeData {
+        room_id: room.room_id().to_string(),
+        outcome: JoinSpaceRoomOutcomeData::Knocked,
+    })
+}
+
+/// Whether the homeserver turned the join down because the user does not
+/// meet the room's conditions, which a request to join can still get past.
+/// Any other failure, such as a lost connection, is reported as it is: the
+/// join may even have gone through.
+fn is_join_refusal(error: &matrix_sdk::Error) -> bool {
+    use matrix_sdk::ruma::api::error::ErrorKind;
+    matches!(
+        error.client_api_error_kind(),
+        Some(
+            ErrorKind::Forbidden | ErrorKind::UnableToAuthorizeJoin | ErrorKind::UnableToGrantJoin
+        )
+    )
+}
+
+/// Withdraws a pending request to join, which leaves the room.
+pub async fn retract_knock(room_id: &str) -> HubResult<()> {
+    let client = current_client().await?;
+    let room_id = RoomId::parse(room_id)
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+    let room = client
+        .get_room(&room_id)
+        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    if room.state() != RoomState::Knocked {
+        return Err(HubError::invalid("There is no pending request to join"));
+    }
+    room.leave()
+        .await
+        .map_err(|error| HubError::sdk("Failed to withdraw the request to join", &error))?;
+    emit_own_membership(&room);
+    Ok(())
+}
+
+pub(super) fn emit_own_membership(room: &matrix_sdk::Room) {
+    crate::ffi::events::own_membership_changed(&OwnMembershipData {
+        room_id: room.room_id().to_string(),
+        membership: membership_data(Some(room.state())),
+    });
+}
+
+/// Tells Dart about rooms whose own membership sync changed: knocks
+/// answered, declined or withdrawn elsewhere, and rooms joined, including
+/// from another device. Joined rooms count only when the update carries the
+/// user's own member event, since nearly every sync updates some joined room.
+pub(super) fn emit_own_membership_changes(
+    client: &Client,
+    updates: &matrix_sdk::sync::RoomUpdates,
+) {
+    let own_user_id = client.user_id();
+    let joined = updates
+        .joined
+        .iter()
+        .filter(|(_, update)| {
+            own_user_id.is_some_and(|user_id| changes_own_membership(update, user_id))
+        })
+        .map(|(room_id, _)| room_id);
+    for room_id in updates
+        .left
+        .keys()
+        .chain(updates.invited.keys())
+        .chain(updates.knocked.keys())
+        .chain(joined)
+    {
+        if let Some(room) = client.get_room(room_id) {
+            emit_own_membership(&room);
+        }
+    }
+}
+
+fn changes_own_membership(
+    update: &matrix_sdk::sync::JoinedRoomUpdate,
+    own_user_id: &UserId,
+) -> bool {
+    let state_events = match &update.state {
+        matrix_sdk::sync::State::Before(events) | matrix_sdk::sync::State::After(events) => events,
+    };
+    let is_own_member_event = |event_type: Option<String>, state_key: Option<String>| {
+        event_type.as_deref() == Some("m.room.member")
+            && state_key.as_deref() == Some(own_user_id.as_str())
+    };
+    state_events.iter().any(|event| {
+        is_own_member_event(
+            event.get_field("type").ok().flatten(),
+            event.get_field("state_key").ok().flatten(),
+        )
+    }) || update.timeline.events.iter().any(|event| {
+        is_own_member_event(
+            event.raw().get_field("type").ok().flatten(),
+            event.raw().get_field("state_key").ok().flatten(),
+        )
+    })
 }
 
 /// Searches the user directory. An entered full user ID is looked up
@@ -338,6 +490,10 @@ async fn preview_room_address(
     let name = preview.name.unwrap_or_else(|| alias.clone());
     let avatar_url = preview.avatar_url.map(|url| url.to_string());
     let room_id = preview.room_id.to_string();
+    let join_rule = preview
+        .join_rule
+        .as_ref()
+        .map_or(SpaceJoinRuleData::Unknown, join_rule_data);
 
     Some(DiscoverRoomData {
         room_id,
@@ -345,7 +501,9 @@ async fn preview_room_address(
         alias,
         avatar_url,
         is_space: preview.room_type == Some(RoomType::Space),
-        is_joined: false,
+        membership: membership_data(preview.state),
+        join_rule,
+        join_action: join_action(join_rule),
     })
 }
 
@@ -358,6 +516,7 @@ fn public_room_data(room: &PublicRoomsChunk) -> DiscoverRoomData {
     let name = room.name.clone().unwrap_or_else(|| alias.clone());
     let avatar_url = room.avatar_url.as_ref().map(ToString::to_string);
     let room_id = room.room_id.to_string();
+    let join_rule = directory_join_rule(&room.join_rule);
 
     DiscoverRoomData {
         room_id,
@@ -365,7 +524,21 @@ fn public_room_data(room: &PublicRoomsChunk) -> DiscoverRoomData {
         alias,
         avatar_url,
         is_space: room.room_type == Some(RoomType::Space),
-        is_joined: false,
+        membership: SpaceRoomMembershipData::None,
+        join_rule,
+        join_action: join_action(join_rule),
+    }
+}
+
+fn directory_join_rule(join_rule: &JoinRuleKind) -> SpaceJoinRuleData {
+    match join_rule {
+        JoinRuleKind::Public => SpaceJoinRuleData::Public,
+        JoinRuleKind::Invite => SpaceJoinRuleData::Invite,
+        JoinRuleKind::Knock => SpaceJoinRuleData::Knock,
+        JoinRuleKind::Restricted => SpaceJoinRuleData::Restricted,
+        JoinRuleKind::KnockRestricted => SpaceJoinRuleData::KnockRestricted,
+        JoinRuleKind::Private => SpaceJoinRuleData::Private,
+        _ => SpaceJoinRuleData::Unknown,
     }
 }
 
@@ -376,6 +549,7 @@ mod tests {
         lookup_user_with, search_users_with,
     };
     use crate::client::test_homeserver::{Requests, routed_client_with_state};
+    use crate::dto::SpaceRoomMembershipData;
     use crate::error::ErrorCode;
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
@@ -514,7 +688,7 @@ mod tests {
             let room =
                 lookup_room_address_with(&client, &address(alias), &[], INTERACTIVE_DEADLINE).await;
             assert_eq!(room.room_id, "!club:localhost");
-            assert!(room.is_joined);
+            assert_eq!(room.membership, SpaceRoomMembershipData::Joined);
         }
         assert!(
             !requests
@@ -649,5 +823,99 @@ mod tests {
             .err();
         assert_eq!(error.map(|error| error.code), Some(ErrorCode::Server));
         assert_eq!(requests.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod membership_tests {
+    use super::{changes_own_membership, is_join_refusal};
+    use matrix_sdk::{
+        HttpError,
+        deserialized_responses::TimelineEvent,
+        reqwest::StatusCode,
+        ruma::{
+            api::{
+                client::uiaa::UiaaResponse,
+                error::{
+                    Error as ApiError, ErrorBody, ErrorKind, FromHttpResponseError,
+                    LimitExceededErrorData, StandardErrorBody,
+                },
+            },
+            serde::Raw,
+            user_id,
+        },
+        sync::{JoinedRoomUpdate, State},
+    };
+    use serde_json::{Value, json};
+
+    fn sdk_error(status: StatusCode, kind: ErrorKind) -> matrix_sdk::Error {
+        let api_error = ApiError::new(
+            status,
+            ErrorBody::Standard(StandardErrorBody::new(kind, "message".to_owned())),
+        );
+        matrix_sdk::Error::from(HttpError::from(FromHttpResponseError::Server(
+            UiaaResponse::MatrixError(api_error),
+        )))
+    }
+
+    #[test]
+    fn only_a_refused_join_falls_back_to_knocking() {
+        assert!(is_join_refusal(&sdk_error(
+            StatusCode::FORBIDDEN,
+            ErrorKind::Forbidden
+        )));
+        assert!(is_join_refusal(&sdk_error(
+            StatusCode::BAD_REQUEST,
+            ErrorKind::UnableToAuthorizeJoin
+        )));
+        assert!(!is_join_refusal(&sdk_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorKind::LimitExceeded(LimitExceededErrorData::new())
+        )));
+        assert!(!is_join_refusal(&sdk_error(
+            StatusCode::NOT_FOUND,
+            ErrorKind::NotFound
+        )));
+    }
+
+    fn member_event(state_key: &str) -> Value {
+        json!({
+            "type": "m.room.member",
+            "state_key": state_key,
+            "sender": state_key,
+            "event_id": "$member",
+            "origin_server_ts": 1,
+            "content": { "membership": "join" },
+        })
+    }
+
+    fn raw<T>(event: Value) -> Raw<T> {
+        match serde_json::from_value(event) {
+            Ok(raw) => raw,
+            Err(error) => panic!("invalid event: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_joined_room_counts_only_with_the_own_member_event() {
+        let own = user_id!("@me:localhost");
+        let mut in_timeline = JoinedRoomUpdate::default();
+        in_timeline.timeline.events = vec![TimelineEvent::from_plaintext(raw(member_event(
+            "@me:localhost",
+        )))];
+        assert!(changes_own_membership(&in_timeline, own));
+
+        let in_state = JoinedRoomUpdate {
+            state: State::After(vec![raw(member_event("@me:localhost"))]),
+            ..JoinedRoomUpdate::default()
+        };
+        assert!(changes_own_membership(&in_state, own));
+
+        let mut someone_else = JoinedRoomUpdate::default();
+        someone_else.timeline.events = vec![TimelineEvent::from_plaintext(raw(member_event(
+            "@other:localhost",
+        )))];
+        assert!(!changes_own_membership(&someone_else, own));
+        assert!(!changes_own_membership(&JoinedRoomUpdate::default(), own));
     }
 }

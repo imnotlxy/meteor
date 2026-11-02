@@ -2801,7 +2801,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get newRoomPublishSubtitle =>
-      'Private rooms are invite-only by default.';
+      'Lets people find the room in the directory';
 
   @override
   String get newRoomEncrypt => 'Encrypt messages';
@@ -4986,4 +4986,132 @@ class AppLocalizationsEn extends AppLocalizations {
   String rolesThresholdFailed(String permission) {
     return 'Could not change “$permission”';
   }
+
+  @override
+  String get knockRequestsTitle => 'Requests to join';
+
+  @override
+  String get knockRequestsEmpty => 'No pending requests to join';
+
+  @override
+  String knockRequestsPendingCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pending',
+      one: '1 pending',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get knockRequestsAccept => 'Accept';
+
+  @override
+  String get knockRequestsDecline => 'Decline';
+
+  @override
+  String get knockRequestsDeclineAndBan => 'Decline and ban';
+
+  @override
+  String knockRequestsAcceptFailed(String name) {
+    return 'Could not accept $name\'s request';
+  }
+
+  @override
+  String knockRequestsDeclineFailed(String name) {
+    return 'Could not decline $name\'s request';
+  }
+
+  @override
+  String knockRequestsBanFailed(String name) {
+    return 'Could not decline and ban $name';
+  }
+
+  @override
+  String get knockRequestsNoLongerPending =>
+      'The request was withdrawn or already answered';
+
+  @override
+  String knockRequestsDeclineTitle(String name) {
+    return 'Decline $name\'s request?';
+  }
+
+  @override
+  String get knockRequestsDeclineDescription =>
+      'They can ask to join again later.';
+
+  @override
+  String knockRequestsBanTitle(String name) {
+    return 'Decline and ban $name?';
+  }
+
+  @override
+  String get knockRequestsBanDescription =>
+      'They can neither join nor ask to join again until they are unbanned.';
+
+  @override
+  String get knockRequestsReasonHelp =>
+      'Visible to them and to the room\'s members';
+
+  @override
+  String knockRequestsBannerOne(String name) {
+    return '$name asks to join this room';
+  }
+
+  @override
+  String knockRequestsBannerMany(int count) {
+    return '$count people ask to join this room';
+  }
+
+  @override
+  String get knockRequestsView => 'View';
+
+  @override
+  String get knockRequestsDismiss => 'Dismiss';
+
+  @override
+  String knockDialogTitle(String roomName) {
+    return 'Ask to join $roomName';
+  }
+
+  @override
+  String get knockDialogDescription =>
+      'The room\'s members decide whether to let you in. Until then you can withdraw the request.';
+
+  @override
+  String get knockDialogReason => 'Message (optional)';
+
+  @override
+  String get knockDialogReasonHelp => 'Visible to the room\'s members';
+
+  @override
+  String get knockDialogSend => 'Send request';
+
+  @override
+  String get knockFailed => 'Could not ask to join';
+
+  @override
+  String get knockPending => 'Request sent, waiting for approval';
+
+  @override
+  String get knockAccepted => 'Your request was accepted';
+
+  @override
+  String get knockDeclined => 'Your request was declined';
+
+  @override
+  String get knockBanned => 'You are banned from this room';
+
+  @override
+  String get knockWithdraw => 'Withdraw';
+
+  @override
+  String get knockWithdrawFailed => 'Could not withdraw the request';
+
+  @override
+  String get knockAskAgain => 'Ask again';
+
+  @override
+  String get newRoomJoinRule => 'Who can join';
 }

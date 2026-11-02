@@ -66,9 +66,15 @@ class _FakeNative extends MeteorNative {
           'name': 'Book club',
           'alias': '#books:remote.example',
           'isSpace': false,
-          'isJoined': false,
+          'membership': 'none',
+          'joinRule': 'public',
+          'joinAction': 'join',
         }),
         'join_discovered_room' => jsonEncode('!book club:localhost'),
+        'knock_requests' => jsonEncode({
+          'roomId': args['roomId'],
+          'requests': <Object>[],
+        }),
         'pinned_messages' => jsonEncode({
           'roomId': args['roomId'],
           'canPin': false,
