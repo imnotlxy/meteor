@@ -3074,6 +3074,7 @@
   "transferFailureTimeout": "The server took too long to respond",
   "transferFailureRateLimited": "The server is limiting requests",
   "transferFailureForbidden": "Not allowed by the server",
+  "transferFailureSignedOut": "Signed out, sign in again",
   "transferFailureNotFound": "The file is no longer on the server",
   "transferFailureTooLarge": "The file is too large for the server",
   "transferFailureServer": "Server error",

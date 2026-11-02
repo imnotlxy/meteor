@@ -7119,6 +7119,12 @@ abstract class AppLocalizations {
   /// **'Not allowed by the server'**
   String get transferFailureForbidden;
 
+  /// No description provided for @transferFailureSignedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed out, sign in again'**
+  String get transferFailureSignedOut;
+
   /// No description provided for @transferFailureNotFound.
   ///
   /// In en, this message translates to:

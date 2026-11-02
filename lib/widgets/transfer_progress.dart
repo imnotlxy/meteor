@@ -28,6 +28,7 @@ String transferFailureLabel(AppLocalizations l10n, TransferFailure? failure) =>
       TransferFailure.timeout => l10n.transferFailureTimeout,
       TransferFailure.rateLimited => l10n.transferFailureRateLimited,
       TransferFailure.forbidden => l10n.transferFailureForbidden,
+      TransferFailure.signedOut => l10n.transferFailureSignedOut,
       TransferFailure.notFound => l10n.transferFailureNotFound,
       TransferFailure.tooLarge => l10n.transferFailureTooLarge,
       TransferFailure.server => l10n.transferFailureServer,

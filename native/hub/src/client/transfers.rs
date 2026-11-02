@@ -51,10 +51,8 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::NotFound => Self::NotFound,
             ErrorCode::TooLarge => Self::TooLarge,
             ErrorCode::Server => Self::Server,
-            ErrorCode::SessionEnded
-            | ErrorCode::Unsupported
-            | ErrorCode::Invalid
-            | ErrorCode::Unknown => Self::Unknown,
+            ErrorCode::SessionEnded => Self::SignedOut,
+            ErrorCode::Unsupported | ErrorCode::Invalid | ErrorCode::Unknown => Self::Unknown,
         }
     }
 }

@@ -4441,6 +4441,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get transferFailureForbidden => 'Not allowed by the server';
 
   @override
+  String get transferFailureSignedOut => 'Signed out, sign in again';
+
+  @override
   String get transferFailureNotFound => 'The file is no longer on the server';
 
   @override

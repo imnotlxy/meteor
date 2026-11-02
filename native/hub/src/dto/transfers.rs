@@ -45,6 +45,8 @@ pub enum TransferFailure {
     Timeout,
     RateLimited,
     Forbidden,
+    /// The server no longer accepts the session, even after a token refresh.
+    SignedOut,
     NotFound,
     TooLarge,
     Server,

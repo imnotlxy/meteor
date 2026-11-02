@@ -414,6 +414,7 @@ fn hub_error(error: DownloadError) -> HubError {
                 TransferFailure::Timeout => ErrorCode::Timeout,
                 TransferFailure::RateLimited => ErrorCode::RateLimited,
                 TransferFailure::Forbidden => ErrorCode::Forbidden,
+                TransferFailure::SignedOut => ErrorCode::SessionEnded,
                 TransferFailure::NotFound => ErrorCode::NotFound,
                 TransferFailure::TooLarge => ErrorCode::TooLarge,
                 TransferFailure::Server => ErrorCode::Server,

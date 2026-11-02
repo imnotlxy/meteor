@@ -1162,6 +1162,7 @@
   "transferFailureTimeout": "服务器响应超时",
   "transferFailureRateLimited": "服务器正在限制请求",
   "transferFailureForbidden": "服务器不允许此操作",
+  "transferFailureSignedOut": "已退出登录，请重新登录",
   "transferFailureNotFound": "服务器上已没有这个文件",
   "transferFailureTooLarge": "文件超过服务器的大小限制",
   "transferFailureServer": "服务器出错",

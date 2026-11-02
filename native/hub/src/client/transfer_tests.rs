@@ -3,10 +3,10 @@
 
 use super::{
     media_cache::{CacheRequest, CachedFile, cached_file, release_media_file},
-    media_download::{DownloadRequest, SAVE_CHUNK_PAUSE_MS},
+    media_download::{DownloadError, DownloadRequest, SAVE_CHUNK_PAUSE_MS, fetch},
     messages::{send_test_image, send_test_voice},
     session::{MAIN_SESSION_TESTS, current_session, replace_session_for_tests},
-    test_homeserver::{Requests, Route, routed_client},
+    test_homeserver::{Requests, Route, refreshing_client, routed_client},
     transfers::{cancel_transfer, history, retry_transfer, snapshot, track_download, upload_id},
 };
 use crate::dto::{TransferData, TransferFailure, TransferPhase};
@@ -1159,4 +1159,251 @@ async fn a_file_larger_than_the_cache_is_not_cached() {
         Some(ErrorCode::TooLarge)
     );
     assert!(cached_files(&dir.join("cache")).is_empty());
+}
+
+const REFRESHED_TOKEN: &str = "refreshed";
+
+fn matrix_error(status: &'static str, error: serde_json::Value) -> Route {
+    Route {
+        status,
+        body: error.to_string(),
+        delay: Duration::ZERO,
+    }
+}
+
+fn unknown_token() -> Route {
+    matrix_error(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "expired", "soft_logout": true }),
+    )
+}
+
+/// A client whose homeserver rejects its first access token as expired,
+/// answers a token refresh with `refresh`, and serves `content` to requests
+/// made with the refreshed token.
+async fn expiring_token_client(
+    content: &'static str,
+    refresh: impl Fn() -> Route + Send + Sync + 'static,
+) -> (Client, Requests) {
+    refreshing_client("!expiring:localhost", move |line, access_token| {
+        if line.starts_with("POST") && line.contains("/refresh") {
+            Some(refresh())
+        } else if line.contains("/media/download") {
+            Some(if access_token == Some(REFRESHED_TOKEN) {
+                Route {
+                    status: "200 OK",
+                    body: content.to_owned(),
+                    delay: Duration::ZERO,
+                }
+            } else {
+                unknown_token()
+            })
+        } else {
+            None
+        }
+    })
+    .await
+}
+
+fn refreshed() -> Route {
+    Route {
+        delay: Duration::from_millis(100),
+        ..Route::ok(json!({ "access_token": REFRESHED_TOKEN, "refresh_token": "refresh2" }))
+    }
+}
+
+fn requests_to(requests: &Requests, fragment: &str) -> usize {
+    requests
+        .beyond_sync()
+        .iter()
+        .filter(|line| line.contains(fragment))
+        .count()
+}
+
+async fn fetch_to(client: &Client, path: &std::path::Path) -> Result<(), DownloadError> {
+    fetch(client, &plain_source(), None, path, |_| Ok(())).await
+}
+
+fn failure_of(fetched: Result<(), DownloadError>) -> Option<TransferFailure> {
+    match fetched {
+        Ok(()) => None,
+        Err(DownloadError::Failed(error)) => Some(error.failure),
+        Err(DownloadError::Stopped) => panic!("the download stopped"),
+    }
+}
+
+#[tokio::test]
+async fn an_expired_access_token_is_refreshed_and_the_download_sent_again() {
+    let (client, requests) = expiring_token_client("media", refreshed).await;
+    let dir = scratch_dir("token-refresh");
+    let path = dir.join("download");
+
+    assert_eq!(failure_of(fetch_to(&client, &path).await), None);
+
+    assert_eq!(
+        std::fs::read_to_string(&path).ok().as_deref(),
+        Some("media")
+    );
+    assert_eq!(client.access_token().as_deref(), Some(REFRESHED_TOKEN));
+    assert_eq!(requests_to(&requests, "/refresh"), 1);
+    assert_eq!(requests_to(&requests, "/media/download"), 2);
+}
+
+#[tokio::test]
+async fn concurrent_downloads_rejected_together_refresh_the_token_once() {
+    let (client, requests) = expiring_token_client("media", refreshed).await;
+    let dir = scratch_dir("token-refresh-concurrent");
+    let paths: Vec<_> = (0..3)
+        .map(|index| dir.join(&format!("download-{index}")))
+        .collect();
+
+    let fetched =
+        futures_util::future::join_all(paths.iter().map(|path| fetch_to(&client, path))).await;
+
+    for (fetched, path) in fetched.into_iter().zip(&paths) {
+        assert_eq!(failure_of(fetched), None);
+        assert_eq!(std::fs::read_to_string(path).ok().as_deref(), Some("media"));
+    }
+    assert_eq!(requests_to(&requests, "/refresh"), 1);
+}
+
+#[tokio::test]
+async fn a_rejection_arriving_after_another_refresh_does_not_refresh_again() {
+    // The stale token's rejection is held back until the refresh below has
+    // finished, so the download only learns of it after the token changed.
+    let (client, requests) = refreshing_client("!expiring:localhost", |line, access_token| {
+        if line.starts_with("POST") && line.contains("/refresh") {
+            Some(Route::ok(
+                json!({ "access_token": REFRESHED_TOKEN, "refresh_token": "refresh2" }),
+            ))
+        } else if line.contains("/media/download") {
+            Some(if access_token == Some(REFRESHED_TOKEN) {
+                Route {
+                    status: "200 OK",
+                    body: "media".to_owned(),
+                    delay: Duration::ZERO,
+                }
+            } else {
+                Route {
+                    delay: Duration::from_secs(1),
+                    ..unknown_token()
+                }
+            })
+        } else {
+            None
+        }
+    })
+    .await;
+    let dir = scratch_dir("token-refreshed-meanwhile");
+    let path = dir.join("download");
+
+    let download = fetch_to(&client, &path);
+    let refresh = async {
+        while requests_to(&requests, "/media/download") == 0 {
+            tokio::task::yield_now().await;
+        }
+        client.refresh_access_token().await
+    };
+    let (fetched, refreshed) = tokio::join!(download, refresh);
+
+    assert!(refreshed.is_ok());
+    assert_eq!(failure_of(fetched), None);
+    assert_eq!(requests_to(&requests, "/refresh"), 1);
+    assert_eq!(requests_to(&requests, "/media/download"), 2);
+}
+
+#[tokio::test]
+async fn a_401_without_a_matrix_error_is_no_sign_out() {
+    let (client, requests) = refreshing_client("!expiring:localhost", |line, _| {
+        line.contains("/media/download").then(|| Route {
+            status: "401 Unauthorized",
+            body: "<html>proxy login</html>".to_owned(),
+            delay: Duration::ZERO,
+        })
+    })
+    .await;
+    let dir = scratch_dir("token-401-unparsable");
+
+    let fetched = fetch_to(&client, &dir.join("download")).await;
+
+    assert_eq!(failure_of(fetched), Some(TransferFailure::Server));
+    assert_eq!(requests_to(&requests, "/refresh"), 0);
+}
+
+#[tokio::test]
+async fn a_rejected_refresh_fails_the_download_as_signed_out() {
+    let (client, requests) = expiring_token_client("media", || {
+        matrix_error(
+            "401 Unauthorized",
+            json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "refresh token revoked" }),
+        )
+    })
+    .await;
+    let dir = scratch_dir("token-refresh-rejected");
+
+    let fetched = fetch_to(&client, &dir.join("download")).await;
+
+    assert_eq!(failure_of(fetched), Some(TransferFailure::SignedOut));
+    assert_eq!(requests_to(&requests, "/media/download"), 1);
+}
+
+/// Only a revoked refresh token ends the session; the SDK retries server
+/// errors itself, so a plain rejection stands in for the other failures.
+#[tokio::test]
+async fn a_refresh_failing_for_another_reason_keeps_the_session() {
+    let (client, _) = expiring_token_client("media", || {
+        matrix_error(
+            "400 Bad Request",
+            json!({ "errcode": "M_UNKNOWN", "error": "try again" }),
+        )
+    })
+    .await;
+    let dir = scratch_dir("token-refresh-other-error");
+
+    let fetched = fetch_to(&client, &dir.join("download")).await;
+
+    assert_eq!(failure_of(fetched), Some(TransferFailure::Unknown));
+}
+
+#[tokio::test]
+async fn a_missing_token_fails_as_signed_out_without_a_refresh() {
+    let (client, requests) = refreshing_client("!missing:localhost", |line, _| {
+        line.contains("/media/download").then(|| {
+            matrix_error(
+                "401 Unauthorized",
+                json!({ "errcode": "M_MISSING_TOKEN", "error": "no token" }),
+            )
+        })
+    })
+    .await;
+    let dir = scratch_dir("token-missing");
+
+    let fetched = fetch_to(&client, &dir.join("download")).await;
+
+    assert_eq!(failure_of(fetched), Some(TransferFailure::SignedOut));
+    assert_eq!(requests_to(&requests, "/refresh"), 0);
+}
+
+#[tokio::test]
+async fn a_cached_media_file_whose_session_is_gone_fails_as_session_ended() {
+    let (client, _) = expiring_token_client("media", || {
+        matrix_error(
+            "401 Unauthorized",
+            json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "refresh token revoked" }),
+        )
+    })
+    .await;
+    let dir = scratch_dir("cache-token-refresh-rejected");
+
+    let cached = cached_file(
+        Arc::new(client),
+        cache_request(plain_source(), dir.join("cache")),
+        |_, _| {},
+    )
+    .await;
+
+    assert_eq!(
+        cached.err().map(|error| error.code),
+        Some(ErrorCode::SessionEnded)
+    );
 }

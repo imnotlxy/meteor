@@ -70,9 +70,9 @@ impl Route {
     }
 }
 
-/// Answers a request line, or `None` to fall back to the server's own
-/// handling.
-pub(super) type RouteHandler = dyn Fn(&str) -> Option<Route> + Send + Sync;
+/// Answers a request line sent with an access token, or `None` to fall back
+/// to the server's own handling.
+type RouteHandler = dyn Fn(&str, Option<&str>) -> Option<Route> + Send + Sync;
 
 /// Starts the server with `timeline` as the room's latest sync batch, logs
 /// a client in and syncs once.
@@ -97,6 +97,7 @@ pub(super) async fn synced_client_with_ephemeral(
         ephemeral,
         messages: Arc::new(messages),
         device_id: "DEVICE",
+        refresh_token: None,
         requests: Requests::default(),
         state_writes: StateWrites::Accept,
         routes: None,
@@ -172,6 +173,7 @@ pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
         ephemeral: Vec::new(),
         messages: Arc::new(|| json!({})),
         device_id,
+        refresh_token: None,
         requests: requests.clone(),
         state_writes: StateWrites::Accept,
         routes: None,
@@ -195,9 +197,10 @@ pub(super) async fn routed_client(
         ephemeral: Vec::new(),
         messages: Arc::new(|| json!({})),
         device_id: "DEVICE",
+        refresh_token: None,
         requests: requests.clone(),
         state_writes: StateWrites::Accept,
-        routes: Some(Arc::new(routes)),
+        routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
         event_cache_store: None,
     })
     .await;
@@ -218,10 +221,36 @@ pub(super) async fn routed_client_with_event_cache_store(
         ephemeral: Vec::new(),
         messages: Arc::new(|| json!({})),
         device_id: "DEVICE",
+        refresh_token: None,
+        requests: requests.clone(),
+        state_writes: StateWrites::Accept,
+        routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
+        event_cache_store: Some(event_cache_store),
+    })
+    .await;
+    (client, requests)
+}
+
+/// A synced client with an empty `room_id`, logged in with a refresh token,
+/// whose homeserver lets `routes` answer what it does not handle itself
+/// given the access token each request carries, and records every request.
+pub(super) async fn refreshing_client(
+    room_id: &str,
+    routes: impl Fn(&str, Option<&str>) -> Option<Route> + Send + Sync + 'static,
+) -> (Client, Requests) {
+    let requests = Requests::default();
+    let client = start(Server {
+        room_id,
+        state: Vec::new(),
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "DEVICE",
+        refresh_token: Some("refresh"),
         requests: requests.clone(),
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(routes)),
-        event_cache_store: Some(event_cache_store),
+        event_cache_store: None,
     })
     .await;
     (client, requests)
@@ -241,6 +270,7 @@ pub(super) async fn profile_client(
         ephemeral: Vec::new(),
         messages: Arc::new(|| json!({})),
         device_id: "PROFILE",
+        refresh_token: None,
         requests: requests.clone(),
         state_writes,
         routes: None,
@@ -275,9 +305,10 @@ pub(super) async fn moderation_client(
         ephemeral: Vec::new(),
         messages: Arc::new(|| json!({})),
         device_id: "MODERATION",
+        refresh_token: None,
         requests: requests.clone(),
         state_writes,
-        routes: Some(Arc::new(move |line: &str| {
+        routes: Some(Arc::new(move |line: &str, _: Option<&str>| {
             if line.starts_with("GET") && line.contains("/members") {
                 Some(Route::ok(members.clone()))
             } else {
@@ -316,9 +347,10 @@ pub(super) async fn routed_client_with_state(
         ephemeral: Vec::new(),
         messages: Arc::new(|| json!({})),
         device_id: "DEVICE",
+        refresh_token: None,
         requests,
         state_writes: StateWrites::Accept,
-        routes: Some(Arc::new(move |line: &str| {
+        routes: Some(Arc::new(move |line: &str, _: Option<&str>| {
             if line.starts_with("GET") && line.contains("/members") {
                 Some(Route::ok(members.clone()))
             } else {
@@ -337,6 +369,7 @@ struct Server<'a> {
     ephemeral: Vec<Value>,
     messages: Arc<MessagesHandler>,
     device_id: &'a str,
+    refresh_token: Option<&'a str>,
     requests: Requests,
     state_writes: StateWrites,
     routes: Option<Arc<RouteHandler>>,
@@ -351,6 +384,7 @@ async fn start(server: Server<'_>) -> Client {
         ephemeral,
         messages,
         device_id,
+        refresh_token,
         requests,
         state_writes,
         routes,
@@ -396,7 +430,7 @@ async fn start(server: Server<'_>) -> Client {
         },
         tokens: SessionTokens {
             access_token: "token".to_owned(),
-            refresh_token: None,
+            refresh_token: refresh_token.map(str::to_owned),
         },
     };
     if let Err(error) = client.restore_session(session).await {
@@ -469,12 +503,14 @@ async fn serve(
 ) {
     let mut buffer = Vec::new();
     loop {
-        let Some((request_line, request_body)) = read_request(&mut stream, &mut buffer).await
-        else {
+        let Some(request) = read_request_with_token(&mut stream, &mut buffer).await else {
             return;
         };
-        requests.record(&request_line, request_body);
-        let routed = routes.as_ref().and_then(|routes| routes(&request_line));
+        let (request_line, access_token) = (request.line, request.access_token);
+        requests.record(&request_line, request.body);
+        let routed = routes
+            .as_ref()
+            .and_then(|routes| routes(&request_line, access_token.as_deref()));
         let (status, body) = if let Some(route) = routed {
             tokio::time::sleep(route.delay).await;
             (route.status, route.body)
@@ -520,6 +556,17 @@ pub(super) async fn read_request(
     stream: &mut TcpStream,
     buffer: &mut Vec<u8>,
 ) -> Option<(String, Vec<u8>)> {
+    let request = read_request_with_token(stream, buffer).await?;
+    Some((request.line, request.body))
+}
+
+struct Request {
+    line: String,
+    access_token: Option<String>,
+    body: Vec<u8>,
+}
+
+async fn read_request_with_token(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Request> {
     let mut chunk = [0u8; 4096];
     let header_end = loop {
         if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
@@ -532,15 +579,18 @@ pub(super) async fn read_request(
         buffer.extend_from_slice(&chunk[..read]);
     };
     let headers = String::from_utf8_lossy(&buffer[..header_end]).to_string();
-    let content_length = headers
-        .lines()
-        .find_map(|line| {
+    let header = |wanted: &str| {
+        headers.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
+            name.eq_ignore_ascii_case(wanted)
+                .then(|| value.trim().to_owned())
         })
+    };
+    let content_length = header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
+    let access_token =
+        header("authorization").and_then(|value| value.strip_prefix("Bearer ").map(str::to_owned));
     while buffer.len() < header_end + content_length {
         let read = stream.read(&mut chunk).await.ok()?;
         if read == 0 {
@@ -550,5 +600,9 @@ pub(super) async fn read_request(
     }
     let body = buffer[header_end..header_end + content_length].to_vec();
     buffer.drain(..header_end + content_length);
-    Some((headers.lines().next()?.to_owned(), body))
+    Some(Request {
+        line: headers.lines().next()?.to_owned(),
+        access_token,
+        body,
+    })
 }

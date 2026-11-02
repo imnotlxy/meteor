@@ -128,6 +128,7 @@ enum TransferFailure {
   timeout,
   rateLimited,
   forbidden,
+  signedOut,
   notFound,
   tooLarge,
   server,

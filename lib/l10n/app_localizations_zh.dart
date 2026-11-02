@@ -4441,6 +4441,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transferFailureForbidden => 'Not allowed by the server';
 
   @override
+  String get transferFailureSignedOut => 'Signed out, sign in again';
+
+  @override
   String get transferFailureNotFound => 'The file is no longer on the server';
 
   @override
@@ -9383,6 +9386,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get transferFailureForbidden => '服务器不允许此操作';
+
+  @override
+  String get transferFailureSignedOut => '已退出登录，请重新登录';
 
   @override
   String get transferFailureNotFound => '服务器上已没有这个文件';

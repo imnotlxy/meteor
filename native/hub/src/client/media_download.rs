@@ -8,22 +8,26 @@
 
 use super::{
     session::{app_data_dir, current_client},
+    session_validity::{SessionValidity, classify_refresh_error},
     transfers::{self, Outcome, Step, TransferError},
 };
 use crate::dto::{TransferFailure, TransferPhase};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
-    Client,
+    Client, RefreshTokenError,
     encryption::MediaEncryptionInfo,
-    reqwest::StatusCode,
+    reqwest::{Response, StatusCode},
     ruma::{
         OwnedMxcUri, RoomId,
-        api::{Metadata, client::authenticated_media::get_content},
+        api::{
+            Metadata, client::authenticated_media::get_content, error::ErrorKind as ApiErrorKind,
+        },
         events::room::MediaSource,
     },
 };
 use matrix_sdk_crypto::AttachmentDecryptor;
 use once_cell::sync::Lazy;
+use serde::Deserialize;
 use std::{
     collections::HashMap,
     fs::File,
@@ -263,14 +267,7 @@ pub(super) async fn fetch(
         transferred: 0,
         total: None,
     })?;
-    let mut http_request = client.http_client().get(url).timeout(DOWNLOAD_TIMEOUT);
-    if let Some(access_token) = client.access_token() {
-        http_request = http_request.bearer_auth(access_token);
-    }
-    let mut response = http_request
-        .send()
-        .await
-        .map_err(|error| TransferError::from_error("Download failed", &error))?;
+    let mut response = send_download_request(client, &url).await?;
     let status = response.status();
     if !status.is_success() {
         return Err(TransferError::new(
@@ -326,6 +323,89 @@ pub(super) async fn fetch(
     Ok(())
 }
 
+/// Sends the request the way the SDK sends its own: once the server rejects
+/// the access token as unknown, the token is refreshed and the request sent
+/// once more with the new one.
+async fn send_download_request(client: &Client, url: &str) -> Result<Response, DownloadError> {
+    let sent_token = client.access_token();
+    let response = send_with_token(client, url, sent_token.as_deref()).await?;
+    if response.status() != StatusCode::UNAUTHORIZED {
+        return Ok(response);
+    }
+    if !rejects_token_as_unknown(response).await? {
+        return Err(signed_out().into());
+    }
+    // Another request may have refreshed the token since this one was sent;
+    // refreshing again would only replace a token that works.
+    if client.access_token() == sent_token {
+        client
+            .refresh_access_token()
+            .await
+            .map_err(|error| refresh_failure(&error))?;
+    }
+    let response = send_with_token(client, url, client.access_token().as_deref()).await?;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        return Err(signed_out().into());
+    }
+    Ok(response)
+}
+
+async fn send_with_token(
+    client: &Client,
+    url: &str,
+    access_token: Option<&str>,
+) -> Result<Response, DownloadError> {
+    let mut request = client.http_client().get(url).timeout(DOWNLOAD_TIMEOUT);
+    if let Some(access_token) = access_token {
+        request = request.bearer_auth(access_token);
+    }
+    Ok(request
+        .send()
+        .await
+        .map_err(|error| TransferError::from_error("Download failed", &error))?)
+}
+
+/// `M_UNKNOWN_TOKEN` is the one rejection a token refresh can fix; any other
+/// Matrix error on a `401`, such as a missing token, means there is no
+/// session to refresh. A body that cannot be read or is no Matrix error says
+/// nothing about the session, so it fails the download as it is.
+async fn rejects_token_as_unknown(mut response: Response) -> Result<bool, DownloadError> {
+    #[derive(Deserialize)]
+    struct ErrorBody {
+        #[serde(flatten)]
+        kind: ApiErrorKind,
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = tokio::time::timeout(IDLE_TIMEOUT, response.chunk())
+        .await
+        .map_err(|error| TransferError::from_error("Download stalled", &error))?
+        .map_err(|error| TransferError::from_error("Download failed", &error))?
+    {
+        body.extend_from_slice(&chunk);
+    }
+    let body = serde_json::from_slice::<ErrorBody>(&body).map_err(|_| {
+        TransferError::new(
+            TransferFailure::Server,
+            "Download failed: the server answered 401 without a Matrix error",
+        )
+    })?;
+    Ok(matches!(body.kind, ApiErrorKind::UnknownToken(_)))
+}
+
+fn refresh_failure(error: &RefreshTokenError) -> TransferError {
+    match classify_refresh_error(error) {
+        SessionValidity::Invalid => signed_out(),
+        SessionValidity::Kept => TransferError::from_error("Could not refresh the session", error),
+    }
+}
+
+fn signed_out() -> TransferError {
+    TransferError::new(
+        TransferFailure::SignedOut,
+        "Download failed: the server no longer accepts this session",
+    )
+}
+
 /// The authenticated media endpoint when the server has it, like the SDK.
 async fn download_url(client: &Client, uri: &OwnedMxcUri) -> Result<String, DownloadError> {
     let (server_name, media_id) = uri.parts().map_err(|error| {
@@ -351,7 +431,7 @@ async fn download_url(client: &Client, uri: &OwnedMxcUri) -> Result<String, Down
 fn status_failure(status: StatusCode) -> TransferFailure {
     match status {
         StatusCode::NOT_FOUND => TransferFailure::NotFound,
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => TransferFailure::Forbidden,
+        StatusCode::FORBIDDEN => TransferFailure::Forbidden,
         StatusCode::TOO_MANY_REQUESTS => TransferFailure::RateLimited,
         StatusCode::PAYLOAD_TOO_LARGE => TransferFailure::TooLarge,
         status if status.is_server_error() => TransferFailure::Server,
