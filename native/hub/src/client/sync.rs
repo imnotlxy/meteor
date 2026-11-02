@@ -23,6 +23,7 @@ use super::{
 use crate::dto::{SyncState, SyncStatusData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::events;
+use eyeball::Subscriber;
 use matrix_sdk::{
     Client,
     config::RequestConfig,
@@ -36,6 +37,7 @@ use matrix_sdk_ui::{
 use once_cell::sync::Lazy;
 use std::{
     collections::{BTreeSet, VecDeque},
+    future::Future,
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::{
@@ -154,8 +156,10 @@ pub(super) fn announce_sync_recovery_for_tests() {
 }
 
 /// Leaves offline mode or skips a pending restart delay and syncs right away.
+/// A request made while the supervisor is busy, e.g. restarting, is kept
+/// until it next waits rather than lost.
 pub fn retry_sync_now() {
-    SYNC_RETRY_NOW.notify_waiters();
+    SYNC_RETRY_NOW.notify_one();
 }
 
 fn unix_millis_after(delay: Duration) -> u64 {
@@ -242,7 +246,7 @@ pub(super) async fn start_sync_service(
     }
 
     spawn_room_update_listener(&client, verification, tasks);
-    tasks.spawn_winding_down(run_sync_service(client, service, tasks.token().clone()));
+    tasks.spawn_winding_down(run_sync_service(client, service, tasks.clone()));
     Ok(())
 }
 
@@ -386,16 +390,15 @@ fn spawn_room_update_listener(
 }
 
 /// Restored sessions skip the login-time check, so a server that dropped
-/// sliding sync is reported here instead of silently never syncing. Returns
-/// `false` when cancelled.
-async fn wait_until_sliding_sync_supported(client: &Client, cancel: &CancellationToken) -> bool {
+/// sliding sync is reported here instead of silently never syncing.
+async fn wait_until_sliding_sync_supported(client: &Client) {
     loop {
         // Unreachable servers are handled by offline mode once syncing.
         let Ok(versions) = client.supported_versions().await else {
-            return true;
+            return;
         };
         if supports_sliding_sync(&versions) {
-            return true;
+            return;
         }
         set_sync_status(SyncStatusData {
             state: SyncState::Connecting,
@@ -404,10 +407,7 @@ async fn wait_until_sliding_sync_supported(client: &Client, cancel: &Cancellatio
             retry_at_millis: None,
             persistent: true,
         });
-        tokio::select! {
-            _ = cancel.cancelled() => return false,
-            _ = SYNC_RETRY_NOW.notified() => {}
-        }
+        SYNC_RETRY_NOW.notified().await;
         let _ = client.reset_supported_versions().await;
     }
 }
@@ -430,13 +430,16 @@ fn restart_delay(attempt: u32) -> Duration {
         .min(RESTART_MAX_DELAY)
 }
 
+/// A short summary and the full description of why sync fails.
+type Cause = (String, String);
+
+/// Where offline probes send the cause they found, by probe generation.
+type ProbeResults = mpsc::UnboundedSender<(u64, Option<Cause>)>;
+
 /// Why sync is offline: the probed cause if the server is unreachable,
 /// otherwise a generic note once sync has failed repeatedly against a server
 /// that still answers `/versions`.
-fn offline_cause(
-    probed: Option<&(String, String)>,
-    offline_entries: u32,
-) -> Option<(String, String)> {
+fn offline_cause(probed: Option<&Cause>, offline_entries: u32) -> Option<Cause> {
     probed.cloned().or_else(|| {
         (offline_entries >= REPEATED_OFFLINE_ENTRIES).then(|| {
             (
@@ -447,13 +450,16 @@ fn offline_cause(
     })
 }
 
-type ProbeResult = Option<(String, String)>;
-
 /// The SDK drops the sync error when it enters offline mode, so ask the
-/// server ourselves to tell the user why it is unreachable. Sends `None` when
-/// the server answers.
-fn spawn_offline_probe(client: Arc<Client>, results: mpsc::UnboundedSender<ProbeResult>) {
-    tokio::spawn(async move {
+/// server ourselves to tell the user why it is unreachable. Sends `None` as
+/// the cause when the server answers.
+fn spawn_offline_probe(
+    client: Arc<Client>,
+    generation: u64,
+    results: ProbeResults,
+    tasks: &SessionTasks,
+) {
+    tasks.spawn(async move {
         let config = RequestConfig::new()
             .disable_retry()
             .timeout(OFFLINE_PROBE_TIMEOUT);
@@ -467,12 +473,15 @@ fn spawn_offline_probe(client: Arc<Client>, results: mpsc::UnboundedSender<Probe
                     .map_or_else(|| root_cause(&error), ToString::to_string);
                 (summary, describe_error(&error))
             });
-        let _ = results.send(cause);
+        let _ = results.send((generation, cause));
     });
 }
 
-/// `Subscriber::next` only yields the latest state, so a quick
-/// Running → Offline → Running round trip shows up as Running → Running.
+/// Whether going from the `previous` to the `next` service state the
+/// supervisor saw means that sync went offline. The SDK sets `Running` again
+/// only when it starts or leaves offline mode, and a subscriber sees only the
+/// latest of several quick changes, so seeing `Running` once more means that
+/// sync went offline and back in between.
 fn entered_offline(previous: &ServiceState, next: &ServiceState) -> bool {
     match next {
         ServiceState::Offline => !matches!(previous, ServiceState::Offline),
@@ -481,145 +490,297 @@ fn entered_offline(previous: &ServiceState, next: &ServiceState) -> bool {
     }
 }
 
-struct SyncSupervisor {
-    client: Arc<Client>,
-    service: Arc<SyncService>,
-    /// Set after any failure; cleared once the room list is up to date again.
-    recovering: bool,
-    restart_attempt: u32,
-    restart_at: Option<Instant>,
-    offline_error: Option<(String, String)>,
-    /// Offline mode entries since the room list was last up to date.
-    offline_entries: u32,
-    last_probe_at: Option<Instant>,
+/// Where sync stands since it was last up to date.
+enum Phase {
+    /// Up to date, or starting without having failed yet.
+    Healthy,
+    /// Failed since it was last up to date, and not caught up yet.
+    Recovering(Failures),
+    /// The service stopped on its own and is started again at `at`.
+    RestartDue { failures: Failures, at: Instant },
 }
 
-impl SyncSupervisor {
-    fn report(&mut self, service_state: &ServiceState, room_list_state: &RoomListState) {
-        match steady_sync_state(service_state, room_list_state) {
+#[derive(Default)]
+struct Failures {
+    /// Lengthens the delay of the next restart.
+    restarts: u32,
+    offline_entries: u32,
+    /// The latest probe, whose answer is the only one that counts.
+    probe: Option<Probe>,
+}
+
+struct Probe {
+    generation: u64,
+    started_at: Instant,
+    cause: Option<Cause>,
+}
+
+/// What the supervisor reports after taking in a change.
+#[derive(Debug, PartialEq)]
+struct Report {
+    /// `None` keeps the status shown.
+    status: Option<SyncStatusData>,
+    /// Sync is up to date again after failing.
+    recovered: bool,
+}
+
+/// The decisions of the sync supervisor, apart from the service it drives so
+/// that they can be tested on their own.
+struct SupervisorState {
+    phase: Phase,
+    /// The service state seen last. Every change is taken in from the
+    /// service's state stream, so none is missed while the supervisor is busy
+    /// elsewhere, e.g. restarting the service.
+    observed: ServiceState,
+    probes_started: u64,
+}
+
+impl SupervisorState {
+    fn new(observed: ServiceState) -> Self {
+        Self {
+            phase: Phase::Healthy,
+            observed,
+            probes_started: 0,
+        }
+    }
+
+    fn failures_mut(&mut self) -> Option<&mut Failures> {
+        match &mut self.phase {
+            Phase::Healthy => None,
+            Phase::Recovering(failures) | Phase::RestartDue { failures, .. } => Some(failures),
+        }
+    }
+
+    fn failing(&mut self) -> &mut Failures {
+        if matches!(self.phase, Phase::Healthy) {
+            self.phase = Phase::Recovering(Failures::default());
+        }
+        match &mut self.phase {
+            Phase::Recovering(failures) | Phase::RestartDue { failures, .. } => failures,
+            Phase::Healthy => unreachable!("left just above"),
+        }
+    }
+
+    /// Takes in the next service state seen. Returns the generation of the
+    /// offline probe to start, if any.
+    fn on_service_state(&mut self, next: ServiceState, now: Instant) -> Option<u64> {
+        let went_offline = entered_offline(&self.observed, &next);
+        self.observed = next;
+        if !went_offline {
+            return None;
+        }
+        let generation = self.probes_started + 1;
+        let failures = self.failing();
+        failures.offline_entries = failures.offline_entries.saturating_add(1);
+        if failures
+            .probe
+            .as_ref()
+            .is_some_and(|probe| now.duration_since(probe.started_at) < OFFLINE_PROBE_INTERVAL)
+        {
+            return None;
+        }
+        failures.probe = Some(Probe {
+            generation,
+            started_at: now,
+            cause: None,
+        });
+        self.probes_started = generation;
+        Some(generation)
+    }
+
+    /// Answers of earlier probes, or of probes from before sync was last up
+    /// to date, are stale and dropped.
+    fn on_probe_result(&mut self, generation: u64, cause: Option<Cause>) {
+        if let Some(probe) = self
+            .failures_mut()
+            .and_then(|failures| failures.probe.as_mut())
+            .filter(|probe| probe.generation == generation)
+        {
+            probe.cause = cause;
+        }
+    }
+
+    fn report(&mut self, room_list: &RoomListState, now: Instant) -> Report {
+        let offline = matches!(self.observed, ServiceState::Offline);
+        match steady_sync_state(&self.observed, room_list) {
             Some(SyncState::Idle) => {
-                self.restart_attempt = 0;
-                self.offline_error = None;
-                self.offline_entries = 0;
-                if self.recovering {
-                    self.recovering = false;
-                    self.on_recovered();
+                let recovered = !matches!(self.phase, Phase::Healthy);
+                self.phase = Phase::Healthy;
+                Report {
+                    status: Some(SyncStatusData::without_error(SyncState::Idle)),
+                    recovered,
                 }
-                set_sync_state(SyncState::Idle);
-                request_room_list_refresh();
             }
             // Leaving offline mode only to fail again would otherwise flip
             // the header between Updating and Connecting without a cause.
             Some(SyncState::Connecting | SyncState::Updating)
-                if self.offline_entries >= REPEATED_OFFLINE_ENTRIES
-                    || matches!(service_state, ServiceState::Offline) =>
+                if offline
+                    || self.failures_mut().is_some_and(|failures| {
+                        failures.offline_entries >= REPEATED_OFFLINE_ENTRIES
+                    }) =>
             {
-                self.recovering = true;
+                let failures = self.failing();
+                let probed = failures
+                    .probe
+                    .as_ref()
+                    .and_then(|probe| probe.cause.as_ref());
                 let (error, error_details) =
-                    offline_cause(self.offline_error.as_ref(), self.offline_entries).unzip();
-                set_sync_status(SyncStatusData {
-                    state: SyncState::Connecting,
-                    error,
-                    error_details,
-                    retry_at_millis: None,
-                    persistent: false,
-                });
+                    offline_cause(probed, failures.offline_entries).unzip();
+                Report {
+                    status: Some(SyncStatusData {
+                        state: SyncState::Connecting,
+                        error,
+                        error_details,
+                        retry_at_millis: None,
+                        persistent: false,
+                    }),
+                    recovered: false,
+                }
             }
-            Some(state) => set_sync_state(state),
-            None => self.schedule_restart(service_state),
+            Some(state) => Report {
+                status: Some(SyncStatusData::without_error(state)),
+                recovered: false,
+            },
+            None => Report {
+                status: self.schedule_restart(now),
+                recovered: false,
+            },
         }
     }
 
-    /// A recoverable send failure pauses the room's send queue; syncing again
-    /// after failures means the network is back, so resume queued messages,
-    /// and whatever else waits for the network (see
-    /// [`subscribe_to_sync_recoveries`]).
-    fn on_recovered(&self) {
-        SYNC_RECOVERIES.send_modify(|recoveries| *recoveries += 1);
-        let client = self.client.clone();
-        tokio::spawn(async move {
-            resume_all_send_queues(&client).await;
-        });
-        retry_failed_read_receipts(true);
-    }
-
-    fn schedule_restart(&mut self, service_state: &ServiceState) {
-        self.recovering = true;
-        if self.restart_at.is_some() {
-            return;
-        }
-        let delay = restart_delay(self.restart_attempt);
-        self.restart_attempt = self.restart_attempt.saturating_add(1);
-        self.restart_at = Some(Instant::now() + delay);
-        let (error, error_details) = match service_state {
+    fn schedule_restart(&mut self, now: Instant) -> Option<SyncStatusData> {
+        let mut failures = match std::mem::replace(&mut self.phase, Phase::Healthy) {
+            Phase::Healthy => Failures::default(),
+            Phase::Recovering(failures) => failures,
+            due @ Phase::RestartDue { .. } => {
+                self.phase = due;
+                return None;
+            }
+        };
+        let delay = restart_delay(failures.restarts);
+        failures.restarts = failures.restarts.saturating_add(1);
+        self.phase = Phase::RestartDue {
+            failures,
+            at: now + delay,
+        };
+        let (error, error_details) = match &self.observed {
             ServiceState::Error(error) => (
                 Some(root_cause(error.as_ref())),
                 Some(describe_error(error.as_ref())),
             ),
             _ => (None, None),
         };
-        set_sync_status(SyncStatusData {
+        Some(SyncStatusData {
             state: SyncState::Connecting,
             error,
             error_details,
             retry_at_millis: Some(unix_millis_after(delay)),
             persistent: false,
-        });
+        })
     }
 
-    fn on_offline(&mut self, probe_results: &mpsc::UnboundedSender<ProbeResult>) {
-        self.offline_entries = self.offline_entries.saturating_add(1);
-        if self
-            .last_probe_at
-            .is_some_and(|at| at.elapsed() < OFFLINE_PROBE_INTERVAL)
-        {
-            return;
+    fn restart_at(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::RestartDue { at, .. } => Some(at),
+            Phase::Healthy | Phase::Recovering(_) => None,
         }
-        self.last_probe_at = Some(Instant::now());
-        spawn_offline_probe(self.client.clone(), probe_results.clone());
     }
 
-    async fn restart(&mut self) {
-        self.restart_at = None;
-        self.service.start().await;
+    /// Sync has failed until it catches up again, however it was restarted:
+    /// a manual retry while offline keeps the failures seen so far, so the
+    /// recovery is still announced once it catches up.
+    fn on_restart(&mut self) {
+        self.phase = match std::mem::replace(&mut self.phase, Phase::Healthy) {
+            Phase::RestartDue { failures, .. } => Phase::Recovering(failures),
+            phase @ (Phase::Healthy | Phase::Recovering(_)) => phase,
+        };
     }
 }
 
-async fn run_sync_service(
-    client: Arc<Client>,
-    service: Arc<SyncService>,
-    cancel: CancellationToken,
-) {
-    let encryption = client.encryption();
-    tokio::select! {
-        _ = cancel.cancelled() => return,
-        _ = encryption.wait_for_e2ee_initialization_tasks() => {}
+/// What the supervisor drives: the SDK's sync service, or a stand-in in
+/// tests.
+trait DrivenService: Sync {
+    fn states(&self) -> Subscriber<ServiceState>;
+    fn room_list_states(&self) -> Subscriber<RoomListState>;
+    fn start(&self) -> impl Future<Output = ()> + Send;
+    fn stop(&self) -> impl Future<Output = ()> + Send;
+}
+
+impl DrivenService for SyncService {
+    fn states(&self) -> Subscriber<ServiceState> {
+        self.state()
     }
-    if !wait_until_sliding_sync_supported(&client, &cancel).await {
+
+    fn room_list_states(&self) -> Subscriber<RoomListState> {
+        self.room_list_service().state()
+    }
+
+    fn start(&self) -> impl Future<Output = ()> + Send {
+        SyncService::start(self)
+    }
+
+    fn stop(&self) -> impl Future<Output = ()> + Send {
+        SyncService::stop(self)
+    }
+}
+
+/// Drives `service` until the session's tasks end, then stops it.
+async fn run_sync_service(client: Arc<Client>, service: Arc<SyncService>, tasks: SessionTasks) {
+    let prepared = tasks
+        .token()
+        .run_until_cancelled(prepare_sync(&client))
+        .await;
+    if prepared.is_none() {
         return;
     }
+    drive_until_ended(
+        &*service,
+        tasks.token(),
+        |generation, results| spawn_offline_probe(client.clone(), generation, results, &tasks),
+        || on_recovered(&client, &tasks),
+    )
+    .await;
+}
 
-    let mut service_states = service.state();
-    let mut room_list_states = service.room_list_service().state();
+async fn prepare_sync(client: &Client) {
+    client
+        .encryption()
+        .wait_for_e2ee_initialization_tasks()
+        .await;
+    wait_until_sliding_sync_supported(client).await;
+}
+
+/// Only waiting is cut short once `ended` is cancelled: dropping a start or
+/// stop of the SDK midway can lose its supervisor task, which it takes out
+/// before waiting for it to finish, and the final stop would then return
+/// while that task still syncs the ended session.
+async fn drive_until_ended(
+    service: &impl DrivenService,
+    ended: &CancellationToken,
+    start_offline_probe: impl Fn(u64, ProbeResults),
+    on_recovered: impl Fn(),
+) {
+    let mut service_states = service.states();
+    let mut room_list_states = service.room_list_states();
     let (probe_sender, mut probe_results) = mpsc::unbounded_channel();
-    let mut supervisor = SyncSupervisor {
-        client,
-        service: service.clone(),
-        recovering: false,
-        restart_attempt: 0,
-        restart_at: None,
-        offline_error: None,
-        offline_entries: 0,
-        last_probe_at: None,
-    };
     service.start().await;
+    // Marks the state as observed so `next()` below only yields changes.
+    let mut supervisor = SupervisorState::new(service_states.next_now());
 
     loop {
-        // Marks the state as observed so `next()` below only yields changes.
-        let service_state = service_states.next_now();
-        supervisor.report(&service_state, &room_list_states.get());
+        let report = supervisor.report(&room_list_states.get(), Instant::now());
+        if report.recovered {
+            on_recovered();
+        }
+        if let Some(status) = report.status {
+            let idle = status.state == SyncState::Idle;
+            set_sync_status(status);
+            if idle {
+                request_room_list_refresh();
+            }
+        }
 
-        let restart_at = supervisor.restart_at;
+        let restart_at = supervisor.restart_at();
         let restart_due = async move {
             match restart_at {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -627,13 +788,14 @@ async fn run_sync_service(
             }
         };
         tokio::select! {
-            _ = cancel.cancelled() => break,
-            _ = SYNC_RETRY_NOW.notified() => supervisor.restart().await,
-            () = restart_due => supervisor.restart().await,
+            biased;
+            () = ended.cancelled() => break,
+            () = SYNC_RETRY_NOW.notified() => restart(&mut supervisor, service).await,
+            () = restart_due => restart(&mut supervisor, service).await,
             next = service_states.next() => {
                 let Some(next) = next else { break };
-                if entered_offline(&service_state, &next) {
-                    supervisor.on_offline(&probe_sender);
+                if let Some(generation) = supervisor.on_service_state(next, Instant::now()) {
+                    start_offline_probe(generation, probe_sender.clone());
                 }
             }
             next = room_list_states.next() => {
@@ -641,26 +803,50 @@ async fn run_sync_service(
                     break;
                 }
             }
-            Some(cause) = probe_results.recv() => supervisor.offline_error = cause,
+            Some((generation, cause)) = probe_results.recv() => {
+                supervisor.on_probe_result(generation, cause);
+            }
         }
     }
     service.stop().await;
 }
 
+async fn restart(supervisor: &mut SupervisorState, service: &impl DrivenService) {
+    supervisor.on_restart();
+    service.start().await;
+}
+
+/// A recoverable send failure pauses the room's send queue; syncing again
+/// after failures means the network is back, so resume queued messages, and
+/// whatever else waits for the network (see [`subscribe_to_sync_recoveries`]).
+fn on_recovered(client: &Arc<Client>, tasks: &SessionTasks) {
+    SYNC_RECOVERIES.send_modify(|recoveries| *recoveries += 1);
+    let client = client.clone();
+    tasks.spawn(async move {
+        resume_all_send_queues(&client).await;
+    });
+    retry_failed_read_receipts(true);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_OPENED_ROOMS, RESTART_MAX_DELAY, SYNC_KEEPS_FAILING, SubscribedRooms, entered_offline,
-        offline_cause, restart_delay, running_sync_service_for_tests, start_running_sync,
-        start_sync_service, steady_sync_state, stop_running_sync, supports_sliding_sync,
+        Cause, DrivenService, MAX_OPENED_ROOMS, RESTART_MAX_DELAY, SYNC_KEEPS_FAILING,
+        SYNC_RETRY_NOW, SubscribedRooms, SupervisorState, drive_until_ended, entered_offline,
+        offline_cause, restart_delay, retry_sync_now, running_sync_service_for_tests,
+        start_running_sync, start_sync_service, steady_sync_state, stop_running_sync,
+        supports_sliding_sync,
     };
     use crate::{
         client::{
             session::current_session,
+            session_tasks::SessionTasks,
             test_homeserver::{ROOM_ID, Route, routed_client},
         },
-        dto::SyncState,
+        dto::{SyncState, SyncStatusData},
     };
+    use eyeball::{SharedObservable, Subscriber};
+    use futures_util::FutureExt;
     use matrix_sdk::ruma::{OwnedRoomId, RoomId, api::SupportedVersions, owned_room_id};
     use matrix_sdk_ui::{
         room_list_service::State as RoomListState,
@@ -669,8 +855,13 @@ mod tests {
     use serde_json::json;
     use std::{
         collections::{BTreeMap, BTreeSet},
-        sync::Arc,
+        sync::{Arc, Mutex},
         time::Duration,
+    };
+    use tokio::{
+        sync::{Notify, watch},
+        task::{AbortHandle, JoinHandle},
+        time::Instant,
     };
 
     fn room(n: usize) -> OwnedRoomId {
@@ -792,6 +983,274 @@ mod tests {
         assert!(!entered_offline(&State::Offline, &State::Offline));
         assert!(!entered_offline(&State::Offline, &State::Running));
         assert!(!entered_offline(&State::Idle, &State::Running));
+    }
+
+    fn unreachable_cause() -> Cause {
+        ("Connection refused".to_owned(), "details".to_owned())
+    }
+
+    fn shown_error(supervisor: &mut SupervisorState, room_list: &RoomListState) -> Option<String> {
+        match supervisor.report(room_list, Instant::now()).status {
+            Some(SyncStatusData {
+                state: SyncState::Connecting,
+                error,
+                ..
+            }) => error,
+            other => panic!("expected Connecting, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_late_probe_answer_does_not_bring_back_a_stale_cause() {
+        let start = Instant::now();
+        let mut supervisor = SupervisorState::new(State::Running);
+        let Some(first_probe) = supervisor.on_service_state(State::Offline, start) else {
+            panic!("going offline must probe the server");
+        };
+        assert_eq!(shown_error(&mut supervisor, &RoomListState::Running), None);
+        supervisor.on_service_state(State::Running, start);
+        let caught_up = supervisor.report(&RoomListState::Running, start);
+        assert!(caught_up.recovered);
+
+        supervisor.on_probe_result(first_probe, Some(unreachable_cause()));
+        let second_probe =
+            supervisor.on_service_state(State::Offline, start + Duration::from_secs(1));
+        assert!(second_probe.is_some_and(|second| second != first_probe));
+        assert_eq!(shown_error(&mut supervisor, &RoomListState::Running), None);
+    }
+
+    #[test]
+    fn only_the_latest_probe_answer_counts() {
+        let start = Instant::now();
+        let mut supervisor = SupervisorState::new(State::Running);
+        let Some(first_probe) = supervisor.on_service_state(State::Offline, start) else {
+            panic!("going offline must probe the server");
+        };
+        supervisor.on_service_state(State::Running, start);
+        let Some(second_probe) =
+            supervisor.on_service_state(State::Offline, start + Duration::from_secs(6))
+        else {
+            panic!("a probe is due again");
+        };
+        supervisor.on_probe_result(second_probe, Some(unreachable_cause()));
+        supervisor.on_probe_result(first_probe, None);
+        assert_eq!(
+            shown_error(&mut supervisor, &RoomListState::Recovering),
+            Some(unreachable_cause().0)
+        );
+    }
+
+    #[test]
+    fn offline_round_trips_count_the_same_whether_seen_or_merged() {
+        let now = Instant::now();
+        let mut seen = SupervisorState::new(State::Running);
+        for state in [
+            State::Offline,
+            State::Running,
+            State::Offline,
+            State::Running,
+        ] {
+            seen.on_service_state(state, now);
+        }
+        let mut merged = SupervisorState::new(State::Running);
+        for state in [State::Running, State::Running] {
+            merged.on_service_state(state, now);
+        }
+        for supervisor in [&mut seen, &mut merged] {
+            assert_eq!(
+                shown_error(supervisor, &RoomListState::Recovering),
+                Some(SYNC_KEEPS_FAILING.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_stopped_service_is_restarted_once_per_delay_and_backs_off() {
+        let now = Instant::now();
+        let mut supervisor = SupervisorState::new(State::Running);
+        supervisor.on_service_state(State::Idle, now);
+        let scheduled = supervisor.report(&RoomListState::Running, now);
+        assert!(
+            scheduled
+                .status
+                .is_some_and(|status| status.retry_at_millis.is_some())
+        );
+        assert_eq!(supervisor.restart_at(), Some(now + restart_delay(0)));
+        assert_eq!(supervisor.report(&RoomListState::Running, now).status, None);
+
+        supervisor.on_restart();
+        assert_eq!(supervisor.restart_at(), None);
+        supervisor.on_service_state(State::Running, now);
+        supervisor.on_service_state(State::Idle, now);
+        supervisor.report(&RoomListState::Running, now);
+        assert_eq!(supervisor.restart_at(), Some(now + restart_delay(1)));
+
+        supervisor.on_restart();
+        supervisor.on_service_state(State::Running, now);
+        assert!(supervisor.report(&RoomListState::Running, now).recovered);
+        assert!(!supervisor.report(&RoomListState::Running, now).recovered);
+    }
+
+    #[test]
+    fn a_retry_while_offline_keeps_the_failures_until_sync_catches_up() {
+        let now = Instant::now();
+        let mut supervisor = SupervisorState::new(State::Running);
+        let Some(probe) = supervisor.on_service_state(State::Offline, now) else {
+            panic!("going offline must probe the server");
+        };
+        supervisor.on_probe_result(probe, Some(unreachable_cause()));
+
+        supervisor.on_restart();
+        assert_eq!(
+            shown_error(&mut supervisor, &RoomListState::Running),
+            Some(unreachable_cause().0)
+        );
+        supervisor.on_service_state(State::Running, now);
+        assert!(supervisor.report(&RoomListState::Running, now).recovered);
+    }
+
+    #[test]
+    fn a_retry_while_already_running_still_announces_the_recovery() {
+        let now = Instant::now();
+        let mut supervisor = SupervisorState::new(State::Running);
+        supervisor.on_service_state(State::Offline, now);
+        supervisor.on_service_state(State::Running, now);
+        let catching_up = supervisor.report(&RoomListState::Recovering, now);
+        assert!(!catching_up.recovered);
+
+        supervisor.on_restart();
+        assert!(supervisor.report(&RoomListState::Running, now).recovered);
+    }
+
+    /// Mimics how the SDK restarts a service that is offline: it takes the
+    /// running supervisor task out, waits for it to finish, and only then
+    /// starts the next one. The supervisor tasks it starts finish once the
+    /// gate opens.
+    struct GatedService {
+        state: SharedObservable<State>,
+        room_list: SharedObservable<RoomListState>,
+        supervisor: tokio::sync::Mutex<Option<JoinHandle<()>>>,
+        started: Mutex<Vec<AbortHandle>>,
+        gate: watch::Sender<bool>,
+        restarting: Notify,
+    }
+
+    impl GatedService {
+        fn new() -> Self {
+            Self {
+                state: SharedObservable::new(State::Idle),
+                room_list: SharedObservable::new(RoomListState::Init),
+                supervisor: tokio::sync::Mutex::new(None),
+                started: Mutex::new(Vec::new()),
+                gate: watch::Sender::new(false),
+                restarting: Notify::new(),
+            }
+        }
+
+        fn spawn_supervisor(&self) -> JoinHandle<()> {
+            let mut gate = self.gate.subscribe();
+            let task = tokio::spawn(async move {
+                let _ = gate.wait_for(|open| *open).await;
+            });
+            self.started
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(task.abort_handle());
+            task
+        }
+
+        fn every_supervisor_finished(&self) -> bool {
+            self.started
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .all(AbortHandle::is_finished)
+        }
+    }
+
+    impl DrivenService for GatedService {
+        fn states(&self) -> Subscriber<State> {
+            self.state.subscribe()
+        }
+
+        fn room_list_states(&self) -> Subscriber<RoomListState> {
+            self.room_list.subscribe()
+        }
+
+        async fn start(&self) {
+            let mut supervisor = self.supervisor.lock().await;
+            match self.state.get() {
+                State::Running => return,
+                State::Offline => {
+                    let previous = supervisor.take();
+                    self.restarting.notify_one();
+                    if let Some(previous) = previous {
+                        let _ = previous.await;
+                    }
+                }
+                State::Idle | State::Terminated | State::Error(_) => {}
+            }
+            *supervisor = Some(self.spawn_supervisor());
+            self.state.set(State::Running);
+        }
+
+        async fn stop(&self) {
+            let mut supervisor = self.supervisor.lock().await;
+            if matches!(self.state.get(), State::Idle) {
+                return;
+            }
+            if let Some(previous) = supervisor.take() {
+                let _ = previous.await;
+            }
+            self.state.set(State::Idle);
+        }
+    }
+
+    /// A sign-out while a retry restarts the offline service.
+    #[tokio::test(start_paused = true)]
+    async fn ending_mid_restart_waits_for_the_sdk_supervisor_it_took_out() {
+        let service = Arc::new(GatedService::new());
+        let tasks = SessionTasks::new();
+        tasks.spawn_winding_down({
+            let service = service.clone();
+            let ended = tasks.token().clone();
+            async move {
+                drive_until_ended(&*service, &ended, |_, _| {}, || {}).await;
+            }
+        });
+        let mut states = service.state.subscribe();
+        while !matches!(states.next_now(), State::Running) {
+            states.next().await;
+        }
+        service.state.set(State::Offline);
+        retry_sync_now();
+        service.restarting.notified().await;
+
+        let ending = tokio::spawn({
+            let service = service.clone();
+            async move {
+                tasks.end().await;
+                service.every_supervisor_finished()
+            }
+        });
+        // With the clock paused this returns only once every task is idle,
+        // i.e. once the ending is either done or stuck on the gate.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        service.gate.send_replace(true);
+        match ending.await {
+            Ok(finished) => assert!(
+                finished,
+                "the session ended while the SDK's previous supervisor still ran"
+            ),
+            Err(error) => panic!("ending the session panicked: {error:?}"),
+        }
+        assert!(matches!(service.state.get(), State::Idle));
+    }
+
+    #[tokio::test]
+    async fn a_retry_requested_while_the_supervisor_is_busy_is_kept() {
+        retry_sync_now();
+        assert!(SYNC_RETRY_NOW.notified().now_or_never().is_some());
     }
 
     /// A homeserver with sliding sync whose long-polls never answer, so that
