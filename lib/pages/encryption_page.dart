@@ -242,65 +242,75 @@ class _EncryptionPageState extends State<EncryptionPage> {
   }) async {
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) {
         var isLoading = false;
         _BackupResult? result;
 
         return StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: Text(title),
-            content: RecoveryKeyDialogContent(
-              isLoading: isLoading,
-              recoveryKey: result?.recoveryKey,
-              error: result?.error,
-              idleMessage: idleMessage,
-              loadingMessage: loadingMessage,
-              successMessage: successMessage,
-            ),
-            actions: [
-              TextButton(
-                onPressed: isLoading
-                    ? null
-                    : () => Navigator.of(dialogContext).pop(),
-                child: Text(
-                  result?.success == true
-                      ? context.l10n.close
-                      : context.l10n.cancel,
-                ),
+          // The new key is never shown again, so once the backup is being
+          // created only the explicit button may close the dialog.
+          builder: (context, setDialogState) => PopScope(
+            canPop: !isLoading && result?.recoveryKey == null,
+            child: AlertDialog(
+              title: Text(title),
+              content: RecoveryKeyDialogContent(
+                isLoading: isLoading,
+                recoveryKey: result?.recoveryKey,
+                error: result?.error,
+                idleMessage: idleMessage,
+                loadingMessage: loadingMessage,
+                successMessage: successMessage,
               ),
-              if (result?.recoveryKey != null)
-                FilledButton.tonalIcon(
-                  onPressed: () => _copyRecoveryKey(result!.recoveryKey!),
-                  icon: const Icon(Icons.copy),
-                  label: Text(context.l10n.encryptionCopyKey),
-                )
-              else
-                FilledButton(
+              actions: [
+                TextButton(
                   onPressed: isLoading
                       ? null
-                      : () async {
-                          setDialogState(() {
-                            isLoading = true;
-                            result = null;
-                          });
-                          final outcome = await run();
-                          if (!dialogContext.mounted) return;
-                          setDialogState(() {
-                            isLoading = false;
-                            result = outcome;
-                          });
-                        },
-                  style: destructive
-                      ? FilledButton.styleFrom(
-                          backgroundColor: Theme.of(context).colorScheme.error,
-                          foregroundColor: Theme.of(context)
-                              .colorScheme
-                              .onError,
-                        )
-                      : null,
-                  child: Text(actionLabel),
+                      : () => Navigator.of(dialogContext).pop(),
+                  child: Text(
+                    result?.recoveryKey != null
+                        ? context.l10n.encryptionRecoveryKeySaved
+                        : result?.success == true
+                        ? context.l10n.close
+                        : context.l10n.cancel,
+                  ),
                 ),
-            ],
+                if (result?.recoveryKey != null)
+                  FilledButton.tonalIcon(
+                    onPressed: () => _copyRecoveryKey(result!.recoveryKey!),
+                    icon: const Icon(Icons.copy),
+                    label: Text(context.l10n.encryptionCopyKey),
+                  )
+                else
+                  FilledButton(
+                    onPressed: isLoading
+                        ? null
+                        : () async {
+                            setDialogState(() {
+                              isLoading = true;
+                              result = null;
+                            });
+                            final outcome = await run();
+                            if (!dialogContext.mounted) return;
+                            setDialogState(() {
+                              isLoading = false;
+                              result = outcome;
+                            });
+                          },
+                    style: destructive
+                        ? FilledButton.styleFrom(
+                            backgroundColor: Theme.of(context)
+                                .colorScheme
+                                .error,
+                            foregroundColor: Theme.of(context)
+                                .colorScheme
+                                .onError,
+                          )
+                        : null,
+                    child: Text(actionLabel),
+                  ),
+              ],
+            ),
           ),
         );
       },

@@ -193,8 +193,30 @@ void main() {
       await tester.pumpAndSettle();
       expect(native.commands, contains('enable_backup'));
       expect(find.text('EsTc new recovery key'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('EsTc new recovery key'), findsOneWidget);
+
+      await tester.tap(_inDialog(find.text("I've saved it")));
+      await tester.pumpAndSettle();
+      expect(_dialog, findsNothing);
     },
   );
+
+  testWidgets('the back button leaves a browser approval like Cancel', (
+    tester,
+  ) async {
+    native.answers['start_identity_reset'] = [_approvalRequired];
+
+    await _openAndConfirm(tester, settle: false);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(native.commands, contains('cancel_identity_reset'));
+    expect(_dialog, findsNothing);
+  });
 
   testWidgets(
     'a browser approval opens the approval page and can be cancelled',

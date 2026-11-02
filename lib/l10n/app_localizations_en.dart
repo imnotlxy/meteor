@@ -2160,6 +2160,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get encryptionCopyKey => 'Copy key';
 
   @override
+  String get encryptionRecoveryKeySaved => 'I\'ve saved it';
+
+  @override
   String get encryptionRecoveryKeyCopied => 'Recovery key copied';
 
   @override

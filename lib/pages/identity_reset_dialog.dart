@@ -219,8 +219,24 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
 
   void _close() => Navigator.of(context).pop();
 
+  /// Escape and the Android back button close only the stages where nothing
+  /// is lost: leaving authentication cancels the reset like its Cancel
+  /// button, and a reset or a new recovery key in flight cannot be dropped.
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: switch (_stage) {
+        _Stage.confirm || _Stage.done || _Stage.failed => true,
+        _ => false,
+      },
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _awaitsAuthentication) unawaited(_cancel());
+      },
+      child: _buildStage(context),
+    );
+  }
+
+  Widget _buildStage(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
     final destructiveStyle = FilledButton.styleFrom(
@@ -357,7 +373,10 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
         ),
         actions: [
           if (_stage == _Stage.recoveryKey) ...[
-            TextButton(onPressed: _close, child: Text(l10n.close)),
+            TextButton(
+              onPressed: _close,
+              child: Text(l10n.encryptionRecoveryKeySaved),
+            ),
             FilledButton.tonalIcon(
               onPressed: _copyRecoveryKey,
               icon: Icon(_recoveryKeyCopied ? Icons.check : Icons.copy),

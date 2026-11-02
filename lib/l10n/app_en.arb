@@ -1462,6 +1462,7 @@
   "encryptionResettingBackup": "Resetting encrypted backup...",
   "encryptionSaveNewRecoveryKey": "Save this new recovery key now. It will not be shown again.",
   "encryptionCopyKey": "Copy key",
+  "encryptionRecoveryKeySaved": "I've saved it",
   "encryptionRecoveryKeyCopied": "Recovery key copied",
   "encryptionBackup": "Backup",
   "encryptionBackupEnabledDescription": "Backup is enabled for this account.",

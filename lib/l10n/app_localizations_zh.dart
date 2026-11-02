@@ -2160,6 +2160,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get encryptionCopyKey => 'Copy key';
 
   @override
+  String get encryptionRecoveryKeySaved => 'I\'ve saved it';
+
+  @override
   String get encryptionRecoveryKeyCopied => 'Recovery key copied';
 
   @override
@@ -6632,6 +6635,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get encryptionCopyKey => '复制密钥';
+
+  @override
+  String get encryptionRecoveryKeySaved => '我已保存';
 
   @override
   String get encryptionRecoveryKeyCopied => '恢复密钥已复制';

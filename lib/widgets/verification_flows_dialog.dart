@@ -78,38 +78,44 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     final flows = widget.flows.value;
     final l10n = context.l10n;
 
-    return AlertDialog(
-      title: Text(switch (flows) {
-        [final flow] => _title(l10n, flow),
-        _ => l10n.verificationRequestsTitle(flows.length),
-      }),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (index, flow) in flows.indexed) ...[
-                if (index > 0) const Divider(height: 24),
-                _VerificationFlowEntry(
-                  flow: flow,
-                  isBusy: _busyKeys.contains(_keyOf(flow)),
-                  error: _errors[_keyOf(flow)],
-                  onAccept: () =>
-                      unawaited(_run(flow, Hub.acceptSasVerification)),
-                  onStart: () => unawaited(_run(flow, Hub.startSasComparison)),
-                  onCancel: () =>
-                      unawaited(_run(flow, Hub.cancelSasVerification)),
-                  onConfirm: () =>
-                      unawaited(_run(flow, Hub.confirmSasVerification)),
-                  onMismatch: () =>
-                      unawaited(_run(flow, Hub.mismatchSasVerification)),
-                  onDismiss: () =>
-                      unawaited(_run(flow, Hub.dismissSasVerification)),
-                ),
+    // Every flow has its own cancel or dismiss button; closing the dialog
+    // with Escape or Back would leave a running verification without UI.
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        title: Text(switch (flows) {
+          [final flow] => _title(l10n, flow),
+          _ => l10n.verificationRequestsTitle(flows.length),
+        }),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, flow) in flows.indexed) ...[
+                  if (index > 0) const Divider(height: 24),
+                  _VerificationFlowEntry(
+                    flow: flow,
+                    isBusy: _busyKeys.contains(_keyOf(flow)),
+                    error: _errors[_keyOf(flow)],
+                    onAccept: () =>
+                        unawaited(_run(flow, Hub.acceptSasVerification)),
+                    onStart: () =>
+                        unawaited(_run(flow, Hub.startSasComparison)),
+                    onCancel: () =>
+                        unawaited(_run(flow, Hub.cancelSasVerification)),
+                    onConfirm: () =>
+                        unawaited(_run(flow, Hub.confirmSasVerification)),
+                    onMismatch: () =>
+                        unawaited(_run(flow, Hub.mismatchSasVerification)),
+                    onDismiss: () =>
+                        unawaited(_run(flow, Hub.dismissSasVerification)),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

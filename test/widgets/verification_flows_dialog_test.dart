@@ -97,6 +97,18 @@ void main() {
     });
   });
 
+  testWidgets('the back button does not leave a running verification', (
+    tester,
+  ) async {
+    flows.value = [_flow(VerificationFlowState.ready, weStarted: false)];
+    await openDialog(tester);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(VerificationFlowsDialog), findsOneWidget);
+    expect(native.commands, isEmpty);
+  });
+
   testWidgets('an accepted request can be started by the user', (tester) async {
     flows.value = [
       _flow(VerificationFlowState.ready, weStarted: false, canStart: true),

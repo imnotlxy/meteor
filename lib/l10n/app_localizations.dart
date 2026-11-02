@@ -3537,6 +3537,12 @@ abstract class AppLocalizations {
   /// **'Copy key'**
   String get encryptionCopyKey;
 
+  /// No description provided for @encryptionRecoveryKeySaved.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'ve saved it'**
+  String get encryptionRecoveryKeySaved;
+
   /// No description provided for @encryptionRecoveryKeyCopied.
   ///
   /// In en, this message translates to:
