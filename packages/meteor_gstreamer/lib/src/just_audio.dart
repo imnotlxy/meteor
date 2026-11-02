@@ -106,6 +106,9 @@ class GstAudioPlayer extends AudioPlayerPlatform {
     _player = id;
     final loading = _loading = Completer<LoadResponse>();
     _subscription = _gst.events(id).listen(_handleEvent, onDone: _endSeeks);
+    if (_speed != 1) {
+      _gst.bindings?.setRate(id, _speed);
+    }
     final initialPosition = request.initialPosition;
     if (initialPosition != null && initialPosition > Duration.zero) {
       _gst.bindings?.seek(id, initialPosition.inMilliseconds);

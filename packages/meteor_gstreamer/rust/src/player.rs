@@ -489,8 +489,11 @@ impl Control {
                 width,
                 height,
             });
-            if let Some(position) = self.pending_seek.take() {
-                self.seek_to(position);
+            // Prerolling ran at the default rate, so a rate set before then
+            // only takes hold through a seek.
+            let pending_seek = self.pending_seek.take();
+            if pending_seek.is_some() || (self.rate - 1.0).abs() > f64::EPSILON {
+                self.seek_to(pending_seek.unwrap_or(gst::ClockTime::ZERO));
                 return;
             }
             if self.want_playing {

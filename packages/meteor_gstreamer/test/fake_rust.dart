@@ -12,6 +12,7 @@ import 'package:meteor_gstreamer/src/bindings.dart';
 class FakeRust {
   final port = ReceivePort('meteor_gstreamer_test');
   final seeks = <int>[];
+  final rates = <double>[];
   final cancelledProbes = <int>[];
   late final backend = GstBackend.forTesting(
     GstBindings.from(
@@ -26,7 +27,7 @@ class FakeRust {
       pause: (_) {},
       seek: (_, positionMs) => seeks.add(positionMs),
       setVolume: (_, _) {},
-      setRate: (_, _) {},
+      setRate: (_, rate) => rates.add(rate),
       setLooping: (_, _) {},
       position: (_) => 0,
       dispose: (_) {},

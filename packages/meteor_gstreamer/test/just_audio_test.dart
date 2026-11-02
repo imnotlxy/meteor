@@ -26,6 +26,16 @@ void main() {
     rust.close();
   });
 
+  test('a speed chosen before loading reaches the player', () async {
+    await player.setSpeed(SetSpeedRequest(speed: 1.5));
+    expect(rust.rates, isEmpty);
+
+    final loading = player.load(_load());
+    expect(rust.rates, [1.5]);
+    rust.initialize();
+    await loading;
+  });
+
   test('a seek on a file that failed to load returns right away', () async {
     final loading = player.load(_load());
     rust.fail();

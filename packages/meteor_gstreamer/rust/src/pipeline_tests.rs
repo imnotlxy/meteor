@@ -208,6 +208,40 @@ fn a_video_plays_seeks_completes_and_is_released() {
     assert!(player::get(id).is_none());
 }
 
+#[test]
+fn a_rate_set_before_the_player_is_ready_applies_once_it_plays() {
+    let fixture = Fixture::new("early-rate");
+    let path = fixture.dir.join("tone.wav");
+    encode(&format!(
+        "audiotestsrc num-buffers=3 samplesperbuffer=44100 ! audio/x-raw,rate=44100 \
+         ! wavenc ! filesink location={}",
+        path.display()
+    ));
+    let player = match Player::create(Kind::Audio) {
+        Ok(player) => player,
+        Err(error) => panic!("creating the player failed: {error}"),
+    };
+    let id = player.id;
+    player.set_rate(1.5);
+    player.open(uri(&path));
+    fixture.next(id, "initialized");
+
+    player.play();
+    assert_eq!(fixture.next(id, "playing")["playing"], true);
+    let started = Instant::now();
+    let completed = fixture.next(id, "completed");
+    let elapsed = started.elapsed();
+    // Three seconds of audio take two at 1.5× and three at the default rate.
+    assert!(
+        elapsed < Duration::from_millis(2500),
+        "playing took {elapsed:?}"
+    );
+    assert_eq!(completed["positionMs"], 3000);
+
+    player::dispose(id);
+    player.wait_until_stopped();
+}
+
 fn probe_now(uri: &str, thumbnail: &Path, cancel: &Cancel) -> Result<VideoProbe, Failure> {
     let mut answered = Err(Failure::Other);
     probe(uri, thumbnail, cancel, |result| answered = result);
