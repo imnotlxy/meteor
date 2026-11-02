@@ -9,6 +9,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/settings_page.dart';
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/mxc_image.dart';
@@ -28,8 +29,8 @@ class _FakeNative extends MeteorNative {
   @override
   Stream<NativeEvent> get events => _events.stream;
 
-  void emit(String name) {
-    _events.add(NativeEvent(name: name, payload: null));
+  void emit(String name, [Object? payload]) {
+    _events.add(NativeEvent(name: name, payload: payload));
   }
 
   @override
@@ -223,6 +224,30 @@ void main() {
     expect(AccountInfoStore.instance.profile, isNull);
     expect(calls, ['discardPushRegistration']);
     expect(native.commands, isNot(contains('logout')));
+  });
+
+  test('a restored session that fails to start clears the account but keeps '
+      'its push registration', () async {
+    native.emit('session_restored', true);
+    await signInAs('@tpl1:localhost', 'First');
+    final restoredSession = AccountSession.current;
+
+    native.emit('session_restored', false);
+    await pumpEventQueue();
+
+    expect(AccountInfoStore.instance.profile, isNull);
+    expect(restoredSession.isCurrent, isFalse);
+    expect(calls, isEmpty);
+  });
+
+  test('a launch without a session to restore resets nothing', () async {
+    final launch = AccountSession.current;
+
+    native.emit('session_restored', false);
+    await pumpEventQueue();
+
+    expect(launch.isCurrent, isTrue);
+    expect(calls, isEmpty);
   });
 
   testWidgets('a logout drops the decoded images of the account', (

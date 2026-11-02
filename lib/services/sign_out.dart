@@ -24,22 +24,30 @@ import 'package:meteor/widgets/mxc_image.dart';
 /// is deactivated, and those must leave nothing behind either. Rust always
 /// emits `logged_out` once the local session is gone, even if the homeserver
 /// could not be told, so the UI never stays signed in to a dead session.
+///
+/// A restored session that fails to start falls back to the login page with
+/// `session_restored(false)` after its `session_restored(true)`. The account
+/// state is reset then too, but the push registration is kept: the session
+/// stays on disk and is restored again on the next launch.
 class SignOutController {
   SignOutController({
     required this._removePusher,
     required this._discardPushRegistration,
     Future<void> Function()? logout,
     Stream<void>? loggedOut,
+    Stream<bool>? sessionRestored,
     void Function()? resetAccountState,
     this._pusherRemovalBudget = const Duration(seconds: 5),
   }) : _logout = logout ?? Hub.logout,
        _loggedOut = loggedOut ?? HubEvents.loggedOut,
+       _sessionRestored = sessionRestored ?? HubEvents.sessionRestored,
        _resetAccountState = resetAccountState ?? resetAccountScopedCaches;
 
   final Future<void> Function() _removePusher;
   final Future<void> Function() _discardPushRegistration;
   final Future<void> Function() _logout;
   final Stream<void> _loggedOut;
+  final Stream<bool> _sessionRestored;
   final void Function() _resetAccountState;
 
   /// Removing the pusher is a courtesy (the homeserver drops a device's
@@ -47,15 +55,20 @@ class SignOutController {
   /// a failing server, so it must never hold up leaving the account.
   final Duration _pusherRemovalBudget;
   StreamSubscription<void>? _subscription;
+  StreamSubscription<bool>? _restoreSubscription;
   Future<void>? _signingOut;
+  bool _hasRestoredSession = false;
 
   void start() {
     _subscription ??= _loggedOut.listen((_) => _handleLoggedOut());
+    _restoreSubscription ??= _sessionRestored.listen(_handleSessionRestored);
   }
 
   void dispose() {
     _subscription?.cancel();
     _subscription = null;
+    _restoreSubscription?.cancel();
+    _restoreSubscription = null;
   }
 
   /// Signs this device out. Only a failure to end the local session throws;
@@ -75,8 +88,17 @@ class SignOutController {
   }
 
   void _handleLoggedOut() {
+    _hasRestoredSession = false;
     _resetAccountState();
     unawaited(_discardPushRegistration());
+  }
+
+  void _handleSessionRestored(bool restored) {
+    final fellBack = _hasRestoredSession && !restored;
+    _hasRestoredSession = restored;
+    if (fellBack) {
+      _resetAccountState();
+    }
   }
 }
 

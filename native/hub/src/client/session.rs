@@ -449,6 +449,10 @@ pub async fn try_restore_session() {
     events::session_restored(true);
 
     if run_session(client, session, &tasks).await.is_err() {
+        // Kept on disk like any session that failed to load for a transient
+        // reason, but nothing of it may keep running behind the login page.
+        stop_running_sync().await;
+        clear_per_account_state(None).await;
         events::session_restored(false);
     }
 }
@@ -696,6 +700,7 @@ pub(super) async fn login_as_device(
     }
 
     if let Err(e) = start_sync(client.clone()).await {
+        teardown_local_session_at(app_data_dir()).await;
         return LoginResponse {
             success: false,
             error: Some(format!("Failed to start sync: {e}").into()),
@@ -1124,6 +1129,7 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     clear_pending_oauth_state().await;
 
     if let Err(e) = start_sync(client).await {
+        teardown_local_session_at(app_data_dir()).await;
         events::login_completed(&LoginResponse {
             success: false,
             error: Some(format!("Failed to start sync: {e}").into()),
