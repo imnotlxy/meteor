@@ -141,23 +141,6 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       emoticon.shortcode: emoticon.url,
   };
 
-  void _resetComposer() {
-    _isShowingDraft = true;
-    try {
-      _textController.clear();
-    } finally {
-      _isShowingDraft = false;
-    }
-    _replyingToMessage = null;
-    _editingMessage = null;
-    _editingOriginalText = null;
-    _shownDraft = ComposerDraft.empty;
-    _unresolvedDraftTargetEventId = null;
-    _mentionEntries.clear();
-    _emoticonsByShortcode.clear();
-    _mentionQuery = null;
-  }
-
   void _resumePendingEdit() {
     _discardPendingVoiceRecording();
     _drafts.controller.resumeEdit();

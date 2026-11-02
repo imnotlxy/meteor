@@ -343,7 +343,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   List<RoomMember> _roomMembers = [];
-  bool _roomMembersRequested = false;
+  Future<void>? _roomMembersLoad;
   @override
   bool _roomMembersLoaded = false;
 
@@ -435,37 +435,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (oldWidget.roomName != widget.roomName) {
       _syncedRoomName = null;
     }
-    if (oldWidget.roomId != widget.roomId) {
-      unawaited(_roomUpdatesSubscription.cancel());
-      _syncedRoomName = null;
-      _listenToRoomUpdates();
-    }
-    if (oldWidget.roomId != widget.roomId ||
-        oldWidget.threadRootEventId != widget.threadRootEventId) {
-      _MessageAudioPlaybackController.instance.stopForRoom(oldWidget.roomId);
-      _sidePaneThreadRootEventId = null;
-      _sidePaneThreadKey = null;
-      _sidePaneThreadJumpEventId = null;
-      _pendingJump = null;
-      _showJumpToBottomButton = false;
-      _lastReadReceiptMessageId = null;
-      _keyDownload = null;
-      _selection.clear();
-      _pinnedMessages = null;
-      _pinnedBannerSelection = PinnedBannerSelection.empty;
-      _hasTimelineOpenFailed = false;
-      _typingNotices.stop();
-      _typingNotices = TypingNoticeSender(widget.roomId);
-      _typingUsers = const [];
-      _hasTypingUsersUpdate = false;
-      unawaited(_loadTypingUsers());
-      _detachDrafts();
-      _resetComposer();
-      _drafts = _attachDrafts();
-      _showDrafts();
-      _detachTimeline();
-      _attachTimeline();
-    }
+    assert(
+      oldWidget.roomId == widget.roomId &&
+          oldWidget.threadRootEventId == widget.threadRootEventId,
+      'A ChatRoomPage is keyed per room and thread, so another room or '
+      'thread gets a new State.',
+    );
   }
 
   @override
@@ -520,7 +495,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void _requestRoomMembersForReadReceipts() {
-    if (_roomMembersRequested ||
+    if (_roomMembersLoaded ||
+        _roomMembersLoad != null ||
         !_messages.any((message) => message.readReceiptUserIds.isNotEmpty)) {
       return;
     }
@@ -529,14 +505,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   Future<void> _requestRoomMembers() async {
-    if (_roomMembersRequested) {
+    if (_roomMembersLoaded) {
       return;
     }
-    _roomMembersRequested = true;
-    final roomId = widget.roomId;
+    return _roomMembersLoad ??= _loadRoomMembers();
+  }
+
+  Future<void> _loadRoomMembers() async {
     try {
-      final members = (await Hub.roomMembers(roomId)).members;
-      if (!mounted || roomId != widget.roomId) {
+      final members = (await Hub.roomMembers(widget.roomId)).members;
+      if (!mounted) {
         return;
       }
       setState(() {
@@ -545,7 +523,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _roomMembersRevision++;
       });
     } on HubException {
-      // Read receipts and mentions degrade gracefully without members.
+      // Read receipts and mentions degrade gracefully without members; the
+      // next request for them tries again.
+    } finally {
+      _roomMembersLoad = null;
     }
   }
 

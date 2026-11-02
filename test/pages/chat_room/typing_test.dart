@@ -110,6 +110,7 @@ void main() {
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
           home: ChatRoomPage(
+            key: ValueKey((roomId, threadRootEventId)),
             roomId: roomId,
             roomName: 'Room',
             threadRootEventId: threadRootEventId,

@@ -50,6 +50,9 @@ class _FakeNative extends MeteorNative {
   /// Holds `send_audio` back while the attachment is being queued.
   Completer<void>? audioGate;
   int audioSends = 0;
+
+  /// How many `room_members` requests fail before one succeeds.
+  int memberFailures = 0;
   final List<Completer<void>> editCalls = [];
   Completer<void>? loadGate;
   int draftLoads = 0;
@@ -77,6 +80,15 @@ class _FakeNative extends MeteorNative {
       return const NativeCommandResult(
         ok: false,
         error: 'Room timeline is not available',
+        json: null,
+        bytes: null,
+      );
+    }
+    if (name == 'room_members' && memberFailures > 0) {
+      memberFailures--;
+      return const NativeCommandResult(
+        ok: false,
+        error: 'Network error',
         json: null,
         bytes: null,
       );
@@ -118,6 +130,27 @@ class _FakeNative extends MeteorNative {
         'warnings': <Object>[],
       }),
       'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
+      'room_members' => jsonEncode({
+        'members': [
+          {
+            'userId': '@carol:localhost',
+            'displayName': 'Carol',
+            'avatarUrl': null,
+            'membership': 'joined',
+            'role': 'user',
+            'isCurrentUser': false,
+            'powerLevel': 0,
+            'canKick': false,
+            'canBan': false,
+            'canUnban': false,
+            'canChangePowerLevel': false,
+            'verification': 'unknown',
+          },
+        ],
+        'canChangePowerLevels': false,
+        'maxGrantablePowerLevel': 0,
+        'defaultPowerLevel': 0,
+      }),
       'load_composer_draft' => switch (drafts[args['slot']]) {
         final draft? => jsonEncode(draft),
         null => null,
@@ -608,6 +641,21 @@ void main() {
 
     expect(native.audioSends, 1);
     expect(native.lastArgs['send_audio']?['replyToEventId'], r'$event0');
+  });
+
+  testWidgets('mentions load the room members again after a failed load', (
+    tester,
+  ) async {
+    final native = _FakeNative()..memberFailures = 1;
+    await _openRoom(tester, native);
+
+    await tester.enterText(_composer, '@ca');
+    await tester.pumpAndSettle();
+    expect(find.text('Carol'), findsNothing);
+
+    await tester.enterText(_composer, '@car');
+    await tester.pumpAndSettle();
+    expect(find.text('Carol'), findsOneWidget);
   });
 
   group('the send shortcut setting', () {
