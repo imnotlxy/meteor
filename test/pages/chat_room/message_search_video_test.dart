@@ -12,6 +12,7 @@ import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 
+import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!search:test';
@@ -44,6 +45,7 @@ Finder _resultTile(String text) => find.ancestor(
 );
 
 void main() {
+  useSilentNative();
   late List<(String, String?)> imageRequests;
   late Future<Uint8List?> Function({
     required String roomId,

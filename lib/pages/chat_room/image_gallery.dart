@@ -129,6 +129,12 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
   bool _openLoadedOlderPage = false;
   bool _openLoadedNewerPage = false;
 
+  /// A swipe past the edge asks for the next page on every drag update, so
+  /// failed pages hold such loads back; the page buttons still load at once.
+  final HistoryPaginationBackoff _olderPageBackoff = HistoryPaginationBackoff();
+  final HistoryPaginationBackoff _newerPageBackoff = HistoryPaginationBackoff();
+  late final StreamSubscription<SyncStatus> _syncRecovery;
+
   @override
   void initState() {
     super.initState();
@@ -136,10 +142,15 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     _currentIndex = widget.initialIndex.clamp(0, _images.length - 1);
     _pageController = PageController(initialPage: _currentIndex);
     _focusNode = FocusNode();
+    _syncRecovery = resetBackoffsOnSyncRecovery([
+      _olderPageBackoff,
+      _newerPageBackoff,
+    ]);
   }
 
   @override
   void dispose() {
+    unawaited(_syncRecovery.cancel());
     _pageController.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -194,9 +205,13 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     }
 
     if (position.pixels < position.minScrollExtent) {
-      _loadOlderImages(openLoadedPage: true);
+      if (_olderPageBackoff.allowsAutomaticLoad) {
+        _loadOlderImages(openLoadedPage: true);
+      }
     } else if (position.pixels > position.maxScrollExtent) {
-      _loadNewerImages(openLoadedPage: true);
+      if (_newerPageBackoff.allowsAutomaticLoad) {
+        _loadNewerImages(openLoadedPage: true);
+      }
     }
   }
 
@@ -255,8 +270,16 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     final page = await _fetchMediaPage(
       anchorMessageId: _images.first.messageId,
       direction: RoomMediaPageDirection.older,
+      backoff: _olderPageBackoff,
     );
     if (!mounted) {
+      return;
+    }
+    if (page == null) {
+      setState(() {
+        _isLoadingOlder = false;
+        _openLoadedOlderPage = false;
+      });
       return;
     }
     _handleOlderMediaPageResponse(page);
@@ -274,32 +297,44 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     final page = await _fetchMediaPage(
       anchorMessageId: _images.last.messageId,
       direction: RoomMediaPageDirection.newer,
+      backoff: _newerPageBackoff,
     );
     if (!mounted) {
+      return;
+    }
+    if (page == null) {
+      setState(() {
+        _isLoadingNewer = false;
+        _openLoadedNewerPage = false;
+      });
       return;
     }
     _handleNewerMediaPageResponse(page);
   }
 
-  /// Fetches a media page, treating failures as an empty page that ends the
-  /// gallery only once its anchor is gone.
-  Future<RoomMediaPage> _fetchMediaPage({
+  /// Fetches a media page, or returns `null` after recording the failure in
+  /// [backoff].
+  ///
+  /// An anchor the room's timeline does not show, e.g. an image of a focused
+  /// timeline, fails as not found. That is no end of the room: the timeline
+  /// may show it once it has paginated that far, so it is retried like any
+  /// other failure.
+  Future<RoomMediaPage?> _fetchMediaPage({
     required String anchorMessageId,
     required RoomMediaPageDirection direction,
+    required HistoryPaginationBackoff backoff,
   }) async {
     final loadPage = widget.loadPage ?? _loadTimelinePage;
     try {
-      return await loadPage(
+      final page = await loadPage(
         anchorMessageId: anchorMessageId,
         direction: direction,
       );
-    } on HubException catch (error) {
-      // An anchor the room's timeline does not show, e.g. an image of a
-      // focused timeline, has nothing to page to that way.
-      return RoomMediaPage(
-        items: const [],
-        reachedBoundary: error.code == HubErrorCode.notFound,
-      );
+      backoff.reset();
+      return page;
+    } on HubException {
+      backoff.recordFailure();
+      return null;
     }
   }
 

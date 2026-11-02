@@ -254,7 +254,9 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   }
 
   /// Lets the gallery keep swiping into older media: it gets what this grid
-  /// has already loaded first, and only then the grid's next pages. The scan
+  /// has already loaded first, and only then the grid's next pages. A page
+  /// that fails reaches the gallery as the failure, so that the gallery holds
+  /// back further swipes instead of asking again right away. The scan
   /// for older images stops once the gallery closes, since the grid outlives
   /// it and would otherwise keep paging for nobody.
   Future<RoomMediaPage> _loadGalleryPage({
@@ -285,8 +287,9 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
         );
       }
       await _loadMore();
-      if (_error != null) {
-        break;
+      final error = _error;
+      if (error != null) {
+        throw error;
       }
     }
     return const RoomMediaPage(items: [], reachedBoundary: false);

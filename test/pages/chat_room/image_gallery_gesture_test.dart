@@ -8,6 +8,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
+import '../../support/silent_native.dart';
+
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
   0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
@@ -18,6 +20,7 @@ final Uint8List _transparentPng = Uint8List.fromList(const [
 ]);
 
 void main() {
+  useSilentNative();
   Future<void> pumpGallery(WidgetTester tester) async {
     tester.view.physicalSize = const Size(720, 1280);
     tester.view.devicePixelRatio = 2;

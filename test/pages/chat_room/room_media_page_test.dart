@@ -9,6 +9,8 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 
+import '../../support/silent_native.dart';
+
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
   0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
@@ -99,6 +101,7 @@ class _ScriptedHistory {
 }
 
 void main() {
+  useSilentNative();
   final repository = MessageImageRepository.instance;
   late final Future<Uint8List?> Function({
     required String roomId,
@@ -371,5 +374,38 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(history.requestedTokens, [null, '1']);
+  });
+
+  testWidgets('the gallery holds back swipes into older media after the '
+      "grid's next page failed", (tester) async {
+    var requests = 0;
+    await pumpPage(tester, ({required roomId, from, required limit}) async {
+      requests++;
+      if (from == null) {
+        return RoomMediaHistoryPage(
+          items: [_image(0, DateTime(2026, 10, 30))],
+          nextToken: '1',
+        );
+      }
+      throw const HubException('offline', code: HubErrorCode.network);
+    });
+    await tester.pumpAndSettle();
+    final requestsBeforeGallery = requests;
+
+    await tester.tap(find.bySemanticsLabel('Image image0.png'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 5; i++) {
+      await tester.timedDrag(
+        find.byType(PageView),
+        const Offset(300, 0),
+        const Duration(milliseconds: 300),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(requests, requestsBeforeGallery + 1);
+
+    await tester.tap(find.byIcon(Icons.chevron_left));
+    await tester.pumpAndSettle();
+    expect(requests, requestsBeforeGallery + 2);
   });
 }

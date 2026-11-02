@@ -10,6 +10,8 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/message_search_filters.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -90,6 +92,11 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   bool _isSearching = false;
   bool _isLoadingMore = false;
   bool _reachedStart = true;
+
+  /// Scrolling near the end asks for the next page on every tick, so a
+  /// failed page would otherwise be requested again right away.
+  final HistoryPaginationBackoff _loadMoreBackoff = HistoryPaginationBackoff();
+  late final StreamSubscription<SyncStatus> _syncRecovery;
   int _searchBackwardsLimit = 500;
   int _nextRequestId = 1;
   int? _activeRequestId;
@@ -103,11 +110,13 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_loadMoreIfNearBottom);
+    _syncRecovery = resetBackoffsOnSyncRecovery([_loadMoreBackoff]);
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    unawaited(_syncRecovery.cancel());
     _highlightReveal.dispose();
     _cancelInFlightSearch();
     _scrollController.removeListener(_loadMoreIfNearBottom);
@@ -132,6 +141,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     _highlightReveal.resetToTop();
     _cancelInFlightSearch();
     _abandonResultPreparation();
+    _loadMoreBackoff.reset();
     final hasCriteria = _hasCriteria;
     setState(() {
       _error = null;
@@ -217,7 +227,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
         _isSearching ||
         _isLoadingMore ||
         _reachedStart ||
-        !_hasCriteria) {
+        !_hasCriteria ||
+        !_loadMoreBackoff.allowsAutomaticLoad) {
       return;
     }
 
@@ -266,6 +277,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       _isLoadingMore = false;
 
       if (page == null) {
+        _loadMoreBackoff.recordFailure();
         _error = error == null
             ? context.l10n.messageSearchFailed
             : hubErrorMessage(
@@ -276,6 +288,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
         return;
       }
 
+      _loadMoreBackoff.reset();
       _error = null;
       _reachedStart = page.reachedStart;
       if (anchorMessageId == null) {

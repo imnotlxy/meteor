@@ -8,9 +8,12 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
+import '../../support/silent_native.dart';
+
 typedef _Fetch = Future<Uint8List?> Function({required bool original});
 
 void main() {
+  useSilentNative();
   const roomId = '!gallery-original:test';
   const imageSource = 'mxc://test/0';
   final repository = MessageImageRepository.instance;

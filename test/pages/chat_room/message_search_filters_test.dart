@@ -10,6 +10,7 @@ import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 
+import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!search:test';
@@ -137,6 +138,7 @@ Future<void> _settle(WidgetTester tester) async {
 Finder _chip(String label) => find.widgetWithText(FilterChip, label);
 
 void main() {
+  useSilentNative();
   test('the filter covers whole local days, the last one included', () {
     final filter = MessageSearchFilter(
       senders: [_member('Bob'), _member('Alice')],

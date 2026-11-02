@@ -11,6 +11,7 @@ import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 
+import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!search:test';
@@ -101,6 +102,7 @@ Future<List<ChatMessage?>> _openSearch(
 }
 
 void main() {
+  useSilentNative();
   testWidgets('the first ↑ reveals the unbuilt last result before Enter', (
     tester,
   ) async {
