@@ -8,6 +8,7 @@ import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -86,6 +87,7 @@ void resetAccountScopedCaches() {
   MxcImageCache.instance.clear();
   Avatar.clearCache();
   clearChatRoomCaches();
+  NativeTimeline.clearDecodedMessages();
   ComposerDraftRegistry.instance.clear();
   FileDownloads.instance.clear();
   TransferStore.instance.clear();

@@ -75,7 +75,24 @@ class NativeTimeline implements ChatTimelineSource {
   final String? focusedEventId;
   final NativeUtf8 _keyUtf8;
   bool _opened = false;
-  Map<int, ChatMessage> _decodedByRevision = {};
+
+  /// Decoded messages by item revision per timeline key, least recently read
+  /// first. Rust keeps a room's main timeline after its view closes, and
+  /// revisions are global, so reopening a room reuses the unchanged messages
+  /// instead of decoding the whole snapshot again.
+  static final _decodedByKey = <String, Map<int, ChatMessage>>{};
+
+  /// Mirrors `MAX_RETAINED_MAIN_TIMELINES` in
+  /// `native/hub/src/client/timeline/retention.rs`, but evicts by last read
+  /// and counts thread and focused timelines too: a miss only costs one
+  /// decode of the snapshot, which does not justify mirroring Rust's policy.
+  static const _maxRetainedDecodes = 10;
+
+  /// Forgets every decoded message, which holds decrypted content of the
+  /// signed-in account.
+  static void clearDecodedMessages() => _decodedByKey.clear();
+
+  String get _timelineKey => _key(roomId, threadRootEventId, focusedEventId);
 
   /// Mirrors `TimelineTarget::key` in `native/hub/src/client/timeline/mod.rs`.
   static String _key(
@@ -159,16 +176,21 @@ class NativeTimeline implements ChatTimelineSource {
 
     try {
       final length = native.snapshotLen(snapshot);
+      final key = _timelineKey;
+      final decodedByRevision = _decodedByKey.remove(key) ?? const {};
       final messages = <ChatMessage>[];
       final retained = <int, ChatMessage>{};
       for (var index = 0; index < length; index++) {
         final revision = native.snapshotItemRevision(snapshot, index);
         final message =
-            _decodedByRevision[revision] ?? _decode(native, snapshot, index);
+            decodedByRevision[revision] ?? _decode(native, snapshot, index);
         retained[revision] = message;
         messages.add(message);
       }
-      _decodedByRevision = retained;
+      _decodedByKey[key] = retained;
+      if (_decodedByKey.length > _maxRetainedDecodes) {
+        _decodedByKey.remove(_decodedByKey.keys.first);
+      }
       return messages;
     } finally {
       native.snapshotRelease(snapshot);
@@ -186,6 +208,10 @@ class NativeTimeline implements ChatTimelineSource {
   @override
   void dispose() {
     _keyUtf8.dispose();
+    // Rust drops thread and focused timelines on close, unlike main ones.
+    if (this.threadRootEventId != null || this.focusedEventId != null) {
+      _decodedByKey.remove(_timelineKey);
+    }
     final threadRootEventId = this.threadRootEventId;
     final focusedEventId = this.focusedEventId;
     if (focusedEventId != null) {

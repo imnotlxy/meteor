@@ -1,0 +1,229 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/sign_out.dart';
+
+/// Stands in for Rust's timeline snapshots: each timeline key maps to the
+/// revisions of its items, and every item read counts as one decode.
+class _FakeNative extends MeteorNative {
+  _FakeNative() : super.forTesting();
+
+  final Map<String, List<int>> revisionsByKey = {};
+  final List<int> decodedRevisions = [];
+  final List<String> _openSnapshots = [];
+  final List<Pointer<NativeType>> _allocations = [];
+  final StreamController<NativeEvent> _events = StreamController.broadcast();
+
+  @override
+  Stream<NativeEvent> get events => _events.stream;
+
+  void emit(String name) {
+    _events.add(NativeEvent(name: name, payload: null));
+  }
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    if (name == 'logout') {
+      emit('logged_out');
+    }
+    return const NativeCommandResult(
+      ok: true,
+      error: null,
+      json: null,
+      bytes: null,
+    );
+  }
+
+  @override
+  Pointer<Void> timelineSnapshot(Pointer<Uint8> key, int keyLength) {
+    final timelineKey = utf8.decode(key.asTypedList(keyLength));
+    if (!revisionsByKey.containsKey(timelineKey)) {
+      return nullptr;
+    }
+    _openSnapshots.add(timelineKey);
+    return Pointer.fromAddress(_openSnapshots.length);
+  }
+
+  List<int> _revisions(Pointer<Void> snapshot) =>
+      revisionsByKey[_openSnapshots[snapshot.address - 1]]!;
+
+  @override
+  int snapshotLen(Pointer<Void> snapshot) => _revisions(snapshot).length;
+
+  @override
+  int snapshotItemRevision(Pointer<Void> snapshot, int index) =>
+      _revisions(snapshot)[index];
+
+  @override
+  MeteorSlice snapshotItemBytes(Pointer<Void> snapshot, int index) {
+    final revision = _revisions(snapshot)[index];
+    decodedRevisions.add(revision);
+    final bytes = utf8.encode(jsonEncode(_messageJson('\$event$revision')));
+    final data = malloc<Uint8>(bytes.length);
+    data.asTypedList(bytes.length).setAll(0, bytes);
+    final slice = malloc<MeteorSlice>();
+    slice.ref
+      ..ptr = data
+      ..len = bytes.length;
+    _allocations
+      ..add(data)
+      ..add(slice);
+    return slice.ref;
+  }
+
+  @override
+  void snapshotRelease(Pointer<Void> snapshot) {}
+
+  void dispose() {
+    for (final allocation in _allocations) {
+      malloc.free(allocation);
+    }
+    _events.close();
+  }
+}
+
+Map<String, Object?> _messageJson(String id) => {
+  'id': id,
+  'isSystem': false,
+  'senderId': '@tpl1:localhost',
+  'senderName': 'tpl1',
+  'body': 'decrypted secret',
+  'timestampMillis': 0,
+  'isMe': false,
+  'canDelete': false,
+  'canEdit': false,
+  'canForward': false,
+  'isPinned': false,
+  'canPin': false,
+  'isEdited': false,
+  'isVoiceMessage': false,
+  'isUnableToDecrypt': false,
+  'isSticker': false,
+  'isSpoiler': false,
+  'reactions': <Object>[],
+  'readReceiptUserIds': <Object>[],
+  'audioWaveform': <Object>[],
+};
+
+void main() {
+  late _FakeNative native;
+  final timelines = <NativeTimeline>[];
+
+  NativeTimeline timeline(String roomId, {String? threadRootEventId}) {
+    final timeline = NativeTimeline(
+      roomId,
+      threadRootEventId: threadRootEventId,
+    );
+    timelines.add(timeline);
+    return timeline;
+  }
+
+  List<ChatMessage> read(NativeTimeline timeline) => timeline.readMessages()!;
+
+  setUp(() {
+    native = _FakeNative();
+    MeteorNative.instanceForTesting = native;
+  });
+
+  tearDown(() {
+    for (final timeline in timelines) {
+      timeline.dispose();
+    }
+    timelines.clear();
+    NativeTimeline.clearDecodedMessages();
+    MeteorNative.instanceForTesting = null;
+    native.dispose();
+  });
+
+  test('a reopened room reuses the messages it decoded before', () {
+    native.revisionsByKey['!a'] = [1, 2];
+    final first = read(timeline('!a'));
+    timelines.removeLast().dispose();
+
+    final reopened = read(timeline('!a'));
+
+    expect(native.decodedRevisions, [1, 2]);
+    expect(reopened[0], same(first[0]));
+    expect(reopened[1], same(first[1]));
+  });
+
+  test('decodes only the items whose revision changed', () {
+    native.revisionsByKey['!a'] = [1, 2];
+    final view = timeline('!a');
+    final before = read(view);
+
+    native.revisionsByKey['!a'] = [1, 3];
+    final after = read(view);
+
+    expect(native.decodedRevisions, [1, 2, 3]);
+    expect(after[0], same(before[0]));
+    expect(after[1], isNot(same(before[1])));
+  });
+
+  test('keeps the decodes of the ten most recently read timelines', () {
+    for (var room = 0; room <= 10; room++) {
+      native.revisionsByKey['!$room'] = [room];
+      read(timeline('!$room'));
+    }
+    native.decodedRevisions.clear();
+
+    read(timeline('!10'));
+    read(timeline('!1'));
+    expect(native.decodedRevisions, isEmpty);
+
+    read(timeline('!0'));
+    expect(native.decodedRevisions, [0]);
+  });
+
+  test('a closed thread drops its decodes', () {
+    native.revisionsByKey['!a|thread|\$root'] = [1];
+    read(timeline('!a', threadRootEventId: '\$root'));
+    timelines.removeLast().dispose();
+
+    read(timeline('!a', threadRootEventId: '\$root'));
+
+    expect(native.decodedRevisions, [1, 1]);
+  });
+
+  group('no decoded message outlives the account', () {
+    late SignOutController controller;
+
+    setUp(() {
+      controller = SignOutController(
+        removePusher: () async {},
+        discardPushRegistration: () async {},
+      )..start();
+      native.revisionsByKey['!a'] = [1];
+      read(timeline('!a'));
+    });
+
+    tearDown(() => controller.dispose());
+
+    test('after signing out', () async {
+      await controller.signOut();
+      await pumpEventQueue();
+
+      read(timeline('!a'));
+      expect(native.decodedRevisions, [1, 1]);
+    });
+
+    test('after the server revoked the session', () async {
+      native.emit('logged_out');
+      await pumpEventQueue();
+
+      read(timeline('!a'));
+      expect(native.decodedRevisions, [1, 1]);
+    });
+  });
+}

@@ -39,6 +39,14 @@ class _HistoryExtentEstimator {
   double maxBubbleWidth = 0;
   int layoutFingerprint = 0;
 
+  // Text units and footer widths do not depend on the available width, so
+  // they survive resizes and room switches and are only recomputed for new
+  // message objects.
+  static Expando<_MessageTextUnits> _textUnitsByMessage = Expando();
+  // A footer is only a time of day and markers, so rooms share few widths.
+  static final Map<(String, bool, bool), double> _footerWidths = {};
+  static (Locale, TextScaler, TextStyle)? _textUnitsInputs;
+
   void updateContext({
     required BuildContext context,
     required double contentWidth,
@@ -103,20 +111,31 @@ class _HistoryExtentEstimator {
       chatFontScale,
     );
 
+    final textUnitsInputs = (
+      locale,
+      textScaler,
+      _measuredStyle(_timestampStyle),
+    );
+    if (_textUnitsInputs != textUnitsInputs) {
+      _textUnitsInputs = textUnitsInputs;
+      _textUnitsByMessage = Expando();
+      _footerWidths.clear();
+    }
+
     layoutFingerprint = Object.hash(
       contentWidth,
       maxBubbleWidth,
       textDirection,
-      textScaler.scale(1),
+      textScaler,
       locale,
-      _styleFingerprint(_bodyStyle),
-      _styleFingerprint(_incomingBodyStyle),
-      _styleFingerprint(_senderStyle),
-      _styleFingerprint(_systemStyle),
-      _styleFingerprint(_typingStyle),
-      _styleFingerprint(_historyStyle),
-      _styleFingerprint(_timestampStyle),
-      _styleFingerprint(_daySeparatorStyle),
+      _measuredStyle(_bodyStyle),
+      _measuredStyle(_incomingBodyStyle),
+      _measuredStyle(_senderStyle),
+      _measuredStyle(_systemStyle),
+      _measuredStyle(_typingStyle),
+      _measuredStyle(_historyStyle),
+      _textUnitsInputs!.$3,
+      _measuredStyle(_daySeparatorStyle),
     );
   }
 
@@ -254,19 +273,15 @@ class _HistoryExtentEstimator {
     final footerInlinesWithBody = _MessageBubbleFooter.canInlineWithBody(
       message,
     );
-    // Mirror the placeholder the body appends for an inline footer as
-    // trailing characters, so a wrapped footer counts as an extra line.
-    final inlineFooterText = footerInlinesWithBody
-        ? _inlineFooterEstimateText(message, bodyStyle)
-        : '';
     final textHeight =
         message.isSticker ||
             message.body.isEmpty &&
                 (message.hasImage || message.hasAudio || message.hasFile)
         ? 0.0
-        : _estimateTextHeight(
-                _messageTextForEstimate(message) + inlineFooterText,
+        : _estimateMessageTextHeight(
+                message,
                 bodyStyle,
+                inlineFooter: footerInlinesWithBody,
                 maxWidth: bodyMaxWidth,
               ) +
               tableHeight;
@@ -400,17 +415,60 @@ class _HistoryExtentEstimator {
     return Size(naturalWidth * scale, naturalHeight * scale);
   }
 
-  String _inlineFooterEstimateText(ChatMessage message, TextStyle bodyStyle) {
-    final footerWidth =
-        _MessageBubbleFooter.measureWidth(
+  _MessageTextUnits _messageTextUnits(ChatMessage message) {
+    return _textUnitsByMessage[message] ??= _MessageTextUnits(
+      paragraphUnits: [
+        for (final paragraph in _messageTextForEstimate(message).split('\n'))
+          _estimateTextUnits(paragraph),
+      ],
+      footerWidth: _footerWidths.putIfAbsent(
+        (
+          formatMessageTime(message.timestamp),
+          message.isEdited,
+          message.isPinned,
+        ),
+        () => _MessageBubbleFooter.measureWidth(
           message: message,
           style: _timestampStyle,
           textScaler: _textScaler,
-        ) +
-        _MessageBubbleFooter.inlineGap;
-    final unitWidth = _textScaler.scale(bodyStyle.fontSize ?? 14) * 0.56;
-    final units = (footerWidth / unitWidth).ceil();
-    return ' ' * units;
+        ),
+      ),
+    );
+  }
+
+  double _estimateMessageTextHeight(
+    ChatMessage message,
+    TextStyle style, {
+    required bool inlineFooter,
+    required double maxWidth,
+  }) {
+    final textUnits = _messageTextUnits(message);
+    final fontSize = _textScaler.scale(style.fontSize ?? 14);
+    final unitWidth = fontSize * 0.56;
+    // Mirror the placeholder the body appends for an inline footer as
+    // trailing spaces, so a wrapped footer counts as an extra line.
+    final footerUnits = inlineFooter
+        ? ((textUnits.footerWidth + _MessageBubbleFooter.inlineGap) / unitWidth)
+              .ceil()
+        : 0;
+    final usableWidth = maxWidth.clamp(fontSize, double.infinity).toDouble();
+    final unitsPerLine = (usableWidth / unitWidth)
+        .clamp(1, double.infinity)
+        .toDouble();
+    final paragraphUnits = textUnits.paragraphUnits;
+    var lineCount = 0;
+    for (var index = 0; index < paragraphUnits.length; index++) {
+      var units = paragraphUnits[index];
+      if (index == paragraphUnits.length - 1) {
+        // Added one space at a time, as measuring the appended spaces did, so
+        // the rounding and thus the estimate stay bit-identical.
+        for (var space = 0; space < footerUnits; space++) {
+          units += 1.0;
+        }
+      }
+      lineCount += (units / unitsPerLine).ceil().clamp(1, 1 << 20);
+    }
+    return lineCount * (fontSize * (style.height ?? 1.2));
   }
 
   String _messageTextForEstimate(ChatMessage message) {
@@ -503,19 +561,84 @@ class _HistoryExtentEstimator {
         (rune >= 0xff00 && rune <= 0xffef);
   }
 
-  int _styleFingerprint(TextStyle style) {
-    return Object.hashAll([
-      style.fontFamily,
-      style.fontFamilyFallback == null
-          ? null
-          : Object.hashAll(style.fontFamilyFallback!),
-      style.fontSize,
-      style.fontWeight,
-      style.fontStyle,
-      style.letterSpacing,
-      style.wordSpacing,
-      style.height,
-      style.locale,
-    ]);
+  /// Only what changes how text lays out, so that color animations, e.g.
+  /// while the theme switches, do not count as a new layout.
+  static TextStyle _measuredStyle(TextStyle style) {
+    return TextStyle(
+      fontFamily: style.fontFamily,
+      fontFamilyFallback: style.fontFamilyFallback,
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      fontStyle: style.fontStyle,
+      letterSpacing: style.letterSpacing,
+      wordSpacing: style.wordSpacing,
+      textBaseline: style.textBaseline,
+      height: style.height,
+      leadingDistribution: style.leadingDistribution,
+      locale: style.locale,
+      fontFeatures: style.fontFeatures,
+      fontVariations: style.fontVariations,
+    );
   }
+}
+
+/// The width-independent parts of a message's text estimate.
+class _MessageTextUnits {
+  /// Estimated character units of each line of the body.
+  final List<double> paragraphUnits;
+  final double footerWidth;
+
+  const _MessageTextUnits({
+    required this.paragraphUnits,
+    required this.footerWidth,
+  });
+}
+
+/// Estimates the body text of [message] in a bubble as wide as [maxWidth],
+/// together with what the estimate was computed from.
+@visibleForTesting
+({
+  double height,
+  bool reusedTextUnits,
+  String text,
+  TextStyle style,
+  TextScaler textScaler,
+  double inlineFooterWidth,
+  int layoutFingerprint,
+})
+estimateMessageTextForTesting(
+  BuildContext context,
+  ChatMessage message, {
+  required double maxWidth,
+  required bool inlineFooter,
+}) {
+  final estimator = _HistoryExtentEstimator()
+    ..updateContext(
+      context: context,
+      contentWidth: maxWidth,
+      maxBubbleWidth: maxWidth,
+      chatFontScale: 1,
+    );
+  final reusedTextUnits =
+      _HistoryExtentEstimator._textUnitsByMessage[message] != null;
+  return (
+    height: estimator._estimateMessageTextHeight(
+      message,
+      estimator._bodyStyle,
+      inlineFooter: inlineFooter,
+      maxWidth: maxWidth,
+    ),
+    reusedTextUnits: reusedTextUnits,
+    text: estimator._messageTextForEstimate(message),
+    style: estimator._bodyStyle,
+    textScaler: estimator._textScaler,
+    inlineFooterWidth:
+        _MessageBubbleFooter.measureWidth(
+          message: message,
+          style: estimator._timestampStyle,
+          textScaler: estimator._textScaler,
+        ) +
+        _MessageBubbleFooter.inlineGap,
+    layoutFingerprint: estimator.layoutFingerprint,
+  );
 }
