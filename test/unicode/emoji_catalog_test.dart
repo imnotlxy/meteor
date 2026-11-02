@@ -197,14 +197,6 @@ void main() {
       expect(entry.withSkinTone(EmojiSkinTone.light), '🧑‍🤝‍🧑');
     });
 
-    test('are persisted by id', () {
-      for (final tone in EmojiSkinTone.values) {
-        expect(EmojiSkinTone.byId(tone.id), tone);
-      }
-      expect(EmojiSkinTone.byId('purple'), EmojiSkinTone.none);
-      expect(EmojiSkinTone.byId(null), EmojiSkinTone.none);
-    });
-
     test('entry finds picker emoji only', () {
       expect(EmojiCatalog.entry('👍')?.hasSkinToneVariants, isTrue);
       expect(EmojiCatalog.entry('👍🏽'), isNull);

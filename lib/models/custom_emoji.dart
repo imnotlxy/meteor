@@ -16,11 +16,18 @@ class CustomEmoji {
     if (json is! Map<String, Object?>) {
       return null;
     }
-    final emoji = EmojiCatalog.qualify(json['emoji'] as String? ?? '');
+    final emoji = switch (json['emoji']) {
+      final String text => EmojiCatalog.qualify(text),
+      _ => null,
+    };
     if (emoji == null) {
       return null;
     }
-    return CustomEmoji(emoji, label: normalizeLabel(json['label'] as String?));
+    final label = json['label'];
+    return CustomEmoji(
+      emoji,
+      label: normalizeLabel(label is String ? label : null),
+    );
   }
 
   Map<String, Object?> toJson() => {'emoji': emoji, 'label': ?label};

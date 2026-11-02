@@ -21,15 +21,6 @@ enum SendMessageShortcut {
   /// The value persisted in the settings file.
   final String id;
 
-  static SendMessageShortcut byId(Object? id) {
-    for (final shortcut in values) {
-      if (shortcut.id == id) {
-        return shortcut;
-      }
-    }
-    return enter;
-  }
-
   /// The choice in effect on [platform].
   SendMessageShortcut on(TargetPlatform platform) =>
       isDesktopPlatform(platform) ? this : enter;

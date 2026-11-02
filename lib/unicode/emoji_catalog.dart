@@ -76,15 +76,6 @@ enum EmojiSkinTone {
 
   /// The modifier code point; `null` keeps the default yellow.
   final int? modifier;
-
-  static EmojiSkinTone byId(Object? id) {
-    for (final tone in values) {
-      if (tone.id == id) {
-        return tone;
-      }
-    }
-    return none;
-  }
 }
 
 bool _isSkinToneModifier(int codePoint) =>

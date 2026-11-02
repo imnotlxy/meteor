@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/custom_emoji.dart';
+import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
@@ -447,5 +448,157 @@ void main() {
     settings.customEmoji.add(const [CustomEmoji('🇨🇳')]);
     await settings.pendingSave.then((_) {}, onError: (_) {});
     expect(settings.customEmoji.value, const [CustomEmoji('🇨🇳')]);
+  });
+
+  group('a damaged settings file', () {
+    test('a wrongly typed key falls back alone', () async {
+      await settingsFile().writeAsString(
+        jsonEncode({
+          'themeMode': 'dark',
+          'usePureBackground': 'yes',
+          'notifyMentionsOnly': true,
+          'chatFontScale': 1.2,
+          'lastLoginServer': 42,
+          'customEmoji': [
+            {'emoji': 5},
+            {'emoji': '🇨🇳', 'label': 7},
+          ],
+        }),
+      );
+
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+
+      expect(settings.themeMode, ThemeMode.dark);
+      expect(settings.usePureBackground, isFalse);
+      expect(settings.notifyMentionsOnly, isTrue);
+      expect(settings.chatFontScale, 1.2);
+      expect(settings.lastLoginServer, isNull);
+      expect(settings.customEmoji.value, const [CustomEmoji('🇨🇳')]);
+    });
+
+    for (final content in ['{"themeMode": "dark"', '["themeMode"]', '']) {
+      test('${jsonEncode(content)} resets every setting', () async {
+        await settingsFile().writeAsString(content);
+
+        final settings = AppSettingsController(dataDir: dataDir.path);
+        await settings.load();
+
+        expect(settings.hasLoaded, isTrue);
+        for (final setting in AppSettingsController.descriptors) {
+          expect(settings.valueOf(setting), setting.defaultValue);
+        }
+        expect(settings.customEmoji.value, isEmpty);
+      });
+    }
+
+    test(
+      'saving writes defaults for bad keys and keeps unknown ones',
+      () async {
+        await settingsFile().writeAsString(
+          jsonEncode({
+            'themeMode': 'dark',
+            'usePureBackground': 'yes',
+            'followSystemAccentColor': 'no',
+            'someFutureSetting': {'nested': true},
+          }),
+        );
+        final settings = AppSettingsController(dataDir: dataDir.path);
+        await settings.load();
+
+        await settings.setNotifyMentionsOnly(true);
+
+        final saved = jsonDecode(await settingsFile().readAsString());
+        expect(saved['themeMode'], 'dark');
+        expect(saved['usePureBackground'], isFalse);
+        expect(saved, isNot(contains('followSystemAccentColor')));
+        expect(saved['notifyMentionsOnly'], isTrue);
+        expect(saved['someFutureSetting'], {'nested': true});
+      },
+    );
+
+    test('an unknown value JSON cannot encode does not block saving', () async {
+      await settingsFile().writeAsString(
+        '{"themeMode": "dark", "futureSetting": {"value": 1e999}}',
+      );
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+
+      await settings.setNotifyMentionsOnly(true);
+
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved['themeMode'], 'dark');
+      expect(saved['notifyMentionsOnly'], isTrue);
+      expect(saved, isNot(contains('futureSetting')));
+    });
+  });
+
+  group('every setting', () {
+    final samples = <String, Object?>{
+      'themeMode': ThemeMode.dark,
+      'language': AppLanguage.simplifiedChinese,
+      'accentColor': AppAccentColor.teal,
+      'followSystemAccentColor': false,
+      'usePureBackground': true,
+      'chatFontScale': 1.2,
+      'notificationsEnabled': false,
+      'notifyWhenAppInForeground': false,
+      'notifyMentionsOnly': true,
+      'treatMessagesAsMarkdown': true,
+      'sendMessageShortcut': SendMessageShortcut.primaryModifierEnter,
+      'showDeletedMessages': false,
+      'animateMessageDeletion': false,
+      'emojiSkinTone': EmojiSkinTone.dark,
+      'shareOnlineStatus': false,
+      'showMoreErrorMessages': true,
+      'pushProviderId': PushProviderKind.disabled,
+      'lastLoginServer': 'example.org',
+    };
+    Map<String, Object?> encodedSamples() => {
+      for (final setting in AppSettingsController.descriptors)
+        setting.key: setting.encode(samples[setting.key]),
+    };
+
+    test('has a non-default sample', () {
+      expect(
+        samples.keys.toSet(),
+        AppSettingsController.descriptors.map((setting) => setting.key).toSet(),
+      );
+      for (final setting in AppSettingsController.descriptors) {
+        expect(
+          samples[setting.key],
+          isNot(setting.defaultValue),
+          reason: setting.key,
+        );
+      }
+    });
+
+    for (final setting in AppSettingsController.descriptors) {
+      test('${setting.key} survives encoding and decoding', () {
+        final sample = samples[setting.key];
+        final json = jsonDecode(jsonEncode(setting.encode(sample)));
+        expect(setting.decode(json), sample);
+      });
+
+      test('${setting.key} falls back alone when malformed', () async {
+        await settingsFile().writeAsString(
+          jsonEncode({
+            ...encodedSamples(),
+            setting.key: {'malformed': true},
+          }),
+        );
+
+        final settings = AppSettingsController(dataDir: dataDir.path);
+        await settings.load();
+
+        for (final other in AppSettingsController.descriptors) {
+          expect(
+            settings.valueOf(other),
+            other == setting ? other.defaultValue : samples[other.key],
+            reason: other.key,
+          );
+        }
+      });
+    }
   });
 }

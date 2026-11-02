@@ -24,6 +24,23 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
 
+/// Saves a change made on a settings page. The change already shows, so a
+/// failed write is only reported.
+Future<void> _saveSetting(
+  BuildContext context,
+  Future<void> Function() save,
+  String Function(AppLocalizations l10n) failureMessage,
+) async {
+  try {
+    await save();
+  } catch (error) {
+    if (!context.mounted) {
+      return;
+    }
+    showErrorSnackBar(context, failureMessage(context.l10n), details: '$error');
+  }
+}
+
 /// A full-screen settings page that displays user account information
 /// and various application settings.
 class SettingsPage extends StatefulWidget {
@@ -252,82 +269,6 @@ class _SettingsPageState extends State<SettingsPage> {
 class _NotificationSettingsPage extends StatelessWidget {
   const _NotificationSettingsPage();
 
-  Future<void> _setNotificationsEnabled(
-    BuildContext context,
-    AppSettingsController settings,
-    bool enabled,
-  ) async {
-    try {
-      await settings.setNotificationsEnabled(enabled);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsNotificationSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setNotifyWhenAppInForeground(
-    BuildContext context,
-    AppSettingsController settings,
-    bool enabled,
-  ) async {
-    try {
-      await settings.setNotifyWhenAppInForeground(enabled);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsNotificationSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setNotifyMentionsOnly(
-    BuildContext context,
-    AppSettingsController settings,
-    bool enabled,
-  ) async {
-    try {
-      await settings.setNotifyMentionsOnly(enabled);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsNotificationSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setPushProviderKind(
-    BuildContext context,
-    AppSettingsController settings,
-    PushProviderKind kind,
-  ) async {
-    try {
-      await settings.setPushProviderKind(kind);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsPushSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.of(context);
@@ -344,14 +285,20 @@ class _NotificationSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsEnableNotifications),
                 subtitle: Text(l10n.settingsEnableNotificationsDescription),
                 value: settings.notificationsEnabled,
-                onChanged: (value) =>
-                    _setNotificationsEnabled(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setNotificationsEnabled(value),
+                  (l10n) => l10n.settingsNotificationSaveFailed,
+                ),
               ),
               _PushProviderSection(
                 selected: settings.pushProviderKind,
                 enabled: settings.notificationsEnabled,
-                onSelected: (kind) =>
-                    _setPushProviderKind(context, settings, kind),
+                onSelected: (kind) => _saveSetting(
+                  context,
+                  () => settings.setPushProviderKind(kind),
+                  (l10n) => l10n.settingsPushSaveFailed,
+                ),
               ),
             ],
           ),
@@ -364,10 +311,10 @@ class _NotificationSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsNotifyInForegroundDescription),
                 value: settings.notifyWhenAppInForeground,
                 onChanged: settings.notificationsEnabled
-                    ? (value) => _setNotifyWhenAppInForeground(
+                    ? (value) => _saveSetting(
                         context,
-                        settings,
-                        value,
+                        () => settings.setNotifyWhenAppInForeground(value),
+                        (l10n) => l10n.settingsNotificationSaveFailed,
                       )
                     : null,
               ),
@@ -377,8 +324,11 @@ class _NotificationSettingsPage extends StatelessWidget {
                 subtitle: Text(l10n.settingsMentionsOnlyDescription),
                 value: settings.notifyMentionsOnly,
                 onChanged: settings.notificationsEnabled
-                    ? (value) =>
-                          _setNotifyMentionsOnly(context, settings, value)
+                    ? (value) => _saveSetting(
+                        context,
+                        () => settings.setNotifyMentionsOnly(value),
+                        (l10n) => l10n.settingsNotificationSaveFailed,
+                      )
                     : null,
               ),
             ],
@@ -470,253 +420,6 @@ class _PushProviderSection extends StatelessWidget {
 class _GeneralSettingsPage extends StatelessWidget {
   const _GeneralSettingsPage();
 
-  Future<void> _selectThemeMode(
-    BuildContext context,
-    AppSettingsController settings,
-    ThemeMode themeMode,
-  ) async {
-    try {
-      await settings.setThemeMode(themeMode);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsThemeSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _selectLanguage(
-    BuildContext context,
-    AppSettingsController settings,
-    AppLanguage language,
-  ) async {
-    try {
-      await settings.setLanguage(language);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsLanguageSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _selectAccentColor(
-    BuildContext context,
-    AppSettingsController settings,
-    AppAccentColor accentColor,
-  ) async {
-    try {
-      await settings.setAccentColor(accentColor);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsAccentColorSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setFollowSystemAccentColor(
-    BuildContext context,
-    AppSettingsController settings,
-    bool followSystemAccentColor,
-  ) async {
-    try {
-      await settings.setFollowSystemAccentColor(followSystemAccentColor);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsFollowSystemAccentColorSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setUsePureBackground(
-    BuildContext context,
-    AppSettingsController settings,
-    bool usePureBackground,
-  ) async {
-    try {
-      await settings.setUsePureBackground(usePureBackground);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsBackgroundSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setShareOnlineStatus(
-    BuildContext context,
-    AppSettingsController settings,
-    bool shareOnlineStatus,
-  ) async {
-    try {
-      await settings.setShareOnlineStatus(shareOnlineStatus);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsOnlineStatusSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setChatFontScale(
-    BuildContext context,
-    AppSettingsController settings,
-    double chatFontScale,
-  ) async {
-    try {
-      await settings.setChatFontScale(chatFontScale);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsFontSizeSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setTreatMessagesAsMarkdown(
-    BuildContext context,
-    AppSettingsController settings,
-    bool treatMessagesAsMarkdown,
-  ) async {
-    try {
-      await settings.setTreatMessagesAsMarkdown(treatMessagesAsMarkdown);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsMarkdownSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setSendMessageShortcut(
-    BuildContext context,
-    AppSettingsController settings,
-    SendMessageShortcut sendMessageShortcut,
-  ) async {
-    try {
-      await settings.setSendMessageShortcut(sendMessageShortcut);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsSendMessageShortcutSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setShowDeletedMessages(
-    BuildContext context,
-    AppSettingsController settings,
-    bool showDeletedMessages,
-  ) async {
-    try {
-      await settings.setShowDeletedMessages(showDeletedMessages);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsShowDeletedMessagesSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setAnimateMessageDeletion(
-    BuildContext context,
-    AppSettingsController settings,
-    bool animateMessageDeletion,
-  ) async {
-    try {
-      await settings.setAnimateMessageDeletion(animateMessageDeletion);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsAnimateMessageDeletionSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setEmojiSkinTone(
-    BuildContext context,
-    AppSettingsController settings,
-    EmojiSkinTone emojiSkinTone,
-  ) async {
-    try {
-      await settings.setEmojiSkinTone(emojiSkinTone);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsEmojiSkinToneSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
-  Future<void> _setShowMoreErrorMessages(
-    BuildContext context,
-    AppSettingsController settings,
-    bool showMoreErrorMessages,
-  ) async {
-    try {
-      await settings.setShowMoreErrorMessages(showMoreErrorMessages);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsErrorMessagesSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.of(context);
@@ -751,8 +454,11 @@ class _GeneralSettingsPage extends StatelessWidget {
                     ),
                   ],
                   selected: {settings.themeMode},
-                  onSelectionChanged: (selection) =>
-                      _selectThemeMode(context, settings, selection.single),
+                  onSelectionChanged: (selection) => _saveSetting(
+                    context,
+                    () => settings.setThemeMode(selection.single),
+                    (l10n) => l10n.settingsThemeSaveFailed,
+                  ),
                 ),
               ),
               SwitchListTile(
@@ -760,8 +466,11 @@ class _GeneralSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsPureBackground),
                 subtitle: Text(l10n.settingsPureBackgroundDescription),
                 value: settings.usePureBackground,
-                onChanged: (value) =>
-                    _setUsePureBackground(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setUsePureBackground(value),
+                  (l10n) => l10n.settingsBackgroundSaveFailed,
+                ),
               ),
             ],
           ),
@@ -776,23 +485,32 @@ class _GeneralSettingsPage extends StatelessWidget {
                     l10n.settingsFollowSystemAccentColorDescription,
                   ),
                   value: settings.followSystemAccentColor,
-                  onChanged: (value) =>
-                      _setFollowSystemAccentColor(context, settings, value),
+                  onChanged: (value) => _saveSetting(
+                    context,
+                    () => settings.setFollowSystemAccentColor(value),
+                    (l10n) => l10n.settingsFollowSystemAccentColorSaveFailed,
+                  ),
                 ),
               _AccentColorPalette(
                 selected: settings.accentColor,
                 isEnabled:
                     !settings.followSystemAccentColor ||
                     settings.systemAccentColor == null,
-                onSelected: (accentColor) =>
-                    _selectAccentColor(context, settings, accentColor),
+                onSelected: (accentColor) => _saveSetting(
+                  context,
+                  () => settings.setAccentColor(accentColor),
+                  (l10n) => l10n.settingsAccentColorSaveFailed,
+                ),
               ),
             ],
           ),
           _LanguageSettingsGroup(
             selected: settings.language,
-            onSelected: (language) =>
-                _selectLanguage(context, settings, language),
+            onSelected: (language) => _saveSetting(
+              context,
+              () => settings.setLanguage(language),
+              (l10n) => l10n.settingsLanguageSaveFailed,
+            ),
           ),
           const _WindowSettingsGroup(),
           SettingsGroup(
@@ -800,43 +518,61 @@ class _GeneralSettingsPage extends StatelessWidget {
             children: [
               _ChatFontScaleCard(
                 value: settings.chatFontScale,
-                onChanged: (value) =>
-                    _setChatFontScale(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setChatFontScale(value),
+                  (l10n) => l10n.settingsFontSizeSaveFailed,
+                ),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.code_rounded),
                 title: Text(l10n.settingsTreatMessagesAsMarkdown),
                 subtitle: Text(l10n.settingsTreatMessagesAsMarkdownDescription),
                 value: settings.treatMessagesAsMarkdown,
-                onChanged: (value) =>
-                    _setTreatMessagesAsMarkdown(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setTreatMessagesAsMarkdown(value),
+                  (l10n) => l10n.settingsMarkdownSaveFailed,
+                ),
               ),
               if (isDesktopPlatform(Theme.of(context).platform))
                 _SendMessageShortcutSetting(
                   selected: settings.sendMessageShortcut,
-                  onSelected: (shortcut) =>
-                      _setSendMessageShortcut(context, settings, shortcut),
+                  onSelected: (shortcut) => _saveSetting(
+                    context,
+                    () => settings.setSendMessageShortcut(shortcut),
+                    (l10n) => l10n.settingsSendMessageShortcutSaveFailed,
+                  ),
                 ),
               SwitchListTile(
                 secondary: const Icon(Icons.auto_delete_outlined),
                 title: Text(l10n.settingsShowDeletedMessages),
                 subtitle: Text(l10n.settingsShowDeletedMessagesDescription),
                 value: settings.showDeletedMessages,
-                onChanged: (value) =>
-                    _setShowDeletedMessages(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setShowDeletedMessages(value),
+                  (l10n) => l10n.settingsShowDeletedMessagesSaveFailed,
+                ),
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.blur_on_outlined),
                 title: Text(l10n.settingsAnimateMessageDeletion),
                 subtitle: Text(l10n.settingsAnimateMessageDeletionDescription),
                 value: settings.animateMessageDeletion,
-                onChanged: (value) =>
-                    _setAnimateMessageDeletion(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setAnimateMessageDeletion(value),
+                  (l10n) => l10n.settingsAnimateMessageDeletionSaveFailed,
+                ),
               ),
               _EmojiSkinToneSetting(
                 selected: settings.emojiSkinTone,
-                onSelected: (tone) =>
-                    _setEmojiSkinTone(context, settings, tone),
+                onSelected: (tone) => _saveSetting(
+                  context,
+                  () => settings.setEmojiSkinTone(tone),
+                  (l10n) => l10n.settingsEmojiSkinToneSaveFailed,
+                ),
               ),
             ],
           ),
@@ -848,8 +584,11 @@ class _GeneralSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsShareOnlineStatus),
                 subtitle: Text(l10n.settingsShareOnlineStatusDescription),
                 value: settings.shareOnlineStatus,
-                onChanged: (value) =>
-                    _setShareOnlineStatus(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setShareOnlineStatus(value),
+                  (l10n) => l10n.settingsOnlineStatusSaveFailed,
+                ),
               ),
             ],
           ),
@@ -861,8 +600,11 @@ class _GeneralSettingsPage extends StatelessWidget {
                 title: Text(l10n.settingsShowMoreErrorMessages),
                 subtitle: Text(l10n.settingsShowMoreErrorMessagesDescription),
                 value: settings.showMoreErrorMessages,
-                onChanged: (value) =>
-                    _setShowMoreErrorMessages(context, settings, value),
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setShowMoreErrorMessages(value),
+                  (l10n) => l10n.settingsErrorMessagesSaveFailed,
+                ),
               ),
             ],
           ),
@@ -1029,24 +771,6 @@ class _LanguageSettingsGroup extends StatelessWidget {
 class _WindowSettingsGroup extends StatelessWidget {
   const _WindowSettingsGroup();
 
-  Future<void> _setUseSystemTitleBar(
-    BuildContext context,
-    bool useSystemTitleBar,
-  ) async {
-    try {
-      await LinuxWindowFrame.setUseSystemTitleBar(useSystemTitleBar);
-    } catch (error) {
-      if (!context.mounted) {
-        return;
-      }
-      showErrorSnackBar(
-        context,
-        context.l10n.settingsTitleBarSaveFailed,
-        details: '$error',
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
@@ -1068,7 +792,11 @@ class _WindowSettingsGroup extends StatelessWidget {
                     : context.l10n.settingsUseSystemTitleBarDescription,
               ),
               value: state.useSystemTitleBar,
-              onChanged: (value) => _setUseSystemTitleBar(context, value),
+              onChanged: (value) => _saveSetting(
+                context,
+                () => LinuxWindowFrame.setUseSystemTitleBar(value),
+                (l10n) => l10n.settingsTitleBarSaveFailed,
+              ),
             ),
           ],
         );

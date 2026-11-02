@@ -97,15 +97,6 @@ class AppAccentColor {
     deepOrange,
     slate,
   ];
-
-  static AppAccentColor byId(String? id) {
-    for (final accentColor in values) {
-      if (accentColor.id == id) {
-        return accentColor;
-      }
-    }
-    return blue;
-  }
 }
 
 /// The user's preferred UI language.
@@ -124,15 +115,56 @@ enum AppLanguage {
 
   /// `null` follows the system locales.
   final Locale? locale;
+}
 
-  static AppLanguage byId(Object? id) {
-    for (final language in values) {
-      if (language.id == id) {
-        return language;
-      }
-    }
-    return system;
-  }
+/// How one setting is stored in the settings file.
+///
+/// Each entry decodes on its own: a missing or malformed value falls back to
+/// [defaultValue] without touching the other settings.
+@visibleForTesting
+class AppSetting<T> {
+  AppSetting(
+    this.key, {
+    required this.defaultValue,
+    required this._decode,
+    required this._encode,
+  });
+
+  AppSetting.flag(String key, {required T defaultValue})
+    : this(
+        key,
+        defaultValue: defaultValue,
+        decode: (json) => json is T ? json as T : null,
+        encode: (value) => value,
+      );
+
+  /// A choice among [values], stored as its [idOf].
+  AppSetting.choice(
+    String key, {
+    required T defaultValue,
+    required List<T> values,
+    required String Function(T value) idOf,
+  }) : this(
+         key,
+         defaultValue: defaultValue,
+         decode: (json) =>
+             values.where((value) => idOf(value) == json).firstOrNull,
+         encode: idOf,
+       );
+
+  final String key;
+  final T defaultValue;
+
+  /// Returns `null` for a value this setting cannot take.
+  final T? Function(Object json) _decode;
+
+  /// Returns `null` to leave the key out of the file.
+  final Object? Function(T value) _encode;
+
+  T decode(Object? json) =>
+      (json == null ? null : _decode(json)) ?? defaultValue;
+
+  Object? encode(Object? value) => _encode(value as T);
 }
 
 /// Loads, exposes, and persists user-facing application preferences.
@@ -140,9 +172,132 @@ class AppSettingsController extends ChangeNotifier {
   AppSettingsController({required this.dataDir});
 
   static const _settingsFileName = 'settings.json';
+  static const _customEmojiKey = 'customEmoji';
   static const defaultChatFontScale = 1.0;
   static const minChatFontScale = 0.85;
   static const maxChatFontScale = 1.35;
+
+  static final _themeMode = AppSetting<ThemeMode>.choice(
+    'themeMode',
+    defaultValue: ThemeMode.system,
+    values: ThemeMode.values,
+    idOf: (themeMode) => themeMode.name,
+  );
+  static final _language = AppSetting<AppLanguage>.choice(
+    'language',
+    defaultValue: AppLanguage.system,
+    values: AppLanguage.values,
+    idOf: (language) => language.id,
+  );
+  static final _accentColor = AppSetting<AppAccentColor>.choice(
+    'accentColor',
+    defaultValue: AppAccentColor.blue,
+    values: AppAccentColor.values,
+    idOf: (accentColor) => accentColor.id,
+  );
+
+  /// `null` until the user flips the switch, so the platform default keeps
+  /// applying to installs that never chose.
+  static final _followSystemAccentColor = AppSetting<bool?>.flag(
+    'followSystemAccentColor',
+    defaultValue: null,
+  );
+  static final _usePureBackground = AppSetting<bool>.flag(
+    'usePureBackground',
+    defaultValue: false,
+  );
+  static final _chatFontScale = AppSetting<double>(
+    'chatFontScale',
+    defaultValue: defaultChatFontScale,
+    decode: (json) =>
+        json is num ? normalizeChatFontScale(json.toDouble()) : null,
+    encode: (chatFontScale) => chatFontScale,
+  );
+  static final _notificationsEnabled = AppSetting<bool>.flag(
+    'notificationsEnabled',
+    defaultValue: true,
+  );
+  static final _notifyWhenAppInForeground = AppSetting<bool>.flag(
+    'notifyWhenAppInForeground',
+    defaultValue: true,
+  );
+  static final _notifyMentionsOnly = AppSetting<bool>.flag(
+    'notifyMentionsOnly',
+    defaultValue: false,
+  );
+  static final _treatMessagesAsMarkdown = AppSetting<bool>.flag(
+    'treatMessagesAsMarkdown',
+    defaultValue: false,
+  );
+  static final _sendMessageShortcut = AppSetting<SendMessageShortcut>.choice(
+    'sendMessageShortcut',
+    defaultValue: SendMessageShortcut.enter,
+    values: SendMessageShortcut.values,
+    idOf: (shortcut) => shortcut.id,
+  );
+  static final _showDeletedMessages = AppSetting<bool>.flag(
+    'showDeletedMessages',
+    defaultValue: true,
+  );
+  static final _animateMessageDeletion = AppSetting<bool>.flag(
+    'animateMessageDeletion',
+    defaultValue: true,
+  );
+  static final _emojiSkinTone = AppSetting<EmojiSkinTone>.choice(
+    'emojiSkinTone',
+    defaultValue: EmojiSkinTone.none,
+    values: EmojiSkinTone.values,
+    idOf: (tone) => tone.id,
+  );
+  static final _shareOnlineStatus = AppSetting<bool>.flag(
+    'shareOnlineStatus',
+    defaultValue: true,
+  );
+  static final _showMoreErrorMessages = AppSetting<bool>.flag(
+    'showMoreErrorMessages',
+    defaultValue: false,
+  );
+
+  /// `null` until the user picks one, so the default follows what this
+  /// platform supports instead of being fixed by the first save.
+  static final _pushProviderKind = AppSetting<PushProviderKind?>(
+    'pushProviderId',
+    defaultValue: null,
+    decode: (json) => PushProviderKind.supportedOnThisPlatform
+        .where((kind) => kind.id == json)
+        .firstOrNull,
+    encode: (kind) => kind?.id,
+  );
+
+  /// The server the login page was last used with, as the user typed it.
+  static final _lastLoginServer = AppSetting<String?>.flag(
+    'lastLoginServer',
+    defaultValue: null,
+  );
+
+  static final List<AppSetting<Object?>> _settings = [
+    _themeMode,
+    _language,
+    _accentColor,
+    _followSystemAccentColor,
+    _usePureBackground,
+    _chatFontScale,
+    _notificationsEnabled,
+    _notifyWhenAppInForeground,
+    _notifyMentionsOnly,
+    _treatMessagesAsMarkdown,
+    _sendMessageShortcut,
+    _showDeletedMessages,
+    _animateMessageDeletion,
+    _emojiSkinTone,
+    _shareOnlineStatus,
+    _showMoreErrorMessages,
+    _pushProviderKind,
+    _lastLoginServer,
+  ];
+
+  @visibleForTesting
+  static List<AppSetting<Object?>> get descriptors => _settings;
 
   final String dataDir;
 
@@ -154,38 +309,22 @@ class AppSettingsController extends ChangeNotifier {
     // next write to retry.
     onChanged: () => (_queuedSave ??= _save()).ignore(),
   );
-  ThemeMode _themeMode = ThemeMode.system;
-  AppLanguage _language = AppLanguage.system;
-  AppAccentColor _accentColor = AppAccentColor.blue;
+  final _values = <AppSetting<Object?>, Object?>{};
 
-  /// `null` until the user flips the switch, so the platform default keeps
-  /// applying to installs that never chose.
-  bool? _followSystemAccentColorChoice;
+  /// Keys this build does not know, such as ones a newer build wrote, are
+  /// written back untouched so running an older build does not erase them.
+  Map<String, Object?> _unknownEntries = const {};
   Color? _systemAccentColor;
-  bool _usePureBackground = false;
-  double _chatFontScale = defaultChatFontScale;
-  bool _notificationsEnabled = true;
-  bool _notifyWhenAppInForeground = true;
-  bool _notifyMentionsOnly = false;
-  bool _treatMessagesAsMarkdown = false;
-  SendMessageShortcut _sendMessageShortcut = SendMessageShortcut.enter;
-  bool _showDeletedMessages = true;
-  bool _animateMessageDeletion = true;
-  EmojiSkinTone _emojiSkinTone = EmojiSkinTone.none;
-  bool _shareOnlineStatus = true;
-  bool _showMoreErrorMessages = false;
-  PushProviderKind _pushProviderKind = PushProviderKind.platformDefault;
-  String? _lastLoginServer;
   bool _hasLoaded = false;
   bool _isDisposed = false;
   Future<void> _lastSave = Future.value();
   Future<void>? _queuedSave;
 
-  ThemeMode get themeMode => _themeMode;
-  AppLanguage get language => _language;
-  AppAccentColor get accentColor => _accentColor;
+  ThemeMode get themeMode => _get(_themeMode);
+  AppLanguage get language => _get(_language);
+  AppAccentColor get accentColor => _get(_accentColor);
   bool get followSystemAccentColor =>
-      _followSystemAccentColorChoice ?? _followSystemAccentColorByDefault;
+      _get(_followSystemAccentColor) ?? _followSystemAccentColorByDefault;
 
   /// Android derives its palette from the wallpaper, so following it is the
   /// native look; desktop accent colors are a less expected theme source.
@@ -199,27 +338,32 @@ class AppSettingsController extends ChangeNotifier {
   /// The seed the app theme is built from.
   Color get themeSeedColor =>
       (followSystemAccentColor ? _systemAccentColor : null) ??
-      _accentColor.seedColor;
-  bool get usePureBackground => _usePureBackground;
-  double get chatFontScale => _chatFontScale;
-  bool get notificationsEnabled => _notificationsEnabled;
-  bool get notifyWhenAppInForeground => _notifyWhenAppInForeground;
-  bool get notifyMentionsOnly => _notifyMentionsOnly;
-  bool get treatMessagesAsMarkdown => _treatMessagesAsMarkdown;
-  SendMessageShortcut get sendMessageShortcut => _sendMessageShortcut;
-  bool get showDeletedMessages => _showDeletedMessages;
+      accentColor.seedColor;
+  bool get usePureBackground => _get(_usePureBackground);
+  double get chatFontScale => _get(_chatFontScale);
+  bool get notificationsEnabled => _get(_notificationsEnabled);
+  bool get notifyWhenAppInForeground => _get(_notifyWhenAppInForeground);
+  bool get notifyMentionsOnly => _get(_notifyMentionsOnly);
+  bool get treatMessagesAsMarkdown => _get(_treatMessagesAsMarkdown);
+  SendMessageShortcut get sendMessageShortcut => _get(_sendMessageShortcut);
+  bool get showDeletedMessages => _get(_showDeletedMessages);
 
   /// Whether a deleted message crumbles away and its row resizes smoothly,
   /// instead of being replaced at once.
-  bool get animateMessageDeletion => _animateMessageDeletion;
-  EmojiSkinTone get emojiSkinTone => _emojiSkinTone;
-  bool get shareOnlineStatus => _shareOnlineStatus;
-  bool get showMoreErrorMessages => _showMoreErrorMessages;
-  PushProviderKind get pushProviderKind => _pushProviderKind;
+  bool get animateMessageDeletion => _get(_animateMessageDeletion);
+  EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
+  bool get shareOnlineStatus => _get(_shareOnlineStatus);
+  bool get showMoreErrorMessages => _get(_showMoreErrorMessages);
+  PushProviderKind get pushProviderKind =>
+      _get(_pushProviderKind) ?? PushProviderKind.platformDefault;
 
   /// The server the login page was last used with, as the user typed it.
-  String? get lastLoginServer => _lastLoginServer;
+  String? get lastLoginServer => _get(_lastLoginServer);
   bool get hasLoaded => _hasLoaded;
+
+  /// The stored value of [setting], before platform defaults are applied.
+  @visibleForTesting
+  Object? valueOf(AppSetting<Object?> setting) => _get(setting);
 
   /// Completes once every change made so far has been written.
   @visibleForTesting
@@ -236,112 +380,71 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> load() async {
     try {
-      final settingsFile = _settingsFile;
-      if (!await settingsFile.exists()) {
-        return;
+      if (await _readSettingsFile() case final settingsJson?) {
+        _restore(settingsJson);
       }
-
-      final content = await settingsFile.readAsString();
-      final settingsJson = jsonDecode(content);
-      if (settingsJson is Map<String, Object?>) {
-        _themeMode = _themeModeFromJson(settingsJson['themeMode']);
-        _language = AppLanguage.byId(settingsJson['language']);
-        _accentColor = AppAccentColor.byId(
-          settingsJson['accentColor'] as String?,
-        );
-        _followSystemAccentColorChoice =
-            settingsJson['followSystemAccentColor'] as bool?;
-        _usePureBackground =
-            settingsJson['usePureBackground'] as bool? ?? false;
-        _chatFontScale = _chatFontScaleFromJson(settingsJson['chatFontScale']);
-        _notificationsEnabled =
-            settingsJson['notificationsEnabled'] as bool? ?? true;
-        _notifyWhenAppInForeground =
-            settingsJson['notifyWhenAppInForeground'] as bool? ?? true;
-        _notifyMentionsOnly =
-            settingsJson['notifyMentionsOnly'] as bool? ?? false;
-        _treatMessagesAsMarkdown =
-            settingsJson['treatMessagesAsMarkdown'] as bool? ?? false;
-        _sendMessageShortcut = SendMessageShortcut.byId(
-          settingsJson['sendMessageShortcut'],
-        );
-        _showDeletedMessages =
-            settingsJson['showDeletedMessages'] as bool? ?? true;
-        _animateMessageDeletion =
-            settingsJson['animateMessageDeletion'] as bool? ?? true;
-        _emojiSkinTone = EmojiSkinTone.byId(settingsJson['emojiSkinTone']);
-        _shareOnlineStatus = settingsJson['shareOnlineStatus'] as bool? ?? true;
-        _showMoreErrorMessages =
-            settingsJson['showMoreErrorMessages'] as bool? ?? false;
-        _pushProviderKind = PushProviderKind.byId(
-          settingsJson['pushProviderId'] as String?,
-        );
-        _lastLoginServer = settingsJson['lastLoginServer'] as String?;
-        customEmoji.restore([
-          if (settingsJson['customEmoji'] case final List<Object?> items)
-            for (final item in items) ?CustomEmoji.fromJson(item),
-        ]);
-      }
-    } catch (_) {
-      _themeMode = ThemeMode.system;
-      _language = AppLanguage.system;
-      _accentColor = AppAccentColor.blue;
-      _followSystemAccentColorChoice = null;
-      _usePureBackground = false;
-      _chatFontScale = defaultChatFontScale;
-      _notificationsEnabled = true;
-      _notifyWhenAppInForeground = true;
-      _notifyMentionsOnly = false;
-      _treatMessagesAsMarkdown = false;
-      _sendMessageShortcut = SendMessageShortcut.enter;
-      _showDeletedMessages = true;
-      _animateMessageDeletion = true;
-      _emojiSkinTone = EmojiSkinTone.none;
-      _shareOnlineStatus = true;
-      _showMoreErrorMessages = false;
-      _pushProviderKind = PushProviderKind.platformDefault;
-      _lastLoginServer = null;
-      customEmoji.restore(const []);
     } finally {
       _hasLoaded = true;
       _notifySettingsChanged();
     }
   }
 
-  Future<void> setThemeMode(ThemeMode themeMode) async {
-    if (_themeMode == themeMode) {
-      return;
+  /// `null` when there is no settings file yet. A file that cannot be read
+  /// or is not a JSON object yields no entries, so every setting falls back
+  /// to its default.
+  Future<Map<String, Object?>?> _readSettingsFile() async {
+    final settingsFile = _settingsFile;
+    try {
+      if (!await settingsFile.exists()) {
+        return null;
+      }
+      final settingsJson = jsonDecode(await settingsFile.readAsString());
+      return settingsJson is Map<String, Object?> ? settingsJson : const {};
+    } on FileSystemException {
+      return const {};
+    } on FormatException {
+      return const {};
     }
-
-    _themeMode = themeMode;
-    return _changed();
   }
 
-  Future<void> setLanguage(AppLanguage language) async {
-    if (_language == language) {
-      return;
+  void _restore(Map<String, Object?> settingsJson) {
+    for (final setting in _settings) {
+      _values[setting] = setting.decode(settingsJson[setting.key]);
     }
-
-    _language = language;
-    return _changed();
+    customEmoji.restore([
+      if (settingsJson[_customEmojiKey] case final List<Object?> items)
+        for (final item in items) ?CustomEmoji.fromJson(item),
+    ]);
+    final knownKeys = {_customEmojiKey, for (final s in _settings) s.key};
+    _unknownEntries = {
+      for (final MapEntry(:key, :value) in settingsJson.entries)
+        if (!knownKeys.contains(key) && _isEncodable(value)) key: value,
+    };
   }
 
-  Future<void> setAccentColor(AppAccentColor accentColor) async {
-    if (_accentColor == accentColor) {
-      return;
+  /// JSON numbers too large for a double decode to infinity, which
+  /// `jsonEncode` rejects; keeping one would block every later save.
+  static bool _isEncodable(Object? value) {
+    try {
+      jsonEncode(value);
+      return true;
+    } on JsonUnsupportedObjectError {
+      return false;
     }
-
-    _accentColor = accentColor;
-    return _changed();
   }
+
+  Future<void> setThemeMode(ThemeMode themeMode) => _set(_themeMode, themeMode);
+
+  Future<void> setLanguage(AppLanguage language) => _set(_language, language);
+
+  Future<void> setAccentColor(AppAccentColor accentColor) =>
+      _set(_accentColor, accentColor);
 
   Future<void> setFollowSystemAccentColor(bool followSystemAccentColor) async {
     if (this.followSystemAccentColor == followSystemAccentColor) {
       return;
     }
-
-    _followSystemAccentColorChoice = followSystemAccentColor;
-    return _changed();
+    return _set(_followSystemAccentColor, followSystemAccentColor);
   }
 
   /// Re-reads the OS accent color, which changes with the wallpaper or the
@@ -359,138 +462,59 @@ class AppSettingsController extends ChangeNotifier {
     _notifySettingsChanged();
   }
 
-  Future<void> setUsePureBackground(bool usePureBackground) async {
-    if (_usePureBackground == usePureBackground) {
-      return;
-    }
-
-    _usePureBackground = usePureBackground;
-    return _changed();
-  }
+  Future<void> setUsePureBackground(bool usePureBackground) =>
+      _set(_usePureBackground, usePureBackground);
 
   Future<void> setChatFontScale(double chatFontScale) async {
     final normalizedChatFontScale = normalizeChatFontScale(chatFontScale);
-    if ((_chatFontScale - normalizedChatFontScale).abs() < 0.005) {
+    if ((this.chatFontScale - normalizedChatFontScale).abs() < 0.005) {
       return;
     }
-
-    _chatFontScale = normalizedChatFontScale;
-    return _changed();
+    return _set(_chatFontScale, normalizedChatFontScale);
   }
 
-  Future<void> setNotificationsEnabled(bool notificationsEnabled) async {
-    if (_notificationsEnabled == notificationsEnabled) {
-      return;
-    }
+  Future<void> setNotificationsEnabled(bool notificationsEnabled) =>
+      _set(_notificationsEnabled, notificationsEnabled);
 
-    _notificationsEnabled = notificationsEnabled;
-    return _changed();
-  }
+  Future<void> setNotifyWhenAppInForeground(bool notifyWhenAppInForeground) =>
+      _set(_notifyWhenAppInForeground, notifyWhenAppInForeground);
 
-  Future<void> setNotifyWhenAppInForeground(
-    bool notifyWhenAppInForeground,
-  ) async {
-    if (_notifyWhenAppInForeground == notifyWhenAppInForeground) {
-      return;
-    }
+  Future<void> setNotifyMentionsOnly(bool notifyMentionsOnly) =>
+      _set(_notifyMentionsOnly, notifyMentionsOnly);
 
-    _notifyWhenAppInForeground = notifyWhenAppInForeground;
-    return _changed();
-  }
-
-  Future<void> setNotifyMentionsOnly(bool notifyMentionsOnly) async {
-    if (_notifyMentionsOnly == notifyMentionsOnly) {
-      return;
-    }
-
-    _notifyMentionsOnly = notifyMentionsOnly;
-    return _changed();
-  }
-
-  Future<void> setTreatMessagesAsMarkdown(bool treatMessagesAsMarkdown) async {
-    if (_treatMessagesAsMarkdown == treatMessagesAsMarkdown) {
-      return;
-    }
-
-    _treatMessagesAsMarkdown = treatMessagesAsMarkdown;
-    return _changed();
-  }
+  Future<void> setTreatMessagesAsMarkdown(bool treatMessagesAsMarkdown) =>
+      _set(_treatMessagesAsMarkdown, treatMessagesAsMarkdown);
 
   Future<void> setSendMessageShortcut(
     SendMessageShortcut sendMessageShortcut,
-  ) async {
-    if (_sendMessageShortcut == sendMessageShortcut) {
-      return;
-    }
+  ) => _set(_sendMessageShortcut, sendMessageShortcut);
 
-    _sendMessageShortcut = sendMessageShortcut;
-    return _changed();
-  }
+  Future<void> setShowDeletedMessages(bool showDeletedMessages) =>
+      _set(_showDeletedMessages, showDeletedMessages);
 
-  Future<void> setShowDeletedMessages(bool showDeletedMessages) async {
-    if (_showDeletedMessages == showDeletedMessages) {
-      return;
-    }
+  Future<void> setAnimateMessageDeletion(bool animateMessageDeletion) =>
+      _set(_animateMessageDeletion, animateMessageDeletion);
 
-    _showDeletedMessages = showDeletedMessages;
-    return _changed();
-  }
+  Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) =>
+      _set(_emojiSkinTone, emojiSkinTone);
 
-  Future<void> setAnimateMessageDeletion(bool animateMessageDeletion) async {
-    if (_animateMessageDeletion == animateMessageDeletion) {
-      return;
-    }
+  Future<void> setShareOnlineStatus(bool shareOnlineStatus) =>
+      _set(_shareOnlineStatus, shareOnlineStatus);
 
-    _animateMessageDeletion = animateMessageDeletion;
-    return _changed();
-  }
-
-  Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) async {
-    if (_emojiSkinTone == emojiSkinTone) {
-      return;
-    }
-
-    _emojiSkinTone = emojiSkinTone;
-    return _changed();
-  }
-
-  Future<void> setShareOnlineStatus(bool shareOnlineStatus) async {
-    if (_shareOnlineStatus == shareOnlineStatus) {
-      return;
-    }
-
-    _shareOnlineStatus = shareOnlineStatus;
-    return _changed();
-  }
-
-  Future<void> setShowMoreErrorMessages(bool showMoreErrorMessages) async {
-    if (_showMoreErrorMessages == showMoreErrorMessages) {
-      return;
-    }
-
-    _showMoreErrorMessages = showMoreErrorMessages;
-    return _changed();
-  }
+  Future<void> setShowMoreErrorMessages(bool showMoreErrorMessages) =>
+      _set(_showMoreErrorMessages, showMoreErrorMessages);
 
   Future<void> setPushProviderKind(PushProviderKind pushProviderKind) async {
-    if (_pushProviderKind == pushProviderKind) {
+    if (this.pushProviderKind == pushProviderKind) {
       return;
     }
-
-    _pushProviderKind = pushProviderKind;
-    return _changed();
+    return _set(_pushProviderKind, pushProviderKind);
   }
 
   /// Saved without [notifyListeners]: only the next login page reads it, so
   /// nothing on screen needs to rebuild.
-  Future<void> setLastLoginServer(String server) {
-    if (_lastLoginServer == server) {
-      return Future.value();
-    }
-
-    _lastLoginServer = server;
-    return _queuedSave ??= _save();
-  }
+  Future<void> setLastLoginServer(String server) =>
+      _set(_lastLoginServer, server, notify: false);
 
   @override
   void dispose() {
@@ -502,27 +526,22 @@ class AppSettingsController extends ChangeNotifier {
   File get _settingsFile =>
       File('$dataDir${Platform.pathSeparator}$_settingsFileName');
 
-  static ThemeMode _themeModeFromJson(Object? value) {
-    for (final themeMode in ThemeMode.values) {
-      if (themeMode.name == value) {
-        return themeMode;
-      }
-    }
-    return ThemeMode.system;
-  }
-
-  static double _chatFontScaleFromJson(Object? value) {
-    if (value is num) {
-      return normalizeChatFontScale(value.toDouble());
-    }
-    return defaultChatFontScale;
-  }
+  T _get<T>(AppSetting<T> setting) => _values.containsKey(setting)
+      ? _values[setting] as T
+      : setting.defaultValue;
 
   /// Shows a changed setting at once and persists it. The choice stays in
   /// memory even if writing fails: there is nothing the user could do about
   /// a full or read-only disk, and the next change writes it again.
-  Future<void> _changed() {
-    _notifySettingsChanged();
+  Future<void> _set<T>(AppSetting<T> setting, T value, {bool notify = true}) {
+    if (_get(setting) == value) {
+      return Future.value();
+    }
+
+    _values[setting] = value;
+    if (notify) {
+      _notifySettingsChanged();
+    }
     return _queuedSave ??= _save();
   }
 
@@ -540,25 +559,10 @@ class AppSettingsController extends ChangeNotifier {
 
   String _encode() {
     return jsonEncode(<String, Object?>{
-      'themeMode': _themeMode.name,
-      'language': _language.id,
-      'accentColor': _accentColor.id,
-      'followSystemAccentColor': ?_followSystemAccentColorChoice,
-      'usePureBackground': _usePureBackground,
-      'chatFontScale': _chatFontScale,
-      'notificationsEnabled': _notificationsEnabled,
-      'notifyWhenAppInForeground': _notifyWhenAppInForeground,
-      'notifyMentionsOnly': _notifyMentionsOnly,
-      'treatMessagesAsMarkdown': _treatMessagesAsMarkdown,
-      'sendMessageShortcut': _sendMessageShortcut.id,
-      'showDeletedMessages': _showDeletedMessages,
-      'animateMessageDeletion': _animateMessageDeletion,
-      'emojiSkinTone': _emojiSkinTone.id,
-      'shareOnlineStatus': _shareOnlineStatus,
-      'showMoreErrorMessages': _showMoreErrorMessages,
-      'pushProviderId': _pushProviderKind.id,
-      'customEmoji': customEmoji.toJson(),
-      'lastLoginServer': ?_lastLoginServer,
+      ..._unknownEntries,
+      for (final setting in _settings)
+        setting.key: ?setting.encode(_get(setting)),
+      _customEmojiKey: customEmoji.toJson(),
     });
   }
 

@@ -36,13 +36,4 @@ enum PushProviderKind {
   /// FCM wherever it is available, otherwise no push at all.
   static PushProviderKind get platformDefault =>
       fcm.isSupportedOnThisPlatform ? fcm : disabled;
-
-  static PushProviderKind byId(String? id) {
-    for (final kind in values) {
-      if (kind.id == id && kind.isSupportedOnThisPlatform) {
-        return kind;
-      }
-    }
-    return platformDefault;
-  }
 }
