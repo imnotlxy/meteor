@@ -11,6 +11,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/presence_store.dart';
+import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
@@ -40,7 +41,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   late final StreamSubscription _ignoredUsersSubscription;
   late final StreamSubscription<UserIdentitiesChanged> _identityChanges;
   UserVerificationStatus? _verificationStatus;
-  int _latestVerificationStatusRequest = 0;
+  final RequestGeneration _verificationStatusRequests = RequestGeneration();
   String? _ownUserId;
   bool _isOpeningDirectChat = false;
   bool _isStartingVerification = false;
@@ -50,6 +51,14 @@ class _UserProfilePageState extends State<UserProfilePage> {
   bool _isLoadingIgnoredState = true;
   bool _hasIgnoredStateLoadFailed = false;
   bool _isChangingIgnoredState = false;
+
+  /// Set from the first tap until the change is done, so a second tap opens
+  /// no second confirmation dialog.
+  bool _isIgnoredStateChangeRequested = false;
+
+  /// The ignored-users event and a finished change both know newer state
+  /// than a load still in flight.
+  final RequestGeneration _ignoredStateRequests = RequestGeneration();
 
   bool get _isOwnProfile => _ownUserId == widget.userId;
 
@@ -65,9 +74,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
     _verificationFlowSubscription = HubEvents.verificationStatus.listen(
       _handleVerificationFlowStatus,
     );
-    _ignoredUsersSubscription = HubEvents.ignoredUsers.listen(
-      _applyIgnoredUsers,
-    );
+    _ignoredUsersSubscription = HubEvents.ignoredUsers.listen((userIds) {
+      _ignoredStateRequests.invalidate();
+      _applyIgnoredUsers(userIds);
+    });
     _identityChanges = HubEvents.userIdentitiesChanged
         .where((changes) => changes.concerns(widget.userId))
         .listen((_) => unawaited(_refreshVerificationStatus()));
@@ -101,10 +111,14 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   Future<void> _loadIgnoredState() async {
+    final request = _ignoredStateRequests.begin();
     try {
-      _applyIgnoredUsers(await Hub.ignoredUsers());
+      final userIds = await Hub.ignoredUsers();
+      if (request.isCurrent) {
+        _applyIgnoredUsers(userIds);
+      }
     } on HubException catch (error) {
-      if (!mounted) return;
+      if (!mounted || !request.isCurrent) return;
       setState(() {
         _isLoadingIgnoredState = false;
         _hasIgnoredStateLoadFailed = true;
@@ -236,12 +250,12 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   Future<void> _refreshVerificationStatus() async {
-    final request = ++_latestVerificationStatusRequest;
+    final request = _verificationStatusRequests.begin();
     try {
       final result = await Hub.userVerificationStatus(widget.userId);
       // Identity changes can come in quick succession; an earlier query
       // finishing last must not bring back an older status.
-      if (!mounted || request != _latestVerificationStatusRequest) return;
+      if (!mounted || !request.isCurrent) return;
       setState(() {
         _verificationStatus = result.status;
       });
@@ -258,10 +272,18 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   Future<void> _changeIgnoredState() async {
-    if (_isChangingIgnoredState) {
+    if (_isIgnoredStateChangeRequested) {
       return;
     }
+    _isIgnoredStateChangeRequested = true;
+    try {
+      await _confirmAndChangeIgnoredState();
+    } finally {
+      _isIgnoredStateChangeRequested = false;
+    }
+  }
 
+  Future<void> _confirmAndChangeIgnoredState() async {
     if (!_isIgnored) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -296,9 +318,14 @@ class _UserProfilePageState extends State<UserProfilePage> {
       error = exception;
     }
     if (!mounted) return;
+    if (error == null) {
+      _ignoredStateRequests.invalidate();
+    }
     setState(() {
       _isChangingIgnoredState = false;
       if (error == null) {
+        _isLoadingIgnoredState = false;
+        _hasIgnoredStateLoadFailed = false;
         _isIgnored = ignored;
       }
     });
@@ -670,42 +697,36 @@ class _IgnoredUserAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
+    return ListTile(
+      tileColor: colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      leading: Icon(
+        isIgnored ? Icons.person_add_alt_1_outlined : Icons.person_off_outlined,
+        color: colorScheme.onSurfaceVariant,
       ),
-      child: ListTile(
-        leading: Icon(
-          isIgnored
-              ? Icons.person_add_alt_1_outlined
-              : Icons.person_off_outlined,
-          color: colorScheme.onSurfaceVariant,
-        ),
-        title: Text(
-          isIgnored
-              ? context.l10n.userProfileUnblockUser
-              : context.l10n.userProfileBlockUser,
-        ),
-        subtitle: isUnknown && !isLoading
-            ? Text(context.l10n.userProfileLoadBlockStateFailed)
-            : null,
-        trailing: isLoading || isChanging
-            ? const SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(
-                isUnknown ? Icons.refresh_rounded : Icons.chevron_right_rounded,
-                color: colorScheme.onSurfaceVariant,
-              ),
-        enabled: !isLoading && !isChanging,
-        onTap: isLoading || isChanging
-            ? null
-            : isUnknown
-            ? onReload
-            : onPressed,
+      title: Text(
+        isIgnored
+            ? context.l10n.userProfileUnblockUser
+            : context.l10n.userProfileBlockUser,
       ),
+      subtitle: isUnknown && !isLoading
+          ? Text(context.l10n.userProfileLoadBlockStateFailed)
+          : null,
+      trailing: isLoading || isChanging
+          ? const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Icon(
+              isUnknown ? Icons.refresh_rounded : Icons.chevron_right_rounded,
+              color: colorScheme.onSurfaceVariant,
+            ),
+      enabled: !isLoading && !isChanging,
+      onTap: isLoading || isChanging
+          ? null
+          : isUnknown
+          ? onReload
+          : onPressed,
     );
   }
 }

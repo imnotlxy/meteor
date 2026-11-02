@@ -22,6 +22,13 @@ class _FakeNative extends MeteorNative {
   /// the status as it was when it was queried.
   final statusAnswers = <Completer<void>>[];
 
+  List<String> ignoredUsers = [];
+  final setIgnoredRequests = <bool>[];
+
+  /// Holds back the answer to the next ignored users query, with the users
+  /// as they were when it was queried.
+  Completer<void>? ignoredUsersAnswer;
+
   @override
   Stream<NativeEvent> get events => _events.stream;
 
@@ -48,10 +55,29 @@ class _FakeNative extends MeteorNative {
           bytes: null,
         );
       case 'ignored_users':
+        final answer = jsonEncode(ignoredUsers);
+        final hold = ignoredUsersAnswer;
+        ignoredUsersAnswer = null;
+        await hold?.future;
+        return NativeCommandResult(
+          ok: true,
+          error: null,
+          json: answer,
+          bytes: null,
+        );
+      case 'set_user_ignored':
+        setIgnoredRequests.add(args['ignored']! as bool);
         return const NativeCommandResult(
           ok: true,
           error: null,
-          json: '[]',
+          json: 'null',
+          bytes: null,
+        );
+      case 'account_info':
+        return NativeCommandResult(
+          ok: true,
+          error: null,
+          json: jsonEncode({'matrixId': '@me:localhost', 'displayName': 'Me'}),
           bytes: null,
         );
       default:
@@ -150,5 +176,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(_changedNotice, findsNothing);
     expect(_verifiedMark, findsNothing);
+  });
+
+  testWidgets('pressing Enter twice on block opens one confirmation', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    // Taps cannot do this: the dialog's barrier takes the second one.
+    String? focusedTileTitle() {
+      final focused = FocusManager.instance.primaryFocus?.context as Element?;
+      final title = focused?.findAncestorWidgetOfExactType<ListTile>()?.title;
+      return title is Text ? title.data : null;
+    }
+
+    for (var i = 0; i < 20 && focusedTileTitle() != 'Block user'; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(focusedTileTitle(), 'Block user');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+    await tester.pumpAndSettle();
+    expect(native.setIgnoredRequests, [true]);
+    expect(find.text('Unblock user'), findsOneWidget);
+  });
+
+  testWidgets('the first load answering after a block does not undo it', (
+    tester,
+  ) async {
+    final firstLoad = native.ignoredUsersAnswer = Completer<void>();
+    await tester.pumpWidget(_app());
+    await tester.pump();
+    native.emit('ignored_users', <String>[]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Block user'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unblock user'), findsOneWidget);
+
+    firstLoad.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Unblock user'), findsOneWidget);
   });
 }
