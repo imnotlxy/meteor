@@ -239,6 +239,8 @@ class RoomPredecessor {
 
 /// A brief summary of a message in a room.
 class RoomMessageBrief {
+  /// Null for local echoes and invites.
+  final String? eventId;
   final MessagePreview preview;
   final DateTime timestamp;
   final String senderId;
@@ -251,7 +253,12 @@ class RoomMessageBrief {
   /// unread mentions.
   final bool isMention;
 
+  /// An edit standing in for its original, which is not loaded: [eventId] is
+  /// the original's but [timestamp] the edit's, so it is no new message.
+  final bool isReplacement;
+
   const RoomMessageBrief({
+    this.eventId,
     required this.preview,
     required this.timestamp,
     required this.senderId,
@@ -259,6 +266,7 @@ class RoomMessageBrief {
     this.isOwnMessage = false,
     this.isSystem = false,
     this.isMention = false,
+    this.isReplacement = false,
   });
 
   /// Short label of who sent this message, or null for system events whose
@@ -270,6 +278,7 @@ class RoomMessageBrief {
 
   factory RoomMessageBrief.fromJson(JsonMap json) {
     return RoomMessageBrief(
+      eventId: json.stringOrNull('eventId'),
       preview: MessagePreview.fromJson(json.mapOrNull('preview')!),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),
@@ -279,6 +288,7 @@ class RoomMessageBrief {
       isOwnMessage: json.boolean('isOwnMessage'),
       isSystem: json.boolean('isSystem'),
       isMention: json.boolean('isMention'),
+      isReplacement: json.boolean('isReplacement'),
     );
   }
 }

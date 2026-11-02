@@ -130,8 +130,12 @@ Map<String, Object?> _room({
   required int unread,
   required int mentions,
   String? body,
+  Map<String, Object?>? preview,
+  String? eventId,
+  String senderName = 'tpl2',
   int timestamp = 0,
   bool isMention = false,
+  bool isReplacement = false,
   String id = '!room:localhost',
   String notificationMode = 'allMessages',
   bool isOutdatedVersion = false,
@@ -146,16 +150,18 @@ Map<String, Object?> _room({
     'isDirect': false,
     'isSpace': false,
     'activeMembersCount': 3,
-    'lastMessage': body == null
+    'lastMessage': body == null && preview == null
         ? null
         : {
-            'preview': {'type': 'text', 'body': body},
+            'eventId': eventId,
+            'preview': preview ?? {'type': 'text', 'body': body},
             'timestampMillis': timestamp,
             'senderId': '@tpl2:localhost',
-            'senderName': 'tpl2',
+            'senderName': senderName,
             'isOwnMessage': false,
             'isSystem': false,
             'isMention': isMention,
+            'isReplacement': isReplacement,
           },
     'unreadCount': unread,
     'unreadMentionsCount': mentions,
@@ -337,6 +343,75 @@ void main() {
       ]);
     },
   );
+
+  test('switching the app language notifies nothing', () async {
+    final audio = _room(
+      unread: 1,
+      mentions: 0,
+      preview: {'type': 'audio'},
+      eventId: r'$audio',
+      timestamp: 1,
+    );
+    await receive(audio);
+    expect(notifications.shown, hasLength(1));
+
+    await settings.setLanguage(AppLanguage.simplifiedChinese);
+    native.emit('room_list', [audio]);
+    await pumpEventQueue();
+    await receive(audio);
+
+    expect(notifications.shown, hasLength(1));
+  });
+
+  test('a newer message in an unread room notifies again', () async {
+    await receive(
+      _room(
+        unread: 1,
+        mentions: 0,
+        body: 'one',
+        eventId: r'$one',
+        timestamp: 1,
+      ),
+    );
+    await receive(
+      _room(
+        unread: 1,
+        mentions: 0,
+        body: 'two',
+        eventId: r'$two',
+        timestamp: 1,
+      ),
+    );
+
+    expect(notifications.shown.map((message) => message.body), [
+      'tpl2: one',
+      'tpl2: two',
+    ]);
+  });
+
+  test('an edit standing in for an unread message does not notify', () async {
+    await receive(
+      _room(
+        unread: 1,
+        mentions: 0,
+        body: 'typo',
+        eventId: r'$original',
+        timestamp: 1,
+      ),
+    );
+    await receive(
+      _room(
+        unread: 1,
+        mentions: 0,
+        body: 'fixed',
+        eventId: r'$original',
+        timestamp: 2,
+        isReplacement: true,
+      ),
+    );
+
+    expect(notifications.shown.map((message) => message.body), ['tpl2: typo']);
+  });
 
   group('cold-launch notification tap', () {
     late NotificationCoordinator launched;

@@ -55,10 +55,12 @@ impl MediaPreviewHints {
 }
 
 struct LatestVisibleEvent {
+    event_id: Option<String>,
     preview: LatestPreview,
     sender_id: String,
     timestamp_millis: i64,
     is_highlighted: bool,
+    is_replacement: bool,
 }
 
 enum LatestPreview {
@@ -106,6 +108,7 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
                 .map(|user_id| user_id.to_string())
                 .unwrap_or_else(|| "System".to_string());
             Some(RoomMessageBriefData {
+                event_id: None,
                 preview: MessagePreviewData::Invitation,
                 timestamp_millis: timestamp.get().into(),
                 sender_id: sender_id.clone(),
@@ -113,6 +116,7 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
                 is_own_message: false,
                 is_system: true,
                 is_mention: false,
+                is_replacement: false,
             })
         }
         LatestEventValue::None
@@ -128,6 +132,7 @@ fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
         .map(|t| t.get().into())
         .unwrap_or(0);
     RoomMessageBriefData {
+        event_id: None,
         preview: MessagePreviewData::Sending,
         timestamp_millis,
         sender_id: room.own_user_id().to_string(),
@@ -135,12 +140,14 @@ fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
         is_own_message: true,
         is_system: false,
         is_mention: false,
+        is_replacement: false,
     }
 }
 
 async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMessageBriefData> {
     let latest_message = cached_last_message(room_id).await?;
     Some(RoomMessageBriefData {
+        event_id: latest_message.event_id.clone(),
         preview: latest_message.preview.clone(),
         timestamp_millis: latest_message.timestamp_millis,
         sender_id: latest_message.sender_id.clone(),
@@ -148,6 +155,7 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
         is_own_message: latest_message.is_me,
         is_system: latest_message.is_system,
         is_mention: latest_message.is_highlighted,
+        is_replacement: false,
     })
 }
 
@@ -164,13 +172,16 @@ async fn build_last_message_from_event_cache(room: &Room) -> Option<RoomMessageB
 
 /// The SDK may hand back the edit event itself as the latest event; the
 /// timeline would instead show the edited original, so fold the edit in here.
+/// Only the edit's own timestamp is at hand, so the result is flagged as a
+/// replacement rather than passed off as the original.
 fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleEvent> {
     let mut scan_state = ScanState::default();
     if let Some(visible) = latest_visible_event(event, &mut scan_state) {
         return Some(visible);
     }
-    let (_, edited_msgtype) = scan_state.latest_edit_for_event.into_iter().next()?;
+    let (edited_event_id, edited_msgtype) = scan_state.latest_edit_for_event.into_iter().next()?;
     Some(LatestVisibleEvent {
+        event_id: Some(edited_event_id.to_string()),
         preview: LatestPreview::Message(room_preview_from_msgtype(
             &edited_msgtype,
             true,
@@ -179,6 +190,7 @@ fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleE
         sender_id: event.sender()?.to_string(),
         timestamp_millis: event_timestamp_millis(event),
         is_highlighted: is_highlighted(event),
+        is_replacement: true,
     })
 }
 
@@ -197,6 +209,7 @@ async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> Roo
         ),
     };
     RoomMessageBriefData {
+        event_id: event.event_id,
         preview,
         timestamp_millis: event.timestamp_millis,
         is_own_message: event.sender_id == own_user_id,
@@ -204,6 +217,7 @@ async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> Roo
         sender_name,
         is_system,
         is_mention: event.is_highlighted,
+        is_replacement: event.is_replacement,
     }
 }
 
@@ -230,10 +244,12 @@ fn latest_visible_event(
     };
 
     Some(LatestVisibleEvent {
+        event_id: event.event_id().map(|event_id| event_id.to_string()),
         preview,
         sender_id,
         timestamp_millis,
         is_highlighted: is_highlighted(event),
+        is_replacement: false,
     })
 }
 
@@ -461,7 +477,7 @@ async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LatestPreview, ScanState, latest_visible_event};
+    use super::{LatestPreview, ScanState, latest_visible_event, visible_event_from_sdk_latest};
     use crate::dto::{MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData};
     use matrix_sdk::{
         deserialized_responses::TimelineEvent,
@@ -728,6 +744,37 @@ mod tests {
                 body: "hello world".to_owned(),
                 spans: Vec::new(),
             })
+        );
+    }
+
+    #[test]
+    fn the_latest_event_keeps_its_event_id() {
+        let visible = latest_visible_event(&text("hello"), &mut ScanState::default());
+        assert_eq!(
+            visible.and_then(|visible| visible.event_id).as_deref(),
+            Some("$event")
+        );
+    }
+
+    #[test]
+    fn an_edit_without_its_original_is_flagged_as_a_replacement() {
+        let edit = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": "* fixed",
+                "m.new_content": { "msgtype": "m.text", "body": "fixed" },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$original" },
+            }),
+        );
+        let Some(visible) = visible_event_from_sdk_latest(&edit) else {
+            panic!("the edit is not shown as its original");
+        };
+        assert_eq!(visible.event_id.as_deref(), Some("$original"));
+        assert!(visible.is_replacement);
+        assert!(
+            !latest_visible_event(&text("hello"), &mut ScanState::default())
+                .is_some_and(|visible| visible.is_replacement)
         );
     }
 }

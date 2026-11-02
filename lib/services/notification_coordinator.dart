@@ -248,15 +248,18 @@ class NotificationCoordinator {
     final mentionIncreased =
         room.unreadMentionsCount > previous.unreadMentionsCount;
     final messageChanged =
-        lastMessage.timestamp != previous.lastMessageTimestamp ||
-        lastMessage.preview.describe(_l10n) != previous.lastMessageContent;
+        !lastMessage.isReplacement &&
+        (lastMessage.timestamp != previous.lastMessageTimestamp ||
+            lastMessage.eventId != previous.lastMessageEventId);
     final newerOrChangedUnreadMessage =
         messageChanged &&
         (previous.lastMessageTimestamp == null ||
             !lastMessage.timestamp.isBefore(previous.lastMessageTimestamp!));
 
-    // Prefer unread/mention bumps. Also accept a changed unread preview so a
-    // second message in an already-unread room still updates the notification.
+    // Prefer unread/mention bumps. Also accept a newer latest message so a
+    // second message in an already-unread room still updates the
+    // notification. Only stable identifiers are compared: the preview is
+    // worded in the app language and changes along with it.
     if (!unreadIncreased && !mentionIncreased && !newerOrChangedUnreadMessage) {
       return;
     }
@@ -315,7 +318,7 @@ class NotificationCoordinator {
     return _RoomNotificationSnapshot(
       unreadCount: room.unreadCount,
       unreadMentionsCount: room.unreadMentionsCount,
-      lastMessageContent: room.lastMessage?.preview.describe(_l10n),
+      lastMessageEventId: room.lastMessage?.eventId,
       lastMessageTimestamp: room.lastMessage?.timestamp,
     );
   }
@@ -350,13 +353,13 @@ class _RoomNotificationSnapshot {
   const _RoomNotificationSnapshot({
     required this.unreadCount,
     required this.unreadMentionsCount,
-    required this.lastMessageContent,
+    required this.lastMessageEventId,
     required this.lastMessageTimestamp,
   });
 
   final int unreadCount;
   final int unreadMentionsCount;
-  final String? lastMessageContent;
+  final String? lastMessageEventId;
   final DateTime? lastMessageTimestamp;
 }
 

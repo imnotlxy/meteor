@@ -254,6 +254,7 @@ void main() {
         'isOwnMessage': false,
         'isSystem': true,
         'isMention': false,
+        'isReplacement': false,
       });
 
       expect(brief.preview.isRoomEvent, isTrue);
