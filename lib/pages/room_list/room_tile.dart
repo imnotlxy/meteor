@@ -32,6 +32,7 @@ class RoomTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
+  final VoidCallback? onDeclineAndBlockInvite;
   final VoidCallback? onLeaveRoom;
   final VoidCallback? onReportRoom;
   final VoidCallback? onMuteToggle;
@@ -54,6 +55,7 @@ class RoomTile extends StatelessWidget {
     this.onTap,
     this.onAcceptInvite,
     this.onRejectInvite,
+    this.onDeclineAndBlockInvite,
     this.onLeaveRoom,
     this.onReportRoom,
     this.onMuteToggle,
@@ -75,6 +77,7 @@ class RoomTile extends StatelessWidget {
               room: room,
               onAcceptInvite: onAcceptInvite,
               onRejectInvite: onRejectInvite,
+              onDeclineAndBlockInvite: onDeclineAndBlockInvite,
               isInviteActionPending: isInviteActionPending,
             )
           : Row(
@@ -135,12 +138,14 @@ class _InviteContent extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
+  final VoidCallback? onDeclineAndBlockInvite;
   final bool isInviteActionPending;
 
   const _InviteContent({
     required this.room,
     this.onAcceptInvite,
     this.onRejectInvite,
+    this.onDeclineAndBlockInvite,
     required this.isInviteActionPending,
   });
 
@@ -199,6 +204,17 @@ class _InviteContent extends StatelessWidget {
                     onPressed: isInviteActionPending ? null : onRejectInvite,
                     child: Text(l10n.roomTileRejectInvite),
                   ),
+                  if (onDeclineAndBlockInvite != null) ...[
+                    const SizedBox(width: 4),
+                    IconButton(
+                      onPressed: isInviteActionPending
+                          ? null
+                          : onDeclineAndBlockInvite,
+                      tooltip: l10n.roomTileDeclineAndBlock,
+                      color: colorScheme.error,
+                      icon: const Icon(Icons.block),
+                    ),
+                  ],
                   if (isInviteActionPending) ...[
                     const SizedBox(width: 12),
                     SizedBox(

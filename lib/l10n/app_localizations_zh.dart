@@ -2459,6 +2459,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomTileRejectInvite => 'Reject';
 
   @override
+  String get roomTileDeclineAndBlock => 'Decline and block';
+
+  @override
+  String declineInviteTitle(String roomName) {
+    return 'Decline the invite to $roomName?';
+  }
+
+  @override
+  String declineInviteBlock(String name) {
+    return 'Block $name';
+  }
+
+  @override
   String get roomTilePin => 'Pin';
 
   @override
@@ -6960,6 +6973,19 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomTileRejectInvite => '拒绝';
+
+  @override
+  String get roomTileDeclineAndBlock => '拒绝并屏蔽';
+
+  @override
+  String declineInviteTitle(String roomName) {
+    return '要拒绝加入 $roomName 的邀请吗？';
+  }
+
+  @override
+  String declineInviteBlock(String name) {
+    return '屏蔽 $name';
+  }
 
   @override
   String get roomTilePin => '置顶';

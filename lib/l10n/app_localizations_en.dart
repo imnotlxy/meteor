@@ -2459,6 +2459,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomTileRejectInvite => 'Reject';
 
   @override
+  String get roomTileDeclineAndBlock => 'Decline and block';
+
+  @override
+  String declineInviteTitle(String roomName) {
+    return 'Decline the invite to $roomName?';
+  }
+
+  @override
+  String declineInviteBlock(String name) {
+    return 'Block $name';
+  }
+
+  @override
   String get roomTilePin => 'Pin';
 
   @override

@@ -42,6 +42,9 @@ class RoomSummary {
   /// The room's own mode, or the account default when it has none.
   final RoomNotificationMode notificationMode;
 
+  /// Who sent a pending invite; null for joined rooms.
+  final Inviter? inviter;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -61,11 +64,13 @@ class RoomSummary {
     this.heroNames = const [],
     this.draftPreview,
     this.notificationMode = RoomNotificationMode.allMessages,
+    this.inviter,
   });
 
   /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
   factory RoomSummary.fromJson(JsonMap json) {
     final lastMessage = json.mapOrNull('lastMessage');
+    final inviter = json.mapOrNull('inviter');
     return RoomSummary(
       id: json.string('id'),
       name: json.string('name'),
@@ -90,6 +95,7 @@ class RoomSummary {
         RoomNotificationMode.values,
         json.string('notificationMode'),
       ),
+      inviter: inviter == null ? null : Inviter.fromJson(inviter),
     );
   }
 
@@ -121,6 +127,7 @@ class RoomSummary {
     List<String>? heroNames,
     String? draftPreview,
     RoomNotificationMode? notificationMode,
+    Inviter? inviter,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -141,8 +148,23 @@ class RoomSummary {
       heroNames: heroNames ?? this.heroNames,
       draftPreview: draftPreview ?? this.draftPreview,
       notificationMode: notificationMode ?? this.notificationMode,
+      inviter: inviter ?? this.inviter,
     );
   }
+}
+
+/// The user who sent a pending invite.
+class Inviter {
+  final String userId;
+  final String displayName;
+
+  const Inviter({required this.userId, required this.displayName});
+
+  /// Decodes `InviterData` from `native/hub/src/dto/rooms.rs`.
+  factory Inviter.fromJson(JsonMap json) => Inviter(
+    userId: json.string('userId'),
+    displayName: json.string('displayName'),
+  );
 }
 
 /// A brief summary of a message in a room.

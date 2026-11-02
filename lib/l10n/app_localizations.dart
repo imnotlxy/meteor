@@ -4047,6 +4047,24 @@ abstract class AppLocalizations {
   /// **'Reject'**
   String get roomTileRejectInvite;
 
+  /// No description provided for @roomTileDeclineAndBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline and block'**
+  String get roomTileDeclineAndBlock;
+
+  /// No description provided for @declineInviteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline the invite to {roomName}?'**
+  String declineInviteTitle(String roomName);
+
+  /// No description provided for @declineInviteBlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Block {name}'**
+  String declineInviteBlock(String name);
+
   /// No description provided for @roomTilePin.
   ///
   /// In en, this message translates to:

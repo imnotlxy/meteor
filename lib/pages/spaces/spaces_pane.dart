@@ -10,6 +10,7 @@ import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// The Spaces destination of the room list page, modelled on Element X's
@@ -125,12 +126,20 @@ class SpacesPaneState extends State<SpacesPane> {
     setState(() => _openSpaces.removeRange(depth, _openSpaces.length));
   }
 
-  Future<void> _respondToInvite(
+  Future<void> _declineAndBlockInvite(RoomSummary invite) async {
+    final choice = await showDeclineInviteDialog(context, invite);
+    if (!mounted || choice == null) return;
+    if (!await _respondToInvite(invite, accept: false) || !mounted) return;
+    await applyDeclineInviteChoice(context, roomId: invite.id, choice: choice);
+  }
+
+  /// Returns whether the response went through.
+  Future<bool> _respondToInvite(
     RoomSummary invite, {
     required bool accept,
   }) async {
     if (_pendingInviteIds.contains(invite.id)) {
-      return;
+      return false;
     }
     setState(() => _pendingInviteIds.add(invite.id));
     try {
@@ -139,6 +148,7 @@ class SpacesPaneState extends State<SpacesPane> {
       } else {
         await Hub.rejectRoomInvite(invite.id);
       }
+      return true;
     } on HubException catch (exception) {
       if (mounted) {
         showHubErrorSnackBar(
@@ -150,6 +160,7 @@ class SpacesPaneState extends State<SpacesPane> {
           kind: ErrorVisibility.essential,
         );
       }
+      return false;
     } finally {
       if (mounted) {
         setState(() => _pendingInviteIds.remove(invite.id));
@@ -196,6 +207,7 @@ class SpacesPaneState extends State<SpacesPane> {
                     _respondToInvite(invite, accept: true),
                 onDeclineInvite: (invite) =>
                     _respondToInvite(invite, accept: false),
+                onDeclineAndBlockInvite: _declineAndBlockInvite,
               )
             : SpaceRoomListView(
                 key: ValueKey('$depth:${_openSpaces.last.roomId}'),
@@ -222,6 +234,7 @@ class _SpaceListView extends StatelessWidget {
   final VoidCallback onAddSpace;
   final ValueChanged<RoomSummary> onAcceptInvite;
   final ValueChanged<RoomSummary> onDeclineInvite;
+  final ValueChanged<RoomSummary> onDeclineAndBlockInvite;
 
   const _SpaceListView({
     super.key,
@@ -234,6 +247,7 @@ class _SpaceListView extends StatelessWidget {
     required this.onAddSpace,
     required this.onAcceptInvite,
     required this.onDeclineInvite,
+    required this.onDeclineAndBlockInvite,
   });
 
   @override
@@ -294,6 +308,7 @@ class _SpaceListView extends StatelessWidget {
               onTap: () => onOpenSpace(_invitedSpace(invite)),
               onAccept: () => onAcceptInvite(invite),
               onDecline: () => onDeclineInvite(invite),
+              onDeclineAndBlock: () => onDeclineAndBlockInvite(invite),
             ),
           if (spaces.isNotEmpty) _SectionLabel(l10n.spacesYourSpaces),
         ],
@@ -419,6 +434,7 @@ class _SpaceInviteTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onAccept;
   final VoidCallback onDecline;
+  final VoidCallback onDeclineAndBlock;
 
   const _SpaceInviteTile({
     super.key,
@@ -427,6 +443,7 @@ class _SpaceInviteTile extends StatelessWidget {
     required this.onTap,
     required this.onAccept,
     required this.onDecline,
+    required this.onDeclineAndBlock,
   });
 
   @override
@@ -484,6 +501,13 @@ class _SpaceInviteTile extends StatelessWidget {
                           OutlinedButton(
                             onPressed: isPending ? null : onDecline,
                             child: Text(context.l10n.spaceDeclineInvite),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            onPressed: isPending ? null : onDeclineAndBlock,
+                            tooltip: context.l10n.roomTileDeclineAndBlock,
+                            color: colorScheme.error,
+                            icon: const Icon(Icons.block),
                           ),
                           if (isPending) ...[
                             const SizedBox(width: 12),

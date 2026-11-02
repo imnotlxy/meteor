@@ -70,4 +70,15 @@ void main() {
     expect(marked.copyWith(isPinned: true).isMarkedUnread, isTrue);
     expect(marked.copyWith(isMarkedUnread: false).isUnread, isFalse);
   });
+
+  test('decodes who sent a pending invite', () {
+    final invite = RoomSummary.fromJson({
+      ...summaryJson(null),
+      'isInvited': true,
+      'inviter': {'userId': '@spam:localhost', 'displayName': 'Spammer'},
+    });
+    expect(invite.inviter?.userId, '@spam:localhost');
+    expect(invite.inviter?.displayName, 'Spammer');
+    expect(RoomSummary.fromJson(summaryJson(null)).inviter, isNull);
+  });
 }

@@ -13,7 +13,7 @@ use super::{
     timeline::{TimelineTarget, cached_latest_event_id, remove_room_timeline, try_ensure_timeline},
     unread_marks::{forget_unread_mark_writes, write_unread_mark},
 };
-use crate::dto::{CreatedRoomData, RoomDetailsData, RoomSummaryData};
+use crate::dto::{CreatedRoomData, InviterData, RoomDetailsData, RoomSummaryData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::latest_events::LatestEventValue;
 use matrix_sdk::{
@@ -233,6 +233,24 @@ async fn build_room_summary(
         hero_names,
         draft_preview,
         notification_mode,
+        inviter: if is_invited {
+            inviter(room).await
+        } else {
+            None
+        },
+    })
+}
+
+async fn inviter(room: &Room) -> Option<InviterData> {
+    let invite = room.invite_details().await.ok()?;
+    let display_name = invite
+        .inviter
+        .as_ref()
+        .and_then(|member| member.display_name().map(str::to_owned))
+        .unwrap_or_else(|| invite.inviter_id.to_string());
+    Some(InviterData {
+        user_id: invite.inviter_id.to_string(),
+        display_name,
     })
 }
 
@@ -841,6 +859,7 @@ mod tests {
             hero_names: Vec::new(),
             draft_preview: None,
             notification_mode: crate::dto::RoomNotificationModeData::AllMessages,
+            inviter: None,
         };
         let encoded = match serde_json::to_value(&summary) {
             Ok(encoded) => encoded,

@@ -22,6 +22,7 @@ import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
+import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/transfers_button.dart';
@@ -550,6 +551,9 @@ class _RoomListPageState extends State<RoomListPage> {
             onRejectInvite: room.isInvited
                 ? () => _rejectInvite(room.id)
                 : null,
+            onDeclineAndBlockInvite: room.isInvited
+                ? () => _declineAndBlockInvite(room)
+                : null,
             onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
             onReportRoom: room.isInvited ? null : () => _reportRoom(room),
             isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
@@ -590,19 +594,27 @@ class _RoomListPageState extends State<RoomListPage> {
     failureMessage: (l10n) => l10n.roomListAcceptInviteFailed,
   );
 
-  Future<void> _rejectInvite(String roomId) => _runInviteAction(
+  Future<bool> _rejectInvite(String roomId) => _runInviteAction(
     roomId,
     Hub.rejectRoomInvite,
     failureMessage: (l10n) => l10n.roomListRejectInviteFailed,
   );
 
-  Future<void> _runInviteAction(
+  Future<void> _declineAndBlockInvite(RoomSummary room) async {
+    final choice = await showDeclineInviteDialog(context, room);
+    if (!mounted || choice == null) return;
+    if (!await _rejectInvite(room.id) || !mounted) return;
+    await applyDeclineInviteChoice(context, roomId: room.id, choice: choice);
+  }
+
+  /// Returns whether the action succeeded.
+  Future<bool> _runInviteAction(
     String roomId,
     Future<void> Function(String roomId) action, {
     required _FailureMessage failureMessage,
   }) async {
     if (_pendingInviteRoomIds.contains(roomId)) {
-      return;
+      return false;
     }
 
     setState(() {
@@ -619,6 +631,7 @@ class _RoomListPageState extends State<RoomListPage> {
       error: error,
       failureMessage: failureMessage,
     );
+    return error == null;
   }
 
   Future<void> _reportRoom(RoomSummary room) async {
@@ -1638,6 +1651,7 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
+  final VoidCallback? onDeclineAndBlockInvite;
   final VoidCallback? onLeaveRoom;
   final VoidCallback? onReportRoom;
   final VoidCallback? onMuteToggle;
@@ -1657,6 +1671,7 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onTap,
     this.onAcceptInvite,
     this.onRejectInvite,
+    this.onDeclineAndBlockInvite,
     this.onLeaveRoom,
     this.onReportRoom,
     this.onMuteToggle,
@@ -1694,6 +1709,7 @@ class _SelectableRoomTile extends StatelessWidget {
           onTap: onTap,
           onAcceptInvite: onAcceptInvite,
           onRejectInvite: onRejectInvite,
+          onDeclineAndBlockInvite: onDeclineAndBlockInvite,
           onLeaveRoom: onLeaveRoom,
           onReportRoom: onReportRoom,
           onMuteToggle: onMuteToggle,

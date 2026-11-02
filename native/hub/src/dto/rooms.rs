@@ -39,6 +39,16 @@ pub struct RoomSummaryData {
     pub draft_preview: Option<String>,
     /// The mode in effect: the room's own push rule, else the account default.
     pub notification_mode: RoomNotificationModeData,
+    /// Who sent a pending invite, so declining can block them.
+    pub inviter: Option<InviterData>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviterData {
+    pub user_id: String,
+    /// Falls back to the user ID when the inviter's member event is unknown.
+    pub display_name: String,
 }
 
 /// Per-room notification mode, stored as the account's Matrix push rules.
