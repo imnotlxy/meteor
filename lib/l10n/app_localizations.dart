@@ -8240,6 +8240,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Who can join'**
   String get newRoomJoinRule;
+
+  /// Banner shown in place of the composer once a room was upgraded to a new room.
+  ///
+  /// In en, this message translates to:
+  /// **'This room has been replaced'**
+  String get roomReplacedTitle;
+
+  /// No description provided for @roomReplacedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages can no longer be sent here. The conversation continues in the new room.'**
+  String get roomReplacedHint;
+
+  /// No description provided for @roomReplacedOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Go to new room'**
+  String get roomReplacedOpen;
+
+  /// No description provided for @roomReplacedJoinFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not join the new room'**
+  String get roomReplacedJoinFailed;
+
+  /// Room list preview of a room that was upgraded, while the user has not joined the new room yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Replaced by a new room'**
+  String get roomTileReplaced;
+
+  /// No description provided for @messageListPredecessorHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This room continues an older conversation.'**
+  String get messageListPredecessorHint;
+
+  /// Button at the start of an upgraded room's timeline that opens the room it replaced.
+  ///
+  /// In en, this message translates to:
+  /// **'View older messages'**
+  String get messageListOpenPredecessor;
+
+  /// No description provided for @roomDetailsUpgrade.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade room'**
+  String get roomDetailsUpgrade;
+
+  /// No description provided for @roomDetailsUpgradeSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to room version {version}, recommended by your server'**
+  String roomDetailsUpgradeSubtitle(String version);
+
+  /// No description provided for @roomUpgradeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade this room?'**
+  String get roomUpgradeTitle;
+
+  /// No description provided for @roomUpgradeVersions.
+  ///
+  /// In en, this message translates to:
+  /// **'Room version {current} → {target}'**
+  String roomUpgradeVersions(String current, String target);
+
+  /// No description provided for @roomUpgradeDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'A new room is created with the same name, topic, avatar, aliases and permissions, and this room is closed: no one can send messages here any more. Members are not moved: each of them has to join the new room, which this room points them to. Its history stays here and can still be opened from the new room. This cannot be undone.'**
+  String get roomUpgradeDescription;
+
+  /// No description provided for @roomUpgradeConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Upgrade'**
+  String get roomUpgradeConfirm;
+
+  /// No description provided for @roomUpgradeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not upgrade the room'**
+  String get roomUpgradeFailed;
 }
 
 class _AppLocalizationsDelegate

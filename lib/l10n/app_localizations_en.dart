@@ -5117,4 +5117,53 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get newRoomJoinRule => 'Who can join';
+
+  @override
+  String get roomReplacedTitle => 'This room has been replaced';
+
+  @override
+  String get roomReplacedHint =>
+      'Messages can no longer be sent here. The conversation continues in the new room.';
+
+  @override
+  String get roomReplacedOpen => 'Go to new room';
+
+  @override
+  String get roomReplacedJoinFailed => 'Could not join the new room';
+
+  @override
+  String get roomTileReplaced => 'Replaced by a new room';
+
+  @override
+  String get messageListPredecessorHint =>
+      'This room continues an older conversation.';
+
+  @override
+  String get messageListOpenPredecessor => 'View older messages';
+
+  @override
+  String get roomDetailsUpgrade => 'Upgrade room';
+
+  @override
+  String roomDetailsUpgradeSubtitle(String version) {
+    return 'Move to room version $version, recommended by your server';
+  }
+
+  @override
+  String get roomUpgradeTitle => 'Upgrade this room?';
+
+  @override
+  String roomUpgradeVersions(String current, String target) {
+    return 'Room version $current → $target';
+  }
+
+  @override
+  String get roomUpgradeDescription =>
+      'A new room is created with the same name, topic, avatar, aliases and permissions, and this room is closed: no one can send messages here any more. Members are not moved: each of them has to join the new room, which this room points them to. Its history stays here and can still be opened from the new room. This cannot be undone.';
+
+  @override
+  String get roomUpgradeConfirm => 'Upgrade';
+
+  @override
+  String get roomUpgradeFailed => 'Could not upgrade the room';
 }

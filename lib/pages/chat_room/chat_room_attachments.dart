@@ -15,7 +15,10 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
   void _returnToLive();
   void _endReplyAfterSending(String? replyToEventId);
 
+  bool get _isReplaced;
+
   bool get _canAddAttachments =>
+      !_isReplaced &&
       _editingMessage == null &&
       !_isPreparingAttachments &&
       !_isPreviewingAttachments;

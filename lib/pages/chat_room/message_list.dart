@@ -20,6 +20,10 @@ class _MessageList extends StatefulWidget {
   final bool hasMorePreviousMessages;
   final bool hasPreviousMessagesLoadFailed;
   final VoidCallback onRetryPreviousMessages;
+
+  /// Opens the room this one replaced, offered once the list reached the
+  /// start of this room; null when there is none.
+  final VoidCallback? onOpenPredecessor;
   final double chatFontScale;
   final ValueChanged<ChatMessage> onOpenUserProfile;
   final ValueChanged<String> onOpenUserProfileByUserId;
@@ -74,6 +78,7 @@ class _MessageList extends StatefulWidget {
     required this.hasMorePreviousMessages,
     required this.hasPreviousMessagesLoadFailed,
     required this.onRetryPreviousMessages,
+    this.onOpenPredecessor,
     required this.chatFontScale,
     required this.onOpenUserProfile,
     required this.onOpenUserProfileByUserId,
@@ -450,6 +455,7 @@ class _MessageListState extends State<_MessageList> {
             showHistoryStatus,
             widget.isLoadingPreviousMessages,
             widget.hasPreviousMessagesLoadFailed,
+            widget.onOpenPredecessor != null,
             widget.typingUsers.length,
           ),
           // Bottom padding and typing rows precede the newest message.
@@ -1102,6 +1108,7 @@ class _MessageListState extends State<_MessageList> {
         hasFailed:
             widget.hasPreviousMessagesLoadFailed &&
             widget.hasMorePreviousMessages,
+        hasPredecessor: widget.onOpenPredecessor != null,
       );
     }
 
@@ -1257,6 +1264,7 @@ class _MessageListState extends State<_MessageList> {
               widget.hasPreviousMessagesLoadFailed &&
               widget.hasMorePreviousMessages,
           onRetry: widget.onRetryPreviousMessages,
+          onOpenPredecessor: widget.onOpenPredecessor,
           isThread: widget.threadRootEventId != null,
           chatFontScale: widget.chatFontScale,
         ),

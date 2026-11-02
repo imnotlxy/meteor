@@ -41,6 +41,28 @@ pub struct RoomSummaryData {
     pub notification_mode: RoomNotificationModeData,
     /// Who sent a pending invite, so declining can block them.
     pub inviter: Option<InviterData>,
+    /// The room that replaced this one through an upgrade.
+    pub successor: Option<RoomSuccessorData>,
+    /// The room this one replaced through an upgrade.
+    pub predecessor: Option<RoomPredecessorData>,
+    /// Whether the user has moved on to the successor, which then stands in
+    /// for this room in the room list.
+    pub is_outdated_version: bool,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomSuccessorData {
+    pub room_id: String,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomPredecessorData {
+    pub room_id: String,
+    /// Servers to reach the old room through; since room version 12 its ID
+    /// names none.
+    pub via: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -134,6 +156,16 @@ pub struct RoomDetailsData {
     pub my_global_display_name: Option<String>,
     pub notification_mode: RoomNotificationModeData,
     pub profile_permissions: RoomProfilePermissionsData,
+    /// Offered when the user may upgrade the room and the server recommends
+    /// a newer room version than the room's.
+    pub upgrade: Option<RoomUpgradeOfferData>,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomUpgradeOfferData {
+    pub current_version: String,
+    pub target_version: String,
 }
 
 /// Which parts of the room profile the current user's power level allows

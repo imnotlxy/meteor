@@ -9,6 +9,8 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
@@ -49,6 +51,16 @@ class _FakeNative extends MeteorNative {
   /// once with [roomName].
   final detailsNames = <Future<String>>[];
 
+  /// The `upgrade` the room details offer, if any.
+  Map<String, Object?>? upgrade;
+  final upgradeCommands = <Map<String, Object?>>[];
+  NativeCommandResult upgradeResult = NativeCommandResult(
+    ok: true,
+    error: null,
+    json: jsonEncode('!new:localhost'),
+    bytes: null,
+  );
+
   final reportCommands = <Map<String, Object?>>[];
   NativeCommandResult reportResult = _succeeded;
 
@@ -75,6 +87,10 @@ class _FakeNative extends MeteorNative {
         name == 'remove_room_avatar') {
       profileCommands.add({'command': name, ...args});
       if (profileResults.isNotEmpty) return profileResults.removeAt(0);
+    }
+    if (name == 'upgrade_room') {
+      upgradeCommands.add(args);
+      return upgradeResult;
     }
     if (name == 'report_room') {
       reportCommands.add(args);
@@ -106,6 +122,7 @@ class _FakeNative extends MeteorNative {
             'canEditTopic': permissions.topic,
             'canEditAvatar': permissions.avatar,
           },
+          'upgrade': upgrade,
         }),
         'knock_requests' => jsonEncode({
           'roomId': _roomId,
@@ -217,6 +234,7 @@ Map<String, Object?> _summary(String notificationMode) => {
   'unreadCount': 0,
   'unreadMentionsCount': 0,
   'isMarkedUnread': false,
+  'isOutdatedVersion': false,
   'aliases': <String>[],
   'heroNames': <String>[],
   'notificationMode': notificationMode,
@@ -803,4 +821,121 @@ void main() {
       expect(find.byType(RoomDetailsPage), findsNothing);
     });
   });
+
+  group('room upgrade', () {
+    late _RecordingLinkHandler links;
+
+    setUp(() {
+      links = _RecordingLinkHandler();
+      MatrixLinkRouter.instance.attach(links);
+      native.upgrade = {'currentVersion': '10', 'targetVersion': '11'};
+    });
+    tearDown(() => MatrixLinkRouter.instance.detach(links));
+
+    Future<void> openUpgradeDialog(WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      const RoomDetailsPage(roomId: _roomId, roomName: 'Room'),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Upgrade room'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(find.text('Upgrade room'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('is not offered without permission or a newer version', (
+      tester,
+    ) async {
+      native.upgrade = null;
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Upgrade room'), findsNothing);
+    });
+
+    testWidgets('asks first and explains what happens; cancelling sends '
+        'nothing', (tester) async {
+      await openUpgradeDialog(tester);
+
+      expect(find.text('Upgrade this room?'), findsOneWidget);
+      expect(find.text('Room version 10 → 11'), findsOneWidget);
+      expect(find.textContaining('This cannot be undone'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(native.upgradeCommands, isEmpty);
+      expect(find.byType(RoomDetailsPage), findsOneWidget);
+    });
+
+    testWidgets('upgrades once confirmed and opens the new room', (
+      tester,
+    ) async {
+      await openUpgradeDialog(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Upgrade'));
+      await tester.pumpAndSettle();
+
+      expect(native.upgradeCommands, [
+        {'roomId': _roomId},
+      ]);
+      expect(find.byType(RoomDetailsPage), findsNothing);
+      expect(links.roomLinks, [const MatrixRoomLink('!new:localhost')]);
+    });
+
+    testWidgets('a refused upgrade is explained in the dialog, not in a '
+        'snackbar', (tester) async {
+      native.upgradeResult = const NativeCommandResult(
+        ok: false,
+        error: 'Failed to upgrade the room: forbidden',
+        errorCode: 'forbidden',
+        json: null,
+        bytes: null,
+      );
+      await openUpgradeDialog(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Upgrade'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Upgrade this room?'), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
+      expect(links.roomLinks, isEmpty);
+    });
+  });
+}
+
+class _RecordingLinkHandler implements MatrixLinkHandler {
+  final roomLinks = <MatrixRoomLink>[];
+
+  @override
+  void openRoomLink(MatrixRoomLink link) => roomLinks.add(link);
+
+  @override
+  void openUserLink(MatrixUserLink link) {}
 }

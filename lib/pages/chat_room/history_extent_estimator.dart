@@ -22,6 +22,7 @@ class _HistoryExtentEstimator {
   static const double _historyVerticalPadding = 32;
   static const double _historySpinnerExtent = 20;
   static const double _historyRetryButtonExtent = 32;
+  static const double _historyPredecessorButtonGap = 4;
   static const double _replyPreviewExtent = 44;
   static const double _replyPreviewBottomGap = 8;
 
@@ -170,6 +171,7 @@ class _HistoryExtentEstimator {
   double historyPaginationExtent({
     required bool isLoading,
     required bool hasFailed,
+    bool hasPredecessor = false,
   }) {
     if (isLoading) {
       return _historyVerticalPadding + _historySpinnerExtent;
@@ -177,6 +179,17 @@ class _HistoryExtentEstimator {
 
     if (hasFailed) {
       return _historyVerticalPadding + _historyRetryButtonExtent;
+    }
+
+    if (hasPredecessor) {
+      return _historyVerticalPadding +
+          _estimateTextHeight(
+            _l10n.messageListPredecessorHint,
+            _historyStyle,
+            maxWidth: contentWidth,
+          ) +
+          _historyPredecessorButtonGap +
+          _historyRetryButtonExtent;
     }
 
     return _historyVerticalPadding +

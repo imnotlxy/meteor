@@ -20,6 +20,7 @@ void main() {
     'unreadCount': 0,
     'unreadMentionsCount': 0,
     'isMarkedUnread': isMarkedUnread,
+    'isOutdatedVersion': false,
     'directUserId': null,
     'aliases': <String>[],
     'heroNames': <String>[],
@@ -80,5 +81,28 @@ void main() {
     expect(invite.inviter?.userId, '@spam:localhost');
     expect(invite.inviter?.displayName, 'Spammer');
     expect(RoomSummary.fromJson(summaryJson(null)).inviter, isNull);
+  });
+
+  test('decodes the links to the versions of an upgraded room', () {
+    final room = RoomSummary.fromJson({
+      ...summaryJson(null),
+      'successor': {'roomId': '!new:localhost'},
+      'predecessor': {
+        'roomId': '!older:localhost',
+        'via': ['example.org'],
+      },
+      'isOutdatedVersion': true,
+    });
+    expect(room.successor, const RoomSuccessor(roomId: '!new:localhost'));
+    expect(
+      room.predecessor,
+      const RoomPredecessor(roomId: '!older:localhost', via: ['example.org']),
+    );
+    expect(room.isOutdatedVersion, isTrue);
+
+    final plain = RoomSummary.fromJson(summaryJson(null));
+    expect(plain.successor, isNull);
+    expect(plain.predecessor, isNull);
+    expect(plain.isOutdatedVersion, isFalse);
   });
 }

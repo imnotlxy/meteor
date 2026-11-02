@@ -147,10 +147,16 @@ class NotificationCoordinator {
     }
   }
 
-  void _handleRoomList(List<RoomSummary> rooms) {
+  void _handleRoomList(List<RoomSummary> allRooms) {
     if (!_isAuthenticated) {
       return;
     }
+
+    // A room the user followed to its new version is hidden from the room
+    // list, so it neither counts towards the badge nor keeps notifications.
+    final rooms = allRooms
+        .where((room) => !room.isOutdatedVersion)
+        .toList(growable: false);
 
     // Keep the app icon badge equal to the server-side unread notification
     // count that pushes carry, so reading a room while the app is open
@@ -190,6 +196,13 @@ class NotificationCoordinator {
 
   void _handleRoomSummary(RoomSummary room) {
     if (!_isAuthenticated) {
+      return;
+    }
+
+    if (room.isOutdatedVersion) {
+      _snapshots.remove(room.id);
+      _pendingReadRoomIds.remove(room.id);
+      unawaited(_notifications.cancelRoom(room.id));
       return;
     }
 

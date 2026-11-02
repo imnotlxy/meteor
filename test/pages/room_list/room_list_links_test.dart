@@ -15,7 +15,13 @@ import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
-Map<String, Object?> _room(String name, {List<String> aliases = const []}) => {
+Map<String, Object?> _room(
+  String name, {
+  List<String> aliases = const [],
+  String? successorId,
+  String? predecessorId,
+  bool isOutdatedVersion = false,
+}) => {
   'id': '!${name.toLowerCase()}:localhost',
   'name': name,
   'isInvited': false,
@@ -27,9 +33,16 @@ Map<String, Object?> _room(String name, {List<String> aliases = const []}) => {
   'unreadCount': 0,
   'unreadMentionsCount': 0,
   'isMarkedUnread': false,
+  'isOutdatedVersion': isOutdatedVersion,
   'aliases': aliases,
   'heroNames': <String>[],
   'notificationMode': 'allMessages',
+  if (successorId != null) 'successor': {'roomId': successorId},
+  if (predecessorId != null)
+    'predecessor': {
+      'roomId': predecessorId,
+      'via': ['localhost'],
+    },
 };
 
 class _FakeNative extends MeteorNative {
@@ -222,5 +235,56 @@ void main() {
       'via': ['remote.example'],
     });
     expect(shownRoomIds(tester), ['!book club:localhost']);
+  });
+
+  testWidgets('a room joined moments ago opens without asking to join', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    native.rooms.add(_room('Fresh'));
+
+    await openLink(tester, 'https://matrix.to/#/!fresh:localhost');
+
+    expect(shownRoomIds(tester), ['!fresh:localhost']);
+    expect(
+      native.commands.map((command) => command.$1),
+      isNot(contains('lookup_room_address')),
+    );
+  });
+
+  testWidgets('a replaced room stays listed, marked, until its successor is '
+      'joined', (tester) async {
+    native.rooms
+      ..clear()
+      ..add(_room('Old', successorId: '!new:localhost'));
+    await pumpPage(tester);
+
+    expect(find.text('Old'), findsOneWidget);
+    expect(find.text('Replaced by a new room'), findsOneWidget);
+  });
+
+  testWidgets('a room followed to its successor leaves the list but opens '
+      "from the successor's link to its history", (tester) async {
+    native.rooms
+      ..clear()
+      ..add(
+        _room('Old', successorId: '!new:localhost', isOutdatedVersion: true),
+      )
+      ..add(_room('New', predecessorId: '!old:localhost'));
+    await pumpPage(tester);
+
+    expect(find.text('Old'), findsNothing);
+    expect(find.text('New'), findsOneWidget);
+
+    await tester.tap(find.text('New'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View older messages'));
+    await tester.pumpAndSettle();
+
+    expect(shownRoomIds(tester), ['!old:localhost']);
+    expect(
+      native.commands.map((command) => command.$1),
+      isNot(contains('lookup_room_address')),
+    );
   });
 }

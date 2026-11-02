@@ -1348,5 +1348,19 @@
   "knockWithdraw": "撤回",
   "knockWithdrawFailed": "无法撤回申请",
   "knockAskAgain": "再次申请",
-  "newRoomJoinRule": "谁可以加入"
+  "newRoomJoinRule": "谁可以加入",
+  "roomReplacedTitle": "此房间已被替换",
+  "roomReplacedHint": "这里已无法发送消息，对话已移至新房间继续。",
+  "roomReplacedOpen": "前往新房间",
+  "roomReplacedJoinFailed": "无法加入新房间",
+  "roomTileReplaced": "已被新房间替换",
+  "messageListPredecessorHint": "此房间延续自一个较早的对话。",
+  "messageListOpenPredecessor": "查看更早的消息",
+  "roomDetailsUpgrade": "升级房间",
+  "roomDetailsUpgradeSubtitle": "升级到服务器推荐的房间版本 {version}",
+  "roomUpgradeTitle": "升级此房间？",
+  "roomUpgradeVersions": "房间版本 {current} → {target}",
+  "roomUpgradeDescription": "将创建一个新房间，并沿用此房间的名称、主题、头像、别名和权限设置；此房间随即关闭，任何人都不能再在这里发消息。成员不会被自动迁移：每个人都需要自己加入新房间，此房间会引导他们前往。历史消息留在此房间，仍可从新房间打开查看。此操作无法撤销。",
+  "roomUpgradeConfirm": "升级",
+  "roomUpgradeFailed": "无法升级房间"
 }

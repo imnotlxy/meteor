@@ -1100,6 +1100,20 @@ abstract final class Hub {
     return json == null ? null : DiscoverRoomEntry.fromJson(json);
   }
 
+  /// Upgrades [roomId] to the version its details offered, and returns the
+  /// id of the new room, which the user is already in.
+  static Future<String> upgradeRoom(String roomId) async {
+    final result = await _run('upgrade_room', {'roomId': roomId});
+    return result.value as String;
+  }
+
+  /// Joins the room that replaced the upgraded [roomId], unless the user is
+  /// in it already, and returns its id.
+  static Future<String> joinSuccessorRoom(String roomId) async {
+    final result = await _run('join_successor_room', {'roomId': roomId});
+    return result.value as String;
+  }
+
   /// Returns the joined room id.
   static Future<String> joinDiscoveredRoom(
     String roomIdOrAlias, {

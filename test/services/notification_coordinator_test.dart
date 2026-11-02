@@ -50,6 +50,7 @@ class _FakeNotificationService implements NotificationService {
   /// Holds `init()` back, like a slow plugin initialization.
   final Future<void>? initGate;
   final List<_ShownMessage> shown = [];
+  final List<String> cancelledRoomIds = [];
   final StreamController<String> _tappedRoomIds = StreamController.broadcast();
 
   @override
@@ -82,7 +83,9 @@ class _FakeNotificationService implements NotificationService {
   }
 
   @override
-  Future<void> cancelRoom(String roomId) async {}
+  Future<void> cancelRoom(String roomId) async {
+    cancelledRoomIds.add(roomId);
+  }
 
   @override
   Future<void> cancelAll() async {}
@@ -131,6 +134,7 @@ Map<String, Object?> _room({
   bool isMention = false,
   String id = '!room:localhost',
   String notificationMode = 'allMessages',
+  bool isOutdatedVersion = false,
 }) {
   return {
     'id': id,
@@ -156,6 +160,7 @@ Map<String, Object?> _room({
     'unreadCount': unread,
     'unreadMentionsCount': mentions,
     'isMarkedUnread': false,
+    'isOutdatedVersion': isOutdatedVersion,
     'directUserId': null,
     'aliases': <String>[],
     'heroNames': <String>[],
@@ -266,6 +271,21 @@ void main() {
       await receive(mention('allMessages'));
       expect(notifications.shown, hasLength(1));
     });
+  });
+
+  test('a room followed to its new version stops notifying', () async {
+    await receive(
+      _room(
+        unread: 1,
+        mentions: 0,
+        body: 'old room',
+        timestamp: 1,
+        isOutdatedVersion: true,
+      ),
+    );
+
+    expect(notifications.shown, isEmpty);
+    expect(notifications.cancelledRoomIds, contains('!room:localhost'));
   });
 
   test(

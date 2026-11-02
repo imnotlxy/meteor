@@ -462,6 +462,14 @@ fn sync_response(
         }),
         own_member_event(),
     ];
+    // The SDK keeps the first create event it sees, so one in `extra_state`
+    // replaces the default.
+    if extra_state
+        .iter()
+        .any(|event| event["type"] == "m.room.create")
+    {
+        state.remove(0);
+    }
     state.extend(extra_state);
     json!({
         "next_batch": "s1",

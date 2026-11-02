@@ -28,6 +28,10 @@ class RoomDetails {
   final RoomNotificationMode notificationMode;
   final RoomProfilePermissions profilePermissions;
 
+  /// Offered when the user may upgrade the room to the version the server
+  /// recommends.
+  final RoomUpgradeOffer? upgrade;
+
   const RoomDetails({
     required this.id,
     required this.name,
@@ -42,6 +46,7 @@ class RoomDetails {
     this.myGlobalDisplayName,
     this.notificationMode = RoomNotificationMode.allMessages,
     this.profilePermissions = RoomProfilePermissions.none,
+    this.upgrade,
   });
 
   bool get hasRoomAvatar => roomAvatarUrl != null;
@@ -65,6 +70,7 @@ class RoomDetails {
       myGlobalDisplayName: myGlobalDisplayName,
       notificationMode: notificationMode,
       profilePermissions: profilePermissions,
+      upgrade: upgrade,
     );
   }
 
@@ -89,6 +95,10 @@ class RoomDetails {
       profilePermissions: RoomProfilePermissions.fromJson(
         json['profilePermissions'] as JsonMap,
       ),
+      upgrade: switch (json.mapOrNull('upgrade')) {
+        final upgrade? => RoomUpgradeOffer.fromJson(upgrade),
+        null => null,
+      },
     );
   }
 }
@@ -122,4 +132,21 @@ class RoomProfilePermissions {
       canEditAvatar: json.boolean('canEditAvatar'),
     );
   }
+}
+
+/// The room version a room is on and the one an upgrade would move it to.
+class RoomUpgradeOffer {
+  final String currentVersion;
+  final String targetVersion;
+
+  const RoomUpgradeOffer({
+    required this.currentVersion,
+    required this.targetVersion,
+  });
+
+  /// Decodes `RoomUpgradeOfferData` from `native/hub/src/dto/rooms.rs`.
+  factory RoomUpgradeOffer.fromJson(JsonMap json) => RoomUpgradeOffer(
+    currentVersion: json.string('currentVersion'),
+    targetVersion: json.string('targetVersion'),
+  );
 }

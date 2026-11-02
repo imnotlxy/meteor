@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
@@ -45,6 +46,16 @@ class RoomSummary {
   /// Who sent a pending invite; null for joined rooms.
   final Inviter? inviter;
 
+  /// The room that replaced this one through an upgrade.
+  final RoomSuccessor? successor;
+
+  /// The room this one replaced through an upgrade.
+  final RoomPredecessor? predecessor;
+
+  /// Whether the user has moved on to [successor], which then stands in for
+  /// this room in the room list.
+  final bool isOutdatedVersion;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -65,12 +76,17 @@ class RoomSummary {
     this.draftPreview,
     this.notificationMode = RoomNotificationMode.allMessages,
     this.inviter,
+    this.successor,
+    this.predecessor,
+    this.isOutdatedVersion = false,
   });
 
   /// Decodes `RoomSummaryData` from `native/hub/src/dto/rooms.rs`.
   factory RoomSummary.fromJson(JsonMap json) {
     final lastMessage = json.mapOrNull('lastMessage');
     final inviter = json.mapOrNull('inviter');
+    final successor = json.mapOrNull('successor');
+    final predecessor = json.mapOrNull('predecessor');
     return RoomSummary(
       id: json.string('id'),
       name: json.string('name'),
@@ -96,6 +112,11 @@ class RoomSummary {
         json.string('notificationMode'),
       ),
       inviter: inviter == null ? null : Inviter.fromJson(inviter),
+      successor: successor == null ? null : RoomSuccessor.fromJson(successor),
+      predecessor: predecessor == null
+          ? null
+          : RoomPredecessor.fromJson(predecessor),
+      isOutdatedVersion: json.boolean('isOutdatedVersion'),
     );
   }
 
@@ -128,6 +149,9 @@ class RoomSummary {
     String? draftPreview,
     RoomNotificationMode? notificationMode,
     Inviter? inviter,
+    RoomSuccessor? successor,
+    RoomPredecessor? predecessor,
+    bool? isOutdatedVersion,
   }) {
     return RoomSummary(
       id: id ?? this.id,
@@ -149,6 +173,9 @@ class RoomSummary {
       draftPreview: draftPreview ?? this.draftPreview,
       notificationMode: notificationMode ?? this.notificationMode,
       inviter: inviter ?? this.inviter,
+      successor: successor ?? this.successor,
+      predecessor: predecessor ?? this.predecessor,
+      isOutdatedVersion: isOutdatedVersion ?? this.isOutdatedVersion,
     );
   }
 }
@@ -165,6 +192,49 @@ class Inviter {
     userId: json.string('userId'),
     displayName: json.string('displayName'),
   );
+}
+
+/// The room that replaced an upgraded one.
+class RoomSuccessor {
+  final String roomId;
+
+  const RoomSuccessor({required this.roomId});
+
+  /// Decodes `RoomSuccessorData` from `native/hub/src/dto/rooms.rs`.
+  factory RoomSuccessor.fromJson(JsonMap json) =>
+      RoomSuccessor(roomId: json.string('roomId'));
+
+  @override
+  bool operator ==(Object other) =>
+      other is RoomSuccessor && other.roomId == roomId;
+
+  @override
+  int get hashCode => roomId.hashCode;
+}
+
+/// The room an upgraded room replaced, whose history stays there.
+class RoomPredecessor {
+  final String roomId;
+
+  /// Servers to reach the old room through, for when the user is not in it.
+  final List<String> via;
+
+  const RoomPredecessor({required this.roomId, this.via = const []});
+
+  /// Decodes `RoomPredecessorData` from `native/hub/src/dto/rooms.rs`.
+  factory RoomPredecessor.fromJson(JsonMap json) => RoomPredecessor(
+    roomId: json.string('roomId'),
+    via: json.stringList('via'),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is RoomPredecessor &&
+      other.roomId == roomId &&
+      listEquals(other.via, via);
+
+  @override
+  int get hashCode => Object.hash(roomId, Object.hashAll(via));
 }
 
 /// A brief summary of a message in a room.

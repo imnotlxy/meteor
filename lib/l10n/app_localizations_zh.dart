@@ -5117,6 +5117,55 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get newRoomJoinRule => 'Who can join';
+
+  @override
+  String get roomReplacedTitle => 'This room has been replaced';
+
+  @override
+  String get roomReplacedHint =>
+      'Messages can no longer be sent here. The conversation continues in the new room.';
+
+  @override
+  String get roomReplacedOpen => 'Go to new room';
+
+  @override
+  String get roomReplacedJoinFailed => 'Could not join the new room';
+
+  @override
+  String get roomTileReplaced => 'Replaced by a new room';
+
+  @override
+  String get messageListPredecessorHint =>
+      'This room continues an older conversation.';
+
+  @override
+  String get messageListOpenPredecessor => 'View older messages';
+
+  @override
+  String get roomDetailsUpgrade => 'Upgrade room';
+
+  @override
+  String roomDetailsUpgradeSubtitle(String version) {
+    return 'Move to room version $version, recommended by your server';
+  }
+
+  @override
+  String get roomUpgradeTitle => 'Upgrade this room?';
+
+  @override
+  String roomUpgradeVersions(String current, String target) {
+    return 'Room version $current → $target';
+  }
+
+  @override
+  String get roomUpgradeDescription =>
+      'A new room is created with the same name, topic, avatar, aliases and permissions, and this room is closed: no one can send messages here any more. Members are not moved: each of them has to join the new room, which this room points them to. Its history stays here and can still be opened from the new room. This cannot be undone.';
+
+  @override
+  String get roomUpgradeConfirm => 'Upgrade';
+
+  @override
+  String get roomUpgradeFailed => 'Could not upgrade the room';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -10011,4 +10060,51 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get newRoomJoinRule => '谁可以加入';
+
+  @override
+  String get roomReplacedTitle => '此房间已被替换';
+
+  @override
+  String get roomReplacedHint => '这里已无法发送消息，对话已移至新房间继续。';
+
+  @override
+  String get roomReplacedOpen => '前往新房间';
+
+  @override
+  String get roomReplacedJoinFailed => '无法加入新房间';
+
+  @override
+  String get roomTileReplaced => '已被新房间替换';
+
+  @override
+  String get messageListPredecessorHint => '此房间延续自一个较早的对话。';
+
+  @override
+  String get messageListOpenPredecessor => '查看更早的消息';
+
+  @override
+  String get roomDetailsUpgrade => '升级房间';
+
+  @override
+  String roomDetailsUpgradeSubtitle(String version) {
+    return '升级到服务器推荐的房间版本 $version';
+  }
+
+  @override
+  String get roomUpgradeTitle => '升级此房间？';
+
+  @override
+  String roomUpgradeVersions(String current, String target) {
+    return '房间版本 $current → $target';
+  }
+
+  @override
+  String get roomUpgradeDescription =>
+      '将创建一个新房间，并沿用此房间的名称、主题、头像、别名和权限设置；此房间随即关闭，任何人都不能再在这里发消息。成员不会被自动迁移：每个人都需要自己加入新房间，此房间会引导他们前往。历史消息留在此房间，仍可从新房间打开查看。此操作无法撤销。';
+
+  @override
+  String get roomUpgradeConfirm => '升级';
+
+  @override
+  String get roomUpgradeFailed => '无法升级房间';
 }

@@ -5,6 +5,7 @@ use super::{
     notification_modes::{effective_notification_mode, session_notification_settings},
     room_latest_message::build_last_message,
     room_profile::own_room_profile_permissions,
+    room_upgrades::{room_upgrade_offer, room_version_links},
     session::current_client,
     spaces::{
         add_created_room_to_space, can_manage_children, push_space_list_update_for_client,
@@ -14,7 +15,8 @@ use super::{
     unread_marks::{forget_unread_mark_writes, write_unread_mark},
 };
 use crate::dto::{
-    CreatedRoomData, InviterData, JoinRuleData, NewRoomAccessData, RoomDetailsData, RoomSummaryData,
+    CreatedRoomData, InviterData, JoinRuleData, NewRoomAccessData, RoomDetailsData,
+    RoomSummaryData, RoomUpgradeOfferData,
 };
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::latest_events::LatestEventValue;
@@ -217,6 +219,8 @@ async fn build_room_summary(
         })
         .collect();
 
+    let version_links = room_version_links(room);
+
     Some(RoomSummaryData {
         id,
         name,
@@ -241,6 +245,9 @@ async fn build_room_summary(
         } else {
             None
         },
+        successor: version_links.successor,
+        predecessor: version_links.predecessor,
+        is_outdated_version: version_links.is_outdated_version,
     })
 }
 
@@ -725,6 +732,12 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
     let notification_settings = session_notification_settings(&client).await;
     let notification_mode = effective_notification_mode(&notification_settings, &room).await;
     let profile_permissions = own_room_profile_permissions(&room).await;
+    let upgrade = room_upgrade_offer(&client, &room)
+        .await
+        .map(|(current, target)| RoomUpgradeOfferData {
+            current_version: current.to_string(),
+            target_version: target.to_string(),
+        });
 
     Ok(RoomDetailsData {
         id,
@@ -740,6 +753,7 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
         my_global_display_name,
         notification_mode,
         profile_permissions,
+        upgrade,
     })
 }
 
@@ -884,6 +898,9 @@ mod tests {
             draft_preview: None,
             notification_mode: crate::dto::RoomNotificationModeData::AllMessages,
             inviter: None,
+            successor: None,
+            predecessor: None,
+            is_outdated_version: false,
         };
         let encoded = match serde_json::to_value(&summary) {
             Ok(encoded) => encoded,

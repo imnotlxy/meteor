@@ -46,6 +46,7 @@ import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/pages/chat_room/room_replaced_banner.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/forward_message_page.dart';
@@ -211,6 +212,13 @@ class ChatRoomPage extends StatefulWidget {
 
   /// The other member of a direct chat; the header shows their presence.
   final String? directUserId;
+
+  /// The room that replaced this one, as known when the page opened; sync
+  /// keeps it current afterwards.
+  final RoomSuccessor? successor;
+
+  /// The room this one replaced, as known when the page opened.
+  final RoomPredecessor? predecessor;
   final VoidCallback? onBack;
   final IconData backIcon;
   final VoidCallback? onEnterTwoPane;
@@ -228,6 +236,8 @@ class ChatRoomPage extends StatefulWidget {
     this.mediaPicker = const SystemMediaPicker(),
     this.readVideoMetadata = VideoMetadataReader.read,
     this.directUserId,
+    this.successor,
+    this.predecessor,
     this.onBack,
     this.backIcon = Icons.arrow_back,
     this.onEnterTwoPane,
@@ -316,6 +326,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   String? _syncedRoomName;
 
   String get _roomName => _syncedRoomName ?? widget.roomName;
+
+  /// The room's latest summary from sync, once one arrived.
+  RoomSummary? _syncedRoom;
+
+  RoomSuccessor? get _successor =>
+      _syncedRoom == null ? widget.successor : _syncedRoom!.successor;
+
+  RoomPredecessor? get _predecessor =>
+      _syncedRoom == null ? widget.predecessor : _syncedRoom!.predecessor;
+
+  /// Nothing can be sent to a room that was replaced.
+  @override
+  bool get _isReplaced => _successor != null;
   List<String> _typingUsers = const [];
   bool _hasTypingUsersUpdate = false;
   @override
@@ -424,8 +447,18 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void _listenToRoomUpdates() {
     _roomUpdatesSubscription = HubEvents.roomUpdates(widget.roomId)
         .listen((room) {
-          if (mounted && room.name != _roomName) {
-            setState(() => _syncedRoomName = room.name);
+          if (!mounted) {
+            return;
+          }
+          final versionsChanged =
+              room.successor != _successor || room.predecessor != _predecessor;
+          if (room.name != _roomName || versionsChanged) {
+            setState(() {
+              _syncedRoomName = room.name;
+              _syncedRoom = room;
+            });
+          } else {
+            _syncedRoom = room;
           }
         });
   }
@@ -585,7 +618,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   bool get _canFocusComposer =>
-      !_selection.isActive && _inputFocusNode.context != null;
+      !_selection.isActive && !_isReplaced && _inputFocusNode.context != null;
 
   @override
   void searchMessages() => unawaited(_openMessageSearch());
@@ -678,6 +711,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     });
   }
 
+  void _openPredecessor(RoomPredecessor predecessor) {
+    MatrixLinkRouter.instance.open(
+      MatrixRoomLink(predecessor.roomId, via: predecessor.via),
+    );
+  }
+
   void _openEncryptionSettings() {
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const EncryptionPage()));
@@ -725,6 +764,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             roomName: _roomName,
             threadRootEventId: rootEventId,
             initialJumpEventId: jumpToEventId,
+            successor: _successor,
             timelineFactory: widget.timelineFactory,
             focusComposerOnOpen: focusComposer,
             onBack: () => Navigator.of(routeContext).pop(),
@@ -797,6 +837,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       roomName: _roomName,
       threadRootEventId: threadRootEventId,
       initialJumpEventId: _sidePaneThreadJumpEventId,
+      successor: _successor,
       timelineFactory: widget.timelineFactory,
       focusComposerOnOpen: _focusSidePaneThreadComposer,
       backIcon: Icons.close,
@@ -951,6 +992,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                                 _pagination.hasPreviousMessagesLoadFailed,
                             onRetryPreviousMessages:
                                 _pagination.retryPreviousMessages,
+                            onOpenPredecessor: switch (_predecessor) {
+                              final predecessor? when !_isThread =>
+                                () => _openPredecessor(predecessor),
+                              _ => null,
+                            },
                             chatFontScale: chatFontScale,
                             onOpenUserProfile: _openUserProfile,
                             onOpenUserProfileByUserId: _openUserProfileByUserId,
@@ -1019,10 +1065,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   key: ValueKey('identity-warnings-${widget.roomId}'),
                   roomId: widget.roomId,
                 ),
+              if (_successor case final successor? when !isSelecting)
+                RoomReplacedBanner(
+                  key: ValueKey('room-replaced-${widget.roomId}'),
+                  roomId: widget.roomId,
+                  successor: successor,
+                ),
               // Kept mounted while hidden so a half-written draft, reply or
               // voice recording survives a round trip through selection mode.
               Visibility(
-                visible: !isSelecting,
+                visible: !isSelecting && !_isReplaced,
                 maintainState: true,
                 child: _ComposeBar(
                   textController: _textController,

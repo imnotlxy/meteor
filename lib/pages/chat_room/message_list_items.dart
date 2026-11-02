@@ -19,6 +19,7 @@ class _HistoryPaginationIndicator extends StatelessWidget {
   final bool isLoading;
   final bool hasFailed;
   final VoidCallback onRetry;
+  final VoidCallback? onOpenPredecessor;
   final bool isThread;
   final double chatFontScale;
 
@@ -26,6 +27,7 @@ class _HistoryPaginationIndicator extends StatelessWidget {
     required this.isLoading,
     required this.hasFailed,
     required this.onRetry,
+    this.onOpenPredecessor,
     required this.isThread,
     required this.chatFontScale,
   });
@@ -70,6 +72,40 @@ class _HistoryPaginationIndicator extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      );
+    }
+
+    if (onOpenPredecessor case final onOpenPredecessor? when !isLoading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              context.l10n.messageListPredecessorHint,
+              style: labelStyle,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(
+              height: _HistoryExtentEstimator._historyPredecessorButtonGap,
+            ),
+            TextButton.icon(
+              onPressed: onOpenPredecessor,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(
+                  0,
+                  _HistoryExtentEstimator._historyRetryButtonExtent,
+                ),
+                textStyle: labelStyle,
+              ),
+              icon: const Icon(Icons.history, size: 18),
+              label: Text(context.l10n.messageListOpenPredecessor),
+            ),
+          ],
         ),
       );
     }

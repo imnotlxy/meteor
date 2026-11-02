@@ -755,6 +755,14 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let room_id = client::join_discovered_room(&a.room_id_or_alias, &a.via).await?;
             CommandOutput::json(&room_id)
         }
+        "upgrade_room" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::upgrade_room(&a.room_id).await?)
+        }
+        "join_successor_room" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::join_successor_room(&a.room_id).await?)
+        }
         "room_permalink" => {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_permalink(&a.room_id).await?)

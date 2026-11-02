@@ -429,10 +429,39 @@ class _Content extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 2),
-        if (room.draftPreview case final draft?)
+        if (room.successor != null)
+          const _ReplacedText()
+        else if (room.draftPreview case final draft?)
           _DraftText(draft: draft)
         else
           _LastMessageText(roomId: room.id, message: room.lastMessage),
+      ],
+    );
+  }
+}
+
+/// Marks a room that was upgraded while the user has not joined the room
+/// that replaced it; once they have, the old room leaves the list.
+class _ReplacedText extends StatelessWidget {
+  const _ReplacedText();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: colorScheme.onSurfaceVariant);
+    return Row(
+      children: [
+        Icon(Icons.move_up, size: 16, color: colorScheme.onSurfaceVariant),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            context.l10n.roomTileReplaced,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          ),
+        ),
       ],
     );
   }

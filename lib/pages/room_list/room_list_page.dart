@@ -260,7 +260,7 @@ class _RoomListPageState extends State<RoomListPage>
   Future<void> _openRoomSwitcher() async {
     final room = await showRoomSwitcher(
       context,
-      rooms: _sortedRoomsOf(_rooms),
+      rooms: _sortedRoomsOf(_rooms.where(_isListed).toList()),
       recentRoomIds: _recentRoomIds,
       currentRoomId: _selectedRoomId,
     );
@@ -339,6 +339,8 @@ class _RoomListPageState extends State<RoomListPage>
         roomName: selectedRoom.name,
         initialJumpEventId: _linkedEventIn(selectedRoom.id),
         directUserId: selectedRoom.directUserId,
+        successor: selectedRoom.successor,
+        predecessor: selectedRoom.predecessor,
         timelineFactory: widget.timelineFactory,
         focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
         onBack: _closeSinglePaneInlineRoom,
@@ -528,6 +530,8 @@ class _RoomListPageState extends State<RoomListPage>
       roomName: selectedRoom.name,
       initialJumpEventId: _linkedEventIn(selectedRoom.id),
       directUserId: selectedRoom.directUserId,
+      successor: selectedRoom.successor,
+      predecessor: selectedRoom.predecessor,
       timelineFactory: widget.timelineFactory,
       focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
       onLeaveRoom: ({bool confirmed = false}) =>
@@ -553,7 +557,7 @@ class _RoomListPageState extends State<RoomListPage>
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (_rooms.isEmpty) {
+    if (!_rooms.any(_isListed)) {
       return const _EmptyState();
     }
 
@@ -825,7 +829,16 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Future<void> _openRoomLink(MatrixRoomLink link) async {
-    final known = _joinedRoomFor(link.roomIdOrAlias);
+    var known = _joinedRoomFor(link.roomIdOrAlias);
+    if (known == null) {
+      // The room may have been joined just now, e.g. a room's upgraded
+      // successor, before the room list caught up.
+      await _refreshRoomList();
+      if (!mounted) {
+        return;
+      }
+      known = _joinedRoomFor(link.roomIdOrAlias);
+    }
     if (known != null) {
       known.isSpace
           ? _showLinkedSpace(
@@ -1020,6 +1033,8 @@ class _RoomListPageState extends State<RoomListPage>
           roomName: room.name,
           initialJumpEventId: initialJumpEventId,
           directUserId: room.directUserId,
+          successor: room.successor,
+          predecessor: room.predecessor,
           timelineFactory: widget.timelineFactory,
           focusComposerOnOpen: _focusComposerOnOpenRoomId == room.id,
           onBack: () => Navigator.of(routeContext).pop(),
@@ -1099,17 +1114,20 @@ class _RoomListPageState extends State<RoomListPage>
   /// it out, it leaves the list while its chat stays open.
   List<RoomSummary> _filterRooms(String query) {
     final normalizedQuery = query.trim().toLowerCase();
-    if (normalizedQuery.isEmpty && _filter == RoomListFilter.all) {
-      return _rooms;
-    }
-
     return _rooms
         .where(
           (room) =>
-              _matchesSearch(room, normalizedQuery) && _filter.matches(room),
+              _isListed(room) &&
+              _matchesSearch(room, normalizedQuery) &&
+              _filter.matches(room),
         )
         .toList();
   }
+
+  /// A room the user followed to its upgraded successor is listed as that
+  /// successor; it stays known, so that the successor's link to its history
+  /// opens it.
+  static bool _isListed(RoomSummary room) => !room.isOutdatedVersion;
 
   static bool _matchesSearch(RoomSummary room, String normalizedQuery) =>
       normalizedQuery.isEmpty ||
@@ -1126,7 +1144,9 @@ class _RoomListPageState extends State<RoomListPage>
       _filterCountsQuery = query;
       final normalizedQuery = query.trim().toLowerCase();
       _filterCounts = RoomListFilter.countsOf(
-        rooms.where((room) => _matchesSearch(room, normalizedQuery)),
+        rooms.where(
+          (room) => _isListed(room) && _matchesSearch(room, normalizedQuery),
+        ),
       );
     }
     return _filterCounts;

@@ -14,8 +14,10 @@ import 'package:meteor/pages/knock_requests/knock_requests_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/pages/room_roles/room_roles_page.dart';
 import 'package:meteor/pages/room_security/room_security_page.dart';
+import 'package:meteor/pages/room_upgrade_dialog.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
@@ -187,6 +189,17 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     if (mounted) unawaited(_requestDetails());
   }
 
+  Future<void> _upgradeRoom(RoomUpgradeOffer offer) async {
+    final replacementRoomId = await showRoomUpgradeDialog(
+      context,
+      roomId: widget.roomId,
+      offer: offer,
+    );
+    if (!mounted || replacementRoomId == null) return;
+    Navigator.of(context).pop();
+    MatrixLinkRouter.instance.open(MatrixRoomLink(replacementRoomId));
+  }
+
   Future<void> _openInviteUsers() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -321,6 +334,13 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             title: l10n.roomDetailsRoles,
             onTap: _openRoles,
           ),
+          if (details.upgrade case final upgrade?)
+            _NavigationTile(
+              icon: Icons.upgrade,
+              title: l10n.roomDetailsUpgrade,
+              subtitle: l10n.roomDetailsUpgradeSubtitle(upgrade.targetVersion),
+              onTap: () => unawaited(_upgradeRoom(upgrade)),
+            ),
           _NavigationTile(
             icon: Icons.person_add_alt_1_outlined,
             title: l10n.roomDetailsInviteUsers,

@@ -36,6 +36,7 @@ Map<String, Object?> _room(
   'unreadCount': unread,
   'unreadMentionsCount': mentions,
   'isMarkedUnread': isMarkedUnread,
+  'isOutdatedVersion': false,
   'aliases': <String>[],
   'heroNames': <String>[],
   'notificationMode': 'allMessages',

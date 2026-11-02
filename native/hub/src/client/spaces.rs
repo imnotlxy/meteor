@@ -3,6 +3,7 @@
 //! them, joining children and leaving a space together with its rooms.
 
 use super::{
+    room_upgrades::room_version_links,
     rooms::push_room_list_update_for_client,
     session::{check_issuing_session, current_client},
     timeline::remove_room_timeline,
@@ -253,11 +254,25 @@ async fn space_room_list_data(
     SpaceRoomListData {
         space_id: space_id.to_owned(),
         space: list.space().as_ref().map(space_room_data),
-        rooms: list.rooms().await.iter().map(space_room_data).collect(),
+        rooms: list
+            .rooms()
+            .await
+            .iter()
+            .filter(|room| !is_outdated_version(client, &room.room_id))
+            .map(space_room_data)
+            .collect(),
         is_loading,
         end_reached,
         can_manage_children: can_manage_children(client, space_id).await,
     }
+}
+
+/// Hides a room the user has followed to its new version, as the room list
+/// does.
+fn is_outdated_version(client: &Client, room_id: &RoomId) -> bool {
+    client
+        .get_room(room_id)
+        .is_some_and(|room| room_version_links(&room).is_outdated_version)
 }
 
 /// A space created moments ago has no synced power levels yet; its creator
