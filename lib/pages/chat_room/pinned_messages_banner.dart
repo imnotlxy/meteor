@@ -84,7 +84,9 @@ class _PinnedMessagesBanner extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final message = pinned.message;
-    final imageSource = message?.imageSource;
+    // Pins come from their own timeline, so a reveal in the chat cannot be
+    // matched to them; spoilers stay masked here.
+    final imageSource = message?.previewImageSource(revealed: false);
 
     return Material(
       color: colorScheme.surfaceContainerLow,

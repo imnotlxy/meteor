@@ -328,6 +328,11 @@ class ChatMessage {
 
   bool get hasImage => imageSource != null;
 
+  /// The picture a preview may show: none while it is a spoiler the user has
+  /// not [revealed], so every preview masks spoilers the same way.
+  String? previewImageSource({required bool revealed}) =>
+      isSpoiler && !revealed ? null : imageSource;
+
   bool get hasAudio => audioSource != null;
 
   bool get hasFile => fileSource != null;

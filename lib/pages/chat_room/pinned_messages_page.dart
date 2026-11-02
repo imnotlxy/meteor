@@ -146,7 +146,7 @@ class _PinnedMessageTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final message = pinned.message;
-    final imageSource = message?.imageSource;
+    final imageSource = message?.previewImageSource(revealed: false);
 
     return ListTile(
       onTap: onTap,

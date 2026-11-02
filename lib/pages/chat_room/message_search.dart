@@ -814,8 +814,7 @@ class _ResultThumbnail extends StatelessWidget {
   static Widget? of(String roomId, ChatMessage message) {
     final hasPicture =
         message.video != null ||
-        (message.imageSource != null &&
-            !message.isSpoiler &&
+        (message.previewImageSource(revealed: false) != null &&
             !message.isSticker);
     return hasPicture ? _ResultThumbnail._(roomId, message) : null;
   }
