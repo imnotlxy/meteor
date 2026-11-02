@@ -141,12 +141,17 @@ void main() {
   });
   tearDown(() => MeteorNative.instanceForTesting = null);
 
+  late NotificationCoordinator coordinator;
+  final pendingOpenRoomId = ValueNotifier<String?>(null);
+
   Future<void> pumpPage(WidgetTester tester, {double width = 500}) async {
     tester.view.physicalSize = Size(width, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final settings = createTestSettings();
     addTearDown(settings.dispose);
+    coordinator = NotificationCoordinator(settings: settings);
+    pendingOpenRoomId.value = null;
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
@@ -155,8 +160,9 @@ void main() {
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
           home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(settings: settings),
+            coordinator: coordinator,
             child: RoomListPage(
+              pendingOpenRoomIdListenable: pendingOpenRoomId,
               timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
                   FakeTimeline(),
             ),
@@ -504,5 +510,87 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
     expect(hasFocus(tester, 'Archive'), isTrue);
+  });
+
+  testWidgets('a notification for another room switches the open chat '
+      '(single-pane)', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(listedRoom('General'));
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!general:localhost');
+
+    pendingOpenRoomId.value = '!design:localhost';
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!design:localhost');
+    expect(coordinator.activeRoomId, '!design:localhost');
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), isNull);
+    expect(coordinator.activeRoomId, isNull);
+
+    // Design is no longer treated as open, so its new messages count again.
+    native.emitSummary(_room('Design', unread: 4));
+    await tester.pumpAndSettle();
+    expect(chipText(tester, RoomListFilter.unread), 'Unread 2');
+    expect(
+      find.descendant(of: find.byType(RoomTile), matching: find.text('4')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a notification closes pages stacked on the open chat '
+      '(single-pane)', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(listedRoom('General'));
+    await tester.pumpAndSettle();
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('Room details')),
+            ),
+          ),
+    );
+    await tester.pumpAndSettle();
+
+    pendingOpenRoomId.value = '!design:localhost';
+    await tester.pumpAndSettle();
+    expect(find.text('Room details'), findsNothing);
+    expect(shownRoomId(tester), '!design:localhost');
+  });
+
+  testWidgets('a notification leaves a page that refuses to close '
+      '(single-pane)', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(listedRoom('General'));
+    await tester.pumpAndSettle();
+    var closeAttempts = 0;
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (!didPop) closeAttempts++;
+                },
+                child: const Scaffold(body: Text('Unsaved edit')),
+              ),
+            ),
+          ),
+    );
+    await tester.pumpAndSettle();
+
+    pendingOpenRoomId.value = '!design:localhost';
+    await tester.pumpAndSettle();
+    expect(closeAttempts, 1);
+    expect(find.text('Unsaved edit'), findsOneWidget);
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    expect(shownRoomId(tester), '!general:localhost');
   });
 }

@@ -245,9 +245,38 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
     _focusComposerOnOpenRoomId = room.id;
+    unawaited(_switchToRoom(room));
+  }
+
+  /// Opens [room] in place of whatever room is showing. A single-pane room
+  /// route is closed first, so its close handler opens [room] once it is gone
+  /// instead of the new selection being stranded behind it.
+  ///
+  /// Pages above the room are closed one at a time through `maybePop`, so a
+  /// page guarding unsaved work (an image editor, a send in progress) can
+  /// refuse; the switch is then dropped rather than discarding that work.
+  Future<void> _switchToRoom(RoomSummary room) async {
     if (_activeRoomRouteId != null) {
       _roomToOpenAfterRouteClose = room;
-      Navigator.of(context).pop();
+      final navigator = Navigator.of(context);
+      final roomListRoute = ModalRoute.of(context);
+      while (mounted &&
+          identical(_roomToOpenAfterRouteClose, room) &&
+          roomListRoute != null &&
+          !roomListRoute.isCurrent) {
+        late final Route<dynamic> topRoute;
+        navigator.popUntil((route) {
+          topRoute = route;
+          return true;
+        });
+        await navigator.maybePop();
+        if (topRoute.isActive) {
+          if (identical(_roomToOpenAfterRouteClose, room)) {
+            _roomToOpenAfterRouteClose = null;
+          }
+          return;
+        }
+      }
       return;
     }
     _showSelectedRoomInlineInSinglePane = false;
@@ -786,7 +815,7 @@ class _RoomListPageState extends State<RoomListPage> {
       return;
     }
 
-    _openRoom(room, isTwoPane: isTwoPane);
+    unawaited(_switchToRoom(room));
   }
 
   void _pushRoomRoute(RoomSummary room) {
