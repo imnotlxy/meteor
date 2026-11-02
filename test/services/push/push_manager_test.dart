@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/services/push/disabled_push_provider.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
 
@@ -40,6 +41,17 @@ class _LaunchedFromPushProvider implements PushProvider {
   Future<void> stop() async {}
 }
 
+/// Hands out the launch notification only once [launchRoomId] completes,
+/// like `getInitialMessage` waiting on a slow Firebase initialization.
+class _SlowLaunchProvider extends _LaunchedFromPushProvider {
+  _SlowLaunchProvider() : super(null);
+
+  final Completer<String?> launchRoomId = Completer<String?>();
+
+  @override
+  Future<String?> takeLaunchRoomId() => launchRoomId.future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -58,10 +70,20 @@ void main() {
   });
 
   late List<String> openedRoomIds;
+  late NotificationTapRouter taps;
+
+  /// Drives both like `MainApp` does.
+  void setAuthenticated(PushManager manager, bool authenticated) {
+    manager.setAuthenticated(authenticated);
+    taps.setAuthenticated(authenticated);
+  }
 
   PushManager launchedManager() {
+    openedRoomIds = [];
+    taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
     final manager = PushManager.forTesting(
       settings: settings,
+      taps: taps,
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
         PushProviderKind.fcm => _LaunchedFromPushProvider('!launch:localhost'),
@@ -69,8 +91,6 @@ void main() {
       },
     );
     addTearDown(manager.dispose);
-    openedRoomIds = [];
-    manager.onOpenRoom = openedRoomIds.add;
     return manager;
   }
 
@@ -78,7 +98,7 @@ void main() {
     final manager = launchedManager();
 
     await manager.start();
-    manager.setAuthenticated(true);
+    setAuthenticated(manager, true);
     await pumpEventQueue();
 
     expect(openedRoomIds, ['!launch:localhost']);
@@ -89,22 +109,51 @@ void main() {
 
     await manager.start();
     await pumpEventQueue();
-    manager.setAuthenticated(false);
+    setAuthenticated(manager, false);
     await pumpEventQueue();
-    manager.setAuthenticated(true);
+    setAuthenticated(manager, true);
     await pumpEventQueue();
 
     expect(openedRoomIds, isEmpty);
   });
 
   test('drops the launch push when restore fails before it is read', () async {
-    final manager = launchedManager()..setAuthenticated(false);
+    final manager = launchedManager();
+    setAuthenticated(manager, false);
 
     await manager.start();
     await pumpEventQueue();
-    manager.setAuthenticated(true);
+    setAuthenticated(manager, true);
     await pumpEventQueue();
 
     expect(openedRoomIds, isEmpty);
   });
+
+  test(
+    'drops a launch push read only after another account signs in',
+    () async {
+      openedRoomIds = [];
+      taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
+      final provider = _SlowLaunchProvider();
+      final manager = PushManager.forTesting(
+        settings: settings,
+        taps: taps,
+        dataDir: dataDir.path,
+        createProvider: (kind) => switch (kind) {
+          PushProviderKind.fcm => provider,
+          PushProviderKind.disabled => DisabledPushProvider(),
+        },
+      );
+      addTearDown(manager.dispose);
+
+      unawaited(manager.start());
+      await pumpEventQueue();
+      setAuthenticated(manager, false);
+      setAuthenticated(manager, true);
+      provider.launchRoomId.complete('!launch:localhost');
+      await pumpEventQueue();
+
+      expect(openedRoomIds, isEmpty);
+    },
+  );
 }

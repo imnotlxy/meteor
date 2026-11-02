@@ -15,6 +15,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_timeline.dart';
 
 import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/test_settings.dart';
 
@@ -155,7 +156,10 @@ void main() {
     addTearDown(tester.view.reset);
     final settings = createTestSettings();
     addTearDown(settings.dispose);
-    coordinator = NotificationCoordinator(settings: settings);
+    coordinator = NotificationCoordinator(
+      settings: settings,
+      taps: NotificationTapRouter(),
+    );
     pendingOpenRoomId.value = null;
     await tester.pumpWidget(
       AppSettingsScope(

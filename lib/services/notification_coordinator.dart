@@ -7,6 +7,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_text.dart';
 import 'package:meteor/services/native/hub.dart';
 
@@ -19,10 +20,12 @@ import 'package:meteor/services/native/hub.dart';
 class NotificationCoordinator {
   NotificationCoordinator({
     required this._settings,
+    required this._taps,
     NotificationService? notificationService,
   }) : _notifications = notificationService ?? NotificationService.instance;
 
   final AppSettingsController _settings;
+  final NotificationTapRouter _taps;
   final NotificationService _notifications;
 
   final Map<String, _RoomNotificationSnapshot> _snapshots = {};
@@ -34,12 +37,9 @@ class NotificationCoordinator {
 
   AppLifecycleState _lifecycle = AppLifecycleState.resumed;
   String? _activeRoomId;
-  String? _launchTapRoomId;
   bool _isAuthenticated = false;
-  bool _sessionSettled = false;
   bool _baselineReady = false;
   bool _started = false;
-  void Function(String roomId)? onOpenRoom;
 
   bool get isAuthenticated => _isAuthenticated;
   String? get activeRoomId => _activeRoomId;
@@ -50,9 +50,7 @@ class NotificationCoordinator {
     }
     _started = true;
 
-    _tapSubscription = _notifications.onNotificationTapped.listen(
-      _handleNotificationTap,
-    );
+    _tapSubscription = _notifications.onNotificationTapped.listen(_taps.open);
     await _notifications.init();
     _settings.addListener(_applyNotificationLanguage);
     _applyNotificationLanguage();
@@ -66,7 +64,6 @@ class NotificationCoordinator {
     _isAuthenticated = false;
     _baselineReady = false;
     _activeRoomId = null;
-    _launchTapRoomId = null;
     _snapshots.clear();
     _pendingReadRoomIds.clear();
     NotificationAvatarLoader.instance.clear();
@@ -80,10 +77,6 @@ class NotificationCoordinator {
   }
 
   void setAuthenticated(bool authenticated) {
-    _sessionSettled = true;
-    if (!authenticated) {
-      _launchTapRoomId = null;
-    }
     if (_isAuthenticated == authenticated) {
       return;
     }
@@ -103,25 +96,6 @@ class NotificationCoordinator {
     // replay every unread room as a fresh message.
     _baselineReady = false;
     unawaited(_notifications.requestPermission());
-
-    final launchTapRoomId = _launchTapRoomId;
-    _launchTapRoomId = null;
-    if (launchTapRoomId != null) {
-      onOpenRoom?.call(launchTapRoomId);
-    }
-  }
-
-  void _handleNotificationTap(String roomId) {
-    // A cold-launch tap arrives while the session is still being restored;
-    // the app only opens rooms once it is authenticated. Once no session
-    // could be restored, the tap belongs to an account that is gone.
-    if (!_isAuthenticated) {
-      if (!_sessionSettled) {
-        _launchTapRoomId = roomId;
-      }
-      return;
-    }
-    onOpenRoom?.call(roomId);
   }
 
   AppLocalizations get _l10n => appLocalizationsFor(_settings.language);

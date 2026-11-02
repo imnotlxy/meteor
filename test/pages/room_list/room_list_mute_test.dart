@@ -9,6 +9,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/test_settings.dart';
 
@@ -101,7 +102,10 @@ void main() {
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
           home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(settings: settings),
+            coordinator: NotificationCoordinator(
+              settings: settings,
+              taps: NotificationTapRouter(),
+            ),
             child: const RoomListPage(),
           ),
         ),

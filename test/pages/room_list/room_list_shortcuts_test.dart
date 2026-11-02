@@ -12,6 +12,7 @@ import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_timeline.dart';
 
@@ -112,7 +113,10 @@ void main() {
           supportedLocales: appSupportedLocales,
           builder: (context, child) => AppShortcuts(child: child!),
           home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(settings: settings),
+            coordinator: NotificationCoordinator(
+              settings: settings,
+              taps: NotificationTapRouter(),
+            ),
             child: RoomListPage(
               timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
                   FakeTimeline(),

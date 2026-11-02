@@ -17,6 +17,7 @@ import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/presence_store.dart';
@@ -102,6 +103,7 @@ class _MainAppState extends State<MainApp> {
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
   late final PushManager _pushManager;
+  final _notificationTaps = NotificationTapRouter();
   late final SignOutController _signOut;
   late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
@@ -122,10 +124,16 @@ class _MainAppState extends State<MainApp> {
   void initState() {
     super.initState();
     _settings = widget.settings;
-    _notificationCoordinator = NotificationCoordinator(settings: _settings);
-    _notificationCoordinator.onOpenRoom = _handleNotificationOpenRoom;
-    _pushManager = PushManager(settings: _settings, dataDir: widget.dataDir);
-    _pushManager.onOpenRoom = _handleNotificationOpenRoom;
+    _notificationTaps.onOpenRoom = _handleNotificationOpenRoom;
+    _notificationCoordinator = NotificationCoordinator(
+      settings: _settings,
+      taps: _notificationTaps,
+    );
+    _pushManager = PushManager(
+      settings: _settings,
+      taps: _notificationTaps,
+      dataDir: widget.dataDir,
+    );
     _signOut = SignOutController(
       removePusher: _pushManager.removePusherBeforeLogout,
       discardPushRegistration: _pushManager.discardRegistrationAfterLogout,
@@ -259,10 +267,10 @@ class _MainAppState extends State<MainApp> {
   void _showRootScreen(AppAuthState state) {
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     _setAuthState(state);
-    _notificationCoordinator.setAuthenticated(
-      state == AppAuthState.authenticated,
-    );
-    _pushManager.setAuthenticated(state == AppAuthState.authenticated);
+    final authenticated = state == AppAuthState.authenticated;
+    _notificationCoordinator.setAuthenticated(authenticated);
+    _pushManager.setAuthenticated(authenticated);
+    _notificationTaps.setAuthenticated(authenticated);
     if (state == AppAuthState.authenticated) {
       unawaited(_refreshVerificationStatus());
     } else {

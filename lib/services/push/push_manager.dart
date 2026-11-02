@@ -4,6 +4,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/push/disabled_push_provider.dart';
 import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_provider.dart';
@@ -16,13 +17,15 @@ import 'package:meteor/services/push/push_registration_store.dart';
 /// endpoint as a pusher once logged in, re-register on token refresh (deleting
 /// the previous pusher), tear everything down when the provider is switched to
 /// `Disabled` or the user logs out, and forward notification taps delivered by
-/// the platform push SDK to [onOpenRoom].
+/// the platform push SDK to the [NotificationTapRouter].
 class PushManager {
   PushManager({
     required AppSettingsController settings,
+    required NotificationTapRouter taps,
     required String dataDir,
   }) : this._(
          settings,
+         taps,
          PushRegistrationStore(dataDir: dataDir),
          _createProvider,
        );
@@ -30,15 +33,17 @@ class PushManager {
   @visibleForTesting
   PushManager.forTesting({
     required AppSettingsController settings,
+    required NotificationTapRouter taps,
     required String dataDir,
     required PushProvider Function(PushProviderKind kind) createProvider,
   }) : this._(
          settings,
+         taps,
          PushRegistrationStore(dataDir: dataDir),
          createProvider,
        );
 
-  PushManager._(this._settings, this._store, this._providerFor);
+  PushManager._(this._settings, this._taps, this._store, this._providerFor);
 
   static const _registerRetryDelays = [
     Duration(seconds: 5),
@@ -47,21 +52,15 @@ class PushManager {
   ];
 
   final AppSettingsController _settings;
+  final NotificationTapRouter _taps;
   final PushRegistrationStore _store;
   final PushProvider Function(PushProviderKind kind) _providerFor;
-
-  void Function(String roomId)? onOpenRoom;
 
   PushProvider _provider = DisabledPushProvider();
   PushProviderKind _providerKind = PushProviderKind.disabled;
   PushRegistration? _registration;
   bool _authenticated = false;
-
-  /// Cleared once the session present at launch fails to restore or signs
-  /// out; a launch tap is only ever opened in that session.
-  bool _launchSessionCurrent = true;
   bool _launchTapTaken = false;
-  String? _launchTapRoomId;
   bool _started = false;
   bool _disposed = false;
 
@@ -85,10 +84,6 @@ class PushManager {
   }
 
   void setAuthenticated(bool authenticated) {
-    if (!authenticated) {
-      _launchSessionCurrent = false;
-      _launchTapRoomId = null;
-    }
     if (_authenticated == authenticated) {
       return;
     }
@@ -156,7 +151,6 @@ class PushManager {
     if (!_authenticated) {
       return;
     }
-    _openLaunchTap();
     if (_registration != null && _registration!.providerId != desiredKind.id) {
       await _deleteRegistration();
     }
@@ -173,24 +167,16 @@ class PushManager {
     await _register(endpoint);
   }
 
-  /// Read once, even before the session settles, so the tap is never handed
-  /// to an account signed in after the launch session is gone.
+  /// Read once, even before the session settles; [_taps] drops it if the
+  /// launch session it belongs to is gone by the time it is read.
   Future<void> _takeLaunchTap() async {
     if (_launchTapTaken) {
       return;
     }
     _launchTapTaken = true;
     final roomId = await _provider.takeLaunchRoomId();
-    if (roomId != null && _launchSessionCurrent) {
-      _launchTapRoomId = roomId;
-    }
-  }
-
-  void _openLaunchTap() {
-    final roomId = _launchTapRoomId;
-    _launchTapRoomId = null;
     if (roomId != null) {
-      onOpenRoom?.call(roomId);
+      _taps.openLaunchTap(roomId);
     }
   }
 
@@ -224,15 +210,7 @@ class PushManager {
     _endpointSubscription ??= _provider.endpointChanges.listen((endpoint) {
       _enqueue(() => _register(endpoint));
     });
-    _openedSubscription ??= _provider.openedRoomIds.listen(_handleOpenedRoom);
-  }
-
-  void _handleOpenedRoom(String roomId) {
-    if (_authenticated) {
-      onOpenRoom?.call(roomId);
-    } else if (_launchSessionCurrent) {
-      _launchTapRoomId = roomId;
-    }
+    _openedSubscription ??= _provider.openedRoomIds.listen(_taps.open);
   }
 
   Future<void> _register(PushEndpoint endpoint) async {

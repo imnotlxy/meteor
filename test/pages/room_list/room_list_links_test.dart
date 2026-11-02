@@ -10,6 +10,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 
 import '../../support/fake_timeline.dart';
@@ -136,7 +137,10 @@ void main() {
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
           home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(settings: settings),
+            coordinator: NotificationCoordinator(
+              settings: settings,
+              taps: NotificationTapRouter(),
+            ),
             child: RoomListPage(
               timelineFactory: (roomId, {threadRootEventId, focusedEventId}) {
                 openedTimelines.add((

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_registration_store.dart';
@@ -53,16 +54,20 @@ void main() {
       await store.save(registration('first-account'));
       final settings = AppSettingsController(dataDir: dataDir.path);
       addTearDown(settings.dispose);
-      final manager = PushManager(settings: settings, dataDir: dataDir.path);
+      final manager = PushManager(
+        settings: settings,
+        taps: NotificationTapRouter(),
+        dataDir: dataDir.path,
+      );
       addTearDown(manager.dispose);
       await manager.start();
       manager.setAuthenticated(true);
 
       unawaited(manager.removePusherBeforeLogout());
       await pumpEventQueue();
-      await manager
-          .discardRegistrationAfterLogout()
-          .timeout(const Duration(seconds: 1));
+      await manager.discardRegistrationAfterLogout().timeout(
+        const Duration(seconds: 1),
+      );
       await store.save(registration('next-account'));
 
       native.deletePusher.complete();

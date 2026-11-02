@@ -11,6 +11,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 
 class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
@@ -193,6 +194,7 @@ void main() {
     notifications = _FakeNotificationService();
     coordinator = NotificationCoordinator(
       settings: settings,
+      taps: NotificationTapRouter(),
       notificationService: notifications,
     );
     await coordinator.start();
@@ -453,16 +455,19 @@ void main() {
 
   group('cold-launch notification tap', () {
     late NotificationCoordinator launched;
+    late NotificationTapRouter taps;
     late List<String> openedRoomIds;
 
     setUp(() async {
       openedRoomIds = [];
+      taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
       launched = NotificationCoordinator(
         settings: settings,
+        taps: taps,
         notificationService: _FakeNotificationService(
           launchRoomId: '!launch:localhost',
         ),
-      )..onOpenRoom = openedRoomIds.add;
+      );
       await launched.start();
       await pumpEventQueue();
     });
@@ -472,13 +477,13 @@ void main() {
     test('opens the room once the restored session is authenticated', () async {
       expect(openedRoomIds, isEmpty);
 
-      launched.setAuthenticated(true);
+      taps.setAuthenticated(true);
 
       expect(openedRoomIds, ['!launch:localhost']);
     });
 
     test('is dropped when the session could not be restored', () async {
-      launched
+      taps
         ..setAuthenticated(false)
         ..setAuthenticated(true);
 
@@ -490,21 +495,23 @@ void main() {
       () async {
         final initGate = Completer<void>();
         final openedRoomIds = <String>[];
+        final taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
         final coordinator = NotificationCoordinator(
           settings: settings,
+          taps: taps,
           notificationService: _FakeNotificationService(
             launchRoomId: '!late:localhost',
             initGate: initGate.future,
           ),
-        )..onOpenRoom = openedRoomIds.add;
+        );
         addTearDown(coordinator.stop);
 
         final started = coordinator.start();
-        coordinator.setAuthenticated(false);
+        taps.setAuthenticated(false);
         initGate.complete();
         await started;
         await pumpEventQueue();
-        coordinator.setAuthenticated(true);
+        taps.setAuthenticated(true);
 
         expect(openedRoomIds, isEmpty);
       },
@@ -513,6 +520,7 @@ void main() {
 
   group('notification tap reported before the coordinator starts', () {
     late List<String> openedRoomIds;
+    late NotificationTapRouter taps;
     late NotificationCoordinator launched;
 
     // Mirrors `main()`: the service is initialized, and reports the launch
@@ -528,10 +536,12 @@ void main() {
       await pumpEventQueue();
 
       openedRoomIds = [];
+      taps = NotificationTapRouter()..onOpenRoom = openedRoomIds.add;
       launched = NotificationCoordinator(
         settings: settings,
+        taps: taps,
         notificationService: service,
-      )..onOpenRoom = openedRoomIds.add;
+      );
       await launched.start();
       await pumpEventQueue();
     });
@@ -539,13 +549,13 @@ void main() {
     tearDown(() => launched.stop());
 
     test('opens the room once the restored session is authenticated', () {
-      launched.setAuthenticated(true);
+      taps.setAuthenticated(true);
 
       expect(openedRoomIds, ['!launch:localhost']);
     });
 
     test('is dropped when the session could not be restored', () {
-      launched
+      taps
         ..setAuthenticated(false)
         ..setAuthenticated(true);
 
