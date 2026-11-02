@@ -96,7 +96,6 @@ class NotificationCoordinator {
       _activeRoomId = null;
       _snapshots.clear();
       _pendingReadRoomIds.clear();
-      NotificationAvatarLoader.instance.clear();
       unawaited(_notifications.cancelAll());
       unawaited(DarwinPlatform.setBadgeCount(0));
       return;
@@ -173,10 +172,15 @@ class NotificationCoordinator {
         .where((roomId) => !nextSnapshots.containsKey(roomId))
         .toList(growable: false);
     for (final roomId in removedRoomIds) {
-      _snapshots.remove(roomId);
-      _pendingReadRoomIds.remove(roomId);
-      unawaited(_notifications.cancelRoom(roomId));
+      _forgetRoom(roomId);
     }
+  }
+
+  void _forgetRoom(String roomId) {
+    _snapshots.remove(roomId);
+    _pendingReadRoomIds.remove(roomId);
+    NotificationAvatarLoader.instance.forgetRoom(roomId);
+    unawaited(_notifications.cancelRoom(roomId));
   }
 
   void _handleRoomSummary(RoomSummary room) {
@@ -185,9 +189,7 @@ class NotificationCoordinator {
     }
 
     if (room.isOutdatedVersion) {
-      _snapshots.remove(room.id);
-      _pendingReadRoomIds.remove(room.id);
-      unawaited(_notifications.cancelRoom(room.id));
+      _forgetRoom(room.id);
       return;
     }
 

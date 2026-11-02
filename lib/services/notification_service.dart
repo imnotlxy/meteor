@@ -229,7 +229,7 @@ class NotificationService {
     final avatar = await _avatars.prepare(roomId: roomId, avatarUrl: avatarUrl);
     final avatarPath = avatar == null
         ? null
-        : await _avatars.writeTempPng(roomId: roomId, avatar: avatar);
+        : await _avatars.writeTempPng(avatarUrl: avatarUrl!, avatar: avatar);
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(

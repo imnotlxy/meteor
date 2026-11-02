@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -11,6 +14,8 @@ import 'package:path_provider/path_provider.dart';
 ///
 /// Reuses the existing Rust media pipeline via [Hub.roomAvatar], then
 /// normalizes the image into formats each platform notification API accepts.
+/// Keeps one avatar per room, which [forgetRoom] drops once the room leaves
+/// the room list and [clear] drops for every room once the account signs out.
 class NotificationAvatarLoader {
   NotificationAvatarLoader._();
 
@@ -19,16 +24,28 @@ class NotificationAvatarLoader {
   static const int iconSize = 96;
   static const Duration _requestTimeout = Duration(seconds: 4);
 
-  final Map<String, Uint8List> _encodedCache = {};
-  final Map<String, PreparedNotificationAvatar> _preparedCache = {};
-  final Map<String, Future<Uint8List?>> _inflight = {};
+  final Map<String, _CachedAvatar> _prepared = {};
+  final Map<String, Future<PreparedNotificationAvatar?>> _inflight = {};
+
+  /// The latest load started for each room, the only one whose result may
+  /// still be cached: a forgotten room, or an older avatar URL finishing
+  /// after a newer one, must not be written back.
+  final Map<String, Object> _latestLoads = {};
   Directory? _tempDir;
 
   void clear() {
-    _encodedCache.clear();
-    _preparedCache.clear();
+    _prepared.clear();
     _inflight.clear();
+    _latestLoads.clear();
   }
+
+  void forgetRoom(String roomId) {
+    _prepared.remove(roomId);
+    _latestLoads.remove(roomId);
+  }
+
+  @visibleForTesting
+  int get cachedRoomCount => _prepared.length;
 
   Future<PreparedNotificationAvatar?> prepare({
     required String roomId,
@@ -39,39 +56,54 @@ class NotificationAvatarLoader {
       return null;
     }
 
-    final cacheKey = _cacheKey(roomId, normalizedUrl);
-    final cached = _preparedCache[cacheKey];
-    if (cached != null) {
-      return cached;
+    final cached = _prepared[roomId];
+    if (cached != null && cached.avatarUrl == normalizedUrl) {
+      return cached.avatar;
     }
 
-    final encoded = await _loadEncodedBytes(
-      roomId: roomId,
-      avatarUrl: normalizedUrl,
-      cacheKey: cacheKey,
-    );
-    if (encoded == null) {
-      return null;
+    final requestKey = '$roomId|$normalizedUrl';
+    final inflight = _inflight[requestKey];
+    if (inflight != null) {
+      return inflight;
     }
-
-    final prepared = await _prepareAvatar(encoded);
-    if (prepared == null) {
-      return null;
+    final session = AccountSession.current;
+    final load = Object();
+    _latestLoads[roomId] = load;
+    final request = _load(roomId: roomId, avatarUrl: normalizedUrl);
+    _inflight[requestKey] = request;
+    try {
+      final avatar = await request;
+      // A room's avatar loaded for the account that signed out stays out
+      // of the next account's cache.
+      if (!session.isCurrent) {
+        return null;
+      }
+      if (identical(_latestLoads[roomId], load)) {
+        _latestLoads.remove(roomId);
+        if (avatar != null) {
+          _prepared[roomId] = _CachedAvatar(normalizedUrl, avatar);
+        }
+      }
+      return avatar;
+    } finally {
+      if (identical(_inflight[requestKey], request)) {
+        _inflight.remove(requestKey);
+      }
     }
-
-    _preparedCache[cacheKey] = prepared;
-    return prepared;
   }
 
+  /// Named after the avatar's URI: hashing rather than [String.hashCode],
+  /// which collides, so a notification never shows another room's avatar,
+  /// and the same file serves every room sharing the avatar.
   Future<String?> writeTempPng({
-    required String roomId,
+    required String avatarUrl,
     required PreparedNotificationAvatar avatar,
   }) async {
     try {
       final directory = await _notificationTempDir();
       final file = File(
         '${directory.path}${Platform.pathSeparator}'
-        'room_${roomId.hashCode & 0x7fffffff}.png',
+        '${tempFileName(avatarUrl)}',
       );
       await file.writeAsBytes(avatar.pngBytes, flush: true);
       return file.path;
@@ -80,38 +112,13 @@ class NotificationAvatarLoader {
     }
   }
 
-  Future<Uint8List?> _loadEncodedBytes({
+  @visibleForTesting
+  static String tempFileName(String avatarUrl) =>
+      'avatar_${sha256.convert(utf8.encode(avatarUrl.trim()))}.png';
+
+  Future<PreparedNotificationAvatar?> _load({
     required String roomId,
     required String avatarUrl,
-    required String cacheKey,
-  }) async {
-    final cached = _encodedCache[cacheKey];
-    if (cached != null) {
-      return cached;
-    }
-
-    final inflight = _inflight[cacheKey];
-    if (inflight != null) {
-      return inflight;
-    }
-
-    final future = _requestEncodedBytes(
-      roomId: roomId,
-      avatarUrl: avatarUrl,
-      cacheKey: cacheKey,
-    );
-    _inflight[cacheKey] = future;
-    try {
-      return await future;
-    } finally {
-      _inflight.remove(cacheKey);
-    }
-  }
-
-  Future<Uint8List?> _requestEncodedBytes({
-    required String roomId,
-    required String avatarUrl,
-    required String cacheKey,
   }) async {
     Uint8List? bytes;
     try {
@@ -127,8 +134,7 @@ class NotificationAvatarLoader {
     if (bytes == null || bytes.isEmpty) {
       return null;
     }
-    _encodedCache[cacheKey] = bytes;
-    return bytes;
+    return _prepareAvatar(bytes);
   }
 
   Future<PreparedNotificationAvatar?> _prepareAvatar(Uint8List encoded) {
@@ -180,10 +186,13 @@ class NotificationAvatarLoader {
     _tempDir = directory;
     return directory;
   }
+}
 
-  static String _cacheKey(String roomId, String avatarUrl) {
-    return '$roomId|$avatarUrl';
-  }
+class _CachedAvatar {
+  const _CachedAvatar(this.avatarUrl, this.avatar);
+
+  final String avatarUrl;
+  final PreparedNotificationAvatar avatar;
 }
 
 /// Platform-ready avatar pixels for a notification.
