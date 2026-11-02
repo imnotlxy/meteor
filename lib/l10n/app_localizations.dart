@@ -7436,6 +7436,366 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Accept new identity'**
   String get memberIdentityAccept;
+
+  /// No description provided for @roomDetailsSecurity.
+  ///
+  /// In en, this message translates to:
+  /// **'Security & privacy'**
+  String get roomDetailsSecurity;
+
+  /// No description provided for @roomSecurityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Security & privacy'**
+  String get roomSecurityTitle;
+
+  /// No description provided for @roomSecurityLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the security settings'**
+  String get roomSecurityLoadFailed;
+
+  /// No description provided for @roomSecurityReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'You don\'t have permission to change these settings, but you can add addresses'**
+  String get roomSecurityReadOnly;
+
+  /// No description provided for @roomSecurityAccessTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Who can join'**
+  String get roomSecurityAccessTitle;
+
+  /// No description provided for @roomSecurityJoinInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite only'**
+  String get roomSecurityJoinInvite;
+
+  /// No description provided for @roomSecurityJoinInviteHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Only invited people can join'**
+  String get roomSecurityJoinInviteHelp;
+
+  /// No description provided for @roomSecurityJoinKnock.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask to join'**
+  String get roomSecurityJoinKnock;
+
+  /// No description provided for @roomSecurityJoinKnockHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone can ask to join; members decide whether to invite them'**
+  String get roomSecurityJoinKnockHelp;
+
+  /// No description provided for @roomSecurityJoinSpaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Space members'**
+  String get roomSecurityJoinSpaces;
+
+  /// No description provided for @roomSecurityJoinSpacesHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Members of the spaces you choose can join without an invite'**
+  String get roomSecurityJoinSpacesHelp;
+
+  /// No description provided for @roomSecurityJoinSpacesChosen.
+  ///
+  /// In en, this message translates to:
+  /// **'Members of {spaces} can join without an invite'**
+  String roomSecurityJoinSpacesChosen(String spaces);
+
+  /// No description provided for @roomSecurityJoinKnockSpaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Space members, or ask to join'**
+  String get roomSecurityJoinKnockSpaces;
+
+  /// No description provided for @roomSecurityJoinKnockSpacesHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Members of the chosen spaces can join without an invite; anyone else can ask to join'**
+  String get roomSecurityJoinKnockSpacesHelp;
+
+  /// No description provided for @roomSecurityJoinKnockSpacesChosen.
+  ///
+  /// In en, this message translates to:
+  /// **'Members of {spaces} can join without an invite; anyone else can ask to join'**
+  String roomSecurityJoinKnockSpacesChosen(String spaces);
+
+  /// No description provided for @roomSecurityJoinPublic.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone'**
+  String get roomSecurityJoinPublic;
+
+  /// No description provided for @roomSecurityJoinPublicHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone who finds the room can join'**
+  String get roomSecurityJoinPublicHelp;
+
+  /// No description provided for @roomSecurityJoinOther.
+  ///
+  /// In en, this message translates to:
+  /// **'This room uses a join rule Meteor doesn\'t know'**
+  String get roomSecurityJoinOther;
+
+  /// No description provided for @roomSecurityChooseSpaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose spaces'**
+  String get roomSecurityChooseSpaces;
+
+  /// No description provided for @roomSecurityChooseSpacesHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Members of these spaces can join without an invite.'**
+  String get roomSecurityChooseSpacesHelp;
+
+  /// No description provided for @roomSecurityNoSpaces.
+  ///
+  /// In en, this message translates to:
+  /// **'You haven\'t joined any space yet.'**
+  String get roomSecurityNoSpaces;
+
+  /// No description provided for @roomSecurityJoinRuleFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change who can join'**
+  String get roomSecurityJoinRuleFailed;
+
+  /// No description provided for @roomSecurityHistoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Who can read history'**
+  String get roomSecurityHistoryTitle;
+
+  /// No description provided for @roomSecurityHistoryShared.
+  ///
+  /// In en, this message translates to:
+  /// **'Members, including messages from before they joined'**
+  String get roomSecurityHistoryShared;
+
+  /// No description provided for @roomSecurityHistoryInvited.
+  ///
+  /// In en, this message translates to:
+  /// **'Members, from the moment they were invited'**
+  String get roomSecurityHistoryInvited;
+
+  /// No description provided for @roomSecurityHistoryJoined.
+  ///
+  /// In en, this message translates to:
+  /// **'Members, from the moment they joined'**
+  String get roomSecurityHistoryJoined;
+
+  /// No description provided for @roomSecurityHistoryWorldReadable.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone, even without joining'**
+  String get roomSecurityHistoryWorldReadable;
+
+  /// No description provided for @roomSecurityHistoryHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Changes only apply to messages sent from now on.'**
+  String get roomSecurityHistoryHelp;
+
+  /// No description provided for @roomSecurityHistoryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change who can read history'**
+  String get roomSecurityHistoryFailed;
+
+  /// No description provided for @roomSecurityEncryptionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Encryption'**
+  String get roomSecurityEncryptionTitle;
+
+  /// No description provided for @roomSecurityEncryptionOn.
+  ///
+  /// In en, this message translates to:
+  /// **'End-to-end encrypted'**
+  String get roomSecurityEncryptionOn;
+
+  /// No description provided for @roomSecurityEncryptionOnHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages can only be read by the members\' devices. Encryption can\'t be turned off.'**
+  String get roomSecurityEncryptionOnHelp;
+
+  /// No description provided for @roomSecurityEncryptionUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirming whether the room is encrypted'**
+  String get roomSecurityEncryptionUnknown;
+
+  /// No description provided for @roomSecurityEncryptionUnknownHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Encryption can be enabled once the homeserver confirms it\'s still off.'**
+  String get roomSecurityEncryptionUnknownHelp;
+
+  /// No description provided for @roomSecurityEncryptionEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable end-to-end encryption'**
+  String get roomSecurityEncryptionEnable;
+
+  /// No description provided for @roomSecurityEncryptionEnableHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Once enabled, encryption can\'t be turned off.'**
+  String get roomSecurityEncryptionEnableHelp;
+
+  /// No description provided for @roomSecurityEncryptionConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable encryption?'**
+  String get roomSecurityEncryptionConfirmTitle;
+
+  /// No description provided for @roomSecurityEncryptionConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Once enabled, encryption for this room can\'t be turned off.\n\nOnly the members\' devices will be able to read new messages. Bridges and bots that don\'t support encryption will stop working, and messages can\'t be found by searching on the server.\n\nPeople who join later can\'t read earlier messages unless someone shares the keys with them.'**
+  String get roomSecurityEncryptionConfirmBody;
+
+  /// No description provided for @roomSecurityEncryptionConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable encryption'**
+  String get roomSecurityEncryptionConfirm;
+
+  /// No description provided for @roomSecurityEncryptionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not enable encryption'**
+  String get roomSecurityEncryptionFailed;
+
+  /// No description provided for @roomSecurityDirectoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Room directory'**
+  String get roomSecurityDirectoryTitle;
+
+  /// No description provided for @roomSecurityDirectoryPublish.
+  ///
+  /// In en, this message translates to:
+  /// **'Publish in the room directory'**
+  String get roomSecurityDirectoryPublish;
+
+  /// No description provided for @roomSecurityDirectoryPublishHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'People can find this room by searching the directory of {server}'**
+  String roomSecurityDirectoryPublishHelp(String server);
+
+  /// No description provided for @roomSecurityDirectoryUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t check whether the room is published'**
+  String get roomSecurityDirectoryUnknown;
+
+  /// No description provided for @roomSecurityDirectoryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the room directory listing'**
+  String get roomSecurityDirectoryFailed;
+
+  /// No description provided for @roomSecurityAddressesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Addresses'**
+  String get roomSecurityAddressesTitle;
+
+  /// No description provided for @roomSecurityAddressesEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'This room has no address yet'**
+  String get roomSecurityAddressesEmpty;
+
+  /// No description provided for @roomSecurityAddressesUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load the addresses on {server}'**
+  String roomSecurityAddressesUnknown(String server);
+
+  /// No description provided for @roomSecurityMainAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Main address'**
+  String get roomSecurityMainAddress;
+
+  /// No description provided for @roomSecurityMakeMainAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Make main address'**
+  String get roomSecurityMakeMainAddress;
+
+  /// No description provided for @roomSecurityAddressActions.
+  ///
+  /// In en, this message translates to:
+  /// **'Actions for {address}'**
+  String roomSecurityAddressActions(String address);
+
+  /// No description provided for @roomSecurityMainAddressFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the main address'**
+  String get roomSecurityMainAddressFailed;
+
+  /// No description provided for @roomSecurityRemoveAddressFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not remove {address}'**
+  String roomSecurityRemoveAddressFailed(String address);
+
+  /// No description provided for @roomSecurityAddAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Add address'**
+  String get roomSecurityAddAddress;
+
+  /// No description provided for @roomSecurityAddressLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Address'**
+  String get roomSecurityAddressLabel;
+
+  /// No description provided for @roomSecurityAddressMalformed.
+  ///
+  /// In en, this message translates to:
+  /// **'Addresses can\'t contain spaces, # or :'**
+  String get roomSecurityAddressMalformed;
+
+  /// No description provided for @roomSecurityAddressTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'This address is already in use'**
+  String get roomSecurityAddressTaken;
+
+  /// No description provided for @roomSecurityAddAddressFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not add the address'**
+  String get roomSecurityAddAddressFailed;
+
+  /// No description provided for @roomSecurityAddedNotMain.
+  ///
+  /// In en, this message translates to:
+  /// **'{address} was added but couldn\'t be made the main address'**
+  String roomSecurityAddedNotMain(String address);
+
+  /// No description provided for @roomSecurityAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get roomSecurityAdd;
 }
 
 class _AppLocalizationsDelegate

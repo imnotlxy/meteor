@@ -208,7 +208,10 @@ pub(super) async fn clear_room_avatar(room: &Room) -> HubResult<()> {
     Ok(())
 }
 
-async fn ensure_can_send_state(room: &Room, event_type: StateEventType) -> HubResult<()> {
+pub(super) async fn ensure_can_send_state(
+    room: &Room,
+    event_type: StateEventType,
+) -> HubResult<()> {
     let power_levels = room.power_levels_or_default().await;
     if power_levels.user_can_send_state(room.own_user_id(), event_type.clone()) {
         Ok(())
@@ -228,12 +231,35 @@ pub(super) async fn wait_for_state_echo(
     event_type: StateEventType,
     event_id: &OwnedEventId,
 ) {
+    wait_for_state(room, updates, event_type, |current| {
+        current == Some(event_id)
+    })
+    .await;
+}
+
+/// Like [`wait_for_state_echo`], for SDK calls that do not tell which event
+/// they sent: waits until the state no longer is the `previous` event.
+pub(super) async fn wait_for_replaced_state(
+    room: &Room,
+    updates: &mut tokio::sync::broadcast::Receiver<matrix_sdk::sync::RoomUpdate>,
+    event_type: StateEventType,
+    previous: Option<&OwnedEventId>,
+) {
+    wait_for_state(room, updates, event_type, |current| current != previous).await;
+}
+
+async fn wait_for_state(
+    room: &Room,
+    updates: &mut tokio::sync::broadcast::Receiver<matrix_sdk::sync::RoomUpdate>,
+    event_type: StateEventType,
+    arrived: impl Fn(Option<&OwnedEventId>) -> bool,
+) {
     let _ = tokio::time::timeout(STATE_ECHO_TIMEOUT, async {
-        while current_state_event_id(room, event_type.clone())
-            .await
-            .as_ref()
-            != Some(event_id)
-        {
+        while !arrived(
+            current_state_event_id(room, event_type.clone())
+                .await
+                .as_ref(),
+        ) {
             if let Err(RecvError::Closed) = updates.recv().await {
                 break;
             }
@@ -242,7 +268,10 @@ pub(super) async fn wait_for_state_echo(
     .await;
 }
 
-async fn current_state_event_id(room: &Room, event_type: StateEventType) -> Option<OwnedEventId> {
+pub(super) async fn current_state_event_id(
+    room: &Room,
+    event_type: StateEventType,
+) -> Option<OwnedEventId> {
     match room.get_state_event(event_type, "").await.ok()?? {
         RawAnySyncOrStrippedState::Sync(raw) => raw.get_field("event_id").ok().flatten(),
         RawAnySyncOrStrippedState::Stripped(_) => None,

@@ -10,6 +10,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
+import 'package:meteor/pages/room_security/room_security_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -152,6 +153,15 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     );
   }
 
+  Future<void> _openSecurity() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => RoomSecurityPage(roomId: widget.roomId),
+      ),
+    );
+    if (mounted) unawaited(_requestDetails());
+  }
+
   Future<void> _openInviteUsers() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -260,6 +270,11 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             icon: Icons.photo_library_outlined,
             title: l10n.roomDetailsMedia,
             onTap: _openMedia,
+          ),
+          _NavigationTile(
+            icon: Icons.shield_outlined,
+            title: l10n.roomDetailsSecurity,
+            onTap: _openSecurity,
           ),
           _NavigationTile(
             icon: Icons.person_add_alt_1_outlined,

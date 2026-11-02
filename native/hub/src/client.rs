@@ -30,6 +30,7 @@ mod room_latest_message;
 mod room_media_history;
 mod room_members;
 mod room_profile;
+mod room_security;
 mod rooms;
 mod send_queue;
 mod session;
@@ -98,6 +99,11 @@ pub use room_members::{
     unban_room_member,
 };
 pub use room_profile::{remove_room_avatar, set_room_avatar, set_room_name, set_room_topic};
+pub use room_security::{
+    add_room_alias, enable_room_encryption, remove_room_alias, room_security_settings,
+    set_room_canonical_alias, set_room_directory_visibility, set_room_history_visibility,
+    set_room_join_rule,
+};
 pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_details,
     invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite, report_room,

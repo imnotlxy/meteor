@@ -8,9 +8,9 @@
 use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
-    ChatMessageData, ComposerDraftData, ComposerDraftSlotData, ImagePackImageData,
-    MessageSearchFilterData, RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData,
-    SpaceJoinActionData,
+    ChatMessageData, ComposerDraftData, ComposerDraftSlotData, HistoryVisibilityData,
+    ImagePackImageData, JoinRuleData, MessageSearchFilterData, RoomMediaItemData,
+    RoomMediaPageDirection, RoomNotificationModeData, SpaceJoinActionData,
 };
 use crate::error::HubError;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -203,6 +203,46 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         "remove_room_avatar" => {
             let a: RoomArgs = parse(args)?;
             client::remove_room_avatar(&a.room_id).await.unit()
+        }
+        "room_security_settings" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::room_security_settings(&a.room_id).await?)
+        }
+        "set_room_join_rule" => {
+            let a: SetRoomJoinRuleArgs = parse(args)?;
+            client::set_room_join_rule(&a.room_id, a.join_rule, a.allowed_space_ids)
+                .await
+                .unit()
+        }
+        "set_room_history_visibility" => {
+            let a: SetRoomHistoryVisibilityArgs = parse(args)?;
+            client::set_room_history_visibility(&a.room_id, a.history_visibility)
+                .await
+                .unit()
+        }
+        "enable_room_encryption" => {
+            let a: RoomArgs = parse(args)?;
+            client::enable_room_encryption(&a.room_id).await.unit()
+        }
+        "set_room_directory_visibility" => {
+            let a: SetRoomDirectoryVisibilityArgs = parse(args)?;
+            client::set_room_directory_visibility(&a.room_id, a.published)
+                .await
+                .unit()
+        }
+        "add_room_alias" => {
+            let a: AddRoomAliasArgs = parse(args)?;
+            CommandOutput::json(&client::add_room_alias(&a.room_id, &a.localpart).await?)
+        }
+        "remove_room_alias" => {
+            let a: RoomAliasArgs = parse(args)?;
+            client::remove_room_alias(&a.room_id, &a.alias).await.unit()
+        }
+        "set_room_canonical_alias" => {
+            let a: SetRoomCanonicalAliasArgs = parse(args)?;
+            client::set_room_canonical_alias(&a.room_id, a.alias)
+                .await
+                .unit()
         }
         "mark_room_as_read" => {
             let a: RoomArgs = parse(args)?;
@@ -1142,6 +1182,53 @@ struct SetRoomTopicArgs {
 struct SetRoomAvatarArgs {
     room_id: String,
     content_type: Option<String>,
+}
+
+/// `allowedSpaceIds` only matters for the restricted rules.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomJoinRuleArgs {
+    room_id: String,
+    join_rule: JoinRuleData,
+    #[serde(default)]
+    allowed_space_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomHistoryVisibilityArgs {
+    room_id: String,
+    history_visibility: HistoryVisibilityData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomDirectoryVisibilityArgs {
+    room_id: String,
+    published: bool,
+}
+
+/// The address is `#localpart:` the user's own homeserver.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddRoomAliasArgs {
+    room_id: String,
+    localpart: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomAliasArgs {
+    room_id: String,
+    alias: String,
+}
+
+/// A missing alias removes the main address.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomCanonicalAliasArgs {
+    room_id: String,
+    alias: Option<String>,
 }
 
 /// A room's main timeline, or one of its thread timelines when

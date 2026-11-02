@@ -4638,6 +4638,220 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get memberIdentityAccept => 'Accept new identity';
+
+  @override
+  String get roomDetailsSecurity => 'Security & privacy';
+
+  @override
+  String get roomSecurityTitle => 'Security & privacy';
+
+  @override
+  String get roomSecurityLoadFailed => 'Could not load the security settings';
+
+  @override
+  String get roomSecurityReadOnly =>
+      'You don\'t have permission to change these settings, but you can add addresses';
+
+  @override
+  String get roomSecurityAccessTitle => 'Who can join';
+
+  @override
+  String get roomSecurityJoinInvite => 'Invite only';
+
+  @override
+  String get roomSecurityJoinInviteHelp => 'Only invited people can join';
+
+  @override
+  String get roomSecurityJoinKnock => 'Ask to join';
+
+  @override
+  String get roomSecurityJoinKnockHelp =>
+      'Anyone can ask to join; members decide whether to invite them';
+
+  @override
+  String get roomSecurityJoinSpaces => 'Space members';
+
+  @override
+  String get roomSecurityJoinSpacesHelp =>
+      'Members of the spaces you choose can join without an invite';
+
+  @override
+  String roomSecurityJoinSpacesChosen(String spaces) {
+    return 'Members of $spaces can join without an invite';
+  }
+
+  @override
+  String get roomSecurityJoinKnockSpaces => 'Space members, or ask to join';
+
+  @override
+  String get roomSecurityJoinKnockSpacesHelp =>
+      'Members of the chosen spaces can join without an invite; anyone else can ask to join';
+
+  @override
+  String roomSecurityJoinKnockSpacesChosen(String spaces) {
+    return 'Members of $spaces can join without an invite; anyone else can ask to join';
+  }
+
+  @override
+  String get roomSecurityJoinPublic => 'Anyone';
+
+  @override
+  String get roomSecurityJoinPublicHelp => 'Anyone who finds the room can join';
+
+  @override
+  String get roomSecurityJoinOther =>
+      'This room uses a join rule Meteor doesn\'t know';
+
+  @override
+  String get roomSecurityChooseSpaces => 'Choose spaces';
+
+  @override
+  String get roomSecurityChooseSpacesHelp =>
+      'Members of these spaces can join without an invite.';
+
+  @override
+  String get roomSecurityNoSpaces => 'You haven\'t joined any space yet.';
+
+  @override
+  String get roomSecurityJoinRuleFailed => 'Could not change who can join';
+
+  @override
+  String get roomSecurityHistoryTitle => 'Who can read history';
+
+  @override
+  String get roomSecurityHistoryShared =>
+      'Members, including messages from before they joined';
+
+  @override
+  String get roomSecurityHistoryInvited =>
+      'Members, from the moment they were invited';
+
+  @override
+  String get roomSecurityHistoryJoined =>
+      'Members, from the moment they joined';
+
+  @override
+  String get roomSecurityHistoryWorldReadable => 'Anyone, even without joining';
+
+  @override
+  String get roomSecurityHistoryHelp =>
+      'Changes only apply to messages sent from now on.';
+
+  @override
+  String get roomSecurityHistoryFailed =>
+      'Could not change who can read history';
+
+  @override
+  String get roomSecurityEncryptionTitle => 'Encryption';
+
+  @override
+  String get roomSecurityEncryptionOn => 'End-to-end encrypted';
+
+  @override
+  String get roomSecurityEncryptionOnHelp =>
+      'Messages can only be read by the members\' devices. Encryption can\'t be turned off.';
+
+  @override
+  String get roomSecurityEncryptionUnknown =>
+      'Confirming whether the room is encrypted';
+
+  @override
+  String get roomSecurityEncryptionUnknownHelp =>
+      'Encryption can be enabled once the homeserver confirms it\'s still off.';
+
+  @override
+  String get roomSecurityEncryptionEnable => 'Enable end-to-end encryption';
+
+  @override
+  String get roomSecurityEncryptionEnableHelp =>
+      'Once enabled, encryption can\'t be turned off.';
+
+  @override
+  String get roomSecurityEncryptionConfirmTitle => 'Enable encryption?';
+
+  @override
+  String get roomSecurityEncryptionConfirmBody =>
+      'Once enabled, encryption for this room can\'t be turned off.\n\nOnly the members\' devices will be able to read new messages. Bridges and bots that don\'t support encryption will stop working, and messages can\'t be found by searching on the server.\n\nPeople who join later can\'t read earlier messages unless someone shares the keys with them.';
+
+  @override
+  String get roomSecurityEncryptionConfirm => 'Enable encryption';
+
+  @override
+  String get roomSecurityEncryptionFailed => 'Could not enable encryption';
+
+  @override
+  String get roomSecurityDirectoryTitle => 'Room directory';
+
+  @override
+  String get roomSecurityDirectoryPublish => 'Publish in the room directory';
+
+  @override
+  String roomSecurityDirectoryPublishHelp(String server) {
+    return 'People can find this room by searching the directory of $server';
+  }
+
+  @override
+  String get roomSecurityDirectoryUnknown =>
+      'Couldn\'t check whether the room is published';
+
+  @override
+  String get roomSecurityDirectoryFailed =>
+      'Could not change the room directory listing';
+
+  @override
+  String get roomSecurityAddressesTitle => 'Addresses';
+
+  @override
+  String get roomSecurityAddressesEmpty => 'This room has no address yet';
+
+  @override
+  String roomSecurityAddressesUnknown(String server) {
+    return 'Couldn\'t load the addresses on $server';
+  }
+
+  @override
+  String get roomSecurityMainAddress => 'Main address';
+
+  @override
+  String get roomSecurityMakeMainAddress => 'Make main address';
+
+  @override
+  String roomSecurityAddressActions(String address) {
+    return 'Actions for $address';
+  }
+
+  @override
+  String get roomSecurityMainAddressFailed =>
+      'Could not change the main address';
+
+  @override
+  String roomSecurityRemoveAddressFailed(String address) {
+    return 'Could not remove $address';
+  }
+
+  @override
+  String get roomSecurityAddAddress => 'Add address';
+
+  @override
+  String get roomSecurityAddressLabel => 'Address';
+
+  @override
+  String get roomSecurityAddressMalformed =>
+      'Addresses can\'t contain spaces, # or :';
+
+  @override
+  String get roomSecurityAddressTaken => 'This address is already in use';
+
+  @override
+  String get roomSecurityAddAddressFailed => 'Could not add the address';
+
+  @override
+  String roomSecurityAddedNotMain(String address) {
+    return '$address was added but couldn\'t be made the main address';
+  }
+
+  @override
+  String get roomSecurityAdd => 'Add';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -9089,4 +9303,199 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get memberIdentityAccept => '接受新身份';
+
+  @override
+  String get roomDetailsSecurity => '安全与隐私';
+
+  @override
+  String get roomSecurityTitle => '安全与隐私';
+
+  @override
+  String get roomSecurityLoadFailed => '无法加载安全设置';
+
+  @override
+  String get roomSecurityReadOnly => '你没有权限更改这些设置，但可以添加地址';
+
+  @override
+  String get roomSecurityAccessTitle => '谁可以加入';
+
+  @override
+  String get roomSecurityJoinInvite => '仅限受邀者';
+
+  @override
+  String get roomSecurityJoinInviteHelp => '只有受到邀请的人才能加入';
+
+  @override
+  String get roomSecurityJoinKnock => '申请加入';
+
+  @override
+  String get roomSecurityJoinKnockHelp => '任何人都可以申请加入，由成员决定是否邀请';
+
+  @override
+  String get roomSecurityJoinSpaces => '空间成员';
+
+  @override
+  String get roomSecurityJoinSpacesHelp => '你选择的空间中的成员无需邀请即可加入';
+
+  @override
+  String roomSecurityJoinSpacesChosen(String spaces) {
+    return '$spaces 的成员无需邀请即可加入';
+  }
+
+  @override
+  String get roomSecurityJoinKnockSpaces => '空间成员，或申请加入';
+
+  @override
+  String get roomSecurityJoinKnockSpacesHelp => '所选空间的成员无需邀请即可加入，其他人可以申请加入';
+
+  @override
+  String roomSecurityJoinKnockSpacesChosen(String spaces) {
+    return '$spaces 的成员无需邀请即可加入，其他人可以申请加入';
+  }
+
+  @override
+  String get roomSecurityJoinPublic => '任何人';
+
+  @override
+  String get roomSecurityJoinPublicHelp => '任何找到该房间的人都可以加入';
+
+  @override
+  String get roomSecurityJoinOther => '此房间使用了 Meteor 不认识的加入规则';
+
+  @override
+  String get roomSecurityChooseSpaces => '选择空间';
+
+  @override
+  String get roomSecurityChooseSpacesHelp => '这些空间的成员无需邀请即可加入。';
+
+  @override
+  String get roomSecurityNoSpaces => '你还没有加入任何空间。';
+
+  @override
+  String get roomSecurityJoinRuleFailed => '无法更改谁可以加入';
+
+  @override
+  String get roomSecurityHistoryTitle => '谁可以阅读历史消息';
+
+  @override
+  String get roomSecurityHistoryShared => '成员，包括加入前的消息';
+
+  @override
+  String get roomSecurityHistoryInvited => '成员，从受到邀请时开始';
+
+  @override
+  String get roomSecurityHistoryJoined => '成员，从加入时开始';
+
+  @override
+  String get roomSecurityHistoryWorldReadable => '任何人，无需加入';
+
+  @override
+  String get roomSecurityHistoryHelp => '更改只影响从现在起发送的消息。';
+
+  @override
+  String get roomSecurityHistoryFailed => '无法更改谁可以阅读历史消息';
+
+  @override
+  String get roomSecurityEncryptionTitle => '加密';
+
+  @override
+  String get roomSecurityEncryptionOn => '已启用端到端加密';
+
+  @override
+  String get roomSecurityEncryptionOnHelp => '只有成员的设备才能读取消息。加密无法关闭。';
+
+  @override
+  String get roomSecurityEncryptionUnknown => '正在确认房间是否已加密';
+
+  @override
+  String get roomSecurityEncryptionUnknownHelp => '服务器确认尚未加密后才能启用加密。';
+
+  @override
+  String get roomSecurityEncryptionEnable => '启用端到端加密';
+
+  @override
+  String get roomSecurityEncryptionEnableHelp => '加密一旦启用便无法关闭。';
+
+  @override
+  String get roomSecurityEncryptionConfirmTitle => '启用加密？';
+
+  @override
+  String get roomSecurityEncryptionConfirmBody =>
+      '加密一旦启用，此房间便无法再关闭加密。\n\n只有成员的设备才能读取新消息。不支持加密的桥接和机器人将无法正常工作，服务器端搜索也无法找到这些消息。\n\n之后加入的人无法阅读之前的消息，除非有人与他们共享密钥。';
+
+  @override
+  String get roomSecurityEncryptionConfirm => '启用加密';
+
+  @override
+  String get roomSecurityEncryptionFailed => '无法启用加密';
+
+  @override
+  String get roomSecurityDirectoryTitle => '房间目录';
+
+  @override
+  String get roomSecurityDirectoryPublish => '发布到房间目录';
+
+  @override
+  String roomSecurityDirectoryPublishHelp(String server) {
+    return '其他人可以在 $server 的房间目录中搜索到此房间';
+  }
+
+  @override
+  String get roomSecurityDirectoryUnknown => '无法确认房间是否已发布';
+
+  @override
+  String get roomSecurityDirectoryFailed => '无法更改房间目录中的发布状态';
+
+  @override
+  String get roomSecurityAddressesTitle => '地址';
+
+  @override
+  String get roomSecurityAddressesEmpty => '此房间还没有地址';
+
+  @override
+  String roomSecurityAddressesUnknown(String server) {
+    return '无法加载 $server 上的地址';
+  }
+
+  @override
+  String get roomSecurityMainAddress => '主地址';
+
+  @override
+  String get roomSecurityMakeMainAddress => '设为主地址';
+
+  @override
+  String roomSecurityAddressActions(String address) {
+    return '$address 的操作';
+  }
+
+  @override
+  String get roomSecurityMainAddressFailed => '无法更改主地址';
+
+  @override
+  String roomSecurityRemoveAddressFailed(String address) {
+    return '无法移除 $address';
+  }
+
+  @override
+  String get roomSecurityAddAddress => '添加地址';
+
+  @override
+  String get roomSecurityAddressLabel => '地址';
+
+  @override
+  String get roomSecurityAddressMalformed => '地址不能包含空格、# 或 :';
+
+  @override
+  String get roomSecurityAddressTaken => '此地址已被占用';
+
+  @override
+  String get roomSecurityAddAddressFailed => '无法添加地址';
+
+  @override
+  String roomSecurityAddedNotMain(String address) {
+    return '已添加 $address，但无法设为主地址';
+  }
+
+  @override
+  String get roomSecurityAdd => '添加';
 }

@@ -18,6 +18,7 @@ import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_security.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/models/space.dart';
@@ -273,6 +274,69 @@ abstract final class Hub {
 
   static Future<void> removeRoomAvatar(String roomId) =>
       _call('remove_room_avatar', {'roomId': roomId});
+
+  /// Reads the room's access, history, encryption and address settings;
+  /// the directory listing and the addresses come from the homeserver and
+  /// are `null` when it could not be asked.
+  static Future<RoomSecuritySettings> roomSecuritySettings(String roomId) =>
+      _decode('room_security_settings', {
+        'roomId': roomId,
+      }, RoomSecuritySettings.fromJson);
+
+  /// Like [setRoomName], these throw a [HubErrorCode.forbidden] error when
+  /// the caller's power level does not allow the change, and resolve once
+  /// sync has delivered it, or after a short wait if sync is slow.
+  ///
+  /// [allowedSpaceIds] names the spaces whose members may join a restricted
+  /// room and must not be empty for one.
+  static Future<void> setRoomJoinRule(
+    String roomId,
+    RoomJoinRule joinRule, {
+    List<String> allowedSpaceIds = const [],
+  }) => _call('set_room_join_rule', {
+    'roomId': roomId,
+    'joinRule': joinRule.name,
+    'allowedSpaceIds': allowedSpaceIds,
+  });
+
+  static Future<void> setRoomHistoryVisibility(
+    String roomId,
+    RoomHistoryVisibility visibility,
+  ) => _call('set_room_history_visibility', {
+    'roomId': roomId,
+    'historyVisibility': visibility.name,
+  });
+
+  /// Encryption can never be turned off again.
+  static Future<void> enableRoomEncryption(String roomId) =>
+      _call('enable_room_encryption', {'roomId': roomId});
+
+  static Future<void> setRoomDirectoryVisibility(
+    String roomId, {
+    required bool published,
+  }) => _call('set_room_directory_visibility', {
+    'roomId': roomId,
+    'published': published,
+  });
+
+  /// Publishes `#[localpart]:` the user's homeserver for the room; a room
+  /// without a main address gets it as one when the user may set it. Throws
+  /// a [HubErrorCode.invalid] error for a malformed [localpart].
+  static Future<AddedRoomAlias> addRoomAlias(String roomId, String localpart) =>
+      _decode('add_room_alias', {
+        'roomId': roomId,
+        'localpart': localpart,
+      }, AddedRoomAlias.fromJson);
+
+  /// Also drops [alias] from the room's main and alternative addresses,
+  /// which needs [RoomSecurityPermissions.canChangeMainAddress]; deleting
+  /// the address itself is up to the homeserver.
+  static Future<void> removeRoomAlias(String roomId, String alias) =>
+      _call('remove_room_alias', {'roomId': roomId, 'alias': alias});
+
+  /// [alias] must already be published; `null` removes the main address.
+  static Future<void> setRoomCanonicalAlias(String roomId, String? alias) =>
+      _call('set_room_canonical_alias', {'roomId': roomId, 'alias': alias});
 
   /// Throws when the read receipt could not be sent; Rust then retries it
   /// once sync recovers from a failure.

@@ -3177,5 +3177,114 @@
   "identityWarningAcknowledgeFailed": "Could not accept the new identity",
   "memberIdentityVerified": "Verified",
   "memberIdentityChanged": "Identity changed",
-  "memberIdentityAccept": "Accept new identity"
+  "memberIdentityAccept": "Accept new identity",
+  "roomDetailsSecurity": "Security & privacy",
+  "roomSecurityTitle": "Security & privacy",
+  "roomSecurityLoadFailed": "Could not load the security settings",
+  "roomSecurityReadOnly": "You don't have permission to change these settings, but you can add addresses",
+  "roomSecurityAccessTitle": "Who can join",
+  "roomSecurityJoinInvite": "Invite only",
+  "roomSecurityJoinInviteHelp": "Only invited people can join",
+  "roomSecurityJoinKnock": "Ask to join",
+  "roomSecurityJoinKnockHelp": "Anyone can ask to join; members decide whether to invite them",
+  "roomSecurityJoinSpaces": "Space members",
+  "roomSecurityJoinSpacesHelp": "Members of the spaces you choose can join without an invite",
+  "roomSecurityJoinSpacesChosen": "Members of {spaces} can join without an invite",
+  "@roomSecurityJoinSpacesChosen": {
+    "placeholders": {
+      "spaces": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSecurityJoinKnockSpaces": "Space members, or ask to join",
+  "roomSecurityJoinKnockSpacesHelp": "Members of the chosen spaces can join without an invite; anyone else can ask to join",
+  "roomSecurityJoinKnockSpacesChosen": "Members of {spaces} can join without an invite; anyone else can ask to join",
+  "@roomSecurityJoinKnockSpacesChosen": {
+    "placeholders": {
+      "spaces": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSecurityJoinPublic": "Anyone",
+  "roomSecurityJoinPublicHelp": "Anyone who finds the room can join",
+  "roomSecurityJoinOther": "This room uses a join rule Meteor doesn't know",
+  "roomSecurityChooseSpaces": "Choose spaces",
+  "roomSecurityChooseSpacesHelp": "Members of these spaces can join without an invite.",
+  "roomSecurityNoSpaces": "You haven't joined any space yet.",
+  "roomSecurityJoinRuleFailed": "Could not change who can join",
+  "roomSecurityHistoryTitle": "Who can read history",
+  "roomSecurityHistoryShared": "Members, including messages from before they joined",
+  "roomSecurityHistoryInvited": "Members, from the moment they were invited",
+  "roomSecurityHistoryJoined": "Members, from the moment they joined",
+  "roomSecurityHistoryWorldReadable": "Anyone, even without joining",
+  "roomSecurityHistoryHelp": "Changes only apply to messages sent from now on.",
+  "roomSecurityHistoryFailed": "Could not change who can read history",
+  "roomSecurityEncryptionTitle": "Encryption",
+  "roomSecurityEncryptionOn": "End-to-end encrypted",
+  "roomSecurityEncryptionOnHelp": "Messages can only be read by the members' devices. Encryption can't be turned off.",
+  "roomSecurityEncryptionUnknown": "Confirming whether the room is encrypted",
+  "roomSecurityEncryptionUnknownHelp": "Encryption can be enabled once the homeserver confirms it's still off.",
+  "roomSecurityEncryptionEnable": "Enable end-to-end encryption",
+  "roomSecurityEncryptionEnableHelp": "Once enabled, encryption can't be turned off.",
+  "roomSecurityEncryptionConfirmTitle": "Enable encryption?",
+  "roomSecurityEncryptionConfirmBody": "Once enabled, encryption for this room can't be turned off.\n\nOnly the members' devices will be able to read new messages. Bridges and bots that don't support encryption will stop working, and messages can't be found by searching on the server.\n\nPeople who join later can't read earlier messages unless someone shares the keys with them.",
+  "roomSecurityEncryptionConfirm": "Enable encryption",
+  "roomSecurityEncryptionFailed": "Could not enable encryption",
+  "roomSecurityDirectoryTitle": "Room directory",
+  "roomSecurityDirectoryPublish": "Publish in the room directory",
+  "roomSecurityDirectoryPublishHelp": "People can find this room by searching the directory of {server}",
+  "@roomSecurityDirectoryPublishHelp": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSecurityDirectoryUnknown": "Couldn't check whether the room is published",
+  "roomSecurityDirectoryFailed": "Could not change the room directory listing",
+  "roomSecurityAddressesTitle": "Addresses",
+  "roomSecurityAddressesEmpty": "This room has no address yet",
+  "roomSecurityAddressesUnknown": "Couldn't load the addresses on {server}",
+  "@roomSecurityAddressesUnknown": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSecurityMainAddress": "Main address",
+  "roomSecurityMakeMainAddress": "Make main address",
+  "roomSecurityAddressActions": "Actions for {address}",
+  "@roomSecurityAddressActions": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSecurityMainAddressFailed": "Could not change the main address",
+  "roomSecurityRemoveAddressFailed": "Could not remove {address}",
+  "@roomSecurityRemoveAddressFailed": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSecurityAddAddress": "Add address",
+  "roomSecurityAddressLabel": "Address",
+  "roomSecurityAddressMalformed": "Addresses can't contain spaces, # or :",
+  "roomSecurityAddressTaken": "This address is already in use",
+  "roomSecurityAddAddressFailed": "Could not add the address",
+  "roomSecurityAddedNotMain": "{address} was added but couldn't be made the main address",
+  "@roomSecurityAddedNotMain": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSecurityAdd": "Add"
 }
