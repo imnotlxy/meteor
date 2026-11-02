@@ -86,6 +86,12 @@ void main() {
       expect(parseMessageHtmlImagesForTesting(html), isEmpty);
     });
 
+    test('decodes the alt text fallback only once', () {
+      const html = '<img src="https://example.org/x.png" alt="&amp;#65;" />';
+
+      expect(parseMessageHtmlForTesting(html), '&#65;');
+    });
+
     test('ignores attributes that merely end with the wanted name', () {
       const html =
           '<img data-src="https://example.org/x.png" src="mxc://localhost/y" '
@@ -506,6 +512,15 @@ void main() {
         ),
         [(text: 'a', reason: ''), (text: 'b', reason: 'why')],
       );
+    });
+
+    test('decodes the spoiler reason only once', () {
+      const html = '<span data-mx-spoiler="&amp;#65;">x</span>';
+
+      expect(parseMessageHtmlForTesting(html), '(&#65;) x');
+      expect(parseMessageSpoilersForTesting(html), [
+        (text: 'x', reason: '&#65;'),
+      ]);
     });
 
     Future<void> pumpMessage(

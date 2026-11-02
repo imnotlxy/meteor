@@ -1670,7 +1670,7 @@ class _MessageHtmlParser {
       if (char == 0x3c) {
         final tagEnd = html.indexOf('>', index + 1);
         if (tagEnd == -1) {
-          _appendText(html.substring(index));
+          _appendHtmlText(html.substring(index));
           break;
         }
         final rawTag = html.substring(index + 1, tagEnd);
@@ -1684,7 +1684,7 @@ class _MessageHtmlParser {
       } else {
         final nextTag = html.indexOf('<', index);
         final end = nextTag == -1 ? html.length : nextTag;
-        _appendText(html.substring(index, end));
+        _appendHtmlText(html.substring(index, end));
         index = end;
       }
     }
@@ -1872,7 +1872,7 @@ class _MessageHtmlParser {
         if (reason.isNotEmpty) {
           // Shown in front of the masked text, as Element does.
           _pushStyle(_style.copyWith(spoilerLabel: true));
-          _appendText('($reason) ');
+          _appendDecodedText('($reason) ');
           _popStyle();
         }
         _pushStyle(_style.copyWith(spoilerIndex: _spoilerReasons.length));
@@ -1904,7 +1904,7 @@ class _MessageHtmlParser {
                 _unorderedListMarkers[depth % _unorderedListMarkers.length],
               );
         _buffer.write(indentation);
-        _appendText('$marker ');
+        _appendDecodedText('$marker ');
         _pushStyle(_style);
       case 'ul' || 'ol':
         if (_listStack.isEmpty) {
@@ -1968,16 +1968,24 @@ class _MessageHtmlParser {
     }
   }
 
-  void _appendText(String rawText) {
+  /// Appends [rawText] as it appears in the HTML source, entities included.
+  void _appendHtmlText(String rawText) {
     if (rawText.isEmpty) {
       return;
     }
     // Collapsing comes first so that `&nbsp;` keeps its space.
-    final text = decodeHtmlEntities(
-      _style.preserveWhitespace
-          ? rawText
-          : rawText.replaceAll(_collapsibleWhitespace, ' '),
+    _appendDecodedText(
+      decodeHtmlEntities(
+        _style.preserveWhitespace
+            ? rawText
+            : rawText.replaceAll(_collapsibleWhitespace, ' '),
+      ),
     );
+  }
+
+  /// Appends [text] whose entities are already decoded, such as an attribute
+  /// value, so that an escaped `&amp;#65;` stays `&#65;`.
+  void _appendDecodedText(String text) {
     if (text.isEmpty) {
       return;
     }
@@ -2027,7 +2035,7 @@ class _MessageHtmlParser {
         _extractAttribute(rawBody, 'title') ??
         '';
     if (src == null || !src.startsWith('mxc://')) {
-      _appendText(alt);
+      _appendDecodedText(alt);
       return;
     }
 

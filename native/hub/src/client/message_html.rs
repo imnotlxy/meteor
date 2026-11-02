@@ -22,17 +22,32 @@ const SDK_SANITIZER_MODE: HtmlSanitizerMode = HtmlSanitizerMode::Compat;
 /// [sanitized] is the HTML the SDK shows for [event], minus the content of
 /// elements that only hold code or metadata.
 pub(super) fn displayed_formatted_body(event: &EventTimelineItem, sanitized: String) -> String {
-    let edited = event
-        .latest_edit_json()
-        .and_then(|json| raw_formatted_body(json.json().get(), true));
-    let original = event
-        .original_json()
-        .and_then(|json| raw_formatted_body(json.json().get(), false));
-    edited
-        .into_iter()
-        .chain(original)
-        .find_map(|raw| without_content_free_elements(&raw, &sanitized))
+    let is_edited = event
+        .content()
+        .as_message()
+        .is_some_and(|message| message.is_edited());
+    let raw = displayed_raw_formatted_body(
+        is_edited,
+        event.latest_edit_json().map(|json| json.json().get()),
+        event.original_json().map(|json| json.json().get()),
+    );
+    raw.and_then(|raw| without_content_free_elements(&raw, &sanitized))
         .unwrap_or(sanitized)
+}
+
+/// The event HTML the SDK built the displayed message from. An edited message
+/// only shows its latest edit; a local edit echo has no edit JSON yet, and its
+/// original must not stand in for it.
+fn displayed_raw_formatted_body(
+    is_edited: bool,
+    latest_edit_json: Option<&str>,
+    original_json: Option<&str>,
+) -> Option<String> {
+    if is_edited {
+        raw_formatted_body(latest_edit_json?, true)
+    } else {
+        raw_formatted_body(original_json?, false)
+    }
 }
 
 fn raw_formatted_body(event_json: &str, is_edit: bool) -> Option<String> {
@@ -44,9 +59,8 @@ fn raw_formatted_body(event_json: &str, is_edit: bool) -> Option<String> {
     content.get("formatted_body")?.as_str().map(String::from)
 }
 
-/// Re-sanitizes [raw] without content-free elements, but only when the SDK's
-/// own sanitizing of it gives [sanitized]: that proves [raw] is the HTML on
-/// display, and not, for example, the original of an edited message.
+/// Re-sanitizes [raw] without content-free elements, keeping the SDK's reply
+/// fallback handling: whichever mode reproduces [sanitized] is the one it used.
 fn without_content_free_elements(raw: &str, sanitized: &str) -> Option<String> {
     if !CONTENT_FREE_ELEMENTS
         .iter()
@@ -132,5 +146,48 @@ mod tests {
 
         assert_eq!(raw_formatted_body(json, true).as_deref(), Some("new"));
         assert_eq!(raw_formatted_body(json, false).as_deref(), Some("* old"));
+    }
+
+    #[test]
+    fn an_edited_message_never_falls_back_to_its_original() {
+        let original = r#"{"content":{"formatted_body":"<p>a<script>x</script>b</p>"}}"#;
+        let edit = r#"{"content":{"formatted_body":"* <p>axb</p>","m.new_content":{"formatted_body":"<p>axb</p>"}}}"#;
+        let shown_edit = sdk_sanitized("<p>axb</p>", RemoveReplyFallback::No);
+        assert_eq!(
+            sdk_sanitized("<p>a<script>x</script>b</p>", RemoveReplyFallback::No),
+            shown_edit
+        );
+
+        assert_eq!(
+            without_content_free_elements("<p>a<script>x</script>b</p>", &shown_edit).as_deref(),
+            Some("<p>ab</p>")
+        );
+
+        let raw = displayed_raw_formatted_body(true, Some(edit), Some(original));
+        assert_eq!(raw.as_deref(), Some("<p>axb</p>"));
+        assert_eq!(
+            raw.and_then(|raw| without_content_free_elements(&raw, &shown_edit)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_local_edit_echo_keeps_the_sdk_html() {
+        let original = r#"{"content":{"formatted_body":"<p>a<script>x</script>b</p>"}}"#;
+
+        assert_eq!(
+            displayed_raw_formatted_body(true, None, Some(original)),
+            None
+        );
+    }
+
+    #[test]
+    fn an_unedited_message_reads_its_original() {
+        let original = r#"{"content":{"formatted_body":"<p>a<script>x</script>b</p>"}}"#;
+
+        assert_eq!(
+            displayed_raw_formatted_body(false, None, Some(original)).as_deref(),
+            Some("<p>a<script>x</script>b</p>")
+        );
     }
 }
