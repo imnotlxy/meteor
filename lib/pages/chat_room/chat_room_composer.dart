@@ -10,8 +10,6 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   @override
   late final FocusNode _inputFocusNode;
 
-  bool _canSend = false;
-
   @override
   ChatMessage? _replyingToMessage;
   @override
@@ -67,15 +65,6 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   void _onTextChanged() {
-    final canSend =
-        _textController.text.trim().isNotEmpty ||
-        _pendingVoiceRecording != null ||
-        (_editingMessage?.hasAttachment ?? false);
-    if (canSend != _canSend) {
-      setState(() {
-        _canSend = canSend;
-      });
-    }
     _updateMentionQuery();
     if (_isShowingDraft) {
       _typingNotices.reset(_textController.text);
@@ -159,7 +148,6 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     } finally {
       _isShowingDraft = false;
     }
-    _canSend = false;
     _replyingToMessage = null;
     _editingMessage = null;
     _editingOriginalText = null;
@@ -193,10 +181,6 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       _editingOriginalText = isEditing && _unresolvedDraftTargetEventId == null
           ? _editableTextOf(resolvedTarget!)
           : null;
-      _canSend =
-          !draft.isEmpty ||
-          _pendingVoiceRecording != null ||
-          (isEditing && resolvedTarget!.hasAttachment);
     });
     if (_unresolvedDraftTargetEventId case final eventId?) {
       unawaited(_fetchDraftTargetPreview(eventId));
@@ -537,7 +521,6 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
     _drafts.controller.closeEdit();
     setState(() {
-      _canSend = _textController.text.trim().isNotEmpty;
       _replyingToMessage = message;
       _unresolvedDraftTargetEventId = null;
     });

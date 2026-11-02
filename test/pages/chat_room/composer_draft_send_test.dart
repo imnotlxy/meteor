@@ -582,6 +582,34 @@ void main() {
     expect(File(recordings.path!).existsSync(), isFalse);
   });
 
+  testWidgets('a voice message recorded before picking a reply target can '
+      'still be sent', (tester) async {
+    final native = _FakeNative();
+    final recordings = _FakeRecorder(tester);
+    await _openRoom(tester, native);
+
+    await recordings.record();
+    await tester.longPress(find.textContaining('hello').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reply'));
+    await tester.pumpAndSettle();
+
+    final send = find.byTooltip('Send message');
+    expect(
+      tester
+          .widget<IconButton>(
+            find.ancestor(of: send, matching: find.byType(IconButton)),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(send);
+    await recordings.settle();
+
+    expect(native.audioSends, 1);
+    expect(native.lastArgs['send_audio']?['replyToEventId'], r'$event0');
+  });
+
   group('the send shortcut setting', () {
     Future<bool> pressEnter(
       WidgetTester tester,

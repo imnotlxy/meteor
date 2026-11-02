@@ -1040,7 +1040,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 child: _ComposeBar(
                   textController: _textController,
                   focusNode: _inputFocusNode,
-                  canSend: _canSend,
                   isPreparingAttachments: _isPreparingAttachments,
                   attachmentFailure: _attachmentFailure,
                   onDismissAttachmentFailure: _dismissAttachmentFailure,

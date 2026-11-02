@@ -3,7 +3,6 @@ part of 'chat_room_page.dart';
 class _ComposeBar extends StatelessWidget {
   final FormattingTextEditingController textController;
   final FocusNode focusNode;
-  final bool canSend;
   final bool isPreparingAttachments;
   final _AttachmentFailure? attachmentFailure;
   final VoidCallback onDismissAttachmentFailure;
@@ -37,7 +36,6 @@ class _ComposeBar extends StatelessWidget {
   const _ComposeBar({
     required this.textController,
     required this.focusNode,
-    required this.canSend,
     required this.isPreparingAttachments,
     required this.attachmentFailure,
     required this.onDismissAttachmentFailure,
@@ -141,10 +139,11 @@ class _ComposeBar extends StatelessWidget {
                     child: _ComposeInputField(
                       textController: textController,
                       focusNode: focusNode,
-                      canSend: canSend,
                       isRecordingVoice: isRecordingVoice,
                       pendingVoiceRecording: pendingVoiceRecording,
                       isEditing: editingMessage != null,
+                      isEditingAttachment:
+                          editingMessage?.hasAttachment ?? false,
                       hintText: hintText,
                       chatFontScale: chatFontScale,
                       onFormatAction: onFormatAction,
@@ -558,10 +557,10 @@ class _AttachmentButton extends StatelessWidget {
 class _ComposeInputField extends StatelessWidget {
   final FormattingTextEditingController textController;
   final FocusNode focusNode;
-  final bool canSend;
   final bool isRecordingVoice;
   final _PendingVoiceRecording? pendingVoiceRecording;
   final bool isEditing;
+  final bool isEditingAttachment;
   final String hintText;
   final double chatFontScale;
   final ValueChanged<FormatAction> onFormatAction;
@@ -575,10 +574,10 @@ class _ComposeInputField extends StatelessWidget {
   const _ComposeInputField({
     required this.textController,
     required this.focusNode,
-    required this.canSend,
     required this.isRecordingVoice,
     required this.pendingVoiceRecording,
     required this.isEditing,
+    required this.isEditingAttachment,
     required this.hintText,
     required this.chatFontScale,
     required this.onFormatAction,
@@ -643,8 +642,8 @@ class _ComposeInputField extends StatelessWidget {
               color: colorScheme.onSurfaceVariant,
             ),
           _ComposeActionButton(
-            canSend: canSend,
             isEditing: isEditing,
+            isEditingAttachment: isEditingAttachment,
             isRecordingVoice: isRecordingVoice,
             hasPendingVoiceRecording: pendingRecording != null,
             textController: textController,
@@ -1069,8 +1068,10 @@ class _PendingVoiceStatus extends StatelessWidget {
 }
 
 class _ComposeActionButton extends StatelessWidget {
-  final bool canSend;
   final bool isEditing;
+
+  /// An attachment's caption may be edited down to nothing.
+  final bool isEditingAttachment;
   final bool isRecordingVoice;
   final bool hasPendingVoiceRecording;
   final TextEditingController textController;
@@ -1079,8 +1080,8 @@ class _ComposeActionButton extends StatelessWidget {
   final Future<void> Function({bool discard}) onFinishVoiceRecording;
 
   const _ComposeActionButton({
-    required this.canSend,
     required this.isEditing,
+    required this.isEditingAttachment,
     required this.isRecordingVoice,
     required this.hasPendingVoiceRecording,
     required this.textController,
@@ -1095,8 +1096,9 @@ class _ComposeActionButton extends StatelessWidget {
       valueListenable: textController,
       builder: (context, value, _) {
         final hasText = value.text.trim().isNotEmpty;
-        final shouldSend = isEditing || hasText || hasPendingVoiceRecording;
-        if (shouldSend) {
+        final canSend =
+            hasText || hasPendingVoiceRecording || isEditingAttachment;
+        if (canSend || isEditing) {
           return _SendMessageButton(
             canSend: canSend,
             isEditing: isEditing,

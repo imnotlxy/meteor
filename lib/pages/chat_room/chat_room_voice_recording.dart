@@ -48,7 +48,6 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
 
   FormattingTextEditingController get _textController;
   FocusNode get _inputFocusNode;
-  set _canSend(bool canSend);
   ChatMessage? get _replyingToMessage;
   ChatMessage? get _editingMessage;
   void _returnToLive();
@@ -203,10 +202,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
       mimeType: _voiceRecordingMimeType(path),
       duration: duration,
     );
-    setState(() {
-      _pendingVoiceRecording = pending;
-      _canSend = true;
-    });
+    setState(() => _pendingVoiceRecording = pending);
   }
 
   void _clearPendingVoiceRecording() {
@@ -216,10 +212,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     }
 
     _deleteUnqueuedVoiceRecording(pending);
-    setState(() {
-      _pendingVoiceRecording = null;
-      _canSend = _textController.text.trim().isNotEmpty;
-    });
+    setState(() => _pendingVoiceRecording = null);
     _inputFocusNode.requestFocus();
   }
 
@@ -261,10 +254,7 @@ mixin _ChatRoomVoiceRecording on State<ChatRoomPage> {
     if (!mounted || !identical(_pendingVoiceRecording, pending)) {
       return;
     }
-    setState(() {
-      _pendingVoiceRecording = null;
-      _canSend = _textController.text.trim().isNotEmpty;
-    });
+    setState(() => _pendingVoiceRecording = null);
     _endReplyAfterSending(replyToEventId);
     _inputFocusNode.requestFocus();
   }
