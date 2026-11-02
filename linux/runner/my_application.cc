@@ -11,6 +11,9 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  // Token of the launch currently being handled, which entitles it to raise
+  // a window.
+  gchar* activation_token;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -33,11 +36,25 @@ static void set_window_icon(GtkWindow* window) {
   gtk_window_set_icon_from_file(window, icon_path, nullptr);
 }
 
-// Implements GApplication::activate.
-static void my_application_activate(GApplication* application) {
-  MyApplication* self = MY_APPLICATION(application);
+// Presents the existing window or creates the first one.
+static void my_application_show_window(MyApplication* self) {
+  GtkWindow* existing_window =
+      gtk_application_get_active_window(GTK_APPLICATION(self));
+  if (existing_window != nullptr) {
+    // GTK on Wayland does not pick up a relaunch's token by itself, and
+    // compositors refuse to raise a window without one.
+    if (self->activation_token != nullptr) {
+      gtk_window_set_startup_id(existing_window, self->activation_token);
+    }
+    gtk_window_present(existing_window);
+    return;
+  }
+
   GtkWindow* window =
-      GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+      GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(self)));
+  if (self->activation_token != nullptr) {
+    gtk_window_set_startup_id(window, self->activation_token);
+  }
 
   window_frame_install(window);
 
@@ -73,25 +90,96 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
-  MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+// Implements GApplication::activate.
+static void my_application_activate(GApplication* application) {
+  my_application_show_window(MY_APPLICATION(application));
+}
 
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
+// Implements GApplication::command_line.
+//
+// Only the primary instance runs this: a later launch forwards its command
+// line here over D-Bus and exits, so two processes never share one crypto
+// store. Links handed to such a launch arrive in its arguments here too.
+static gint my_application_command_line(GApplication* application,
+                                        GApplicationCommandLine* command_line) {
+  MyApplication* self = MY_APPLICATION(application);
+  if (self->dart_entrypoint_arguments == nullptr) {
+    gint argc = 0;
+    g_auto(GStrv) arguments =
+        g_application_command_line_get_arguments(command_line, &argc);
+    // Strip out the first argument as it is the binary name.
+    self->dart_entrypoint_arguments = g_strdupv(arguments + 1);
   }
 
-  g_application_activate(application);
-  *exit_status = 0;
+  // Not g_application_activate(): it would emit again with this process's
+  // own platform data and replace the launch's activation token.
+  my_application_show_window(self);
+  return 0;
+}
 
-  return TRUE;
+// Implements GApplication::handle_local_options.
+//
+// Registers ahead of GApplication, which would exit when the session bus
+// forbids owning the app id (e.g. a sandbox policy). Such a launch runs
+// unguarded instead, as Meteor did before it became single-instance.
+static gint my_application_handle_local_options(GApplication* application,
+                                                GVariantDict* options) {
+  g_autoptr(GError) error = nullptr;
+  if (!g_application_register(application, nullptr, &error) &&
+      g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED)) {
+    g_warning("Running without the single-instance guard: %s",
+              error->message);
+    g_application_set_flags(
+        application, static_cast<GApplicationFlags>(
+                         g_application_get_flags(application) |
+                         G_APPLICATION_NON_UNIQUE));
+  }
+  return -1;
+}
+
+// Implements GApplication::add_platform_data.
+//
+// Runs in the launching process. GTK 3 only forwards the X11
+// DESKTOP_STARTUP_ID, so a Wayland launcher's XDG_ACTIVATION_TOKEN is added
+// here, and cleared so child processes don't reuse a spent token.
+static void my_application_add_platform_data(GApplication* application,
+                                             GVariantBuilder* builder) {
+  G_APPLICATION_CLASS(my_application_parent_class)
+      ->add_platform_data(application, builder);
+
+  const gchar* token = g_getenv("XDG_ACTIVATION_TOKEN");
+  if (token != nullptr && g_utf8_validate(token, -1, nullptr)) {
+    g_variant_builder_add(builder, "{sv}", "activation-token",
+                          g_variant_new_string(token));
+  }
+  g_unsetenv("XDG_ACTIVATION_TOKEN");
+}
+
+// Implements GApplication::before_emit.
+//
+// The primary instance's own launch never reaches a GApplicationCommandLine's
+// platform data, so the token is taken here for both local and forwarded
+// launches.
+static void my_application_before_emit(GApplication* application,
+                                       GVariant* platform_data) {
+  G_APPLICATION_CLASS(my_application_parent_class)
+      ->before_emit(application, platform_data);
+
+  MyApplication* self = MY_APPLICATION(application);
+  g_clear_pointer(&self->activation_token, g_free);
+  if (!g_variant_lookup(platform_data, "activation-token", "s",
+                        &self->activation_token)) {
+    g_variant_lookup(platform_data, "desktop-startup-id", "s",
+                     &self->activation_token);
+  }
+}
+
+// Implements GApplication::after_emit.
+static void my_application_after_emit(GApplication* application,
+                                      GVariant* platform_data) {
+  g_clear_pointer(&MY_APPLICATION(application)->activation_token, g_free);
+  G_APPLICATION_CLASS(my_application_parent_class)
+      ->after_emit(application, platform_data);
 }
 
 // Implements GApplication::startup.
@@ -116,13 +204,19 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_pointer(&self->activation_token, g_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
-  G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
+  G_APPLICATION_CLASS(klass)->handle_local_options =
+      my_application_handle_local_options;
+  G_APPLICATION_CLASS(klass)->add_platform_data =
+      my_application_add_platform_data;
+  G_APPLICATION_CLASS(klass)->before_emit = my_application_before_emit;
+  G_APPLICATION_CLASS(klass)->after_emit = my_application_after_emit;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
@@ -137,7 +231,7 @@ MyApplication* my_application_new() {
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
-  return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+  return MY_APPLICATION(g_object_new(
+      my_application_get_type(), "application-id", APPLICATION_ID, "flags",
+      G_APPLICATION_HANDLES_COMMAND_LINE, nullptr));
 }

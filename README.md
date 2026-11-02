@@ -42,6 +42,22 @@ cp macos/Runner/Configs/Local.xcconfig.example macos/Runner/Configs/Local.xcconf
 
 `Local.xcconfig` is git-ignored.
 
+## Single instance
+
+Two Meteor processes for the same user would share one data directory and crypto store, so a second launch hands over to the running instance and exits:
+
+- **Linux**: the app owns the D-Bus name `cc.lxy.meteor` on the session bus. A second launch forwards its command line to the running instance over D-Bus, which raises its window, and exits with status 0. The check is per D-Bus session and independent of `XDG_DATA_HOME`. If the session bus forbids owning the name (e.g. a restrictive sandbox policy), Meteor starts without the guard instead of failing.
+- **macOS**: Finder, the Dock and `open` already reuse a running instance. `open -n` and running `Meteor.app/Contents/MacOS/meteor` directly activate the running instance and exit before Flutter starts. Debug and release builds share the bundle identifier and data container, so they exclude each other too.
+- **Windows**: not guarded yet.
+
+During development this means the app started by `flutter run` exits right away while another Meteor is running in the same session; quit that one first. To run a separate instance on Linux, e.g. a second account side by side, give it its own data directory and session bus:
+
+```sh
+XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- flutter run -d linux
+```
+
+The same works for a built bundle: `XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- build/linux/arm64/debug/bundle/meteor` (the architecture directory is `x64` on x86-64). On macOS a second instance would need a different bundle identifier, since it also determines the sandbox container.
+
 ## Building the Flatpak
 
 The manifest in `flatpak/` targets the GNOME 51 runtime (freedesktop 26.08). The build needs network access, since Flutter, pub and cargo download their dependencies while building.
