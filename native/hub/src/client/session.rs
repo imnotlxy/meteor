@@ -627,39 +627,18 @@ pub(super) async fn login_as_device(
 ) -> LoginResponse {
     let _switch = SESSION_SWITCH.lock().await;
     clear_existing_session().await;
-    let url = match url::Url::parse(&homeserver_url) {
-        Ok(u) => u,
-        Err(e) => {
-            return LoginResponse {
-                success: false,
-                error: Some(HubError::invalid(format!("Invalid homeserver URL: {e}"))),
-            };
-        }
-    };
-
-    let user_id = if username.starts_with('@') {
-        match matrix_sdk::ruma::UserId::parse(&username) {
-            Ok(id) => id,
-            Err(e) => {
-                return LoginResponse {
-                    success: false,
-                    error: Some(HubError::invalid(format!("Invalid user ID: {e}"))),
-                };
-            }
-        }
-    } else {
-        let host = url.host_str().unwrap_or("localhost");
-        let user_id_str = format!("@{}:{}", username, host);
-        match matrix_sdk::ruma::UserId::parse(&user_id_str) {
-            Ok(id) => id,
-            Err(e) => {
-                return LoginResponse {
-                    success: false,
-                    error: Some(HubError::invalid(format!("Invalid user ID: {e}"))),
-                };
-            }
-        }
-    };
+    if let Err(e) = url::Url::parse(&homeserver_url) {
+        return LoginResponse {
+            success: false,
+            error: Some(HubError::invalid(format!("Invalid homeserver URL: {e}"))),
+        };
+    }
+    if let Err(error) = validate_login_username(&username) {
+        return LoginResponse {
+            success: false,
+            error: Some(error),
+        };
+    }
 
     let data_path = match ensure_data_path() {
         Ok(path) => path,
@@ -695,18 +674,10 @@ pub(super) async fn login_as_device(
     install_session_persistence(&client);
     enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
 
-    let mut login = client
-        .matrix_auth()
-        .login_username(&user_id, &password)
-        .initial_device_display_name(&device_display_name())
-        .request_refresh_token();
-    if let Some(device_id) = device_id {
-        login = login.device_id(device_id);
-    }
-    if let Err(e) = login.send().await {
+    if let Err(error) = password_login(&client, &username, &password, device_id).await {
         return LoginResponse {
             success: false,
-            error: Some(HubError::sdk("Login failed", &e)),
+            error: Some(error),
         };
     }
 
@@ -730,6 +701,41 @@ pub(super) async fn login_as_device(
     };
     events::login_completed(&response);
     response
+}
+
+/// A full user ID is checked before anything touches the network; a bare
+/// username is left to the homeserver.
+fn validate_login_username(username: &str) -> HubResult<()> {
+    if username.starts_with('@') {
+        matrix_sdk::ruma::UserId::parse(username)
+            .map_err(|e| HubError::invalid(format!("Invalid user ID: {e}")))?;
+    }
+    Ok(())
+}
+
+/// A bare username goes out as the localpart of `m.id.user`, which the
+/// homeserver completes with its own server name: the client cannot know that
+/// name, since the host of the client API URL often differs from it (e.g.
+/// matrix.org is served from matrix-client.matrix.org).
+async fn password_login(
+    client: &Client,
+    username: &str,
+    password: &str,
+    device_id: Option<&str>,
+) -> HubResult<()> {
+    let mut login = client
+        .matrix_auth()
+        .login_username(username, password)
+        .initial_device_display_name(&device_display_name())
+        .request_refresh_token();
+    if let Some(device_id) = device_id {
+        login = login.device_id(device_id);
+    }
+    login
+        .send()
+        .await
+        .map(|_| ())
+        .map_err(|e| HubError::sdk("Login failed", &e))
 }
 
 /// Always succeeds: once the user chose to leave this device, being signed out
@@ -1463,14 +1469,18 @@ mod tests {
     use super::{
         CLIENT, ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
         SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
-        classify_restore_error, client_of_session, current_session, main_app_client_builder,
-        platform_name, remove_orphaned_store_at, replace_client, run_in_session, sign_out_at,
+        classify_restore_error, client_of_session, configure_app_data_dir, current_session, login,
+        logout, main_app_client_builder, password_login, platform_name, remove_orphaned_store_at,
+        replace_client, run_in_session, sign_out_at, validate_login_username,
     };
+    use crate::client::test_homeserver::read_request;
+    use crate::error::ErrorCode;
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
         authentication::matrix::MatrixSession,
         ruma::{UserId, owned_device_id, owned_user_id},
     };
+    use serde_json::{Value, json};
     use std::{
         path::{Path, PathBuf},
         sync::{
@@ -1479,7 +1489,7 @@ mod tests {
         },
         time::Duration,
     };
-    use tokio::sync::Notify;
+    use tokio::{io::AsyncWriteExt, net::TcpListener, sync::Notify};
 
     /// Nothing listens on port 1, so any request fails with "connection refused".
     const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1";
@@ -1796,5 +1806,202 @@ mod tests {
         assert_eq!(platform_name("ios"), "iOS");
         assert_eq!(platform_name("macos"), "macOS");
         assert_eq!(platform_name("freebsd"), "freebsd");
+    }
+
+    const SERVER_NAME: &str = "example.org";
+    const RIGHT_PASSWORD: &str = "right password";
+
+    /// A homeserver named [`SERVER_NAME`] reached at `http://127.0.0.1:PORT`,
+    /// with one account `me` that only [`RIGHT_PASSWORD`] opens. It records
+    /// the identifier of every login.
+    async fn delegated_homeserver() -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+        let listener = match TcpListener::bind("127.0.0.1:0").await {
+            Ok(listener) => listener,
+            Err(error) => panic!("binding failed: {error:?}"),
+        };
+        let address = match listener.local_addr() {
+            Ok(address) => address,
+            Err(error) => panic!("reading the address failed: {error:?}"),
+        };
+        let identifiers = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = identifiers.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let recorded = recorded.clone();
+                tokio::spawn(async move {
+                    let mut buffer = Vec::new();
+                    while let Some((line, body)) = read_request(&mut stream, &mut buffer).await {
+                        let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                        let (status, answer) = answer_delegated(&line, &body, &recorded);
+                        let answer = answer.to_string();
+                        let response = format!(
+                            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
+                            answer.len()
+                        );
+                        if stream.write_all(response.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (format!("http://{address}"), identifiers)
+    }
+
+    fn answer_delegated(
+        line: &str,
+        body: &Value,
+        identifiers: &std::sync::Mutex<Vec<Value>>,
+    ) -> (&'static str, Value) {
+        if line.contains("/_matrix/client/versions") {
+            return ("200 OK", json!({ "versions": ["v1.11"] }));
+        }
+        if !(line.starts_with("POST") && line.contains("/login")) {
+            return (
+                "404 Not Found",
+                json!({ "errcode": "M_NOT_FOUND", "error": "not here" }),
+            );
+        }
+        let identifier = body["identifier"].clone();
+        identifiers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(identifier.clone());
+        let user = identifier["user"].as_str().unwrap_or_default();
+        let full_user_id = format!("@me:{SERVER_NAME}");
+        let known_user = user == "me" || user == full_user_id;
+        if identifier["type"] == "m.id.user" && known_user && body["password"] == RIGHT_PASSWORD {
+            (
+                "200 OK",
+                json!({
+                    "user_id": full_user_id,
+                    "access_token": "token",
+                    "device_id": "DEVICE",
+                }),
+            )
+        } else {
+            (
+                "403 Forbidden",
+                json!({ "errcode": "M_FORBIDDEN", "error": "Invalid username or password" }),
+            )
+        }
+    }
+
+    async fn client_for(homeserver: &str) -> Client {
+        match Client::builder().homeserver_url(homeserver).build().await {
+            Ok(client) => client,
+            Err(error) => panic!("building the client failed: {error:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bare_username_logs_in_where_the_server_name_is_not_the_url_host() {
+        let (homeserver, identifiers) = delegated_homeserver().await;
+        let client = client_for(&homeserver).await;
+
+        let login = password_login(&client, "me", RIGHT_PASSWORD, None).await;
+
+        assert!(login.is_ok(), "{login:?}");
+        assert_eq!(
+            client.user_id().map(|user_id| user_id.to_string()),
+            Some(format!("@me:{SERVER_NAME}"))
+        );
+        let identifiers = identifiers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(
+            identifiers,
+            vec![json!({ "type": "m.id.user", "user": "me" })]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_full_user_id_logs_in_as_typed() {
+        let (homeserver, identifiers) = delegated_homeserver().await;
+        let client = client_for(&homeserver).await;
+
+        let login = password_login(&client, "@me:example.org", RIGHT_PASSWORD, None).await;
+
+        assert!(login.is_ok(), "{login:?}");
+        let identifiers = identifiers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(
+            identifiers,
+            vec![json!({ "type": "m.id.user", "user": "@me:example.org" })]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_is_reported_as_forbidden() {
+        let (homeserver, _identifiers) = delegated_homeserver().await;
+        let client = client_for(&homeserver).await;
+
+        let login = password_login(&client, "me", "wrong password", None).await;
+
+        match login {
+            Err(error) => assert_eq!(error.code, ErrorCode::Forbidden),
+            Ok(()) => panic!("a wrong password logged in"),
+        }
+        assert!(client.user_id().is_none());
+    }
+
+    #[test]
+    fn only_full_user_ids_are_checked_before_logging_in() {
+        assert!(validate_login_username("me").is_ok());
+        assert!(validate_login_username("@me:example.org").is_ok());
+        match validate_login_username("@me") {
+            Err(error) => assert_eq!(error.code, ErrorCode::Invalid),
+            Ok(()) => panic!("an incomplete user ID passed"),
+        }
+    }
+
+    /// Needs a homeserver whose server name is not the host it is reached at,
+    /// like any `mt-hs` instance (server name `localhost`) reached at
+    /// `http://127.0.0.1:PORT`:
+    ///
+    /// ```text
+    /// mt-hs up login                   # prints HS=http://localhost:PORT
+    /// METEOR_TEST_HOMESERVER=http://127.0.0.1:PORT \
+    ///     cargo nextest run -p hub --run-ignored only -E 'test(/live_bare_username/)'
+    /// mt-hs down login
+    /// ```
+    #[tokio::test]
+    #[ignore = "needs METEOR_TEST_HOMESERVER from `mt-hs up`"]
+    async fn live_bare_username_logs_in_on_a_real_homeserver() {
+        let homeserver = match std::env::var("METEOR_TEST_HOMESERVER") {
+            Ok(url) => url,
+            Err(_) => panic!("set METEOR_TEST_HOMESERVER to a private homeserver from `mt-hs up`"),
+        };
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let dir = scratch_dir("bare-username-login");
+        configure_app_data_dir(dir.to_string_lossy().into_owned()).await;
+
+        let response = login(
+            homeserver.clone(),
+            "tpl1".to_owned(),
+            "tpl1-pass".to_owned(),
+        )
+        .await;
+        let user_id = CLIENT
+            .read()
+            .await
+            .as_ref()
+            .and_then(|client| client.user_id().map(|user_id| user_id.to_string()));
+        logout().await;
+        let wrong_password =
+            login(homeserver, "tpl1".to_owned(), "wrong password".to_owned()).await;
+        let _ = std::fs::remove_dir_all(&dir);
+
+        if let Some(error) = response.error {
+            panic!("login failed: {}", error.message);
+        }
+        assert_eq!(user_id.as_deref(), Some("@tpl1:localhost"));
+        assert_eq!(
+            wrong_password.error.map(|error| error.code),
+            Some(ErrorCode::Forbidden)
+        );
     }
 }
