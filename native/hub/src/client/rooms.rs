@@ -431,6 +431,25 @@ pub async fn leave_joined_room(room_id: &str) -> HubResult<()> {
     Ok(())
 }
 
+/// Sends the report without looking the room up locally: a declined invite's
+/// room may already be gone from the client, and reporting needs no
+/// membership.
+pub async fn report_room(room_id: &str, reason: &str) -> HubResult<()> {
+    let client = current_client().await?;
+    let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
+        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+    let request = matrix_sdk::ruma::api::client::room::report_room::v3::Request::new(
+        room_id,
+        reason.trim().to_owned(),
+    );
+
+    client
+        .send(request)
+        .await
+        .map(|_| ())
+        .map_err(|error| HubError::sdk("Failed to report room", &error))
+}
+
 pub async fn set_room_pinned(room_id: &str, is_pinned: bool) -> HubResult<()> {
     let client = current_client().await?;
     let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)

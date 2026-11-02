@@ -2990,6 +2990,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageReportFailed => 'Could not report message';
 
   @override
+  String roomReportTitle(String roomName) {
+    return 'Report $roomName?';
+  }
+
+  @override
+  String get roomReportExplanation =>
+      'This sends the room and your reason to your homeserver administrators.';
+
+  @override
+  String get roomReportReasonHint => 'Describe why this room is inappropriate';
+
+  @override
+  String get roomReportAlsoLeave => 'Also leave the room';
+
+  @override
+  String get roomReport => 'Report room';
+
+  @override
+  String get roomReported => 'Room reported';
+
+  @override
+  String get roomReportFailed => 'Could not report the room';
+
+  @override
   String get messageResendFailed => 'Could not resend message';
 
   @override

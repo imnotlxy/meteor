@@ -49,6 +49,12 @@ class _FakeNative extends MeteorNative {
   /// once with [roomName].
   final detailsNames = <Future<String>>[];
 
+  final reportCommands = <Map<String, Object?>>[];
+  NativeCommandResult reportResult = _succeeded;
+
+  /// Holds back the report answer until it completes.
+  Future<void>? reportGate;
+
   @override
   Stream<NativeEvent> get events => _events.stream;
 
@@ -69,6 +75,11 @@ class _FakeNative extends MeteorNative {
         name == 'remove_room_avatar') {
       profileCommands.add({'command': name, ...args});
       if (profileResults.isNotEmpty) return profileResults.removeAt(0);
+    }
+    if (name == 'report_room') {
+      reportCommands.add(args);
+      await reportGate;
+      return reportResult;
     }
     var detailsName = roomName;
     if (name == 'room_details') {
@@ -116,6 +127,14 @@ const _forbidden = NativeCommandResult(
   ok: false,
   error: 'Your power level does not allow sending m.room.topic in this room',
   errorCode: 'forbidden',
+  json: null,
+  bytes: null,
+);
+
+const _unrecognized = NativeCommandResult(
+  ok: false,
+  error: 'M_UNRECOGNIZED: Unrecognized request',
+  errorCode: 'unsupported',
   json: null,
   bytes: null,
 );
@@ -651,6 +670,133 @@ void main() {
 
       expect(_dialogAvatar(tester).avatarUrl, 'mxc://localhost/room');
       expect(find.textContaining("This is the room's avatar."), findsNothing);
+    });
+  });
+
+  group('report room', () {
+    Future<void> openReportDialog(WidgetTester tester) async {
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Report room'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Report room'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('sends the trimmed reason and confirms the report', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_app());
+      await openReportDialog(tester);
+
+      expect(find.text('Also leave the room'), findsNothing);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        '  spam  ',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Report'));
+      await tester.pumpAndSettle();
+
+      expect(native.reportCommands, [
+        {'roomId': _roomId, 'reason': 'spam'},
+      ]);
+      expect(find.text('Room reported'), findsOneWidget);
+      expect(find.byType(RoomDetailsPage), findsOneWidget);
+    });
+
+    testWidgets('stays open with progress until the server answers', (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      native.reportGate = gate.future;
+      await tester.pumpWidget(_app());
+      await openReportDialog(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Report'));
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Room reported'), findsOneWidget);
+    });
+
+    testWidgets('cancelling sends nothing', (tester) async {
+      await tester.pumpWidget(_app());
+      await openReportDialog(tester);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(native.reportCommands, isEmpty);
+      expect(find.text('Room reported'), findsNothing);
+    });
+
+    testWidgets('a server without room reports says so by its error code', (
+      tester,
+    ) async {
+      native.reportResult = _unrecognized;
+      await tester.pumpWidget(_app());
+      await openReportDialog(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Report'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text("Could not report the room: The server doesn't support this"),
+        findsOneWidget,
+      );
+      expect(find.text('Room reported'), findsNothing);
+    });
+
+    testWidgets('leaving as well closes the page and skips the second '
+        'confirmation', (tester) async {
+      final leaves = <bool>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => RoomDetailsPage(
+                    roomId: _roomId,
+                    roomName: 'Room',
+                    onLeaveRoom: ({bool confirmed = false}) =>
+                        leaves.add(confirmed),
+                  ),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await openReportDialog(tester);
+
+      await tester.tap(find.text('Also leave the room'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Report'));
+      await tester.pumpAndSettle();
+
+      expect(native.reportCommands, hasLength(1));
+      expect(leaves, [true]);
+      expect(find.byType(RoomDetailsPage), findsNothing);
     });
   });
 }

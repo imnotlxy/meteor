@@ -1904,6 +1904,20 @@
   "messageReportConfirm": "Report",
   "messageReported": "Message reported",
   "messageReportFailed": "Could not report message",
+  "roomReportTitle": "Report {roomName}?",
+  "@roomReportTitle": {
+    "placeholders": {
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
+  "roomReportExplanation": "This sends the room and your reason to your homeserver administrators.",
+  "roomReportReasonHint": "Describe why this room is inappropriate",
+  "roomReportAlsoLeave": "Also leave the room",
+  "roomReport": "Report room",
+  "roomReported": "Room reported",
+  "roomReportFailed": "Could not report the room",
   "messageResendFailed": "Could not resend message",
   "messageDiscardFailed": "Could not discard message",
   "messageDeleteFailed": "Could not delete message",

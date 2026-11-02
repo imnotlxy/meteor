@@ -93,6 +93,10 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RoomArgs = parse(args)?;
             client::leave_joined_room(&a.room_id).await.unit()
         }
+        "report_room" => {
+            let a: ReportRoomArgs = parse(args)?;
+            client::report_room(&a.room_id, &a.reason).await.unit()
+        }
         "set_room_pinned" => {
             let a: SetRoomPinnedArgs = parse(args)?;
             client::set_room_pinned(&a.room_id, a.is_pinned)
@@ -966,6 +970,13 @@ struct OAuthRedirectArgs {
 #[serde(rename_all = "camelCase")]
 struct RoomArgs {
     room_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportRoomArgs {
+    room_id: String,
+    reason: String,
 }
 
 #[derive(Deserialize)]

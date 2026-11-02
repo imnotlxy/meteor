@@ -23,6 +23,7 @@ import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
@@ -287,7 +288,8 @@ class _RoomListPageState extends State<RoomListPage> {
         timelineFactory: widget.timelineFactory,
         focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
         onBack: _closeSinglePaneInlineRoom,
-        onLeaveRoom: () => _leaveRoom(selectedRoom),
+        onLeaveRoom: ({bool confirmed = false}) =>
+            _leaveRoom(selectedRoom, confirmed: confirmed),
         isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
       ),
     );
@@ -473,7 +475,8 @@ class _RoomListPageState extends State<RoomListPage> {
       directUserId: selectedRoom.directUserId,
       timelineFactory: widget.timelineFactory,
       focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
-      onLeaveRoom: () => _leaveRoom(selectedRoom),
+      onLeaveRoom: ({bool confirmed = false}) =>
+          _leaveRoom(selectedRoom, confirmed: confirmed),
       isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
     );
   }
@@ -548,6 +551,7 @@ class _RoomListPageState extends State<RoomListPage> {
                 ? () => _rejectInvite(room.id)
                 : null,
             onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
+            onReportRoom: room.isInvited ? null : () => _reportRoom(room),
             isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
             isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
             isPinActionPending: _pendingPinRoomIds.contains(room.id),
@@ -617,14 +621,49 @@ class _RoomListPageState extends State<RoomListPage> {
     );
   }
 
+  Future<void> _reportRoom(RoomSummary room) async {
+    final outcome = await reportRoom(
+      context,
+      roomId: room.id,
+      roomName: room.name,
+      offerLeave: true,
+    );
+    if (!mounted || outcome == null || !outcome.leave) return;
+    await _leaveRoom(room, confirmed: true);
+  }
+
   Future<void> _leaveRoom(
     RoomSummary room, {
+    bool confirmed = false,
     bool popRoomRouteOnSuccess = false,
   }) async {
     if (_pendingLeaveRoomIds.contains(room.id)) {
       return;
     }
 
+    if (!confirmed && !await _confirmLeaveRoom(room)) {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _pendingLeaveRoomIds.add(room.id);
+      if (popRoomRouteOnSuccess) {
+        _leaveRoomRoutePopIds.add(room.id);
+      }
+    });
+    HubException? error;
+    try {
+      await Hub.leaveRoom(room.id);
+    } on HubException catch (exception) {
+      error = exception;
+    }
+    _handleLeaveRoomResponse(room.id, error: error);
+  }
+
+  Future<bool> _confirmLeaveRoom(RoomSummary room) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -642,24 +681,7 @@ class _RoomListPageState extends State<RoomListPage> {
         ],
       ),
     );
-
-    if (!mounted || confirmed != true) {
-      return;
-    }
-
-    setState(() {
-      _pendingLeaveRoomIds.add(room.id);
-      if (popRoomRouteOnSuccess) {
-        _leaveRoomRoutePopIds.add(room.id);
-      }
-    });
-    HubException? error;
-    try {
-      await Hub.leaveRoom(room.id);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    _handleLeaveRoomResponse(room.id, error: error);
+    return confirmed == true;
   }
 
   GlobalKey _responsiveChatRoomKeyFor(String roomId) {
@@ -781,8 +803,11 @@ class _RoomListPageState extends State<RoomListPage> {
                   onBack: () => Navigator.of(routeContext).pop(),
                   onEnterTwoPane: () =>
                       _moveRoomRouteToTwoPane(room.id, routeContext),
-                  onLeaveRoom: () =>
-                      _leaveRoom(room, popRoomRouteOnSuccess: true),
+                  onLeaveRoom: ({bool confirmed = false}) => _leaveRoom(
+                    room,
+                    confirmed: confirmed,
+                    popRoomRouteOnSuccess: true,
+                  ),
                   isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
                 ),
               ),
@@ -1614,6 +1639,7 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
   final VoidCallback? onLeaveRoom;
+  final VoidCallback? onReportRoom;
   final VoidCallback? onMuteToggle;
   final VoidCallback? onMarkUnreadToggle;
   final bool isInviteActionPending;
@@ -1632,6 +1658,7 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onAcceptInvite,
     this.onRejectInvite,
     this.onLeaveRoom,
+    this.onReportRoom,
     this.onMuteToggle,
     this.onMarkUnreadToggle,
     required this.isInviteActionPending,
@@ -1668,6 +1695,7 @@ class _SelectableRoomTile extends StatelessWidget {
           onAcceptInvite: onAcceptInvite,
           onRejectInvite: onRejectInvite,
           onLeaveRoom: onLeaveRoom,
+          onReportRoom: onReportRoom,
           onMuteToggle: onMuteToggle,
           onMarkUnreadToggle: onMarkUnreadToggle,
           isInviteActionPending: isInviteActionPending,

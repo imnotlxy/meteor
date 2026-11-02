@@ -33,6 +33,7 @@ class RoomTile extends StatelessWidget {
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
   final VoidCallback? onLeaveRoom;
+  final VoidCallback? onReportRoom;
   final VoidCallback? onMuteToggle;
 
   /// Toggles the manual unread mark; null hides the action, e.g. for the
@@ -54,6 +55,7 @@ class RoomTile extends StatelessWidget {
     this.onAcceptInvite,
     this.onRejectInvite,
     this.onLeaveRoom,
+    this.onReportRoom,
     this.onMuteToggle,
     this.onMarkUnreadToggle,
     this.isInviteActionPending = false,
@@ -109,6 +111,7 @@ class RoomTile extends StatelessWidget {
       onPinToggle: onPinToggle,
       onDirectToggle: room.canToggleDirect ? onDirectToggle : null,
       onLeaveRoom: onLeaveRoom,
+      onReportRoom: onReportRoom,
       isPinned: room.isPinned,
       isDirect: room.isDirect,
       isPinActionPending: isPinActionPending,
@@ -222,6 +225,7 @@ class ContextMenuRegion extends StatelessWidget {
   final VoidCallback onPinToggle;
   final VoidCallback? onDirectToggle;
   final VoidCallback? onLeaveRoom;
+  final VoidCallback? onReportRoom;
   final VoidCallback? onMuteToggle;
   final VoidCallback? onMarkUnreadToggle;
   final bool isPinned;
@@ -243,6 +247,7 @@ class ContextMenuRegion extends StatelessWidget {
     required this.onPinToggle,
     this.onDirectToggle,
     this.onLeaveRoom,
+    this.onReportRoom,
     this.onMuteToggle,
     this.onMarkUnreadToggle,
     required this.isPinned,
@@ -322,8 +327,16 @@ class ContextMenuRegion extends StatelessWidget {
                 ? l10n.roomTileRemoveUnreadMark
                 : l10n.roomTileMarkUnread,
           ),
-        if (onLeaveRoom != null) ...[
+        if (onLeaveRoom != null || onReportRoom != null)
           const PopupMenuDivider(),
+        if (onReportRoom != null)
+          PopDialogMenuItem<String>(
+            value: 'report',
+            icon: Icons.flag_outlined,
+            label: l10n.roomReport,
+            destructive: true,
+          ),
+        if (onLeaveRoom != null)
           PopDialogMenuItem<String>(
             value: 'leave',
             enabled: !isLeaveRoomPending,
@@ -333,7 +346,6 @@ class ContextMenuRegion extends StatelessWidget {
                 : l10n.roomTileLeaveRoom,
             destructive: true,
           ),
-        ],
       ],
     ).then((value) {
       switch (value) {
@@ -345,6 +357,8 @@ class ContextMenuRegion extends StatelessWidget {
           onMuteToggle?.call();
         case 'unread':
           onMarkUnreadToggle?.call();
+        case 'report':
+          onReportRoom?.call();
         case 'leave':
           onLeaveRoom?.call();
       }

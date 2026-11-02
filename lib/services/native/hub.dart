@@ -807,6 +807,13 @@ abstract final class Hub {
     'reason': reason,
   });
 
+  /// Reports the room itself, not a message in it, to the homeserver
+  /// administrators. The reason may be empty.
+  static Future<void> reportRoom({
+    required String roomId,
+    required String reason,
+  }) => _call('report_room', {'roomId': roomId, 'reason': reason});
+
   static Future<ForwardMessagesResult> forwardMessages({
     required String sourceRoomId,
     String? sourceThreadRootEventId,

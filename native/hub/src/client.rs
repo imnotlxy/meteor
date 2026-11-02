@@ -97,7 +97,7 @@ pub use room_members::{
 pub use room_profile::{remove_room_avatar, set_room_avatar, set_room_name, set_room_topic};
 pub use rooms::{
     accept_room_invite, create_direct_chat, create_group_room, current_room_list, get_room_details,
-    invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite,
+    invite_user_to_room, leave_joined_room, mark_room_as_read, reject_room_invite, report_room,
     set_my_room_nickname, set_room_direct, set_room_marked_unread, set_room_pinned,
 };
 pub use session::{

@@ -4989,6 +4989,48 @@ abstract class AppLocalizations {
   /// **'Could not report message'**
   String get messageReportFailed;
 
+  /// No description provided for @roomReportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Report {roomName}?'**
+  String roomReportTitle(String roomName);
+
+  /// No description provided for @roomReportExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'This sends the room and your reason to your homeserver administrators.'**
+  String get roomReportExplanation;
+
+  /// No description provided for @roomReportReasonHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Describe why this room is inappropriate'**
+  String get roomReportReasonHint;
+
+  /// No description provided for @roomReportAlsoLeave.
+  ///
+  /// In en, this message translates to:
+  /// **'Also leave the room'**
+  String get roomReportAlsoLeave;
+
+  /// No description provided for @roomReport.
+  ///
+  /// In en, this message translates to:
+  /// **'Report room'**
+  String get roomReport;
+
+  /// No description provided for @roomReported.
+  ///
+  /// In en, this message translates to:
+  /// **'Room reported'**
+  String get roomReported;
+
+  /// No description provided for @roomReportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not report the room'**
+  String get roomReportFailed;
+
   /// No description provided for @messageResendFailed.
   ///
   /// In en, this message translates to:

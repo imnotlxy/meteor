@@ -208,7 +208,7 @@ class ChatRoomPage extends StatefulWidget {
   final VoidCallback? onBack;
   final IconData backIcon;
   final VoidCallback? onEnterTwoPane;
-  final VoidCallback? onLeaveRoom;
+  final LeaveRoomCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
   final bool focusComposerOnOpen;
 
@@ -233,6 +233,10 @@ class ChatRoomPage extends StatefulWidget {
   @override
   State<ChatRoomPage> createState() => _ChatRoomPageState();
 }
+
+/// Leaves the room, asking first unless the user already [confirmed] it
+/// elsewhere, e.g. in the report dialog.
+typedef LeaveRoomCallback = void Function({bool confirmed});
 
 /// Creates the timelines a [ChatRoomPage] shows; tests substitute fakes.
 typedef ChatTimelineFactory = ChatTimelineSource Function(
@@ -686,8 +690,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void _openRoomDetails() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) =>
-            RoomDetailsPage(roomId: widget.roomId, roomName: _roomName),
+        builder: (context) => RoomDetailsPage(
+          roomId: widget.roomId,
+          roomName: _roomName,
+          onLeaveRoom: widget.onLeaveRoom,
+        ),
       ),
     );
   }

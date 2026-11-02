@@ -12,6 +12,7 @@ import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
 /// Hub page for a single room: shows room metadata, which users whose power
@@ -22,10 +23,15 @@ class RoomDetailsPage extends StatefulWidget {
   final String roomId;
   final String roomName;
 
+  /// Leaves the room once the user reported it and chose to leave too;
+  /// without it the report dialog does not offer leaving.
+  final LeaveRoomCallback? onLeaveRoom;
+
   const RoomDetailsPage({
     super.key,
     required this.roomId,
     required this.roomName,
+    this.onLeaveRoom,
   });
 
   @override
@@ -154,6 +160,19 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     if (mounted) unawaited(_requestDetails());
   }
 
+  Future<void> _reportRoom() async {
+    final onLeaveRoom = widget.onLeaveRoom;
+    final outcome = await reportRoom(
+      context,
+      roomId: widget.roomId,
+      roomName: widget.roomName,
+      offerLeave: onLeaveRoom != null,
+    );
+    if (!mounted || outcome == null || !outcome.leave) return;
+    Navigator.of(context).pop();
+    onLeaveRoom?.call(confirmed: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -227,6 +246,8 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             title: l10n.roomDetailsInviteUsers,
             onTap: _openInviteUsers,
           ),
+          const SizedBox(height: 20),
+          _ReportRoomTile(onTap: () => unawaited(_reportRoom())),
         ],
       ),
     );
@@ -575,6 +596,26 @@ class _NavigationTile extends StatelessWidget {
         title: Text(title),
         subtitle: subtitle == null ? null : Text(subtitle),
         trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _ReportRoomTile extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _ReportRoomTile({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return _SettingsCard(
+      child: ListTile(
+        leading: Icon(Icons.flag_outlined, color: colorScheme.error),
+        title: Text(context.l10n.roomReport),
+        textColor: colorScheme.error,
         onTap: onTap,
       ),
     );

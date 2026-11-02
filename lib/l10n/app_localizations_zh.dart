@@ -2990,6 +2990,30 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageReportFailed => 'Could not report message';
 
   @override
+  String roomReportTitle(String roomName) {
+    return 'Report $roomName?';
+  }
+
+  @override
+  String get roomReportExplanation =>
+      'This sends the room and your reason to your homeserver administrators.';
+
+  @override
+  String get roomReportReasonHint => 'Describe why this room is inappropriate';
+
+  @override
+  String get roomReportAlsoLeave => 'Also leave the room';
+
+  @override
+  String get roomReport => 'Report room';
+
+  @override
+  String get roomReported => 'Room reported';
+
+  @override
+  String get roomReportFailed => 'Could not report the room';
+
+  @override
   String get messageResendFailed => 'Could not resend message';
 
   @override
@@ -7449,6 +7473,29 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageReportFailed => '无法举报消息';
+
+  @override
+  String roomReportTitle(String roomName) {
+    return '要举报 $roomName 吗？';
+  }
+
+  @override
+  String get roomReportExplanation => '此房间及你填写的理由将发送给你所在主服务器的管理员。';
+
+  @override
+  String get roomReportReasonHint => '说明此房间为何不当';
+
+  @override
+  String get roomReportAlsoLeave => '同时退出房间';
+
+  @override
+  String get roomReport => '举报房间';
+
+  @override
+  String get roomReported => '已举报房间';
+
+  @override
+  String get roomReportFailed => '无法举报房间';
 
   @override
   String get messageResendFailed => '无法重新发送消息';
