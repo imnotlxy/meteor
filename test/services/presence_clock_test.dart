@@ -20,4 +20,23 @@ void main() {
     await tester.pump(const Duration(minutes: 5));
     expect(ticks, 3);
   });
+
+  testWidgets('PresenceClock stops when its last listener leaves during a '
+      'tick', (tester) async {
+    final clock = PresenceClock.instance;
+    void leaveOnTick() => clock.removeListener(leaveOnTick);
+    clock.addListener(leaveOnTick);
+    await tester.pump(const Duration(minutes: 1));
+
+    await tester.pump(const Duration(seconds: 30));
+    var ticks = 0;
+    void onTick() => ticks++;
+    clock.addListener(onTick);
+    await tester.pump(const Duration(seconds: 30));
+    expect(ticks, 0, reason: 'a new listener starts a fresh minute');
+    await tester.pump(const Duration(seconds: 30));
+    expect(ticks, 1);
+
+    clock.removeListener(onTick);
+  });
 }

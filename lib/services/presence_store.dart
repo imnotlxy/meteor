@@ -127,19 +127,24 @@ class PresenceClock extends ChangeNotifier
 
   Timer? _timer;
 
+  /// Counted rather than read from [hasListeners], which stays up while a
+  /// listener that removed itself during a notification is notified.
+  int _listeners = 0;
+
   @override
   DateTime get value => DateTime.now();
 
   @override
   void addListener(VoidCallback listener) {
     super.addListener(listener);
+    _listeners++;
     _timer ??= Timer.periodic(_interval, (_) => notifyListeners());
   }
 
   @override
   void removeListener(VoidCallback listener) {
     super.removeListener(listener);
-    if (!hasListeners) {
+    if (_listeners > 0 && --_listeners == 0) {
       _timer?.cancel();
       _timer = null;
     }
