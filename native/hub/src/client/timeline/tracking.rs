@@ -20,6 +20,7 @@ use crate::client::{
     redactions::resolve_redactions,
     rooms::push_room_summary_update,
     send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
+    spoilers::LocalEchoLease,
     timeline_projection::room_message_permissions,
     timeline_snapshot::{MessageListDiff, SnapshotItems},
     typing,
@@ -27,7 +28,10 @@ use crate::client::{
 use crate::dto::ChatMessageData;
 use crate::error::{HubError, HubResult};
 use futures_util::{StreamExt, stream::BoxStream};
-use matrix_sdk::{Client, ruma::OwnedEventId};
+use matrix_sdk::{
+    Client,
+    ruma::{OwnedEventId, RoomId},
+};
 use matrix_sdk_ui::timeline::{Timeline, TimelineReadReceiptTracking, TimelineUniqueId};
 use std::sync::{
     Arc,
@@ -43,12 +47,16 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct BuiltTimeline {
     pub(super) timeline: Arc<Timeline>,
     pub(super) handled_events: Arc<HandledEvents>,
+    pub(super) local_echoes: LocalEchoLease,
 }
 
 impl BuiltTimeline {
     async fn build(
+        room_id: &RoomId,
         builder: matrix_sdk_ui::timeline::TimelineBuilder,
     ) -> Result<Self, matrix_sdk_ui::timeline::Error> {
+        // Taken first: building loads the queued local echoes.
+        let local_echoes = LocalEchoLease::acquire(room_id);
         let handled_events = Arc::new(HandledEvents::default());
         let timeline = builder
             .event_filter(handled_events.filter())
@@ -57,6 +65,7 @@ impl BuiltTimeline {
         Ok(Self {
             timeline: Arc::new(timeline),
             handled_events,
+            local_echoes,
         })
     }
 }
@@ -77,7 +86,7 @@ pub(super) async fn build_timeline(
     if let Some(prefix) = internal_id_prefix {
         builder = builder.with_internal_id_prefix(prefix);
     }
-    BuiltTimeline::build(builder)
+    BuiltTimeline::build(&room_id, builder)
         .await
         .map_err(|error| HubError::sdk("Could not load the timeline", &error))
 }
@@ -86,8 +95,11 @@ pub(super) async fn build_timeline(
 pub(in crate::client) async fn track_live_timeline_for_test(
     room: &matrix_sdk::Room,
 ) -> Arc<RoomTimelineState> {
-    let built = match BuiltTimeline::build(matrix_sdk_ui::timeline::RoomExt::timeline_builder(room))
-        .await
+    let built = match BuiltTimeline::build(
+        room.room_id(),
+        matrix_sdk_ui::timeline::RoomExt::timeline_builder(room),
+    )
+    .await
     {
         Ok(built) => built,
         Err(error) => panic!("building the timeline failed: {error:?}"),
@@ -109,6 +121,7 @@ pub(super) async fn rehome_timeline(
     let built = BuiltTimeline {
         timeline: room_timeline.timeline.clone(),
         handled_events: room_timeline.handled_events.clone(),
+        local_echoes: LocalEchoLease::acquire(room_timeline.timeline.room().room_id()),
     };
     let state = track_timeline(built, target, Tracking::default()).await;
     if room_timeline.backwards_pagination.reached_start() {
@@ -176,6 +189,7 @@ pub(super) async fn track_timeline(
     let BuiltTimeline {
         timeline,
         handled_events,
+        local_echoes,
     } = built;
     let Tracking {
         inherited_ids,
@@ -401,6 +415,7 @@ pub(super) async fn track_timeline(
     let room_timeline = Arc::new(RoomTimelineState {
         timeline,
         handled_events,
+        _local_echoes: local_echoes,
         closed,
         messages,
         unable_to_decrypt_session_ids,
@@ -432,4 +447,37 @@ pub(super) async fn track_timeline(
         });
     }
     room_timeline
+}
+
+#[cfg(test)]
+mod tests {
+    use super::track_live_timeline_for_test;
+    use crate::client::{
+        spoilers::may_show_local_echoes,
+        test_homeserver::{ROOM_ID, synced_client, text_event},
+    };
+    use matrix_sdk::ruma::RoomId;
+    use serde_json::json;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_timeline_may_show_local_echoes_of_its_room_until_it_is_dropped() {
+        let client = synced_client(
+            vec![text_event("$a", "a", 1)],
+            || json!({ "chunk": [], "start": "p0" }),
+        )
+        .await;
+        let Some(room) = RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        else {
+            panic!("the synced room is missing");
+        };
+        assert!(!may_show_local_echoes(room.room_id()));
+
+        let room_timeline = track_live_timeline_for_test(&room).await;
+        assert!(may_show_local_echoes(room.room_id()));
+
+        drop(room_timeline);
+        assert!(!may_show_local_echoes(room.room_id()));
+    }
 }

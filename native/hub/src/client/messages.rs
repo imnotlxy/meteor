@@ -6,11 +6,11 @@ use super::{
         SHORTCODE_FIELD, is_image_reaction_key, remember_sent_shortcode, wire_shortcode,
     },
     send_queue::resume_room_send_queue,
-    session::current_client,
+    session::{check_session, current_client, current_session, issuing_session},
     spoilers::{
         MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, MediaSpoiler,
-        forget_pending_media_spoiler, media_spoiler_from_event_json,
-        remember_pending_media_spoiler,
+        forget_pending_media_spoiler_entry, media_spoiler_from_event_json,
+        pending_media_spoiler_enqueued, remember_pending_media_spoiler,
     },
     timeline::{TimelineTarget, ensure_timeline, try_ensure_timeline},
     transfers::{QueuedUpload, UploadUpdates, track_upload},
@@ -496,6 +496,7 @@ pub async fn send_room_spoiler_image(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     current_client().await?;
+    let session = issuing_session().unwrap_or_else(current_session);
     let bytes = source.load(&image.file_name).await?;
     let room_timeline = try_ensure_timeline(target).await?;
     let room = room_timeline.timeline.room();
@@ -552,16 +553,32 @@ pub async fn send_room_spoiler_image(
     let raw = serde_json::value::to_raw_value(&content)
         .map(Raw::from_json)
         .map_err(|error| error.to_string())?;
-    remember_pending_media_spoiler(media_uri.clone(), image.spoiler);
-    if let Err(error) = room
+    let spoiler = remember_pending_media_spoiler(
+        session,
+        room.room_id().to_owned(),
+        media_uri.clone(),
+        image.spoiler,
+    )?;
+    // Logout cleared the spoilers if it ended the session since, and the
+    // image must not be queued unmasked.
+    if let Err(error) = check_session(Some(session)) {
+        forget_pending_media_spoiler_entry(&media_uri, spoiler);
+        return Err(error);
+    }
+    match room
         .send_queue()
         .send_raw(raw, "m.room.message".to_owned())
         .await
     {
-        forget_pending_media_spoiler(&media_uri);
-        return Err(HubError::sdk("Failed to send image", &error));
+        Ok(_) => {
+            pending_media_spoiler_enqueued(&media_uri, spoiler);
+            Ok(())
+        }
+        Err(error) => {
+            forget_pending_media_spoiler_entry(&media_uri, spoiler);
+            Err(HubError::sdk("Failed to send image", &error))
+        }
     }
-    Ok(())
 }
 
 fn spoiler_image_content(

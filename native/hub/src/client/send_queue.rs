@@ -5,10 +5,14 @@
 //! bounded backoff retries it without waiting for sync to fail and recover
 //! first. Unrecoverable failures wedge the request and wait for the user.
 
+use super::spoilers::{
+    may_show_local_echoes, media_uri_of_content, on_send_queue_update, queued_media_spoilers,
+    reconcile_pending_media_spoilers,
+};
 use matrix_sdk::{
     Client, Room,
-    ruma::{OwnedRoomId, RoomId},
-    send_queue::{RoomSendQueueUpdate, SendQueueRoomError, SendQueueUpdate},
+    ruma::{OwnedRoomId, OwnedTransactionId, RoomId},
+    send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueRoomError, SendQueueUpdate},
 };
 use once_cell::sync::Lazy;
 use std::{collections::HashMap, sync::Arc};
@@ -114,7 +118,12 @@ impl ResumeSchedule {
 }
 
 /// Runs until `cancel` fires, i.e. for the lifetime of the logged-in session.
-pub(super) fn spawn_send_queue_resumer(client: Arc<Client>, cancel: CancellationToken) {
+/// Runs for `session`, the session `client` was installed in.
+pub(super) fn spawn_send_queue_resumer(
+    client: Arc<Client>,
+    session: u64,
+    cancel: CancellationToken,
+) {
     let send_queue = client.send_queue();
     send_queue.enable_upload_progress(true);
     let mut errors = send_queue.subscribe_errors();
@@ -157,17 +166,45 @@ pub(super) fn spawn_send_queue_resumer(client: Arc<Client>, cancel: Cancellation
                     notify_send_queue_pause_changed();
                 }
                 update = updates.recv() => match update {
-                    Ok(SendQueueUpdate {
-                        room_id,
-                        update: RoomSendQueueUpdate::SentEvent { .. },
-                    }) => schedule.on_sent(&room_id),
+                    Ok(SendQueueUpdate { room_id, update }) => {
+                        on_send_queue_update(session, &room_id, &update, may_show_local_echoes);
+                        if matches!(update, RoomSendQueueUpdate::SentEvent { .. }) {
+                            schedule.on_sent(&room_id);
+                        }
+                    }
                     // A missed `SentEvent` only keeps the backoff longer.
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Lagged(_)) => reconcile_media_spoilers(&client, session).await,
                     Err(RecvError::Closed) => break,
                 },
             }
         }
     });
+}
+
+/// Asks the send queues of the rooms with spoilers of events known to be
+/// queued which of those are still queued.
+async fn reconcile_media_spoilers(client: &Client, session: u64) {
+    for (room_id, sampled) in queued_media_spoilers(session) {
+        let Some(room) = client.get_room(&room_id) else {
+            continue;
+        };
+        let Ok((local_echoes, _)) = room.send_queue().subscribe().await else {
+            continue;
+        };
+        let still_queued: HashMap<String, OwnedTransactionId> = local_echoes
+            .into_iter()
+            .filter_map(|echo| match echo.content {
+                LocalEchoContent::Event {
+                    serialized_event, ..
+                } => Some((
+                    media_uri_of_content(serialized_event.raw().0)?,
+                    echo.transaction_id,
+                )),
+                _ => None,
+            })
+            .collect();
+        reconcile_pending_media_spoilers(&room_id, &sampled, &still_queued, may_show_local_echoes);
+    }
 }
 
 #[cfg(test)]

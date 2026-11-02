@@ -10,6 +10,7 @@ use super::{
         SessionValidity, classify_build_error, classify_refresh_error, classify_restore_error,
     },
     spaces::clear_space_state,
+    spoilers::clear_pending_media_spoilers,
     sync::{
         emit_current_sync_state, ensure_sliding_sync_supported, start_sync_service,
         stop_sync_service,
@@ -1243,7 +1244,7 @@ async fn run_session(client: Arc<Client>, session: u64) -> Result<(), String> {
     spawn_room_list_refresh_worker(client.clone(), cancel.clone());
     spawn_presence_batch_worker(session, cancel.clone());
     spawn_own_presence_heartbeat(client.clone(), cancel.clone());
-    spawn_send_queue_resumer(client.clone(), cancel.clone());
+    spawn_send_queue_resumer(client.clone(), session, cancel.clone());
     // Subscribed before the first sync request so a token revoked while the
     // app was closed cannot be reported before anyone listens.
     spawn_session_invalidation_listener(client.clone(), cancel.clone());
@@ -1335,6 +1336,7 @@ pub(super) fn running_client() -> Option<Arc<Client>> {
 fn forget_ended_sessions() {
     super::transfers::reset_for_new_session(current_session());
     clear_presence_state();
+    clear_pending_media_spoilers();
 }
 
 fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {

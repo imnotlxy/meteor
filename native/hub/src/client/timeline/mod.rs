@@ -152,6 +152,9 @@ fn is_room_timeline_key(room_id: &str, key: &str) -> bool {
 pub(super) struct RoomTimelineState {
     pub(super) timeline: Arc<Timeline>,
     handled_events: Arc<HandledEvents>,
+    /// Released when the state is dropped, which also stops the projection
+    /// from publishing anything more.
+    _local_echoes: crate::client::spoilers::LocalEchoLease,
     /// Cancelled once the timeline is dropped from the registry, or once the
     /// creation it came from is: ends the work it started, such as shortcode
     /// lookups and loading carried history back.
