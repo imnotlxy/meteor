@@ -23,6 +23,10 @@ class _FakeNative extends MeteorNative {
     _device('OTHER', isCurrentDevice: false),
   ];
 
+  /// Holds back the answers to the next device list queries in order, each
+  /// with the devices as they were when it was queried.
+  final listAnswers = <Completer<void>>[];
+
   @override
   Stream<NativeEvent> get events => _events.stream;
 
@@ -34,7 +38,11 @@ class _FakeNative extends MeteorNative {
   ]) async {
     switch (name) {
       case 'list_devices':
-        return _ok(devices);
+        final answer = _ok(devices);
+        if (listAnswers.isNotEmpty) {
+          await listAnswers.removeAt(0).future;
+        }
+        return answer;
       case 'delete_device':
         return _ok({'kind': 'passwordRequired'});
       case 'start_sas_verification':
@@ -200,5 +208,34 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('an older device list answering last does not bring back a '
+      'logged-out device', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const DevicesPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('OTHER'), findsOneWidget);
+
+    final older = Completer<void>();
+    final newer = Completer<void>();
+    native.listAnswers.addAll([older, newer]);
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pump();
+    native.devices = [_device('CURRENT', isCurrentDevice: true)];
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pump();
+
+    newer.complete();
+    await tester.pumpAndSettle();
+    older.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('OTHER'), findsNothing);
   });
 }

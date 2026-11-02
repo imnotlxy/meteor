@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/device_info.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/l10n/hub_errors.dart';
@@ -30,6 +31,10 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   final Set<String> _busyDeviceIds = {};
   final Set<String> _finishedFlowIds = {};
 
+  /// Resuming, finished verifications and device actions all reload, and an
+  /// older list answering last would bring back a logged-out device.
+  final RequestGeneration _deviceRequests = RequestGeneration();
+
   @override
   void initState() {
     super.initState();
@@ -53,15 +58,16 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadDevices() async {
+    final request = _deviceRequests.begin();
     try {
       final devices = await Hub.listDevices();
-      if (!mounted) return;
+      if (!mounted || !request.isCurrent) return;
       setState(() {
         _devices = devices;
         _loadError = null;
       });
     } on HubException catch (error) {
-      if (!mounted) return;
+      if (!mounted || !request.isCurrent) return;
       setState(() {
         _loadError = hubErrorMessage(
           context.l10n,
