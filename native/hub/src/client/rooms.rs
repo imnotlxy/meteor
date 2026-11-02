@@ -3,6 +3,7 @@
 use super::{
     drafts::room_draft_preview,
     notification_modes::{effective_notification_mode, session_notification_settings},
+    read_receipt_retries::{forget_failed_read_receipt, remember_failed_read_receipt},
     room_latest_message::build_last_message,
     room_profile::own_room_profile_permissions,
     room_upgrades::{room_upgrade_offer, room_version_links},
@@ -45,13 +46,10 @@ use matrix_sdk::{
     },
 };
 use once_cell::sync::Lazy;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, sync::Arc};
 use tokio::{
     sync::{Notify, RwLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -66,14 +64,6 @@ const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// as the room is closed.
 static LOCALLY_READ_EVENTS: Lazy<RwLock<HashMap<String, OwnedEventId>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
-
-/// Rooms whose latest read receipt failed to send. They are retried as sync
-/// responses arrive, so a room read while offline does not keep its unread
-/// badge after the user has left it.
-static FAILED_READ_RECEIPTS: Lazy<RwLock<HashSet<String>>> =
-    Lazy::new(|| RwLock::new(HashSet::new()));
-static LAST_READ_RECEIPT_RETRY: Mutex<Option<Instant>> = Mutex::new(None);
-const READ_RECEIPT_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 
 async fn build_room_list(client: &Arc<Client>) -> Vec<RoomSummaryData> {
     let mut rooms = Vec::new();
@@ -355,36 +345,31 @@ async fn own_read_receipt_covers(room: &Room, event_id: &OwnedEventId) -> bool {
 
 pub(super) async fn clear_locally_read_events() {
     LOCALLY_READ_EVENTS.write().await.clear();
-    FAILED_READ_RECEIPTS.write().await.clear();
     forget_unread_mark_writes().await;
 }
 
 /// Sends a read receipt for the room's latest event. The room only counts as
 /// read locally once the server accepted it; on failure it is remembered for
-/// `retry_failed_read_receipts`.
+/// [`retry_failed_read_receipts`].
+///
+/// [`retry_failed_read_receipts`]: super::read_receipt_retries::retry_failed_read_receipts
 pub async fn mark_room_as_read(room_id: &str) -> HubResult<()> {
     let room_timeline = try_ensure_timeline(TimelineTarget::room(room_id)).await?;
 
     let latest_event_id = room_timeline.timeline.latest_event_id().await;
     let room = room_timeline.timeline.room();
     if let Err(error) = room_timeline.timeline.mark_as_read(ReceiptType::Read).await {
-        FAILED_READ_RECEIPTS
-            .write()
-            .await
-            .insert(room_id.to_owned());
+        remember_failed_read_receipt(room_id, || room.state() == RoomState::Joined);
         return Err(HubError::sdk("Failed to send read receipt", &error));
     }
     // Receipts of the main timeline target the main thread, which the SDK
     // does not count as reading the room, so it leaves the flag set.
     if let Err(error) = write_unread_mark(room, false).await {
-        FAILED_READ_RECEIPTS
-            .write()
-            .await
-            .insert(room_id.to_owned());
+        remember_failed_read_receipt(room_id, || room.state() == RoomState::Joined);
         return Err(error);
     }
 
-    FAILED_READ_RECEIPTS.write().await.remove(room_id);
+    forget_failed_read_receipt(room_id);
     if let Some(event_id) = latest_event_id {
         LOCALLY_READ_EVENTS
             .write()
@@ -393,37 +378,6 @@ pub async fn mark_room_as_read(room_id: &str) -> HubResult<()> {
     }
     push_room_summary_update(room_id).await;
     Ok(())
-}
-
-/// Resends read receipts that failed earlier, at most every
-/// `READ_RECEIPT_RETRY_INTERVAL` unless sync just recovered from a failure.
-/// Rooms that fail again stay in the set for the next call.
-pub(super) fn retry_failed_read_receipts(sync_recovered: bool) {
-    tokio::spawn(async move {
-        let room_ids = FAILED_READ_RECEIPTS
-            .read()
-            .await
-            .iter()
-            .cloned()
-            .collect::<Vec<_>>();
-        if room_ids.is_empty() {
-            return;
-        }
-        {
-            let mut last_retry = LAST_READ_RECEIPT_RETRY
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !sync_recovered
-                && last_retry.is_some_and(|at| at.elapsed() < READ_RECEIPT_RETRY_INTERVAL)
-            {
-                return;
-            }
-            *last_retry = Some(Instant::now());
-        }
-        for room_id in room_ids {
-            let _ = mark_room_as_read(&room_id).await;
-        }
-    });
 }
 
 pub async fn accept_room_invite(room_id: &str) -> HubResult<()> {

@@ -4,6 +4,7 @@ use super::{
     identity_warnings::spawn_identity_changes_listener,
     notification_modes::{clear_notification_settings, start_notification_settings},
     presence::{clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker},
+    read_receipt_retries::spawn_read_receipt_retry_worker,
     rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     send_queue::spawn_send_queue_resumer,
     session_validity::{
@@ -1243,6 +1244,7 @@ async fn run_session(client: Arc<Client>, session: u64) -> Result<(), String> {
 
     spawn_room_list_refresh_worker(client.clone(), cancel.clone());
     spawn_presence_batch_worker(session, cancel.clone());
+    spawn_read_receipt_retry_worker(session, cancel.clone());
     spawn_own_presence_heartbeat(client.clone(), cancel.clone());
     spawn_send_queue_resumer(client.clone(), session, cancel.clone());
     // Subscribed before the first sync request so a token revoked while the
@@ -1337,6 +1339,7 @@ fn forget_ended_sessions() {
     super::transfers::reset_for_new_session(current_session());
     clear_presence_state();
     clear_pending_media_spoilers();
+    super::read_receipt_retries::clear_failed_read_receipts();
 }
 
 fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {

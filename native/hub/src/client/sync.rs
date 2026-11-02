@@ -10,9 +10,10 @@
 use super::{
     describe_error,
     discovery::emit_own_membership_changes,
+    read_receipt_retries::{forget_failed_read_receipts_of_left_rooms, retry_failed_read_receipts},
     room_members::forget_changed_members,
     room_profile::emit_room_details_changes,
-    rooms::{request_room_list_refresh, retry_failed_read_receipts},
+    rooms::request_room_list_refresh,
     root_cause,
     send_queue::resume_all_send_queues,
     session::{check_issuing_session, current_session},
@@ -311,6 +312,9 @@ fn spawn_room_update_listener(
                         forget_changed_members(&client, &updates);
                         emit_room_details_changes(&updates);
                         emit_own_membership_changes(&client, &updates);
+                        forget_failed_read_receipts_of_left_rooms(
+                            updates.left.keys().map(AsRef::as_ref),
+                        );
                         request_room_list_refresh();
                         retry_failed_read_receipts(false);
                     }
