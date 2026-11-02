@@ -11,6 +11,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_timeline.dart';
 
@@ -23,6 +24,19 @@ const _ownEventId = r'$mine';
 /// Answers hub commands with an empty success and keeps drafts in memory per
 /// slot. Each `send_message` and `edit_message` call fails once its entry in
 /// [sendCalls] or [editCalls] is completed; draft loads wait for [loadGate].
+/// Pastes are only wired up where attachment transfer is supported, so the
+/// edit test pretends it is on every host.
+class _SupportedTransfer implements AttachmentTransfer {
+  @override
+  bool get isSupported => true;
+
+  @override
+  Stream<AttachmentDragEvent> get drags => const Stream.empty();
+
+  @override
+  Future<ClipboardAttachment> readClipboard() => throw UnimplementedError();
+}
+
 class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
 
@@ -284,6 +298,22 @@ void main() {
     expect(find.text('Editing message'), findsNothing);
     expect(native.draftIn('edit'), isNull);
     expect(native.draftIn('message')?['plainText'], 'half written');
+  });
+
+  testWidgets('typing right after picking Edit in the message menu reaches '
+      'the composer', (tester) async {
+    AttachmentTransfer.instanceForTesting = _SupportedTransfer();
+    addTearDown(() => AttachmentTransfer.instanceForTesting = null);
+    final native = _FakeNative();
+    await _openRoom(tester, native, platform: TargetPlatform.linux);
+
+    await _startEditingOwnMessage(tester);
+    // Unlike tester.enterText, this does not tap the field, which would
+    // reconnect it to the text input on its own.
+    tester.testTextInput.enterText('original, fixed');
+    await tester.pump();
+
+    expect(_composerText(tester), 'original, fixed');
   });
 
   testWidgets('a failed edit takes over an idle composer as an edit', (

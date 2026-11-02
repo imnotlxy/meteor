@@ -19,11 +19,14 @@ class AttachmentPasteActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final onPasteAttachments = this.onPasteAttachments;
-    if (onPasteAttachments == null) {
-      return child;
-    }
+    // The Actions stays even without a handler: dropping it would remount a
+    // focused text field, whose new state never opens a text input
+    // connection, so typed characters would be lost.
     return Actions(
-      actions: {PasteTextIntent: _AttachmentPasteAction(onPasteAttachments)},
+      actions: {
+        if (onPasteAttachments != null)
+          PasteTextIntent: _AttachmentPasteAction(onPasteAttachments),
+      },
       child: child,
     );
   }

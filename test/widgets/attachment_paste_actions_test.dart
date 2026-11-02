@@ -109,4 +109,29 @@ void main() {
 
     expect(controller.text, 'draft x');
   });
+
+  testWidgets('typing still reaches the field after the handler goes away', (
+    tester,
+  ) async {
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    Widget field({required bool canPasteAttachments}) => MaterialApp(
+      home: Scaffold(
+        body: AttachmentPasteActions(
+          onPasteAttachments: canPasteAttachments ? () async => false : null,
+          child: TextField(controller: controller, focusNode: focusNode),
+        ),
+      ),
+    );
+    await tester.pumpWidget(field(canPasteAttachments: true));
+    focusNode.requestFocus();
+    await tester.pump();
+
+    await tester.pumpWidget(field(canPasteAttachments: false));
+    tester.testTextInput.enterText('typed');
+    await tester.pump();
+
+    expect(focusNode.hasFocus, isTrue);
+    expect(controller.text, 'typed');
+  });
 }
