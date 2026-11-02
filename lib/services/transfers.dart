@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/transfer.dart';
+import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Every attachment upload and download of the signed-in account.
@@ -39,13 +40,20 @@ class TransferStore extends ChangeNotifier {
   }
 
   /// Picks up transfers that started before this isolate, e.g. after a hot
-  /// restart.
+  /// restart. Rust can answer just before a logout and Dart hear of the
+  /// logout first, so an answer for an account that has signed out since is
+  /// dropped.
   Future<void> reload() async {
+    final session = AccountSession.current;
+    final List<Transfer> transfers;
     try {
-      final transfers = await Hub.transfers();
-      transfers.forEach(apply);
+      transfers = await Hub.transfers();
     } on HubException {
       // Signed out: there is nothing to list.
+      return;
+    }
+    if (session.isCurrent) {
+      transfers.forEach(apply);
     }
   }
 
