@@ -6,6 +6,10 @@ enum _ImageEditorTool { pan, doodle, mosaic, crop }
 
 enum _ImageEditorAction { apply, save }
 
+/// What the editor is busy with. Every phase but [idle] works on the base
+/// image, so no edit may start until it ends.
+enum _EditorPhase { loading, idle, transforming, restoringHistory, completing }
+
 enum _CropDragTarget {
   none,
   move,
@@ -206,9 +210,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   int _nextBaseImageRevision = 1;
   int _activePointerCount = 0;
   int? _activeDoodlePointer;
-  bool _isBusy = true;
-  bool _isRestoringHistory = false;
-  bool _isCompleting = false;
+  _EditorPhase _phase = _EditorPhase.loading;
   bool _viewportNeedsFit = true;
 
   @override
@@ -237,7 +239,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     _cropRect = _fullImageRect(image);
     _pushSnapshot(widget.bytes, const <_EditorStroke>[]);
     setState(() {
-      _isBusy = false;
+      _phase = _EditorPhase.idle;
       _viewportNeedsFit = true;
     });
   }
@@ -250,7 +252,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     return _history[_historyIndex].id != 0;
   }
 
-  bool get _isInteractionLocked => _isBusy || _isRestoringHistory;
+  bool get _isInteractionLocked => _phase != _EditorPhase.idle;
 
   bool get _canUndo => _historyIndex > 0 && !_isInteractionLocked;
 
@@ -260,10 +262,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
       !_isInteractionLocked;
 
   bool get _canComplete {
-    return !_isInteractionLocked &&
-        !_isCompleting &&
-        _baseImage != null &&
-        _baseBytes != null;
+    return !_isInteractionLocked && _baseImage != null && _baseBytes != null;
   }
 
   _ImageEditorAction get _completionAction {
@@ -318,7 +317,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     }
 
     setState(() {
-      _isCompleting = true;
+      _phase = _EditorPhase.completing;
     });
 
     try {
@@ -346,7 +345,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         kind: ErrorVisibility.essential,
       );
       setState(() {
-        _isCompleting = false;
+        _phase = _EditorPhase.idle;
       });
     }
   }
@@ -370,7 +369,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   Future<void> _loadSnapshot(int index) async {
     final snapshot = _history[index];
     setState(() {
-      _isRestoringHistory = true;
+      _phase = _EditorPhase.restoringHistory;
     });
 
     ui.Image? decodedImage;
@@ -407,7 +406,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         _lastCropPoint = null;
         _activeDoodlePointer = null;
         _activePointerCount = 0;
-        _isRestoringHistory = false;
+        _phase = _EditorPhase.idle;
       });
     } catch (error) {
       decodedImage?.dispose();
@@ -420,7 +419,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         details: '$error',
       );
       setState(() {
-        _isRestoringHistory = false;
+        _phase = _EditorPhase.idle;
       });
     }
   }
@@ -461,12 +460,12 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
   Future<void> _commitRasterTransform(
     Future<ui.Image> Function(ui.Image image) transform,
   ) async {
-    if (_isBusy || _baseImage == null) {
+    if (_isInteractionLocked || _baseImage == null) {
       return;
     }
 
     setState(() {
-      _isBusy = true;
+      _phase = _EditorPhase.transforming;
     });
 
     ui.Image? renderedImage;
@@ -488,7 +487,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         _strokes = const <_EditorStroke>[];
         _activeStroke = null;
         _cropRect = _fullImageRect(_baseImage!);
-        _isBusy = false;
+        _phase = _EditorPhase.idle;
         _viewportNeedsFit = true;
       });
     } catch (error) {
@@ -501,7 +500,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         details: '$error',
       );
       setState(() {
-        _isBusy = false;
+        _phase = _EditorPhase.idle;
       });
     } finally {
       renderedImage?.dispose();
@@ -511,7 +510,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
 
   Future<void> _applyCrop() async {
     final cropRect = _normalizedCropRect();
-    if (_isBusy || _baseImage == null || cropRect == null) {
+    if (_isInteractionLocked || _baseImage == null || cropRect == null) {
       return;
     }
 
@@ -525,7 +524,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
     }
 
     setState(() {
-      _isBusy = true;
+      _phase = _EditorPhase.transforming;
     });
 
     try {
@@ -543,7 +542,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         _strokes = const <_EditorStroke>[];
         _activeStroke = null;
         _cropRect = _fullImageRect(croppedImage);
-        _isBusy = false;
+        _phase = _EditorPhase.idle;
         _viewportNeedsFit = true;
       });
     } catch (error) {
@@ -556,7 +555,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
         details: '$error',
       );
       setState(() {
-        _isBusy = false;
+        _phase = _EditorPhase.idle;
       });
     }
   }
@@ -1280,7 +1279,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
                 onComplete: _canComplete ? _complete : null,
                 completionIcon: _completionIcon,
                 completionLabel: _completionLabel,
-                isCompleting: _isCompleting,
+                isCompleting: _phase == _EditorPhase.completing,
               ),
             ),
             PositionedDirectional(
@@ -1320,7 +1319,7 @@ class _ImageEditorPageState extends State<_ImageEditorPage> {
                 onFitToViewport: _zoomToFit,
               ),
             ),
-            if (_isBusy && image != null)
+            if (_phase == _EditorPhase.transforming)
               Positioned.fill(
                 child: ColoredBox(
                   color: colorScheme.scrim.withValues(alpha: 0.28),
@@ -1847,3 +1846,10 @@ class _EditorToolButton extends StatelessWidget {
     );
   }
 }
+
+@visibleForTesting
+Widget imageEditorPageForTesting({required Uint8List bytes}) =>
+    _ImageEditorPage(
+      bytes: bytes,
+      entryPoint: _ImageEditorEntryPoint.attachment,
+    );
