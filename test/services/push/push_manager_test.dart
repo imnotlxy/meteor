@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/push/disabled_push_provider.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
+import 'package:meteor/services/push/push_registration_store.dart';
 
 /// Hands out the launch notification once, the way
 /// `FirebaseMessaging.getInitialMessage` does on a cold start.
@@ -41,6 +45,16 @@ class _LaunchedFromPushProvider implements PushProvider {
   Future<void> stop() async {}
 }
 
+/// Already holds a transport token, like FCM after its first launch.
+class _RegisteredProvider extends _LaunchedFromPushProvider {
+  _RegisteredProvider(this.endpoint) : super(null);
+
+  final PushEndpoint endpoint;
+
+  @override
+  Future<PushEndpoint?> currentEndpoint() async => endpoint;
+}
+
 /// Hands out the launch notification only once [launchRoomId] completes,
 /// like `getInitialMessage` waiting on a slow Firebase initialization.
 class _SlowLaunchProvider extends _LaunchedFromPushProvider {
@@ -51,6 +65,67 @@ class _SlowLaunchProvider extends _LaunchedFromPushProvider {
   @override
   Future<String?> takeLaunchRoomId() => launchRoomId.future;
 }
+
+/// Finishes [start] only once [started] completes, like FCM waiting on the
+/// permission prompt, and records its lifecycle calls.
+class _SlowStartProvider extends _RegisteredProvider {
+  _SlowStartProvider(super.endpoint);
+
+  final Completer<void> started = Completer<void>();
+  final List<String> calls = [];
+
+  @override
+  Future<void> start() async {
+    calls.add('start');
+    await started.future;
+    calls.add('started');
+  }
+
+  @override
+  Future<void> stop() async {
+    calls.add('stop');
+  }
+}
+
+/// Records the pusher commands sent to Rust.
+class _PusherNative extends MeteorNative {
+  _PusherNative() : super.forTesting();
+
+  final List<String> commands = [];
+
+  @override
+  Stream<NativeEvent> get events => const Stream.empty();
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    commands.add('$name ${args['pushkey']}');
+    return NativeCommandResult(ok: true, error: null, json: null, bytes: null);
+  }
+}
+
+/// Finds [stored] only once [loaded] completes, like a slow disk.
+class _SlowStore extends PushRegistrationStore {
+  _SlowStore(String dataDir, this.stored) : super(dataDir: dataDir);
+
+  final PushRegistration stored;
+  final Completer<void> loaded = Completer<void>();
+
+  @override
+  Future<PushRegistration?> load() async {
+    await loaded.future;
+    return stored;
+  }
+}
+
+PushEndpoint _endpoint(String pushkey) => PushEndpoint(
+  pushkey: pushkey,
+  appId: 'cc.lxy.meteor',
+  gatewayUrl: 'https://push.example.org/_matrix/push/v1/notify',
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -156,4 +231,70 @@ void main() {
       expect(openedRoomIds, isEmpty);
     },
   );
+
+  test('stops a provider disposed while it was still starting', () async {
+    final native = _PusherNative();
+    MeteorNative.instanceForTesting = native;
+    addTearDown(() => MeteorNative.instanceForTesting = null);
+    final provider = _SlowStartProvider(_endpoint('token'));
+    final manager = PushManager.forTesting(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      dataDir: dataDir.path,
+      createProvider: (kind) => switch (kind) {
+        PushProviderKind.fcm => provider,
+        PushProviderKind.disabled => DisabledPushProvider(),
+      },
+    );
+
+    unawaited(manager.start());
+    manager.setAuthenticated(true);
+    await pumpEventQueue();
+    expect(provider.calls, ['start']);
+
+    manager.dispose();
+    provider.started.complete();
+    await pumpEventQueue();
+
+    expect(provider.calls, ['start', 'stop', 'started', 'stop']);
+    expect(native.commands, isEmpty);
+  });
+
+  test('registers no pusher before the stored one is loaded', () async {
+    final native = _PusherNative();
+    MeteorNative.instanceForTesting = native;
+    addTearDown(() => MeteorNative.instanceForTesting = null);
+    final store = _SlowStore(
+      dataDir.path,
+      PushRegistration(
+        providerId: PushProviderKind.fcm.id,
+        endpoint: _endpoint('old-token'),
+      ),
+    );
+    final manager = PushManager.forTesting(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      dataDir: dataDir.path,
+      store: store,
+      createProvider: (kind) => switch (kind) {
+        PushProviderKind.fcm => _RegisteredProvider(_endpoint('new-token')),
+        PushProviderKind.disabled => DisabledPushProvider(),
+      },
+    );
+    addTearDown(manager.dispose);
+
+    final started = manager.start();
+    manager.setAuthenticated(true);
+    await pumpEventQueue();
+    expect(native.commands, isEmpty);
+
+    store.loaded.complete();
+    await started;
+    await pumpEventQueue();
+
+    expect(native.commands.take(2), [
+      'set_pusher new-token',
+      'delete_pusher old-token',
+    ]);
+  });
 }

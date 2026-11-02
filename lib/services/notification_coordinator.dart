@@ -44,6 +44,8 @@ class NotificationCoordinator {
   bool get isAuthenticated => _isAuthenticated;
   String? get activeRoomId => _activeRoomId;
 
+  /// Subscribes before awaiting anything, so a [stop] while the plugin is
+  /// still initializing cancels every subscription this call made.
   Future<void> start() async {
     if (_started) {
       return;
@@ -51,11 +53,11 @@ class NotificationCoordinator {
     _started = true;
 
     _tapSubscription = _notifications.onNotificationTapped.listen(_taps.open);
-    await _notifications.init();
     _settings.addListener(_applyNotificationLanguage);
     _applyNotificationLanguage();
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
+    await _notifications.init();
   }
 
   Future<void> stop() async {
@@ -67,13 +69,21 @@ class NotificationCoordinator {
     _snapshots.clear();
     _pendingReadRoomIds.clear();
     NotificationAvatarLoader.instance.clear();
-    await _roomListSubscription?.cancel();
-    await _roomSummarySubscription?.cancel();
-    await _tapSubscription?.cancel();
+    // Taken synchronously so a start() during the awaits below keeps the
+    // subscriptions it makes.
+    final subscriptions = [
+      _roomListSubscription,
+      _roomSummarySubscription,
+      _tapSubscription,
+    ];
     _roomListSubscription = null;
     _roomSummarySubscription = null;
     _tapSubscription = null;
-    await _notifications.cancelAll();
+    await Future.wait([
+      for (final subscription in subscriptions)
+        if (subscription != null) subscription.cancel(),
+      _notifications.cancelAll(),
+    ]);
   }
 
   void setAuthenticated(bool authenticated) {

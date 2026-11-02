@@ -52,6 +52,7 @@ class _FakeNotificationService implements NotificationService {
   final Future<void>? initGate;
   final List<_ShownMessage> shown = [];
   final List<String> cancelledRoomIds = [];
+  final List<String> localeNames = [];
   final StreamController<String> _tappedRoomIds = StreamController.broadcast();
 
   @override
@@ -70,7 +71,9 @@ class _FakeNotificationService implements NotificationService {
   Future<bool> requestPermission() async => true;
 
   @override
-  Future<void> setLocalizations(AppLocalizations l10n) async {}
+  Future<void> setLocalizations(AppLocalizations l10n) async {
+    localeNames.add(l10n.localeName);
+  }
 
   @override
   Future<void> showMessage({
@@ -451,6 +454,25 @@ void main() {
       );
       expect(notifications.shown.single.body, isNot(contains(':')));
     });
+  });
+
+  test('a stop while starting leaves nothing subscribed', () async {
+    final initGate = Completer<void>();
+    final service = _FakeNotificationService(initGate: initGate.future);
+    final stopped = NotificationCoordinator(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      notificationService: service,
+    );
+
+    final started = stopped.start();
+    await stopped.stop();
+    initGate.complete();
+    await started;
+    service.localeNames.clear();
+    await settings.setLanguage(AppLanguage.simplifiedChinese);
+
+    expect(service.localeNames, isEmpty);
   });
 
   group('cold-launch notification tap', () {

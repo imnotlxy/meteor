@@ -36,10 +36,11 @@ class PushManager {
     required NotificationTapRouter taps,
     required String dataDir,
     required PushProvider Function(PushProviderKind kind) createProvider,
+    PushRegistrationStore? store,
   }) : this._(
          settings,
          taps,
-         PushRegistrationStore(dataDir: dataDir),
+         store ?? PushRegistrationStore(dataDir: dataDir),
          createProvider,
        );
 
@@ -73,14 +74,17 @@ class PushManager {
   Timer? _retryTimer;
   int _retryAttempt = 0;
 
-  Future<void> start() async {
-    if (_started) {
-      return;
+  /// Loading the stored registration is the first queued step, so a
+  /// reconcile triggered by [setAuthenticated] or a settings change always
+  /// sees it and never registers a pusher the load then overwrites.
+  Future<void> start() {
+    if (_started || _disposed) {
+      return Future.value();
     }
     _started = true;
-    _registration = await _store.load();
     _settings.addListener(_handleSettingsChanged);
-    _enqueue(_reconcile);
+    _enqueue(_loadRegistration);
+    return _enqueue(_reconcile);
   }
 
   void setAuthenticated(bool authenticated) {
@@ -88,7 +92,9 @@ class PushManager {
       return;
     }
     _authenticated = authenticated;
-    _enqueue(_reconcile);
+    if (_started) {
+      _enqueue(_reconcile);
+    }
   }
 
   /// Removes the pusher while the access token is still valid, so this device
@@ -139,6 +145,16 @@ class PushManager {
     return next;
   }
 
+  Future<void> _loadRegistration() async {
+    final session = _session;
+    final registration = await _store.load();
+    if (session == _session) {
+      _registration = registration;
+    }
+  }
+
+  /// [dispose] does not wait for a reconcile in flight, so it checks after
+  /// every step whether it may still start or subscribe to anything.
   Future<void> _reconcile() async {
     _retryTimer?.cancel();
     final desiredKind = _settings.pushProviderKind;
@@ -146,22 +162,33 @@ class PushManager {
     if (_providerKind != desiredKind) {
       await _switchProvider(desiredKind);
     }
+    if (_disposed) {
+      return;
+    }
     _listenToProvider();
     await _takeLaunchTap();
-    if (!_authenticated) {
+    if (!_authenticated || _disposed) {
       return;
     }
     if (_registration != null && _registration!.providerId != desiredKind.id) {
       await _deleteRegistration();
     }
-    if (desiredKind == PushProviderKind.disabled) {
+    if (desiredKind == PushProviderKind.disabled || _disposed) {
       return;
     }
 
-    await _provider.start();
-    final endpoint = await _provider.currentEndpoint();
-    if (endpoint == null) {
-      // The provider will emit through `endpointChanges` once it has one.
+    final provider = _provider;
+    await provider.start();
+    if (_disposed) {
+      // dispose() stopped the provider before this start finished, so whatever
+      // the start set up afterwards is still running.
+      await provider.stop();
+      return;
+    }
+    final endpoint = await provider.currentEndpoint();
+    if (endpoint == null || _disposed) {
+      // Without an endpoint yet, the provider will emit through
+      // `endpointChanges` once it has one.
       return;
     }
     await _register(endpoint);
@@ -193,6 +220,9 @@ class PushManager {
     }
     await previous.invalidateEndpoint();
     await previous.stop();
+    if (_disposed) {
+      return;
+    }
 
     _provider = _providerFor(kind);
     _providerKind = kind;
@@ -214,7 +244,7 @@ class PushManager {
   }
 
   Future<void> _register(PushEndpoint endpoint) async {
-    if (!_authenticated) {
+    if (!_authenticated || _disposed) {
       return;
     }
     final session = _session;
