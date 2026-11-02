@@ -30,37 +30,46 @@ use matrix_sdk_ui::timeline::{
 };
 use once_cell::sync::Lazy;
 use std::{collections::HashMap, sync::Arc};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 /// Kept per room so "load more" continues from the previous page, and so the
 /// service's live updates keep reply counts fresh between refreshes.
-static THREAD_LISTS: Lazy<RwLock<HashMap<String, Arc<ThreadListService>>>> =
+static THREAD_LISTS: Lazy<RwLock<HashMap<String, Arc<RoomThreadList>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
+
+struct RoomThreadList {
+    service: ThreadListService,
+    /// `ThreadListService::paginate` returns at once while another page is
+    /// loading, and `reset` clears the items another request is about to
+    /// read, so overlapping requests would answer with an empty or partial
+    /// list. Each request holds this from reset to reading the items.
+    requests: Mutex<()>,
+}
 
 /// Returns the room's threads in the homeserver's order (by latest activity
 /// per the spec). Without `load_more` the list is reloaded from the start.
 pub async fn room_threads(room_id: &str, load_more: bool) -> HubResult<RoomThreadsPageData> {
     let room = joined_room(room_id).await?;
-    let service = thread_list_service(&room).await;
-    if !load_more {
-        service.reset().await;
-    }
-    service
-        .paginate()
-        .await
-        .map_err(|error| HubError::sdk("Failed to load threads", &error))?;
-
-    let threads = join_all(
+    let thread_list = room_thread_list(&room).await;
+    let (items, end_reached) = {
+        let _request = thread_list.requests.lock().await;
+        let service = &thread_list.service;
+        if !load_more {
+            service.reset().await;
+        }
         service
-            .items()
-            .into_iter()
-            .map(|item| room_thread_data(&room, item)),
-    )
-    .await;
-    let end_reached = matches!(
-        service.pagination_state(),
-        ThreadListPaginationState::Idle { end_reached: true }
-    );
+            .paginate()
+            .await
+            .map_err(|error| HubError::sdk("Failed to load threads", &error))?;
+        let end_reached = matches!(
+            service.pagination_state(),
+            ThreadListPaginationState::Idle { end_reached: true }
+        );
+        (service.items(), end_reached)
+    };
+    // Filling in missing replies goes to the network, which the next request
+    // need not wait for.
+    let threads = join_all(items.into_iter().map(|item| room_thread_data(&room, item))).await;
     Ok(RoomThreadsPageData {
         threads,
         end_reached,
@@ -92,7 +101,7 @@ async fn joined_room(room_id: &str) -> HubResult<Room> {
         .ok_or_else(|| HubError::not_found("Room is not available"))
 }
 
-async fn thread_list_service(room: &Room) -> Arc<ThreadListService> {
+async fn room_thread_list(room: &Room) -> Arc<RoomThreadList> {
     let room_id = room.room_id().to_string();
     if let Some(service) = THREAD_LISTS.read().await.get(&room_id) {
         return service.clone();
@@ -101,7 +110,12 @@ async fn thread_list_service(room: &Room) -> Arc<ThreadListService> {
         .write()
         .await
         .entry(room_id)
-        .or_insert_with(|| Arc::new(ThreadListService::new(room.clone())))
+        .or_insert_with(|| {
+            Arc::new(RoomThreadList {
+                service: ThreadListService::new(room.clone()),
+                requests: Mutex::new(()),
+            })
+        })
         .clone()
 }
 
@@ -181,4 +195,78 @@ pub(super) async fn timeline_event_preview(
         );
     }
     Some(preview)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clear_thread_lists, room_threads};
+    use crate::client::{
+        session::{MAIN_SESSION_TESTS, replace_client_for_tests},
+        test_homeserver::{Route, routed_client, text_event},
+    };
+    use serde_json::json;
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    const ROOM: &str = "!threads:localhost";
+    /// Keeps the first page in flight while the second request is made.
+    const SLOW: Duration = Duration::from_millis(600);
+
+    #[tokio::test]
+    async fn loading_more_during_a_reload_answers_with_the_reloaded_list() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let pages = Arc::new(AtomicUsize::new(0));
+        let served = pages.clone();
+        let (client, requests) = routed_client(ROOM, move |line| {
+            if !line.contains("/threads") {
+                return None;
+            }
+            let mut root = text_event("$root", "Root", 1);
+            root["unsigned"] = json!({
+                "m.relations": {
+                    "m.thread": {
+                        "latest_event": text_event("$reply", "Reply", 2),
+                        "count": 1,
+                        "current_user_participated": true,
+                    },
+                },
+            });
+            let mut route = Route::ok(json!({ "chunk": [root] }));
+            if served.fetch_add(1, Ordering::SeqCst) == 0 {
+                route.delay = SLOW;
+            }
+            Some(route)
+        })
+        .await;
+        replace_client_for_tests(Some(Arc::new(client))).await;
+
+        let first = tokio::spawn(room_threads(ROOM, false));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !requests
+            .beyond_sync()
+            .iter()
+            .any(|line| line.contains("/threads"))
+        {
+            assert!(tokio::time::Instant::now() < deadline, "no first page");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let second = room_threads(ROOM, true).await;
+        let first = first.await;
+
+        clear_thread_lists().await;
+        replace_client_for_tests(None).await;
+        let thread_count = |page: &crate::error::HubResult<crate::dto::RoomThreadsPageData>| {
+            page.as_ref().map(|page| page.threads.len()).ok()
+        };
+        assert_eq!(thread_count(&second), Some(1), "{:?}", second.map(|_| ()));
+        match first {
+            Ok(first) => assert_eq!(thread_count(&first), Some(1)),
+            Err(error) => panic!("the reload panicked: {error:?}"),
+        }
+    }
 }

@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 /// Lists a room's threads in the homeserver's order. Selecting a thread pops
@@ -29,9 +30,14 @@ class _ThreadListPageState extends State<ThreadListPage> {
 
   List<RoomThread> _threads = const [];
   bool _isLoading = true;
+  bool _isReloading = false;
   bool _isLoadingMore = false;
   bool _endReached = false;
   HubException? _error;
+
+  /// Reloading and loading more share one pagination cursor in Rust, so a
+  /// reload makes any page still in flight stale.
+  final RequestGeneration _requests = RequestGeneration();
 
   @override
   void initState() {
@@ -42,13 +48,19 @@ class _ThreadListPageState extends State<ThreadListPage> {
   Future<void> _reload() async {
     setState(() {
       _isLoading = _threads.isEmpty;
+      _isReloading = true;
+      _isLoadingMore = false;
       _error = null;
     });
     await _load(loadMore: false);
   }
 
   Future<void> _loadMore() async {
-    if (_isLoading || _isLoadingMore || _endReached || _error != null) {
+    if (_isLoading ||
+        _isReloading ||
+        _isLoadingMore ||
+        _endReached ||
+        _error != null) {
       return;
     }
     setState(() {
@@ -58,6 +70,7 @@ class _ThreadListPageState extends State<ThreadListPage> {
   }
 
   Future<void> _load({required bool loadMore}) async {
+    final request = _requests.begin();
     RoomThreadsPage? page;
     HubException? error;
     try {
@@ -65,11 +78,12 @@ class _ThreadListPageState extends State<ThreadListPage> {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) {
+    if (!mounted || !request.isCurrent) {
       return;
     }
     setState(() {
       _isLoading = false;
+      _isReloading = false;
       _isLoadingMore = false;
       _error = error;
       if (page != null) {
