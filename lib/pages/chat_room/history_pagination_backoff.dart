@@ -1,11 +1,11 @@
-part of 'chat_room_page.dart';
+import 'dart:math' as math;
 
-/// Throttles automatic history pagination after failures.
+/// Throttles automatic pagination after failures.
 ///
-/// Background prefetch runs on every snapshot refresh and scroll tick, so a
-/// broken connection would otherwise retry in a tight loop. After each
-/// consecutive failure automatic loads are held back for an exponentially
-/// growing, capped delay; explicit retries ignore the hold.
+/// Prefetch runs on every snapshot refresh, scroll tick or swipe past the
+/// last page, so a broken connection would otherwise retry in a tight loop.
+/// After each consecutive failure automatic loads are held back for an
+/// exponentially growing, capped delay; explicit retries ignore the hold.
 class HistoryPaginationBackoff {
   static const Duration initialDelay = Duration(seconds: 2);
   static const Duration maxDelay = Duration(minutes: 1);
