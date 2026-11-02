@@ -1,3 +1,6 @@
 #include "../../Flutter/Flutter-Release.xcconfig"
 #include "Warnings.xcconfig"
 #include? "Local.xcconfig"
+
+// Empty except in tool/perf/run.sh macos's profile builds, which set it to METEOR_PERF.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(METEOR_PERF_SWIFT_CONDITION)

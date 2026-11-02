@@ -11,9 +11,48 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     configureDarwinPlatformChannel(flutterViewController: flutterViewController)
+    #if METEOR_PERF
+      configurePerfWindowChannel(flutterViewController: flutterViewController)
+    #endif
 
     super.awakeFromNib()
   }
+
+  #if METEOR_PERF
+    /// Lets tool/perf size the window. Only `tool/perf/run.sh macos` defines
+    /// METEOR_PERF, so no other build contains this channel.
+    private func configurePerfWindowChannel(
+      flutterViewController: FlutterViewController
+    ) {
+      let channel = FlutterMethodChannel(
+        name: "meteor/perf_window",
+        binaryMessenger: flutterViewController.engine.binaryMessenger
+      )
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard
+          let self,
+          call.method == "setContentSize",
+          let arguments = call.arguments as? [String: Any],
+          let width = arguments["width"] as? Int,
+          let height = arguments["height"] as? Int
+        else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        // Keeps the top-left corner in place, like dragging the bottom-right
+        // corner of the window.
+        let content = self.contentRect(forFrameRect: self.frame)
+        let target = NSRect(
+          x: content.minX,
+          y: content.maxY - CGFloat(height),
+          width: CGFloat(width),
+          height: CGFloat(height)
+        )
+        self.setFrame(self.frameRect(forContentRect: target), display: true)
+        result(nil)
+      }
+    }
+  #endif
 
   private func configureDarwinPlatformChannel(
     flutterViewController: FlutterViewController
