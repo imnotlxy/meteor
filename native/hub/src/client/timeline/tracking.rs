@@ -415,7 +415,7 @@ pub(super) async fn track_timeline(
         carried,
         projection_flushes,
         reached_end: AtomicBool::new(target.focused_event_id.is_none()),
-        is_paginating_forwards: AtomicBool::new(false),
+        forwards_pagination: tokio::sync::Mutex::new(()),
         pinned_messages,
         subscription,
         pinned_messages_subscription,

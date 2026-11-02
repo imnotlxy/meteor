@@ -43,7 +43,7 @@ use matrix_sdk_ui::timeline::{
 };
 use std::sync::{Arc, atomic::AtomicBool};
 use tokio::{
-    sync::{RwLock, mpsc, oneshot},
+    sync::{Mutex, RwLock, mpsc, oneshot},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -154,7 +154,7 @@ pub(super) struct RoomTimelineState {
     /// Cancelled once the timeline is dropped from the registry, or once the
     /// creation it came from is: ends the work it started, such as shortcode
     /// lookups and loading carried history back.
-    closed: CancellationToken,
+    pub(super) closed: CancellationToken,
     /// What the published snapshot shows.
     pub(super) messages: Arc<RwLock<ShownMessages>>,
     unable_to_decrypt_session_ids: Arc<RwLock<Vec<String>>>,
@@ -168,7 +168,9 @@ pub(super) struct RoomTimelineState {
     /// Live timelines are always at the end; only focused ones paginate
     /// forwards.
     reached_end: AtomicBool,
-    is_paginating_forwards: AtomicBool,
+    /// Held by the forwards pagination in flight, which later ones wait for
+    /// before they carry on from where it got to.
+    forwards_pagination: Mutex<()>,
     pub(super) pinned_messages: pinned_messages::PinnedMessagesCache,
     subscription: JoinHandle<()>,
     /// Only the main timeline tracks the pins; they belong to the room.

@@ -3,8 +3,9 @@
 use super::{
     RoomTimelineState, TimelineTarget,
     reconnect::backfill_carried_history,
-    registry::{ensure_timeline, is_replaced_timeline, try_ensure_timeline},
+    registry::{ensure_timeline, is_replaced_timeline, timeline_closed, try_ensure_timeline},
 };
+use crate::client::session::check_issuing_session;
 use crate::error::{HubError, HubResult};
 use std::sync::atomic::Ordering;
 
@@ -115,32 +116,167 @@ pub(in crate::client) async fn paginate_backwards_once(
     Ok(reached_start)
 }
 
+fn closed_timeline_error() -> HubError {
+    match check_issuing_session() {
+        Err(session_ended) => session_ended,
+        Ok(()) => timeline_closed(),
+    }
+}
+
 /// Returns whether the newest event of the room (or thread) has been reached,
-/// which is always the case for live timelines.
+/// which is always the case for live timelines. A call made while another is
+/// in flight waits for it, then loads the page after the one it loaded.
 pub async fn load_next_room_messages(target: TimelineTarget<'_>, limit: u32) -> HubResult<bool> {
     let room_timeline = try_ensure_timeline(target).await?;
-
+    // Closing the timeline ends the calls queued on it as well as the one in
+    // flight, so none of them waits on or pages a timeline nobody shows.
+    let closed = room_timeline.closed.clone();
+    let _in_flight = tokio::select! {
+        biased;
+        () = closed.cancelled() => return Err(closed_timeline_error()),
+        in_flight = room_timeline.forwards_pagination.lock() => in_flight,
+    };
     if room_timeline.reached_end.load(Ordering::Acquire) {
         return Ok(true);
     }
 
-    if room_timeline
-        .is_paginating_forwards
-        .swap(true, Ordering::AcqRel)
-    {
-        return Ok(room_timeline.reached_end.load(Ordering::Acquire));
-    }
-
     let event_limit = limit.clamp(1, 100) as u16;
-    let result = room_timeline.timeline.paginate_forwards(event_limit).await;
-    room_timeline
-        .is_paginating_forwards
-        .store(false, Ordering::Release);
-
-    let reached_end =
-        result.map_err(|error| HubError::sdk("Failed to load newer messages", &error))?;
+    let reached_end = tokio::select! {
+        biased;
+        () = closed.cancelled() => return Err(closed_timeline_error()),
+        reached_end = room_timeline.timeline.paginate_forwards(event_limit) => reached_end,
+    }
+    .map_err(|error| HubError::sdk("Failed to load newer messages", &error))?;
     if reached_end {
         room_timeline.reached_end.store(true, Ordering::Release);
     }
     Ok(reached_end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_next_room_messages;
+    use crate::client::{
+        session::{MAIN_SESSION_TESTS, replace_client_for_tests},
+        test_homeserver::{Route, routed_client, text_event},
+        timeline::{TimelineTarget, remove_room_timeline, try_ensure_timeline},
+    };
+    use serde_json::json;
+    use std::{sync::Arc, time::Duration};
+
+    const ROOM: &str = "!forwards:localhost";
+    /// Keeps the first page in flight while the second call is made.
+    const SLOW: Duration = Duration::from_millis(600);
+
+    #[tokio::test]
+    async fn a_concurrent_forwards_pagination_loads_the_next_page() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let (client, requests) = routed_client(ROOM, |line| {
+            if line.contains("/context/") {
+                return Some(Route::ok(json!({
+                    "event": text_event("$focused", "Focused", 100),
+                    "events_before": [],
+                    "events_after": [],
+                    "start": "b0",
+                    "end": "f0",
+                    "state": [],
+                })));
+            }
+            if !line.contains("/messages") || !line.contains("dir=f") {
+                return None;
+            }
+            if line.contains("from=f0") {
+                let mut route = Route::ok(json!({
+                    "chunk": [text_event("$after", "After", 101)],
+                    "start": "f0",
+                    "end": "f1",
+                }));
+                route.delay = SLOW;
+                return Some(route);
+            }
+            Some(Route::ok(json!({ "chunk": [], "start": "f1" })))
+        })
+        .await;
+        replace_client_for_tests(Some(Arc::new(client))).await;
+        let target = TimelineTarget {
+            room_id: ROOM,
+            thread_root_event_id: None,
+            focused_event_id: Some("$focused"),
+        };
+        if let Err(error) = try_ensure_timeline(target).await {
+            panic!("opening the focused timeline failed: {error:?}");
+        }
+
+        let first = tokio::spawn(load_next_room_messages(target, 20));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !requests
+            .beyond_sync()
+            .iter()
+            .any(|line| line.contains("from=f0"))
+        {
+            assert!(tokio::time::Instant::now() < deadline, "no first page");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let second = load_next_room_messages(target, 20).await;
+        let first = first.await;
+
+        remove_room_timeline(ROOM).await;
+        replace_client_for_tests(None).await;
+        assert!(matches!(first, Ok(Ok(false))), "{first:?}");
+        assert!(matches!(second, Ok(true)), "{second:?}");
+    }
+
+    #[tokio::test]
+    async fn closing_a_focused_timeline_ends_its_forwards_paginations() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let (client, requests) = routed_client(ROOM, |line| {
+            if line.contains("/context/") {
+                return Some(Route::ok(json!({
+                    "event": text_event("$focused", "Focused", 100),
+                    "events_before": [],
+                    "events_after": [],
+                    "start": "b0",
+                    "end": "f0",
+                    "state": [],
+                })));
+            }
+            if !line.contains("/messages") || !line.contains("dir=f") {
+                return None;
+            }
+            let mut route = Route::ok(json!({ "chunk": [], "start": "f0" }));
+            // Longer than the test may run: only closing ends the wait.
+            route.delay = Duration::from_secs(60);
+            Some(route)
+        })
+        .await;
+        replace_client_for_tests(Some(Arc::new(client))).await;
+        let target = TimelineTarget {
+            room_id: ROOM,
+            thread_root_event_id: None,
+            focused_event_id: Some("$focused"),
+        };
+        if let Err(error) = try_ensure_timeline(target).await {
+            panic!("opening the focused timeline failed: {error:?}");
+        }
+
+        let in_flight = tokio::spawn(load_next_room_messages(target, 20));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !requests
+            .beyond_sync()
+            .iter()
+            .any(|line| line.contains("from=f0"))
+        {
+            assert!(tokio::time::Instant::now() < deadline, "no first page");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let queued = tokio::spawn(load_next_room_messages(target, 20));
+        tokio::task::yield_now().await;
+
+        remove_room_timeline(ROOM).await;
+        let in_flight = tokio::time::timeout(Duration::from_secs(10), in_flight).await;
+        let queued = tokio::time::timeout(Duration::from_secs(10), queued).await;
+        replace_client_for_tests(None).await;
+        assert!(matches!(in_flight, Ok(Ok(Err(_)))), "{in_flight:?}");
+        assert!(matches!(queued, Ok(Ok(Err(_)))), "{queued:?}");
+    }
 }
