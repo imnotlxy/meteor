@@ -1,0 +1,21 @@
+import 'package:meteor/services/push/push_background.dart';
+import 'package:meteor/services/push/push_transport.dart';
+import 'package:meteor_fcm/meteor_fcm.dart';
+
+/// Firebase Cloud Messaging, compiled into this build by `just fcm`
+/// (`tool/fcm.sh enable`). `just fcm-off` restores the build without it.
+PushTransport? get fcmTransport => const PushTransport(
+  createProvider: FcmPushProvider.new,
+  beforeRunApp: _registerBackgroundHandler,
+);
+
+Future<void> _registerBackgroundHandler() =>
+    FcmPushProvider.registerBackgroundHandler(_handleBackgroundMessage);
+
+/// Android entry point for data messages arriving while the app is not
+/// running; it may be the first code in a fresh process.
+@pragma('vm:entry-point')
+Future<void> _handleBackgroundMessage(RemoteMessage message) async {
+  await FcmPushProvider.ensureFirebaseInitialized();
+  await handleBackgroundPush(message.data);
+}

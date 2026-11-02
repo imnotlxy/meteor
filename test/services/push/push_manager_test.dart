@@ -15,9 +15,6 @@ class _LaunchedFromPushProvider implements PushProvider {
   String? _launchRoomId;
 
   @override
-  PushProviderKind get kind => PushProviderKind.fcm;
-
-  @override
   Future<void> start() async {}
 
   @override

@@ -25,14 +25,12 @@
                 }
             },
             "dart": {
-                "lib/firebase_options.dart": {
+                "packages/meteor_fcm/lib/src/firebase_options.dart": {
                     "projectId": "meteor-44b30",
                     "configurations": {
                         "android": "1:462829932984:android:8c18b94a48ed215d8aff4d",
                         "ios": "1:462829932984:ios:48e64eb834d4edba8aff4d",
-                        "macos": "1:462829932984:ios:48e64eb834d4edba8aff4d",
-                        "web": "1:462829932984:web:9e23c653ab4bd7168aff4d",
-                        "windows": "1:462829932984:web:e311c7d48ec67d568aff4d"
+                        "macos": "1:462829932984:ios:48e64eb834d4edba8aff4d"
                     }
                 }
             }

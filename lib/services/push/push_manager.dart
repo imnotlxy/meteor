@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/disabled_push_provider.dart';
-import 'package:meteor/services/push/fcm_push_provider.dart';
+import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_registration_store.dart';
 
@@ -53,6 +53,7 @@ class PushManager {
   void Function(String roomId)? onOpenRoom;
 
   PushProvider _provider = DisabledPushProvider();
+  PushProviderKind _providerKind = PushProviderKind.disabled;
   PushRegistration? _registration;
   bool _authenticated = false;
 
@@ -127,7 +128,7 @@ class PushManager {
   }
 
   void _handleSettingsChanged() {
-    if (_settings.pushProviderKind != _provider.kind) {
+    if (_settings.pushProviderKind != _providerKind) {
       _enqueue(_reconcile);
     }
   }
@@ -147,7 +148,7 @@ class PushManager {
     _retryTimer?.cancel();
     final desiredKind = _settings.pushProviderKind;
 
-    if (_provider.kind != desiredKind) {
+    if (_providerKind != desiredKind) {
       await _switchProvider(desiredKind);
     }
     _listenToProvider();
@@ -201,19 +202,21 @@ class PushManager {
 
     final previous = _provider;
     if (_registration != null &&
-        _registration!.providerId == previous.kind.id) {
+        _registration!.providerId == _providerKind.id) {
       await _deleteRegistration();
     }
     await previous.invalidateEndpoint();
     await previous.stop();
 
     _provider = _providerFor(kind);
+    _providerKind = kind;
   }
 
   static PushProvider _createProvider(PushProviderKind kind) {
     return switch (kind) {
       PushProviderKind.disabled => DisabledPushProvider(),
-      PushProviderKind.fcm => FcmPushProvider(),
+      PushProviderKind.fcm =>
+        fcmTransport?.createProvider() ?? DisabledPushProvider(),
     };
   }
 
@@ -259,7 +262,7 @@ class PushManager {
 
     final previous = _registration;
     _registration = PushRegistration(
-      providerId: _provider.kind.id,
+      providerId: _providerKind.id,
       endpoint: endpoint,
     );
     await _store.save(_registration!);

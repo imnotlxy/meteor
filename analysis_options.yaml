@@ -7,4 +7,6 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    # Only resolvable once FCM is enabled; the package is analyzed on its own.
+    - packages/meteor_fcm/**
 include: package:flutter_lints/flutter.yaml

@@ -1571,7 +1571,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsPushUnavailable =>
-      'Push delivery is not available on this platform yet.';
+      'Push delivery is not available in this build of Meteor.';
 
   @override
   String get settingsThemeSaveFailed => 'Could not save theme setting';
@@ -6496,7 +6496,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsPushService => '推送服务';
 
   @override
-  String get settingsPushUnavailable => '此平台暂不支持推送。';
+  String get settingsPushUnavailable => '此版本的 Meteor 暂不支持推送。';
 
   @override
   String get settingsThemeSaveFailed => '无法保存主题设置';

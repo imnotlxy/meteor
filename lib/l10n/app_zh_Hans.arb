@@ -404,7 +404,7 @@
   "settingsPushProviderDisabledDescription": "仅在 Meteor 运行时通知",
   "settingsPushProviderFcmDescription": "Meteor 关闭时通过 Google/Apple 推送服务送达通知",
   "settingsPushService": "推送服务",
-  "settingsPushUnavailable": "此平台暂不支持推送。",
+  "settingsPushUnavailable": "此版本的 Meteor 暂不支持推送。",
   "settingsThemeSaveFailed": "无法保存主题设置",
   "settingsAccentColorSaveFailed": "无法保存强调色",
   "settingsBackgroundSaveFailed": "无法保存背景设置",

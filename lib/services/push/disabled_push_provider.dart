@@ -4,9 +4,6 @@ import 'package:meteor/services/push/push_provider.dart';
 /// notifications only appear while the app process is alive.
 class DisabledPushProvider implements PushProvider {
   @override
-  PushProviderKind get kind => PushProviderKind.disabled;
-
-  @override
   Future<void> start() async {}
 
   @override

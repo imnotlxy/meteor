@@ -24,3 +24,19 @@ l10n:
 icons:
     @command -v resvg >/dev/null || { echo "resvg not found; install it with: cargo install resvg --locked" >&2; exit 1; }
     dart run tool/icons.dart
+
+# Compile Firebase Cloud Messaging into the app, for Play Store, iOS and macOS builds
+fcm:
+    tool/fcm.sh enable
+
+# Remove Firebase Cloud Messaging again, back to the committed build
+fcm-off:
+    tool/fcm.sh disable
+
+# With FCM enabled, record the app's lockfile and the Swift pins for later `just fcm` runs
+fcm-lock:
+    tool/fcm.sh lock
+
+# Enable FCM, then build, e.g. `just fcm-build appbundle` or `just fcm-build ipa --release`
+fcm-build target *args: fcm
+    flutter build {{ target }} {{ args }}

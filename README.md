@@ -58,6 +58,36 @@ XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- flutter run -d linux
 
 The same works for a built bundle: `XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- build/linux/arm64/debug/bundle/meteor` (the architecture directory is `x64` on x86-64). On macOS a second instance would need a different bundle identifier, since it also determines the sandbox container. On Windows the guard covers all sessions of a user, matching the data directory under `%APPDATA%`, so a second instance needs another Windows account.
 
+## Push notifications and Firebase
+
+Meteor delivers pushes while it is not running through Firebase Cloud Messaging (FCM) on Android, iOS and macOS. Firebase is proprietary, has no ARM64 Windows libraries and is useless on Windows and Linux, so the committed tree does not depend on it: the FCM transport lives in `packages/meteor_fcm`, outside the app's dependencies, and the app only knows the `PushProvider` interface (`packages/meteor_push`). Without FCM the push setting offers only "Disabled", and notifications appear while the app is running.
+
+Which builds need FCM:
+
+| Build | FCM |
+| --- | --- |
+| Android for the Play Store, iOS, macOS release | enable first |
+| Windows, Linux, Flatpak, a future F-Droid build | build as is |
+
+Enable it with [just](https://github.com/casey/just) (or `tool/fcm.sh enable`), then build as usual:
+
+```sh
+just fcm                      # adds meteor_fcm to pubspec.yaml and wires it into lib/services/push/fcm_registration.dart
+flutter build appbundle
+just fcm-build ipa --release  # the same in one step
+just fcm-off                  # back to the build without Firebase (tool/fcm.sh disable)
+```
+
+Both directions are idempotent, and if `flutter pub` fails, the script puts `pubspec.yaml`, `pubspec.lock` and the registration file back as they were. Enabling edits tracked files on purpose, so `git status` then shows `pubspec.yaml`, `pubspec.lock`, `lib/services/push/fcm_registration.dart` and the generated plugin registrants (`macos/Flutter/GeneratedPluginRegistrant.swift`, `windows/flutter/`) as modified. Don't commit them; `just fcm-off` restores them. Don't build Windows with FCM enabled: `firebase_core` registers a Windows plugin that fails to link on ARM64.
+
+Builds with FCM are pinned like the default build. `packages/meteor_fcm/app.pubspec.lock` is the app's complete lockfile with FCM, and enabling resolves against it, so the Firebase plugins stay at the recorded versions. The Firebase Swift packages are the only remote ones in the Apple builds, so their pins live in `packages/meteor_fcm/apple/Package.resolved`; enabling copies it into the four Xcode workspaces (`ios/` and `macos/`, where it is git-ignored) and disabling removes it. If a plugin without FCM ever brings a remote Swift package, this no longer holds and the default build needs committed pins of its own.
+
+When the app's dependencies change, `just fcm` warns that the recorded lockfile is stale. To refresh it, or after upgrading `firebase_core` or `firebase_messaging` (`flutter pub upgrade` with FCM enabled), let Xcode resolve once with FCM enabled, then run `just fcm-lock` and commit both files.
+
+On Android the google-services Gradle plugin is applied only when `firebase_core` is among the resolved Flutter plugins, so it follows `just fcm` without a separate switch, and an APK built without FCM contains no Firebase or Google Play services classes. The Apple projects keep `GoogleService-Info.plist`, the push entitlements and the notification service extension in both modes; they only take effect once the Firebase plugins are linked.
+
+CI and release builds for the Play Store, the App Store and macOS must run `tool/fcm.sh enable` before `flutter build`. The FCM package is analyzed and tested on its own: `cd packages/meteor_fcm && flutter analyze && flutter test`.
+
 ## Building the Flatpak
 
 The manifest in `flatpak/` targets the GNOME 51 runtime (freedesktop 26.08). The build needs network access, since Flutter, pub and cargo download their dependencies while building.

@@ -2538,7 +2538,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsPushUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Push delivery is not available on this platform yet.'**
+  /// **'Push delivery is not available in this build of Meteor.'**
   String get settingsPushUnavailable;
 
   /// No description provided for @settingsThemeSaveFailed.

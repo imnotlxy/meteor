@@ -1571,7 +1571,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsPushUnavailable =>
-      'Push delivery is not available on this platform yet.';
+      'Push delivery is not available in this build of Meteor.';
 
   @override
   String get settingsThemeSaveFailed => 'Could not save theme setting';

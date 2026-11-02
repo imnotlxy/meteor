@@ -1190,7 +1190,7 @@
   "settingsPushProviderDisabledDescription": "Notifications only while Meteor is running",
   "settingsPushProviderFcmDescription": "Deliver notifications through Google/Apple push services while Meteor is closed",
   "settingsPushService": "Push service",
-  "settingsPushUnavailable": "Push delivery is not available on this platform yet.",
+  "settingsPushUnavailable": "Push delivery is not available in this build of Meteor.",
   "settingsThemeSaveFailed": "Could not save theme setting",
   "settingsAccentColorSaveFailed": "Could not save accent color",
   "settingsBackgroundSaveFailed": "Could not save background setting",

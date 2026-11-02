@@ -1,0 +1,22 @@
+name: meteor_fcm
+description: Firebase Cloud Messaging push transport, only compiled into builds that enable it with tool/enable_fcm.sh.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  firebase_core: ^5.1.0
+  firebase_messaging: ^17.0.1
+  meteor_push:
+    path: ../meteor_push
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  firebase_core_platform_interface: ^8.1.1

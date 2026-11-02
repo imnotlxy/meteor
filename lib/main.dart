@@ -21,7 +21,7 @@ import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
-import 'package:meteor/services/push/fcm_push_provider.dart';
+import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_manager.dart' show PushManager;
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -40,7 +40,7 @@ Future<void> main() async {
   final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
   await NotificationService.instance.init();
-  await FcmPushProvider.registerBackgroundHandler();
+  await fcmTransport?.beforeRunApp();
   // Loaded before the first frame so it already uses the saved theme and
   // language instead of flashing the defaults.
   final settings = AppSettingsController(dataDir: dataDir);

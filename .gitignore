@@ -57,3 +57,8 @@ app.*.map.json
 /flatpak-build/
 /flatpak-repo/
 /meteor.flatpak
+
+# SwiftPM pins exist only with FCM enabled; tool/fcm.sh copies them in from
+# packages/meteor_fcm/apple
+/ios/**/xcshareddata/swiftpm/Package.resolved
+/macos/**/xcshareddata/swiftpm/Package.resolved

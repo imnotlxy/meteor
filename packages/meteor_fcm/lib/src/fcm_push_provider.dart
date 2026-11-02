@@ -3,17 +3,17 @@ import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:meteor/firebase_options.dart';
-import 'package:meteor/services/push/push_background.dart';
-import 'package:meteor/services/push/push_provider.dart';
+import 'package:meteor_push/meteor_push.dart';
+
+import 'firebase_options.dart';
 
 /// Firebase Cloud Messaging transport (Android, iOS, macOS) talking to a
 /// hedwig push gateway.
 ///
 /// On Apple platforms the gateway sends an alert push with `mutable-content`,
 /// so the notification service extension renders the message; on Android the
-/// gateway sends a data-only message handled by
-/// [handleBackgroundPushMessage]. Pushes arriving while the app is in the
+/// gateway sends a data-only message handled by the handler passed to
+/// [registerBackgroundHandler]. Pushes arriving while the app is in the
 /// foreground are ignored here because the sync-driven
 /// `NotificationCoordinator` already covers that case.
 class FcmPushProvider implements PushProvider {
@@ -30,9 +30,6 @@ class FcmPushProvider implements PushProvider {
   StreamSubscription<RemoteMessage>? _openedSubscription;
   bool _started = false;
 
-  @override
-  PushProviderKind get kind => PushProviderKind.fcm;
-
   /// Initializes the Firebase app once per isolate.
   static Future<void> ensureFirebaseInitialized() async {
     if (Firebase.apps.isNotEmpty) {
@@ -46,12 +43,17 @@ class FcmPushProvider implements PushProvider {
   /// Must run in `main()` before `runApp` on Android so data messages can be
   /// handled while the app is not running. Harmless when the provider is
   /// disabled: without a registered pusher nothing arrives.
-  static Future<void> registerBackgroundHandler() async {
+  ///
+  /// [handler] runs on a background isolate, so it must be a top-level or
+  /// static function annotated with `@pragma('vm:entry-point')`.
+  static Future<void> registerBackgroundHandler(
+    BackgroundMessageHandler handler,
+  ) async {
     if (!Platform.isAndroid) {
       return;
     }
     await ensureFirebaseInitialized();
-    FirebaseMessaging.onBackgroundMessage(handleBackgroundPushMessage);
+    FirebaseMessaging.onBackgroundMessage(handler);
   }
 
   @override
