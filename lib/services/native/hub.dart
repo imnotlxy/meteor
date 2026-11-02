@@ -967,20 +967,38 @@ abstract final class Hub {
   }, DiscoverRoomEntry.fromJson);
 
   /// The room an entered address or ID points to, or `null` when [query] is
-  /// neither. Offered even when the room cannot be previewed.
-  static Future<DiscoverRoomEntry?> lookupRoomAddress(String query) async {
-    final result = await _run('lookup_room_address', {'query': query});
+  /// neither. Offered even when the room cannot be previewed. [via] names
+  /// servers that know the room, as a link to it does.
+  static Future<DiscoverRoomEntry?> lookupRoomAddress(
+    String query, {
+    List<String> via = const [],
+  }) async {
+    final result = await _run('lookup_room_address', {
+      'query': query,
+      'via': via,
+    });
     final json = result.value as JsonMap?;
     return json == null ? null : DiscoverRoomEntry.fromJson(json);
   }
 
   /// Returns the joined room id.
-  static Future<String> joinDiscoveredRoom(String roomIdOrAlias) async {
+  static Future<String> joinDiscoveredRoom(
+    String roomIdOrAlias, {
+    List<String> via = const [],
+  }) async {
     final result = await _run('join_discovered_room', {
       'roomIdOrAlias': roomIdOrAlias,
+      'via': via,
     });
     return result.value as String;
   }
+
+  /// May load the room's members first, to pick the servers that route it.
+  static Future<RoomPermalinkTarget> roomPermalink(String roomId) => _decode(
+    'room_permalink',
+    {'roomId': roomId},
+    RoomPermalinkTarget.fromJson,
+  );
 
   static Future<List<DirectChatUserEntry>> searchDirectChatUsers(
     String query,

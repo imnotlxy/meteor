@@ -269,6 +269,7 @@
     }
   },
   "roomDetailsInviteUsers": "Invite users",
+  "roomDetailsCopyLink": "Copy room link",
   "roomDetailsMedia": "Media",
   "@roomDetailsMedia": {
     "description": "Room details entry that opens the grid of the room's images and videos."
@@ -1895,6 +1896,9 @@
   "messageAddedToStickers": "Added to your stickers",
   "messageAddToStickersFailed": "Could not add to your stickers",
   "messageCopied": "Message copied",
+  "messageActionCopyLink": "Copy link",
+  "permalinkCopied": "Link copied",
+  "permalinkCopyFailed": "Could not copy the link",
   "messageActionReply": "Reply",
   "messageActionReplyInThread": "Reply in thread",
   "messageActionCopy": "Copy",
@@ -2773,6 +2777,7 @@
   "discoverJoinSpaceFailed": "Could not join space",
   "discoverOpen": "Open",
   "discoverJoined": "Joined",
+  "roomLinkMessageHint": "The link points to a message in this room.",
   "newRoomInSpaceTitle": "New Room in {spaceName}",
   "@newRoomInSpaceTitle": {
     "placeholders": {

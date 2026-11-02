@@ -4,17 +4,22 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
+import 'package:meteor/pages/room_link_sheet.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/pages/spaces/spaces_pane.dart';
+import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
@@ -33,6 +38,8 @@ import 'package:meteor/widgets/transfers_button.dart';
 /// routes for narrow-screen chat pages. That lets Android predictive back pop a
 /// chat route normally, while resize transitions can still restore the selected
 /// room inside the two-pane layout.
+///
+/// While shown, it opens the links [MatrixLinkRouter] routes.
 class RoomListPage extends StatefulWidget {
   const RoomListPage({
     this.pendingOpenRoomIdListenable,
@@ -47,7 +54,8 @@ class RoomListPage extends StatefulWidget {
   State<RoomListPage> createState() => _RoomListPageState();
 }
 
-class _RoomListPageState extends State<RoomListPage> {
+class _RoomListPageState extends State<RoomListPage>
+    implements MatrixLinkHandler {
   static const int _leftPaneFlex = 32;
   static const int _rightPaneFlex = 68;
   static const ScrollPhysics _roomListScrollPhysics = BouncingScrollPhysics(
@@ -88,6 +96,12 @@ class _RoomListPageState extends State<RoomListPage> {
   String? _focusComposerOnOpenRoomId;
   RoomSummary? _roomToOpenAfterRouteClose;
   String? _activeRoomRouteId;
+  GlobalKey? _activeRoomRouteKey;
+  Route<void>? _activeRoomRoute;
+
+  /// The event a room opened from a link shows first, until its page is
+  /// built.
+  ({String roomId, String eventId})? _linkedEvent;
   String? _roomRoutePopKeepsSelectionId;
   bool? _wasTwoPane;
   bool _showSelectedRoomInlineInSinglePane = false;
@@ -108,6 +122,12 @@ class _RoomListPageState extends State<RoomListPage> {
       _applyRoomSummaryUpdate(room);
     });
     unawaited(_refreshRoomList());
+    // Links waiting for a session open once the page can navigate.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        MatrixLinkRouter.instance.attach(this);
+      }
+    });
   }
 
   Future<void> _refreshRoomList() async {
@@ -151,6 +171,7 @@ class _RoomListPageState extends State<RoomListPage> {
 
   @override
   void dispose() {
+    MatrixLinkRouter.instance.detach(this);
     widget.pendingOpenRoomIdListenable?.removeListener(_handlePendingOpenRoom);
     _notificationCoordinator?.setActiveRoom(null);
     _roomSummaryUpdateSubscription.cancel();
@@ -314,6 +335,7 @@ class _RoomListPageState extends State<RoomListPage> {
         key: _responsiveChatRoomKeyFor(selectedRoom.id),
         roomId: selectedRoom.id,
         roomName: selectedRoom.name,
+        initialJumpEventId: _linkedEventIn(selectedRoom.id),
         directUserId: selectedRoom.directUserId,
         timelineFactory: widget.timelineFactory,
         focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
@@ -502,6 +524,7 @@ class _RoomListPageState extends State<RoomListPage> {
       key: _responsiveChatRoomKeyFor(selectedRoom.id),
       roomId: selectedRoom.id,
       roomName: selectedRoom.name,
+      initialJumpEventId: _linkedEventIn(selectedRoom.id),
       directUserId: selectedRoom.directUserId,
       timelineFactory: widget.timelineFactory,
       focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
@@ -780,6 +803,164 @@ class _RoomListPageState extends State<RoomListPage> {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Matrix links
+  // ---------------------------------------------------------------------------
+
+  @override
+  void openRoomLink(MatrixRoomLink link) => unawaited(_openRoomLink(link));
+
+  @override
+  void openUserLink(MatrixUserLink link) {
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) =>
+              UserProfilePage(userId: link.userId, displayName: link.userId),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openRoomLink(MatrixRoomLink link) async {
+    final known = _joinedRoomFor(link.roomIdOrAlias);
+    if (known != null) {
+      known.isSpace
+          ? _showLinkedSpace(
+              SpaceRoom(
+                roomId: known.id,
+                name: known.name,
+                avatarUrl: known.avatarUrl,
+                isSpace: true,
+                membership: SpaceRoomMembership.joined,
+              ),
+            )
+          : _showLinkedRoom(known, eventId: link.eventId);
+      return;
+    }
+
+    _popToRoomList();
+    final joined = await showRoomLinkSheet(context, link);
+    if (!mounted || joined == null) {
+      return;
+    }
+    if (joined.isSpace) {
+      _showLinkedSpace(_joinedSpaceFrom(joined));
+      return;
+    }
+    var room = _findRoom(joined.roomId);
+    if (room == null) {
+      await _refreshRoomList();
+      if (!mounted) {
+        return;
+      }
+      room = _findRoom(joined.roomId);
+    }
+    _showLinkedRoom(
+      room ?? RoomSummary(id: joined.roomId, name: joined.name),
+      eventId: link.eventId,
+    );
+  }
+
+  /// A joined room or space by its ID or one of its aliases.
+  RoomSummary? _joinedRoomFor(String roomIdOrAlias) {
+    for (final room in _serverRooms) {
+      if (!room.isInvited &&
+          (room.id == roomIdOrAlias || room.aliases.contains(roomIdOrAlias))) {
+        return room;
+      }
+    }
+    return null;
+  }
+
+  SpaceRoom _joinedSpaceFrom(DiscoverRoomEntry space) => SpaceRoom(
+    roomId: space.roomId,
+    name: space.name,
+    canonicalAlias: space.alias.startsWith('#') ? space.alias : null,
+    avatarUrl: space.avatarUrl,
+    isSpace: true,
+    membership: SpaceRoomMembership.joined,
+  );
+
+  /// Closes whatever was opened on top of this page, including a chat route,
+  /// so the link's destination shows right away.
+  void _popToRoomList() {
+    final ownRoute = ModalRoute.of(context);
+    if (ownRoute != null) {
+      Navigator.of(context).popUntil((route) => route == ownRoute);
+    }
+  }
+
+  void _showLinkedSpace(SpaceRoom space) {
+    _popToRoomList();
+    setState(() => _section = _RoomListSection.spaces);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _spacesPaneKey.currentState?.showSpace(space);
+      }
+    });
+  }
+
+  /// Shows [room], scrolled to [eventId] if given. A room that is open
+  /// already keeps its page, which jumps to the event.
+  void _showLinkedRoom(RoomSummary room, {String? eventId}) {
+    final navigator = Navigator.of(context);
+    final shownPage = _shownChatRoomPage(room.id);
+    if (shownPage != null) {
+      final pageRoute = _activeRoomRouteId == room.id
+          ? _activeRoomRoute
+          : ModalRoute.of(context);
+      navigator.popUntil((route) => route == pageRoute);
+      if (eventId != null) {
+        shownPage.showEvent(eventId);
+      }
+      return;
+    }
+
+    _linkedEvent = eventId == null ? null : (roomId: room.id, eventId: eventId);
+    if (_activeRoomRouteId != null) {
+      // The room opens once the current chat route has closed.
+      _roomToOpenAfterRouteClose = room;
+      _popToRoomList();
+      return;
+    }
+    _popToRoomList();
+    _showSelectedRoomInlineInSinglePane = false;
+    _openRoom(
+      room,
+      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
+    );
+  }
+
+  ChatRoomLinkTarget? _shownChatRoomPage(String roomId) {
+    if (_selectedRoomId != roomId) {
+      return null;
+    }
+    final key = _activeRoomRouteId == roomId
+        ? _activeRoomRouteKey
+        : _responsiveChatRoomKeys[roomId];
+    return switch (key?.currentState) {
+      final ChatRoomLinkTarget page => page,
+      _ => null,
+    };
+  }
+
+  /// The event to show first when the page for [roomId] is built now.
+  /// Pages read it once, when they are created, so it is dropped after this
+  /// frame.
+  String? _linkedEventIn(String roomId) {
+    final linkedEvent = _linkedEvent;
+    if (linkedEvent == null || linkedEvent.roomId != roomId) {
+      return null;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(_linkedEvent, linkedEvent)) {
+        _linkedEvent = null;
+      }
+    });
+    return linkedEvent.eventId;
+  }
+
   void _closeSinglePaneInlineRoom() {
     setState(() {
       _selectedRoomId = null;
@@ -826,35 +1007,33 @@ class _RoomListPageState extends State<RoomListPage> {
     _activeRoomRouteId = room.id;
     // A fresh key per push: while switching rooms the closing route is still
     // animating out when the next one is pushed.
-    final chatRoomKey = GlobalKey();
+    final chatRoomKey = _activeRoomRouteKey = GlobalKey();
+    final initialJumpEventId = _linkedEventIn(room.id);
+    final route = _activeRoomRoute = MaterialPageRoute<void>(
+      builder: (routeContext) => _ShortcutScope(
+        actions: _chatShortcutActions(() => _shortcutTargetOf(chatRoomKey)),
+        child: ChatRoomPage(
+          key: chatRoomKey,
+          roomId: room.id,
+          roomName: room.name,
+          initialJumpEventId: initialJumpEventId,
+          directUserId: room.directUserId,
+          timelineFactory: widget.timelineFactory,
+          focusComposerOnOpen: _focusComposerOnOpenRoomId == room.id,
+          onBack: () => Navigator.of(routeContext).pop(),
+          onEnterTwoPane: () => _moveRoomRouteToTwoPane(room.id, routeContext),
+          onLeaveRoom: ({bool confirmed = false}) => _leaveRoom(
+            room,
+            confirmed: confirmed,
+            popRoomRouteOnSuccess: true,
+          ),
+          isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
+        ),
+      ),
+    );
     unawaited(
       Navigator.of(context)
-          .push(
-            MaterialPageRoute(
-              builder: (routeContext) => _ShortcutScope(
-                actions: _chatShortcutActions(
-                  () => _shortcutTargetOf(chatRoomKey),
-                ),
-                child: ChatRoomPage(
-                  key: chatRoomKey,
-                  roomId: room.id,
-                  roomName: room.name,
-                  directUserId: room.directUserId,
-                  timelineFactory: widget.timelineFactory,
-                  focusComposerOnOpen: _focusComposerOnOpenRoomId == room.id,
-                  onBack: () => Navigator.of(routeContext).pop(),
-                  onEnterTwoPane: () =>
-                      _moveRoomRouteToTwoPane(room.id, routeContext),
-                  onLeaveRoom: ({bool confirmed = false}) => _leaveRoom(
-                    room,
-                    confirmed: confirmed,
-                    popRoomRouteOnSuccess: true,
-                  ),
-                  isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
-                ),
-              ),
-            ),
-          )
+          .push(route)
           .then((_) => _handleRoomRouteClosed(room.id)),
     );
   }
@@ -867,6 +1046,8 @@ class _RoomListPageState extends State<RoomListPage> {
   void _handleRoomRouteClosed(String roomId) {
     if (_activeRoomRouteId == roomId) {
       _activeRoomRouteId = null;
+      _activeRoomRouteKey = null;
+      _activeRoomRoute = null;
     }
 
     final roomToOpen = _roomToOpenAfterRouteClose;

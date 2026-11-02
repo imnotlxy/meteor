@@ -9,6 +9,7 @@ import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -91,6 +92,7 @@ void resetAccountScopedCaches() {
   ComposerDraftRegistry.instance.clear();
   FileDownloads.instance.clear();
   TransferStore.instance.clear();
+  MatrixLinkRouter.instance.sessionEnded();
   // Images decoded from the account's media are keyed by their byte buffers,
   // which the next session never asks for again, so they would otherwise
   // occupy the image cache, together with the native buffers they hold,

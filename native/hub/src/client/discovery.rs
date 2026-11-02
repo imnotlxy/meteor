@@ -5,7 +5,8 @@ use matrix_sdk::{
     Client, RoomState,
     config::RequestConfig,
     ruma::{
-        OwnedUserId, RoomId, RoomOrAliasId, ServerName, UInt, UserId,
+        OwnedRoomOrAliasId, OwnedServerName, OwnedUserId, RoomAliasId, RoomId, RoomOrAliasId,
+        ServerName, UInt, UserId,
         api::client::{
             directory::get_public_rooms_filtered::v3::Request as PublicRoomsRequest,
             profile::{AvatarUrl, DisplayName, get_profile::v3::Request as ProfileRequest},
@@ -106,23 +107,32 @@ async fn discover_rooms_with(
 
 /// Resolves a query that is a room address or ID, so rooms missing from the
 /// directory, or behind a failing directory, can be joined too. Returns
-/// `None` for any other query.
-pub async fn lookup_room_address(query: &str) -> HubResult<Option<DiscoverRoomData>> {
+/// `None` for any other query. `via` names servers that know the room, as a
+/// permalink to it does.
+pub async fn lookup_room_address(
+    query: &str,
+    via: &[String],
+) -> HubResult<Option<DiscoverRoomData>> {
     let Ok(address) = RoomOrAliasId::parse(query.trim()) else {
         return Ok(None);
     };
     let client = current_client().await?;
     Ok(Some(
-        lookup_room_address_with(&client, &address, INTERACTIVE_DEADLINE).await,
+        lookup_room_address_with(&client, &address, via, INTERACTIVE_DEADLINE).await,
     ))
 }
 
 async fn lookup_room_address_with(
     client: &Client,
     address: &RoomOrAliasId,
+    via: &[String],
     deadline: Duration,
 ) -> DiscoverRoomData {
-    let preview = tokio::time::timeout(deadline, preview_room_address(client, address))
+    // An alias of a joined room is matched locally, so links to joined rooms
+    // open offline and without a directory request.
+    let known_address = joined_room_with_alias(client, address);
+    let address = known_address.as_deref().unwrap_or(address);
+    let preview = tokio::time::timeout(deadline, preview_room_address(client, address, via))
         .await
         .ok()
         .flatten();
@@ -149,6 +159,33 @@ fn bare_address_room(address: &RoomOrAliasId) -> DiscoverRoomData {
     }
 }
 
+fn joined_room_with_alias(client: &Client, address: &RoomOrAliasId) -> Option<OwnedRoomOrAliasId> {
+    let alias = <&RoomAliasId>::try_from(address).ok()?;
+    client
+        .joined_rooms()
+        .into_iter()
+        .find(|room| {
+            room.canonical_alias().as_deref() == Some(alias)
+                || room.alt_aliases().iter().any(|known| known == alias)
+        })
+        .map(|room| room.room_id().to_owned().into())
+}
+
+/// The servers to ask about `address`: those a link named, then the one in
+/// the address itself.
+fn routing_servers(address: &RoomOrAliasId, via: &[String]) -> Vec<OwnedServerName> {
+    let mut servers: Vec<OwnedServerName> = via
+        .iter()
+        .filter_map(|server| ServerName::parse(server).ok())
+        .collect();
+    if let Some(server) = address.server_name()
+        && !servers.iter().any(|known| known == server)
+    {
+        servers.push(server.to_owned());
+    }
+    servers
+}
+
 fn mark_joined_rooms(client: &Client, rooms: &mut [DiscoverRoomData]) {
     for room in rooms {
         room.is_joined = RoomId::parse(&room.room_id)
@@ -158,14 +195,11 @@ fn mark_joined_rooms(client: &Client, rooms: &mut [DiscoverRoomData]) {
     }
 }
 
-pub async fn join_discovered_room(room_id_or_alias: &str) -> HubResult<String> {
+pub async fn join_discovered_room(room_id_or_alias: &str, via: &[String]) -> HubResult<String> {
     let client = current_client().await?;
     let room_id_or_alias = RoomOrAliasId::parse(room_id_or_alias.trim())
         .map_err(|error| HubError::invalid(format!("Invalid room identifier: {error}")))?;
-    let server_names = room_id_or_alias
-        .server_name()
-        .map(|server| vec![server.to_owned()])
-        .unwrap_or_default();
+    let server_names = routing_servers(&room_id_or_alias, via);
     let room = client
         .join_room_by_id_or_alias(room_id_or_alias.as_ref(), &server_names)
         .await
@@ -292,11 +326,9 @@ fn directory_filter(query: &str, spaces_only: bool) -> Filter {
 async fn preview_room_address(
     client: &Client,
     room_or_alias: &RoomOrAliasId,
+    via: &[String],
 ) -> Option<DiscoverRoomData> {
-    let via = room_or_alias
-        .server_name()
-        .map(|server| vec![server.to_owned()])
-        .unwrap_or_default();
+    let via = routing_servers(room_or_alias, via);
     let preview = client.get_room_preview(room_or_alias, via).await.ok()?;
 
     let alias = preview
@@ -343,6 +375,7 @@ mod tests {
         INTERACTIVE_DEADLINE, directory_filter, discover_rooms_with, lookup_room_address_with,
         lookup_user_with, search_users_with,
     };
+    use crate::client::test_homeserver::{Requests, routed_client_with_state};
     use crate::error::ErrorCode;
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
@@ -464,17 +497,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_alias_of_a_joined_room_resolves_without_the_directory() {
+        let state = vec![serde_json::json!({
+            "type": "m.room.canonical_alias",
+            "state_key": "",
+            "sender": "@me:localhost",
+            "event_id": "$alias",
+            "origin_server_ts": 3,
+            "content": { "alias": "#club:localhost", "alt_aliases": ["#old:localhost"] },
+        })];
+        let requests = Requests::default();
+        let client =
+            routed_client_with_state("!club:localhost", state, requests.clone(), |_| None).await;
+
+        for alias in ["#club:localhost", "#old:localhost"] {
+            let room =
+                lookup_room_address_with(&client, &address(alias), &[], INTERACTIVE_DEADLINE).await;
+            assert_eq!(room.room_id, "!club:localhost");
+            assert!(room.is_joined);
+        }
+        assert!(
+            !requests
+                .beyond_sync()
+                .iter()
+                .any(|line| line.contains("/directory/room/")),
+        );
+    }
+
+    #[tokio::test]
     async fn a_room_address_is_offered_when_it_cannot_be_previewed() {
         let client = offline_client().await;
-        let room =
-            lookup_room_address_with(&client, &address("#club:example.org"), INTERACTIVE_DEADLINE)
-                .await;
+        let room = lookup_room_address_with(
+            &client,
+            &address("#club:example.org"),
+            &[],
+            INTERACTIVE_DEADLINE,
+        )
+        .await;
         assert_eq!(room.alias, "#club:example.org");
         assert_eq!(room.room_id, "");
 
-        let room =
-            lookup_room_address_with(&client, &address("!room:example.org"), INTERACTIVE_DEADLINE)
-                .await;
+        let room = lookup_room_address_with(
+            &client,
+            &address("!room:example.org"),
+            &[],
+            INTERACTIVE_DEADLINE,
+        )
+        .await;
         assert_eq!(room.room_id, "!room:example.org");
     }
 
@@ -508,7 +577,8 @@ mod tests {
             lookup_user_with(&client, owned_user_id!("@bob:example.org"), SHORT_DEADLINE).await;
         assert_eq!(user.mxid, "@bob:example.org");
         let room =
-            lookup_room_address_with(&client, &address("#club:example.org"), SHORT_DEADLINE).await;
+            lookup_room_address_with(&client, &address("#club:example.org"), &[], SHORT_DEADLINE)
+                .await;
         assert_eq!(room.alias, "#club:example.org");
         assert!(started.elapsed() < Duration::from_secs(3));
     }

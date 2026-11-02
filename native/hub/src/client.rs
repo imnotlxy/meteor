@@ -17,6 +17,7 @@ mod media_cache;
 mod media_download;
 mod messages;
 mod notification_modes;
+mod permalinks;
 mod pinned_messages;
 mod presence;
 mod preview_emoticons;
@@ -86,6 +87,7 @@ pub use messages::{
     send_room_spoiler_image, send_room_video, toggle_room_message_reaction,
 };
 pub use notification_modes::set_room_notification_mode;
+pub use permalinks::room_permalink;
 pub use pinned_messages::{pin_room_message, room_pinned_messages, unpin_room_message};
 pub use presence::{set_own_presence, user_presence, user_presences};
 pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};

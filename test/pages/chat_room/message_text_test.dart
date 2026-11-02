@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/theme/app_fonts.dart';
 
 void main() {
@@ -238,6 +240,93 @@ void main() {
     });
   });
 
+  group('Matrix links', () {
+    testWidgets('open room and event links in the app', (tester) async {
+      final handler = _RecordingLinkHandler();
+      MatrixLinkRouter.instance.attach(handler);
+      addTearDown(() => MatrixLinkRouter.instance.detach(handler));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Scaffold(
+            body: messageTextForTesting(
+              text: 'room event',
+              formattedText:
+                  '<a href="https://matrix.to/#/%23club%3Aexample.org">room</a> '
+                  r'<a href="matrix:roomid/room:example.org/e/ev?via=example.org">event</a>',
+              style: const TextStyle(fontSize: 14),
+            ),
+          ),
+        ),
+      );
+      final spans = <String, TextSpan>{};
+      tester.widget<RichText>(find.byType(RichText).first).text.visitChildren((
+        span,
+      ) {
+        if (span is TextSpan && span.text != null) {
+          spans[span.text!] = span;
+        }
+        return true;
+      });
+
+      for (final text in ['room', 'event']) {
+        expect(spans[text]!.style!.decoration, TextDecoration.underline);
+        (spans[text]!.recognizer! as TapGestureRecognizer).onTap!();
+      }
+
+      expect(handler.opened, const [
+        MatrixRoomLink('#club:example.org'),
+        MatrixRoomLink(
+          '!room:example.org',
+          eventId: r'$ev',
+          via: ['example.org'],
+        ),
+      ]);
+    });
+
+    testWidgets('make valid plain-text matrix: URIs tappable', (tester) async {
+      final handler = _RecordingLinkHandler();
+      MatrixLinkRouter.instance.attach(handler);
+      addTearDown(() => MatrixLinkRouter.instance.detach(handler));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Scaffold(
+            body: messageTextForTesting(
+              text:
+                  'join matrix:r/club:example.org, or MATRIX:roomid/room:a.org?via=b.org. '
+                  'Not matrix:r/club nor notmatrix:r/x:y.org',
+              style: const TextStyle(fontSize: 14),
+            ),
+          ),
+        ),
+      );
+      final links = <String, TapGestureRecognizer>{};
+      tester.widget<RichText>(find.byType(RichText).first).text.visitChildren((
+        span,
+      ) {
+        if (span is TextSpan &&
+            span.text != null &&
+            span.recognizer is TapGestureRecognizer) {
+          links[span.text!] = span.recognizer! as TapGestureRecognizer;
+        }
+        return true;
+      });
+
+      expect(links.keys, [
+        'matrix:r/club:example.org',
+        'MATRIX:roomid/room:a.org?via=b.org',
+      ]);
+      for (final recognizer in links.values) {
+        recognizer.onTap!();
+      }
+      expect(handler.opened, const [
+        MatrixRoomLink('#club:example.org'),
+        MatrixRoomLink('!room:a.org', via: ['b.org']),
+      ]);
+    });
+  });
+
   group('Spoilers', () {
     test('parses spoilers with nested formatting and reasons', () {
       const html =
@@ -417,4 +506,14 @@ void main() {
       expect(find.byType(Chip), findsNothing);
     });
   });
+}
+
+class _RecordingLinkHandler implements MatrixLinkHandler {
+  final opened = <MatrixLink>[];
+
+  @override
+  void openRoomLink(MatrixRoomLink link) => opened.add(link);
+
+  @override
+  void openUserLink(MatrixUserLink link) => opened.add(link);
 }

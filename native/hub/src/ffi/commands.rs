@@ -658,13 +658,17 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
         }
         "lookup_room_address" => {
-            let a: QueryArgs = parse(args)?;
-            CommandOutput::json(&client::lookup_room_address(&a.query).await?)
+            let a: LookupRoomAddressArgs = parse(args)?;
+            CommandOutput::json(&client::lookup_room_address(&a.query, &a.via).await?)
         }
         "join_discovered_room" => {
             let a: JoinRoomArgs = parse(args)?;
-            let room_id = client::join_discovered_room(&a.room_id_or_alias).await?;
+            let room_id = client::join_discovered_room(&a.room_id_or_alias, &a.via).await?;
             CommandOutput::json(&room_id)
+        }
+        "room_permalink" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::room_permalink(&a.room_id).await?)
         }
         "search_direct_chat_users" => {
             let a: QueryArgs = parse(args)?;
@@ -1578,6 +1582,16 @@ struct DiscoverRoomsArgs {
 #[serde(rename_all = "camelCase")]
 struct JoinRoomArgs {
     room_id_or_alias: String,
+    #[serde(default)]
+    via: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LookupRoomAddressArgs {
+    query: String,
+    #[serde(default)]
+    via: Vec<String>,
 }
 
 #[derive(Deserialize)]

@@ -62,6 +62,7 @@ void main() {
     ]);
     expect(actions.more, [
       MessageMenuAction.selectText,
+      MessageMenuAction.copyLink,
       MessageMenuAction.select,
       MessageMenuAction.pin,
     ]);
@@ -80,6 +81,7 @@ void main() {
     ]);
     expect(actions.more, [
       MessageMenuAction.selectText,
+      MessageMenuAction.copyLink,
       MessageMenuAction.select,
       MessageMenuAction.unpin,
       MessageMenuAction.report,

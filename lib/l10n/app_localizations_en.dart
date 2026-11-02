@@ -367,6 +367,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomDetailsInviteUsers => 'Invite users';
 
   @override
+  String get roomDetailsCopyLink => 'Copy room link';
+
+  @override
   String get roomDetailsMedia => 'Media';
 
   @override
@@ -2941,6 +2944,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageCopied => 'Message copied';
 
   @override
+  String get messageActionCopyLink => 'Copy link';
+
+  @override
+  String get permalinkCopied => 'Link copied';
+
+  @override
+  String get permalinkCopyFailed => 'Could not copy the link';
+
+  @override
   String get messageActionReply => 'Reply';
 
   @override
@@ -3985,6 +3997,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get discoverJoined => 'Joined';
+
+  @override
+  String get roomLinkMessageHint =>
+      'The link points to a message in this room.';
 
   @override
   String newRoomInSpaceTitle(String spaceName) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -10,6 +11,7 @@ import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
@@ -173,6 +175,24 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     onLeaveRoom?.call(confirmed: true);
   }
 
+  Future<void> _copyRoomLink() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    try {
+      final target = await Hub.roomPermalink(widget.roomId);
+      final link = MatrixRoomLink.toRoom(target).toMatrixToUrl();
+      await Clipboard.setData(ClipboardData(text: link));
+      messenger.showSnackBar(SnackBar(content: Text(l10n.permalinkCopied)));
+    } on HubException catch (error) {
+      showHubErrorSnackBarOn(
+        messenger,
+        l10n.permalinkCopyFailed,
+        error,
+        kind: ErrorVisibility.essential,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -245,6 +265,13 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
             icon: Icons.person_add_alt_1_outlined,
             title: l10n.roomDetailsInviteUsers,
             onTap: _openInviteUsers,
+          ),
+          _SettingsCard(
+            child: ListTile(
+              leading: const Icon(Icons.link_rounded),
+              title: Text(l10n.roomDetailsCopyLink),
+              onTap: () => unawaited(_copyRoomLink()),
+            ),
           ),
           const SizedBox(height: 20),
           _ReportRoomTile(onTap: () => unawaited(_reportRoom())),

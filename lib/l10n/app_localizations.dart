@@ -609,6 +609,12 @@ abstract class AppLocalizations {
   /// **'Invite users'**
   String get roomDetailsInviteUsers;
 
+  /// No description provided for @roomDetailsCopyLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy room link'**
+  String get roomDetailsCopyLink;
+
   /// Room details entry that opens the grid of the room's images and videos.
   ///
   /// In en, this message translates to:
@@ -4887,6 +4893,24 @@ abstract class AppLocalizations {
   /// **'Message copied'**
   String get messageCopied;
 
+  /// No description provided for @messageActionCopyLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy link'**
+  String get messageActionCopyLink;
+
+  /// No description provided for @permalinkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Link copied'**
+  String get permalinkCopied;
+
+  /// No description provided for @permalinkCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not copy the link'**
+  String get permalinkCopyFailed;
+
   /// No description provided for @messageActionReply.
   ///
   /// In en, this message translates to:
@@ -6308,6 +6332,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Joined'**
   String get discoverJoined;
+
+  /// No description provided for @roomLinkMessageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The link points to a message in this room.'**
+  String get roomLinkMessageHint;
 
   /// No description provided for @newRoomInSpaceTitle.
   ///

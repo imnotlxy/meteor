@@ -65,6 +65,8 @@ import 'package:meteor/services/formatting/message_html.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/playback_problem.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
@@ -282,6 +284,12 @@ abstract interface class ChatRoomShortcutTarget {
   void searchMessages();
 }
 
+/// What a link to an event asks of the room's open page.
+abstract interface class ChatRoomLinkTarget {
+  /// Scrolls to the event, loading it first when it is not loaded.
+  void showEvent(String eventId);
+}
+
 class _ChatRoomPageState extends State<ChatRoomPage>
     with
         _ChatRoomVoiceRecording,
@@ -289,7 +297,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _ChatRoomAttachments,
         _ChatRoomMessageActions,
         _ChatRoomTimelineView
-    implements ChatRoomShortcutTarget {
+    implements ChatRoomShortcutTarget, ChatRoomLinkTarget {
   static const double _threadSidePaneMinRoomWidth = 820;
 
   late final StreamSubscription<RoomKeyDownload> _keyDownloadSubscription;
@@ -596,6 +604,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void searchMessages() => unawaited(_openMessageSearch());
+
+  @override
+  void showEvent(String eventId) => _jumpToEvent(eventId);
 
   late final Map<Type, Action<Intent>> _shortcutActions = {
     SearchRoomMessagesIntent: AppShortcutAction<SearchRoomMessagesIntent>(

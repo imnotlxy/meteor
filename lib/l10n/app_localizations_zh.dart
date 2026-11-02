@@ -367,6 +367,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomDetailsInviteUsers => 'Invite users';
 
   @override
+  String get roomDetailsCopyLink => 'Copy room link';
+
+  @override
   String get roomDetailsMedia => 'Media';
 
   @override
@@ -2941,6 +2944,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageCopied => 'Message copied';
 
   @override
+  String get messageActionCopyLink => 'Copy link';
+
+  @override
+  String get permalinkCopied => 'Link copied';
+
+  @override
+  String get permalinkCopyFailed => 'Could not copy the link';
+
+  @override
   String get messageActionReply => 'Reply';
 
   @override
@@ -3987,6 +3999,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get discoverJoined => 'Joined';
 
   @override
+  String get roomLinkMessageHint =>
+      'The link points to a message in this room.';
+
+  @override
   String newRoomInSpaceTitle(String spaceName) {
     return 'New Room in $spaceName';
   }
@@ -4972,6 +4988,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomDetailsInviteUsers => '邀请用户';
+
+  @override
+  String get roomDetailsCopyLink => '复制房间链接';
 
   @override
   String get roomDetailsMedia => '媒体';
@@ -7441,6 +7460,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get messageCopied => '消息已复制';
 
   @override
+  String get messageActionCopyLink => '复制链接';
+
+  @override
+  String get permalinkCopied => '链接已复制';
+
+  @override
+  String get permalinkCopyFailed => '无法复制链接';
+
+  @override
   String get messageActionReply => '回复';
 
   @override
@@ -8452,6 +8480,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get discoverJoined => '已加入';
+
+  @override
+  String get roomLinkMessageHint => '链接指向这个房间里的一条消息。';
 
   @override
   String newRoomInSpaceTitle(String spaceName) {

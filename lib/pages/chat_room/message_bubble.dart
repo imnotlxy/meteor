@@ -669,6 +669,8 @@ class _MessageBubble extends StatelessWidget {
         await _showTextSelectionSheet(context);
       case MessageMenuAction.copy:
         await _copyMessageBody(context);
+      case MessageMenuAction.copyLink:
+        await _copyMessageLink(context);
       case MessageMenuAction.forward:
         final summary = await showForwardMessagePage(
           context,
@@ -791,6 +793,28 @@ class _MessageBubble extends StatelessWidget {
     }
   }
 
+  Future<void> _copyMessageLink(BuildContext context) async {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    try {
+      final target = await Hub.roomPermalink(roomId);
+      final link = MatrixRoomLink.toEvent(target, eventId).toMatrixToUrl();
+      await Clipboard.setData(ClipboardData(text: link));
+      messenger.showSnackBar(SnackBar(content: Text(l10n.permalinkCopied)));
+    } on HubException catch (error) {
+      showHubErrorSnackBarOn(
+        messenger,
+        l10n.permalinkCopyFailed,
+        error,
+        kind: ErrorVisibility.essential,
+      );
+    }
+  }
+
   /// The visible part of the bubble, kept clear of the scrim while the menu
   /// is open. Clipping to the timeline keeps a bubble scrolled half under the
   /// app bar from punching a hole through the bar.
@@ -831,6 +855,10 @@ class _MessageBubble extends StatelessWidget {
         ),
         MessageMenuAction.edit => (Icons.edit_outlined, l10n.edit),
         MessageMenuAction.copy => (Icons.copy_outlined, l10n.messageActionCopy),
+        MessageMenuAction.copyLink => (
+          Icons.link_rounded,
+          l10n.messageActionCopyLink,
+        ),
         MessageMenuAction.forward => (
           Icons.forward_outlined,
           l10n.messageActionForward,

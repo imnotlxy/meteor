@@ -453,12 +453,19 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   TapGestureRecognizer _linkRecognizer(String url) {
     final recognizer = TapGestureRecognizer()
       ..onTap = () {
-        final launchableUrl = _messageLaunchableUrl(url);
-        if (launchableUrl != null) {
-          launchUrl(
-            Uri.parse(launchableUrl),
-            mode: LaunchMode.externalApplication,
-          );
+        switch (MatrixLink.tryParse(url)) {
+          case MatrixUserLink(:final userId) when widget.onMentionTap != null:
+            widget.onMentionTap!(userId);
+          case final link?:
+            MatrixLinkRouter.instance.open(link);
+          case null:
+            final webUrl = _messageLinkUrl(url);
+            if (webUrl != null) {
+              launchUrl(
+                Uri.parse(webUrl),
+                mode: LaunchMode.externalApplication,
+              );
+            }
         }
       };
     _recognizers.add(recognizer);
@@ -735,22 +742,37 @@ extension on Rect {
 }
 
 final RegExp _plainTextUrlPattern = RegExp(
-  r'https?://[^\s<>"\)\]]+',
+  r'(?:https?://|(?<![\w+.-])matrix:)[^\s<>"\)\]]+',
   caseSensitive: false,
 );
 
+final RegExp _trailingSentencePunctuation = RegExp(r'[.,;:!?]+$');
+
 List<_MessageLinkRange> _detectPlainTextLinks(String text) {
-  final matches = _plainTextUrlPattern.allMatches(text);
-  if (matches.isEmpty) return const [];
-  return matches
-      .map(
-        (m) => _MessageLinkRange(
-          start: m.start,
-          end: m.end,
-          url: text.substring(m.start, m.end),
+  final links = <_MessageLinkRange>[];
+  for (final match in _plainTextUrlPattern.allMatches(text)) {
+    final candidate = match[0]!;
+    if (!candidate.toLowerCase().startsWith('matrix:')) {
+      links.add(
+        _MessageLinkRange(start: match.start, end: match.end, url: candidate),
+      );
+      continue;
+    }
+    // Unlike a web URL, a `matrix:` URI is opened by the app itself, so
+    // only one that names a room, event or user becomes a link, without the
+    // punctuation that ends the sentence around it.
+    final url = candidate.replaceFirst(_trailingSentencePunctuation, '');
+    if (MatrixLink.tryParse(url) != null) {
+      links.add(
+        _MessageLinkRange(
+          start: match.start,
+          end: match.start + url.length,
+          url: url,
         ),
-      )
-      .toList(growable: false);
+      );
+    }
+  }
+  return links;
 }
 
 /// Material's typography pins `decorationColor` to `onSurface`, so callers
@@ -847,35 +869,33 @@ class _MessageMentionRange {
   });
 }
 
-String? _messageLaunchableUrl(String? url) {
+/// [url] if tapping it can open something: a web page, or a Matrix link the
+/// app opens itself.
+String? _messageLinkUrl(String? url) {
   final trimmedUrl = url?.trim();
   if (trimmedUrl == null || trimmedUrl.isEmpty) {
     return null;
   }
 
   final uri = Uri.tryParse(trimmedUrl);
-  if (uri == null || uri.host.isEmpty) {
+  if (uri == null) {
     return null;
   }
 
-  final scheme = uri.scheme.toLowerCase();
-  return switch (scheme) {
-    'http' || 'https' => trimmedUrl,
+  return switch (uri.scheme.toLowerCase()) {
+    'http' || 'https' when uri.host.isNotEmpty => trimmedUrl,
+    'matrix' when MatrixLink.tryParse(trimmedUrl) != null => trimmedUrl,
     _ => null,
   };
 }
 
-String? _matrixToUserId(String? url) {
-  if (url == null) return null;
-  final uri = Uri.tryParse(url);
-  if (uri == null || uri.host != 'matrix.to') return null;
-  var fragment = Uri.decodeComponent(uri.fragment);
-  if (fragment.startsWith('/')) {
-    fragment = fragment.substring(1);
-  }
-  if (!fragment.startsWith('@')) return null;
-  return fragment;
-}
+String? _mentionedUserId(String? url) => switch (url) {
+  final url? => switch (MatrixLink.tryParse(url)) {
+    MatrixUserLink(:final userId) => userId,
+    _ => null,
+  },
+  null => null,
+};
 
 class _MessageDocumentView extends StatelessWidget {
   final _MessageDocument document;
@@ -1622,7 +1642,7 @@ class _MessageHtmlParser {
     final runs = _runs
         .where((run) => run.start < run.end && run.start < text.length)
         .map((run) {
-          final linkUrl = run.link ? _messageLaunchableUrl(run.linkUrl) : null;
+          final linkUrl = run.link ? _messageLinkUrl(run.linkUrl) : null;
           return _MessageMarkupRun(
             start: run.start,
             end: run.end.clamp(0, text.length).toInt(),
@@ -1780,7 +1800,7 @@ class _MessageHtmlParser {
         _pushStyle(_style.copyWith(strike: true));
       case 'a':
         final href = _extractAttribute(rawBody, 'href');
-        final mentionUserId = _matrixToUserId(href);
+        final mentionUserId = _mentionedUserId(href);
         if (mentionUserId != null) {
           _pushStyle(
             _style.copyWith(mention: true, mentionUserId: mentionUserId),

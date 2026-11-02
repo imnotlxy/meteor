@@ -18,6 +18,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/push/fcm_push_provider.dart';
@@ -342,6 +343,7 @@ class _MainAppState extends State<MainApp> {
   }
 
   void _handleSessionStarted() {
+    MatrixLinkRouter.instance.sessionStarted();
     _ownPresenceReporter.sessionStarted();
     PresenceStore.instance.reload();
   }
@@ -352,6 +354,7 @@ class _MainAppState extends State<MainApp> {
       _showRootScreen(AppAuthState.authenticated);
       return;
     }
+    MatrixLinkRouter.instance.sessionEnded();
     _showRootScreen(AppAuthState.unauthenticated);
   }
 

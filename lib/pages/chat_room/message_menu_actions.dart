@@ -7,6 +7,7 @@ enum MessageMenuAction {
   replyInThread,
   edit,
   copy,
+  copyLink,
   forward,
   addToMyStickers,
   transcribeAudio,
@@ -51,6 +52,7 @@ class MessageMenuActions {
       ],
       more: [
         if (hasCopyableText) MessageMenuAction.selectText,
+        if (hasEvent && message.sendState == null) MessageMenuAction.copyLink,
         if (MessageSelectionController.isSelectable(message))
           MessageMenuAction.select,
         if (message.canPin && hasEvent)
