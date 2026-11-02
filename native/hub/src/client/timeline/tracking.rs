@@ -1,7 +1,7 @@
 //! Building an SDK timeline and mirroring it into the published snapshot.
 
 use super::{
-    RoomTimelineState, TimelineTarget,
+    RoomTimelineState, ShownMessages, TimelineTarget,
     decryption::{download_missing_room_keys, timeline_items_to_unable_to_decrypt_session_ids},
     diffs::{
         MessageProjection, apply_timeline_diffs, timeline_diff_items,
@@ -217,15 +217,14 @@ pub(super) async fn track_timeline(
             inherited_ids: &inherited_ids,
         },
     );
-    let mut prefix = carried.prefix(&initial_messages);
-    let initial_shown = shown_messages(&prefix, &initial_messages);
+    let initial_shown = ShownMessages::new(carried.prefix(&initial_messages), initial_messages);
     let mut snapshot_items = if inherited_ids.is_empty() {
         SnapshotItems::from_messages(&initial_shown)
     } else {
         SnapshotItems::continuing(&key, &initial_shown)
     };
     snapshot_items.publish(&key, &closed, replaces);
-    let messages = Arc::new(RwLock::new(initial_messages));
+    let messages = Arc::new(RwLock::new(initial_shown));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
         timeline_items_to_unable_to_decrypt_session_ids(&items),
     ));
@@ -251,7 +250,7 @@ pub(super) async fn track_timeline(
                 // before the diffs the timeline derives from it.
                 biased;
                 Some(()) = event_cache_clears.next() => {
-                    let shown = shown_messages(&prefix, &stream_messages.read().await);
+                    let shown = stream_messages.read().await.to_vec();
                     spawn(rebuild_live_timeline(
                         stream_room_id.clone(),
                         stream_thread_root_event_id.clone(),
@@ -288,13 +287,19 @@ pub(super) async fn track_timeline(
                 Some(flushed) = flush_requests.recv() => {
                     // A pagination flushes, and may have loaded what carried
                     // messages stood in for without changing the shown ones.
-                    let changed = update_snapshot(
-                        &mut snapshot_items,
-                        &stream_carried,
-                        &mut prefix,
-                        &stream_messages.read().await,
-                        &[],
-                    );
+                    let changed = {
+                        let mut shown = stream_messages.write().await;
+                        let (mut prefix, messages) = shown.split();
+                        let changed = update_snapshot(
+                            &mut snapshot_items,
+                            &stream_carried,
+                            &mut prefix,
+                            &messages,
+                            &[],
+                        );
+                        shown.join(prefix, messages);
+                        changed
+                    };
                     if changed {
                         snapshot_items.publish(&stream_key, &stream_closed, false);
                     }
@@ -336,7 +341,8 @@ pub(super) async fn track_timeline(
             }
             resolve_reaction_shortcodes(&stream_room, timeline_diff_items(&diffs), &stream_closed);
             let snapshot_changed = {
-                let mut messages = stream_messages.write().await;
+                let mut shown = stream_messages.write().await;
+                let (mut prefix, mut messages) = shown.split();
                 let projection = MessageProjection {
                     permissions,
                     own_user_id: &stream_own_user_id,
@@ -348,18 +354,20 @@ pub(super) async fn track_timeline(
                     apply_timeline_diffs(&mut items, &mut messages, diffs, &projection);
                 if needs_reprojection {
                     let reprojected = timeline_items_to_chat_messages(&items, &projection);
-                    if reprojected != *messages {
-                        *messages = reprojected.clone();
+                    if reprojected != messages {
+                        messages = reprojected.clone();
                         message_diffs = vec![MessageListDiff::Reset(reprojected)];
                     }
                 }
-                update_snapshot(
+                let changed = update_snapshot(
                     &mut snapshot_items,
                     &stream_carried,
                     &mut prefix,
                     &messages,
                     &message_diffs,
-                )
+                );
+                shown.join(prefix, messages);
+                changed
             };
             {
                 let mut unable_to_decrypt_session_ids =

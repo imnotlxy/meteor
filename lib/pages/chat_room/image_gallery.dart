@@ -3,7 +3,7 @@ part of 'chat_room_page.dart';
 enum _GalleryEdgeDirection { previous, next }
 
 /// Fetches gallery images older or newer than [anchorMessageId], oldest
-/// first. Failures should surface as an empty, non-terminal page.
+/// first. Throws [HubException] on failure.
 typedef _GalleryPageLoader = Future<RoomMediaPage> Function({
   required String anchorMessageId,
   required RoomMediaPageDirection direction,
@@ -64,9 +64,15 @@ Widget imageGalleryForTesting({
   required String roomId,
   required int imageCount,
   int initialIndex = 0,
+  Future<RoomMediaPage> Function({
+    required String anchorMessageId,
+    required RoomMediaPageDirection direction,
+  })?
+  loadPage,
 }) {
   return _ImageGalleryPage(
     roomId: roomId,
+    loadPage: loadPage,
     images: [
       for (var i = 0; i < imageCount; i++)
         _GalleryImageItem(
@@ -275,26 +281,37 @@ class _ImageGalleryPageState extends State<_ImageGalleryPage> {
     _handleNewerMediaPageResponse(page);
   }
 
-  /// Fetches a media page, treating failures as an empty, non-terminal page.
+  /// Fetches a media page, treating failures as an empty page that ends the
+  /// gallery only once its anchor is gone.
   Future<RoomMediaPage> _fetchMediaPage({
     required String anchorMessageId,
     required RoomMediaPageDirection direction,
   }) async {
-    final loadPage = widget.loadPage;
-    if (loadPage != null) {
-      return loadPage(anchorMessageId: anchorMessageId, direction: direction);
-    }
+    final loadPage = widget.loadPage ?? _loadTimelinePage;
     try {
-      return await Hub.roomMediaPage(
-        roomId: widget.roomId,
+      return await loadPage(
         anchorMessageId: anchorMessageId,
         direction: direction,
-        limit: _mediaPageSize,
       );
-    } on HubException {
-      return const RoomMediaPage(items: [], reachedBoundary: false);
+    } on HubException catch (error) {
+      // An anchor the room's timeline does not show, e.g. an image of a
+      // focused timeline, has nothing to page to that way.
+      return RoomMediaPage(
+        items: const [],
+        reachedBoundary: error.code == HubErrorCode.notFound,
+      );
     }
   }
+
+  Future<RoomMediaPage> _loadTimelinePage({
+    required String anchorMessageId,
+    required RoomMediaPageDirection direction,
+  }) => Hub.roomMediaPage(
+    roomId: widget.roomId,
+    anchorMessageId: anchorMessageId,
+    direction: direction,
+    limit: _mediaPageSize,
+  );
 
   void _handleOlderMediaPageResponse(RoomMediaPage response) {
     final newItems = _deduplicateMediaItems(

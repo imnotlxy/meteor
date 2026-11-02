@@ -341,6 +341,7 @@ async fn own_messages(timeline: &RoomTimelineState) -> Vec<(String, String)> {
         .messages
         .read()
         .await
+        .own()
         .iter()
         .filter_map(|message| Some((message.event_id.clone()?, message.id.clone())))
         .collect()
@@ -949,4 +950,51 @@ async fn closing_a_timeline_while_it_is_created_publishes_nothing_of_it() {
     }
     assert!(!published, "the closed timeline's snapshot was left behind");
     assert_eq!(changes, 0, "Dart was told about the closed timeline");
+}
+
+/// Dart names messages by what it shows, carried history included: a search
+/// anchored in the carried history goes on from there instead of from the
+/// newest message.
+#[tokio::test]
+async fn an_anchor_in_the_carried_history_is_found() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = ReconnectingServer::start().await;
+    server.open_timeline().await;
+    assert!(!load_previous_page().await);
+
+    server.answer_messages(Messages::Delay(None, HANGING));
+    server.reconnect().await;
+    server.wait_for_gap_request(1).await;
+    let anchor = history_event_id(NEWEST_HISTORY - 5);
+    let Some((_, anchor_id)) = published_messages()
+        .into_iter()
+        .find(|(event_id, _)| *event_id == anchor)
+    else {
+        panic!("{anchor} is not shown");
+    };
+    let search = tokio::time::timeout(
+        PATIENCE,
+        crate::client::timeline_queries::search_room_messages(
+            ROOM,
+            "History",
+            &crate::dto::MessageSearchFilterData::default(),
+            Some(&anchor_id),
+            1,
+            100,
+        ),
+    )
+    .await;
+    close_timeline().await;
+    let found = match search {
+        Ok(Ok((found, _))) => found,
+        Ok(Err(error)) => panic!("the search failed: {error:?}"),
+        Err(_) => panic!("the search waited for history it already shows"),
+    };
+    assert_eq!(
+        found
+            .iter()
+            .filter_map(|message| message.event_id.clone())
+            .collect::<Vec<_>>(),
+        [history_event_id(NEWEST_HISTORY - 6)]
+    );
 }

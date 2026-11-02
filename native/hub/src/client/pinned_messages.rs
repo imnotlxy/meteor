@@ -8,6 +8,7 @@
 
 use super::{
     session::current_client,
+    timeline::ShownMessages,
     timeline::ensure_room_timeline,
     timeline_projection::{room_message_permissions, timeline_item_to_chat_message},
 };
@@ -89,7 +90,7 @@ async fn pinnable_room_event(
 /// levels, or one of the pinned events changes.
 pub(super) fn spawn_pinned_messages_task(
     room: Room,
-    live_messages: Arc<RwLock<Vec<ChatMessageData>>>,
+    live_messages: Arc<RwLock<ShownMessages>>,
     cache: PinnedMessagesCache,
 ) -> JoinHandle<()> {
     spawn(async move {
@@ -146,7 +147,7 @@ pub(super) fn spawn_pinned_messages_task(
 async fn publish(
     room: &Room,
     pinned_timeline_items: Option<&[Arc<TimelineItem>]>,
-    live_messages: &RwLock<Vec<ChatMessageData>>,
+    live_messages: &RwLock<ShownMessages>,
     cache: &PinnedMessagesCache,
 ) {
     let pinned_messages = project_pinned_messages(room, pinned_timeline_items, live_messages).await;
@@ -163,7 +164,7 @@ async fn publish(
 async fn project_pinned_messages(
     room: &Room,
     pinned_timeline_items: Option<&[Arc<TimelineItem>]>,
-    live_messages: &RwLock<Vec<ChatMessageData>>,
+    live_messages: &RwLock<ShownMessages>,
 ) -> PinnedMessagesData {
     let permissions = room_message_permissions(room).await;
     let pinned_event_ids = room

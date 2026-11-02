@@ -11,12 +11,14 @@ mod reply_details;
 #[cfg(test)]
 mod reply_details_tests;
 mod retention;
+mod shown;
 mod tracking;
 
 pub use decryption::retry_room_decryption;
 pub use pagination::{load_next_room_messages, load_previous_room_messages};
 pub use registry::{close_timeline, open_focused_timeline, open_room_timeline};
 pub use reply_details::fetch_reply_details;
+pub(super) use shown::ShownMessages;
 
 pub(super) use decryption::{
     retry_active_timeline_decryption, spawn_active_timeline_decryption_retry,
@@ -34,7 +36,6 @@ use super::{
     backwards_pagination::BackwardsPagination, handled_events::HandledEvents, knock_requests,
     pinned_messages, typing,
 };
-use crate::dto::ChatMessageData;
 use crate::error::{HubError, HubResult};
 use matrix_sdk::ruma::OwnedEventId;
 use matrix_sdk_ui::timeline::{
@@ -154,7 +155,8 @@ pub(super) struct RoomTimelineState {
     /// creation it came from is: ends the work it started, such as shortcode
     /// lookups and loading carried history back.
     closed: CancellationToken,
-    pub(super) messages: Arc<RwLock<Vec<ChatMessageData>>>,
+    /// What the published snapshot shows.
+    pub(super) messages: Arc<RwLock<ShownMessages>>,
     unable_to_decrypt_session_ids: Arc<RwLock<Vec<String>>>,
     is_downloading_room_keys: AtomicBool,
     pub(super) backwards_pagination: BackwardsPagination,

@@ -8,10 +8,11 @@ use crate::dto::{
     ChatMessageData, MessageContentKind, MessageSearchFilterData, RoomMediaItemData,
     RoomMediaPageDirection,
 };
-use crate::error::HubResult;
+use crate::error::{HubError, HubResult};
 use once_cell::sync::Lazy;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use tokio::sync::RwLock;
@@ -151,7 +152,7 @@ struct MessageSearch<'a> {
 /// covered. The window counts both loaded messages and requested events, so
 /// history full of hidden events cannot make the search page back forever.
 async fn search_with_backfill<E, Fut>(
-    messages: &RwLock<Vec<ChatMessageData>>,
+    messages: &RwLock<impl Deref<Target = [ChatMessageData]>>,
     pagination: &BackwardsPagination,
     search: &MessageSearch<'_>,
     cancel: &CancellationToken,
@@ -159,11 +160,12 @@ async fn search_with_backfill<E, Fut>(
 ) -> Result<(Vec<ChatMessageData>, bool), E>
 where
     Fut: Future<Output = Result<bool, E>>,
+    E: From<HubError>,
 {
     loop {
         let (results, passed_date_range, loaded_messages) = {
             let messages = messages.read().await;
-            let (results, passed_date_range) = search.results_in(&messages);
+            let (results, passed_date_range) = search.results_in(&messages)?;
             (results, passed_date_range, messages.len())
         };
         if results.len() >= search.limit {
@@ -195,14 +197,15 @@ impl MessageSearch<'_> {
     /// The newest matches before the anchor, and whether the searched part of
     /// the history already reaches back past the date range, so older history
     /// cannot match.
-    fn results_in(&self, messages: &[ChatMessageData]) -> (Vec<ChatMessageData>, bool) {
+    fn results_in(&self, messages: &[ChatMessageData]) -> HubResult<(Vec<ChatMessageData>, bool)> {
         let search_start_index = messages.len().saturating_sub(self.window);
-        let anchor_index = message_search_anchor_index(messages, self.anchor_message_id);
+        let anchor_index =
+            anchor_index(messages, self.anchor_message_id)?.unwrap_or(messages.len());
         let passed_date_range = messages
             .get(search_start_index)
             .is_some_and(|oldest| self.criteria.precedes_date_range(oldest));
         if anchor_index <= search_start_index {
-            return (Vec::new(), passed_date_range);
+            return Ok((Vec::new(), passed_date_range));
         }
 
         let results = messages[search_start_index..anchor_index]
@@ -212,17 +215,24 @@ impl MessageSearch<'_> {
             .take(self.limit)
             .cloned()
             .collect();
-        (results, passed_date_range)
+        Ok((results, passed_date_range))
     }
 }
 
-fn message_search_anchor_index(
+/// Where the anchor Dart names is shown, if it names one. An anchor that is
+/// gone is reported rather than taken for the newest or the oldest message.
+fn anchor_index(
     messages: &[ChatMessageData],
     anchor_message_id: Option<&str>,
-) -> usize {
-    anchor_message_id
-        .and_then(|anchor| messages.iter().position(|message| message.id == anchor))
-        .unwrap_or(messages.len())
+) -> HubResult<Option<usize>> {
+    let Some(anchor) = anchor_message_id else {
+        return Ok(None);
+    };
+    messages
+        .iter()
+        .position(|message| message.id == anchor)
+        .map(Some)
+        .ok_or_else(|| HubError::not_found("The anchor message is no longer in the timeline"))
 }
 
 /// The query and filters of one search, all of which a result must match.
@@ -379,7 +389,7 @@ pub async fn load_room_media_page(
                     &room_timeline.messages.read().await,
                     anchor_message_id,
                     limit,
-                );
+                )?;
                 if items.len() >= limit {
                     return Ok(RoomMediaPage {
                         items,
@@ -405,7 +415,7 @@ pub async fn load_room_media_page(
                 if reached_start {
                     let messages = room_timeline.messages.read().await;
                     return Ok(RoomMediaPage {
-                        items: room_media_items_before_anchor(&messages, anchor_message_id, limit),
+                        items: room_media_items_before_anchor(&messages, anchor_message_id, limit)?,
                         reached_boundary: true,
                     });
                 }
@@ -413,13 +423,13 @@ pub async fn load_room_media_page(
 
             let messages = room_timeline.messages.read().await;
             Ok(RoomMediaPage {
-                items: room_media_items_before_anchor(&messages, anchor_message_id, limit),
+                items: room_media_items_before_anchor(&messages, anchor_message_id, limit)?,
                 reached_boundary: false,
             })
         }
         RoomMediaPageDirection::Newer => {
             let messages = room_timeline.messages.read().await;
-            let items = room_media_items_after_anchor(&messages, anchor_message_id, limit);
+            let items = room_media_items_after_anchor(&messages, anchor_message_id, limit)?;
             let reached_boundary = items.len() < limit;
             Ok(RoomMediaPage {
                 items,
@@ -433,34 +443,29 @@ fn room_media_items_before_anchor(
     messages: &[ChatMessageData],
     anchor_message_id: Option<&str>,
     limit: usize,
-) -> Vec<RoomMediaItemData> {
-    let anchor_index = anchor_message_id
-        .and_then(|anchor| messages.iter().position(|message| message.id == anchor))
-        .unwrap_or(messages.len());
-    let mut items = messages[..anchor_index]
+) -> HubResult<Vec<RoomMediaItemData>> {
+    let end_index = anchor_index(messages, anchor_message_id)?.unwrap_or(messages.len());
+    let mut items = messages[..end_index]
         .iter()
         .rev()
         .filter_map(chat_message_to_room_media_item)
         .take(limit)
         .collect::<Vec<_>>();
     items.reverse();
-    items
+    Ok(items)
 }
 
 fn room_media_items_after_anchor(
     messages: &[ChatMessageData],
     anchor_message_id: Option<&str>,
     limit: usize,
-) -> Vec<RoomMediaItemData> {
-    let start_index = anchor_message_id
-        .and_then(|anchor| messages.iter().position(|message| message.id == anchor))
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    messages[start_index..]
+) -> HubResult<Vec<RoomMediaItemData>> {
+    let start_index = anchor_index(messages, anchor_message_id)?.map_or(0, |index| index + 1);
+    Ok(messages[start_index..]
         .iter()
         .filter_map(chat_message_to_room_media_item)
         .take(limit)
-        .collect()
+        .collect())
 }
 
 fn chat_message_to_room_media_item(message: &ChatMessageData) -> Option<RoomMediaItemData> {
@@ -477,6 +482,53 @@ fn chat_message_to_room_media_item(message: &ChatMessageData) -> Option<RoomMedi
         is_spoiler: message.is_spoiler,
         timestamp_millis: message.timestamp_millis,
     })
+}
+
+#[cfg(test)]
+mod media_page_anchor_tests {
+    use super::{room_media_items_after_anchor, room_media_items_before_anchor};
+    use crate::dto::{ChatMessageData, test_chat_message};
+    use crate::error::ErrorCode;
+
+    fn image(index: usize) -> ChatMessageData {
+        ChatMessageData {
+            image_source: Some(format!("mxc://localhost/{index}")),
+            ..test_chat_message(&format!("$e{index}"), "")
+        }
+    }
+
+    #[test]
+    fn a_missing_anchor_is_not_taken_for_either_end() {
+        let messages = (0..4).map(image).collect::<Vec<_>>();
+        let before = room_media_items_before_anchor(&messages, Some("id-$gone"), 10);
+        let after = room_media_items_after_anchor(&messages, Some("id-$gone"), 10);
+        assert_eq!(
+            before.err().map(|error| error.code),
+            Some(ErrorCode::NotFound)
+        );
+        assert_eq!(
+            after.err().map(|error| error.code),
+            Some(ErrorCode::NotFound)
+        );
+    }
+
+    #[test]
+    fn pages_around_a_shown_anchor() {
+        let messages = (0..4).map(image).collect::<Vec<_>>();
+        let ids = |items: Vec<crate::dto::RoomMediaItemData>| {
+            items
+                .into_iter()
+                .map(|item| item.message_id)
+                .collect::<Vec<_>>()
+        };
+        let before = room_media_items_before_anchor(&messages, Some("id-$e2"), 10);
+        let after = room_media_items_after_anchor(&messages, Some("id-$e2"), 10);
+        assert_eq!(
+            before.map(ids).ok(),
+            Some(vec!["id-$e0".to_owned(), "id-$e1".to_owned()])
+        );
+        assert_eq!(after.map(ids).ok(), Some(vec!["id-$e3".to_owned()]));
+    }
 }
 
 #[cfg(test)]
@@ -535,6 +587,7 @@ mod search_backfill_tests {
         run_registered_search, search_with_backfill,
     };
     use crate::dto::{ChatMessageData, MessageSearchFilterData, test_chat_message};
+    use crate::error::HubError;
     use std::cell::{Cell, RefCell};
     use std::future::{Future, pending};
     use std::pin::Pin;
@@ -585,7 +638,7 @@ mod search_backfill_tests {
                         pagination
                             .paginate(50, pending(), |_| async {
                                 let _ = chat_released.await;
-                                Ok::<_, ()>(false)
+                                Ok::<_, HubError>(false)
                             })
                             .await
                     }
@@ -620,7 +673,7 @@ mod search_backfill_tests {
                                 &CancellationToken::new(),
                                 |_| {
                                     search_paginations.set(search_paginations.get() + 1);
-                                    async { Ok::<_, ()>(true) }
+                                    async { Ok::<_, HubError>(true) }
                                 },
                             )
                             .await
@@ -676,7 +729,7 @@ mod search_backfill_tests {
                 batches.set(batches.get() + 1);
                 requested.set(requested.get() + event_limit as usize);
                 assert!(batches.get() < 1000, "search kept paginating without bound");
-                async { Ok::<_, ()>(false) }
+                async { Ok::<_, HubError>(false) }
             },
         )
         .await
@@ -722,7 +775,7 @@ mod search_backfill_tests {
                     cancel.cancel();
                 }
                 assert!(batches.get() < 1000, "search ignored cancellation");
-                async { Ok::<_, ()>(false) }
+                async { Ok::<_, HubError>(false) }
             })
             .await
         else {
@@ -809,7 +862,7 @@ mod search_backfill_tests {
                                     if let Some(step_released) = step_released {
                                         let _ = step_released.await;
                                     }
-                                    Ok::<_, ()>(false)
+                                    Ok::<_, HubError>(false)
                                 }
                             },
                         )
@@ -825,7 +878,7 @@ mod search_backfill_tests {
                         pagination
                             .paginate(50, pending(), |_| {
                                 order.borrow_mut().push("chat");
-                                async { Ok::<_, ()>(false) }
+                                async { Ok::<_, HubError>(false) }
                             })
                             .await
                     }
@@ -860,6 +913,7 @@ mod message_filter_tests {
     use crate::dto::{
         ChatMessageData, MessageContentKind, MessageSearchFilterData, test_chat_message,
     };
+    use crate::error::HubError;
     use std::cell::Cell;
     use std::collections::HashSet;
     use tokio::sync::RwLock;
@@ -1039,7 +1093,7 @@ mod message_filter_tests {
                         let mut messages = messages.write().await;
                         let older = (start..end).map(message).collect::<Vec<_>>();
                         messages.splice(0..0, older);
-                        Ok::<_, ()>(start == 0)
+                        Ok::<_, HubError>(start == 0)
                     }
                 },
             )
@@ -1102,7 +1156,7 @@ mod message_filter_tests {
                 async move {
                     let older = (start..end).map(message).collect::<Vec<_>>();
                     messages.write().await.splice(0..0, older);
-                    Ok::<_, ()>(start == 0)
+                    Ok::<_, HubError>(start == 0)
                 }
             },
         )
