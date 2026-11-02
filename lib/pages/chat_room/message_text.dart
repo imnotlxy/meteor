@@ -339,7 +339,9 @@ class _MessageParagraphState extends State<_MessageParagraph> {
           linkColor: widget.linkColor,
           monospaceFamily: fonts.monospace,
         );
-        if (run.code && !content.isInsideCodeBlock(run.start)) {
+        if (run.code &&
+            run.backgroundColor == null &&
+            !content.isInsideCodeBlock(run.start)) {
           runStyle = runStyle.copyWith(
             backgroundColor: (style.color ?? Colors.black).withValues(
               alpha: 0.15,
@@ -404,6 +406,11 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     }
     _addTextWithInlineImages(children, content, cursor, text.length);
     if (trailingPlaceholder != null) {
+      // The code block background spans its widest line, so a footer
+      // reserved on its last line would be drawn over the code.
+      if (content.endsWithCodeBlock) {
+        children.add(const TextSpan(text: '\n'));
+      }
       children.add(trailingPlaceholder);
     }
     return TextSpan(style: style, children: children);
@@ -586,6 +593,9 @@ class _MessageParagraphContent {
       spoilerRanges: markup?.spoilerRanges ?? const <_MessageSpoilerRange>[],
     );
   }
+
+  bool get endsWithCodeBlock =>
+      codeBlockRanges.isNotEmpty && codeBlockRanges.last.end == text.length;
 
   bool isInsideCodeBlock(int offset) {
     for (final range in codeBlockRanges) {
@@ -814,7 +824,8 @@ TextStyle _styleForMarkupRun(
     if (run.link || run.underline) TextDecoration.underline,
   ];
 
-  final textColor = run.link ? linkColor ?? baseStyle.color : baseStyle.color;
+  final textColor =
+      run.color ?? (run.link ? linkColor ?? baseStyle.color : baseStyle.color);
   final style = baseStyle.copyWith(
     color: run.spoilerLabel ? textColor?.withValues(alpha: 0.7) : textColor,
     fontFamily: run.code ? monospaceFamily : baseStyle.fontFamily,
@@ -830,6 +841,7 @@ TextStyle _styleForMarkupRun(
         ? FontStyle.italic
         : baseStyle.fontStyle,
     height: run.headingLevel != null ? 1.2 : baseStyle.height,
+    backgroundColor: run.backgroundColor,
   );
   return decoration.isEmpty ? style : _decoratedStyle(style, decoration);
 }
@@ -1493,6 +1505,10 @@ class _MessageMarkupRun {
   /// Whether this run is the "(reason)" preface shown before a spoiler.
   final bool spoilerLabel;
 
+  /// Colors the sender picked with `data-mx-color` and `data-mx-bg-color`.
+  final Color? color;
+  final Color? backgroundColor;
+
   const _MessageMarkupRun({
     required this.start,
     required this.end,
@@ -1509,6 +1525,8 @@ class _MessageMarkupRun {
     required this.headingLevel,
     this.spoilerIndex,
     this.spoilerLabel = false,
+    this.color,
+    this.backgroundColor,
   });
 }
 
@@ -1548,6 +1566,7 @@ Widget messageTextForTesting({
   required TextStyle style,
   Color? linkColor,
   String? spoilerScope,
+  double? trailingInset,
 }) {
   return _MessageText(
     text: text,
@@ -1555,6 +1574,7 @@ Widget messageTextForTesting({
     style: style,
     linkColor: linkColor,
     spoilerScope: spoilerScope,
+    trailingInset: trailingInset,
   );
 }
 
@@ -1578,6 +1598,16 @@ String parseMessageHtmlForTesting(String html) {
   return _MessageHtmlParser(html).parse().text;
 }
 
+/// The links of [html] that can be opened, as `(text, url)` records.
+@visibleForTesting
+List<(String, String)> parseMessageHtmlLinksForTesting(String html) {
+  final markup = _MessageHtmlParser(html).parse();
+  return [
+    for (final link in markup.linkRanges)
+      (markup.text.substring(link.start, link.end), link.url),
+  ];
+}
+
 /// The inline images of [html] as `(offset, url, alt, isEmoticon)` records.
 @visibleForTesting
 List<(int, String, String, bool)> parseMessageHtmlImagesForTesting(
@@ -1597,6 +1627,27 @@ bool isShortEmoticonOnlyHtmlForTesting(String html) {
 
 class _MessageHtmlParser {
   static const List<String> _unorderedListMarkers = ['•', '◦', '▪'];
+
+  /// Elements whose text is code or metadata rather than message content.
+  /// Their content ends at the first matching end tag, as in HTML.
+  static const Set<String> _rawTextElements = {
+    'script',
+    'style',
+    'textarea',
+    'title',
+    'iframe',
+    'noscript',
+    'noembed',
+    'noframes',
+    'xmp',
+  };
+
+  /// Elements dropped together with everything nested in them; `mx-reply`
+  /// holds a reply fallback, which the reply preview already shows.
+  static const Set<String> _droppedElements = {'mx-reply', 'template'};
+
+  static final RegExp _collapsibleWhitespace = RegExp(r'[ \t\n\r\f]+');
+  static final RegExp _hexColor = RegExp(r'^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$');
 
   final String html;
   final StringBuffer _buffer = StringBuffer();
@@ -1622,8 +1673,14 @@ class _MessageHtmlParser {
           _appendText(html.substring(index));
           break;
         }
-        _handleTag(html.substring(index + 1, tagEnd));
+        final rawTag = html.substring(index + 1, tagEnd);
         index = tagEnd + 1;
+        final droppedEnd = _endOfDroppedElement(rawTag, index);
+        if (droppedEnd != null) {
+          index = droppedEnd;
+          continue;
+        }
+        _handleTag(rawTag);
       } else {
         final nextTag = html.indexOf('<', index);
         final end = nextTag == -1 ? html.length : nextTag;
@@ -1659,6 +1716,8 @@ class _MessageHtmlParser {
             headingLevel: run.headingLevel,
             spoilerIndex: run.spoilerIndex,
             spoilerLabel: run.spoilerLabel,
+            color: run.color,
+            backgroundColor: run.backgroundColor,
           );
         })
         .where((run) => run.start < run.end)
@@ -1818,6 +1877,15 @@ class _MessageHtmlParser {
         }
         _pushStyle(_style.copyWith(spoilerIndex: _spoilerReasons.length));
         _spoilerReasons.add(reason);
+      case 'font' || 'span':
+        _pushStyle(
+          _style.copyWith(
+            color:
+                _colorAttribute(rawBody, 'data-mx-color') ??
+                (tagName == 'font' ? _colorAttribute(rawBody, 'color') : null),
+            backgroundColor: _colorAttribute(rawBody, 'data-mx-bg-color'),
+          ),
+        );
       case 'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6':
         _appendBlockBreak();
         _pushStyle(
@@ -1904,9 +1972,12 @@ class _MessageHtmlParser {
     if (rawText.isEmpty) {
       return;
     }
-    final text = _style.preserveWhitespace
-        ? _decodeEntities(rawText)
-        : _decodeEntities(rawText).replaceAll(RegExp(r'\s+'), ' ');
+    // Collapsing comes first so that `&nbsp;` keeps its space.
+    final text = decodeHtmlEntities(
+      _style.preserveWhitespace
+          ? rawText
+          : rawText.replaceAll(_collapsibleWhitespace, ' '),
+    );
     if (text.isEmpty) {
       return;
     }
@@ -1940,6 +2011,8 @@ class _MessageHtmlParser {
           headingLevel: style.headingLevel,
           spoilerIndex: style.spoilerIndex,
           spoilerLabel: style.spoilerLabel,
+          color: style.color,
+          backgroundColor: style.backgroundColor,
         ),
       );
     }
@@ -1949,11 +2022,10 @@ class _MessageHtmlParser {
   /// reader's IP address; anything else falls back to its alt text.
   void _appendInlineImage(String rawBody) {
     final src = _extractAttribute(rawBody, 'src');
-    final alt = _decodeEntities(
-      _extractAttribute(rawBody, 'alt') ??
-          _extractAttribute(rawBody, 'title') ??
-          '',
-    );
+    final alt =
+        _extractAttribute(rawBody, 'alt') ??
+        _extractAttribute(rawBody, 'title') ??
+        '';
     if (src == null || !src.startsWith('mxc://')) {
       _appendText(alt);
       return;
@@ -2001,18 +2073,55 @@ class _MessageHtmlParser {
   }
 
   String _tagName(String body) {
-    final match = RegExp(r'^[A-Za-z][A-Za-z0-9]*').firstMatch(body);
+    final match = RegExp(r'^[A-Za-z][A-Za-z0-9-]*').firstMatch(body);
     return match?.group(0) ?? '';
   }
 
-  String _decodeEntities(String text) {
-    return text
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll('&nbsp;', ' ');
+  /// Where parsing resumes when the tag opened by [rawTag] starts an element
+  /// that is dropped with its content, or null for any other tag.
+  int? _endOfDroppedElement(String rawTag, int contentStart) {
+    final trimmed = rawTag.trim();
+    if (trimmed.startsWith('/') || trimmed.startsWith('!')) {
+      return null;
+    }
+    final tagName = _tagName(trimmed).toLowerCase();
+    final isRawText = _rawTextElements.contains(tagName);
+    if (!isRawText && !_droppedElements.contains(tagName)) {
+      return null;
+    }
+    if (trimmed.endsWith('/') && !isRawText) {
+      return contentStart;
+    }
+    final tags = RegExp(
+      '<(/?)${RegExp.escape(tagName)}(?=[\\s/>])',
+      caseSensitive: false,
+    );
+    var depth = 1;
+    for (final match in tags.allMatches(html, contentStart)) {
+      if (match.group(1)!.isNotEmpty) {
+        depth--;
+      } else if (!isRawText) {
+        depth++;
+      }
+      if (depth == 0) {
+        final tagEnd = html.indexOf('>', match.end);
+        return tagEnd == -1 ? html.length : tagEnd + 1;
+      }
+    }
+    return html.length;
+  }
+
+  /// A `#rrggbb` or `#rgb` color attribute; Matrix allows nothing else.
+  Color? _colorAttribute(String body, String attribute) {
+    final value = _extractAttribute(body, attribute)?.trim();
+    final hex = value == null ? null : _hexColor.firstMatch(value)?.group(1);
+    if (hex == null) {
+      return null;
+    }
+    final rgb = hex.length == 3
+        ? hex.split('').map((digit) => '$digit$digit').join()
+        : hex;
+    return Color(0xFF000000 | int.parse(rgb, radix: 16));
   }
 
   String? _extractAttribute(String body, String attribute) {
@@ -2021,7 +2130,8 @@ class _MessageHtmlParser {
       caseSensitive: false,
     );
     final match = pattern.firstMatch(body);
-    return match?.group(1) ?? match?.group(2);
+    final value = match?.group(1) ?? match?.group(2);
+    return value == null ? null : decodeHtmlEntities(value);
   }
 
   /// The SDK's HTML sanitizer drops `data-mx-emoticon`, so the `:shortcode:`
@@ -2053,7 +2163,7 @@ class _MessageHtmlParser {
       return null;
     }
     final reason = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
-    return _decodeEntities(reason).trim();
+    return decodeHtmlEntities(reason).trim();
   }
 
   String _trimTrailingNewlines(String text) {
@@ -2124,6 +2234,8 @@ class _MessageMarkupStyle {
   final int? headingLevel;
   final int? spoilerIndex;
   final bool spoilerLabel;
+  final Color? color;
+  final Color? backgroundColor;
 
   const _MessageMarkupStyle({
     this.bold = false,
@@ -2140,6 +2252,8 @@ class _MessageMarkupStyle {
     this.headingLevel,
     this.spoilerIndex,
     this.spoilerLabel = false,
+    this.color,
+    this.backgroundColor,
   });
 
   bool get hasFormatting =>
@@ -2153,7 +2267,9 @@ class _MessageMarkupStyle {
       quote ||
       headingLevel != null ||
       spoilerIndex != null ||
-      spoilerLabel;
+      spoilerLabel ||
+      color != null ||
+      backgroundColor != null;
 
   _MessageMarkupStyle copyWith({
     bool? bold,
@@ -2170,6 +2286,8 @@ class _MessageMarkupStyle {
     int? headingLevel,
     int? spoilerIndex,
     bool? spoilerLabel,
+    Color? color,
+    Color? backgroundColor,
   }) {
     return _MessageMarkupStyle(
       bold: bold ?? this.bold,
@@ -2186,6 +2304,8 @@ class _MessageMarkupStyle {
       headingLevel: headingLevel ?? this.headingLevel,
       spoilerIndex: spoilerIndex ?? this.spoilerIndex,
       spoilerLabel: spoilerLabel ?? this.spoilerLabel,
+      color: color ?? this.color,
+      backgroundColor: backgroundColor ?? this.backgroundColor,
     );
   }
 }

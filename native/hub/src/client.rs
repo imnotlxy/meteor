@@ -15,6 +15,7 @@ mod image_packs;
 mod media;
 mod media_cache;
 mod media_download;
+mod message_html;
 mod messages;
 mod notification_modes;
 mod permalinks;

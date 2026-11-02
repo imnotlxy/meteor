@@ -59,6 +59,7 @@ import 'package:meteor/services/cancellation.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
+import 'package:meteor/services/formatting/html_entities.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
 import 'package:meteor/services/formatting/message_html.dart';

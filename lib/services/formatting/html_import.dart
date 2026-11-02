@@ -10,6 +10,7 @@ library;
 import 'package:meta/meta.dart';
 
 import 'formatted_text.dart';
+import 'html_entities.dart';
 import 'message_html.dart';
 
 @immutable
@@ -75,7 +76,7 @@ class _HtmlImporter {
         final nextTag = html.indexOf('<', index);
         final end = nextTag < 0 ? html.length : nextTag;
         if (_replyDepth == 0) {
-          _appendText(_decodeEntities(html.substring(index, end)));
+          _appendText(decodeHtmlEntities(html.substring(index, end)));
         }
         index = end;
       }
@@ -298,7 +299,7 @@ class _HtmlImporter {
     ).firstMatch(body);
     if (match == null) return null;
     final value = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
-    return _decodeEntities(value).trim();
+    return decodeHtmlEntities(value).trim();
   }
 
   String? _attribute(String body, String attribute) {
@@ -307,31 +308,6 @@ class _HtmlImporter {
       caseSensitive: false,
     ).firstMatch(body);
     final value = match?.group(1) ?? match?.group(2);
-    return value == null ? null : _decodeEntities(value);
+    return value == null ? null : decodeHtmlEntities(value);
   }
-}
-
-final RegExp _entityPattern = RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);');
-
-String _decodeEntities(String text) {
-  return text.replaceAllMapped(_entityPattern, (match) {
-    final entity = match.group(1)!;
-    if (entity.startsWith('#x') || entity.startsWith('#X')) {
-      final code = int.tryParse(entity.substring(2), radix: 16);
-      return code == null ? match.group(0)! : String.fromCharCode(code);
-    }
-    if (entity.startsWith('#')) {
-      final code = int.tryParse(entity.substring(1));
-      return code == null ? match.group(0)! : String.fromCharCode(code);
-    }
-    return switch (entity) {
-      'amp' => '&',
-      'lt' => '<',
-      'gt' => '>',
-      'quot' => '"',
-      'apos' => "'",
-      'nbsp' => '\u00a0',
-      _ => match.group(0)!,
-    };
-  });
 }

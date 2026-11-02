@@ -2,6 +2,7 @@
 
 use super::{
     blurhash::{blurhash_from_raw_event, valid_blurhash},
+    message_html::displayed_formatted_body,
     messages::{is_forwardable, message_type_supports_edit},
     reaction_shortcodes::reaction_group_shortcode,
     redactions::chat_redaction,
@@ -206,6 +207,7 @@ pub(super) fn timeline_item_to_chat_message(
             (String::new(), None, None, None, None, false)
         };
 
+    let formatted_body = formatted_body.map(|html| displayed_formatted_body(event, html));
     let body = spoiler_safe_body(&body, formatted_body.as_deref());
     let media_spoiler = content
         .as_message()

@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -121,6 +124,72 @@ void main() {
     });
   });
 
+  group('Matrix HTML entities', () {
+    test('decodes each entity once, including numeric ones', () {
+      expect(
+        parseMessageHtmlForTesting(
+          '&amp;quot; &amp;lt;b&amp;gt; &#8212; &#x2603; &hellip;',
+        ),
+        '&quot; &lt;b&gt; — ☃ …',
+      );
+    });
+
+    test('keeps non-breaking spaces while collapsing whitespace', () {
+      expect(parseMessageHtmlForTesting('a \n &nbsp; b'), 'a \u00a0 b');
+    });
+
+    test('decodes entities in link targets', () {
+      expect(
+        parseMessageHtmlLinksForTesting(
+          '<a href="https://example.com/?a=1&amp;b=2&#38;c=3">query</a>',
+        ),
+        [('query', 'https://example.com/?a=1&b=2&c=3')],
+      );
+    });
+
+    test('checks the link scheme after decoding', () {
+      expect(
+        parseMessageHtmlLinksForTesting(
+          '<a href="javascript&#58;alert(1)">a</a> '
+          '<a href="&#x6A;avascript:alert(1)">b</a> '
+          '<a href="data&colon;text/html,x">c</a> '
+          '<a href="file&#58;///etc/passwd">d</a>',
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  group('Matrix HTML dropped content', () {
+    test('drops script and style elements with their content', () {
+      expect(
+        parseMessageHtmlForTesting(
+          'a<script>alert("<b>x</b>")</script>'
+          '<STYLE type="text/css">p { color: red }</STYLE>b',
+        ),
+        'ab',
+      );
+    });
+
+    test('drops an unterminated script up to the end', () {
+      expect(parseMessageHtmlForTesting('kept<script>alert(1)'), 'kept');
+    });
+
+    test('drops the reply fallback with everything nested in it', () {
+      expect(
+        parseMessageHtmlForTesting(
+          '<mx-reply><blockquote><a href="https://matrix.to/#/!r/\$e">'
+          'In reply to</a> <b>quoted</b></blockquote></mx-reply>answer',
+        ),
+        'answer',
+      );
+    });
+
+    test('keeps the content of other unknown elements', () {
+      expect(parseMessageHtmlForTesting('<details>kept</details>'), 'kept');
+    });
+  });
+
   group('Message text decorations', () {
     const formattedBody =
         '<del>Monday</del> plan: <strong>bold</strong> and a '
@@ -222,6 +291,26 @@ void main() {
       expect(styles['bold']!.color, isNot(primary));
     });
 
+    testWidgets('applies the colors the sender picked', (tester) async {
+      final styles = await pumpSpanStyles(
+        tester,
+        text: 'red blue marked plain',
+        formattedText:
+            '<font color="#d32f2f">red</font> '
+            '<span data-mx-color="#15C">blue</span> '
+            '<font data-mx-color="#000000" data-mx-bg-color="#ffeb3b">'
+            'marked</font> '
+            '<span color="#d32f2f" data-mx-color="red">plain</span>',
+        styleFor: (theme) => theme.textTheme.bodyMedium!,
+      );
+
+      expect(styles['red']!.color, const Color(0xFFD32F2F));
+      expect(styles['blue']!.color, const Color(0xFF1155CC));
+      expect(styles['marked']!.color, const Color(0xFF000000));
+      expect(styles['marked']!.backgroundColor, const Color(0xFFFFEB3B));
+      expect(styles['plain']?.color, isNot(const Color(0xFFD32F2F)));
+    });
+
     testWidgets('underlines plain-text URLs in the link color', (tester) async {
       final styles = await pumpSpanStyles(
         tester,
@@ -237,6 +326,72 @@ void main() {
         TextDecoration.underline,
       );
       expect(styles['https://matrix.org']!.decorationColor, onPrimary);
+    });
+  });
+
+  group('Message footer space', () {
+    const inset = 48.0;
+
+    Future<(double, Rect)> pumpLastLineAndFooter(
+      WidgetTester tester,
+      String formattedText,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: messageTextForTesting(
+                text: 'unused',
+                formattedText: formattedText,
+                style: const TextStyle(fontSize: 14),
+                trailingInset: inset,
+              ),
+            ),
+          ),
+        ),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.byType(RichText).first,
+      );
+      final text = paragraph.text.toPlainText();
+      final lastCharacter = text.lastIndexOf('}');
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(
+          baseOffset: lastCharacter,
+          extentOffset: lastCharacter + 1,
+        ),
+      );
+      final textBottom =
+          paragraph.localToGlobal(Offset.zero).dy +
+          boxes.map((box) => box.bottom).reduce(math.max);
+      final footer = tester.getRect(
+        find.byWidgetPredicate(
+          (widget) => widget is SizedBox && widget.width == inset,
+        ),
+      );
+      return (textBottom, footer);
+    }
+
+    testWidgets('moves below a code block that ends the message', (
+      tester,
+    ) async {
+      final (codeBottom, footer) = await pumpLastLineAndFooter(
+        tester,
+        '<p>Code:</p><pre><code>fn main() {\n}\n</code></pre>',
+      );
+
+      expect(footer.top, greaterThanOrEqualTo(codeBottom));
+    });
+
+    testWidgets('stays on the last line of other text', (tester) async {
+      final (textBottom, footer) = await pumpLastLineAndFooter(
+        tester,
+        '<pre><code>{}</code></pre><p>after }</p>',
+      );
+
+      expect(footer.top, lessThan(textBottom));
     });
   });
 

@@ -31,6 +31,11 @@ void main() {
     expect(imported.text.text, "a <b> &'A\nc");
   });
 
+  test('numeric entities outside Unicode do not break the import', () {
+    final imported = importFormattedBody('a &#1114112; &#8212; b')!;
+    expect(imported.text.text, 'a \ufffd — b');
+  });
+
   test('mention pills come back as @name with their targets', () {
     final imported = importFormattedBody(
       '<strong>hi <a href="https://matrix.to/#/%40bob%3Alocalhost">Bob</a></strong>',

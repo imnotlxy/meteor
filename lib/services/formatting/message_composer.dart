@@ -13,6 +13,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:meta/meta.dart';
 
 import 'formatted_text.dart';
+import 'html_entities.dart';
 import 'message_html.dart';
 
 @immutable
@@ -326,7 +327,7 @@ bool _isPlainText(List<md.Node> nodes, String source) {
     }
   }
   final whitespace = RegExp(r'\s');
-  return _unescapeHtml(text.toString()).replaceAll(whitespace, '') ==
+  return decodeHtmlEntities(text.toString()).replaceAll(whitespace, '') ==
       source.replaceAll(whitespace, '');
 }
 
@@ -340,13 +341,4 @@ String _renderMarkdownNodes(List<md.Node> nodes) {
     return html.substring(3, html.length - 4);
   }
   return html;
-}
-
-String _unescapeHtml(String text) {
-  return text
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&#39;', "'")
-      .replaceAll('&amp;', '&');
 }
