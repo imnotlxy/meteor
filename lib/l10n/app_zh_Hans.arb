@@ -501,6 +501,8 @@
   "devicesLogOut": "退出登录",
   "devicesLogOutCurrentMessage": "要在此设备上退出登录吗？本地聊天记录将被清除。",
   "devicesActiveNow": "当前活跃",
+  "devicesSeenFromIp": "IP {ip}",
+  "devicesActivityFromIp": "{activity} · IP {ip}",
   "devicesVerify": "验证",
   "devicesOptions": "设备选项",
   "devicesRename": "重命名",

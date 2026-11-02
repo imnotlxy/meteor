@@ -596,6 +596,23 @@ pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesRes
     }
 }
 
+/// How this session appears in other clients' session lists, e.g.
+/// "Meteor (Linux)".
+fn device_display_name() -> String {
+    format!("Meteor ({})", platform_name(std::env::consts::OS))
+}
+
+fn platform_name(os: &str) -> &str {
+    match os {
+        "linux" => "Linux",
+        "android" => "Android",
+        "ios" => "iOS",
+        "macos" => "macOS",
+        "windows" => "Windows",
+        other => other,
+    }
+}
+
 pub async fn login(homeserver_url: String, username: String, password: String) -> LoginResponse {
     login_as_device(homeserver_url, username, password, None).await
 }
@@ -681,6 +698,7 @@ pub(super) async fn login_as_device(
     let mut login = client
         .matrix_auth()
         .login_username(&user_id, &password)
+        .initial_device_display_name(&device_display_name())
         .request_refresh_token();
     if let Some(device_id) = device_id {
         login = login.device_id(device_id);
@@ -1074,6 +1092,17 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
         return;
     }
 
+    // OAuth has no initial device name; the authorization server names the
+    // device after the client, if at all. A failed rename leaves that name
+    // and must not fail the login.
+    if let Some(device_id) = client.device_id()
+        && let Err(error) = client
+            .rename_device(device_id, &device_display_name())
+            .await
+    {
+        eprintln!("meteor: naming the new OAuth session failed: {error}");
+    }
+
     if let Err(e) = persist_client_session(&client) {
         complete_oauth_login_failed(format!("Failed to persist session: {}", e)).await;
         return;
@@ -1435,7 +1464,7 @@ mod tests {
         CLIENT, ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
         SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
         classify_restore_error, client_of_session, current_session, main_app_client_builder,
-        remove_orphaned_store_at, replace_client, run_in_session, sign_out_at,
+        platform_name, remove_orphaned_store_at, replace_client, run_in_session, sign_out_at,
     };
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
@@ -1759,5 +1788,13 @@ mod tests {
         assert!(session_file_left);
         assert!(store_left);
         assert_eq!(REPEATED_LOGOUT_ANNOUNCEMENTS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn device_names_spell_platforms_like_their_vendors() {
+        assert_eq!(platform_name("linux"), "Linux");
+        assert_eq!(platform_name("ios"), "iOS");
+        assert_eq!(platform_name("macos"), "macOS");
+        assert_eq!(platform_name("freebsd"), "freebsd");
     }
 }

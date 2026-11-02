@@ -1354,6 +1354,25 @@
   "devicesLogOut": "Log out",
   "devicesLogOutCurrentMessage": "Log out of this device? Your local chat history will be cleared.",
   "devicesActiveNow": "Active now",
+  "devicesSeenFromIp": "IP {ip}",
+  "@devicesSeenFromIp": {
+    "placeholders": {
+      "ip": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesActivityFromIp": "{activity} · IP {ip}",
+  "@devicesActivityFromIp": {
+    "placeholders": {
+      "activity": {
+        "type": "String"
+      },
+      "ip": {
+        "type": "String"
+      }
+    }
+  },
   "devicesVerify": "Verify",
   "devicesOptions": "Device options",
   "devicesRename": "Rename",

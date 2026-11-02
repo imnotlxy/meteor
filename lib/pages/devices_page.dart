@@ -476,22 +476,25 @@ class _DeviceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
-    final activity = device.isCurrentDevice
-        ? l10n.devicesActiveNow
-        : _formatLastSeen(l10n, device.lastSeenAt);
+    final subtitleLines = [
+      // Unnamed devices already show their ID as the title.
+      if (device.label != device.deviceId) device.deviceId,
+      ?_activityLine(l10n, device),
+    ];
 
     return ListTile(
-      isThreeLine: activity != null,
+      isThreeLine: subtitleLines.length > 1,
       leading: _VerificationIcon(device: device),
       title: Text(device.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(device.deviceId, maxLines: 1, overflow: TextOverflow.ellipsis),
-          if (activity != null)
-            Text(activity, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ],
-      ),
+      subtitle: subtitleLines.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final line in subtitleLines)
+                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
+            ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -596,6 +599,18 @@ class _ErrorView extends StatelessWidget {
       ),
     );
   }
+}
+
+/// When the device was last active and from which IP address, so the user
+/// can tell a suspicious session from their own.
+String? _activityLine(AppLocalizations l10n, DeviceInfo device) {
+  final activity = device.isCurrentDevice
+      ? l10n.devicesActiveNow
+      : _formatLastSeen(l10n, device.lastSeenAt);
+  final ip = device.lastSeenIp?.trim();
+  if (ip == null || ip.isEmpty) return activity;
+  if (activity == null) return l10n.devicesSeenFromIp(ip);
+  return l10n.devicesActivityFromIp(activity, ip);
 }
 
 String? _formatLastSeen(AppLocalizations l10n, DateTime? time) {

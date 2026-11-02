@@ -1909,6 +1909,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get devicesActiveNow => 'Active now';
 
   @override
+  String devicesSeenFromIp(String ip) {
+    return 'IP $ip';
+  }
+
+  @override
+  String devicesActivityFromIp(String activity, String ip) {
+    return '$activity · IP $ip';
+  }
+
+  @override
   String get devicesVerify => 'Verify';
 
   @override
@@ -6401,6 +6411,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get devicesActiveNow => '当前活跃';
+
+  @override
+  String devicesSeenFromIp(String ip) {
+    return 'IP $ip';
+  }
+
+  @override
+  String devicesActivityFromIp(String activity, String ip) {
+    return '$activity · IP $ip';
+  }
 
   @override
   String get devicesVerify => '验证';

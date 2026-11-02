@@ -18,6 +18,11 @@ class _FakeNative extends MeteorNative {
   /// sent, inside the test's zone, so pumping runs what awaits it.
   Completer<void>? requestSent;
 
+  List<Map<String, Object?>> devices = [
+    _device('CURRENT', isCurrentDevice: true),
+    _device('OTHER', isCurrentDevice: false),
+  ];
+
   @override
   Stream<NativeEvent> get events => _events.stream;
 
@@ -29,10 +34,7 @@ class _FakeNative extends MeteorNative {
   ]) async {
     switch (name) {
       case 'list_devices':
-        return _ok([
-          _device('CURRENT', isCurrentDevice: true),
-          _device('OTHER', isCurrentDevice: false),
-        ]);
+        return _ok(devices);
       case 'start_sas_verification':
         verificationRequests.add(args['deviceId'] as String);
         await (requestSent = Completer()).future;
@@ -51,11 +53,14 @@ class _FakeNative extends MeteorNative {
 Map<String, Object?> _device(
   String deviceId, {
   required bool isCurrentDevice,
+  String? displayName,
+  String? lastSeenIp,
+  int? lastSeenTs,
 }) => {
   'deviceId': deviceId,
-  'displayName': deviceId,
-  'lastSeenIp': null,
-  'lastSeenTs': null,
+  'displayName': displayName ?? deviceId,
+  'lastSeenIp': lastSeenIp,
+  'lastSeenTs': lastSeenTs,
   'isCurrentDevice': isCurrentDevice,
   'hasEncryptionKeys': true,
   'isVerified': false,
@@ -78,6 +83,45 @@ void main() {
   });
 
   tearDown(() => MeteorNative.instanceForTesting = null);
+
+  testWidgets('each device shows its ID once, when it was last active and '
+      'from which IP', (tester) async {
+    final now = DateTime.now();
+    native.devices = [
+      _device(
+        'CURRENT',
+        isCurrentDevice: true,
+        displayName: 'Meteor (Linux)',
+        lastSeenIp: '10.0.0.1',
+      ),
+      {
+        ..._device(
+          'UNNAMED',
+          isCurrentDevice: false,
+          lastSeenIp: '203.0.113.7',
+          lastSeenTs: now
+              .subtract(const Duration(minutes: 5))
+              .millisecondsSinceEpoch,
+        ),
+        'displayName': null,
+      },
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const DevicesPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Meteor (Linux)'), findsOneWidget);
+    expect(find.text('CURRENT'), findsOneWidget);
+    expect(find.text('Active now · IP 10.0.0.1'), findsOneWidget);
+    expect(find.text('UNNAMED'), findsOneWidget);
+    expect(find.text('Active 5 min ago · IP 203.0.113.7'), findsOneWidget);
+  });
 
   testWidgets('verifying a device sends one request however often it is '
       'tapped', (tester) async {

@@ -3117,6 +3117,18 @@ abstract class AppLocalizations {
   /// **'Active now'**
   String get devicesActiveNow;
 
+  /// No description provided for @devicesSeenFromIp.
+  ///
+  /// In en, this message translates to:
+  /// **'IP {ip}'**
+  String devicesSeenFromIp(String ip);
+
+  /// No description provided for @devicesActivityFromIp.
+  ///
+  /// In en, this message translates to:
+  /// **'{activity} · IP {ip}'**
+  String devicesActivityFromIp(String activity, String ip);
+
   /// No description provided for @devicesVerify.
   ///
   /// In en, this message translates to:
