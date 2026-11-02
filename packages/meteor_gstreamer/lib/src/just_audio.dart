@@ -151,7 +151,7 @@ class GstAudioPlayer extends AudioPlayerPlatform {
         _processingState = ProcessingStateMessage.completed;
         _endPlay();
         _broadcast();
-        _playerData.add(PlayerDataMessage(playing: false));
+        _publishData(PlayerDataMessage(playing: false));
       case GstFailed(:final failure):
         _playing = false;
         _failed = true;
@@ -206,6 +206,13 @@ class GstAudioPlayer extends AudioPlayerPlatform {
         androidAudioSessionId: null,
       ),
     );
+  }
+
+  /// just_audio may still forward settings to a player it has disposed.
+  void _publishData(PlayerDataMessage message) {
+    if (!_playerData.isClosed) {
+      _playerData.add(message);
+    }
   }
 
   /// Completes when playback pauses, ends or the source is replaced, as
@@ -275,7 +282,7 @@ class GstAudioPlayer extends AudioPlayerPlatform {
     if (id != null) {
       _gst.bindings?.setVolume(id, request.volume);
     }
-    _playerData.add(PlayerDataMessage(volume: request.volume));
+    _publishData(PlayerDataMessage(volume: request.volume));
     return SetVolumeResponse();
   }
 
@@ -287,7 +294,7 @@ class GstAudioPlayer extends AudioPlayerPlatform {
     if (id != null) {
       _gst.bindings?.setRate(id, request.speed);
     }
-    _playerData.add(PlayerDataMessage(speed: request.speed));
+    _publishData(PlayerDataMessage(speed: request.speed));
     return SetSpeedResponse();
   }
 

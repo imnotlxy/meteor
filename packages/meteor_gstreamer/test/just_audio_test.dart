@@ -82,4 +82,15 @@ void main() {
     await player.dispose(DisposeRequest());
     expect(await isDone(released), isTrue);
   });
+
+  test('volume and speed changes after disposal are ignored', () async {
+    final loading = player.load(_load());
+    rust.initialize();
+    await loading;
+    await player.dispose(DisposeRequest());
+
+    await player.setVolume(SetVolumeRequest(volume: 0.5));
+    await player.setSpeed(SetSpeedRequest(speed: 2));
+    expect(rust.rates, isEmpty);
+  });
 }
