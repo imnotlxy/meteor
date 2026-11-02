@@ -63,9 +63,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
+  project.set_dart_entrypoint_arguments(command_line_arguments);
 
-  FlutterWindow window(project, single_instance);
+  FlutterWindow window(project, single_instance, command_line_arguments);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"Meteor", origin, size)) {

@@ -6,6 +6,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "system_links.h"
 #include "window_frame.h"
 
 struct _MyApplication {
@@ -14,6 +15,7 @@ struct _MyApplication {
   // Token of the launch currently being handled, which entitles it to raise
   // a window.
   gchar* activation_token;
+  SystemLinks* system_links;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -86,6 +88,12 @@ static void my_application_show_window(MyApplication* self) {
                                                   "MeteorWindowFrame");
   window_frame_register_channel(
       window, fl_plugin_registrar_get_messenger(window_frame_registrar));
+  g_autoptr(FlPluginRegistrar) system_links_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(FL_PLUGIN_REGISTRY(view),
+                                                  "MeteorSystemLinks");
+  system_links_register_channel(
+      self->system_links,
+      fl_plugin_registrar_get_messenger(system_links_registrar));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -103,12 +111,15 @@ static void my_application_activate(GApplication* application) {
 static gint my_application_command_line(GApplication* application,
                                         GApplicationCommandLine* command_line) {
   MyApplication* self = MY_APPLICATION(application);
+  gint argc = 0;
+  g_auto(GStrv) arguments =
+      g_application_command_line_get_arguments(command_line, &argc);
   if (self->dart_entrypoint_arguments == nullptr) {
-    gint argc = 0;
-    g_auto(GStrv) arguments =
-        g_application_command_line_get_arguments(command_line, &argc);
     // Strip out the first argument as it is the binary name.
     self->dart_entrypoint_arguments = g_strdupv(arguments + 1);
+  }
+  if (argc > 0) {
+    system_links_receive_arguments(self->system_links, arguments + 1);
   }
 
   // Not g_application_activate(): it would emit again with this process's
@@ -205,6 +216,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_pointer(&self->activation_token, g_free);
+  g_clear_pointer(&self->system_links, system_links_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
@@ -222,7 +234,9 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) {
+  self->system_links = system_links_new();
+}
 
 MyApplication* my_application_new() {
   // Set the program name to the application ID, which helps various systems

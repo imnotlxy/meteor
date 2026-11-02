@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "forwarded_arguments.cpp"
   "main.cpp"
   "single_instance.cpp"
+  "system_links.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"

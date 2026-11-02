@@ -26,6 +26,7 @@ import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_manager.dart' show PushManager;
 import 'package:meteor/services/sign_out.dart';
+import 'package:meteor/services/system_links.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
 import 'package:meteor/theme/app_fonts.dart';
@@ -39,6 +40,7 @@ Future<void> main() async {
   final systemFontLanguage = _fontLanguage(AppLanguage.system);
   final systemFonts = _resolveFonts(systemFontLanguage);
   await LinuxWindowFrame.initialize();
+  unawaited(SystemLinks(MatrixLinkRouter.instance).listen());
   final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
   await NotificationService.instance.init();

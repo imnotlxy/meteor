@@ -9,15 +9,18 @@
 #include <vector>
 
 #include "single_instance.h"
+#include "system_links.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
-  // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  // The window is published to |single_instance| while it exists.
+  // Creates a new FlutterWindow hosting a Flutter view running |project|,
+  // launched with |arguments| excluding the binary name. The window is
+  // published to |single_instance| while it exists.
   FlutterWindow(const flutter::DartProject& project,
-                SingleInstance& single_instance);
+                SingleInstance& single_instance,
+                const std::vector<std::string>& arguments);
   virtual ~FlutterWindow();
 
  protected:
@@ -29,13 +32,15 @@ class FlutterWindow : public Win32Window {
 
  private:
   // Handles a later launch of Meteor with |arguments|, excluding the binary
-  // name. Deep links will be handed to Dart from here.
+  // name.
   void OnRelaunch(const std::vector<std::string>& arguments);
 
   // The project to run.
   flutter::DartProject project_;
 
   SingleInstance& single_instance_;
+
+  SystemLinks system_links_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

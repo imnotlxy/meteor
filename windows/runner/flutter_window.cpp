@@ -5,8 +5,11 @@
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
-                             SingleInstance& single_instance)
-    : project_(project), single_instance_(single_instance) {}
+                             SingleInstance& single_instance,
+                             const std::vector<std::string>& arguments)
+    : project_(project), single_instance_(single_instance) {
+  system_links_.ReceiveArguments(arguments);
+}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -26,6 +29,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  system_links_.Attach(flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -43,6 +47,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   single_instance_.Retract();
+  system_links_.Detach();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -84,6 +89,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
 void FlutterWindow::OnRelaunch(
     const std::vector<std::string>& arguments) {
+  system_links_.ReceiveArguments(arguments);
   HWND window = GetHandle();
   // Before its first frame the window is still hidden; it shows itself then.
   if (!::IsWindowVisible(window)) {

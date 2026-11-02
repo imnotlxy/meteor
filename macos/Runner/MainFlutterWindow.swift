@@ -3,6 +3,8 @@ import FlutterMacOS
 import UserNotifications
 
 class MainFlutterWindow: NSWindow {
+  private var systemLinks: SystemLinks?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -11,6 +13,10 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     configureDarwinPlatformChannel(flutterViewController: flutterViewController)
+    let systemLinksRegistrar = flutterViewController.registrar(forPlugin: "MeteorSystemLinks")
+    let systemLinks = SystemLinks(messenger: systemLinksRegistrar.messenger)
+    systemLinksRegistrar.addApplicationDelegate(systemLinks)
+    self.systemLinks = systemLinks
     #if METEOR_PERF
       configurePerfWindowChannel(flutterViewController: flutterViewController)
     #endif
@@ -120,5 +126,43 @@ class MainFlutterWindow: NSWindow {
         result(nil)
       }
     }
+  }
+}
+
+/// Passes the `matrix:` links Meteor is opened with to Dart on the
+/// `cc.lxy.meteor/system_links` channel. Until Dart listens, only the latest
+/// link is kept.
+final class SystemLinks: NSObject, FlutterAppLifecycleDelegate {
+  private let channel: FlutterMethodChannel
+  private var isDartListening = false
+  private var pendingLink: String?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(
+      name: "cc.lxy.meteor/system_links",
+      binaryMessenger: messenger
+    )
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "listen" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.isDartListening = true
+      result(self.pendingLink)
+      self.pendingLink = nil
+    }
+  }
+
+  func handleOpen(_ urls: [URL]) -> Bool {
+    guard let link = urls.last(where: { $0.scheme?.lowercased() == "matrix" }) else {
+      return false
+    }
+    if isDartListening {
+      channel.invokeMethod("open", arguments: link.absoluteString)
+    } else {
+      pendingLink = link.absoluteString
+    }
+    return true
   }
 }

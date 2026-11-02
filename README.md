@@ -58,6 +58,15 @@ XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- flutter run -d linux
 
 The same works for a built bundle: `XDG_DATA_HOME=/tmp/meteor-second dbus-run-session -- build/linux/arm64/debug/bundle/meteor` (the architecture directory is `x64` on x86-64). On macOS a second instance would need a different bundle identifier, since it also determines the sandbox container. On Windows the guard covers all sessions of a user, matching the data directory under `%APPDATA%`, so a second instance needs another Windows account.
 
+## Opening Matrix links from the system
+
+Meteor opens `matrix:` links (`matrix:r/room:example.org`, `matrix:u/user:example.org`, ...) handed to it by the system, and matrix.to links where the platform routes them to Meteor. Each runner keeps the latest link until Dart listens on the `cc.lxy.meteor/system_links` channel and then passes later ones on; Dart hands them to the same router as links tapped in messages, which holds a link until the session is restored or the user signs in, keeping only the latest.
+
+- **Linux**: the desktop file declares `x-scheme-handler/matrix` and passes the link as `%u`. A launch while Meteor is running forwards it over D-Bus (see "Single instance"). matrix.to is not registered: `https` links belong to the browser.
+- **Android**: `MainActivity` handles `matrix:` links, at launch and through `onNewIntent`. matrix.to is declared as an unverified link, since matrix.to can't list Meteor in its `assetlinks.json`; it opens in the browser unless the user adds it under Meteor's "Open by default" settings.
+- **iOS and macOS**: `Info.plist` registers the `matrix` URL scheme. Universal links for matrix.to would need the domain's cooperation.
+- **Windows**: the plain executable registers nothing; `matrix:` is for the MSIX package to declare as a protocol in its manifest, and the activation hands the link to Meteor on the command line. A launch while Meteor is running forwards it (see "Single instance").
+
 ## Push notifications and Firebase
 
 Meteor delivers pushes while it is not running through Firebase Cloud Messaging (FCM) on Android, iOS and macOS. Firebase is proprietary, has no ARM64 Windows libraries and is useless on Windows and Linux, so the committed tree does not depend on it: the FCM transport lives in `packages/meteor_fcm`, outside the app's dependencies, and the app only knows the `PushProvider` interface (`packages/meteor_push`). Without FCM the push setting offers only "Disabled", and notifications appear while the app is running.

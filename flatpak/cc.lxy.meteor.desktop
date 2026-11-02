@@ -2,9 +2,10 @@
 Type=Application
 Name=Meteor
 Comment=Chat on Matrix
-Exec=meteor
+Exec=meteor %u
 Icon=cc.lxy.meteor
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=Matrix;Chat;Messenger;
+MimeType=x-scheme-handler/matrix;
 StartupWMClass=cc.lxy.meteor

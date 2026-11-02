@@ -22,6 +22,9 @@
     </ul>
   </description>
   <launchable type="desktop-id">cc.lxy.meteor.desktop</launchable>
+  <provides>
+    <mediatype>x-scheme-handler/matrix</mediatype>
+  </provides>
   <url type="homepage">https://github.com/imnotlxy/meteor</url>
   <url type="vcs-browser">https://github.com/imnotlxy/meteor</url>
   <content_rating type="oars-1.1">

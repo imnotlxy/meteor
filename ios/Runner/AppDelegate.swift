@@ -4,6 +4,8 @@ import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var systemLinks: SystemLinks?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -13,6 +15,11 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorSystemLinks") {
+      let systemLinks = SystemLinks(messenger: registrar.messenger())
+      registrar.addSceneDelegate(systemLinks)
+      self.systemLinks = systemLinks
+    }
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorDarwinPlatform") else {
       return
     }
@@ -85,5 +92,61 @@ import UserNotifications
         result(nil)
       }
     }
+  }
+}
+
+/// Passes the `matrix:` links Meteor is opened with to Dart on the
+/// `cc.lxy.meteor/system_links` channel. Until Dart listens, only the latest
+/// link is kept.
+final class SystemLinks: NSObject, FlutterSceneLifeCycleDelegate {
+  private let channel: FlutterMethodChannel
+  private var isDartListening = false
+  private var pendingLink: String?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(
+      name: "cc.lxy.meteor/system_links",
+      binaryMessenger: messenger
+    )
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "listen" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.isDartListening = true
+      result(self.pendingLink)
+      self.pendingLink = nil
+    }
+  }
+
+  /// A link that launches the app arrives here rather than in
+  /// `scene(_:openURLContexts:)`. The connection itself is left to others.
+  func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions?
+  ) -> Bool {
+    receive(connectionOptions?.urlContexts ?? [])
+    return false
+  }
+
+  func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) -> Bool {
+    return receive(URLContexts)
+  }
+
+  @discardableResult
+  private func receive(_ contexts: Set<UIOpenURLContext>) -> Bool {
+    guard
+      let link = contexts.map(\.url).first(where: { $0.scheme?.lowercased() == "matrix" })
+    else {
+      return false
+    }
+    if isDartListening {
+      channel.invokeMethod("open", arguments: link.absoluteString)
+    } else {
+      pendingLink = link.absoluteString
+    }
+    return true
   }
 }
