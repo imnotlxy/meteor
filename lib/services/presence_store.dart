@@ -5,17 +5,22 @@ import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
-/// Holds one listenable per user so a presence change only rebuilds the
-/// widgets showing that user, not whole lists.
+/// Holds one listenable per watched user so a presence change only rebuilds
+/// the widgets showing that user, not whole lists.
 ///
 /// Values come from `HubEvents.presenceChanged`; the first [watch] of a user
 /// also looks up what Rust already knows, batched with other first watches.
+/// Only users someone listens to are kept: Rust caches what was looked up,
+/// so watching a user again is answered from there.
 class PresenceStore {
   PresenceStore._();
 
+  @visibleForTesting
+  PresenceStore.forTesting();
+
   static final PresenceStore instance = PresenceStore._();
 
-  final Map<String, ValueNotifier<UserPresence>> _presences = {};
+  final Map<String, Set<_PresenceWatcher>> _watched = {};
   final Set<String> _queuedLookups = {};
   final Set<String> _fetchesInFlight = {};
   StreamSubscription<List<UserPresence>>? _changes;
@@ -24,21 +29,17 @@ class PresenceStore {
     _changes ??= HubEvents.presenceChanged.listen(apply);
   }
 
-  ValueListenable<UserPresence> watch(String userId) {
-    final existing = _presences[userId];
-    if (existing != null) {
-      return existing;
-    }
-    final notifier = ValueNotifier(UserPresence.unknown(userId));
-    _presences[userId] = notifier;
-    _queueLookup(userId);
-    return notifier;
-  }
+  /// Registers with the store once listened to; until then it only holds
+  /// what is known when it was made.
+  ValueListenable<UserPresence> watch(String userId) =>
+      _watched[userId]?.firstOrNull ?? _PresenceWatcher(this, userId);
+
+  @visibleForTesting
+  Iterable<String> get watchedUserIds => _watched.keys;
 
   /// Fetches a fresh value from the server when sync has not provided one,
   /// for views that show the last-seen time.
   Future<void> refresh(String userId) async {
-    watch(userId);
     if (!_fetchesInFlight.add(userId)) {
       return;
     }
@@ -60,26 +61,48 @@ class PresenceStore {
   @visibleForTesting
   void apply(List<UserPresence> presences) {
     for (final presence in presences) {
-      final notifier = _presences[presence.userId];
-      if (notifier == null) {
-        _presences[presence.userId] = ValueNotifier(presence);
-      } else {
-        notifier.value = presence;
+      for (final watcher in [...?_watched[presence.userId]]) {
+        watcher.value = presence;
       }
     }
   }
 
-  /// Forgets every user's presence, e.g. after logging out.
+  /// Forgets every user's presence, e.g. after logging out. Views still on
+  /// screen show the presence as unknown until they watch again.
   void clear() {
-    for (final notifier in _presences.values) {
-      notifier.value = UserPresence.unknown(notifier.value.userId);
-    }
+    final watchers = _watched.values.expand((watchers) => watchers).toList();
+    _watched.clear();
+    _queuedLookups.clear();
     _fetchesInFlight.clear();
+    for (final watcher in watchers) {
+      watcher.value = UserPresence.unknown(watcher.userId);
+    }
   }
 
   /// Looks up every watched user again once a new session is running.
   void reload() {
-    _presences.keys.forEach(_queueLookup);
+    _watched.keys.forEach(_queueLookup);
+  }
+
+  void _register(_PresenceWatcher watcher) {
+    final watchers = _watched.putIfAbsent(watcher.userId, () => {});
+    final known = watchers.firstOrNull;
+    watchers.add(watcher);
+    if (known == null) {
+      _queueLookup(watcher.userId);
+    } else {
+      watcher.value = known.value;
+    }
+  }
+
+  void _unregister(_PresenceWatcher watcher) {
+    final watchers = _watched[watcher.userId];
+    if (watchers == null || !watchers.remove(watcher)) {
+      return;
+    }
+    if (watchers.isEmpty) {
+      _watched.remove(watcher.userId);
+    }
   }
 
   void _queueLookup(String userId) {
@@ -91,7 +114,7 @@ class PresenceStore {
   }
 
   Future<void> _lookUpQueued() async {
-    final userIds = _queuedLookups.toList();
+    final userIds = _queuedLookups.where(_watched.containsKey).toList();
     _queuedLookups.clear();
     if (userIds.isEmpty) {
       return;
@@ -109,9 +132,41 @@ class PresenceStore {
     // A sync event may have delivered fresher data while this was pending.
     apply(
       presences
-          .where((presence) => !_presences[presence.userId]!.value.isKnown)
+          .where(
+            (presence) =>
+                _watched[presence.userId]?.firstOrNull?.value.isKnown == false,
+          )
           .toList(),
     );
+  }
+}
+
+/// One user's presence, registered with its store while it has listeners.
+class _PresenceWatcher extends ValueNotifier<UserPresence> {
+  _PresenceWatcher(this._store, this.userId)
+    : super(UserPresence.unknown(userId));
+
+  final PresenceStore _store;
+  final String userId;
+
+  /// Unlike [hasListeners], already lower while a listener that removed
+  /// itself during a notification is still being notified.
+  int _listeners = 0;
+
+  @override
+  void addListener(VoidCallback listener) {
+    if (_listeners++ == 0) {
+      _store._register(this);
+    }
+    super.addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (_listeners > 0 && --_listeners == 0) {
+      _store._unregister(this);
+    }
   }
 }
 

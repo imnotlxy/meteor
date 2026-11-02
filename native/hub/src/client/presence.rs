@@ -7,7 +7,7 @@
 //! at once are answered from the cache and refreshed in the background, with
 //! changes pushed to Dart in batches instead of one event per user.
 
-use super::session::{check_issuing_session, current_client};
+use super::session::{check_session, current_client, current_session, issuing_session};
 use crate::dto::{PresenceStateData, UserPresenceData};
 use crate::error::{HubError, HubResult};
 use crate::ffi::events;
@@ -23,10 +23,7 @@ use matrix_sdk::{
 use once_cell::sync::Lazy;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Notify;
@@ -61,36 +58,55 @@ impl CachedPresence {
 
 static PRESENCE_CACHE: Lazy<Mutex<HashMap<String, CachedPresence>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
-static PRESENCE_LOOKUPS_IN_FLIGHT: Lazy<Mutex<HashSet<String>>> =
+/// Keyed by session too, so that a lookup still running for an ended session
+/// does not hold back the same user's lookup in the next one.
+static PRESENCE_LOOKUPS_IN_FLIGHT: Lazy<Mutex<HashSet<(u64, String)>>> =
     Lazy::new(|| Mutex::new(HashSet::new()));
 static PENDING_PRESENCE: Lazy<Mutex<PresenceBatch>> =
     Lazy::new(|| Mutex::new(PresenceBatch::default()));
 static PRESENCE_PENDING: Lazy<Notify> = Lazy::new(Notify::new);
 
-/// Until Dart reports the app state, the heartbeat must not touch our
-/// presence, or a user who turned sharing off would flash online on every
-/// app start.
-const OWN_PRESENCE_UNREPORTED: u8 = 0;
-const OWN_PRESENCE_ONLINE: u8 = 1;
-const OWN_PRESENCE_UNAVAILABLE: u8 = 2;
-const OWN_PRESENCE_OFFLINE: u8 = 3;
-static OWN_PRESENCE: AtomicU8 = AtomicU8::new(OWN_PRESENCE_UNREPORTED);
+/// The presence Dart last reported, with the session it was reported in.
+/// Until Dart reports it for the running session, the heartbeat must not
+/// touch our presence, or a user who turned sharing off would flash online on
+/// every app start, or with the presence of the account signed in before.
+static OWN_PRESENCE: Mutex<Option<(u64, PresenceState)>> = Mutex::new(None);
 
-/// Latest-wins collection of presence changes waiting to be pushed to Dart.
+/// Every lock here guards plain data that stays consistent between
+/// statements, so a panic elsewhere must not stop logout from clearing it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Latest-wins collection of presence changes waiting to be pushed to Dart,
+/// each with the session it was looked up in.
 #[derive(Default)]
 struct PresenceBatch {
-    pending: HashMap<String, UserPresenceData>,
+    pending: HashMap<String, (u64, UserPresenceData)>,
 }
 
 impl PresenceBatch {
-    fn push(&mut self, presence: UserPresenceData) {
-        self.pending.insert(presence.user_id.clone(), presence);
+    fn push(&mut self, session: u64, presence: UserPresenceData) {
+        self.pending
+            .insert(presence.user_id.clone(), (session, presence));
     }
 
-    fn take(&mut self) -> Vec<UserPresenceData> {
-        let mut batch: Vec<_> = self.pending.drain().map(|(_, presence)| presence).collect();
+    /// Everything pending, of which only `session`'s changes are returned.
+    fn take(&mut self, session: u64) -> Vec<UserPresenceData> {
+        let mut batch: Vec<_> = self
+            .pending
+            .drain()
+            .filter(|(_, (looked_up_in, _))| *looked_up_in == session)
+            .map(|(_, (_, presence))| presence)
+            .collect();
         batch.sort_by(|left, right| left.user_id.cmp(&right.user_id));
         batch
+    }
+
+    fn clear(&mut self) {
+        self.pending.clear();
     }
 }
 
@@ -161,61 +177,72 @@ fn is_meaningful_change(previous: Option<&UserPresenceData>, next: &UserPresence
     }
 }
 
-/// Caches fresh presence and queues it for Dart when it differs from what Dart
-/// already has.
-fn record_presence(presence: UserPresenceData) {
-    let changed = {
-        let Ok(mut cache) = PRESENCE_CACHE.lock() else {
-            return;
-        };
-        let previous = cache
-            .get(&presence.user_id)
-            .map(|cached| cached.presence.clone());
-        let changed = is_meaningful_change(previous.as_ref(), &presence);
-        // A jittered `last_active` keeps the previous value so Dart and the
-        // cache agree, but the lookup still counts as fresh.
-        let presence = match previous {
-            Some(previous) if !changed => previous.clone(),
-            _ => presence.clone(),
-        };
-        cache.insert(
-            presence.user_id.clone(),
-            CachedPresence {
-                presence,
-                fetched_at: Instant::now(),
-            },
-        );
-        changed
-    };
-    if !changed {
-        return;
+/// Caches fresh presence looked up in `session` and queues it for Dart when
+/// it differs from what Dart already has. A lookup that outlived its session
+/// is dropped: checked under the cache lock and again under the batch lock,
+/// which the logout clearing them takes after replacing the session.
+fn record_presence(presence: UserPresenceData, session: u64) {
+    if cache_presence(&presence, session) {
+        queue_presence(presence, session);
     }
-    if let Ok(mut pending) = PENDING_PRESENCE.lock() {
-        pending.push(presence);
+}
+
+/// Whether `presence` changed what Dart was told.
+fn cache_presence(presence: &UserPresenceData, session: u64) -> bool {
+    let mut cache = lock(&PRESENCE_CACHE);
+    if check_session(Some(session)).is_err() {
+        return false;
+    }
+    let previous = cache
+        .get(&presence.user_id)
+        .map(|cached| cached.presence.clone());
+    let changed = is_meaningful_change(previous.as_ref(), presence);
+    // A jittered `last_active` keeps the previous value so Dart and the
+    // cache agree, but the lookup still counts as fresh.
+    let cached = match previous {
+        Some(previous) if !changed => previous,
+        _ => presence.clone(),
+    };
+    cache.insert(
+        presence.user_id.clone(),
+        CachedPresence {
+            presence: cached,
+            fetched_at: Instant::now(),
+        },
+    );
+    changed
+}
+
+fn queue_presence(presence: UserPresenceData, session: u64) {
+    {
+        let mut pending = lock(&PENDING_PRESENCE);
+        if check_session(Some(session)).is_err() {
+            return;
+        }
+        pending.push(session, presence);
     }
     PRESENCE_PENDING.notify_one();
 }
 
 fn cached_presence(user_id: &str) -> Option<UserPresenceData> {
-    Some(PRESENCE_CACHE.lock().ok()?.get(user_id)?.presence.clone())
+    Some(lock(&PRESENCE_CACHE).get(user_id)?.presence.clone())
 }
 
 fn fresh_cached_presence(user_id: &str) -> Option<UserPresenceData> {
-    let cache = PRESENCE_CACHE.lock().ok()?;
+    let cache = lock(&PRESENCE_CACHE);
     let cached = cache.get(user_id)?;
     cached.is_fresh().then(|| cached.presence.clone())
 }
 
+/// Runs once the session has been replaced, see [`record_presence`].
 pub(super) fn clear_presence_state() {
-    if let Ok(mut cache) = PRESENCE_CACHE.lock() {
-        cache.clear();
-    }
-    if let Ok(mut pending) = PENDING_PRESENCE.lock() {
-        pending.take();
-    }
+    lock(&PRESENCE_CACHE).clear();
+    lock(&PENDING_PRESENCE).clear();
+    *lock(&OWN_PRESENCE) = None;
 }
 
-pub(super) fn spawn_presence_batch_worker(cancel: CancellationToken) {
+/// Pushes the presence changes looked up in `session` to Dart.
+pub(super) fn spawn_presence_batch_worker(session: u64, cancel: CancellationToken) {
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -226,10 +253,7 @@ pub(super) fn spawn_presence_batch_worker(cancel: CancellationToken) {
                 _ = cancel.cancelled() => break,
                 _ = tokio::time::sleep(PRESENCE_BATCH_WINDOW) => {}
             }
-            let batch = match PENDING_PRESENCE.lock() {
-                Ok(mut pending) => pending.take(),
-                Err(_) => continue,
-            };
+            let batch = lock(&PENDING_PRESENCE).take(session);
             if !batch.is_empty() {
                 events::presence_changed(&batch);
             }
@@ -243,6 +267,7 @@ pub(super) fn spawn_presence_batch_worker(cancel: CancellationToken) {
 /// value are looked up in the background and arrive as `presence_changed`.
 pub async fn user_presences(user_ids: Vec<String>) -> HubResult<Vec<UserPresenceData>> {
     let client = current_client().await?;
+    let session = issuing_session().unwrap_or_else(current_session);
     let mut stored = stored_presences(&client, &user_ids).await;
     let stale_user_ids = user_ids
         .iter()
@@ -250,7 +275,7 @@ pub async fn user_presences(user_ids: Vec<String>) -> HubResult<Vec<UserPresence
         .take(MAX_BACKGROUND_LOOKUPS)
         .cloned()
         .collect();
-    spawn_presence_lookups(client, stale_user_ids);
+    spawn_presence_lookups(client, session, stale_user_ids);
     Ok(user_ids
         .into_iter()
         .map(|user_id| {
@@ -261,7 +286,7 @@ pub async fn user_presences(user_ids: Vec<String>) -> HubResult<Vec<UserPresence
         .collect())
 }
 
-fn spawn_presence_lookups(client: Arc<Client>, user_ids: Vec<String>) {
+fn spawn_presence_lookups(client: Arc<Client>, session: u64, user_ids: Vec<String>) {
     if user_ids.is_empty() {
         return;
     }
@@ -270,17 +295,13 @@ fn spawn_presence_lookups(client: Arc<Client>, user_ids: Vec<String>) {
             .for_each_concurrent(BACKGROUND_LOOKUP_CONCURRENCY, |user_id| {
                 let client = client.clone();
                 async move {
-                    let claimed = PRESENCE_LOOKUPS_IN_FLIGHT
-                        .lock()
-                        .is_ok_and(|mut in_flight| in_flight.insert(user_id.clone()));
-                    if !claimed {
+                    let lookup = (session, user_id);
+                    if !lock(&PRESENCE_LOOKUPS_IN_FLIGHT).insert(lookup.clone()) {
                         return;
                     }
-                    let presence = fetch_presence(&client, &user_id).await;
-                    record_presence(presence);
-                    if let Ok(mut in_flight) = PRESENCE_LOOKUPS_IN_FLIGHT.lock() {
-                        in_flight.remove(&user_id);
-                    }
+                    let presence = fetch_presence(&client, &lookup.1).await;
+                    record_presence(presence, session);
+                    lock(&PRESENCE_LOOKUPS_IN_FLIGHT).remove(&lookup);
                 }
             })
             .await;
@@ -327,10 +348,11 @@ pub async fn user_presence(user_id: String) -> HubResult<UserPresenceData> {
         return Ok(presence);
     }
     let client = current_client().await?;
+    let session = issuing_session().unwrap_or_else(current_session);
     UserId::parse(&user_id)
         .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
     let presence = fetch_presence(&client, &user_id).await;
-    record_presence(presence.clone());
+    record_presence(presence.clone(), session);
     Ok(cached_presence(&user_id).unwrap_or(presence))
 }
 
@@ -364,20 +386,19 @@ async fn fetch_presence(client: &Client, user_id: &str) -> UserPresenceData {
     }
 }
 
-fn own_presence_code(state: &PresenceState) -> HubResult<u8> {
-    match state {
-        PresenceState::Online => Ok(OWN_PRESENCE_ONLINE),
-        PresenceState::Unavailable => Ok(OWN_PRESENCE_UNAVAILABLE),
-        PresenceState::Offline => Ok(OWN_PRESENCE_OFFLINE),
-        other => Err(format!("Unsupported presence: {other}").into()),
-    }
+/// Remembers `state` as reported in `session`, unless that session has
+/// ended: checked under the lock that clearing on logout takes.
+fn remember_own_presence(session: u64, state: PresenceState) -> HubResult<()> {
+    let mut own_presence = lock(&OWN_PRESENCE);
+    check_session(Some(session))?;
+    *own_presence = Some((session, state));
+    Ok(())
 }
 
+/// What Dart last reported for the running session.
 fn reported_own_presence() -> Option<PresenceState> {
-    match OWN_PRESENCE.load(Ordering::Relaxed) {
-        OWN_PRESENCE_ONLINE => Some(PresenceState::Online),
-        OWN_PRESENCE_UNAVAILABLE => Some(PresenceState::Unavailable),
-        OWN_PRESENCE_OFFLINE => Some(PresenceState::Offline),
+    match &*lock(&OWN_PRESENCE) {
+        Some((session, state)) if *session == current_session() => Some(state.clone()),
         _ => None,
     }
 }
@@ -386,9 +407,16 @@ fn reported_own_presence() -> Option<PresenceState> {
 /// away.
 pub async fn set_own_presence(presence: String) -> HubResult<()> {
     let state = PresenceState::from(presence.as_str());
-    let code = own_presence_code(&state)?;
-    check_issuing_session()?;
-    OWN_PRESENCE.store(code, Ordering::Relaxed);
+    if !matches!(
+        state,
+        PresenceState::Online | PresenceState::Unavailable | PresenceState::Offline
+    ) {
+        return Err(format!("Unsupported presence: {state}").into());
+    }
+    remember_own_presence(
+        issuing_session().unwrap_or_else(current_session),
+        state.clone(),
+    )?;
 
     let Ok(client) = current_client().await else {
         return Ok(());
@@ -444,10 +472,14 @@ async fn send_own_presence(client: &Client, state: PresenceState) -> HubResult<(
 #[cfg(test)]
 mod tests {
     use super::{
-        LAST_ACTIVE_TOLERANCE_MILLIS, PresenceBatch, is_meaningful_change, presence_data,
-        unknown_presence,
+        LAST_ACTIVE_TOLERANCE_MILLIS, PENDING_PRESENCE, PRESENCE_CACHE, PresenceBatch,
+        cache_presence, cached_presence, clear_presence_state, is_meaningful_change, lock,
+        presence_data, queue_presence, record_presence, remember_own_presence,
+        reported_own_presence, unknown_presence,
     };
+    use crate::client::session::{MAIN_SESSION_TESTS, current_session, replace_session_for_tests};
     use crate::dto::{PresenceStateData, UserPresenceData};
+    use crate::error::HubError;
     use matrix_sdk::ruma::{presence::PresenceState, user_id};
 
     fn presence(user_id: &str, state: PresenceStateData) -> UserPresenceData {
@@ -530,14 +562,97 @@ mod tests {
         assert!(!is_meaningful_change(Some(&previous), &previous.clone()));
     }
 
+    #[tokio::test]
+    async fn the_heartbeat_ignores_presence_reported_for_an_ended_session() -> Result<(), HubError>
+    {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        remember_own_presence(current_session(), PresenceState::Online)?;
+        assert_eq!(reported_own_presence(), Some(PresenceState::Online));
+
+        let ended = current_session();
+        replace_session_for_tests();
+
+        assert_eq!(reported_own_presence(), None);
+        assert!(remember_own_presence(ended, PresenceState::Unavailable).is_err());
+        assert_eq!(reported_own_presence(), None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_lookup_that_outlived_its_session_is_dropped() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let ended = current_session();
+        replace_session_for_tests();
+
+        record_presence(
+            presence("@late:localhost", PresenceStateData::Online),
+            ended,
+        );
+
+        assert_eq!(cached_presence("@late:localhost"), None);
+        assert!(lock(&PENDING_PRESENCE).pending.is_empty());
+    }
+
+    /// The order of a lookup that cached its result just before the switch
+    /// cleared the cache and the batch, and only queues it afterwards.
+    #[tokio::test]
+    async fn a_lookup_cached_before_the_switch_queues_nothing_after_it() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let ended = current_session();
+        let late = presence("@switched:localhost", PresenceStateData::Online);
+        assert!(cache_presence(&late, ended));
+
+        replace_session_for_tests();
+        clear_presence_state();
+        queue_presence(late, ended);
+
+        assert!(lock(&PENDING_PRESENCE).pending.is_empty());
+    }
+
+    #[test]
+    fn a_batch_hands_out_only_its_session_s_changes() {
+        let mut batch = PresenceBatch::default();
+        batch.push(1, presence("@ended:localhost", PresenceStateData::Online));
+        batch.push(2, presence("@current:localhost", PresenceStateData::Online));
+
+        assert_eq!(
+            batch.take(2),
+            vec![presence("@current:localhost", PresenceStateData::Online)]
+        );
+        assert!(batch.pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn clearing_recovers_poisoned_locks() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        record_presence(
+            presence("@poisoned:localhost", PresenceStateData::Online),
+            current_session(),
+        );
+        let poisoner = std::thread::spawn(|| {
+            let _cache = lock(&PRESENCE_CACHE);
+            panic!("poisoning the presence cache");
+        });
+        assert!(poisoner.join().is_err());
+        assert!(PRESENCE_CACHE.is_poisoned());
+
+        clear_presence_state();
+
+        assert_eq!(cached_presence("@poisoned:localhost"), None);
+        assert!(lock(&PENDING_PRESENCE).pending.is_empty());
+    }
+
     #[test]
     fn batch_keeps_latest_presence_per_user() {
         let mut batch = PresenceBatch::default();
-        batch.push(presence("@carol:localhost", PresenceStateData::Online));
-        batch.push(presence("@bob:localhost", PresenceStateData::Online));
-        batch.push(presence("@carol:localhost", PresenceStateData::Unavailable));
+        batch.push(1, presence("@carol:localhost", PresenceStateData::Online));
+        batch.push(1, presence("@bob:localhost", PresenceStateData::Online));
+        batch.push(
+            1,
+            presence("@carol:localhost", PresenceStateData::Unavailable),
+        );
 
-        let taken = batch.take();
+        let taken = batch.take(1);
         assert_eq!(
             taken,
             vec![
@@ -545,6 +660,6 @@ mod tests {
                 presence("@carol:localhost", PresenceStateData::Unavailable),
             ]
         );
-        assert!(batch.take().is_empty());
+        assert!(batch.take(1).is_empty());
     }
 }

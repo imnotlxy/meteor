@@ -443,10 +443,10 @@ pub async fn try_restore_session() {
     // replaces. The room list is served from the local store, so Dart can show
     // it as soon as the session is valid even while the server is unreachable;
     // sync progress and offline mode are reported via `sync_state`.
-    install_client(&client).await;
+    let session = install_client(&client).await;
     events::session_restored(true);
 
-    if run_session(client).await.is_err() {
+    if run_session(client, session).await.is_err() {
         events::session_restored(false);
     }
 }
@@ -476,11 +476,10 @@ async fn teardown_local_session_at(dir: PathBuf) {
         replace_client(&mut slot, None);
         ended
     };
-    clear_transfers_of_ended_sessions();
+    forget_ended_sessions();
     clear_room_timelines().await;
     clear_space_state();
     clear_verification_state().await;
-    clear_presence_state();
     clear_notification_settings().await;
     close_ended_stores(ended).await;
     remove_stored_session_at(dir).await;
@@ -1198,13 +1197,13 @@ async fn clear_pending_oauth_state() {
 }
 
 async fn start_sync(client: Arc<Client>) -> Result<(), String> {
-    install_client(&client).await;
-    run_session(client).await
+    let session = install_client(&client).await;
+    run_session(client, session).await
 }
 
 /// Makes `client` the main client, dropping the state of the session it
-/// replaces.
-async fn install_client(client: &Arc<Client>) {
+/// replaces. Returns the session it starts.
+async fn install_client(client: &Arc<Client>) -> u64 {
     let cancel_guard = SYNC_CANCEL_TOKEN.read().await;
     if let Some(token) = cancel_guard.as_ref() {
         token.cancel();
@@ -1213,19 +1212,21 @@ async fn install_client(client: &Arc<Client>) {
 
     clear_room_timelines().await;
     clear_space_state();
-    clear_presence_state();
 
     let mut client_guard = CLIENT.write().await;
     replace_client(&mut client_guard, Some(client.clone()));
-    clear_transfers_of_ended_sessions();
+    let session = current_session();
+    forget_ended_sessions();
     drop(client_guard);
     // After the replacement, so that nothing still tracking a verification
     // for the ended session can write it back afterwards.
     clear_verification_state().await;
+    session
 }
 
-/// Starts sync and every background worker of the installed `client`.
-async fn run_session(client: Arc<Client>) -> Result<(), String> {
+/// Starts sync and every background worker of `client`, installed as
+/// `session`.
+async fn run_session(client: Arc<Client>, session: u64) -> Result<(), String> {
     let cancel = CancellationToken::new();
     let mut token_guard = SYNC_CANCEL_TOKEN.write().await;
     *token_guard = Some(cancel.clone());
@@ -1240,7 +1241,7 @@ async fn run_session(client: Arc<Client>) -> Result<(), String> {
     push_room_list_update_for_client(&client).await;
 
     spawn_room_list_refresh_worker(client.clone(), cancel.clone());
-    spawn_presence_batch_worker(cancel.clone());
+    spawn_presence_batch_worker(session, cancel.clone());
     spawn_own_presence_heartbeat(client.clone(), cancel.clone());
     spawn_send_queue_resumer(client.clone(), cancel.clone());
     // Subscribed before the first sync request so a token revoked while the
@@ -1327,8 +1328,13 @@ pub(super) fn running_client() -> Option<Arc<Client>> {
     CLIENT.try_read().ok()?.as_ref().cloned()
 }
 
-fn clear_transfers_of_ended_sessions() {
+/// Drops the state that work of an ended session can still be writing,
+/// such as lookups and transfers it started. Runs only once the session has
+/// been replaced, so that such work either wrote before and is cleared here,
+/// or sees that its session ended and drops what it would have written.
+fn forget_ended_sessions() {
     super::transfers::reset_for_new_session(current_session());
+    clear_presence_state();
 }
 
 fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {
