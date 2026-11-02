@@ -51,6 +51,20 @@ void main() {
 
     expect(settings.themeMode, ThemeMode.system);
   });
+  test('the last login server is persisted without a rebuild', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.lastLoginServer, isNull);
+    var notified = false;
+    settings.addListener(() => notified = true);
+    await settings.setLastLoginServer('example.org');
+    expect(notified, isFalse);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.lastLoginServer, 'example.org');
+  });
+
   test('treat messages as Markdown defaults off and is persisted', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);
     await settings.load();

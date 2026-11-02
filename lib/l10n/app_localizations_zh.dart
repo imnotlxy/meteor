@@ -2840,6 +2840,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginPasswordRequired => 'Please enter your password';
 
   @override
+  String get loginShowPassword => 'Show password';
+
+  @override
+  String get loginHidePassword => 'Hide password';
+
+  @override
   String get loginFailed => 'Login failed';
 
   @override
@@ -7287,6 +7293,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginPasswordRequired => '请输入密码';
+
+  @override
+  String get loginShowPassword => '显示密码';
+
+  @override
+  String get loginHidePassword => '隐藏密码';
 
   @override
   String get loginFailed => '登录失败';

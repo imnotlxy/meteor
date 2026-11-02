@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/login_types.dart';
@@ -116,6 +117,13 @@ class _ServerInputStepState extends State<_ServerInputStep> {
   String? _errorMessage;
 
   @override
+  void initState() {
+    super.initState();
+    _serverController.text =
+        AppSettingsScope.maybeRead(context)?.lastLoginServer ?? '';
+  }
+
+  @override
   void dispose() {
     _serverController.dispose();
     super.dispose();
@@ -144,8 +152,13 @@ class _ServerInputStepState extends State<_ServerInputStep> {
                   prefixIcon: const Icon(Icons.dns),
                 ),
                 keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.go,
+                // Replaces the default unfocus, so a rejected value can be
+                // corrected right away.
+                onEditingComplete: _handleProbe,
                 autofillHints: const [AutofillHints.url],
                 enabled: !_isProbing,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
                     return l10n.loginServerRequired;
@@ -189,7 +202,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
   }
 
   Future<void> _handleProbe() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_isProbing || !_formKey.currentState!.validate()) {
       return;
     }
 
@@ -198,9 +211,10 @@ class _ServerInputStepState extends State<_ServerInputStep> {
       _errorMessage = null;
     });
 
+    final server = _serverController.text.trim();
     final LoginTypes loginTypes;
     try {
-      loginTypes = await Hub.probeLoginTypes(_serverController.text.trim());
+      loginTypes = await Hub.probeLoginTypes(server);
     } on HubException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -218,6 +232,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
       _isProbing = false;
       _errorMessage = null;
     });
+    unawaited(AppSettingsScope.maybeRead(context)?.setLastLoginServer(server));
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => _LoginMethodsPage(probeResult: loginTypes),
@@ -379,6 +394,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
   final _passwordController = TextEditingController();
 
   bool _isLoading = false;
+  bool _isPasswordVisible = false;
   String? _errorMessage;
 
   @override
@@ -410,8 +426,11 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
               hintText: 'alice',
               prefixIcon: const Icon(Icons.person),
             ),
+            textInputAction: TextInputAction.next,
             autofillHints: const [AutofillHints.username],
             enabled: !_isLoading,
+            // Per field: on the form it would flag the fields not yet reached.
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: (value) {
               if (value == null || value.trim().isEmpty) {
                 return l10n.loginUsernameRequired;
@@ -425,10 +444,25 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
             decoration: InputDecoration(
               labelText: l10n.loginPassword,
               prefixIcon: const Icon(Icons.lock),
+              suffixIcon: IconButton(
+                onPressed: () =>
+                    setState(() => _isPasswordVisible = !_isPasswordVisible),
+                tooltip: _isPasswordVisible
+                    ? l10n.loginHidePassword
+                    : l10n.loginShowPassword,
+                icon: Icon(
+                  _isPasswordVisible
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+              ),
             ),
-            obscureText: true,
+            obscureText: !_isPasswordVisible,
+            textInputAction: TextInputAction.done,
+            onEditingComplete: _handleLogin,
             autofillHints: const [AutofillHints.password],
             enabled: !_isLoading,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: (value) {
               if (value == null || value.isEmpty) {
                 return l10n.loginPasswordRequired;
@@ -470,7 +504,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
   }
 
   Future<void> _handleLogin() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_isLoading || !_formKey.currentState!.validate()) {
       return;
     }
 

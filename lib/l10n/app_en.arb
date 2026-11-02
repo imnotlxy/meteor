@@ -1791,6 +1791,8 @@
   "loginUsernameRequired": "Please enter your username",
   "loginPassword": "Password",
   "loginPasswordRequired": "Please enter your password",
+  "loginShowPassword": "Show password",
+  "loginHidePassword": "Hide password",
   "loginFailed": "Login failed",
   "loginServerUnreachable": "Could not connect to this server",
   "loginIncorrectCredentials": "Incorrect username or password",

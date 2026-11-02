@@ -768,6 +768,8 @@
   "loginUsernameRequired": "请输入用户名",
   "loginPassword": "密码",
   "loginPasswordRequired": "请输入密码",
+  "loginShowPassword": "显示密码",
+  "loginHidePassword": "隐藏密码",
   "loginFailed": "登录失败",
   "loginServerUnreachable": "无法连接到此服务器",
   "loginIncorrectCredentials": "用户名或密码不正确",

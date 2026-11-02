@@ -175,6 +175,7 @@ class AppSettingsController extends ChangeNotifier {
   bool _shareOnlineStatus = true;
   bool _showMoreErrorMessages = false;
   PushProviderKind _pushProviderKind = PushProviderKind.platformDefault;
+  String? _lastLoginServer;
   bool _hasLoaded = false;
   bool _isDisposed = false;
   Future<void> _lastSave = Future.value();
@@ -215,6 +216,9 @@ class AppSettingsController extends ChangeNotifier {
   bool get shareOnlineStatus => _shareOnlineStatus;
   bool get showMoreErrorMessages => _showMoreErrorMessages;
   PushProviderKind get pushProviderKind => _pushProviderKind;
+
+  /// The server the login page was last used with, as the user typed it.
+  String? get lastLoginServer => _lastLoginServer;
   bool get hasLoaded => _hasLoaded;
 
   /// Completes once every change made so far has been written.
@@ -272,6 +276,7 @@ class AppSettingsController extends ChangeNotifier {
         _pushProviderKind = PushProviderKind.byId(
           settingsJson['pushProviderId'] as String?,
         );
+        _lastLoginServer = settingsJson['lastLoginServer'] as String?;
         customEmoji.restore([
           if (settingsJson['customEmoji'] case final List<Object?> items)
             for (final item in items) ?CustomEmoji.fromJson(item),
@@ -295,6 +300,7 @@ class AppSettingsController extends ChangeNotifier {
       _shareOnlineStatus = true;
       _showMoreErrorMessages = false;
       _pushProviderKind = PushProviderKind.platformDefault;
+      _lastLoginServer = null;
       customEmoji.restore(const []);
     } finally {
       _hasLoaded = true;
@@ -475,6 +481,17 @@ class AppSettingsController extends ChangeNotifier {
     return _changed();
   }
 
+  /// Saved without [notifyListeners]: only the next login page reads it, so
+  /// nothing on screen needs to rebuild.
+  Future<void> setLastLoginServer(String server) {
+    if (_lastLoginServer == server) {
+      return Future.value();
+    }
+
+    _lastLoginServer = server;
+    return _queuedSave ??= _save();
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
@@ -541,6 +558,7 @@ class AppSettingsController extends ChangeNotifier {
       'showMoreErrorMessages': _showMoreErrorMessages,
       'pushProviderId': _pushProviderKind.id,
       'customEmoji': customEmoji.toJson(),
+      'lastLoginServer': ?_lastLoginServer,
     });
   }
 
