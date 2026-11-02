@@ -49,12 +49,12 @@ use matrix_sdk::{
     },
 };
 use once_cell::sync::Lazy;
-use tokio::spawn;
-use tokio_util::sync::CancellationToken;
 
 use super::{
     super::{
         session::{check_issuing_session, check_session, current_session, issuing_session},
+        session_tasks::SessionTasks,
+        sync::tasks_of_session,
         verification_sync::keep_verification_room_subscribed,
     },
     current_client, emit_verification_status,
@@ -63,7 +63,7 @@ use crate::dto::{
     VerificationCancelCodeData, VerificationCancellationData, VerificationEmojiData,
     VerificationFlowData, VerificationFlowStateData,
 };
-use crate::error::{HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult};
 
 #[derive(Clone)]
 struct Flow {
@@ -92,8 +92,6 @@ enum FlowOutcome {
 struct FlowTable {
     /// The session the flows belong to.
     session: u64,
-    /// Stops the tasks of the flows once their session ends.
-    cancel: CancellationToken,
     flows: Vec<Flow>,
 }
 
@@ -119,8 +117,6 @@ impl FlowTable {
     }
 
     fn reset(&mut self, session: u64) {
-        self.cancel.cancel();
-        self.cancel = CancellationToken::new();
         self.flows.clear();
         self.session = session;
     }
@@ -129,7 +125,6 @@ impl FlowTable {
 static FLOWS: Lazy<Mutex<FlowTable>> = Lazy::new(|| {
     Mutex::new(FlowTable {
         session: current_session(),
-        cancel: CancellationToken::new(),
         flows: Vec::new(),
     })
 });
@@ -275,7 +270,8 @@ async fn track_request(
         return Ok(());
     }
     let flow_id = request.flow_id().to_owned();
-    let (flow, cancel) = {
+    let tasks = session_tasks(session)?;
+    let flow = {
         let mut table = flow_table();
         let flows = table.of_session(session)?;
         if flows
@@ -295,16 +291,27 @@ async fn track_request(
             outcome: None,
         };
         flows.push(flow.clone());
-        (flow, table.cancel.clone())
+        flow
     };
     keep_verification_room_subscribed(session, &flow.request).await;
-    spawn(drive_flow(flow.id, flow.request, cancel));
+    tasks.spawn(drive_flow(flow.id, flow.request));
     emit_verification_status().await;
     Ok(())
 }
 
+/// The flow tasks are tasks of their session, so ending it drops them and
+/// waits until they are gone, even mid-way through accepting or cancelling.
+fn session_tasks(session: u64) -> HubResult<SessionTasks> {
+    tasks_of_session(session).ok_or_else(|| {
+        HubError::new(
+            ErrorCode::SessionEnded,
+            "The verification's session has ended",
+        )
+    })
+}
+
 /// Follows one flow until it ends, its slot is cleared or its session ends.
-async fn drive_flow(id: u64, request: VerificationRequest, cancel: CancellationToken) {
+async fn drive_flow(id: u64, request: VerificationRequest) {
     #[cfg(test)]
     let _running = RunningFlowTask::enter();
     let mut request_changes = request.changes();
@@ -357,7 +364,6 @@ async fn drive_flow(id: u64, request: VerificationRequest, cancel: CancellationT
         }
 
         tokio::select! {
-            _ = cancel.cancelled() => return,
             change = request_changes.next() => {
                 if change.is_none() {
                     return;

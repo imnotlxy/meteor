@@ -1,5 +1,6 @@
 //! Room summaries, membership, creation, and room-list refreshes.
 
+use super::session_tasks::SessionTasks;
 use super::{
     drafts::room_draft_preview,
     notification_modes::{effective_notification_mode, session_notification_settings},
@@ -51,7 +52,6 @@ use tokio::{
     sync::{Notify, RwLock},
     time::Duration,
 };
-use tokio_util::sync::CancellationToken;
 
 static ROOM_LIST_REFRESH: Lazy<Notify> = Lazy::new(Notify::new);
 const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -100,16 +100,10 @@ pub(super) fn request_room_list_refresh() {
     ROOM_LIST_REFRESH.notify_one();
 }
 
-pub(super) fn spawn_room_list_refresh_worker(client: Arc<Client>, cancel: CancellationToken) {
-    tokio::spawn(async move {
+pub(super) fn spawn_room_list_refresh_worker(client: Arc<Client>, tasks: &SessionTasks) {
+    tasks.spawn(async move {
         loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                _ = ROOM_LIST_REFRESH.notified() => {}
-            }
-            if cancel.is_cancelled() {
-                break;
-            }
+            ROOM_LIST_REFRESH.notified().await;
             tokio::time::sleep(ROOM_LIST_REFRESH_DEBOUNCE).await;
             push_room_list_update_for_client(&client).await;
         }

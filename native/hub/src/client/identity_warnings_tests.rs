@@ -1,6 +1,7 @@
 //! Identity warnings against a homeserver that serves Bob's cross-signing
 //! keys as each test sets them, signed with keys the test generates.
 
+use super::session_tasks::SessionTasks;
 use super::{
     identity_warnings::{
         acknowledge_identity_change, follow_while_shown, handled_batches_for_tests,
@@ -32,7 +33,6 @@ use std::{
     },
     time::Duration,
 };
-use tokio_util::sync::CancellationToken;
 
 const ROOM: &str = "!identity-warnings:localhost";
 const BOB: &str = "@bob:localhost";
@@ -521,8 +521,8 @@ async fn verifying_a_member_reports_their_identity_as_changed() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
     let setup = Setup::new().await;
     setup.fetch_bob_identity().await;
-    let cancel = CancellationToken::new();
-    spawn_identity_changes_listener(setup.client.clone(), cancel.clone());
+    let tasks = SessionTasks::new();
+    spawn_identity_changes_listener(setup.client.clone(), &tasks);
     let reported = || {
         posted_events_for_tests("user_identities_changed")
             .iter()
@@ -539,6 +539,6 @@ async fn verifying_a_member_reports_their_identity_as_changed() {
     while reported() == before {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    cancel.cancel();
+    tasks.end().await;
     replace_client_for_tests(None).await;
 }

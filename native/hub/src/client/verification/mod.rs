@@ -5,6 +5,7 @@ mod sas;
 
 use std::sync::Arc;
 
+use crate::client::session_tasks::SessionTasks;
 use futures_util::StreamExt;
 use matrix_sdk::{
     Client,
@@ -15,7 +16,6 @@ use matrix_sdk::{
     },
     ruma::UserId,
 };
-use tokio_util::sync::CancellationToken;
 
 use super::{
     identity_warnings::stored_identity_status,
@@ -56,21 +56,13 @@ async fn emit_verification_status() {
 static STATUS_EMISSIONS: once_cell::sync::Lazy<tokio::sync::watch::Sender<u64>> =
     once_cell::sync::Lazy::new(|| tokio::sync::watch::Sender::new(0));
 
-pub(super) fn spawn_recovery_state_listener(client: Arc<Client>, cancel: CancellationToken) {
-    tokio::spawn(async move {
+pub(super) fn spawn_recovery_state_listener(client: Arc<Client>, tasks: &SessionTasks) {
+    tasks.spawn(async move {
         let mut recovery_state_stream = client.encryption().recovery().state_stream();
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                state = recovery_state_stream.next() => {
-                    let Some(state) = state else {
-                        break;
-                    };
-                    if matches!(state, RecoveryState::Enabled) {
-                        retry_active_timeline_decryption().await;
-                        push_room_list_update_for_client(&client).await;
-                    }
-                }
+        while let Some(state) = recovery_state_stream.next().await {
+            if matches!(state, RecoveryState::Enabled) {
+                retry_active_timeline_decryption().await;
+                push_room_list_update_for_client(&client).await;
             }
         }
     });

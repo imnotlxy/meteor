@@ -7,14 +7,15 @@ use super::{
     read_receipt_retries::spawn_read_receipt_retry_worker,
     rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     send_queue::spawn_send_queue_resumer,
+    session_tasks::SessionTasks,
     session_validity::{
         SessionValidity, classify_build_error, classify_refresh_error, classify_restore_error,
     },
     spaces::clear_space_state,
     spoilers::clear_pending_media_spoilers,
     sync::{
-        emit_current_sync_state, ensure_sliding_sync_supported, start_sync_service,
-        stop_sync_service,
+        emit_current_sync_state, ensure_sliding_sync_supported, start_running_sync,
+        start_sync_service, stop_running_sync,
     },
     timeline::clear_room_timelines,
     verification::{
@@ -74,7 +75,6 @@ static SESSION_SWITCH: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 /// Changes with every write to [`CLIENT`], under its write lock, so that a
 /// command can tell that the session it was issued in has been replaced.
 static SESSION_GENERATION: AtomicU64 = AtomicU64::new(0);
-static SYNC_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> = Lazy::new(|| RwLock::new(None));
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
 static PENDING_OAUTH_STATE: Lazy<RwLock<Option<CsrfToken>>> = Lazy::new(|| RwLock::new(None));
@@ -445,10 +445,10 @@ pub async fn try_restore_session() {
     // replaces. The room list is served from the local store, so Dart can show
     // it as soon as the session is valid even while the server is unreachable;
     // sync progress and offline mode are reported via `sync_state`.
-    let session = install_client(&client).await;
+    let (session, tasks) = install_client(&client).await;
     events::session_restored(true);
 
-    if run_session(client, session).await.is_err() {
+    if run_session(client, session, &tasks).await.is_err() {
         events::session_restored(false);
     }
 }
@@ -468,10 +468,16 @@ async fn clear_existing_session() {
 }
 
 /// Ends the session on this device: stops sync, forgets the client and every
-/// piece of per-account state, and deletes the stored session and store. Every
-/// way out of a session ends here, so no path can leave stale state behind.
+/// piece of per-account state, and deletes the stored session and store.
 async fn teardown_local_session_at(dir: PathBuf) {
-    stop_sync().await;
+    stop_running_sync().await;
+    forget_local_session_at(dir).await;
+}
+
+/// What remains of ending a session once its sync has stopped: forgets the
+/// client and every piece of per-account state, and deletes the stored
+/// session and store.
+async fn forget_local_session_at(dir: PathBuf) {
     let ended = {
         let mut slot = CLIENT.write().await;
         let ended = slot.clone();
@@ -485,15 +491,6 @@ async fn teardown_local_session_at(dir: PathBuf) {
     clear_notification_settings().await;
     close_ended_stores(ended).await;
     remove_stored_session_at(dir).await;
-}
-
-async fn stop_sync() {
-    let cancel_guard = SYNC_CANCEL_TOKEN.read().await;
-    if let Some(token) = cancel_guard.as_ref() {
-        token.cancel();
-    }
-    drop(cancel_guard);
-    stop_sync_service().await;
 }
 
 pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
@@ -791,13 +788,13 @@ async fn sign_out_at<Revoke, Revoking>(
     if !still_current {
         return;
     }
-    stop_sync().await;
+    stop_running_sync().await;
     if let Some(client) = current
         && let Err(error) = revoke_remotely(client).await
     {
         eprintln!("meteor: remote logout failed, signing out locally only: {error}");
     }
-    teardown_local_session_at(dir).await;
+    forget_local_session_at(dir).await;
     announce();
 }
 
@@ -1199,18 +1196,16 @@ async fn clear_pending_oauth_state() {
 }
 
 async fn start_sync(client: Arc<Client>) -> Result<(), String> {
-    let session = install_client(&client).await;
-    run_session(client, session).await
+    let (session, tasks) = install_client(&client).await;
+    run_session(client, session, &tasks).await
 }
 
-/// Makes `client` the main client, dropping the state of the session it
-/// replaces. Returns the session it starts.
-async fn install_client(client: &Arc<Client>) -> u64 {
-    let cancel_guard = SYNC_CANCEL_TOKEN.read().await;
-    if let Some(token) = cancel_guard.as_ref() {
-        token.cancel();
-    }
-    drop(cancel_guard);
+/// Makes `client` the main client once the session it replaces has stopped,
+/// dropping that session's state. Returns the session it starts and the
+/// tasks it runs, which exist before anyone hears of the session so that
+/// whatever it starts, e.g. a verification, has somewhere to run.
+async fn install_client(client: &Arc<Client>) -> (u64, SessionTasks) {
+    stop_running_sync().await;
 
     clear_room_timelines().await;
     clear_space_state();
@@ -1223,38 +1218,37 @@ async fn install_client(client: &Arc<Client>) -> u64 {
     // After the replacement, so that nothing still tracking a verification
     // for the ended session can write it back afterwards.
     clear_verification_state().await;
-    session
+    (session, start_running_sync(session).await)
 }
 
 /// Starts sync and every background worker of `client`, installed as
-/// `session`.
-async fn run_session(client: Arc<Client>, session: u64) -> Result<(), String> {
-    let cancel = CancellationToken::new();
-    let mut token_guard = SYNC_CANCEL_TOKEN.write().await;
-    *token_guard = Some(cancel.clone());
-    drop(token_guard);
-
+/// `session` with `tasks`.
+async fn run_session(
+    client: Arc<Client>,
+    session: u64,
+    tasks: &SessionTasks,
+) -> Result<(), String> {
     let _ = client.event_cache().subscribe();
     register_verification_handlers(&client);
-    start_notification_settings(&client, cancel.clone()).await;
+    start_notification_settings(&client, tasks).await;
 
     // Send the locally cached room list before any network work so the UI is
     // usable immediately; e2ee initialization may block on the network.
     push_room_list_update_for_client(&client).await;
 
-    spawn_room_list_refresh_worker(client.clone(), cancel.clone());
-    spawn_presence_batch_worker(session, cancel.clone());
-    spawn_read_receipt_retry_worker(session, cancel.clone());
-    spawn_own_presence_heartbeat(client.clone(), cancel.clone());
-    spawn_send_queue_resumer(client.clone(), session, cancel.clone());
+    spawn_room_list_refresh_worker(client.clone(), tasks);
+    spawn_presence_batch_worker(session, tasks);
+    spawn_read_receipt_retry_worker(session, tasks);
+    spawn_own_presence_heartbeat(client.clone(), tasks);
+    spawn_send_queue_resumer(client.clone(), session, tasks);
     // Subscribed before the first sync request so a token revoked while the
     // app was closed cannot be reported before anyone listens.
-    spawn_session_invalidation_listener(client.clone(), cancel.clone());
-    start_sync_service(client.clone(), cancel.clone()).await?;
+    spawn_session_invalidation_listener(client.clone(), tasks);
+    start_sync_service(client.clone(), tasks).await?;
 
-    spawn_recovery_state_listener(client.clone(), cancel.clone());
-    spawn_identity_changes_listener(client.clone(), cancel.clone());
-    spawn_ignored_users_listener(client, cancel);
+    spawn_recovery_state_listener(client.clone(), tasks);
+    spawn_identity_changes_listener(client.clone(), tasks);
+    spawn_ignored_users_listener(client, tasks);
 
     Ok(())
 }
@@ -1263,24 +1257,23 @@ async fn run_session(client: Arc<Client>, session: u64) -> Result<(), String> {
 /// could not be refreshed. When the session is truly revoked, tear it down and
 /// send Dart back to the login page instead of letting the sync service retry
 /// forever.
-fn spawn_session_invalidation_listener(client: Arc<Client>, cancel: CancellationToken) {
+fn spawn_session_invalidation_listener(client: Arc<Client>, tasks: &SessionTasks) {
     let mut changes = client.subscribe_to_session_changes();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                change = changes.recv() => match change {
-                    Ok(SessionChange::UnknownToken(data)) => {
-                        if !session_was_revoked(&client, &data).await {
-                            continue;
-                        }
-                        discard_invalidated_session(client).await;
-                        break;
+            match changes.recv().await {
+                Ok(SessionChange::UnknownToken(data)) => {
+                    if !session_was_revoked(&client, &data).await {
+                        continue;
                     }
-                    Ok(SessionChange::TokensRefreshed) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    // Not one of the session's tasks: ending the session
+                    // waits for all of those, this one included.
+                    tokio::spawn(discard_invalidated_session(client));
+                    break;
                 }
+                Ok(SessionChange::TokensRefreshed) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
     });
@@ -1307,19 +1300,11 @@ async fn session_was_revoked(client: &Client, data: &UnknownTokenErrorData) -> b
     }
 }
 
-fn spawn_ignored_users_listener(client: Arc<Client>, cancel: CancellationToken) {
-    tokio::spawn(async move {
+fn spawn_ignored_users_listener(client: Arc<Client>, tasks: &SessionTasks) {
+    tasks.spawn(async move {
         let mut subscriber = client.subscribe_to_ignore_user_list_changes();
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                user_ids = subscriber.next() => {
-                    let Some(user_ids) = user_ids else {
-                        break;
-                    };
-                    events::ignored_users(&user_ids);
-                }
-            }
+        while let Some(user_ids) = subscriber.next().await {
+            events::ignored_users(&user_ids);
         }
     });
 }

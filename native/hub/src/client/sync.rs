@@ -16,7 +16,8 @@ use super::{
     rooms::request_room_list_refresh,
     root_cause,
     send_queue::resume_all_send_queues,
-    session::{check_issuing_session, current_session},
+    session::{check_issuing_session, current_session, issuing_session},
+    session_tasks::SessionTasks,
     verification_sync::VerificationSync,
 };
 use crate::dto::{SyncState, SyncStatusData};
@@ -35,15 +36,15 @@ use matrix_sdk_ui::{
 use once_cell::sync::Lazy;
 use std::{
     collections::{BTreeSet, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::{
-    sync::{Notify, RwLock, broadcast::error::RecvError, mpsc, watch},
+    sync::{Notify, broadcast::error::RecvError, mpsc, watch},
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
-static SYNC_SERVICE: Lazy<RwLock<Option<RunningSync>>> = Lazy::new(|| RwLock::new(None));
+static RUNNING_SYNC: Mutex<Option<RunningSync>> = Mutex::new(None);
 static SYNC_STATUS: Mutex<SyncStatusData> =
     Mutex::new(SyncStatusData::without_error(SyncState::Updating));
 static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
@@ -51,10 +52,47 @@ static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
 static SYNC_RECOVERIES: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
 const MAX_OPENED_ROOMS: usize = 5;
 
-#[derive(Clone)]
+/// Everything that runs for the current session: its tasks, among them the
+/// sync supervisor, and once built the sync service they drive.
 struct RunningSync {
+    session: u64,
+    tasks: SessionTasks,
+    service: Option<SyncHandles>,
+}
+
+#[derive(Clone)]
+struct SyncHandles {
     subscriptions: Arc<RoomSubscriptions>,
     verification: Arc<VerificationSync>,
+}
+
+fn running_sync() -> MutexGuard<'static, Option<RunningSync>> {
+    RUNNING_SYNC
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn sync_handles() -> Option<SyncHandles> {
+    running_sync().as_ref()?.service.clone()
+}
+
+/// The tasks of `session`, as long as it runs; `None` once it has ended, so
+/// nothing can be spawned for an ended session into the next one's tasks.
+pub(super) fn tasks_of_session(session: u64) -> Option<SessionTasks> {
+    running_sync()
+        .as_ref()
+        .filter(|running| running.session == session)
+        .map(|running| running.tasks.clone())
+}
+
+/// The tasks of the session the running command was issued in.
+pub(super) fn command_tasks() -> HubResult<SessionTasks> {
+    tasks_of_session(issuing_session().unwrap_or_else(current_session)).ok_or_else(|| {
+        HubError::new(
+            ErrorCode::SessionEnded,
+            "The session the command was issued in has ended",
+        )
+    })
 }
 
 /// Offline mode covers network failures; these only apply when the service
@@ -151,11 +189,34 @@ pub(super) async fn ensure_sliding_sync_supported(client: &Client) -> HubResult<
     }
 }
 
+/// Ends whatever still runs for the previous session, then tracks the tasks
+/// of `session`, the next one, which start sync with [`start_sync_service`].
+pub(super) async fn start_running_sync(session: u64) -> SessionTasks {
+    stop_running_sync().await;
+    let tasks = SessionTasks::new();
+    *running_sync() = Some(RunningSync {
+        session,
+        tasks: tasks.clone(),
+        service: None,
+    });
+    tasks
+}
+
+/// The only way the session's sync and tasks end: returns once all of them
+/// have finished, so none can restart the sync service or act on the ended
+/// session afterwards.
+pub(super) async fn stop_running_sync() {
+    let running = running_sync().take();
+    if let Some(running) = running {
+        running.tasks.end().await;
+    }
+}
+
+/// Starts syncing as one of `tasks`, the ones [`start_running_sync`] returned.
 pub(super) async fn start_sync_service(
     client: Arc<Client>,
-    cancel: CancellationToken,
+    tasks: &SessionTasks,
 ) -> Result<(), String> {
-    stop_sync_service().await;
     set_sync_state(SyncState::Updating);
 
     let service = SyncService::builder((*client).clone())
@@ -169,29 +230,31 @@ pub(super) async fn start_sync_service(
         (*client).clone(),
         subscriptions.clone(),
         current_session(),
-        cancel.clone(),
+        tasks,
     );
-    *SYNC_SERVICE.write().await = Some(RunningSync {
-        subscriptions,
-        verification: verification.clone(),
-    });
+    if let Some(running) = running_sync().as_mut()
+        && !running.tasks.is_ended()
+    {
+        running.service = Some(SyncHandles {
+            subscriptions,
+            verification: verification.clone(),
+        });
+    }
 
-    spawn_room_update_listener(&client, verification, cancel.clone());
-    tokio::spawn(run_sync_service(client, service, cancel));
+    spawn_room_update_listener(&client, verification, tasks);
+    tasks.spawn_winding_down(run_sync_service(client, service, tasks.token().clone()));
     Ok(())
 }
 
-pub(super) async fn stop_sync_service() {
-    let running = SYNC_SERVICE.write().await.take();
-    if let Some(running) = running {
-        running.subscriptions.service.stop().await;
-    }
+#[cfg(test)]
+pub(super) fn running_sync_service_for_tests() -> Option<Arc<SyncService>> {
+    Some(sync_handles()?.subscriptions.service.clone())
 }
 
 /// The running session's verification bookkeeping, as seen by the session the
 /// running command was issued in.
 pub(super) async fn current_verification_sync() -> Option<Arc<VerificationSync>> {
-    let verification = SYNC_SERVICE.read().await.as_ref()?.verification.clone();
+    let verification = sync_handles()?.verification;
     check_issuing_session().ok()?;
     Some(verification)
 }
@@ -199,12 +262,7 @@ pub(super) async fn current_verification_sync() -> Option<Arc<VerificationSync>>
 /// Gives an opened room the full room subscription (more timeline events and
 /// extra state such as pinned events) instead of the room list's one event.
 pub(super) async fn subscribe_to_room(room_id: &RoomId) {
-    let Some(subscriptions) = SYNC_SERVICE
-        .read()
-        .await
-        .as_ref()
-        .map(|running| running.subscriptions.clone())
-    else {
+    let Some(SyncHandles { subscriptions, .. }) = sync_handles() else {
         return;
     };
     // The service taken above may already be the next account's.
@@ -296,35 +354,32 @@ impl SubscribedRooms {
 fn spawn_room_update_listener(
     client: &Client,
     verification: Arc<VerificationSync>,
-    cancel: CancellationToken,
+    tasks: &SessionTasks,
 ) {
     let mut updates = client.subscribe_to_all_room_updates();
     let client = client.clone();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                update = updates.recv() => match update {
-                    Ok(updates) => {
-                        verification.on_room_updates(&updates).await;
-                        // Before telling open member lists to reload, so that
-                        // they fetch the changed members.
-                        forget_changed_members(&client, &updates);
-                        emit_room_details_changes(&updates);
-                        emit_own_membership_changes(&client, &updates);
-                        forget_failed_read_receipts_of_left_rooms(
-                            updates.left.keys().map(AsRef::as_ref),
-                        );
-                        request_room_list_refresh();
-                        retry_failed_read_receipts(false);
-                    }
-                    Err(RecvError::Lagged(_)) => {
-                        verification.on_missed_room_updates();
-                        request_room_list_refresh();
-                        retry_failed_read_receipts(false);
-                    }
-                    Err(RecvError::Closed) => break,
-                },
+            match updates.recv().await {
+                Ok(updates) => {
+                    verification.on_room_updates(&updates).await;
+                    // Before telling open member lists to reload, so that
+                    // they fetch the changed members.
+                    forget_changed_members(&client, &updates);
+                    emit_room_details_changes(&updates);
+                    emit_own_membership_changes(&client, &updates);
+                    forget_failed_read_receipts_of_left_rooms(
+                        updates.left.keys().map(AsRef::as_ref),
+                    );
+                    request_room_list_refresh();
+                    retry_failed_read_receipts(false);
+                }
+                Err(RecvError::Lagged(_)) => {
+                    verification.on_missed_room_updates();
+                    request_room_list_refresh();
+                    retry_failed_read_receipts(false);
+                }
+                Err(RecvError::Closed) => break,
             }
         }
     });
@@ -596,13 +651,25 @@ async fn run_sync_service(
 mod tests {
     use super::{
         MAX_OPENED_ROOMS, RESTART_MAX_DELAY, SYNC_KEEPS_FAILING, SubscribedRooms, entered_offline,
-        offline_cause, restart_delay, steady_sync_state, supports_sliding_sync,
+        offline_cause, restart_delay, running_sync_service_for_tests, start_running_sync,
+        start_sync_service, steady_sync_state, stop_running_sync, supports_sliding_sync,
     };
-    use crate::dto::SyncState;
+    use crate::{
+        client::{
+            session::current_session,
+            test_homeserver::{ROOM_ID, Route, routed_client},
+        },
+        dto::SyncState,
+    };
     use matrix_sdk::ruma::{OwnedRoomId, RoomId, api::SupportedVersions, owned_room_id};
-    use matrix_sdk_ui::{room_list_service::State as RoomListState, sync_service::State};
+    use matrix_sdk_ui::{
+        room_list_service::State as RoomListState,
+        sync_service::{State, SyncService},
+    };
+    use serde_json::json;
     use std::{
         collections::{BTreeMap, BTreeSet},
+        sync::Arc,
         time::Duration,
     };
 
@@ -725,5 +792,81 @@ mod tests {
         assert!(!entered_offline(&State::Offline, &State::Offline));
         assert!(!entered_offline(&State::Offline, &State::Running));
         assert!(!entered_offline(&State::Idle, &State::Running));
+    }
+
+    /// A homeserver with sliding sync whose long-polls never answer, so that
+    /// the sync service keeps running until it is stopped.
+    async fn syncing_client() -> Arc<matrix_sdk::Client> {
+        let (client, _) = routed_client(ROOM_ID, |line| {
+            if line.contains("/_matrix/client/versions") {
+                Some(Route::ok(json!({
+                    "versions": ["v1.11"],
+                    "unstable_features": { "org.matrix.simplified_msc3575": true },
+                })))
+            } else if line.contains("org.matrix.simplified_msc3575/sync") {
+                Some(Route {
+                    status: "200 OK",
+                    body: json!({ "pos": "0" }).to_string(),
+                    delay: Duration::from_secs(3600),
+                })
+            } else {
+                None
+            }
+        })
+        .await;
+        Arc::new(client)
+    }
+
+    async fn wait_until_running(service: &SyncService) {
+        let mut states = service.state();
+        while !matches!(states.next_now(), State::Running) {
+            if states.next().await.is_none() {
+                panic!("the sync service is gone");
+            }
+        }
+    }
+
+    async fn running_service() -> Arc<SyncService> {
+        let Some(service) = running_sync_service_for_tests() else {
+            panic!("no sync service is running");
+        };
+        wait_until_running(&service).await;
+        service
+    }
+
+    #[tokio::test]
+    async fn stopping_ends_every_task_and_the_sync_service() {
+        let client = syncing_client().await;
+        let tasks = start_running_sync(current_session()).await;
+        if let Err(error) = start_sync_service(client, &tasks).await {
+            panic!("starting sync failed: {error}");
+        }
+        let service = running_service().await;
+        assert!(tasks.running_tasks() > 0);
+
+        stop_running_sync().await;
+        assert_eq!(tasks.running_tasks(), 0);
+        assert!(matches!(service.state().get(), State::Idle));
+        assert!(running_sync_service_for_tests().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_next_session_starts_only_once_the_previous_supervisor_is_gone() {
+        let client = syncing_client().await;
+        let previous = start_running_sync(current_session()).await;
+        if let Err(error) = start_sync_service(client.clone(), &previous).await {
+            panic!("starting sync failed: {error}");
+        }
+        let previous_service = running_service().await;
+
+        let next = start_running_sync(current_session()).await;
+        assert_eq!(previous.running_tasks(), 0);
+        assert!(matches!(previous_service.state().get(), State::Idle));
+        if let Err(error) = start_sync_service(client, &next).await {
+            panic!("starting sync failed: {error}");
+        }
+        running_service().await;
+        assert!(matches!(previous_service.state().get(), State::Idle));
+        stop_running_sync().await;
     }
 }

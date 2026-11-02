@@ -8,6 +8,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use crate::client::session_tasks::SessionTasks;
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens,
     authentication::matrix::MatrixSession,
@@ -26,7 +27,6 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::{MutexGuard, watch},
 };
-use tokio_util::sync::CancellationToken;
 
 use super::{
     STATUS_EMISSIONS, accept_sas_verification, clear_verification_state, confirm_sas_verification,
@@ -36,7 +36,7 @@ use super::{
 };
 use crate::client::{
     session::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests, run_in_session},
-    sync::RoomSubscriptions,
+    sync::{RoomSubscriptions, start_running_sync, stop_running_sync},
     test_homeserver::read_request,
     verification_sync::VerificationSync,
 };
@@ -283,8 +283,10 @@ impl Setup {
         let serial = MAIN_SESSION_TESTS.lock().await;
         let server = Server::default();
         let meteor = Arc::new(server.client(METEOR_DEVICE).await);
+        stop_running_sync().await;
         replace_client_for_tests(Some(meteor.clone())).await;
         clear_verification_state().await;
+        start_running_sync(current_session()).await;
         register_verification_handlers(&meteor);
         let peer = server.client(peer_device).await;
         let setup = Self {
@@ -500,7 +502,7 @@ impl Setup {
             (*self.meteor).clone(),
             subscriptions.clone(),
             current_session(),
-            CancellationToken::new(),
+            &SessionTasks::new(),
         );
         let release = sync
             .follow_for_tests(room_id!("!flow:localhost"), request)
@@ -816,14 +818,9 @@ async fn ending_the_session_stops_every_flow_task() {
         panic!("the task counter closed: {error:?}");
     }
 
+    stop_running_sync().await;
+    assert_eq!(*RUNNING_FLOW_TASKS.borrow(), 0);
     replace_client_for_tests(None).await;
     clear_verification_state().await;
-    if let Err(error) = RUNNING_FLOW_TASKS
-        .subscribe()
-        .wait_for(|running| *running == 0)
-        .await
-    {
-        panic!("the task counter closed: {error:?}");
-    }
     assert!(current_sas_flows().is_empty());
 }

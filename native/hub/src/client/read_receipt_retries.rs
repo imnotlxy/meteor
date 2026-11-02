@@ -5,6 +5,7 @@
 //! woken as sync responses arrive. It runs one retry at a time; a request made
 //! while one runs is kept and served by one more run afterwards.
 
+use super::session_tasks::SessionTasks;
 use super::{
     rooms::mark_room_as_read,
     session::{check_issuing_session, run_in_session},
@@ -85,9 +86,9 @@ pub(super) fn retry_failed_read_receipts(sync_recovered: bool) {
 
 /// Runs until `cancel` fires, i.e. for the lifetime of `session`, in which
 /// it sends the retries.
-pub(super) fn spawn_read_receipt_retry_worker(session: u64, cancel: CancellationToken) {
-    tokio::spawn(READ_RECEIPT_RETRIES.serve(
-        cancel,
+pub(super) fn spawn_read_receipt_retry_worker(session: u64, tasks: &SessionTasks) {
+    tasks.spawn(READ_RECEIPT_RETRIES.serve(
+        tasks.token().clone(),
         READ_RECEIPT_RETRY_INTERVAL,
         || async { failed_read_receipts() },
         move |room_ids| {

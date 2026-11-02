@@ -32,6 +32,7 @@
 //! found in a gap cannot be recovered. The flow is cancelled and reported as
 //! failed instead, so the user can start over rather than wait forever.
 
+use super::session_tasks::SessionTasks;
 use super::{
     session::check_session,
     sync::{RoomSubscriptions, current_verification_sync},
@@ -59,7 +60,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 const WAKE_EVENT_TYPE: &str = "cc.lxy.meteor.encryption_sync_wake";
 const VERIFICATION_EVENT_PREFIX: &str = "m.key.verification.";
@@ -69,13 +69,13 @@ const MISSED_STEPS: &str =
     "Some verification messages never arrived. Start the verification again.";
 
 /// The verification bookkeeping of one sync session. Everything it spawns
-/// stops with the session's cancellation token, and it changes nothing once
+/// is one of the session's tasks, and it changes nothing once
 /// its session has been replaced.
 pub(super) struct VerificationSync {
     client: Client,
     subscriptions: Arc<RoomSubscriptions>,
     session: u64,
-    cancel: CancellationToken,
+    tasks: SessionTasks,
     flows: Mutex<Flows>,
     /// Holds at most one permit, which merges wake-ups requested while one is
     /// pending.
@@ -87,22 +87,22 @@ impl VerificationSync {
         client: Client,
         subscriptions: Arc<RoomSubscriptions>,
         session: u64,
-        cancel: CancellationToken,
+        tasks: &SessionTasks,
     ) -> Arc<Self> {
         let sync = Arc::new(Self {
             client,
             subscriptions,
             session,
-            cancel,
+            tasks: tasks.clone(),
             flows: Mutex::new(Flows::default()),
             wake_up: Notify::new(),
         });
-        tokio::spawn(sync.clone().send_wake_ups());
+        tasks.spawn(sync.clone().send_wake_ups());
         sync
     }
 
     fn is_current(&self) -> bool {
-        !self.cancel.is_cancelled() && check_session(Some(self.session)).is_ok()
+        !self.tasks.is_ended() && check_session(Some(self.session)).is_ok()
     }
 
     fn flows(&self) -> MutexGuard<'_, Flows> {
@@ -139,7 +139,8 @@ impl VerificationSync {
 
     async fn on_timeline(self: &Arc<Self>, room_id: &RoomId, timeline: &Timeline, own: &UserId) {
         if let Some(gap) = self.flows().gap_before(room_id, timeline) {
-            tokio::spawn(self.clone().check_gap(room_id.to_owned(), gap));
+            self.tasks
+                .spawn(self.clone().check_gap(room_id.to_owned(), gap));
         }
         for event in timeline.events.iter().filter_map(VerificationEvent::parse) {
             let observed = self.flows().observe(room_id, &event, own);
@@ -202,7 +203,8 @@ impl VerificationSync {
             return;
         }
         self.sync_pinned_rooms().await;
-        tokio::spawn(self.clone().release_when_finished(key, request));
+        self.tasks
+            .spawn(self.clone().release_when_finished(key, request));
     }
 
     async fn release(&self, key: &FlowKey) {
@@ -215,7 +217,7 @@ impl VerificationSync {
 
     async fn release_when_finished(self: Arc<Self>, key: FlowKey, request: VerificationRequest) {
         tokio::select! {
-            _ = self.cancel.cancelled() => return,
+            _ = self.tasks.token().cancelled() => return,
             () = wait_until_finished(&request) => {}
         }
         self.release(&key).await;
@@ -234,7 +236,7 @@ impl VerificationSync {
 
     async fn check_gap(self: Arc<Self>, room_id: OwnedRoomId, gap: Gap) {
         let gap_events = tokio::select! {
-            _ = self.cancel.cancelled() => return,
+            _ = self.tasks.token().cancelled() => return,
             gap_events = self.read_gap(&room_id, &gap) => gap_events,
         };
         let Some(own_user_id) = self.client.user_id() else {
@@ -308,11 +310,11 @@ impl VerificationSync {
     async fn send_wake_ups(self: Arc<Self>) {
         loop {
             tokio::select! {
-                _ = self.cancel.cancelled() => return,
+                _ = self.tasks.token().cancelled() => return,
                 () = self.wake_up.notified() => {}
             }
             let sent = tokio::select! {
-                _ = self.cancel.cancelled() => return,
+                _ = self.tasks.token().cancelled() => return,
                 sent = send_wake_up(&self.client) => sent,
             };
             // Not retried: the wake-up only saves waiting for the long-poll,
@@ -711,7 +713,8 @@ mod tests {
     };
     use crate::client::{
         session::{current_session, replace_session_for_tests},
-        sync::{RoomSubscriptions, start_sync_service, subscribe_to_room},
+        session_tasks::SessionTasks,
+        sync::{RoomSubscriptions, start_running_sync, start_sync_service, subscribe_to_room},
         test_homeserver::read_request,
         verification::{current_sas_flows, register_verification_handlers},
     };
@@ -740,7 +743,6 @@ mod tests {
         net::{TcpListener, TcpStream},
         sync::watch,
     };
-    use tokio_util::sync::CancellationToken;
 
     const OWN_USER_ID: &str = "@me:localhost";
     const OWN_DEVICE_ID: &str = "DEVICE";
@@ -1063,23 +1065,19 @@ mod tests {
 
     /// Flows and subscriptions belong to the session that started them, so
     /// work still running for an ended session changes neither.
-    async fn assert_ended_session_changes_nothing(end_session: impl FnOnce(&CancellationToken)) {
+    async fn assert_ended_session_changes_nothing(end_session: impl FnOnce(&SessionTasks)) {
         let client = offline_client().await;
         let subscriptions = unstarted_subscriptions(&client).await;
-        let cancel = CancellationToken::new();
-        let sync = VerificationSync::start(
-            client,
-            subscriptions.clone(),
-            current_session(),
-            cancel.clone(),
-        );
+        let tasks = SessionTasks::new();
+        let sync =
+            VerificationSync::start(client, subscriptions.clone(), current_session(), &tasks);
         let (key, flow) = under_way(room_id!("!first:localhost"));
         sync.flows().flows.insert(key, flow);
         sync.sync_pinned_rooms().await;
         let pinned = BTreeSet::from([owned_room_id!("!first:localhost")]);
         assert_eq!(subscriptions.pinned_for_tests().await, pinned);
 
-        end_session(&cancel);
+        end_session(&tasks);
         let (key, flow) = under_way(room_id!("!second:localhost"));
         sync.flows().flows.insert(key.clone(), flow);
         sync.sync_pinned_rooms().await;
@@ -1090,7 +1088,7 @@ mod tests {
         .await;
         assert_eq!(subscriptions.pinned_for_tests().await, pinned);
         assert!(sync.flows().flows[&key].seen.is_empty());
-        cancel.cancel();
+        tasks.end().await;
     }
 
     #[tokio::test]
@@ -1100,7 +1098,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cancelled_session_changes_no_flows_or_subscriptions() {
-        assert_ended_session_changes_nothing(CancellationToken::cancel).await;
+        assert_ended_session_changes_nothing(|tasks| tasks.token().cancel()).await;
     }
 
     #[derive(Default)]
@@ -1371,7 +1369,7 @@ mod tests {
         keys
     }
 
-    async fn syncing_client() -> (Arc<Client>, SlidingSyncServer, CancellationToken) {
+    async fn syncing_client() -> (Arc<Client>, SlidingSyncServer, SessionTasks) {
         let server = SlidingSyncServer {
             state: Arc::new(watch::channel(SlidingSyncState::default()).0),
             peer_device_keys: Arc::new(peer_device_keys()),
@@ -1401,8 +1399,8 @@ mod tests {
         if let Err(error) = client.restore_session(own_session()).await {
             panic!("restoring the session failed: {error:?}");
         }
-        let cancel = CancellationToken::new();
-        if let Err(error) = start_sync_service(client.clone(), cancel.clone()).await {
+        let tasks = start_running_sync(current_session()).await;
+        if let Err(error) = start_sync_service(client.clone(), &tasks).await {
             panic!("starting sync failed: {error}");
         }
         server
@@ -1415,7 +1413,7 @@ mod tests {
         {
             panic!("fetching the peer's devices failed: {error:?}");
         }
-        (client, server, cancel)
+        (client, server, tasks)
     }
 
     fn subscribes(body: &Value, room_id: &str) -> bool {
@@ -1440,7 +1438,7 @@ mod tests {
     /// sends its queued reply) with a wake-up for exactly this device.
     #[tokio::test]
     async fn a_peer_step_of_our_flow_wakes_the_encryption_sync_and_keeps_the_room_subscribed() {
-        let (client, server, cancel) = syncing_client().await;
+        let (client, server, tasks) = syncing_client().await;
         receive_request(&server).await;
         let Some(request) = client
             .encryption()
@@ -1493,14 +1491,14 @@ mod tests {
                 })
             })
             .await;
-        cancel.cancel();
+        tasks.end().await;
     }
 
     /// The SDK also takes up requests a room member sent to someone else,
     /// which are not followed on their own, unlike through the entry point.
     #[tokio::test]
     async fn the_entry_point_keeps_a_flow_room_subscribed_until_it_ends() {
-        let (client, server, cancel) = syncing_client().await;
+        let (client, server, tasks) = syncing_client().await;
         let mut request = request_event();
         request["content"]["to"] = json!("@someone-else:localhost");
         server.deliver(vec![request]);
@@ -1560,12 +1558,12 @@ mod tests {
                 break;
             }
         }
-        cancel.cancel();
+        tasks.end().await;
     }
 
     #[tokio::test]
     async fn a_gap_that_lost_a_peer_step_ends_the_flow_and_releases_the_room() {
-        let (client, server, cancel) = syncing_client().await;
+        let (client, server, tasks) = syncing_client().await;
         register_verification_handlers(&client);
         receive_request(&server).await;
 
@@ -1618,6 +1616,6 @@ mod tests {
                 break;
             }
         }
-        cancel.cancel();
+        tasks.end().await;
     }
 }

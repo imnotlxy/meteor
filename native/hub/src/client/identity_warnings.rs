@@ -16,6 +16,7 @@
 use super::session::{
     check_issuing_session, check_session, current_client, current_session, issuing_session,
 };
+use super::session_tasks::SessionTasks;
 use crate::dto::{
     IdentityWarningData, IdentityWarningKindData, RoomIdentityWarningsData,
     UserIdentitiesChangedData, UserVerificationStatusData,
@@ -37,7 +38,6 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::{spawn, sync::Notify, task::JoinHandle};
-use tokio_util::sync::CancellationToken;
 
 /// A room's last published list and the session it was published in.
 struct PublishedWarnings {
@@ -277,23 +277,16 @@ pub fn room_identity_warnings(room_id: &str) -> HubResult<RoomIdentityWarningsDa
 }
 
 /// Reports every change to a stored identity as `user_identities_changed`
-/// until `cancel` fires.
-pub(super) fn spawn_identity_changes_listener(client: Arc<Client>, cancel: CancellationToken) {
-    spawn(async move {
+/// until the session ends.
+pub(super) fn spawn_identity_changes_listener(client: Arc<Client>, tasks: &SessionTasks) {
+    tasks.spawn(async move {
         // Fails only without an encryption machine, i.e. no identity is stored.
         let Ok(updates) = client.encryption().user_identities_stream().await else {
             return;
         };
         pin_mut!(updates);
         let own_user_id = client.user_id().map(ToOwned::to_owned);
-        loop {
-            let updates = tokio::select! {
-                () = cancel.cancelled() => return,
-                updates = updates.next() => match updates {
-                    Some(updates) => updates,
-                    None => return,
-                },
-            };
+        while let Some(updates) = updates.next().await {
             let user_ids = updates
                 .new
                 .keys()

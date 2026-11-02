@@ -6,6 +6,8 @@ use super::{
     room_upgrades::room_version_links,
     rooms::push_room_list_update_for_client,
     session::{check_issuing_session, current_client},
+    session_tasks::SessionTasks,
+    sync::command_tasks,
     timeline::remove_room_timeline,
 };
 use crate::dto::{
@@ -123,6 +125,7 @@ pub(super) async fn push_space_list_update_for_client(client: &Arc<Client>) {
 /// `close_space_room_list` is called as often as this was.
 pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData> {
     let client = current_client().await?;
+    let tasks = command_tasks()?;
     let parsed_space_id = parse_room_id(space_id)?;
 
     if let Some(list) = retain_open_list(space_id) {
@@ -155,8 +158,9 @@ pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData
                 space_id.to_owned(),
                 list.clone(),
                 watcher,
+                &tasks,
             );
-            tokio::spawn({
+            tasks.spawn({
                 let list = list.clone();
                 async move {
                     let _ = list.paginate().await;
@@ -220,8 +224,9 @@ fn spawn_space_room_list_watcher(
     space_id: String,
     list: Arc<SpaceRoomList>,
     cancel: CancellationToken,
+    tasks: &SessionTasks,
 ) {
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let (_, mut room_updates) = list.subscribe_to_room_updates().await;
         let mut pagination_updates = list.subscribe_to_pagination_state_updates();
         let mut space_updates = list.subscribe_to_space_updates();
@@ -490,11 +495,12 @@ fn own_server(client: &Client) -> HubResult<Vec<OwnedServerName>> {
 /// `/hierarchy` is not part of sync, so an open space reloads to show its new
 /// children.
 async fn refresh_space_after_change(client: &Arc<Client>, space_id: &str) {
-    if let Some(list) = lock(&SPACE_ROOM_LISTS)
-        .get(space_id)
-        .map(|open_list| open_list.list.clone())
+    if let Ok(tasks) = command_tasks()
+        && let Some(list) = lock(&SPACE_ROOM_LISTS)
+            .get(space_id)
+            .map(|open_list| open_list.list.clone())
     {
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             list.reset().await;
             let _ = list.paginate().await;
         });
@@ -659,8 +665,13 @@ pub(super) fn join_action(join_rule: SpaceJoinRuleData) -> SpaceJoinActionData {
 #[cfg(test)]
 mod tests {
     use super::{
-        join_action, join_rule_data, membership_data, normalize_alias_localpart, rooms_to_leave,
-        space_power_levels, space_room_data,
+        clear_space_state, join_action, join_rule_data, membership_data, normalize_alias_localpart,
+        open_space_room_list, rooms_to_leave, space_power_levels, space_room_data,
+    };
+    use crate::client::{
+        session::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests},
+        sync::{start_running_sync, stop_running_sync},
+        test_homeserver::{ROOM_ID, routed_client},
     };
     use crate::dto::{SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomMembershipData};
     use matrix_sdk::{
@@ -671,6 +682,26 @@ mod tests {
         },
     };
     use matrix_sdk_ui::spaces::SpaceRoom;
+    use std::sync::Arc;
+
+    /// Its watcher and first page load hold the session's client, so they
+    /// must not outlive the session.
+    #[tokio::test]
+    async fn an_open_space_room_list_ends_with_its_session() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let (client, _) = routed_client(ROOM_ID, |_| None).await;
+        replace_client_for_tests(Some(Arc::new(client))).await;
+        let tasks = start_running_sync(current_session()).await;
+
+        if let Err(error) = open_space_room_list("!space:localhost").await {
+            panic!("opening the space failed: {error:?}");
+        }
+        assert!(tasks.running_tasks() > 0);
+        stop_running_sync().await;
+        assert_eq!(tasks.running_tasks(), 0);
+        clear_space_state();
+        replace_client_for_tests(None).await;
+    }
 
     fn space_room() -> SpaceRoom {
         SpaceRoom {

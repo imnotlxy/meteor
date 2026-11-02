@@ -2,6 +2,7 @@
 //! homeserver's pushes and unread counts follow the same setting as local
 //! notifications and it carries over to the user's other clients.
 
+use super::session_tasks::SessionTasks;
 use super::{
     rooms::{push_room_summary_update, request_room_list_refresh},
     session::current_client,
@@ -15,7 +16,6 @@ use matrix_sdk::{
 use once_cell::sync::Lazy;
 use std::sync::Arc;
 use tokio::sync::{RwLock, broadcast::error::RecvError};
-use tokio_util::sync::CancellationToken;
 
 /// One instance per session: it follows push rule changes from sync, which
 /// a fresh `Client::notification_settings()` per room list rebuild would have
@@ -40,22 +40,16 @@ impl InstalledSettings {
 
 /// Installs the session's settings and rebuilds the room list whenever the
 /// push rules change, here or on another device.
-pub(super) async fn start_notification_settings(client: &Arc<Client>, cancel: CancellationToken) {
+pub(super) async fn start_notification_settings(client: &Arc<Client>, tasks: &SessionTasks) {
     let settings = client.notification_settings().await;
     let mut changes = settings.subscribe_to_changes();
     *NOTIFICATION_SETTINGS.write().await = Some(InstalledSettings {
         client: client.clone(),
         settings,
     });
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                change = changes.recv() => match change {
-                    Ok(()) | Err(RecvError::Lagged(_)) => request_room_list_refresh(),
-                    Err(RecvError::Closed) => break,
-                },
-            }
+    tasks.spawn(async move {
+        while let Ok(()) | Err(RecvError::Lagged(_)) = changes.recv().await {
+            request_room_list_refresh();
         }
     });
 }

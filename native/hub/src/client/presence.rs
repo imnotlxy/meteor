@@ -8,6 +8,7 @@
 //! changes pushed to Dart in batches instead of one event per user.
 
 use super::session::{check_session, current_client, current_session, issuing_session};
+use super::session_tasks::SessionTasks;
 use crate::dto::{PresenceStateData, UserPresenceData};
 use crate::error::{HubError, HubResult};
 use crate::ffi::events;
@@ -27,7 +28,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 const PRESENCE_BATCH_WINDOW: Duration = Duration::from_millis(300);
 /// Servers recompute `last_active_ago` for every presence push, so the derived
@@ -242,17 +242,11 @@ pub(super) fn clear_presence_state() {
 }
 
 /// Pushes the presence changes looked up in `session` to Dart.
-pub(super) fn spawn_presence_batch_worker(session: u64, cancel: CancellationToken) {
-    tokio::spawn(async move {
+pub(super) fn spawn_presence_batch_worker(session: u64, tasks: &SessionTasks) {
+    tasks.spawn(async move {
         loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                _ = PRESENCE_PENDING.notified() => {}
-            }
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                _ = tokio::time::sleep(PRESENCE_BATCH_WINDOW) => {}
-            }
+            PRESENCE_PENDING.notified().await;
+            tokio::time::sleep(PRESENCE_BATCH_WINDOW).await;
             let batch = lock(&PENDING_PRESENCE).take(session);
             if !batch.is_empty() {
                 events::presence_changed(&batch);
@@ -427,16 +421,13 @@ pub async fn set_own_presence(presence: String) -> HubResult<()> {
 /// Re-sends `online` / `unavailable` before the server times it out. An
 /// explicit `offline` (sharing turned off) does not expire, so it is not
 /// repeated.
-pub(super) fn spawn_own_presence_heartbeat(client: Arc<Client>, cancel: CancellationToken) {
-    tokio::spawn(async move {
+pub(super) fn spawn_own_presence_heartbeat(client: Arc<Client>, tasks: &SessionTasks) {
+    tasks.spawn(async move {
         let mut heartbeat = tokio::time::interval(OWN_PRESENCE_HEARTBEAT);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         heartbeat.tick().await;
         loop {
-            tokio::select! {
-                _ = cancel.cancelled() => break,
-                _ = heartbeat.tick() => {}
-            }
+            heartbeat.tick().await;
             if let Some(state @ (PresenceState::Online | PresenceState::Unavailable)) =
                 reported_own_presence()
             {

@@ -5,6 +5,7 @@
 //! bounded backoff retries it without waiting for sync to fail and recover
 //! first. Unrecoverable failures wedge the request and wait for the user.
 
+use super::session_tasks::SessionTasks;
 use super::spoilers::{
     may_show_local_echoes, media_uri_of_content, on_send_queue_update, queued_media_spoilers,
     reconcile_pending_media_spoilers,
@@ -20,7 +21,6 @@ use tokio::{
     sync::{broadcast::error::RecvError, watch},
     time::{Duration, Instant},
 };
-use tokio_util::sync::CancellationToken;
 
 const RESUME_BASE_DELAY: Duration = Duration::from_secs(2);
 const RESUME_MAX_DELAY: Duration = Duration::from_secs(30);
@@ -117,18 +117,14 @@ impl ResumeSchedule {
     }
 }
 
-/// Runs until `cancel` fires, i.e. for the lifetime of the logged-in session.
+/// Runs for the lifetime of the logged-in session.
 /// Runs for `session`, the session `client` was installed in.
-pub(super) fn spawn_send_queue_resumer(
-    client: Arc<Client>,
-    session: u64,
-    cancel: CancellationToken,
-) {
+pub(super) fn spawn_send_queue_resumer(client: Arc<Client>, session: u64, tasks: &SessionTasks) {
     let send_queue = client.send_queue();
     send_queue.enable_upload_progress(true);
     let mut errors = send_queue.subscribe_errors();
     let mut updates = send_queue.subscribe();
-    tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut schedule = ResumeSchedule::default();
         loop {
             let next_resume_at = schedule.next_resume_at();
@@ -139,7 +135,6 @@ pub(super) fn spawn_send_queue_resumer(
                 }
             };
             tokio::select! {
-                _ = cancel.cancelled() => break,
                 () = resume_due => {
                     let now = Instant::now();
                     if schedule.take_all_due(now) {

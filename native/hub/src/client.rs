@@ -38,6 +38,7 @@ mod room_upgrades;
 mod rooms;
 mod send_queue;
 mod session;
+mod session_tasks;
 mod session_validity;
 #[cfg(test)]
 mod shortcode_lookup_tests;
