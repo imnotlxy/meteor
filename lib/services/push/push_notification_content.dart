@@ -1,6 +1,7 @@
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
+import 'package:meteor/services/notification_text.dart';
 
 /// Mirrors `PushNotificationStatus` in `native/hub/src/dto/push.rs`.
 enum PushNotificationStatus { event, notFound, filteredOut, redacted, failed }
@@ -88,23 +89,17 @@ class PushNotificationContent {
     return 'Meteor';
   }
 
-  /// Notification body matching `NotificationCoordinator`'s formatting: the
-  /// sender is prefixed in group rooms, omitted in direct chats.
   String displayBody(AppLocalizations l10n) {
     if (status != PushNotificationStatus.event) {
       return l10n.notificationGenericBody;
     }
-    final text = (preview?.describe(l10n) ?? '').trim();
-    final previewText = text.isEmpty ? l10n.notificationNewMessage : text;
-    final sender = (senderName ?? senderId ?? '').trim();
-    // Room events already name whoever caused them.
-    final withSender =
-        isDirect ||
-            sender.isEmpty ||
-            sender == roomName?.trim() ||
-            (preview?.isRoomEvent ?? false)
-        ? previewText
-        : l10n.notificationSenderBody(sender, previewText);
-    return isMention ? l10n.notificationMentionBody(withSender) : withSender;
+    return notificationBody(
+      l10n,
+      preview: preview,
+      sender: senderName ?? senderId,
+      roomName: roomName ?? '',
+      isDirect: isDirect,
+      isMention: isMention,
+    );
   }
 }

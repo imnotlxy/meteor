@@ -7,6 +7,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_text.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Tracks room summary updates and shows local notifications for new messages.
@@ -281,9 +282,12 @@ class NotificationCoordinator {
       return;
     }
 
-    final body = _notificationBody(
+    final body = notificationBody(
+      _l10n,
+      preview: lastMessage.preview,
+      sender: lastMessage.isSystem ? null : lastMessage.senderName,
       roomName: room.name,
-      lastMessage: lastMessage,
+      isDirect: room.isDirect,
       isMention: isMention,
     );
 
@@ -321,31 +325,6 @@ class NotificationCoordinator {
       lastMessageEventId: room.lastMessage?.eventId,
       lastMessageTimestamp: room.lastMessage?.timestamp,
     );
-  }
-
-  String _notificationBody({
-    required String roomName,
-    required RoomMessageBrief lastMessage,
-    required bool isMention,
-  }) {
-    final l10n = _l10n;
-    final content = lastMessage.preview.describe(l10n).trim();
-    final preview = content.isEmpty ? l10n.notificationNewMessage : content;
-    final sender = lastMessage.senderName.trim();
-
-    // `System` and `You` are sender names the native layer uses for events
-    // without a human sender, not UI text. Room events already name whoever
-    // caused them.
-    if (lastMessage.preview.isRoomEvent ||
-        sender.isEmpty ||
-        sender == roomName ||
-        sender == 'System' ||
-        sender == 'You') {
-      return isMention ? l10n.notificationMentionBody(preview) : preview;
-    }
-
-    final body = l10n.notificationSenderBody(sender, preview);
-    return isMention ? l10n.notificationMentionBody(body) : body;
   }
 }
 

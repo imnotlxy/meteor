@@ -89,7 +89,7 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
     | LatestEventValue::LocalHasBeenSent { .. }
     | LatestEventValue::LocalCannotBeSent(_) = latest
     {
-        return Some(local_echo_brief(room));
+        return Some(local_echo_brief(room).await);
     }
 
     if let Some(message) = build_last_message_from_event_cache(room).await {
@@ -103,22 +103,7 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
         }
         LatestEventValue::RemoteInvite {
             inviter, timestamp, ..
-        } => {
-            let sender_id = inviter
-                .map(|user_id| user_id.to_string())
-                .unwrap_or_else(|| "System".to_string());
-            Some(RoomMessageBriefData {
-                event_id: None,
-                preview: MessagePreviewData::Invitation,
-                timestamp_millis: timestamp.get().into(),
-                sender_id: sender_id.clone(),
-                sender_name: sender_id,
-                is_own_message: false,
-                is_system: true,
-                is_mention: false,
-                is_replacement: false,
-            })
-        }
+        } => Some(invite_brief(inviter.as_deref(), timestamp.get().into())),
         LatestEventValue::None
         | LatestEventValue::LocalIsSending(_)
         | LatestEventValue::LocalHasBeenSent { .. }
@@ -126,17 +111,38 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
     }
 }
 
-fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
+/// Dart words an invite from `preview` and `is_system`, so an invite whose
+/// inviter is unknown has no sender at all rather than a made-up one.
+fn invite_brief(inviter: Option<&UserId>, timestamp_millis: i64) -> RoomMessageBriefData {
+    let sender_id = inviter.map(UserId::to_string).unwrap_or_default();
+    RoomMessageBriefData {
+        event_id: None,
+        preview: MessagePreviewData::Invitation,
+        timestamp_millis,
+        sender_id: sender_id.clone(),
+        sender_name: sender_id,
+        is_own_message: false,
+        is_system: true,
+        is_mention: false,
+        is_replacement: false,
+    }
+}
+
+async fn local_echo_brief(room: &Room) -> RoomMessageBriefData {
     let timestamp_millis = room
         .latest_event_timestamp()
         .map(|t| t.get().into())
         .unwrap_or(0);
+    let own_user_id = room.own_user_id().to_string();
+    let sender_name = get_sender_display_name(room, &own_user_id)
+        .await
+        .unwrap_or_else(|| own_user_id.clone());
     RoomMessageBriefData {
         event_id: None,
         preview: MessagePreviewData::Sending,
         timestamp_millis,
-        sender_id: room.own_user_id().to_string(),
-        sender_name: "You".to_string(),
+        sender_id: own_user_id,
+        sender_name,
         is_own_message: true,
         is_system: false,
         is_mention: false,
@@ -477,12 +483,17 @@ async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LatestPreview, ScanState, latest_visible_event, visible_event_from_sdk_latest};
+    use super::{
+        LatestPreview, ScanState, invite_brief, latest_visible_event, local_echo_brief,
+        visible_event_from_sdk_latest,
+    };
+    use crate::client::test_homeserver::{OWN_USER_ID, Requests, routed_client_with_state};
     use crate::dto::{MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData};
     use matrix_sdk::{
         deserialized_responses::TimelineEvent,
         ruma::{
             push::{Action, Tweak},
+            room_id,
             serde::Raw,
         },
     };
@@ -776,5 +787,35 @@ mod tests {
             !latest_visible_event(&text("hello"), &mut ScanState::default())
                 .is_some_and(|visible| visible.is_replacement)
         );
+    }
+
+    #[test]
+    fn an_invite_from_an_unknown_inviter_names_no_sender() {
+        let brief = invite_brief(None, 5);
+        assert_eq!(brief.sender_id, "");
+        assert_eq!(brief.sender_name, "");
+        assert!(brief.is_system);
+    }
+
+    #[tokio::test]
+    async fn a_local_echo_is_sent_under_the_own_display_name() {
+        const ROOM: &str = "!echo:localhost";
+        let state = vec![json!({
+            "type": "m.room.member",
+            "state_key": OWN_USER_ID,
+            "sender": OWN_USER_ID,
+            "event_id": "$own-name",
+            "origin_server_ts": 3,
+            "content": { "membership": "join", "displayname": "Mina" },
+        })];
+        let client = routed_client_with_state(ROOM, state, Requests::default(), |_| None).await;
+        let Some(room) = client.get_room(room_id!("!echo:localhost")) else {
+            panic!("the synced room is missing");
+        };
+
+        let brief = local_echo_brief(&room).await;
+
+        assert_eq!(brief.sender_name, "Mina");
+        assert!(brief.is_own_message);
     }
 }

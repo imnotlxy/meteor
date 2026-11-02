@@ -133,6 +133,8 @@ Map<String, Object?> _room({
   Map<String, Object?>? preview,
   String? eventId,
   String senderName = 'tpl2',
+  bool isSystem = false,
+  bool isDirect = false,
   int timestamp = 0,
   bool isMention = false,
   bool isReplacement = false,
@@ -147,7 +149,7 @@ Map<String, Object?> _room({
     'isInvited': false,
     'isEncrypted': false,
     'isPinned': false,
-    'isDirect': false,
+    'isDirect': isDirect,
     'isSpace': false,
     'activeMembersCount': 3,
     'lastMessage': body == null && preview == null
@@ -159,7 +161,7 @@ Map<String, Object?> _room({
             'senderId': '@tpl2:localhost',
             'senderName': senderName,
             'isOwnMessage': false,
-            'isSystem': false,
+            'isSystem': isSystem,
             'isMention': isMention,
             'isReplacement': isReplacement,
           },
@@ -411,6 +413,42 @@ void main() {
     );
 
     expect(notifications.shown.map((message) => message.body), ['tpl2: typo']);
+  });
+
+  group('sender prefix', () {
+    test('keeps the name of a member called You', () async {
+      await receive(
+        _room(
+          unread: 1,
+          mentions: 0,
+          body: 'hi',
+          senderName: 'You',
+          timestamp: 1,
+        ),
+      );
+      expect(notifications.shown.single.body, 'You: hi');
+    });
+
+    test('is left out in a direct chat', () async {
+      await receive(
+        _room(unread: 1, mentions: 0, body: 'hi', isDirect: true, timestamp: 1),
+      );
+      expect(notifications.shown.single.body, 'hi');
+    });
+
+    test('is left out for an event without a human sender', () async {
+      await receive(
+        _room(
+          unread: 1,
+          mentions: 0,
+          preview: {'type': 'invitation'},
+          senderName: '',
+          isSystem: true,
+          timestamp: 1,
+        ),
+      );
+      expect(notifications.shown.single.body, isNot(contains(':')));
+    });
   });
 
   group('cold-launch notification tap', () {
