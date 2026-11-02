@@ -931,48 +931,8 @@ class _MessageBubble extends StatelessWidget {
       return;
     }
 
-    final l10n = context.l10n;
-    final reasonController = TextEditingController();
-    final shouldReport = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.messageReportTitle),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.messageReportExplanation),
-              const SizedBox(height: 16),
-              TextField(
-                controller: reasonController,
-                autofocus: true,
-                maxLength: 500,
-                maxLines: 4,
-                decoration: InputDecoration(
-                  labelText: l10n.messageReportReasonLabel,
-                  hintText: l10n.messageReportReasonHint,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(l10n.messageReportConfirm),
-          ),
-        ],
-      ),
-    );
-    final reason = reasonController.text.trim();
-    reasonController.dispose();
-    if (shouldReport != true || !context.mounted) {
+    final reason = await showReportMessageDialog(context);
+    if (reason == null || !context.mounted) {
       return;
     }
 

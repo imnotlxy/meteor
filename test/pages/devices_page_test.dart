@@ -35,6 +35,8 @@ class _FakeNative extends MeteorNative {
     switch (name) {
       case 'list_devices':
         return _ok(devices);
+      case 'delete_device':
+        return _ok({'kind': 'passwordRequired'});
       case 'start_sas_verification':
         verificationRequests.add(args['deviceId'] as String);
         await (requestSent = Completer()).future;
@@ -147,5 +149,56 @@ void main() {
     native.requestSent?.complete();
     await tester.pumpAndSettle();
     expect(verify, findsOneWidget);
+  });
+
+  Future<void> pumpPage(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const DevicesPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseOtherDeviceAction(
+    WidgetTester tester,
+    String label,
+  ) async {
+    await tester.tap(find.byTooltip('Device options').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the rename dialog closes cleanly after typing', (tester) async {
+    await pumpPage(tester);
+    await chooseOtherDeviceAction(tester, 'Rename');
+
+    await tester.enterText(find.byType(TextField), 'Laptop');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('the password prompt closes cleanly after typing', (
+    tester,
+  ) async {
+    await pumpPage(tester);
+    await chooseOtherDeviceAction(tester, 'Log out');
+    await tester.tap(find.widgetWithText(TextButton, 'Log out'));
+    // The device shows a spinner while its log out runs, so it never settles.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    await tester.enterText(find.byType(TextField), 'secret');
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byType(TextField), findsNothing);
   });
 }

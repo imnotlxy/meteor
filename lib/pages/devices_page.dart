@@ -190,34 +190,10 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
 
   Future<void> _showRenameDialog(DeviceInfo device) async {
     final l10n = context.l10n;
-    final controller = TextEditingController(text: device.displayName ?? '');
     final newName = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(context.l10n.devicesRenameTitle),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 1,
-          decoration: InputDecoration(
-            labelText: context.l10n.devicesNameLabel,
-            helperText: device.deviceId,
-          ),
-          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(context.l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: Text(context.l10n.save),
-          ),
-        ],
-      ),
+      builder: (dialogContext) => _RenameDeviceDialog(device: device),
     );
-    controller.dispose();
 
     final trimmed = newName?.trim();
     if (trimmed == null || trimmed == (device.displayName ?? '').trim()) {
@@ -264,33 +240,10 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   Future<String?> _promptPassword() {
-    final controller = TextEditingController();
     return showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(context.l10n.devicesConfirmPasswordTitle),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          maxLines: 1,
-          decoration: InputDecoration(
-            labelText: context.l10n.devicesPasswordLabel,
-          ),
-          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(context.l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: Text(context.l10n.devicesContinue),
-          ),
-        ],
-      ),
-    ).whenComplete(controller.dispose);
+      builder: (dialogContext) => const _PasswordPromptDialog(),
+    );
   }
 
   Future<void> _showAccountManagementDialog(String? url) async {
@@ -432,6 +385,101 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// Owns its controller so it outlives the route's exit animation, which
+/// still builds the text field after the dialog's result is returned.
+class _RenameDeviceDialog extends StatefulWidget {
+  final DeviceInfo device;
+
+  const _RenameDeviceDialog({required this.device});
+
+  @override
+  State<_RenameDeviceDialog> createState() => _RenameDeviceDialogState();
+}
+
+class _RenameDeviceDialogState extends State<_RenameDeviceDialog> {
+  late final _controller = TextEditingController(
+    text: widget.device.displayName ?? '',
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.devicesRenameTitle),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 1,
+        decoration: InputDecoration(
+          labelText: l10n.devicesNameLabel,
+          helperText: widget.device.deviceId,
+        ),
+        onSubmitted: (value) => Navigator.of(context).pop(value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: Text(l10n.save),
+        ),
+      ],
+    );
+  }
+}
+
+/// Owns its controller for the same reason as [_RenameDeviceDialog].
+class _PasswordPromptDialog extends StatefulWidget {
+  const _PasswordPromptDialog();
+
+  @override
+  State<_PasswordPromptDialog> createState() => _PasswordPromptDialogState();
+}
+
+class _PasswordPromptDialogState extends State<_PasswordPromptDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.devicesConfirmPasswordTitle),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        obscureText: true,
+        maxLines: 1,
+        decoration: InputDecoration(labelText: l10n.devicesPasswordLabel),
+        onSubmitted: (value) => Navigator.of(context).pop(value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: Text(l10n.devicesContinue),
+        ),
+      ],
+    );
   }
 }
 
