@@ -58,6 +58,11 @@ pub(super) async fn clear_notification_settings() {
     *NOTIFICATION_SETTINGS.write().await = None;
 }
 
+#[cfg(test)]
+pub(super) async fn notification_settings_installed_for_tests() -> bool {
+    NOTIFICATION_SETTINGS.read().await.is_some()
+}
+
 pub(super) async fn session_notification_settings(client: &Arc<Client>) -> NotificationSettings {
     let installed = NOTIFICATION_SETTINGS
         .read()

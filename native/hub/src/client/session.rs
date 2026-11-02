@@ -474,23 +474,32 @@ async fn teardown_local_session_at(dir: PathBuf) {
     forget_local_session_at(dir).await;
 }
 
-/// What remains of ending a session once its sync has stopped: forgets the
-/// client and every piece of per-account state, and deletes the stored
-/// session and store.
+/// What remains of ending a session once its sync has stopped.
 async fn forget_local_session_at(dir: PathBuf) {
-    let ended = {
+    clear_per_account_state(None).await;
+    remove_stored_session_at(dir).await;
+}
+
+/// Makes `next` the main client and drops every piece of state the ended
+/// session's account left behind; its sync must have been stopped. Every
+/// switch of the main session goes through here, so a login, a restore and a
+/// sign-out all leave the same state behind. Returns the session it starts.
+async fn clear_per_account_state(next: Option<Arc<Client>>) -> u64 {
+    let (ended, session) = {
         let mut slot = CLIENT.write().await;
         let ended = slot.clone();
-        replace_client(&mut slot, None);
-        ended
+        replace_client(&mut slot, next);
+        (ended, current_session())
     };
+    // Only after the replacement, so that work of the ended session either
+    // wrote before and is cleared here, or sees that its session ended.
     forget_ended_sessions();
     clear_room_timelines().await;
     clear_space_state();
     clear_verification_state().await;
     clear_notification_settings().await;
     close_ended_stores(ended).await;
-    remove_stored_session_at(dir).await;
+    session
 }
 
 pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
@@ -1206,18 +1215,7 @@ async fn start_sync(client: Arc<Client>) -> Result<(), String> {
 /// whatever it starts, e.g. a verification, has somewhere to run.
 async fn install_client(client: &Arc<Client>) -> (u64, SessionTasks) {
     stop_running_sync().await;
-
-    clear_room_timelines().await;
-    clear_space_state();
-
-    let mut client_guard = CLIENT.write().await;
-    replace_client(&mut client_guard, Some(client.clone()));
-    let session = current_session();
-    forget_ended_sessions();
-    drop(client_guard);
-    // After the replacement, so that nothing still tracking a verification
-    // for the ended session can write it back afterwards.
-    clear_verification_state().await;
+    let session = clear_per_account_state(Some(client.clone())).await;
     (session, start_running_sync(session).await)
 }
 
@@ -1465,11 +1463,18 @@ mod tests {
     use super::{
         CLIENT, ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
         SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
-        classify_restore_error, client_of_session, configure_app_data_dir, current_session, login,
-        logout, main_app_client_builder, password_login, platform_name, remove_orphaned_store_at,
-        replace_client, run_in_session, sign_out_at, validate_login_username,
+        classify_restore_error, client_of_session, configure_app_data_dir, current_session,
+        install_client, login, logout, main_app_client_builder, password_login, platform_name,
+        remove_orphaned_store_at, replace_client, replace_client_for_tests, run_in_session,
+        sign_out_at, teardown_local_session_at, validate_login_username,
     };
-    use crate::client::test_homeserver::read_request;
+    use crate::client::{
+        notification_modes::{
+            notification_settings_installed_for_tests, start_notification_settings,
+        },
+        session_tasks::SessionTasks,
+        test_homeserver::{ROOM_ID, read_request, routed_client},
+    };
     use crate::error::ErrorCode;
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
@@ -1540,6 +1545,40 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(left, (true, false));
+    }
+
+    /// A login or restore replacing a session leaves the same state behind
+    /// as signing out of it.
+    #[tokio::test]
+    async fn installing_a_client_drops_the_same_account_state_as_signing_out() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        for installs_next in [true, false] {
+            let (ended, _) = routed_client(ROOM_ID, |_| None).await;
+            let ended = Arc::new(ended);
+            replace_client_for_tests(Some(ended.clone())).await;
+            let tasks = SessionTasks::new();
+            start_notification_settings(&ended, &tasks).await;
+            assert!(notification_settings_installed_for_tests().await);
+
+            if installs_next {
+                let (next, _) = routed_client(ROOM_ID, |_| None).await;
+                install_client(&Arc::new(next)).await;
+            } else {
+                teardown_local_session_at(scratch_dir("per-account-state")).await;
+            }
+
+            assert!(
+                !notification_settings_installed_for_tests().await,
+                "kept by {}",
+                if installs_next {
+                    "installing"
+                } else {
+                    "signing out"
+                }
+            );
+            tasks.end().await;
+        }
+        replace_client_for_tests(None).await;
     }
 
     #[tokio::test]
