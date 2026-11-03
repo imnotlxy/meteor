@@ -767,13 +767,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get userProfileMatrixIdCopied => 'Matrix ID copied';
 
   @override
-  String get userProfileShareComingSoon => 'Share is coming soon';
-
-  @override
   String get userProfileTitle => 'Profile';
 
   @override
-  String get userProfileShare => 'Share';
+  String get userProfileCopyLink => 'Copy link to profile';
 
   @override
   String get userProfileUnblockUser => 'Unblock user';

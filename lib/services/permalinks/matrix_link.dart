@@ -214,6 +214,11 @@ final class MatrixUserLink extends MatrixLink {
 
   const MatrixUserLink(this.userId);
 
+  /// The `https://matrix.to` form, which works for anyone, including those
+  /// without a Matrix client.
+  String toMatrixToUrl() =>
+      'https://matrix.to/#/${Uri.encodeComponent(userId)}';
+
   @override
   bool operator ==(Object other) =>
       other is MatrixUserLink && other.userId == userId;

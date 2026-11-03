@@ -1245,23 +1245,17 @@ abstract class AppLocalizations {
   /// **'Matrix ID copied'**
   String get userProfileMatrixIdCopied;
 
-  /// No description provided for @userProfileShareComingSoon.
-  ///
-  /// In en, this message translates to:
-  /// **'Share is coming soon'**
-  String get userProfileShareComingSoon;
-
   /// No description provided for @userProfileTitle.
   ///
   /// In en, this message translates to:
   /// **'Profile'**
   String get userProfileTitle;
 
-  /// No description provided for @userProfileShare.
+  /// No description provided for @userProfileCopyLink.
   ///
   /// In en, this message translates to:
-  /// **'Share'**
-  String get userProfileShare;
+  /// **'Copy link to profile'**
+  String get userProfileCopyLink;
 
   /// No description provided for @userProfileUnblockUser.
   ///

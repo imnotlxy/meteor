@@ -767,13 +767,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get userProfileMatrixIdCopied => 'Matrix ID copied';
 
   @override
-  String get userProfileShareComingSoon => 'Share is coming soon';
-
-  @override
   String get userProfileTitle => 'Profile';
 
   @override
-  String get userProfileShare => 'Share';
+  String get userProfileCopyLink => 'Copy link to profile';
 
   @override
   String get userProfileUnblockUser => 'Unblock user';
@@ -5948,13 +5945,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get userProfileMatrixIdCopied => '已复制 Matrix ID';
 
   @override
-  String get userProfileShareComingSoon => '分享功能即将推出';
-
-  @override
   String get userProfileTitle => '个人资料';
 
   @override
-  String get userProfileShare => '分享';
+  String get userProfileCopyLink => '复制资料链接';
 
   @override
   String get userProfileUnblockUser => '取消屏蔽';

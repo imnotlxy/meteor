@@ -91,11 +91,11 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-Widget _app() => const MaterialApp(
-  locale: Locale('en'),
+Widget _app({String userId = _bobId}) => MaterialApp(
+  locale: const Locale('en'),
   localizationsDelegates: AppLocalizations.localizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
-  home: UserProfilePage(userId: _bobId, displayName: 'Bob'),
+  home: UserProfilePage(userId: userId, displayName: 'Bob'),
 );
 
 Finder get _verifiedMark => find.byIcon(Icons.verified_rounded);
@@ -111,6 +111,46 @@ void main() {
   });
 
   tearDown(() => MeteorNative.instanceForTesting = null);
+
+  testWidgets('offers messaging and verifying others, not oneself', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    expect(find.text('Message'), findsOneWidget);
+
+    await tester.pumpWidget(_app(userId: '@me:localhost'));
+    await tester.pumpAndSettle();
+    expect(find.text('Message'), findsNothing);
+    expect(find.text('Verify'), findsNothing);
+  });
+
+  testWidgets('copies a matrix.to link to the profile', (tester) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Copy link to profile'));
+    await tester.pumpAndSettle();
+
+    expect(copied, ['https://matrix.to/#/%40bob%3Alocalhost']);
+    expect(find.text('Link copied'), findsOneWidget);
+  });
 
   testWidgets('follows identity changes of the user', (tester) async {
     await tester.pumpWidget(_app());

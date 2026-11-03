@@ -10,6 +10,7 @@ import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -353,6 +354,14 @@ class _UserProfilePageState extends State<UserProfilePage> {
     }
   }
 
+  Future<void> _copyProfileLink() async {
+    final link = MatrixUserLink(widget.userId).toMatrixToUrl();
+    await Clipboard.setData(ClipboardData(text: link));
+    if (mounted) {
+      _showSnackBar(context.l10n.permalinkCopied);
+    }
+  }
+
   void _showSnackBar(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
@@ -369,9 +378,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
         title: Text(l10n.userProfileTitle),
         actions: [
           IconButton(
-            tooltip: l10n.userProfileShare,
-            icon: const Icon(Icons.ios_share_rounded),
-            onPressed: () => _showSnackBar(l10n.userProfileShareComingSoon),
+            tooltip: l10n.userProfileCopyLink,
+            icon: const Icon(Icons.link),
+            onPressed: _copyProfileLink,
           ),
         ],
       ),
@@ -393,14 +402,17 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     verified:
                         _verificationStatus == UserVerificationStatus.verified,
                   ),
-                  const SizedBox(height: 18),
-                  _ProfileActionRow(
-                    verificationStatus: _verificationStatus,
-                    isOpeningDirectChat: _isOpeningDirectChat,
-                    isStartingVerification: _isStartingVerification,
-                    onMessage: _openDirectChat,
-                    onVerify: _startVerification,
-                  ),
+                  // Nobody messages or verifies themselves from here.
+                  if (!_isOwnProfile) ...[
+                    const SizedBox(height: 18),
+                    _ProfileActionRow(
+                      verificationStatus: _verificationStatus,
+                      isOpeningDirectChat: _isOpeningDirectChat,
+                      isStartingVerification: _isStartingVerification,
+                      onMessage: _openDirectChat,
+                      onVerify: _startVerification,
+                    ),
+                  ],
                   if (_verificationStatus case final status?
                       when status.isChanged) ...[
                     const SizedBox(height: 18),
