@@ -2270,7 +2270,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get encryptionRecoveryKeySaved => 'I\'ve saved it';
 
   @override
-  String get encryptionRecoveryKeyCopied => 'Recovery key copied';
+  String get encryptionShowRecoveryKey => 'Show recovery key';
+
+  @override
+  String get encryptionHideRecoveryKey => 'Hide recovery key';
 
   @override
   String get encryptionBackup => 'Backup';
@@ -7596,7 +7599,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get encryptionRecoveryKeySaved => '我已保存';
 
   @override
-  String get encryptionRecoveryKeyCopied => '恢复密钥已复制';
+  String get encryptionShowRecoveryKey => '显示恢复密钥';
+
+  @override
+  String get encryptionHideRecoveryKey => '隐藏恢复密钥';
 
   @override
   String get encryptionBackup => '密钥备份';

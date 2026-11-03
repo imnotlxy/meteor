@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/widgets/recovery_key_reveal.dart';
 
 /// The body of a dialog that creates a recovery key: the explanation, the
 /// progress, the new key to save, or why it failed.
@@ -46,10 +47,7 @@ class RecoveryKeyDialogContent extends StatelessWidget {
         children: [
           Text(successMessage),
           const SizedBox(height: 12),
-          SelectableText(
-            recoveryKey!,
-            style: Theme.of(context).textTheme.bodyLarge,
-          ),
+          RecoveryKeyReveal(recoveryKey: recoveryKey!),
         ],
       );
     }

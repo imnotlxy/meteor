@@ -3687,11 +3687,17 @@ abstract class AppLocalizations {
   /// **'I\'ve saved it'**
   String get encryptionRecoveryKeySaved;
 
-  /// No description provided for @encryptionRecoveryKeyCopied.
+  /// No description provided for @encryptionShowRecoveryKey.
   ///
   /// In en, this message translates to:
-  /// **'Recovery key copied'**
-  String get encryptionRecoveryKeyCopied;
+  /// **'Show recovery key'**
+  String get encryptionShowRecoveryKey;
+
+  /// No description provided for @encryptionHideRecoveryKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide recovery key'**
+  String get encryptionHideRecoveryKey;
 
   /// No description provided for @encryptionBackup.
   ///

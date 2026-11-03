@@ -192,6 +192,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(native.commands, contains('enable_backup'));
+      expect(find.text('EsTc new recovery key'), findsNothing);
+      await tester.tap(_inDialog(find.byTooltip('Show recovery key')));
+      await tester.pump();
       expect(find.text('EsTc new recovery key'), findsOneWidget);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

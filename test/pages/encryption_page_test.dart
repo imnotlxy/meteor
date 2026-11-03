@@ -82,13 +82,70 @@ void main() {
 
     native.backupKey.complete('EsTc saved recovery key');
     await tester.pumpAndSettle();
-    expect(find.text('EsTc saved recovery key'), findsOneWidget);
+    expect(find.byTooltip('Show recovery key'), findsOneWidget);
     await _tryToDismiss(tester);
-    expect(find.text('EsTc saved recovery key'), findsOneWidget);
+    expect(find.byTooltip('Show recovery key'), findsOneWidget);
 
     await tester.tap(find.text("I've saved it"));
     await tester.pumpAndSettle();
     expect(_dialog, findsNothing);
     expect(find.byType(EncryptionPage), findsOneWidget);
+  });
+
+  testWidgets('the new key starts hidden and is copied without revealing it', (
+    tester,
+  ) async {
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: EncryptionPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Enable backup'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: _dialog,
+        matching: find.widgetWithText(FilledButton, 'Enable backup'),
+      ),
+    );
+    await tester.pump();
+    native.backupKey.complete('EsTc hidden recovery key');
+    await tester.pumpAndSettle();
+
+    expect(find.text('EsTc hidden recovery key'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Copy key'));
+    await tester.pumpAndSettle();
+    expect(copied, ['EsTc hidden recovery key']);
+    expect(find.text('EsTc hidden recovery key'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Copied'), findsOneWidget);
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+
+    await tester.tap(find.byTooltip('Show recovery key'));
+    await tester.pump();
+    expect(
+      find.widgetWithText(SelectableText, 'EsTc hidden recovery key'),
+      findsOneWidget,
+    );
   });
 }

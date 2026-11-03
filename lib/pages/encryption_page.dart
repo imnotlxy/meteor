@@ -245,6 +245,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
       barrierDismissible: false,
       builder: (dialogContext) {
         var isLoading = false;
+        var copied = false;
         _BackupResult? result;
 
         return StatefulBuilder(
@@ -277,9 +278,19 @@ class _EncryptionPageState extends State<EncryptionPage> {
                 ),
                 if (result?.recoveryKey != null)
                   FilledButton.tonalIcon(
-                    onPressed: () => _copyRecoveryKey(result!.recoveryKey!),
-                    icon: const Icon(Icons.copy),
-                    label: Text(context.l10n.encryptionCopyKey),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: result!.recoveryKey!),
+                      );
+                      if (!dialogContext.mounted) return;
+                      setDialogState(() => copied = true);
+                    },
+                    icon: Icon(copied ? Icons.check : Icons.copy),
+                    label: Text(
+                      copied
+                          ? context.l10n.encryptionRecoveryKeyCopiedLabel
+                          : context.l10n.encryptionCopyKey,
+                    ),
                   )
                 else
                   FilledButton(
@@ -363,11 +374,6 @@ class _EncryptionPageState extends State<EncryptionPage> {
       }
       _refresh();
     }
-  }
-
-  void _copyRecoveryKey(String recoveryKey) {
-    Clipboard.setData(ClipboardData(text: recoveryKey));
-    _showSnackBar(context.l10n.encryptionRecoveryKeyCopied);
   }
 
   void _showSnackBar(String message) {
