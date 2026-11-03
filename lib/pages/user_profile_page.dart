@@ -609,7 +609,6 @@ class _ProfilePresence extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.bodyMedium?.copyWith(
                     color: colorScheme.onPrimaryContainer,
-                    fontStyle: FontStyle.italic,
                   ),
                 ),
               ],

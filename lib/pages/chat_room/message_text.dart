@@ -960,7 +960,7 @@ TextStyle _styleForMarkupRun(
     fontWeight: run.bold || run.headingLevel != null || run.mention
         ? FontWeight.w700
         : baseStyle.fontWeight,
-    fontStyle: run.italic || run.spoilerLabel
+    fontStyle: run.italic
         ? FontStyle.italic
         : baseStyle.fontStyle,
     height: run.headingLevel != null ? 1.2 : baseStyle.height,
