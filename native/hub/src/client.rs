@@ -27,6 +27,7 @@ mod presence;
 mod preview_emoticons;
 mod push;
 mod reaction_shortcodes;
+mod read_markers;
 mod read_receipt_retries;
 mod redactions;
 mod room_creation;
@@ -107,6 +108,7 @@ pub use permalinks::room_permalink;
 pub use pinned_messages::{pin_room_message, room_pinned_messages, unpin_room_message};
 pub use presence::{set_own_presence, user_presence, user_presences};
 pub use push::{SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher};
+pub use read_markers::{mark_room_read_up_to, unloaded_fully_read_event};
 pub use room_media_history::load_room_media_history;
 pub use room_members::{
     ban_room_member, get_room_members, kick_room_member, set_room_member_power_level,

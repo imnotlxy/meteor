@@ -281,6 +281,16 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RoomArgs = parse(args)?;
             client::mark_room_as_read(&a.room_id).await.unit()
         }
+        "mark_room_read_up_to" => {
+            let a: MarkRoomReadUpToArgs = parse(args)?;
+            client::mark_room_read_up_to(&a.room_id, &a.event_id, a.reached_latest)
+                .await
+                .unit()
+        }
+        "timeline_unloaded_fully_read_event" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::unloaded_fully_read_event(&a.room_id).await?)
+        }
 
         "timeline_open" => {
             let a: TimelineArgs = parse(args)?;
@@ -1320,6 +1330,14 @@ impl TimelineArgs {
             focused_event_id: self.focused_event_id.as_deref(),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkRoomReadUpToArgs {
+    room_id: String,
+    event_id: String,
+    reached_latest: bool,
 }
 
 #[derive(Deserialize)]

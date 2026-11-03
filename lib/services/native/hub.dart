@@ -398,6 +398,28 @@ abstract final class Hub {
   static Future<void> markRoomAsRead(String roomId) =>
       _call('mark_room_as_read', {'roomId': roomId});
 
+  /// Moves the room's read marker and read receipt up to [eventId], the
+  /// newest message the user has seen; with [reachedLatest] the whole room
+  /// counts as read, as with [markRoomAsRead]. Neither ever moves back.
+  static Future<void> markRoomReadUpTo(
+    String roomId,
+    String eventId, {
+    required bool reachedLatest,
+  }) => _call('mark_room_read_up_to', {
+    'roomId': roomId,
+    'eventId': eventId,
+    'reachedLatest': reachedLatest,
+  });
+
+  /// The event `m.fully_read` names when unread messages follow it but the
+  /// live timeline has not loaded it, so its snapshot has no read marker.
+  static Future<String?> timelineUnloadedFullyReadEvent(String roomId) async {
+    final result = await _run('timeline_unloaded_fully_read_event', {
+      'roomId': roomId,
+    });
+    return result.value as String?;
+  }
+
   /// Downloads the keys of the room's undecryptable messages from key backup
   /// and retries decrypting them. Throws with the reason when some keys could
   /// not be obtained.
