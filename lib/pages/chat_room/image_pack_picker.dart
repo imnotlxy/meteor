@@ -866,8 +866,8 @@ class _NewPackImageDialogState extends State<_NewPackImageDialog> {
 }
 
 /// The custom emoji tab of the reaction picker: emoticons of every available
-/// pack, grouped by pack and searchable by shortcode. Pops the picked
-/// [ImagePackImage].
+/// pack, grouped by pack and searchable by shortcode. Pops the picked one
+/// as a [MessageMenuReaction].
 class _ReactionEmoticonPicker extends StatefulWidget {
   final String roomId;
   final bool Function(String key) isReactionPending;
@@ -993,7 +993,12 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
                             padding: 4,
                             onTap: isPending
                                 ? null
-                                : () => Navigator.of(context).pop(image),
+                                : () => Navigator.of(context).pop(
+                                    MessageMenuReaction(
+                                      image.url,
+                                      shortcode: image.shortcode,
+                                    ),
+                                  ),
                             onLongPress: null,
                           ),
                         );

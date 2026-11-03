@@ -1,12 +1,10 @@
 part of 'chat_room_page.dart';
 
-/// Popped by the quick reaction bar to open the full emoji picker.
-enum _ReactionBarAction { moreEmoji }
-
 const List<String> _quickReactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 /// The quick reaction pill of the message context menu. Pops the picked
-/// emoji, or [_ReactionBarAction.moreEmoji] to open the full picker.
+/// emoji as a [MessageMenuReaction], or [MessageMenuMoreReactions] to open
+/// the full picker.
 class _QuickReactionMenuRow extends StatelessWidget {
   final EmojiSkinTone skinTone;
   final bool Function(String emoji) isReactionPending;
@@ -31,7 +29,8 @@ class _QuickReactionMenuRow extends StatelessWidget {
             emoji: emoji,
             size: _buttonSize,
             enabled: !isReactionPending(emoji),
-            onPressed: () => Navigator.of(context).pop(emoji),
+            onPressed: () =>
+                Navigator.of(context).pop(MessageMenuReaction(emoji)),
           ),
         IconButton(
           tooltip: context.l10n.messageMoreEmojis,
@@ -46,7 +45,7 @@ class _QuickReactionMenuRow extends StatelessWidget {
           ),
           icon: const Icon(Icons.add_reaction_outlined),
           onPressed: () =>
-              Navigator.of(context).pop(_ReactionBarAction.moreEmoji),
+              Navigator.of(context).pop(const MessageMenuMoreReactions()),
         ),
       ],
     );
@@ -55,7 +54,7 @@ class _QuickReactionMenuRow extends StatelessWidget {
 
 /// Reaction picker with the user's own emoji, a tab of custom emoji from
 /// the available image packs, and the Unicode emoji groups. Pops the picked
-/// emoji or [ImagePackImage].
+/// one as a [MessageMenuReaction].
 class _EmojiPickerMenu extends StatelessWidget {
   final String roomId;
   final bool Function(String emoji) isReactionPending;
@@ -97,7 +96,8 @@ class _EmojiPickerMenu extends StatelessWidget {
               customEmoji: settings?.customEmoji,
               skinTone: settings?.emojiSkinTone ?? EmojiSkinTone.none,
               isEnabled: (emoji) => !isReactionPending(emoji),
-              onSelected: (emoji) => Navigator.of(context).pop(emoji),
+              onSelected: (emoji) =>
+                  Navigator.of(context).pop(MessageMenuReaction(emoji)),
               extraTab: EmojiPickerTab(
                 icon: Icons.image_outlined,
                 label: context.l10n.messageCustomEmojiTab,

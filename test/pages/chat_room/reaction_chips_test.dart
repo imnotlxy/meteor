@@ -9,6 +9,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
@@ -251,7 +252,7 @@ void main() {
         tap: '👍🏾',
       );
 
-      expect(picked, '👍🏾');
+      expect(picked, const MessageMenuReaction('👍🏾'));
     });
 
     testWidgets('keep emoji without skin tones as they are', (tester) async {
@@ -261,7 +262,7 @@ void main() {
         tap: '😂',
       );
 
-      expect(picked, '😂');
+      expect(picked, const MessageMenuReaction('😂'));
     });
 
     testWidgets('use the yellow emoji without a default skin tone', (
@@ -273,7 +274,7 @@ void main() {
         tap: '🙏',
       );
 
-      expect(picked, '🙏');
+      expect(picked, const MessageMenuReaction('🙏'));
     });
   });
 }

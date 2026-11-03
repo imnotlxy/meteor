@@ -63,3 +63,39 @@ class MessageMenuActions {
     );
   }
 }
+
+/// What the user picked in a message's context menu.
+sealed class MessageMenuChoice {
+  const MessageMenuChoice();
+}
+
+/// An emoji, or the URL of a custom one with its [shortcode], to react with.
+final class MessageMenuReaction extends MessageMenuChoice {
+  final String key;
+  final String? shortcode;
+
+  const MessageMenuReaction(this.key, {this.shortcode});
+
+  @override
+  bool operator ==(Object other) =>
+      other is MessageMenuReaction &&
+      other.key == key &&
+      other.shortcode == shortcode;
+
+  @override
+  int get hashCode => Object.hash(key, shortcode);
+
+  @override
+  String toString() => 'MessageMenuReaction($key, shortcode: $shortcode)';
+}
+
+/// Opens the full emoji picker to react with.
+final class MessageMenuMoreReactions extends MessageMenuChoice {
+  const MessageMenuMoreReactions();
+}
+
+final class MessageMenuActionChoice extends MessageMenuChoice {
+  final MessageMenuAction action;
+
+  const MessageMenuActionChoice(this.action);
+}

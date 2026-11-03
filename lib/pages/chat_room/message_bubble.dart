@@ -627,33 +627,31 @@ class _MessageBubble extends StatelessWidget {
     required bool fromPointer,
   }) async {
     unawaited(HapticFeedback.mediumImpact());
-    Object? action = await _showCompactContextMenu(
+    var choice = await _showCompactContextMenu(
       context,
       position,
       fromPointer: fromPointer,
     );
-    if (!context.mounted || action == null) {
+    if (!context.mounted || choice == null) {
       return;
     }
 
-    if (action == _ReactionBarAction.moreEmoji) {
-      action = await _showEmojiPickerContextMenu(context, position);
-      if (!context.mounted || action == null) {
+    if (choice is MessageMenuMoreReactions) {
+      choice = await _showEmojiPickerContextMenu(context, position);
+      if (!context.mounted || choice == null) {
         return;
       }
     }
 
-    if (action is String) {
-      _toggleReaction(action);
-      return;
-    }
-    if (action is ImagePackImage) {
-      _toggleReaction(action.url, shortcode: action.shortcode);
-      return;
-    }
-
-    if (action is! MessageMenuAction) {
-      return;
+    final MessageMenuAction action;
+    switch (choice) {
+      case MessageMenuMoreReactions():
+        return;
+      case MessageMenuReaction(:final key, :final shortcode):
+        _toggleReaction(key, shortcode: shortcode);
+        return;
+      case MessageMenuActionChoice(action: final chosen):
+        action = chosen;
     }
     switch (action) {
       case MessageMenuAction.reply:
@@ -832,7 +830,7 @@ class _MessageBubble extends StatelessWidget {
     return visible.overlaps(bubble) ? bubble.intersect(visible) : bubble;
   }
 
-  Future<Object?> _showCompactContextMenu(
+  Future<MessageMenuChoice?> _showCompactContextMenu(
     BuildContext context,
     Offset position, {
     required bool fromPointer,
@@ -843,7 +841,7 @@ class _MessageBubble extends StatelessWidget {
       canReplyInThread: onReplyInThread != null,
       canTranscribe: _MessageAudioTranscriptionRepository.isSupported,
     );
-    AnchoredMenuAction<Object> entry(MessageMenuAction action) {
+    AnchoredMenuAction<MessageMenuChoice> entry(MessageMenuAction action) {
       final (icon, label) = switch (action) {
         MessageMenuAction.reply => (
           Icons.reply_rounded,
@@ -896,8 +894,8 @@ class _MessageBubble extends StatelessWidget {
           l10n.messageActionReport,
         ),
       };
-      return AnchoredMenuAction<Object>(
-        value: action,
+      return AnchoredMenuAction<MessageMenuChoice>(
+        value: MessageMenuActionChoice(action),
         icon: icon,
         label: label,
         destructive:
@@ -906,7 +904,7 @@ class _MessageBubble extends StatelessWidget {
       );
     }
 
-    return showAnchoredContextMenu<Object>(
+    return showAnchoredContextMenu<MessageMenuChoice>(
       context: context,
       anchorRect: _bubbleRect(context, position),
       pointerPosition: fromPointer ? position : null,
@@ -1025,11 +1023,11 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
-  Future<Object?> _showEmojiPickerContextMenu(
+  Future<MessageMenuChoice?> _showEmojiPickerContextMenu(
     BuildContext context,
     Offset position,
   ) {
-    return showPopDialogMenu<Object>(
+    return showPopDialogMenu<MessageMenuChoice>(
       context: context,
       position: _menuPosition(position),
       constraints: const BoxConstraints(minWidth: 336, maxWidth: 420),
@@ -1078,7 +1076,7 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-class _PlainPopupMenuEntry extends PopupMenuEntry<Object> {
+class _PlainPopupMenuEntry extends PopupMenuEntry<MessageMenuChoice> {
   @override
   final double height;
   final EdgeInsetsGeometry padding;
