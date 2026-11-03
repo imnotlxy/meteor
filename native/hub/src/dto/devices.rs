@@ -21,7 +21,7 @@ pub struct DeviceInfoData {
 /// Outcome of a `delete_device` attempt. Deleting a device needs
 /// user-interactive auth, so the first attempt may ask the UI to collect a
 /// password or to redirect the user to the OAuth account management page.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum DeleteDeviceOutcome {
     Deleted,

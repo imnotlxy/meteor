@@ -27,6 +27,11 @@ class _FakeNative extends MeteorNative {
   /// with the devices as they were when it was queried.
   final listAnswers = <Completer<void>>[];
 
+  /// Answers a log out that carries a password, in order; once used up
+  /// every password signs the device out.
+  final passwordAnswers = <NativeCommandResult>[];
+  final passwordsSent = <String>[];
+
   @override
   Stream<NativeEvent> get events => _events.stream;
 
@@ -44,7 +49,11 @@ class _FakeNative extends MeteorNative {
         }
         return answer;
       case 'delete_device':
-        return _ok({'kind': 'passwordRequired'});
+        final password = args['password'] as String?;
+        if (password == null) return _ok({'kind': 'passwordRequired'});
+        passwordsSent.add(password);
+        if (passwordAnswers.isNotEmpty) return passwordAnswers.removeAt(0);
+        return _ok({'kind': 'deleted'});
       case 'start_sas_verification':
         verificationRequests.add(args['deviceId'] as String);
         await (requestSent = Completer()).future;
@@ -76,6 +85,14 @@ Map<String, Object?> _device(
   'isVerified': false,
   'isCrossSigned': false,
 };
+
+NativeCommandResult _failed(String errorCode) => NativeCommandResult(
+  ok: false,
+  error: 'Failed to log out device',
+  json: null,
+  bytes: null,
+  errorCode: errorCode,
+);
 
 NativeCommandResult _ok(Object? value) => NativeCommandResult(
   ok: true,
@@ -208,6 +225,51 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.byType(TextField), findsNothing);
+  });
+
+  Future<void> openPasswordPrompt(WidgetTester tester) async {
+    await pumpPage(tester);
+    await chooseOtherDeviceAction(tester, 'Log out');
+    await tester.tap(find.widgetWithText(TextButton, 'Log out'));
+    // The device shows a spinner while its log out runs, so it never settles.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  Future<void> submitPassword(WidgetTester tester, String password) async {
+    await tester.enterText(find.byType(TextField), password);
+    await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  testWidgets('a wrong password keeps the prompt open and says so', (
+    tester,
+  ) async {
+    native.passwordAnswers.add(_failed('incorrectPassword'));
+    await openPasswordPrompt(tester);
+
+    await submitPassword(tester, 'wrong');
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('Incorrect password'), findsOneWidget);
+
+    await submitPassword(tester, 'right');
+    expect(native.passwordsSent, ['wrong', 'right']);
+    expect(find.byType(TextField), findsNothing);
+  });
+
+  testWidgets('a further step the server asks for is not called a wrong '
+      'password', (tester) async {
+    native.passwordAnswers.add(_failed('unsupported'));
+    await openPasswordPrompt(tester);
+
+    await submitPassword(tester, 'secret');
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('Incorrect password'), findsNothing);
+    expect(
+      find.text("Could not log out device: The server doesn't support this"),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an older device list answering last does not bring back a '

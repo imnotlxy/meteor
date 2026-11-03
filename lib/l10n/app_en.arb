@@ -13,6 +13,7 @@
   "errorUnsupported": "The server doesn't support this",
   "errorServer": "Server error",
   "errorInvalid": "The request was not accepted",
+  "errorIncorrectPassword": "Incorrect password",
   "errorUnknown": "Something went wrong",
   "errorWithReason": "{action}: {reason}",
   "@errorWithReason": {
@@ -1426,7 +1427,6 @@
   "accountPasswordMustDiffer": "Choose a password different from the current one",
   "accountConfirmNewPassword": "Confirm new password",
   "accountPasswordsDoNotMatch": "Passwords do not match",
-  "accountIncorrectPassword": "Incorrect password",
   "accountPasswordTooWeak": "The new password is too weak",
   "accountChangePasswordFailed": "Could not change password",
   "accountDeactivateFailed": "Could not deactivate account",

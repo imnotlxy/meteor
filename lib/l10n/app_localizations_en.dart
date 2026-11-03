@@ -49,6 +49,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorInvalid => 'The request was not accepted';
 
   @override
+  String get errorIncorrectPassword => 'Incorrect password';
+
+  @override
   String get errorUnknown => 'Something went wrong';
 
   @override
@@ -2020,9 +2023,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get accountPasswordsDoNotMatch => 'Passwords do not match';
-
-  @override
-  String get accountIncorrectPassword => 'Incorrect password';
 
   @override
   String get accountPasswordTooWeak => 'The new password is too weak';

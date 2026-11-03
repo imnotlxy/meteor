@@ -234,22 +234,23 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       case DeviceDeleted():
         if (mounted) _showSnackBar(context.l10n.devicesLoggedOut);
       case DevicePasswordRequired():
-        final password = await _promptPassword();
-        if (password == null || !mounted) return;
-        final retry = await Hub.deleteDevice(
-          deviceId: device.deviceId,
-          password: password,
+        final retry = await _promptPassword(
+          (password) =>
+              Hub.deleteDevice(deviceId: device.deviceId, password: password),
         );
+        if (retry == null || !mounted) return;
         await _handleDeleteOutcome(device, retry);
       case DeviceAccountManagementRequired(:final url):
         await _showAccountManagementDialog(url);
     }
   }
 
-  Future<String?> _promptPassword() {
-    return showDialog<String>(
+  Future<DeleteDeviceOutcome?> _promptPassword(
+    Future<DeleteDeviceOutcome> Function(String password) submit,
+  ) {
+    return showDialog<DeleteDeviceOutcome>(
       context: context,
-      builder: (dialogContext) => const _PasswordPromptDialog(),
+      builder: (dialogContext) => _PasswordPromptDialog(submit: submit),
     );
   }
 
@@ -446,9 +447,14 @@ class _RenameDeviceDialogState extends State<_RenameDeviceDialog> {
   }
 }
 
-/// Owns its controller for the same reason as [_RenameDeviceDialog].
+/// Owns its controller for the same reason as [_RenameDeviceDialog]. The
+/// password is sent from inside the dialog so that a rejected password or a
+/// further step the server asks for shows up here instead of in a snackbar
+/// that is hidden by default.
 class _PasswordPromptDialog extends StatefulWidget {
-  const _PasswordPromptDialog();
+  final Future<DeleteDeviceOutcome> Function(String password) submit;
+
+  const _PasswordPromptDialog({required this.submit});
 
   @override
   State<_PasswordPromptDialog> createState() => _PasswordPromptDialogState();
@@ -456,11 +462,34 @@ class _PasswordPromptDialog extends StatefulWidget {
 
 class _PasswordPromptDialogState extends State<_PasswordPromptDialog> {
   final _controller = TextEditingController();
+  bool _submitting = false;
+  String? _error;
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final l10n = context.l10n;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final outcome = await widget.submit(_controller.text);
+      if (mounted) Navigator.of(context).pop(outcome);
+    } on HubException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = error.code == HubErrorCode.incorrectPassword
+            ? describeHubError(l10n, error)
+            : hubErrorMessage(l10n, l10n.devicesLogOutFailed, error);
+      });
+    }
   }
 
   @override
@@ -473,16 +502,21 @@ class _PasswordPromptDialogState extends State<_PasswordPromptDialog> {
         autofocus: true,
         obscureText: true,
         maxLines: 1,
-        decoration: InputDecoration(labelText: l10n.devicesPasswordLabel),
-        onSubmitted: (value) => Navigator.of(context).pop(value),
+        enabled: !_submitting,
+        decoration: InputDecoration(
+          labelText: l10n.devicesPasswordLabel,
+          errorText: _error,
+          errorMaxLines: 3,
+        ),
+        onSubmitted: (_) => _submit(),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
           child: Text(l10n.cancel),
         ),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text),
+          onPressed: _submitting ? null : _submit,
           child: Text(l10n.devicesContinue),
         ),
       ],

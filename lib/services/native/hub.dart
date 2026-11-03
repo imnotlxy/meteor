@@ -1731,6 +1731,7 @@ enum HubErrorCode {
   unsupported,
   server,
   invalid,
+  incorrectPassword,
   unknown;
 
   static HubErrorCode fromWire(String? name) => HubErrorCode.values.firstWhere(

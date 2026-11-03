@@ -16,17 +16,14 @@ use matrix_sdk::{
         CrossSigningResetAuthType,
         recovery::{IdentityResetHandle, RecoveryError},
     },
-    ruma::api::{
-        client::uiaa::{AuthData, UiaaInfo},
-        error::ErrorKind,
-    },
+    ruma::api::client::uiaa::{AuthData, UiaaInfo},
 };
 use once_cell::sync::Lazy;
 use tokio::sync::{Notify, watch};
 
 use super::{
-    devices::{password_auth, supports_password_auth},
     session::{check_issuing_session, current_client, current_session, issuing_session},
+    uiaa::{PasswordFailure, password_auth, supports_password_auth},
     verification::current_verification_status,
 };
 use crate::dto::IdentityResetStep;
@@ -124,7 +121,7 @@ pub async fn start_identity_reset() -> HubResult<IdentityResetStep> {
         .recovery()
         .reset_identity()
         .await
-        .map_err(|error| HubError::sdk("Failed to reset the encryption identity", &error))?
+        .map_err(|error| HubError::sdk(RESET_FAILED, &error))?
     else {
         return finished().await;
     };
@@ -190,8 +187,8 @@ pub async fn submit_identity_reset_password(password: String) -> HubResult<Ident
             match pending.handle.reset(Some(auth)).await {
                 Ok(()) => conclude(&pending).await?,
                 Err(error) => {
-                    return match rejected_password_challenge(&error) {
-                        Some(challenge) if is_pending(&pending) => {
+                    return match PasswordFailure::of(RESET_FAILED, &error) {
+                        PasswordFailure::Incorrect(challenge) if is_pending(&pending) => {
                             *pending
                                 .uiaa
                                 .lock()
@@ -200,7 +197,7 @@ pub async fn submit_identity_reset_password(password: String) -> HubResult<Ident
                                 password_rejected: true,
                             })
                         }
-                        _ => fail(&pending, &error),
+                        failure => fail(&pending, failure.into_error(RESET_FAILED)),
                     };
                 }
             }
@@ -253,7 +250,9 @@ pub async fn await_identity_reset_approval() -> HubResult<IdentityResetStep> {
                         () = &mut keys_lost => return start_over(&pending).await,
                     }
                 }
-                AttemptOutcome::Final => return fail(&pending, &error),
+                AttemptOutcome::Final => {
+                    return fail(&pending, HubError::sdk(RESET_FAILED, &error));
+                }
             },
             None => {}
         }
@@ -354,20 +353,16 @@ async fn start_over(pending: &Arc<PendingIdentityReset>) -> HubResult<IdentityRe
     start_identity_reset().await
 }
 
-fn fail(
-    pending: &Arc<PendingIdentityReset>,
-    error: &RecoveryError,
-) -> HubResult<IdentityResetStep> {
+const RESET_FAILED: &str = "Failed to reset the encryption identity";
+
+fn fail(pending: &Arc<PendingIdentityReset>, error: HubError) -> HubResult<IdentityResetStep> {
     if pending.session != current_session() {
         return Err(session_ended());
     }
     if !take_if_pending(pending) {
         return Ok(IdentityResetStep::Cancelled);
     }
-    Err(HubError::sdk(
-        "Failed to reset the encryption identity",
-        error,
-    ))
+    Err(error)
 }
 
 async fn finished() -> HubResult<IdentityResetStep> {
@@ -402,19 +397,6 @@ fn attempt_outcome(error: &RecoveryError) -> AttemptOutcome {
 /// authorization server turned down is final.
 fn connection_failed(error: &HttpError) -> bool {
     matches!(categorize(error), ErrorCode::Network | ErrorCode::Timeout)
-}
-
-/// The homeserver's new challenge when it turned the password down.
-fn rejected_password_challenge(error: &RecoveryError) -> Option<UiaaInfo> {
-    let RecoveryError::Sdk(matrix_sdk::Error::Http(http)) = error else {
-        return None;
-    };
-    let info = http.as_uiaa_response()?;
-    let rejected = info
-        .auth_error
-        .as_ref()
-        .is_some_and(|auth_error| matches!(auth_error.kind, ErrorKind::Forbidden));
-    rejected.then(|| info.clone())
 }
 
 #[cfg(test)]

@@ -177,6 +177,12 @@ abstract class AppLocalizations {
   /// **'The request was not accepted'**
   String get errorInvalid;
 
+  /// No description provided for @errorIncorrectPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Incorrect password'**
+  String get errorIncorrectPassword;
+
   /// No description provided for @errorUnknown.
   ///
   /// In en, this message translates to:
@@ -3272,12 +3278,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Passwords do not match'**
   String get accountPasswordsDoNotMatch;
-
-  /// No description provided for @accountIncorrectPassword.
-  ///
-  /// In en, this message translates to:
-  /// **'Incorrect password'**
-  String get accountIncorrectPassword;
 
   /// No description provided for @accountPasswordTooWeak.
   ///

@@ -63,6 +63,8 @@ pub enum ErrorCode {
     Server,
     /// Bad local input, or a request the homeserver rejected as invalid.
     Invalid,
+    /// The homeserver turned down the account password a request carried.
+    IncorrectPassword,
     Unknown,
 }
 
@@ -359,7 +361,12 @@ fn held_by_http(error: &HttpError) -> Held<'_> {
 fn categorize_response(error: &FromHttpResponseError<UiaaResponse>) -> ErrorCode {
     match error {
         FromHttpResponseError::Server(UiaaResponse::MatrixError(error)) => categorize_api(error),
-        FromHttpResponseError::Server(UiaaResponse::AuthResponse(_)) => ErrorCode::Forbidden,
+        // A challenge that names no error asks for authentication not given.
+        FromHttpResponseError::Server(UiaaResponse::AuthResponse(info)) => info
+            .auth_error
+            .as_ref()
+            .and_then(|error| categorize_kind(&error.kind))
+            .unwrap_or(ErrorCode::Forbidden),
         _ => ErrorCode::Server,
     }
 }
@@ -375,15 +382,22 @@ fn categorize_reqwest(error: &matrix_sdk::reqwest::Error) -> ErrorCode {
 }
 
 fn categorize_api(error: &ApiError) -> ErrorCode {
-    match error.error_kind() {
-        Some(ErrorKind::LimitExceeded(_)) => ErrorCode::RateLimited,
-        Some(ErrorKind::Forbidden | ErrorKind::UnknownToken(_) | ErrorKind::MissingToken) => {
-            ErrorCode::Forbidden
+    error
+        .error_kind()
+        .and_then(categorize_kind)
+        .unwrap_or_else(|| categorize_status(error.status_code.as_u16()))
+}
+
+fn categorize_kind(kind: &ErrorKind) -> Option<ErrorCode> {
+    match kind {
+        ErrorKind::LimitExceeded(_) => Some(ErrorCode::RateLimited),
+        ErrorKind::Forbidden | ErrorKind::UnknownToken(_) | ErrorKind::MissingToken => {
+            Some(ErrorCode::Forbidden)
         }
-        Some(ErrorKind::NotFound) => ErrorCode::NotFound,
-        Some(ErrorKind::TooLarge) => ErrorCode::TooLarge,
-        Some(ErrorKind::Unrecognized) => ErrorCode::Unsupported,
-        _ => categorize_status(error.status_code.as_u16()),
+        ErrorKind::NotFound => Some(ErrorCode::NotFound),
+        ErrorKind::TooLarge => Some(ErrorCode::TooLarge),
+        ErrorKind::Unrecognized => Some(ErrorCode::Unsupported),
+        _ => None,
     }
 }
 
@@ -727,6 +741,7 @@ mod tests {
             ErrorCode::Unsupported,
             ErrorCode::Server,
             ErrorCode::Invalid,
+            ErrorCode::IncorrectPassword,
             ErrorCode::Unknown,
         ]
         .map(ErrorCode::wire_name);
@@ -743,6 +758,7 @@ mod tests {
                 "unsupported",
                 "server",
                 "invalid",
+                "incorrectPassword",
                 "unknown",
             ]
         );

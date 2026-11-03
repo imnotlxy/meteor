@@ -64,6 +64,7 @@ pub mod timeline_snapshot;
 mod transfer_tests;
 mod transfers;
 mod typing;
+mod uiaa;
 mod unread_marks;
 mod verification;
 mod verification_sync;

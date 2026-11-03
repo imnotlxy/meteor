@@ -8,16 +8,16 @@ use matrix_sdk::{
     AuthSession, Client,
     ruma::{
         DeviceId, OwnedDeviceId,
-        api::client::{
-            discovery::get_authorization_server_metadata::v1::{
-                AccountManagementActionData, DeviceDeleteData,
-            },
-            uiaa::{AuthData, AuthType, MatrixUserIdentifier, Password, UiaaInfo, UserIdentifier},
+        api::client::discovery::get_authorization_server_metadata::v1::{
+            AccountManagementActionData, DeviceDeleteData,
         },
     },
 };
 
-use super::session::current_client;
+use super::{
+    session::current_client,
+    uiaa::{password_auth, password_error, supports_password_auth},
+};
 use crate::dto::{DeleteDeviceOutcome, DeviceInfoData};
 
 pub async fn list_devices() -> HubResult<Vec<DeviceInfoData>> {
@@ -111,7 +111,7 @@ pub async fn delete_device(
             client
                 .delete_devices(&devices, Some(auth))
                 .await
-                .map_err(|e| HubError::sdk("Failed to log out device", &e))?;
+                .map_err(|error| password_error("Failed to log out device", &error))?;
             Ok(DeleteDeviceOutcome::Deleted)
         }
         _ if supports_password => Ok(DeleteDeviceOutcome::PasswordRequired),
@@ -119,28 +119,6 @@ pub async fn delete_device(
             url: account_management_delete_url(&client, device_id).await,
         }),
     }
-}
-
-/// Whether the server offers a UIAA flow that the account password alone can
-/// complete.
-pub(super) fn supports_password_auth(info: &UiaaInfo) -> bool {
-    info.flows
-        .iter()
-        .any(|flow| flow.stages.iter().all(|stage| *stage == AuthType::Password))
-}
-
-pub(super) fn password_auth(
-    client: &Client,
-    info: &UiaaInfo,
-    password: String,
-) -> HubResult<AuthData> {
-    let user_id = own_user_id(client)?;
-    let mut auth = Password::new(
-        UserIdentifier::Matrix(MatrixUserIdentifier::new(user_id.to_string())),
-        password,
-    );
-    auth.session = info.session.clone();
-    Ok(AuthData::Password(auth))
 }
 
 async fn account_management_delete_url(client: &Client, device_id: &str) -> Option<String> {
@@ -154,27 +132,97 @@ async fn account_management_delete_url(client: &Client, device_id: &str) -> Opti
 }
 
 #[cfg(test)]
-mod password_auth_tests {
-    use super::supports_password_auth;
-    use matrix_sdk::ruma::api::client::uiaa::{AuthFlow, AuthType, UiaaInfo};
+mod tests {
+    use super::delete_device;
+    use crate::{
+        client::{
+            session::{MAIN_SESSION_TESTS, replace_client_for_tests},
+            test_homeserver::{Route, routed_client},
+        },
+        dto::DeleteDeviceOutcome,
+        error::{ErrorCode, HubResult},
+    };
+    use serde_json::{Value, json};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
 
-    #[test]
-    fn accepts_a_password_only_flow() {
-        let info = UiaaInfo::new(vec![
-            AuthFlow::new(vec![AuthType::EmailIdentity]),
-            AuthFlow::new(vec![AuthType::Password]),
-        ]);
-
-        assert!(supports_password_auth(&info));
+    fn challenge(extra: Value) -> Route {
+        let mut body = json!({
+            "flows": [{ "stages": ["m.login.password"] }],
+            "params": {},
+            "session": "uiaa-session",
+        });
+        if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+            body.extend(extra.clone());
+        }
+        Route {
+            status: "401 Unauthorized",
+            body: body.to_string(),
+            delay: Duration::ZERO,
+        }
     }
 
-    #[test]
-    fn rejects_flows_needing_more_than_a_password() {
-        let info = UiaaInfo::new(vec![AuthFlow::new(vec![
-            AuthType::Password,
-            AuthType::EmailIdentity,
-        ])]);
+    /// Signs out another device with a password, the homeserver answering the
+    /// attempt that carries it with `answer`.
+    async fn delete_with_password(answer: fn() -> Route) -> HubResult<DeleteDeviceOutcome> {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let attempts = AtomicUsize::new(0);
+        let (client, _) = routed_client("!devices:localhost", move |line| {
+            line.contains("/delete_devices").then(|| {
+                match attempts.fetch_add(1, Ordering::SeqCst) {
+                    0 => challenge(json!({})),
+                    _ => answer(),
+                }
+            })
+        })
+        .await;
+        replace_client_for_tests(Some(Arc::new(client))).await;
+        let outcome = delete_device("OTHER", Some("password".to_owned())).await;
+        replace_client_for_tests(None).await;
+        outcome
+    }
 
-        assert!(!supports_password_auth(&info));
+    fn code(result: HubResult<DeleteDeviceOutcome>) -> ErrorCode {
+        match result {
+            Err(error) => error.code,
+            Ok(outcome) => panic!("the device was signed out: {outcome:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_is_reported_as_such() {
+        let outcome = delete_with_password(|| {
+            challenge(json!({ "errcode": "M_FORBIDDEN", "error": "Invalid password" }))
+        })
+        .await;
+        assert_eq!(code(outcome), ErrorCode::IncorrectPassword);
+    }
+
+    /// Used to be reported like any rejected request, which the UI showed as
+    /// nothing at all.
+    #[tokio::test]
+    async fn a_stage_after_the_password_is_not_a_wrong_password() {
+        let outcome = delete_with_password(|| {
+            challenge(json!({
+                "flows": [{ "stages": ["m.login.password", "m.login.email.identity"] }],
+                "completed": ["m.login.password"],
+            }))
+        })
+        .await;
+        assert_eq!(code(outcome), ErrorCode::Unsupported);
+    }
+
+    #[tokio::test]
+    async fn an_accepted_password_signs_the_device_out() {
+        let outcome = delete_with_password(|| Route::ok(json!({}))).await;
+        assert!(
+            matches!(outcome, Ok(DeleteDeviceOutcome::Deleted)),
+            "{outcome:?}"
+        );
     }
 }

@@ -22,6 +22,7 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.unsupported => l10n.errorUnsupported,
     HubErrorCode.server => l10n.errorServer,
     HubErrorCode.invalid => l10n.errorInvalid,
+    HubErrorCode.incorrectPassword => l10n.errorIncorrectPassword,
     HubErrorCode.unknown => l10n.errorUnknown,
   };
 }

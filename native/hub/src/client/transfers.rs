@@ -52,7 +52,10 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::TooLarge => Self::TooLarge,
             ErrorCode::Server => Self::Server,
             ErrorCode::SessionEnded => Self::SignedOut,
-            ErrorCode::Unsupported | ErrorCode::Invalid | ErrorCode::Unknown => Self::Unknown,
+            ErrorCode::Unsupported
+            | ErrorCode::Invalid
+            | ErrorCode::IncorrectPassword
+            | ErrorCode::Unknown => Self::Unknown,
         }
     }
 }

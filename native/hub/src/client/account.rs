@@ -1,9 +1,9 @@
 //! Account profile reads and updates, password changes and deactivation.
 
 use super::{
-    devices::{password_auth, supports_password_auth},
     room_creation::avatar_mime,
     session::{current_client, discard_invalidated_session},
+    uiaa::{challenge_in, password_auth, password_error, supports_password_auth},
 };
 use crate::dto::AccountInfoData;
 use crate::error::{ErrorCode, HubError, HubResult};
@@ -165,7 +165,7 @@ where
 
     let uiaa_info = match send(None).await {
         Ok(_) => return Ok(()),
-        Err(error) => match error.as_uiaa_response() {
+        Err(error) => match challenge_in(&error) {
             Some(info) => info.clone(),
             None => return Err(describe_account_error(action, &error)),
         },
@@ -182,8 +182,8 @@ where
     let auth = password_auth(client, &uiaa_info, password)?;
     match send(Some(auth)).await {
         Ok(_) => Ok(()),
-        Err(error) if error.as_uiaa_response().is_some() => {
-            Err(HubError::new(ErrorCode::Forbidden, "Incorrect password"))
+        Err(error) if challenge_in(&error).is_some() => {
+            Err(password_error(&format!("Failed to {action}"), &error))
         }
         Err(error) => Err(describe_account_error(action, &error)),
     }

@@ -49,6 +49,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorInvalid => 'The request was not accepted';
 
   @override
+  String get errorIncorrectPassword => 'Incorrect password';
+
+  @override
   String get errorUnknown => 'Something went wrong';
 
   @override
@@ -2020,9 +2023,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get accountPasswordsDoNotMatch => 'Passwords do not match';
-
-  @override
-  String get accountIncorrectPassword => 'Incorrect password';
 
   @override
   String get accountPasswordTooWeak => 'The new password is too weak';
@@ -5212,6 +5212,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get errorInvalid => '请求无效';
 
   @override
+  String get errorIncorrectPassword => '密码不正确';
+
+  @override
   String get errorUnknown => '出现了问题';
 
   @override
@@ -7100,9 +7103,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get accountPasswordsDoNotMatch => '两次输入的密码不一致';
-
-  @override
-  String get accountIncorrectPassword => '密码不正确';
 
   @override
   String get accountPasswordTooWeak => '新密码强度不够';

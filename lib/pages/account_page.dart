@@ -490,13 +490,12 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
   }
 }
 
-/// Password-protected requests report a rejected password as forbidden.
 String _describePasswordAuthError(
   AppLocalizations l10n,
   String action,
   HubException error,
 ) {
-  return error.code == HubErrorCode.forbidden
-      ? l10n.accountIncorrectPassword
+  return error.code == HubErrorCode.incorrectPassword
+      ? l10n.errorIncorrectPassword
       : hubErrorMessage(l10n, action, error);
 }
