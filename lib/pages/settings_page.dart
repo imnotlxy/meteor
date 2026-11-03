@@ -567,6 +567,17 @@ class _GeneralSettingsPage extends StatelessWidget {
                 ),
               ),
               SwitchListTile(
+                secondary: const Icon(Icons.gif_box_outlined),
+                title: Text(l10n.settingsAutoplayAnimations),
+                subtitle: Text(l10n.settingsAutoplayAnimationsDescription),
+                value: settings.autoplayAnimations,
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setAutoplayAnimations(value),
+                  (l10n) => l10n.settingsAutoplayAnimationsSaveFailed,
+                ),
+              ),
+              SwitchListTile(
                 secondary: const Icon(Icons.extension_off_outlined),
                 title: Text(l10n.settingsHideUnknownEvents),
                 subtitle: Text(l10n.settingsHideUnknownEventsDescription),

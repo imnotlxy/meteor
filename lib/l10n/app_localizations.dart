@@ -2817,6 +2817,30 @@ abstract class AppLocalizations {
   /// **'Could not save deletion animation setting'**
   String get settingsAnimateMessageDeletionSaveFailed;
 
+  /// No description provided for @settingsAutoplayAnimations.
+  ///
+  /// In en, this message translates to:
+  /// **'Autoplay animations'**
+  String get settingsAutoplayAnimations;
+
+  /// No description provided for @settingsAutoplayAnimationsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'GIFs, animated images and short videos loop muted in the timeline'**
+  String get settingsAutoplayAnimationsDescription;
+
+  /// No description provided for @settingsAutoplayAnimationsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save animation autoplay setting'**
+  String get settingsAutoplayAnimationsSaveFailed;
+
+  /// No description provided for @messageAnimationPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play animation'**
+  String get messageAnimationPlay;
+
   /// No description provided for @settingsHideUnknownEvents.
   ///
   /// In en, this message translates to:

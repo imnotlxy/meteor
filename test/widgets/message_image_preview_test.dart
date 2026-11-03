@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/media_autoplay.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/display_sized_image.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
 import '../support/silent_native.dart';
@@ -23,6 +25,7 @@ void main() {
           required width,
           required height,
           required original,
+          required animated,
           required refetch,
         }) async {
           requestedSizes.add(width);
@@ -70,6 +73,7 @@ void main() {
       required width,
       required height,
       required original,
+      required animated,
       required refetch,
     }) async => nextResult ?? (throw const HubException('offline'));
     final reports = <bool>[];
@@ -137,6 +141,7 @@ void main() {
             required width,
             required height,
             required original,
+            required animated,
             required refetch,
           }) async {
             fetches++;
@@ -189,6 +194,7 @@ void main() {
           required width,
           required height,
           required original,
+          required animated,
           required refetch,
         }) async {
           fetches++;
@@ -231,5 +237,143 @@ void main() {
     expect(fetches, 2);
     expect(find.byType(Image), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('a cached original', () {
+    const roomId = '!r:localhost';
+    const source = '{"url":"mxc://localhost/cached-gif"}';
+    final originalBytes = Uint8List.fromList([7, 7, 7]);
+    late List<({bool original, bool animated})> requests;
+
+    setUp(() {
+      MediaByteCache.instance.clear();
+      requests = [];
+      MessageImageRepository.instance.fetcher =
+          ({
+            required roomId,
+            required imageSource,
+            required imageThumbnailSource,
+            required width,
+            required height,
+            required original,
+            required animated,
+            required refetch,
+          }) async {
+            requests.add((original: original, animated: animated));
+            return originalBytes;
+          };
+    });
+
+    tearDown(MediaByteCache.instance.clear);
+
+    Future<void> cacheOriginal() async {
+      await MessageImageRepository.instance.request(
+        roomId: roomId,
+        imageSource: source,
+        imageThumbnailSource: null,
+        width: 2048,
+        height: 2048,
+        original: true,
+      );
+      requests.clear();
+    }
+
+    Widget preview(TimelineImageCopy copy, {bool playsAnimation = true}) =>
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(devicePixelRatio: 2),
+            child: Center(
+              child: MessageImagePreview(
+                roomId: roomId,
+                imageSource: source,
+                imageThumbnailSource: null,
+                blurhash: null,
+                width: 40,
+                height: 30,
+                borderRadius: BorderRadius.zero,
+                fit: BoxFit.cover,
+                copy: copy,
+                playsAnimation: playsAnimation,
+              ),
+            ),
+          ),
+        );
+
+    ({DisplaySizedImage image, bool moves}) shown(WidgetTester tester) {
+      final image = find.byType(Image);
+      return (
+        image: tester.widget<Image>(image).image as DisplaySizedImage,
+        moves: !MediaQuery.disableAnimationsOf(tester.element(image)),
+      );
+    }
+
+    testWidgets('stands still at its box size in a thumbnail preview', (
+      tester,
+    ) async {
+      await cacheOriginal();
+      await tester.pumpWidget(preview(TimelineImageCopy.thumbnail));
+
+      final (:image, :moves) = shown(tester);
+      expect(identical(image.bytes, originalBytes), isTrue);
+      expect((image.width, image.height, image.fit), (80, 60, BoxFit.cover));
+      expect(moves, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('moves only while an animated copy is told to play', (
+      tester,
+    ) async {
+      await cacheOriginal();
+      await tester.pumpWidget(preview(TimelineImageCopy.original));
+      expect(shown(tester).moves, isTrue);
+      expect(shown(tester).image.width, 80);
+
+      await tester.pumpWidget(
+        preview(TimelineImageCopy.original, playsAnimation: false),
+      );
+      expect(shown(tester).moves, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a preview that fetches nothing asks for nothing', (
+      tester,
+    ) async {
+      await tester.pumpWidget(preview(TimelineImageCopy.none));
+      await tester.pump();
+      expect(requests, isEmpty);
+      expect(find.byType(Image), findsNothing);
+
+      await cacheOriginal();
+      await tester.pump();
+      expect(shown(tester).moves, isFalse);
+      expect(requests, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('display size', () {
+    ({int width, int height}) target(
+      int width,
+      int height,
+      BoxFit fit, {
+      int boxWidth = 100,
+      int boxHeight = 100,
+    }) => DisplaySizedImage.targetSize(
+      intrinsic: (width: width, height: height),
+      box: (width: boxWidth, height: boxHeight),
+      fit: fit,
+    );
+
+    test('a covering image keeps its shorter side as large as the box', () {
+      expect(target(1000, 500, BoxFit.cover), (width: 200, height: 100));
+    });
+
+    test('a contained image fits inside the box', () {
+      expect(target(1000, 500, BoxFit.contain), (width: 100, height: 50));
+    });
+
+    test('a smaller image is never scaled up', () {
+      expect(target(50, 20, BoxFit.cover), (width: 50, height: 20));
+    });
   });
 }

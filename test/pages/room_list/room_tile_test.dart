@@ -72,6 +72,7 @@ void main() {
             required width,
             required height,
             required original,
+            required animated,
             required refetch,
           }) {
             imageRequests.add(imageSource);

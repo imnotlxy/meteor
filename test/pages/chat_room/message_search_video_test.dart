@@ -55,6 +55,7 @@ void main() {
     required int width,
     required int height,
     required bool original,
+    required bool animated,
     required bool refetch,
   })
   originalFetcher;
@@ -70,6 +71,7 @@ void main() {
           required width,
           required height,
           required original,
+          required animated,
           required refetch,
         }) async {
           imageRequests.add((imageSource, imageThumbnailSource));
@@ -251,6 +253,7 @@ void main() {
         'thumbnailSource': _stillSource,
         'blurhash': null,
         'durationMillis': 83000,
+        'loops': false,
       },
       'timestampMillis': 0,
       'isMe': false,

@@ -275,6 +275,13 @@ pub(super) async fn fetch(
     }
     let content_length = response.content_length();
     let expected = content_length.or(declared_size);
+    // Lets `report` refuse a body it knows to be too large before any of it
+    // arrives.
+    report(Step::Progress {
+        phase: TransferPhase::Downloading,
+        transferred: 0,
+        total: expected,
+    })?;
     let mut file = tokio::fs::File::from_std(create_private_file(path).map_err(|error| {
         TransferError::new(
             local_failure(&error),

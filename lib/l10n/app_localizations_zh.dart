@@ -1753,6 +1753,20 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save deletion animation setting';
 
   @override
+  String get settingsAutoplayAnimations => 'Autoplay animations';
+
+  @override
+  String get settingsAutoplayAnimationsDescription =>
+      'GIFs, animated images and short videos loop muted in the timeline';
+
+  @override
+  String get settingsAutoplayAnimationsSaveFailed =>
+      'Could not save animation autoplay setting';
+
+  @override
+  String get messageAnimationPlay => 'Play animation';
+
+  @override
   String get settingsHideUnknownEvents => 'Hide unknown events';
 
   @override
@@ -7140,6 +7154,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsAnimateMessageDeletionSaveFailed => '无法保存删除消息动画设置';
+
+  @override
+  String get settingsAutoplayAnimations => '自动播放动图';
+
+  @override
+  String get settingsAutoplayAnimationsDescription => 'GIF、动画图片和短视频在时间线里静音循环播放';
+
+  @override
+  String get settingsAutoplayAnimationsSaveFailed => '无法保存自动播放动图设置';
+
+  @override
+  String get messageAnimationPlay => '播放动图';
 
   @override
   String get settingsHideUnknownEvents => '隐藏未知事件';

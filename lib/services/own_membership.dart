@@ -42,9 +42,7 @@ class OwnMembershipNotifier extends ValueNotifier<SpaceRoomMembership?> {
   /// Nothing can be sent or left once the user is no longer in the room; an
   /// unknown room or a membership not known yet allows both as before.
   bool get allowsTakingPart => switch (value) {
-    null ||
-    SpaceRoomMembership.joined ||
-    SpaceRoomMembership.none => true,
+    null || SpaceRoomMembership.joined || SpaceRoomMembership.none => true,
     SpaceRoomMembership.invited ||
     SpaceRoomMembership.knocked ||
     SpaceRoomMembership.left ||

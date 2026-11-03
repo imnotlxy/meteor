@@ -456,9 +456,12 @@ pub(super) fn dispatch<'a>(
                 &a.room_id,
                 &a.image_source,
                 a.image_thumbnail_source.as_deref(),
-                a.width,
-                a.height,
-                a.original,
+                client::MessageImageFormat {
+                    width: a.width,
+                    height: a.height,
+                    original: a.original,
+                    animated: a.animated,
+                },
                 a.refetch,
             )
             .await
@@ -478,6 +481,7 @@ pub(super) fn dispatch<'a>(
                 a.file_name,
                 a.mime_type,
                 a.declared_size,
+                a.max_bytes,
             )
             .await?;
             CommandOutput::json(&file)
@@ -1723,6 +1727,8 @@ struct MessageImageArgs {
     #[serde(default)]
     original: bool,
     #[serde(default)]
+    animated: bool,
+    #[serde(default)]
     refetch: bool,
 }
 
@@ -1752,6 +1758,7 @@ struct MessageMediaFileArgs {
     file_name: Option<String>,
     mime_type: Option<String>,
     declared_size: Option<u64>,
+    max_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]

@@ -1753,6 +1753,20 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save deletion animation setting';
 
   @override
+  String get settingsAutoplayAnimations => 'Autoplay animations';
+
+  @override
+  String get settingsAutoplayAnimationsDescription =>
+      'GIFs, animated images and short videos loop muted in the timeline';
+
+  @override
+  String get settingsAutoplayAnimationsSaveFailed =>
+      'Could not save animation autoplay setting';
+
+  @override
+  String get messageAnimationPlay => 'Play animation';
+
+  @override
   String get settingsHideUnknownEvents => 'Hide unknown events';
 
   @override

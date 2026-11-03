@@ -131,21 +131,25 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const PARTIAL_MARKER: &str = ".part";
 
 type Pending = Shared<BoxFuture<'static, Result<PathBuf, HubError>>>;
-type PendingKey = (Option<u64>, PathBuf);
+type PendingKey = (Option<u64>, PathBuf, Option<u64>);
 
-/// Downloads in flight by session and file, so a file asked for twice is
-/// fetched once, and never for a later session by an earlier one.
+/// Downloads in flight by session, file and size limit, so a file asked for
+/// twice is fetched once, never for a later session by an earlier one, and
+/// never cut short for a request without a limit by one with it.
 static PENDING: Lazy<Mutex<HashMap<PendingKey, Pending>>> = Lazy::new(Mutex::default);
 
 /// Returns a playable copy of the message's media, fetching it first unless
 /// it is cached, leased until [`release_media_file`]. `file_name` and
-/// `mime_type` give the copy its extension, which some players go by.
+/// `mime_type` give the copy its extension, which some players go by. A
+/// download that turns out larger than `max_bytes`, whatever the sender
+/// declared, stops with [`ErrorCode::TooLarge`].
 pub async fn media_file(
     room_id: &str,
     media_source: String,
     file_name: Option<String>,
     mime_type: Option<String>,
     declared_size: Option<u64>,
+    max_bytes: Option<u64>,
 ) -> HubResult<MediaFileLease> {
     let client = current_client().await?;
     known_room(&client, room_id)?;
@@ -162,6 +166,7 @@ pub async fn media_file(
             session: issuing_session(),
             port: runtime::issuing_port_generation(),
             budget: MAX_CACHE_BYTES,
+            size_limit: max_bytes,
         },
         move |transferred, total| events::media_file_progress(&media_source, transferred, total),
     )
@@ -185,6 +190,16 @@ pub(super) struct CacheRequest<'a> {
     pub port: Option<u32>,
     /// Larger files are not cached at all, as no budget could hold them.
     pub budget: u64,
+    /// Larger files are not fetched for this request, such as media that
+    /// would download only because it scrolled into view.
+    pub size_limit: Option<u64>,
+}
+
+impl CacheRequest<'_> {
+    fn max_bytes(&self) -> u64 {
+        self.size_limit
+            .map_or(self.budget, |limit| limit.min(self.budget))
+    }
 }
 
 pub(super) async fn cached_file(
@@ -198,7 +213,7 @@ pub(super) async fn cached_file(
         .ok_or_else(|| HubError::invalid("Invalid media address"))?;
     if request
         .declared_size
-        .is_some_and(|size| size > request.budget)
+        .is_some_and(|size| size > request.max_bytes())
     {
         return Err(too_large());
     }
@@ -226,7 +241,7 @@ async fn fetch_unless_cached(
         touch(&path);
         return Ok(path);
     }
-    let key = (request.session, path.clone());
+    let key = (request.session, path.clone(), request.size_limit);
     let pending = {
         let mut pending = PENDING
             .lock()
@@ -237,6 +252,7 @@ async fn fetch_unless_cached(
                 download(
                     client,
                     Download {
+                        max_bytes: request.max_bytes(),
                         source: request.source,
                         declared_size: request.declared_size,
                         path,
@@ -298,6 +314,7 @@ struct Download {
     path: PathBuf,
     session: Option<u64>,
     budget: u64,
+    max_bytes: u64,
 }
 
 async fn download(
@@ -311,6 +328,7 @@ async fn download(
         path,
         session,
         budget,
+        max_bytes,
     } = download;
     let folder = path
         .parent()
@@ -334,7 +352,7 @@ async fn download(
                 *stopped_by = Some(error);
                 return Err(DownloadError::Stopped);
             }
-            if transferred > budget || total.is_some_and(|total| total > budget) {
+            if transferred > max_bytes || total.is_some_and(|total| total > max_bytes) {
                 *stopped_by = Some(too_large());
                 return Err(DownloadError::Stopped);
             }

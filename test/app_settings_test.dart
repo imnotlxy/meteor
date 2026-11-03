@@ -582,6 +582,7 @@ void main() {
       'sendMessageShortcut': SendMessageShortcut.primaryModifierEnter,
       'showDeletedMessages': false,
       'animateMessageDeletion': false,
+      'autoplayAnimations': false,
       'hideUnknownEvents': true,
       'emojiSkinTone': EmojiSkinTone.dark,
       'shareOnlineStatus': false,

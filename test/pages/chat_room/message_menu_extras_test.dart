@@ -206,6 +206,7 @@ void main() {
         required width,
         required height,
         required original,
+        required animated,
         required refetch,
       }) async => picture;
     }

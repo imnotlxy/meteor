@@ -20,14 +20,18 @@ class MessageImageRepository {
     required int width,
     required int height,
     required bool original,
+    required bool animated,
     required bool refetch,
   })
   fetcher = Hub.messageImage;
 
   MessageImageRepository._();
 
-  String buildKey(String roomId, String imageSource) {
-    return 'message|$roomId|$imageSource';
+  /// [animated] names the animated thumbnail (MSC2705), a copy of its own:
+  /// a still thumbnail of the same size must not stand in for it.
+  String buildKey(String roomId, String imageSource, {bool animated = false}) {
+    final key = 'message|$roomId|$imageSource';
+    return animated ? '$key|animated' : key;
   }
 
   Uint8List? cachedBytesFor(
@@ -53,7 +57,8 @@ class MessageImageRepository {
   KeyedSubscription watch(String key, VoidCallback listener) =>
       _cache.watch(key, listener);
 
-  /// See [MediaByteCache.request].
+  /// See [MediaByteCache.request]. With [animated], asks for an animated
+  /// thumbnail, cached under its own key (see [buildKey]).
   Future<void> request({
     required String roomId,
     required String imageSource,
@@ -61,10 +66,11 @@ class MessageImageRepository {
     required int width,
     required int height,
     bool original = false,
+    bool animated = false,
     bool retryIfFailed = false,
   }) {
     return _cache.request(
-      buildKey(roomId, imageSource),
+      buildKey(roomId, imageSource, animated: animated),
       longSide: width > height ? width : height,
       original: original,
       retryIfFailed: retryIfFailed,
@@ -75,6 +81,7 @@ class MessageImageRepository {
         width: width.clamp(1, 2048).toInt(),
         height: height.clamp(1, 2048).toInt(),
         original: original,
+        animated: animated,
         refetch: refetch,
       ),
     );

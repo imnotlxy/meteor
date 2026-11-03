@@ -11,6 +11,21 @@ Widget videoMessageContentForTesting({
   bodyStyle: const TextStyle(),
 );
 
+@visibleForTesting
+Widget imageMessageContentForTesting({
+  required String roomId,
+  required ChatMessage message,
+  Size size = const Size(240, 180),
+  ValueChanged<ChatMessage>? onOpenImage,
+}) => _ImageMessageContent(
+  roomId: roomId,
+  message: message,
+  imageSize: size,
+  imageBorderRadius: BorderRadius.zero,
+  bodyStyle: const TextStyle(),
+  onOpenImage: onOpenImage ?? (_) {},
+);
+
 class _ImageMessageContent extends StatelessWidget {
   final String roomId;
   final ChatMessage message;
@@ -38,6 +53,35 @@ class _ImageMessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Stickers always play, as they always have: they are fetched whole
+    // and stand in for a reaction rather than a picture.
+    final copy = message.isSticker
+        ? TimelineImageCopy.thumbnail
+        : MediaAutoplay.imageCopyFor(
+            mimeType: message.imageMimeType,
+            isAnimated: message.imageIsAnimated,
+            size: message.imageSize,
+            isEncrypted: message.plainImageUrl == null,
+            hasAttachedThumbnail: message.imageThumbnailSource != null,
+          );
+    final openImage = message.isSticker ? null : () => onOpenImage(message);
+    Widget preview({required bool playsAnimation, VoidCallback? onTap}) =>
+        MessageImagePreview(
+          roomId: roomId,
+          imageSource: message.imageSource!,
+          imageThumbnailSource: message.imageThumbnailSource,
+          blurhash: message.imageBlurhash,
+          width: imageSize.width,
+          height: imageSize.height,
+          borderRadius: imageBorderRadius,
+          isSticker: message.isSticker,
+          copy: copy,
+          playsAnimation: playsAnimation,
+          semanticLabel: message.isSticker ? message.body : null,
+          onTap: onTap,
+          retriesOnTap: message.isSticker,
+        );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -48,19 +92,19 @@ class _ImageMessageContent extends StatelessWidget {
             messageId: message.id,
             isSpoiler: message.isSpoiler,
             reason: message.spoilerReason,
-            child: MessageImagePreview(
-              roomId: roomId,
-              imageSource: message.imageSource!,
-              imageThumbnailSource: message.imageThumbnailSource,
-              blurhash: message.imageBlurhash,
-              width: imageSize.width,
-              height: imageSize.height,
-              borderRadius: imageBorderRadius,
-              isSticker: message.isSticker,
-              semanticLabel: message.isSticker ? message.body : null,
-              onTap: message.isSticker ? null : () => onOpenImage(message),
-              retriesOnTap: message.isSticker,
-            ),
+            child: switch (copy) {
+              TimelineImageCopy.thumbnail || TimelineImageCopy.none => preview(
+                playsAnimation: message.isSticker,
+                onTap: openImage,
+              ),
+              TimelineImageCopy.original ||
+              TimelineImageCopy.animatedThumbnail => _AnimationAutoplay(
+                builder: (context, plays, playOnTap) => preview(
+                  playsAnimation: plays,
+                  onTap: playOnTap ?? openImage,
+                ),
+              ),
+            },
           ),
         ),
         if (message.body.isNotEmpty && !message.isSticker) ...[
@@ -107,28 +151,34 @@ class _VideoMessageContent extends StatelessWidget {
     this.bodyTrailingInset,
   });
 
-  void _open(BuildContext context) {
+  PlayableVideo? get _playable {
     final video = message.video;
     final source = message.fileSource;
     if (video == null || source == null) {
+      return null;
+    }
+    return PlayableVideo(
+      roomId: roomId,
+      source: source,
+      fileName: safeFileName(message.fileName),
+      mimeType: message.fileMimeType,
+      size: message.fileSize,
+      thumbnailSource: video.thumbnailSource,
+      blurhash: video.blurhash,
+      aspectRatio: video.aspectRatio,
+    );
+  }
+
+  void _open(BuildContext context) {
+    final playable = _playable;
+    if (playable == null) {
       return;
     }
     _MessageAudioPlaybackController.instance.stop();
     unawaited(
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (context) => VideoPlayerPage(
-            video: PlayableVideo(
-              roomId: roomId,
-              source: source,
-              fileName: safeFileName(message.fileName),
-              mimeType: message.fileMimeType,
-              size: message.fileSize,
-              thumbnailSource: video.thumbnailSource,
-              blurhash: video.blurhash,
-              aspectRatio: video.aspectRatio,
-            ),
-          ),
+          builder: (context) => VideoPlayerPage(video: playable),
         ),
       ),
     );
@@ -144,6 +194,16 @@ class _VideoMessageContent extends StatelessWidget {
         ? colorScheme.onSurface
         : colorScheme.surface;
     final overlayBackground = colorScheme.scrim.withValues(alpha: 0.55);
+    final loopsInline = MediaAutoplay.loopsInline(message);
+    final autoplays = _autoplaysAnimations(context);
+    final still = VideoThumbnail(
+      roomId: roomId,
+      thumbnailSource: video.thumbnailSource,
+      blurhash: video.blurhash,
+      width: size.width,
+      height: size.height,
+      borderRadius: borderRadius,
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -161,14 +221,16 @@ class _VideoMessageContent extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  VideoThumbnail(
-                    roomId: roomId,
-                    thumbnailSource: video.thumbnailSource,
-                    blurhash: video.blurhash,
-                    width: size.width,
-                    height: size.height,
-                    borderRadius: borderRadius,
-                  ),
+                  if (loopsInline)
+                    ViewportVisibilityBuilder(
+                      builder: (context, isVisible) => InlineLoopingVideo(
+                        video: _playable!,
+                        plays: isVisible && autoplays,
+                        still: still,
+                      ),
+                    )
+                  else
+                    still,
                   Material(
                     type: MaterialType.transparency,
                     child: InkWell(
@@ -176,22 +238,14 @@ class _VideoMessageContent extends StatelessWidget {
                       child: Semantics(
                         button: true,
                         label: context.l10n.messageVideoPlay(fileName),
-                        child: Center(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: overlayBackground,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(10),
-                              child: Icon(
-                                Icons.play_arrow_rounded,
-                                size: 32,
-                                color: overlayForeground,
+                        child: loopsInline && autoplays
+                            ? const SizedBox.expand()
+                            : Center(
+                                child: _PlayBadge(
+                                  foreground: overlayForeground,
+                                  background: overlayBackground,
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
                       ),
                     ),
                   ),
@@ -247,6 +301,91 @@ class _VideoMessageContent extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Whether GIFs, animated images and short videos play in the timeline on
+/// their own: the user's setting, held back by the system's reduce-motion
+/// setting.
+bool _autoplaysAnimations(BuildContext context) =>
+    (AppSettingsScope.maybeOf(context)?.autoplayAnimations ?? true) &&
+    !MediaQuery.disableAnimationsOf(context);
+
+/// Plays an animated image while it is on screen, if animations play on
+/// their own (see [_autoplaysAnimations]). Otherwise holds its first frame
+/// under a play badge; a tap plays it, even under reduce motion, and a
+/// further tap does what tapping the image does.
+class _AnimationAutoplay extends StatefulWidget {
+  final Widget Function(
+    BuildContext context,
+    bool plays,
+    VoidCallback? playOnTap,
+  )
+  builder;
+
+  const _AnimationAutoplay({required this.builder});
+
+  @override
+  State<_AnimationAutoplay> createState() => _AnimationAutoplayState();
+}
+
+class _AnimationAutoplayState extends State<_AnimationAutoplay> {
+  bool _isPlayRequested = false;
+
+  void _play() => setState(() => _isPlayRequested = true);
+
+  @override
+  Widget build(BuildContext context) {
+    final isHeld = !_isPlayRequested && !_autoplaysAnimations(context);
+    return ViewportVisibilityBuilder(
+      builder: (context, isVisible) {
+        final image = widget.builder(
+          context,
+          isVisible && !isHeld,
+          isHeld ? _play : null,
+        );
+        if (!isHeld) {
+          return image;
+        }
+        final colorScheme = Theme.of(context).colorScheme;
+        return Semantics(
+          button: true,
+          label: context.l10n.messageAnimationPlay,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              image,
+              IgnorePointer(
+                child: _PlayBadge(
+                  foreground: colorScheme.brightness == Brightness.dark
+                      ? colorScheme.onSurface
+                      : colorScheme.surface,
+                  background: colorScheme.scrim.withValues(alpha: 0.55),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PlayBadge extends StatelessWidget {
+  final Color foreground;
+  final Color background;
+
+  const _PlayBadge({required this.foreground, required this.background});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(color: background, shape: BoxShape.circle),
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Icon(Icons.play_arrow_rounded, size: 32, color: foreground),
+      ),
     );
   }
 }

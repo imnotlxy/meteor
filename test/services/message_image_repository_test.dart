@@ -5,7 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
-typedef _FetchCall = ({int width, bool original, Completer<Uint8List?> result});
+typedef _FetchCall = ({
+  int width,
+  bool original,
+  bool animated,
+  Completer<Uint8List?> result,
+});
 
 void main() {
   const roomId = '!r:localhost';
@@ -25,10 +30,16 @@ void main() {
           required width,
           required height,
           required original,
+          required animated,
           required refetch,
         }) {
           final result = Completer<Uint8List?>();
-          calls.add((width: width, original: original, result: result));
+          calls.add((
+            width: width,
+            original: original,
+            animated: animated,
+            result: result,
+          ));
           return result.future;
         };
   });
@@ -165,6 +176,39 @@ void main() {
       expect(repository.cachedBytesFor(key, minLongSide: 100), bytesOf(3));
       unawaited(request(2048, original: true));
       expect(calls, hasLength(3));
+    },
+  );
+
+  test(
+    'an animated thumbnail is cached apart from the still one of its size',
+    () async {
+      unawaited(request(100));
+      calls.single.result.complete(bytesOf(3));
+      await Future<void>.delayed(Duration.zero);
+
+      unawaited(
+        repository.request(
+          roomId: roomId,
+          imageSource: source,
+          imageThumbnailSource: null,
+          width: 100,
+          height: 100,
+          animated: true,
+        ),
+      );
+
+      expect(calls, hasLength(2));
+      expect(calls.last.animated, isTrue);
+      expect(calls.first.animated, isFalse);
+      calls.last.result.complete(bytesOf(5));
+      await Future<void>.delayed(Duration.zero);
+      final animatedKey = repository.buildKey(roomId, source, animated: true);
+      expect(animatedKey, isNot(key));
+      expect(
+        repository.cachedBytesFor(animatedKey, minLongSide: 100),
+        bytesOf(5),
+      );
+      expect(repository.cachedBytesFor(key, minLongSide: 100), bytesOf(3));
     },
   );
 }

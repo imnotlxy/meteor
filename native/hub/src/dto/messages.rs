@@ -145,6 +145,9 @@ pub struct ChatMessageData {
     pub image_file_name: Option<String>,
     pub image_mime_type: Option<String>,
     pub image_size: Option<u64>,
+    /// MSC4230: whether the sender says the image is animated; `None` when
+    /// it did not say, which leaves it to the mimetype.
+    pub image_is_animated: Option<bool>,
     /// `m.sticker` events reuse the image fields but render without a bubble.
     pub is_sticker: bool,
     /// MSC4193: the image or video must stay hidden until the user reveals it.
@@ -219,6 +222,9 @@ pub struct ChatVideoData {
     /// Lets the timeline size the video's place before its frame loads.
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Marked by the sender as a GIF-like clip meant to loop silently, as
+    /// bridges mark the videos they convert from GIFs.
+    pub loops: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -422,6 +428,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         image_file_name: None,
         image_mime_type: None,
         image_size: None,
+        image_is_animated: None,
         is_sticker: false,
         is_spoiler: false,
         spoiler_reason: None,

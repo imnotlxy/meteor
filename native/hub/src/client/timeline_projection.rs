@@ -2,6 +2,7 @@
 
 use super::{
     blurhash::{media_blurhash, valid_blurhash},
+    media_animation::media_animation_hints,
     message_content::{
         MediaPreviewHints, VisualMedia, custom_formatted_body, duration_millis_u32,
         media_source_json, room_preview_from_msgtype, sticker_preview, visual_media,
@@ -264,9 +265,26 @@ pub(super) fn timeline_item_to_chat_message(
         (_, Some(sticker)) => valid_blurhash(sticker.content().info.blurhash.as_deref()),
         _ => None,
     };
-    let video = media
+    let animation_hints = media.as_ref().map(|_| {
+        media_animation_hints(
+            event
+                .latest_edit_json()
+                .into_iter()
+                .chain(event.original_json()),
+        )
+    });
+    let image_is_animated = media
         .as_ref()
-        .and_then(|media| video_data(media, blurhash.clone()));
+        .filter(|media| media.kind == RoomMediaKind::Image)
+        .and(animation_hints)
+        .and_then(|hints| hints.is_animated);
+    let video = media.as_ref().and_then(|media| {
+        video_data(
+            media,
+            blurhash.clone(),
+            animation_hints.is_some_and(|hints| hints.loops),
+        )
+    });
 
     let preview = chat_message_preview(
         content,
@@ -307,6 +325,7 @@ pub(super) fn timeline_item_to_chat_message(
             .as_ref()
             .and_then(|image| image.mime_type.clone()),
         image_size: image_preview.and_then(|image| image.size),
+        image_is_animated,
         is_sticker,
         is_spoiler: media_spoiler.is_some(),
         spoiler_reason: media_spoiler.and_then(|spoiler| spoiler.reason),
@@ -399,13 +418,18 @@ fn message_content_kind(msgtype: &MessageType) -> Option<MessageContentKind> {
     }
 }
 
-fn video_data(media: &VisualMedia<'_>, blurhash: Option<String>) -> Option<ChatVideoData> {
+fn video_data(
+    media: &VisualMedia<'_>,
+    blurhash: Option<String>,
+    loops: bool,
+) -> Option<ChatVideoData> {
     (media.kind == RoomMediaKind::Video).then(|| ChatVideoData {
         thumbnail_source: media.thumbnail_source.and_then(media_source_json),
         blurhash,
         duration_millis: media.duration_millis,
         width: media.width,
         height: media.height,
+        loops,
     })
 }
 
@@ -1085,14 +1109,16 @@ mod tests {
             "xyz.amorgan.blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
         }));
         assert_eq!(
-            visual_media(&msgtype)
-                .and_then(|media| { video_data(&media, media_blurhash([], media.info_blurhash)) }),
+            visual_media(&msgtype).and_then(|media| {
+                video_data(&media, media_blurhash([], media.info_blurhash), false)
+            }),
             Some(ChatVideoData {
                 thumbnail_source: Some(r#"{"url":"mxc://localhost/still"}"#.to_owned()),
                 blurhash: Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".to_owned()),
                 duration_millis: Some(83_000),
                 width: Some(1280),
                 height: Some(720),
+                loops: false,
             })
         );
     }
@@ -1128,7 +1154,7 @@ mod tests {
             panic!("the msgtype should parse");
         };
         assert_eq!(
-            visual_media(&msgtype).and_then(|media| video_data(&media, None)),
+            visual_media(&msgtype).and_then(|media| video_data(&media, None, false)),
             None
         );
     }

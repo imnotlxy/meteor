@@ -901,6 +901,7 @@ fn cache_request(source: MediaSource, root: PathBuf) -> CacheRequest<'static> {
         session: None,
         port: None,
         budget: 1024 * 1024 * 1024,
+        size_limit: None,
     }
 }
 
@@ -1159,6 +1160,66 @@ async fn a_file_larger_than_the_cache_is_not_cached() {
         Some(ErrorCode::TooLarge)
     );
     assert!(cached_files(&dir.join("cache")).is_empty());
+}
+
+#[tokio::test]
+async fn a_size_limit_stops_a_download_whatever_its_sender_declared() {
+    let content = test_content(64 * 1024);
+    for body in [
+        Body::Paced {
+            chunk: 8 * 1024,
+            pause: Duration::from_millis(1),
+        },
+        Body::Unsized {
+            chunk: 8 * 1024,
+            pause: Duration::from_millis(1),
+        },
+    ] {
+        let sized = matches!(body, Body::Paced { .. });
+        let client = Arc::new(media_client(content.clone(), body).await);
+        let dir = scratch_dir(if sized {
+            "cache-limit-sized"
+        } else {
+            "cache-limit-unsized"
+        });
+        let limited = || CacheRequest {
+            declared_size: Some(1024),
+            size_limit: Some(16 * 1024),
+            ..cache_request(plain_source(), dir.join("cache"))
+        };
+        let largest = Arc::new(AtomicU64::new(0));
+        let seen = largest.clone();
+
+        let stopped = cached_file(client.clone(), limited(), move |transferred, _| {
+            seen.fetch_max(transferred, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(
+            stopped.err().map(|error| error.code),
+            Some(ErrorCode::TooLarge)
+        );
+        assert!(cached_files(&dir.join("cache")).is_empty());
+        if sized {
+            assert_eq!(
+                largest.load(Ordering::SeqCst),
+                0,
+                "a body known to be too large is refused before any of it arrives"
+            );
+        }
+
+        let unlimited = cached_file(
+            client,
+            CacheRequest {
+                size_limit: None,
+                ..limited()
+            },
+            |_, _| {},
+        )
+        .await
+        .unwrap_or_else(|error| panic!("a request without the limit should succeed: {error}"));
+        release_media_file(unlimited.lease);
+        assert_eq!(std::fs::read(&unlimited.path).ok(), Some(content.clone()));
+    }
 }
 
 const REFRESHED_TOKEN: &str = "refreshed";

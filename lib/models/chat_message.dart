@@ -160,12 +160,17 @@ class ChatMessageVideo {
   final int? width;
   final int? height;
 
+  /// Marked by the sender as a GIF-like clip meant to loop silently, as
+  /// bridges mark the videos they convert from GIFs.
+  final bool loops;
+
   const ChatMessageVideo({
     this.thumbnailSource,
     this.blurhash,
     this.duration,
     this.width,
     this.height,
+    this.loops = false,
   });
 
   /// Width over height, when the sender gave both.
@@ -188,6 +193,7 @@ class ChatMessageVideo {
           : Duration(milliseconds: durationMillis),
       width: json.integerOrNull('width'),
       height: json.integerOrNull('height'),
+      loops: json.boolean('loops'),
     );
   }
 }
@@ -337,6 +343,10 @@ class ChatMessage {
   final String? imageFileName;
   final String? imageMimeType;
   final int? imageSize;
+
+  /// MSC4230: whether the sender says the image is animated; null when it
+  /// did not say, which leaves it to [imageMimeType].
+  final bool? imageIsAnimated;
 
   /// An `m.sticker` event: [body] is its alt text, not a caption.
   final bool isSticker;
@@ -558,6 +568,7 @@ class ChatMessage {
     this.imageFileName,
     this.imageMimeType,
     this.imageSize,
+    this.imageIsAnimated,
     this.isSticker = false,
     this.isSpoiler = false,
     this.spoilerReason,
@@ -625,6 +636,7 @@ class ChatMessage {
       imageFileName: json.stringOrNull('imageFileName'),
       imageMimeType: json.stringOrNull('imageMimeType'),
       imageSize: json.integerOrNull('imageSize'),
+      imageIsAnimated: json.booleanOrNull('imageIsAnimated'),
       isSticker: json.boolean('isSticker'),
       isSpoiler: json.boolean('isSpoiler'),
       spoilerReason: json.stringOrNull('spoilerReason'),

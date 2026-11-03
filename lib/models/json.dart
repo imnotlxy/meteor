@@ -8,6 +8,8 @@ extension JsonMapReading on JsonMap {
 
   bool boolean(String key) => this[key] as bool;
 
+  bool? booleanOrNull(String key) => this[key] as bool?;
+
   int integer(String key) => this[key] as int;
 
   int? integerOrNull(String key) => this[key] as int?;

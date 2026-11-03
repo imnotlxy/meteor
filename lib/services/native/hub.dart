@@ -724,6 +724,7 @@ abstract final class Hub {
     required int width,
     required int height,
     bool original = false,
+    bool animated = false,
     bool refetch = false,
   }) => _bytes('message_image', {
     'roomId': roomId,
@@ -732,6 +733,7 @@ abstract final class Hub {
     'width': width,
     'height': height,
     'original': original,
+    'animated': animated,
     'refetch': refetch,
   });
 
@@ -757,13 +759,16 @@ abstract final class Hub {
   /// fetching it first unless it is cached. The cache keeps the copy until
   /// the lease is released, which the caller does once its player is done
   /// with it. Progress arrives on [HubEvents.mediaFileProgress]. [fileName]
-  /// and [mimeType] give the copy the extension some players go by.
+  /// and [mimeType] give the copy the extension some players go by. A file
+  /// turning out larger than [maxBytes], whatever [declaredSize] said, is
+  /// not fetched further and throws [HubErrorCode.tooLarge].
   static Future<MediaFileLease> mediaFile({
     required String roomId,
     required String mediaSource,
     String? fileName,
     String? mimeType,
     int? declaredSize,
+    int? maxBytes,
   }) async {
     final result = await _run('message_media_file', {
       'roomId': roomId,
@@ -771,6 +776,7 @@ abstract final class Hub {
       'fileName': ?fileName,
       'mimeType': ?mimeType,
       'declaredSize': ?declaredSize,
+      'maxBytes': ?maxBytes,
     });
     final json = result.value as JsonMap;
     final lease = json.integer('lease');

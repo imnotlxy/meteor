@@ -3,12 +3,17 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/keyed_listeners.dart';
+import 'package:meteor/services/media_autoplay.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/blurhash_placeholder.dart';
+import 'package:meteor/widgets/display_sized_image.dart';
 
 /// A message's picture, from timeline bubbles down to room list thumbnails.
 /// While the bytes load it shows the event's blurhash, if any, and crossfades
-/// to the image once it is decoded.
+/// to the image once it is decoded. Whatever copy the shared cache holds,
+/// such as an original the gallery fetched, is decoded at the size shown,
+/// and moves only as [MessageImagePreview.copy] and
+/// [MessageImagePreview.playsAnimation] say.
 class MessageImagePreview extends StatefulWidget {
   final String roomId;
   final String imageSource;
@@ -23,6 +28,19 @@ class MessageImagePreview extends StatefulWidget {
   /// animation, and drawn without a backdrop once loaded so transparent
   /// stickers float freely.
   final bool isSticker;
+
+  /// Which copy of a non-sticker image to fetch, see [MediaAutoplay]. A
+  /// [TimelineImageCopy.thumbnail] stands still even when the cache holds
+  /// an animated original for the same image; [TimelineImageCopy.none]
+  /// fetches nothing and shows only a copy cached already, standing still.
+  final TimelineImageCopy copy;
+
+  /// Whether an animated sticker or animated copy (see [copy]) moves; when
+  /// not, it holds its current frame, or its first one if it has not moved
+  /// yet. For animated copies it overrides the system's reduce-motion
+  /// setting, so a caller can play an animation the user asked for;
+  /// stickers keep following it.
+  final bool playsAnimation;
   final String? semanticLabel;
   final VoidCallback? onTap;
 
@@ -41,6 +59,8 @@ class MessageImagePreview extends StatefulWidget {
     required this.borderRadius,
     this.fit = BoxFit.contain,
     this.isSticker = false,
+    this.copy = TimelineImageCopy.thumbnail,
+    this.playsAnimation = true,
     this.semanticLabel,
     this.onTap,
     this.retriesOnTap = false,
@@ -77,6 +97,7 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     if (oldWidget.roomId != widget.roomId ||
         oldWidget.imageSource != widget.imageSource ||
         oldWidget.imageThumbnailSource != widget.imageThumbnailSource ||
+        oldWidget.copy != widget.copy ||
         oldWidget.width != widget.width ||
         oldWidget.height != widget.height) {
       _syncImageRequest();
@@ -89,8 +110,15 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     super.dispose();
   }
 
+  TimelineImageCopy get _copy =>
+      widget.isSticker ? TimelineImageCopy.original : widget.copy;
+
   void _syncImageRequest() {
-    final key = _repository.buildKey(widget.roomId, widget.imageSource);
+    final key = _repository.buildKey(
+      widget.roomId,
+      widget.imageSource,
+      animated: _copy == TimelineImageCopy.animatedThumbnail,
+    );
     if (_activeKey != key) {
       _subscription?.cancel();
       _activeKey = key;
@@ -104,12 +132,15 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     final height = widget.height.ceil();
     _bytes = _repository.bestAvailableBytesFor(key) ?? _bytes;
     _isUnavailable = _repository.isUnavailable(key);
+    if (_copy == TimelineImageCopy.none) {
+      return;
+    }
     // A smaller copy, e.g. a room list thumbnail, only stands in until one
     // large enough for this box arrives.
     if (_repository.cachedBytesFor(
           key,
           minLongSide: math.max(width, height),
-          original: widget.isSticker,
+          original: _copy == TimelineImageCopy.original,
         ) !=
         null) {
       return;
@@ -124,7 +155,8 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
       imageThumbnailSource: widget.imageThumbnailSource,
       width: widget.width.ceil(),
       height: widget.height.ceil(),
-      original: widget.isSticker,
+      original: _copy == TimelineImageCopy.original,
+      animated: _copy == TimelineImageCopy.animatedThumbnail,
       retryIfFailed: retryIfFailed,
     );
   }
@@ -218,25 +250,58 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
               children: [
                 if (bytes == null || _revealsOnLoad) placeholder,
                 if (bytes != null)
-                  Image.memory(
-                    bytes,
-                    fit: widget.fit,
-                    gaplessPlayback: true,
-                    semanticLabel: widget.semanticLabel,
-                    frameBuilder: _revealsOnLoad ? _buildRevealingFrame : null,
-                    errorBuilder: (context, error, stackTrace) {
-                      _reportUndecodable(bytes);
-                      return Icon(
-                        Icons.broken_image_outlined,
-                        color: colorScheme.onSurfaceVariant,
-                      );
-                    },
+                  _withAnimationPlayback(
+                    context,
+                    Image(
+                      image: _imageProvider(context, bytes),
+                      fit: widget.fit,
+                      gaplessPlayback: true,
+                      semanticLabel: widget.semanticLabel,
+                      frameBuilder: _revealsOnLoad
+                          ? _buildRevealingFrame
+                          : null,
+                      errorBuilder: (context, error, stackTrace) {
+                        _reportUndecodable(bytes);
+                        return Icon(
+                          Icons.broken_image_outlined,
+                          color: colorScheme.onSurfaceVariant,
+                        );
+                      },
+                    ),
                   ),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  bool _movesIn(BuildContext context) => switch (_copy) {
+    TimelineImageCopy.thumbnail || TimelineImageCopy.none => false,
+    TimelineImageCopy.original || TimelineImageCopy.animatedThumbnail =>
+      widget.playsAnimation &&
+          (!widget.isSticker ||
+              !(MediaQuery.maybeDisableAnimationsOf(context) ?? false)),
+  };
+
+  /// [Image] pauses animations under a disabled [TickerMode] too, but that
+  /// would also hold the fade-in of [_buildRevealingFrame]; the
+  /// reduce-motion flag pauses only the image's own frames.
+  Widget _withAnimationPlayback(BuildContext context, Widget image) =>
+      MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(disableAnimations: !_movesIn(context)),
+        child: image,
+      );
+
+  ImageProvider _imageProvider(BuildContext context, Uint8List bytes) {
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    return DisplaySizedImage(
+      bytes,
+      width: (widget.width * pixelRatio).ceil(),
+      height: (widget.height * pixelRatio).ceil(),
+      fit: widget.fit,
     );
   }
 
