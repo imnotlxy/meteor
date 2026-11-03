@@ -1600,6 +1600,7 @@ dependencies = [
  "eyeball",
  "eyeball-im",
  "futures-util",
+ "http",
  "image",
  "libsqlite3-sys",
  "matrix-sdk",
