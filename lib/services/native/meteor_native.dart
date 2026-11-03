@@ -83,6 +83,10 @@ class MeteorNative {
 
   int snapshotLen(Pointer<Void> snapshot) => _meteorSnapshotLen(snapshot);
 
+  /// -1 when the snapshot has no read marker.
+  int snapshotReadMarkerIndex(Pointer<Void> snapshot) =>
+      _meteorSnapshotReadMarkerIndex(snapshot);
+
   int snapshotItemRevision(Pointer<Void> snapshot, int index) =>
       _meteorSnapshotItemRevision(snapshot, index);
 
@@ -213,6 +217,12 @@ external int _meteorSnapshotRevision(Pointer<Void> snapshot);
   isLeaf: true,
 )
 external int _meteorSnapshotLen(Pointer<Void> snapshot);
+
+@Native<Int64 Function(Pointer<Void>)>(
+  symbol: 'meteor_snapshot_read_marker_index',
+  isLeaf: true,
+)
+external int _meteorSnapshotReadMarkerIndex(Pointer<Void> snapshot);
 
 @Native<Uint64 Function(Pointer<Void>, Uint32)>(
   symbol: 'meteor_snapshot_item_revision',

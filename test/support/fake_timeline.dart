@@ -18,9 +18,13 @@ class FakeTimeline implements ChatTimelineSource {
     this.onLoadPrevious,
     this.onLoadNext,
     this.onFetchReplyDetails,
+    this.readMarkerMessageId,
   });
 
   List<ChatMessage> messages;
+
+  @override
+  String? readMarkerMessageId;
 
   @override
   final String? focusedEventId;

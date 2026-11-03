@@ -29,6 +29,9 @@ static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 pub struct TimelineSnapshot {
     pub revision: u64,
     pub items: Vec<Arc<SnapshotItem>>,
+    /// The index in `items` of the oldest unread message, which the SDK's
+    /// `m.fully_read` marker precedes.
+    pub read_marker_index: Option<usize>,
 }
 
 pub struct SnapshotItem {
@@ -76,12 +79,14 @@ pub(super) fn clear() {
 /// Mutable working copy owned by a room's timeline task.
 pub(super) struct SnapshotItems {
     items: Vec<Arc<SnapshotItem>>,
+    read_marker_index: Option<usize>,
 }
 
 impl SnapshotItems {
     pub(super) fn from_messages(messages: &[ChatMessageData]) -> Self {
         Self {
             items: messages.iter().map(encode_item).collect(),
+            read_marker_index: None,
         }
     }
 
@@ -92,6 +97,7 @@ impl SnapshotItems {
             items: current(timeline_key)
                 .map(|snapshot| snapshot.items.clone())
                 .unwrap_or_default(),
+            read_marker_index: None,
         };
         items.reset(messages);
         items
@@ -122,6 +128,14 @@ impl SnapshotItems {
         }
     }
 
+    /// Moves the read marker in front of the item at `index`. Returns whether
+    /// it moved, which only takes publishing to show.
+    pub(super) fn set_read_marker(&mut self, index: Option<usize>) -> bool {
+        let moved = self.read_marker_index != index;
+        self.read_marker_index = index;
+        moved
+    }
+
     /// Stores the current items as the timeline's snapshot and notifies Dart,
     /// first that the timeline was `replaced` if so, unless it is `closed`.
     /// That is checked under the lock [`remove`] takes, and Dart is notified
@@ -131,6 +145,7 @@ impl SnapshotItems {
         let snapshot = Arc::new(TimelineSnapshot {
             revision: next_revision(),
             items: self.items.clone(),
+            read_marker_index: self.read_marker_index,
         });
         let revision = snapshot.revision;
         let mut snapshots = write_snapshots();

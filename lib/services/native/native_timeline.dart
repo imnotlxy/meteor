@@ -41,6 +41,11 @@ abstract interface class ChatTimelineSource {
   /// Returns `null` until the timeline has been loaded.
   List<ChatMessage>? readMessages();
 
+  /// The id of the oldest unread message, which the `m.fully_read` marker
+  /// precedes, in what [readMessages] returned last; `null` when every
+  /// message there is read.
+  String? get readMarkerMessageId;
+
   void dispose();
 }
 
@@ -75,6 +80,9 @@ class NativeTimeline implements ChatTimelineSource {
   final String? focusedEventId;
   final NativeUtf8 _keyUtf8;
   bool _opened = false;
+
+  @override
+  String? readMarkerMessageId;
 
   /// Decoded messages by item revision per timeline key, least recently read
   /// first. Rust keeps a room's main timeline after its view closes, and
@@ -191,6 +199,10 @@ class NativeTimeline implements ChatTimelineSource {
       if (_decodedByKey.length > _maxRetainedDecodes) {
         _decodedByKey.remove(_decodedByKey.keys.first);
       }
+      final readMarkerIndex = native.snapshotReadMarkerIndex(snapshot);
+      readMarkerMessageId = readMarkerIndex >= 0 && readMarkerIndex < length
+          ? messages[readMarkerIndex].id
+          : null;
       return messages;
     } finally {
       native.snapshotRelease(snapshot);

@@ -5,7 +5,7 @@ use super::{
     RoomTimelineState, ShownMessages, TimelineTarget,
     decryption::{download_missing_room_keys, timeline_items_to_unable_to_decrypt_session_ids},
     diffs::{
-        MessageProjection, apply_timeline_diffs, timeline_diff_items,
+        MessageProjection, apply_timeline_diffs, read_marker_message_index, timeline_diff_items,
         timeline_items_to_chat_messages,
     },
     reconnect::{
@@ -177,6 +177,16 @@ fn update_snapshot(
     !diffs.is_empty()
 }
 
+/// Places the snapshot's read marker where `items` have it, behind the
+/// `prefix_len` carried messages. Returns whether it moved.
+fn update_read_marker(
+    snapshot_items: &mut SnapshotItems,
+    items: &[Arc<matrix_sdk_ui::timeline::TimelineItem>],
+    prefix_len: usize,
+) -> bool {
+    snapshot_items.set_read_marker(read_marker_message_index(items).map(|index| prefix_len + index))
+}
+
 /// Mirrors the timeline into `ChatMessageData` and publishes it as the
 /// snapshot of `target`'s key whenever it changes.
 pub(super) async fn track_timeline(
@@ -231,12 +241,15 @@ pub(super) async fn track_timeline(
             inherited_ids: &inherited_ids,
         },
     );
-    let initial_shown = ShownMessages::new(carried.prefix(&initial_messages), initial_messages);
+    let initial_prefix = carried.prefix(&initial_messages);
+    let initial_prefix_len = initial_prefix.len();
+    let initial_shown = ShownMessages::new(initial_prefix, initial_messages);
     let mut snapshot_items = if inherited_ids.is_empty() {
         SnapshotItems::from_messages(&initial_shown)
     } else {
         SnapshotItems::continuing(&key, &initial_shown)
     };
+    update_read_marker(&mut snapshot_items, &items, initial_prefix_len);
     snapshot_items.publish(&key, &closed, replaces);
     let messages = Arc::new(RwLock::new(initial_shown));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
@@ -317,8 +330,10 @@ pub(super) async fn track_timeline(
                             &messages,
                             &[],
                         );
+                        let marker_moved =
+                            update_read_marker(&mut snapshot_items, &items, prefix.len());
                         shown.join(prefix, messages);
-                        changed
+                        changed || marker_moved
                     };
                     if changed {
                         snapshot_items.publish(&stream_key, &stream_closed, false);
@@ -396,8 +411,9 @@ pub(super) async fn track_timeline(
                     &messages,
                     &message_diffs,
                 );
+                let marker_moved = update_read_marker(&mut snapshot_items, &items, prefix.len());
                 shown.join(prefix, messages);
-                changed
+                changed || marker_moved
             };
             {
                 let mut unable_to_decrypt_session_ids =

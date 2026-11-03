@@ -125,6 +125,20 @@ pub unsafe extern "C" fn meteor_snapshot_len(snapshot: *const TimelineSnapshot) 
     unsafe { snapshot.as_ref() }.map_or(0, |snapshot| snapshot.items.len() as u32)
 }
 
+/// Returns the index of the oldest unread message, the first one after the
+/// `m.fully_read` marker, or -1 when the snapshot has no marker.
+///
+/// # Safety
+/// `snapshot` must come from `meteor_timeline_snapshot` and not yet be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_snapshot_read_marker_index(
+    snapshot: *const TimelineSnapshot,
+) -> i64 {
+    unsafe { snapshot.as_ref() }
+        .and_then(|snapshot| snapshot.read_marker_index)
+        .map_or(-1, |index| index as i64)
+}
+
 /// Returns the item's identity+version stamp, or 0 when out of range. Equal
 /// stamps guarantee byte-identical payloads, which lets Dart skip decoding.
 ///

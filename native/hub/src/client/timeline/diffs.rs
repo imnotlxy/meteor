@@ -3,7 +3,8 @@
 use super::reconnect::InheritedMessageIds;
 use crate::client::{
     timeline_projection::{
-        RoomMessagePermissions, timeline_item_is_visible_message, timeline_item_to_chat_message,
+        RoomMessagePermissions, timeline_item_is_read_marker, timeline_item_is_visible_message,
+        timeline_item_to_chat_message,
     },
     timeline_snapshot::MessageListDiff,
 };
@@ -210,6 +211,25 @@ pub(super) fn timeline_items_to_chat_messages(
         .collect()
 }
 
+/// The index among the shown `items`' messages of the first one after the
+/// read marker, i.e. the oldest unread message. `None` without a marker or
+/// when only hidden items follow it.
+pub(super) fn read_marker_message_index(items: &[Arc<TimelineItem>]) -> Option<usize> {
+    let mut messages_before = 0;
+    let mut passed_marker = false;
+    for item in items {
+        if timeline_item_is_visible_message(item) {
+            if passed_marker {
+                return Some(messages_before);
+            }
+            messages_before += 1;
+        } else if timeline_item_is_read_marker(item) {
+            passed_marker = true;
+        }
+    }
+    None
+}
+
 /// Room and timeline state every projected message depends on.
 pub(super) struct MessageProjection<'a> {
     pub(super) permissions: RoomMessagePermissions,
@@ -258,13 +278,14 @@ fn visible_message_count_before(
 mod tests {
     use super::{
         ChatMessageData, MessageListDiff, MessageProjection, apply_timeline_diffs,
-        timeline_items_to_chat_messages,
+        read_marker_message_index, timeline_items_to_chat_messages,
     };
     use crate::client::{
         pinned_messages::pinned_event_id_set,
-        test_homeserver::{ROOM_ID, synced_client, text_event},
-        timeline::reconnect::InheritedMessageIds,
-        timeline_projection::room_message_permissions,
+        test_homeserver::{ROOM_ID, synced_client, synced_client_with_ephemeral, text_event},
+        timeline::{reconnect::InheritedMessageIds, track_live_timeline_for_test},
+        timeline_projection::{room_message_permissions, timeline_item_is_read_marker},
+        timeline_snapshot,
     };
     use eyeball_im::VectorDiff;
     use matrix_sdk::ruma::RoomId;
@@ -355,6 +376,73 @@ mod tests {
                 "the emitted diffs left the projection"
             );
         }
+    }
+
+    const DAY_MILLIS: u64 = 24 * 60 * 60 * 1000;
+
+    /// Six messages of someone else, the last three a day after the first
+    /// three, with the user's read receipt on the third: the SDK puts its
+    /// read marker right after it, next to the day divider.
+    async fn room_read_up_to_the_third_message() -> matrix_sdk::Room {
+        let events = (0..6u64)
+            .map(|i| {
+                let mut event = text_event(
+                    &format!("${i}"),
+                    &format!("message {i}"),
+                    i / 3 * DAY_MILLIS + i,
+                );
+                event["sender"] = json!("@other:localhost");
+                event
+            })
+            .collect();
+        let receipt = json!({
+            "type": "m.receipt",
+            "content": { "$2": { "m.read": { "@me:localhost": { "ts": 2 } } } },
+        });
+        let client =
+            synced_client_with_ephemeral(events, vec![receipt], || json!({ "chunk": [] })).await;
+        match RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        {
+            Some(room) => room,
+            None => panic!("the synced room is missing"),
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_read_marker_points_past_hidden_items_at_the_oldest_unread_message() {
+        let room = room_read_up_to_the_third_message().await;
+        let Ok(timeline) = room.timeline_builder().build().await else {
+            panic!("building the timeline failed");
+        };
+        let (items, _stream) = timeline.subscribe().await;
+        let items = items.into_iter().collect::<Vec<_>>();
+        let Some(marker) = items
+            .iter()
+            .position(|item| timeline_item_is_read_marker(item))
+        else {
+            panic!("the timeline has no read marker");
+        };
+        assert!(items.iter().any(|item| item.is_date_divider()));
+
+        assert_eq!(read_marker_message_index(&items), Some(3));
+        assert_eq!(read_marker_message_index(&items[..=marker]), None);
+        assert_eq!(read_marker_message_index(&items[..marker]), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_published_snapshot_keeps_the_read_marker() {
+        let room = room_read_up_to_the_third_message().await;
+        let _room_timeline = track_live_timeline_for_test(&room).await;
+
+        let Some(snapshot) = timeline_snapshot::current(ROOM_ID) else {
+            panic!("no snapshot was published");
+        };
+        assert_eq!(snapshot.items.len(), 6);
+        assert_eq!(snapshot.read_marker_index, Some(3));
+        let oldest_unread = String::from_utf8_lossy(&snapshot.items[3].encoded);
+        assert!(oldest_unread.contains("message 3"));
     }
 
     fn replay(messages: &mut Vec<ChatMessageData>, diff: MessageListDiff) {

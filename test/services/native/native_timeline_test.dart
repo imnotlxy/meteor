@@ -61,6 +61,13 @@ class _FakeNative extends MeteorNative {
   @override
   int snapshotLen(Pointer<Void> snapshot) => _revisions(snapshot).length;
 
+  /// The index the snapshots report as the oldest unread message, by key.
+  final Map<String, int> readMarkerIndexByKey = {};
+
+  @override
+  int snapshotReadMarkerIndex(Pointer<Void> snapshot) =>
+      readMarkerIndexByKey[_openSnapshots[snapshot.address - 1]] ?? -1;
+
   @override
   int snapshotItemRevision(Pointer<Void> snapshot, int index) =>
       _revisions(snapshot)[index];
@@ -158,6 +165,21 @@ void main() {
     expect(native.decodedRevisions, [1, 2]);
     expect(reopened[0], same(first[0]));
     expect(reopened[1], same(first[1]));
+  });
+
+  test('names the message the read marker of the snapshot read precedes', () {
+    native.revisionsByKey['!a'] = [1, 2, 3];
+    final view = timeline('!a');
+    read(view);
+    expect(view.readMarkerMessageId, isNull);
+
+    native.readMarkerIndexByKey['!a'] = 1;
+    read(view);
+    expect(view.readMarkerMessageId, '\$event2');
+
+    native.readMarkerIndexByKey.remove('!a');
+    read(view);
+    expect(view.readMarkerMessageId, isNull);
   });
 
   test('decodes only the items whose revision changed', () {
