@@ -2,6 +2,7 @@
 
 use super::{
     devices::{password_auth, supports_password_auth},
+    room_creation::avatar_mime,
     session::{current_client, discard_invalidated_session},
 };
 use crate::dto::AccountInfoData;
@@ -87,13 +88,7 @@ pub async fn update_account_profile(
             if avatar_data.is_empty() {
                 return Err("Selected avatar is empty".into());
             }
-            let avatar_content_type = avatar_content_type
-                .as_deref()
-                .unwrap_or("image/jpeg")
-                .parse::<mime::Mime>()
-                .map_err(|error| {
-                    HubError::invalid(format!("Invalid avatar content type: {error}"))
-                })?;
+            let avatar_content_type = avatar_mime(avatar_content_type.as_deref())?;
             account
                 .upload_avatar(&avatar_content_type, avatar_data)
                 .await

@@ -273,7 +273,7 @@ pub async fn knock_discovered_room(
 /// meet the room's conditions, which a request to join can still get past.
 /// Any other failure, such as a lost connection, is reported as it is: the
 /// join may even have gone through.
-fn is_join_refusal(error: &matrix_sdk::Error) -> bool {
+pub(super) fn is_join_refusal(error: &matrix_sdk::Error) -> bool {
     use matrix_sdk::ruma::api::error::ErrorKind;
     matches!(
         error.client_api_error_kind(),

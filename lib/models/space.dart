@@ -1,5 +1,6 @@
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/services/native/hub.dart';
 
 enum SpaceRoomMembership { joined, invited, knocked, left, banned, none }
 
@@ -143,6 +144,36 @@ class SpaceRoomListSnapshot {
 }
 
 /// A joined room that can be left together with a space (`LeaveSpaceRoomData`).
+/// What adding rooms to a space did, mirrored from `AddRoomsToSpaceData`:
+/// each room is added on its own, so some may be listed while others failed.
+class AddRoomsToSpaceResult {
+  final List<String> addedRoomIds;
+  final List<String> failedRoomIds;
+
+  /// The first failure, if any.
+  final HubException? error;
+
+  const AddRoomsToSpaceResult({
+    required this.addedRoomIds,
+    required this.failedRoomIds,
+    this.error,
+  });
+
+  factory AddRoomsToSpaceResult.fromJson(JsonMap json) {
+    final failedRoomIds = json.stringList('failedRoomIds');
+    return AddRoomsToSpaceResult(
+      addedRoomIds: json.stringList('addedRoomIds'),
+      failedRoomIds: failedRoomIds,
+      error: failedRoomIds.isEmpty
+          ? null
+          : HubException(
+              json.stringOrNull('errorDetails') ?? 'Adding rooms failed',
+              code: HubErrorCode.fromWire(json.stringOrNull('errorCode')),
+            ),
+    );
+  }
+}
+
 class LeaveSpaceRoom {
   final SpaceRoom room;
 

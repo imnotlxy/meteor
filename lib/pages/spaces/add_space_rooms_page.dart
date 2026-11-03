@@ -95,20 +95,41 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
   Future<void> _addSelected() async {
     setState(() => _isAdding = true);
     try {
-      await Hub.addRoomsToSpace(widget.space.roomId, _selectedIds.toList());
-      if (mounted) {
+      final result = await Hub.addRoomsToSpace(
+        widget.space.roomId,
+        _selectedIds.toList(),
+      );
+      if (!mounted) return;
+      final error = result.error;
+      if (error == null) {
         Navigator.of(context).pop(true);
+        return;
       }
+      // Only the rooms that failed stay selected, so retrying does not add
+      // the others again.
+      final added = result.addedRoomIds.toSet();
+      setState(() {
+        _isAdding = false;
+        _selectedIds.removeAll(added);
+        _candidates = _candidates
+            ?.where((room) => !added.contains(room.id))
+            .toList(growable: false);
+      });
+      _showAddFailure(error);
     } on HubException catch (error) {
       if (!mounted) return;
       setState(() => _isAdding = false);
-      showHubErrorSnackBar(
-        context,
-        context.l10n.spaceAddRoomsFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      _showAddFailure(error);
     }
+  }
+
+  void _showAddFailure(HubException error) {
+    showHubErrorSnackBar(
+      context,
+      context.l10n.spaceAddRoomsFailed,
+      error,
+      kind: ErrorVisibility.essential,
+    );
   }
 
   @override

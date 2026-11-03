@@ -70,6 +70,17 @@ pub struct SpaceRoomListData {
     pub can_manage_children: bool,
 }
 
+/// What adding rooms to a space did. Each room is added on its own, so some
+/// may be listed while others failed; the error is that of the first failure.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AddRoomsToSpaceData {
+    pub added_room_ids: Vec<String>,
+    pub failed_room_ids: Vec<String>,
+    pub error_code: Option<crate::error::ErrorCode>,
+    pub error_details: Option<String>,
+}
+
 /// A joined room that would be left together with a space.
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]

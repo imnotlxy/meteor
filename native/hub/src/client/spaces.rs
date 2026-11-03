@@ -3,6 +3,8 @@
 //! them, joining children and leaving a space together with its rooms.
 
 use super::{
+    discovery::is_join_refusal,
+    room_creation::{avatar_mime, directory_visibility, normalize_alias_localpart, room_preset},
     room_upgrades::room_version_links,
     rooms::push_room_list_update_for_client,
     session::{check_issuing_session, current_client},
@@ -11,8 +13,8 @@ use super::{
     timeline::remove_room_timeline,
 };
 use crate::dto::{
-    JoinSpaceRoomOutcomeData, LeaveSpaceRoomData, SpaceJoinActionData, SpaceJoinRuleData,
-    SpaceRoomData, SpaceRoomListData, SpaceRoomMembershipData,
+    AddRoomsToSpaceData, JoinSpaceRoomOutcomeData, LeaveSpaceRoomData, SpaceJoinActionData,
+    SpaceJoinRuleData, SpaceRoomData, SpaceRoomListData, SpaceRoomMembershipData,
 };
 use crate::error::{HubError, HubResult};
 use futures_util::StreamExt;
@@ -20,12 +22,9 @@ use matrix_sdk::{
     Client, Room, RoomState,
     ruma::{
         Int, OwnedRoomOrAliasId, OwnedServerName, RoomId,
-        api::client::room::{
-            Visibility,
-            create_room::{
-                RoomPowerLevelsContentOverride,
-                v3::{CreationContent, Request as CreateRoomRequest, RoomPreset},
-            },
+        api::client::room::create_room::{
+            RoomPowerLevelsContentOverride,
+            v3::{CreationContent, Request as CreateRoomRequest},
         },
         events::{
             AnyInitialStateEvent, InitialStateEvent, StateEventType,
@@ -322,17 +321,10 @@ pub async fn create_space(
         .filter(|topic| !topic.is_empty());
     request.room_alias_name = alias_localpart
         .filter(|_| is_public)
+        .as_deref()
         .and_then(normalize_alias_localpart);
-    request.preset = Some(if is_public {
-        RoomPreset::PublicChat
-    } else {
-        RoomPreset::PrivateChat
-    });
-    request.visibility = if is_public {
-        Visibility::Public
-    } else {
-        Visibility::Private
-    };
+    request.preset = Some(room_preset(is_public));
+    request.visibility = directory_visibility(is_public);
     let mut creation_content = CreationContent::new();
     creation_content.room_type = Some(RoomType::Space);
     request.creation_content = Some(raw(&creation_content)?);
@@ -346,11 +338,7 @@ pub async fn create_space(
         );
     }
     if !avatar_data.is_empty() {
-        let content_type = avatar_content_type
-            .as_deref()
-            .unwrap_or("image/jpeg")
-            .parse::<mime::Mime>()
-            .map_err(|error| HubError::invalid(format!("Invalid avatar content type: {error}")))?;
+        let content_type = avatar_mime(avatar_content_type.as_deref())?;
         let upload = client
             .media()
             .upload(&content_type, avatar_data, None)
@@ -382,35 +370,53 @@ fn raw<T: serde::Serialize>(value: &T) -> HubResult<Raw<T>> {
     Raw::new(value).map_err(|error| HubError::invalid(format!("Invalid request: {error}")))
 }
 
-fn normalize_alias_localpart(alias: String) -> Option<String> {
-    let localpart = alias
-        .trim()
-        .trim_start_matches('#')
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim();
-    (!localpart.is_empty()).then(|| localpart.to_owned())
-}
-
 /// Adds joined rooms (or subspaces) to a space as `m.space.child`, and points
 /// each child back with `m.space.parent` where the user may set it.
-pub async fn add_rooms_to_space(space_id: &str, room_ids: Vec<String>) -> HubResult<()> {
+pub async fn add_rooms_to_space(
+    space_id: &str,
+    room_ids: Vec<String>,
+) -> HubResult<AddRoomsToSpaceData> {
     let client = current_client().await?;
+    let result = add_rooms_to_space_with(&client, space_id, room_ids).await;
+    refresh_space_after_change(&client, space_id).await;
+    result
+}
+
+/// A room that cannot be added, even for an invalid id, does not keep the
+/// others out: each child is a state event of its own, so there is nothing
+/// to roll back, and the user only has to retry the ones that failed.
+async fn add_rooms_to_space_with(
+    client: &Client,
+    space_id: &str,
+    room_ids: Vec<String>,
+) -> HubResult<AddRoomsToSpaceData> {
     let space = client
         .get_room(&parse_room_id(space_id)?)
         .ok_or_else(|| HubError::not_found("Space not found"))?;
 
-    let mut first_error = None;
+    let mut first_error: Option<HubError> = None;
+    let mut added_room_ids = Vec::new();
+    let mut failed_room_ids = Vec::new();
     for room_id in room_ids {
-        let child_id = parse_room_id(&room_id)?;
-        if let Err(error) = add_existing_child(&client, &space, &child_id).await {
-            first_error.get_or_insert(error);
+        let added = match parse_room_id(&room_id) {
+            Ok(child_id) => add_existing_child(client, &space, &child_id).await,
+            Err(error) => Err(error),
+        };
+        match added {
+            Ok(()) => added_room_ids.push(room_id),
+            Err(error) => {
+                first_error.get_or_insert(error);
+                failed_room_ids.push(room_id);
+            }
         }
     }
 
-    refresh_space_after_change(&client, space_id).await;
-    first_error.map_or(Ok(()), Err)
+    Ok(AddRoomsToSpaceData {
+        added_room_ids,
+        failed_room_ids,
+        error_code: first_error.as_ref().map(|error| error.code),
+        error_details: first_error.map(|error| error.message),
+    })
 }
 
 async fn add_existing_child(client: &Client, space: &Room, child_id: &RoomId) -> HubResult<()> {
@@ -516,6 +522,17 @@ pub async fn join_space_room(
     action: SpaceJoinActionData,
 ) -> HubResult<JoinSpaceRoomOutcomeData> {
     let client = current_client().await?;
+    let outcome = join_space_room_with(&client, room_id, via, action).await?;
+    push_room_list_update_for_client(&client).await;
+    Ok(outcome)
+}
+
+async fn join_space_room_with(
+    client: &Client,
+    room_id: &str,
+    via: Vec<String>,
+    action: SpaceJoinActionData,
+) -> HubResult<JoinSpaceRoomOutcomeData> {
     let parsed_room_id = parse_room_id(room_id)?;
     let via = via
         .iter()
@@ -536,6 +553,9 @@ pub async fn join_space_room(
             .map_err(|error| HubError::sdk("Failed to request to join", &error))?,
         SpaceJoinActionData::JoinOrKnock => match join().await {
             Ok(_) => JoinSpaceRoomOutcomeData::Joined,
+            Err(error) if !is_join_refusal(&error) => {
+                return Err(HubError::sdk("Failed to join", &error));
+            }
             Err(_) => knock()
                 .await
                 .map(|_| JoinSpaceRoomOutcomeData::Knocked)
@@ -545,8 +565,6 @@ pub async fn join_space_room(
             return Err("You need an invite to join this room".into());
         }
     };
-
-    push_room_list_update_for_client(&client).await;
     Ok(outcome)
 }
 
@@ -665,15 +683,18 @@ pub(super) fn join_action(join_rule: SpaceJoinRuleData) -> SpaceJoinActionData {
 #[cfg(test)]
 mod tests {
     use super::{
-        clear_space_state, join_action, join_rule_data, membership_data, normalize_alias_localpart,
-        open_space_room_list, rooms_to_leave, space_power_levels, space_room_data,
+        add_rooms_to_space_with, clear_space_state, join_action, join_rule_data,
+        join_space_room_with, membership_data, open_space_room_list, rooms_to_leave,
+        space_power_levels, space_room_data,
     };
     use crate::client::{
         session::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests},
         sync::{start_running_sync, stop_running_sync},
-        test_homeserver::{ROOM_ID, routed_client},
+        test_homeserver::{RECORDED_ROOM_ID, ROOM_ID, Route, recorded_client, routed_client},
     };
-    use crate::dto::{SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomMembershipData};
+    use crate::dto::{
+        JoinSpaceRoomOutcomeData, SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomMembershipData,
+    };
     use matrix_sdk::{
         RoomState,
         ruma::{
@@ -682,7 +703,9 @@ mod tests {
         },
     };
     use matrix_sdk_ui::spaces::SpaceRoom;
+    use serde_json::json;
     use std::sync::Arc;
+    use std::time::Duration;
 
     /// Its watcher and first page load hold the session's client, so they
     /// must not outlive the session.
@@ -784,19 +807,6 @@ mod tests {
         assert_eq!(rooms.len(), 2);
     }
 
-    #[test]
-    fn alias_localpart_accepts_full_addresses() {
-        assert_eq!(
-            normalize_alias_localpart("#book-club:localhost".to_owned()),
-            Some("book-club".to_owned())
-        );
-        assert_eq!(
-            normalize_alias_localpart(" book-club ".to_owned()),
-            Some("book-club".to_owned())
-        );
-        assert_eq!(normalize_alias_localpart("#".to_owned()), None);
-    }
-
     fn power_levels_json(is_public: bool) -> serde_json::Value {
         space_power_levels(is_public)
             .ok()
@@ -811,5 +821,90 @@ mod tests {
         assert_eq!(private["invite"], 50);
 
         assert_eq!(power_levels_json(true)["invite"], 0);
+    }
+
+    fn matrix_error(status: &'static str, errcode: &str) -> Route {
+        Route {
+            status,
+            body: json!({ "errcode": errcode, "error": errcode }).to_string(),
+            delay: Duration::ZERO,
+        }
+    }
+
+    const KNOCKED_ROOM_ID: &str = "!knocked:localhost";
+
+    async fn join_or_knock_after_join_fails_with(
+        status: &'static str,
+        errcode: &'static str,
+    ) -> (
+        crate::error::HubResult<JoinSpaceRoomOutcomeData>,
+        Vec<String>,
+    ) {
+        let (client, requests) = routed_client(ROOM_ID, move |line| {
+            if line.contains("/join/") {
+                Some(matrix_error(status, errcode))
+            } else if line.contains("/knock/") {
+                Some(Route::ok(json!({ "room_id": KNOCKED_ROOM_ID })))
+            } else {
+                None
+            }
+        })
+        .await;
+        let outcome = join_space_room_with(
+            &client,
+            KNOCKED_ROOM_ID,
+            Vec::new(),
+            SpaceJoinActionData::JoinOrKnock,
+        )
+        .await;
+        (outcome, requests.beyond_sync())
+    }
+
+    #[tokio::test]
+    async fn a_refused_join_asks_to_join_instead() {
+        let (outcome, requests) =
+            join_or_knock_after_join_fails_with("403 Forbidden", "M_FORBIDDEN").await;
+
+        assert_eq!(outcome, Ok(JoinSpaceRoomOutcomeData::Knocked));
+        assert!(requests.iter().any(|line| line.contains("/knock/")));
+    }
+
+    #[tokio::test]
+    async fn a_join_that_failed_for_another_reason_does_not_knock() {
+        let (outcome, requests) =
+            join_or_knock_after_join_fails_with("404 Not Found", "M_NOT_FOUND").await;
+
+        assert!(outcome.is_err(), "the failed join must be reported");
+        assert!(
+            !requests.iter().any(|line| line.contains("/knock/")),
+            "knocked after a join that was not refused: {requests:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_room_id_does_not_stop_adding_the_others() {
+        let (client, requests) = recorded_client("SPACE").await;
+
+        let added = add_rooms_to_space_with(
+            &client,
+            RECORDED_ROOM_ID,
+            vec!["not-a-room-id".to_owned(), RECORDED_ROOM_ID.to_owned()],
+        )
+        .await;
+
+        let added = match added {
+            Ok(added) => added,
+            Err(error) => panic!("adding to the space failed as a whole: {error:?}"),
+        };
+        assert_eq!(added.added_room_ids, vec![RECORDED_ROOM_ID.to_owned()]);
+        assert_eq!(added.failed_room_ids, vec!["not-a-room-id".to_owned()]);
+        assert_eq!(added.error_code, Some(crate::error::ErrorCode::Invalid));
+        assert!(
+            requests
+                .beyond_sync()
+                .iter()
+                .any(|line| line.starts_with("PUT") && line.contains("/state/m.space.child/")),
+            "the valid room was not added"
+        );
     }
 }

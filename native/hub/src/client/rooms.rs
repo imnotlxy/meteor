@@ -5,6 +5,7 @@ use super::{
     drafts::room_draft_preview,
     notification_modes::{effective_notification_mode, session_notification_settings},
     read_receipt_retries::{forget_failed_read_receipt, remember_failed_read_receipt},
+    room_creation::{directory_visibility, normalize_alias_localpart, room_preset},
     room_latest_message::build_last_message,
     room_profile::own_room_profile_permissions,
     room_upgrades::{room_upgrade_offer, room_version_links},
@@ -30,10 +31,7 @@ use matrix_sdk::{
         OwnedEventId, UserId,
         api::client::{
             receipt::create_receipt::v3::ReceiptType,
-            room::{
-                Visibility,
-                create_room::v3::{Request as MatrixCreateRoomRequest, RoomPreset},
-            },
+            room::create_room::v3::Request as MatrixCreateRoomRequest,
         },
         events::{
             InitialStateEvent,
@@ -584,7 +582,9 @@ pub async fn create_group_room(
     let mut request = MatrixCreateRoomRequest::new();
     request.name = Some(name.to_string());
     request.topic = non_empty_string(topic);
-    request.room_alias_name = non_empty_string(room_alias_name).and_then(normalize_room_alias_name);
+    request.room_alias_name = room_alias_name
+        .as_deref()
+        .and_then(normalize_alias_localpart);
     request.invite = invite_user_ids
         .into_iter()
         .map(|user_id| {
@@ -593,16 +593,8 @@ pub async fn create_group_room(
         })
         .collect::<Result<Vec<_>, _>>()?;
     request.is_direct = false;
-    request.preset = Some(if join_rule == JoinRuleData::Public {
-        RoomPreset::PublicChat
-    } else {
-        RoomPreset::PrivateChat
-    });
-    request.visibility = if publish_in_directory {
-        Visibility::Public
-    } else {
-        Visibility::Private
-    };
+    request.preset = Some(room_preset(join_rule == JoinRuleData::Public));
+    request.visibility = directory_visibility(publish_in_directory);
     if knocks {
         request.initial_state.push(
             InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(
@@ -792,22 +784,6 @@ fn non_empty_string(value: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
-}
-
-fn normalize_room_alias_name(alias: String) -> Option<String> {
-    let localpart = alias
-        .trim()
-        .trim_start_matches('#')
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .trim();
-
-    if localpart.is_empty() {
-        None
-    } else {
-        Some(localpart.to_string())
-    }
 }
 
 #[cfg(test)]

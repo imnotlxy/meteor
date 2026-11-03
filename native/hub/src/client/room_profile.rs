@@ -1,7 +1,7 @@
 //! Editing a room's name, topic and avatar, and which of them the current
 //! user's power level allows changing.
 
-use super::{rooms::joined_room, session::current_client};
+use super::{room_creation::avatar_mime, rooms::joined_room, session::current_client};
 use crate::dto::RoomProfilePermissionsData;
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::sync::{RoomUpdates, State};
@@ -167,11 +167,7 @@ pub(super) async fn change_room_avatar(
     if data.is_empty() {
         return Err(HubError::invalid("Selected avatar is empty"));
     }
-    let content_type = content_type
-        .as_deref()
-        .unwrap_or("image/jpeg")
-        .parse::<mime::Mime>()
-        .map_err(|error| HubError::invalid(format!("Invalid avatar content type: {error}")))?;
+    let content_type = avatar_mime(content_type.as_deref())?;
     // Checked before uploading, so a refused change leaves no orphaned media.
     ensure_can_send_state(room, StateEventType::RoomAvatar).await?;
     let mut info = ImageInfo::new();

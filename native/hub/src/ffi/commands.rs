@@ -814,9 +814,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "add_rooms_to_space" => {
             let a: AddRoomsToSpaceArgs = parse(args)?;
-            client::add_rooms_to_space(&a.space_id, a.room_ids)
-                .await
-                .unit()
+            CommandOutput::json(&client::add_rooms_to_space(&a.space_id, a.room_ids).await?)
         }
         "leave_space_preview" => {
             let a: SpaceArgs = parse(args)?;

@@ -1218,8 +1218,13 @@ abstract final class Hub {
   }
 
   /// Adds joined rooms or subspaces to a space as its children.
-  static Future<void> addRoomsToSpace(String spaceId, List<String> roomIds) =>
-      _call('add_rooms_to_space', {'spaceId': spaceId, 'roomIds': roomIds});
+  static Future<AddRoomsToSpaceResult> addRoomsToSpace(
+    String spaceId,
+    List<String> roomIds,
+  ) => _decode('add_rooms_to_space', {
+    'spaceId': spaceId,
+    'roomIds': roomIds,
+  }, AddRoomsToSpaceResult.fromJson);
 
   /// The space itself and the joined rooms below it that leaving can include.
   static Future<List<LeaveSpaceRoom>> leaveSpacePreview(String spaceId) =>
