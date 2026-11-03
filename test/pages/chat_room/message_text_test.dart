@@ -525,6 +525,20 @@ void main() {
       );
     });
 
+    test('hides a code block wrapped in a spoiler', () {
+      for (final html in [
+        '<span data-mx-spoiler><pre><code>secret\nsecond</code></pre></span>',
+        '<span data-mx-spoiler=""><pre><code>secret\nsecond\n</code></pre>'
+            '</span>',
+      ]) {
+        expect(
+          parseMessageSpoilersForTesting(html).single.text.trim(),
+          'secret\nsecond',
+          reason: html,
+        );
+      }
+    });
+
     test('decodes the spoiler reason only once', () {
       const html = '<span data-mx-spoiler="&amp;#65;">x</span>';
 

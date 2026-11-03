@@ -123,6 +123,43 @@ void main() {
       );
     });
 
+    for (final markdown in [false, true]) {
+      test('hides a code block inside the spoiler '
+          '(Markdown ${markdown ? 'on' : 'off'})', () {
+        const code = 'secret\nsecond';
+        final composed = _send(
+          FormattedText('/spoiler $code', const [
+            FormatSpan(TextFormat.code, 9, 9 + code.length),
+          ]),
+          markdown: markdown,
+        );
+        expect(composed.body, '[Spoiler]');
+        expect(
+          composed.formattedBody,
+          markdown
+              ? '<span data-mx-spoiler=""><pre><code>$code\n</code></pre>'
+                    '</span>'
+              : '<span data-mx-spoiler><pre><code>$code</code></pre></span>',
+        );
+      });
+    }
+
+    test('keeps a typed fence hidden with Markdown on', () {
+      final composed = _send(
+        FormattedText('/spoiler ```\nsecret\n```'),
+        markdown: true,
+      );
+      expect(composed.body, '[Spoiler]');
+      expect(composed.formattedBody, isNot(contains('<pre>')));
+      expect(
+        composed.formattedBody!.replaceAll(
+          RegExp(r'<span data-mx-spoiler>[^<]*</span>|<br />|\n'),
+          '',
+        ),
+        isEmpty,
+      );
+    });
+
     test('alone is sent as typed', () {
       final composed = _send(FormattedText('/spoiler '));
       expect(composed.body, '/spoiler');

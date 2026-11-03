@@ -271,12 +271,16 @@ String? _renderWithMarkdown(FormattedText document, List<InlineToken> tokens) {
   }
 
   final placeholderHtml = <String>[];
-  final source = _MarkdownSourceWriter(
-    document,
-    tokens,
-    placeholderHtml,
-  ).write(splitBlocks(document));
-  var html = _renderMarkdownNodes(_parseMarkdown(source));
+  final writer = _MarkdownSourceWriter(document, tokens, placeholderHtml);
+  final source = writer.write(splitBlocks(document));
+  final nodes = _parseMarkdown(source);
+  _wrapSpoileredCodeBlocks(nodes, writer.codeBlockSpoilers.iterator);
+  // The renderer breaks the line before every `<pre>`; inside the spoiler
+  // that line break would be hidden text of its own.
+  var html = _renderMarkdownNodes(nodes).replaceAllMapped(
+    _lineBreakBeforeSpoileredCode,
+    (match) => '${match[1]}<pre>',
+  );
   for (var i = 0; i < placeholderHtml.length; i++) {
     html = html.replaceAll(
       String.fromCharCode(_placeholderBase + i),
@@ -313,6 +317,10 @@ class _MarkdownSourceWriter {
   final List<({int start, int end})>? placeholderRanges;
   final List<bool> _covered;
 
+  /// The spoilers of the code blocks fenced with [_spoileredCodeInfo], in
+  /// order.
+  final List<FormatSpan> codeBlockSpoilers = [];
+
   String write(List<FormattedBlock> blocks) {
     final buffer = StringBuffer();
     var separatorAfterBlock = 0;
@@ -343,7 +351,10 @@ class _MarkdownSourceWriter {
           ensureTrailingNewlines(1);
           final code = document.text.substring(start, end);
           final fence = '`' * _fenceLength(code);
-          buffer.write('$fence\n$code\n$fence');
+          final spoiler = spoilerOverBlock(document, start, end);
+          if (spoiler != null) codeBlockSpoilers.add(spoiler);
+          final info = spoiler == null ? '' : _spoileredCodeInfo;
+          buffer.write('$fence$info\n$code\n$fence');
           separatorAfterBlock = 1;
         case InlineBlock(:final start, :final end):
           ensureTrailingNewlines(separatorAfterBlock);
@@ -384,6 +395,38 @@ class _MarkdownSourceWriter {
       if (run > longestRun) longestRun = run;
     }
     return longestRun < 3 ? 3 : longestRun + 1;
+  }
+}
+
+/// Marks a fenced code block that a spoiler hides; it never collides with
+/// typed text, which [_collidesWithPlaceholders] keeps free of this range.
+final String _spoileredCodeInfo = String.fromCharCode(_placeholderLimit);
+
+final RegExp _lineBreakBeforeSpoileredCode = RegExp(
+  r'(<span data-mx-spoiler="[^"]*">)\n<pre>',
+);
+
+/// Wraps each `<pre>` fenced with [_spoileredCodeInfo] in its spoiler, taken
+/// in order from [spoilers]; see [spoilerOverBlock].
+void _wrapSpoileredCodeBlocks(
+  List<md.Node> nodes,
+  Iterator<FormatSpan> spoilers,
+) {
+  for (var i = 0; i < nodes.length; i++) {
+    final node = nodes[i];
+    if (node is! md.Element) continue;
+    final code = node.tag == 'pre' ? node.children?.firstOrNull : null;
+    if (code is md.Element &&
+        code.attributes['class'] == 'language-$_spoileredCodeInfo' &&
+        spoilers.moveNext()) {
+      code.attributes.remove('class');
+      final reason = spoilers.current.reason?.trim() ?? '';
+      nodes[i] = md.Element('span', [node])
+        ..attributes['data-mx-spoiler'] = escapeHtml(reason);
+      continue;
+    }
+    final children = node.children;
+    if (children != null) _wrapSpoileredCodeBlocks(children, spoilers);
   }
 }
 

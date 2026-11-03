@@ -224,6 +224,26 @@ String renderInlineHtml(
   return writer.toString();
 }
 
+/// The spoiler hiding any part of the block `[start, end)`, or null.
+///
+/// A `<pre>` can't hold inline formatting the way recipients render it, so a
+/// spoiler touching a code block hides the whole block by wrapping it:
+/// `<span data-mx-spoiler><pre>…</pre></span>`. Spans inside the `<pre>`
+/// would be lost to renderers that re-highlight code from its text.
+FormatSpan? spoilerOverBlock(FormattedText document, int start, int end) {
+  return document
+      .spansOf(TextFormat.spoiler)
+      .where((span) => span.start < end && span.end > start)
+      .firstOrNull;
+}
+
+String spoilerOpeningTag(FormatSpan spoiler) {
+  final reason = spoiler.reason?.trim() ?? '';
+  return reason.isEmpty
+      ? '<span data-mx-spoiler>'
+      : '<span data-mx-spoiler="${escapeHtml(reason)}">';
+}
+
 /// The plain-text stand-in for a spoiler, following the spec example
 /// without the optional link to the spoiler text uploaded as a file, which
 /// would put the text unencrypted on the media repository.
@@ -238,6 +258,8 @@ String spoilerFallback(String? reason) {
 /// with `> `.
 String renderPlainText(FormattedText document, List<InlineToken> tokens) {
   final spoilers = document.spansOf(TextFormat.spoiler).toList();
+  // A spoiler running across blocks is written once, not once per block.
+  FormatSpan? spoilerJustWritten;
 
   String inline(int start, int end) {
     final buffer = StringBuffer();
@@ -247,10 +269,14 @@ String renderPlainText(FormattedText document, List<InlineToken> tokens) {
           .where((span) => span.start <= position && span.end > position)
           .firstOrNull;
       if (spoiler != null) {
-        buffer.write(spoilerFallback(spoiler.reason));
+        if (!identical(spoiler, spoilerJustWritten)) {
+          buffer.write(spoilerFallback(spoiler.reason));
+        }
+        spoilerJustWritten = spoiler;
         position = spoiler.end < end ? spoiler.end : end;
         continue;
       }
+      spoilerJustWritten = null;
       final token = tokens
           .where((token) => token.start == position && token.end <= end)
           .firstOrNull;
@@ -328,9 +354,12 @@ class _HtmlWriter {
           writeBlocks(children);
           _buffer.write('</blockquote>');
         case CodeBlock(:final start, :final end):
+          final spoiler = spoilerOverBlock(document, start, end);
+          if (spoiler != null) _buffer.write(spoilerOpeningTag(spoiler));
           _buffer.write('<pre><code>');
           _buffer.write(escapeHtml(_text.substring(start, end)));
           _buffer.write('</code></pre>');
+          if (spoiler != null) _buffer.write('</span>');
         case InlineBlock(:final start, :final end):
           // A block element already breaks the line, so the line break
           // between it and its neighbouring text would show as a blank line.
@@ -443,10 +472,7 @@ class _HtmlWriter {
     TextFormat.strikethrough => '<del>',
     TextFormat.code => '<code>',
     TextFormat.link => '<a href="${escapeHtml(span.url ?? '')}">',
-    TextFormat.spoiler =>
-      span.reason == null || span.reason!.trim().isEmpty
-          ? '<span data-mx-spoiler>'
-          : '<span data-mx-spoiler="${escapeHtml(span.reason!.trim())}">',
+    TextFormat.spoiler => spoilerOpeningTag(span),
     TextFormat.quote => '',
   };
 

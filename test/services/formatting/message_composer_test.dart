@@ -426,6 +426,47 @@ void main() {
       expect(message.body, '*hi* [Spoiler]');
     });
 
+    for (final markdown in [false, true]) {
+      test('a spoiler over a code block wraps the whole block '
+          '(Markdown ${markdown ? 'on' : 'off'})', () {
+        const text = 'intro\nsecret\nsecond\noutro';
+        final message = composeMessage(
+          FormattedText(text, const [
+            FormatSpan(TextFormat.code, 6, 19),
+            FormatSpan(TextFormat.spoiler, 0, text.length, reason: 'a "b"'),
+          ]),
+          markdown: markdown,
+        );
+        const open = '<span data-mx-spoiler="a &quot;b&quot;">';
+        expect(message.body, '[Spoiler for a "b"]');
+        expect(
+          message.formattedBody,
+          markdown
+              ? '<p>${open}intro</span></p>'
+                    '$open<pre><code>secret\nsecond\n</code></pre></span>\n'
+                    '<p>${open}outro</span></p>'
+              : '${open}intro</span>'
+                    '$open<pre><code>secret\nsecond</code></pre></span>'
+                    '${open}outro</span>',
+        );
+      });
+    }
+
+    test('a spoiler beside a code block leaves the block visible', () {
+      const text = 'secret\ncode\nblock';
+      final message = composeMessage(
+        FormattedText(text, const [
+          FormatSpan(TextFormat.spoiler, 0, 6),
+          FormatSpan(TextFormat.code, 7, 17),
+        ]),
+      );
+      expect(
+        message.formattedBody,
+        '<span data-mx-spoiler>secret</span>'
+        '<pre><code>code\nblock</code></pre>',
+      );
+    });
+
     test('lone pipes are not spoilers', () {
       final message = composeMessage(
         FormattedText('a || b | c'),
