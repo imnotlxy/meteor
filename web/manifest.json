@@ -1,6 +1,6 @@
 {
-    "name": "meteor",
-    "short_name": "meteor",
+    "name": "Meteor",
+    "short_name": "Meteor",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#FAFAFA",

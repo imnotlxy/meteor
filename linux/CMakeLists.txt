@@ -127,6 +127,15 @@ install(CODE "
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
+# flutter_local_notifications sends version.json's app_name, which Flutter
+# fills with the lowercase Dart package name, as the notification's app name.
+install(CODE "
+  set(version_file \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}/version.json\")
+  file(READ \"\${version_file}\" version_json)
+  string(JSON version_json SET \"\${version_json}\" app_name \"\\\"Meteor\\\"\")
+  file(WRITE \"\${version_file}\" \"\${version_json}\")
+  " COMPONENT Runtime)
+
 # Install the AOT library on non-Debug builds only.
 if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

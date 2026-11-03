@@ -4,8 +4,12 @@
 // future. If not, the values below would default to using the project name when this becomes a
 // 'flutter create' template.
 
-// The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = meteor
+// The name of the app bundle and the Swift module.
+PRODUCT_NAME = Meteor
+
+// Only the bundle shows the capitalized name; the executable keeps its
+// established lowercase name.
+EXECUTABLE_NAME = meteor
 
 // The application's bundle identifier
 PRODUCT_BUNDLE_IDENTIFIER = cc.lxy.meteor

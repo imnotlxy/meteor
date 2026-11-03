@@ -406,6 +406,7 @@ class _MainAppState extends State<MainApp> {
         child: NotificationCoordinatorScope(
           coordinator: _notificationCoordinator,
           child: MaterialApp(
+            title: 'Meteor',
             navigatorKey: _navigatorKey,
             navigatorObservers: [_pageDepthObserver],
             builder: (context, child) => LinuxHeaderBarSync(
