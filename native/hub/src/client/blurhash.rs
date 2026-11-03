@@ -87,29 +87,53 @@ struct RawMediaInfo {
 }
 
 impl RawMediaContent {
+    /// The replacement content of an edit is what is shown, so it comes
+    /// before the edit's own fallback content.
     fn blurhash(&self) -> Option<String> {
-        let from_info = self.info.as_ref().and_then(|info| {
-            valid_blurhash(info.unstable_blurhash.as_deref())
-                .or_else(|| valid_blurhash(info.blurhash.as_deref()))
-        });
         self.new_content
             .as_ref()
             .and_then(|content| content.blurhash())
-            .or(from_info)
+            .or_else(|| self.info.as_ref().and_then(RawMediaInfo::blurhash))
     }
 }
 
-pub(super) fn blurhash_from_raw_event(raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
+impl RawMediaInfo {
+    /// MSC2448 is not merged, so the unstable name is what Element and Meteor
+    /// send and what Element reads; the stable name is only a fallback for
+    /// clients that already use it. Element reads neither from
+    /// `thumbnail_info`, and the MSC does not put one there.
+    fn blurhash(&self) -> Option<String> {
+        valid_blurhash(self.unstable_blurhash.as_deref())
+            .or_else(|| valid_blurhash(self.blurhash.as_deref()))
+    }
+}
+
+fn blurhash_from_raw_event(raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
     raw.get_field::<RawMediaContent>("content")
         .ok()
         .flatten()?
         .blurhash()
 }
 
+/// The one blurhash every view shows for a media message: from the latest
+/// edit, which the timeline shows in place of the original, then from the
+/// original, which an edit that only changes the caption leaves the media
+/// to, and from the parsed content only for local echoes, which have no JSON.
+pub(super) fn media_blurhash<'a>(
+    events_newest_first: impl IntoIterator<Item = &'a Raw<AnySyncTimelineEvent>>,
+    parsed_info_blurhash: Option<&str>,
+) -> Option<String> {
+    events_newest_first
+        .into_iter()
+        .find_map(blurhash_from_raw_event)
+        .or_else(|| valid_blurhash(parsed_info_blurhash))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         blurhash_from_raw_event, compute_image_blurhash, encode_image_blurhash, is_valid_blurhash,
+        media_blurhash,
     };
     use matrix_sdk::ruma::serde::Raw;
 
@@ -184,6 +208,55 @@ mod tests {
         }));
 
         assert_eq!(blurhash_from_raw_event(&edited).as_deref(), Some("00TI:j"));
+    }
+
+    #[test]
+    fn media_blurhash_prefers_the_edit_then_the_original_then_the_parsed_field() {
+        const OTHER_HASH: &str = "00TI:j";
+        let original = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "a.png",
+            "info": { "xyz.amorgan.blurhash": SAMPLE_HASH },
+        }));
+        let edit = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "* b.png",
+            "m.new_content": {
+                "msgtype": "m.image",
+                "body": "b.png",
+                "info": { "blurhash": OTHER_HASH },
+            },
+        }));
+        let caption_edit = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "* a.png",
+            "m.new_content": { "msgtype": "m.image", "body": "a.png" },
+        }));
+
+        assert_eq!(
+            media_blurhash([&edit, &original], None).as_deref(),
+            Some(OTHER_HASH)
+        );
+        assert_eq!(
+            media_blurhash([&caption_edit, &original], Some(OTHER_HASH)).as_deref(),
+            Some(SAMPLE_HASH)
+        );
+        assert_eq!(
+            media_blurhash([], Some(OTHER_HASH)).as_deref(),
+            Some(OTHER_HASH)
+        );
+        assert_eq!(media_blurhash([], Some("not a hash")), None);
+    }
+
+    #[test]
+    fn the_unstable_field_wins_over_the_stable_one() {
+        let both = raw_event(serde_json::json!({
+            "msgtype": "m.image",
+            "body": "a.png",
+            "info": { "xyz.amorgan.blurhash": SAMPLE_HASH, "blurhash": "00TI:j" },
+        }));
+
+        assert_eq!(blurhash_from_raw_event(&both).as_deref(), Some(SAMPLE_HASH));
     }
 
     #[test]

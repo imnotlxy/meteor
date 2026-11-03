@@ -1,13 +1,16 @@
 //! Projection of Matrix timeline events into Dart-facing message models.
 
 use super::{
-    blurhash::{blurhash_from_raw_event, valid_blurhash},
+    blurhash::{media_blurhash, valid_blurhash},
+    message_content::{
+        MediaPreviewHints, VisualMedia, duration_millis_u32, media_source_json,
+        room_preview_from_msgtype, sticker_preview, visual_media,
+    },
     message_html::displayed_formatted_body,
     messages::{is_forwardable, message_type_supports_edit},
     reaction_shortcodes::reaction_group_shortcode,
     redactions::chat_redaction,
     room_events::{RoomEventDraft, membership_event, other_state_event, profile_event},
-    room_latest_message::{MediaPreviewHints, room_preview_from_msgtype, sticker_preview},
     spoilers::{
         MediaSpoiler, forget_pending_media_spoiler, media_spoiler_from_event_json,
         pending_media_spoiler, spoiler_safe_body,
@@ -16,7 +19,7 @@ use super::{
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
     ChatPollData, ChatReplyDetailsData, ChatThreadSummaryData, ChatVideoData, MessageContentKind,
-    MessagePreviewData, RoomEventData, ThreadEventPreviewData,
+    MessagePreviewData, RoomEventData, RoomMediaKind, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -40,7 +43,6 @@ use matrix_sdk_ui::timeline::{
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
-    time::Duration,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -54,7 +56,6 @@ pub(super) struct RoomMessagePermissions {
 struct MessageImagePreviewData {
     source: String,
     thumbnail_source: Option<String>,
-    blurhash: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
 }
@@ -280,20 +281,26 @@ pub(super) fn timeline_item_to_chat_message(
                 })
             })
         });
-    // Ruma only parses the unstable field, so the stable one needs the raw
-    // event; it is consulted only for media that lack the unstable field.
-    let raw_blurhash = || {
-        event
-            .latest_edit_json()
-            .and_then(blurhash_from_raw_event)
-            .or_else(|| event.original_json().and_then(blurhash_from_raw_event))
-    };
-    let image_blurhash = image_preview
-        .as_ref()
-        .and_then(|image| image.blurhash.clone().or_else(raw_blurhash));
-    let video = content
+    let media = content
         .as_message()
-        .and_then(|message| video_data(message.msgtype(), raw_blurhash));
+        .and_then(|message| visual_media(message.msgtype()));
+    let blurhash = media.as_ref().and_then(|media| {
+        media_blurhash(
+            event
+                .latest_edit_json()
+                .into_iter()
+                .chain(event.original_json()),
+            media.info_blurhash,
+        )
+    });
+    let image_blurhash = match (&media, content.as_sticker()) {
+        (Some(media), _) if media.kind == RoomMediaKind::Image => blurhash.clone(),
+        (_, Some(sticker)) => valid_blurhash(sticker.content().info.blurhash.as_deref()),
+        _ => None,
+    };
+    let video = media
+        .as_ref()
+        .and_then(|media| video_data(media, blurhash.clone()));
 
     let preview = chat_message_preview(
         content,
@@ -301,7 +308,7 @@ pub(super) fn timeline_item_to_chat_message(
         is_poll.then_some(body.as_str()),
         &MediaPreviewHints {
             is_spoiler: media_spoiler.is_some(),
-            blurhash: image_blurhash.clone(),
+            blurhash: blurhash.clone().or_else(|| image_blurhash.clone()),
         },
     );
 
@@ -392,29 +399,13 @@ fn message_content_kind(msgtype: &MessageType) -> Option<MessageContentKind> {
     }
 }
 
-fn video_data(
-    msgtype: &MessageType,
-    raw_blurhash: impl FnOnce() -> Option<String>,
-) -> Option<ChatVideoData> {
-    let MessageType::Video(video) = msgtype else {
-        return None;
-    };
-    let info = video.info.as_deref();
-    Some(ChatVideoData {
-        thumbnail_source: info
-            .and_then(|info| info.thumbnail_source.as_ref())
-            .and_then(|source| serde_json::to_string(source).ok()),
-        blurhash: valid_blurhash(info.and_then(|info| info.blurhash.as_deref()))
-            .or_else(raw_blurhash),
-        duration_millis: info
-            .and_then(|info| info.duration)
-            .and_then(duration_millis_u32),
-        width: info
-            .and_then(|info| info.width)
-            .and_then(|width| u32::try_from(width).ok()),
-        height: info
-            .and_then(|info| info.height)
-            .and_then(|height| u32::try_from(height).ok()),
+fn video_data(media: &VisualMedia<'_>, blurhash: Option<String>) -> Option<ChatVideoData> {
+    (media.kind == RoomMediaKind::Video).then(|| ChatVideoData {
+        thumbnail_source: media.thumbnail_source.and_then(media_source_json),
+        blurhash,
+        duration_millis: media.duration_millis,
+        width: media.width,
+        height: media.height,
     })
 }
 
@@ -692,12 +683,6 @@ fn poll_preview_from_event(
     poll_preview_from_event_json(&json)
 }
 
-/// Question of a poll start event, or `None` if the event is not a poll start
-/// that the timeline would render.
-pub(super) fn poll_question_from_event_json(json: &serde_json::Value) -> Option<String> {
-    poll_preview_from_event_json(json).map(|preview| preview.question)
-}
-
 fn poll_preview_from_event_json(json: &serde_json::Value) -> Option<PollPreviewData> {
     let event_type = json.get("type")?.as_str()?;
     if event_type != "m.poll.start" && event_type != "org.matrix.msc3381.poll.start" {
@@ -893,7 +878,7 @@ fn message_body_and_media_previews(
             (
                 body,
                 formatted_body,
-                image_preview_data(image),
+                image_preview_data(message.msgtype()),
                 None,
                 None,
                 message.is_edited(),
@@ -924,7 +909,7 @@ fn message_body_and_media_previews(
             video.formatted_caption().and_then(html_formatted_body),
             None,
             None,
-            video_file_preview_data(video),
+            video_file_preview_data(message.msgtype()),
             message.is_edited(),
         ),
         MessageType::Text(text) => (
@@ -970,28 +955,13 @@ fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {
     }
 }
 
-fn image_preview_data(
-    image: &matrix_sdk::ruma::events::room::message::ImageMessageEventContent,
-) -> Option<MessageImagePreviewData> {
-    let info = image.info.as_deref();
-    let source = serde_json::to_string(&image.source).ok()?;
-    let thumbnail_source = info
-        .and_then(|info| info.thumbnail_source.as_ref())
-        .and_then(|source| serde_json::to_string(source).ok());
-    let blurhash = valid_blurhash(info.and_then(|info| info.blurhash.as_deref()));
-    let width = info
-        .and_then(|info| info.width)
-        .and_then(|width| u32::try_from(width).ok());
-    let height = info
-        .and_then(|info| info.height)
-        .and_then(|height| u32::try_from(height).ok());
-
+fn image_preview_data(msgtype: &MessageType) -> Option<MessageImagePreviewData> {
+    let media = visual_media(msgtype)?;
     Some(MessageImagePreviewData {
-        source,
-        thumbnail_source,
-        blurhash,
-        width,
-        height,
+        source: media_source_json(media.source)?,
+        thumbnail_source: media.thumbnail_source.and_then(media_source_json),
+        width: media.width,
+        height: media.height,
     })
 }
 
@@ -1001,7 +971,6 @@ fn sticker_preview_data(sticker: &StickerEventContent) -> Option<MessageImagePre
     Some(MessageImagePreviewData {
         source: serde_json::to_string(&source).ok()?,
         thumbnail_source: None,
-        blurhash: valid_blurhash(sticker.info.blurhash.as_deref()),
         width: sticker
             .info
             .width
@@ -1064,20 +1033,14 @@ fn file_preview_data(
 
 /// Videos have no inline player yet, so they are offered as a downloadable
 /// file alongside their caption.
-fn video_file_preview_data(
-    video: &matrix_sdk::ruma::events::room::message::VideoMessageEventContent,
-) -> Option<MessageFilePreviewData> {
-    let info = video.info.as_deref();
+fn video_file_preview_data(msgtype: &MessageType) -> Option<MessageFilePreviewData> {
+    let media = visual_media(msgtype)?;
     Some(MessageFilePreviewData {
-        source: serde_json::to_string(&video.source).ok()?,
-        name: video.filename().to_owned(),
-        mime_type: info.and_then(|info| info.mimetype.clone()),
-        size: info.and_then(|info| info.size).map(u64::from),
+        source: media_source_json(media.source)?,
+        name: media.file_name.to_owned(),
+        mime_type: media.mime_type.map(str::to_owned),
+        size: media.size,
     })
-}
-
-fn duration_millis_u32(duration: Duration) -> Option<u32> {
-    u32::try_from(duration.as_millis()).ok()
 }
 
 fn timeline_room_event(content: &TimelineItemContent) -> Option<RoomEventDraft> {
@@ -1092,13 +1055,15 @@ fn timeline_room_event(content: &TimelineItemContent) -> Option<RoomEventDraft> 
 #[cfg(test)]
 mod tests {
     use super::{
-        chat_message_send_state, message_content_kind, reply_to_event_id_from_event_json,
-        video_data,
+        chat_message_send_state, media_blurhash, message_content_kind,
+        reply_to_event_id_from_event_json, video_data, visual_media,
     };
+    use crate::client::test_homeserver::{OWN_USER_ID, ROOM_ID, synced_client};
+    use crate::client::timeline::track_live_timeline_for_test;
     use crate::dto::ChatMessageSendState;
-    use crate::dto::{ChatVideoData, MessageContentKind};
-    use matrix_sdk::ruma::OwnedEventId;
+    use crate::dto::{ChatVideoData, MessageContentKind, MessagePreviewData};
     use matrix_sdk::ruma::events::room::message::MessageType;
+    use matrix_sdk::ruma::{OwnedEventId, RoomId};
     use matrix_sdk_ui::timeline::EventSendState;
     use serde_json::json;
     use std::sync::Arc;
@@ -1257,28 +1222,14 @@ mod tests {
             "xyz.amorgan.blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
         }));
         assert_eq!(
-            video_data(&msgtype, || None),
+            visual_media(&msgtype)
+                .and_then(|media| { video_data(&media, media_blurhash([], media.info_blurhash)) }),
             Some(ChatVideoData {
                 thumbnail_source: Some(r#"{"url":"mxc://localhost/still"}"#.to_owned()),
                 blurhash: Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".to_owned()),
                 duration_millis: Some(83_000),
                 width: Some(1280),
                 height: Some(720),
-            })
-        );
-    }
-
-    #[test]
-    fn videos_without_a_still_frame_fall_back_to_the_raw_blurhash() {
-        let msgtype = video_msgtype(json!({ "mimetype": "video/mp4" }));
-        assert_eq!(
-            video_data(&msgtype, || Some("raw".to_owned())),
-            Some(ChatVideoData {
-                thumbnail_source: None,
-                blurhash: Some("raw".to_owned()),
-                duration_millis: None,
-                width: None,
-                height: None,
             })
         );
     }
@@ -1292,6 +1243,60 @@ mod tests {
         ) else {
             panic!("the msgtype should parse");
         };
-        assert_eq!(video_data(&msgtype, || None), None);
+        assert_eq!(
+            visual_media(&msgtype).and_then(|media| video_data(&media, None)),
+            None
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_video_preview_shows_the_blurhash_only_the_event_json_carries() {
+        const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+        let video = json!({
+            "type": "m.room.message",
+            "sender": OWN_USER_ID,
+            "event_id": "$video",
+            "origin_server_ts": 10,
+            "content": {
+                "msgtype": "m.video",
+                "body": "clip.mp4",
+                "url": "mxc://localhost/video",
+                "info": { "thumbnail_url": "mxc://localhost/still", "blurhash": BLURHASH },
+            },
+        });
+        let client = synced_client(vec![video], || json!({ "chunk": [], "start": "p0" })).await;
+        let Some(room) = RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        else {
+            panic!("the synced room is missing");
+        };
+        let room_timeline = track_live_timeline_for_test(&room).await;
+        room_timeline.flush_projection().await;
+        let messages = room_timeline.messages.read().await;
+        let Some(message) = messages
+            .iter()
+            .find(|message| message.event_id.as_deref() == Some("$video"))
+        else {
+            panic!("the video should be projected");
+        };
+        let MessagePreviewData::Video {
+            thumbnail: Some(thumbnail),
+            ..
+        } = &message.preview
+        else {
+            panic!(
+                "the preview should be a video with a thumbnail: {:?}",
+                message.preview
+            );
+        };
+        assert_eq!(thumbnail.blurhash.as_deref(), Some(BLURHASH));
+        assert_eq!(
+            message
+                .video
+                .as_ref()
+                .and_then(|video| video.blurhash.as_deref()),
+            Some(BLURHASH)
+        );
     }
 }

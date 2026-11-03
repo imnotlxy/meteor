@@ -2,9 +2,13 @@
 //! independently of the live timeline, and keeps only image and video
 //! messages.
 
-use super::{blurhash::blurhash_from_raw_event, session::current_client};
-use super::{blurhash::valid_blurhash, spoilers::media_spoiler_from_event_json};
-use crate::dto::{RoomMediaHistoryItemData, RoomMediaHistoryPageData, RoomMediaKind};
+use super::{
+    blurhash::media_blurhash,
+    message_content::{media_source_json, visual_media},
+    session::current_client,
+    spoilers::media_spoiler_from_event_json,
+};
+use crate::dto::{RoomMediaHistoryItemData, RoomMediaHistoryPageData};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     room::MessagesOptions,
@@ -13,15 +17,11 @@ use matrix_sdk::{
         api::client::filter::RoomEventFilter,
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
-            room::{
-                MediaSource,
-                message::{MessageType, Relation},
-            },
+            room::message::Relation,
         },
         serde::Raw,
     },
 };
-use std::time::Duration;
 
 const REQUEST_BATCH_SIZE: u32 = 100;
 /// Bounds one call when the room is mostly text, so the grid can show what it
@@ -100,75 +100,24 @@ fn room_media_item(raw: &Raw<AnySyncTimelineEvent>) -> Option<RoomMediaHistoryIt
         return None;
     }
 
-    let media = match &event.content.msgtype {
-        MessageType::Image(image) => {
-            let info = image.info.as_deref();
-            MediaFields {
-                kind: RoomMediaKind::Image,
-                source: &image.source,
-                thumbnail_source: info.and_then(|info| info.thumbnail_source.as_ref()),
-                info_blurhash: info.and_then(|info| info.blurhash.as_deref()),
-                width: info.and_then(|info| info.width),
-                height: info.and_then(|info| info.height),
-                duration: None,
-                file_name: image.filename(),
-                mime_type: info.and_then(|info| info.mimetype.as_deref()),
-                size: info.and_then(|info| info.size),
-            }
-        }
-        MessageType::Video(video) => {
-            let info = video.info.as_deref();
-            MediaFields {
-                kind: RoomMediaKind::Video,
-                source: &video.source,
-                thumbnail_source: info.and_then(|info| info.thumbnail_source.as_ref()),
-                info_blurhash: info.and_then(|info| info.blurhash.as_deref()),
-                width: info.and_then(|info| info.width),
-                height: info.and_then(|info| info.height),
-                duration: info.and_then(|info| info.duration),
-                file_name: video.filename(),
-                mime_type: info.and_then(|info| info.mimetype.as_deref()),
-                size: info.and_then(|info| info.size),
-            }
-        }
-        _ => return None,
-    };
-
+    let media = visual_media(&event.content.msgtype)?;
     let spoiler = media_spoiler_from_event_json(raw.json().get());
     Some(RoomMediaHistoryItemData {
         event_id: event.event_id.to_string(),
         kind: media.kind,
-        source: serde_json::to_string(media.source).ok()?,
-        thumbnail_source: media
-            .thumbnail_source
-            .and_then(|source| serde_json::to_string(source).ok()),
-        blurhash: blurhash_from_raw_event(raw).or_else(|| valid_blurhash(media.info_blurhash)),
-        width: media.width.and_then(|width| u32::try_from(width).ok()),
-        height: media.height.and_then(|height| u32::try_from(height).ok()),
-        duration_millis: media
-            .duration
-            .and_then(|duration| u32::try_from(duration.as_millis()).ok()),
+        source: media_source_json(media.source)?,
+        thumbnail_source: media.thumbnail_source.and_then(media_source_json),
+        blurhash: media_blurhash([raw], media.info_blurhash),
+        width: media.width,
+        height: media.height,
+        duration_millis: media.duration_millis,
         file_name: media.file_name.to_owned(),
         mime_type: media.mime_type.map(str::to_owned),
-        size: media.size.map(u64::from),
+        size: media.size,
         is_spoiler: spoiler.is_some(),
         spoiler_reason: spoiler.and_then(|spoiler| spoiler.reason),
         timestamp_millis: event.origin_server_ts.get().into(),
     })
-}
-
-/// What images and videos have in common, borrowed from the event content.
-struct MediaFields<'a> {
-    kind: RoomMediaKind,
-    source: &'a MediaSource,
-    thumbnail_source: Option<&'a MediaSource>,
-    info_blurhash: Option<&'a str>,
-    width: Option<UInt>,
-    height: Option<UInt>,
-    duration: Option<Duration>,
-    file_name: &'a str,
-    mime_type: Option<&'a str>,
-    size: Option<UInt>,
 }
 
 #[cfg(test)]

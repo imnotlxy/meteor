@@ -1,0 +1,270 @@
+//! Turns message content into the parts of the Dart models every view shares:
+//! the timeline, the room list, thread and notification previews, and the
+//! room media grid. Reading a message in one place keeps them from drifting
+//! apart, e.g. on which blurhash an image gets.
+
+use super::blurhash::{media_blurhash, valid_blurhash};
+use super::preview_emoticons::{emoticon_spans, spans_plain_text};
+use super::spoilers::{media_spoiler_from_event_json, spoiler_safe_body};
+use crate::dto::{MessagePreviewData, PreviewThumbnailData, RoomMediaKind};
+use matrix_sdk::ruma::{
+    UInt,
+    events::{
+        AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+        poll::unstable_start::UnstablePollStartEventContent,
+        room::{
+            MediaSource,
+            message::{FormattedBody, MessageType},
+        },
+        sticker::StickerEventContent,
+    },
+    serde::Raw,
+};
+use std::time::Duration;
+
+/// An image or a video, as every view of the message reads it.
+pub(super) struct VisualMedia<'a> {
+    pub(super) kind: RoomMediaKind,
+    pub(super) source: &'a MediaSource,
+    pub(super) thumbnail_source: Option<&'a MediaSource>,
+    /// Only the unstable field, the one ruma parses; see
+    /// [`super::blurhash::media_blurhash`] for the one to show.
+    pub(super) info_blurhash: Option<&'a str>,
+    pub(super) width: Option<u32>,
+    pub(super) height: Option<u32>,
+    pub(super) duration_millis: Option<u32>,
+    pub(super) file_name: &'a str,
+    pub(super) mime_type: Option<&'a str>,
+    pub(super) size: Option<u64>,
+}
+
+pub(super) fn visual_media(msgtype: &MessageType) -> Option<VisualMedia<'_>> {
+    match msgtype {
+        MessageType::Image(image) => {
+            let info = image.info.as_deref();
+            Some(VisualMedia {
+                kind: RoomMediaKind::Image,
+                source: &image.source,
+                thumbnail_source: info.and_then(|info| info.thumbnail_source.as_ref()),
+                info_blurhash: info.and_then(|info| info.blurhash.as_deref()),
+                width: info.and_then(|info| info.width).and_then(uint_u32),
+                height: info.and_then(|info| info.height).and_then(uint_u32),
+                duration_millis: None,
+                file_name: image.filename(),
+                mime_type: info.and_then(|info| info.mimetype.as_deref()),
+                size: info.and_then(|info| info.size).map(u64::from),
+            })
+        }
+        MessageType::Video(video) => {
+            let info = video.info.as_deref();
+            Some(VisualMedia {
+                kind: RoomMediaKind::Video,
+                source: &video.source,
+                thumbnail_source: info.and_then(|info| info.thumbnail_source.as_ref()),
+                info_blurhash: info.and_then(|info| info.blurhash.as_deref()),
+                width: info.and_then(|info| info.width).and_then(uint_u32),
+                height: info.and_then(|info| info.height).and_then(uint_u32),
+                duration_millis: info
+                    .and_then(|info| info.duration)
+                    .and_then(duration_millis_u32),
+                file_name: video.filename(),
+                mime_type: info.and_then(|info| info.mimetype.as_deref()),
+                size: info.and_then(|info| info.size).map(u64::from),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The form Dart hands back to the media commands.
+pub(super) fn media_source_json(source: &MediaSource) -> Option<String> {
+    serde_json::to_string(source).ok()
+}
+
+pub(super) fn duration_millis_u32(duration: Duration) -> Option<u32> {
+    u32::try_from(duration.as_millis()).ok()
+}
+
+fn uint_u32(value: UInt) -> Option<u32> {
+    u32::try_from(value).ok()
+}
+
+/// The question of a poll the timeline shows. The SDK timeline only builds
+/// polls from unstable MSC3381 start events and hides every other poll event,
+/// so the room list and notifications ignore them as well.
+pub(super) fn poll_start_question(event: &AnySyncMessageLikeEvent) -> Option<String> {
+    match event {
+        AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(start)) => {
+            match &start.content {
+                UnstablePollStartEventContent::New(poll) => {
+                    Some(poll.poll_start.question.text.clone())
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// What a media thumbnail needs beyond the message content: ruma models
+/// neither MSC4193 spoilers nor the stable blurhash field.
+#[derive(Default)]
+pub(super) struct MediaPreviewHints {
+    pub(super) is_spoiler: bool,
+    /// From [`super::blurhash::media_blurhash`]; the content's own unstable
+    /// field is only used without it.
+    pub(super) blurhash: Option<String>,
+}
+
+impl MediaPreviewHints {
+    /// The spoiler flag belongs to the media, so it comes from the original
+    /// even when an edit is shown.
+    pub(super) fn for_event(
+        original: &Raw<AnySyncTimelineEvent>,
+        applied_edit: Option<&Raw<AnySyncTimelineEvent>>,
+    ) -> Self {
+        Self {
+            is_spoiler: media_spoiler_from_event_json(original.json().get()).is_some(),
+            blurhash: media_blurhash(applied_edit.into_iter().chain([original]), None),
+        }
+    }
+}
+
+/// The preview of a message's content, shared by the room list (from both
+/// the open timeline and the event cache), thread previews and notifications.
+pub(super) fn room_preview_from_msgtype(
+    msgtype: &MessageType,
+    is_edited: bool,
+    hints: &MediaPreviewHints,
+) -> MessagePreviewData {
+    if let Some(media) = visual_media(msgtype) {
+        let blurhash = hints
+            .blurhash
+            .clone()
+            .or_else(|| valid_blurhash(media.info_blurhash));
+        let (caption, formatted_caption) = match msgtype {
+            MessageType::Image(image) => (image.caption(), image.formatted_caption()),
+            MessageType::Video(video) => (video.caption(), video.formatted_caption()),
+            _ => (None, None),
+        };
+        let caption = media_caption(caption, formatted_caption, is_edited);
+        return match media.kind {
+            RoomMediaKind::Image => MessagePreviewData::Image {
+                caption,
+                thumbnail: preview_thumbnail(
+                    media.source,
+                    media.thumbnail_source,
+                    blurhash,
+                    hints.is_spoiler,
+                ),
+            },
+            // Servers cannot thumbnail a video, so only its own still is
+            // shown.
+            RoomMediaKind::Video => MessagePreviewData::Video {
+                caption,
+                thumbnail: media.thumbnail_source.and_then(|thumbnail| {
+                    preview_thumbnail(thumbnail, None, blurhash, hints.is_spoiler)
+                }),
+            },
+        };
+    }
+    let (body, formatted) = match msgtype {
+        MessageType::Audio(audio) => (audio.caption().unwrap_or(""), audio.formatted_caption()),
+        MessageType::File(file) => (file.caption().unwrap_or(""), file.formatted_caption()),
+        MessageType::Text(text) => (text.body.as_str(), text.formatted.as_ref()),
+        MessageType::Notice(notice) => (notice.body.as_str(), notice.formatted.as_ref()),
+        MessageType::Emote(emote) => (emote.body.as_str(), emote.formatted.as_ref()),
+        other => (other.body(), None),
+    };
+    let html = html_body(formatted);
+    if let Some(spans) = html.and_then(emoticon_spans) {
+        let body = spans_plain_text(&spans);
+        if !body.is_empty() {
+            return MessagePreviewData::Text { body, spans };
+        }
+    }
+    let body = spoiler_safe_body(body, html);
+    let body = body.trim();
+    if !body.is_empty() {
+        return text_preview(body, is_edited);
+    }
+    match msgtype {
+        MessageType::Audio(audio) => audio_preview(audio.voice.is_some()),
+        MessageType::File(file) => MessagePreviewData::File {
+            name: file.filename().to_owned(),
+        },
+        _ => MessagePreviewData::Message,
+    }
+}
+
+/// Thumbnails would flatten animated stickers, but a still frame is all a
+/// preview needs, so the server is asked for one like for any image.
+pub(super) fn sticker_preview(sticker: &StickerEventContent) -> MessagePreviewData {
+    let body = collapse_whitespace(&sticker.body);
+    MessagePreviewData::Sticker {
+        body: (!body.is_empty()).then_some(body),
+        thumbnail: preview_thumbnail(
+            &MediaSource::from(sticker.source.clone()),
+            None,
+            valid_blurhash(sticker.info.blurhash.as_deref()),
+            false,
+        ),
+    }
+}
+
+fn preview_thumbnail(
+    source: &MediaSource,
+    thumbnail_source: Option<&MediaSource>,
+    blurhash: Option<String>,
+    is_spoiler: bool,
+) -> Option<PreviewThumbnailData> {
+    Some(PreviewThumbnailData {
+        source: media_source_json(source)?,
+        thumbnail_source: thumbnail_source.and_then(media_source_json),
+        blurhash,
+        is_spoiler,
+    })
+}
+
+fn media_caption(
+    caption: Option<&str>,
+    formatted: Option<&FormattedBody>,
+    is_edited: bool,
+) -> Option<String> {
+    let caption = spoiler_safe_body(caption?, html_body(formatted));
+    let caption = collapse_whitespace(room_preview_body(caption.trim(), is_edited));
+    (!caption.is_empty()).then_some(caption)
+}
+
+fn html_body(formatted: Option<&FormattedBody>) -> Option<&str> {
+    formatted
+        .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
+        .map(|formatted| formatted.body.as_str())
+}
+
+fn text_preview(body: &str, is_edited: bool) -> MessagePreviewData {
+    MessagePreviewData::Text {
+        body: collapse_whitespace(room_preview_body(body, is_edited)),
+        spans: Vec::new(),
+    }
+}
+
+fn room_preview_body(body: &str, is_edited: bool) -> &str {
+    if is_edited {
+        return body.strip_prefix("* ").unwrap_or(body);
+    }
+
+    body
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn audio_preview(is_voice_message: bool) -> MessagePreviewData {
+    if is_voice_message {
+        MessagePreviewData::VoiceMessage
+    } else {
+        MessagePreviewData::Audio
+    }
+}

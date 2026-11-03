@@ -7,13 +7,12 @@
 //! cache is scanned with the same visibility rules as the timeline projection,
 //! and the SDK `latest_event` is only a fallback for rooms without cached events.
 
-use super::blurhash::{blurhash_from_raw_event, valid_blurhash};
-use super::preview_emoticons::{emoticon_spans, spans_plain_text};
+use super::message_content::{
+    MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview,
+};
 use super::room_events::{RoomEventDraft, sync_state_event};
-use super::spoilers::{media_spoiler_from_event_json, spoiler_safe_body};
 use super::timeline::cached_last_message;
-use super::timeline_projection::poll_question_from_event_json;
-use crate::dto::{MessagePreviewData, PreviewThumbnailData, RoomMessageBriefData};
+use crate::dto::{MessagePreviewData, RoomMessageBriefData};
 use matrix_sdk::{
     Room,
     deserialized_responses::TimelineEvent,
@@ -23,36 +22,14 @@ use matrix_sdk::{
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
             room::{
-                MediaSource,
-                message::{FormattedBody, MessageType, OriginalSyncRoomMessageEvent, Relation},
+                message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
                 redaction::SyncRoomRedactionEvent,
             },
-            sticker::StickerEventContent,
         },
         push::Action,
-        serde::Raw,
     },
 };
 use std::collections::{HashMap, HashSet};
-
-/// What a media thumbnail needs beyond the message content: ruma models
-/// neither MSC4193 spoilers nor the stable blurhash field.
-#[derive(Default)]
-pub(super) struct MediaPreviewHints {
-    pub(super) is_spoiler: bool,
-    pub(super) blurhash: Option<String>,
-}
-
-impl MediaPreviewHints {
-    /// The spoiler flag belongs to the media, so callers pass the original
-    /// event even when previewing an edit.
-    pub(super) fn from_raw_event(raw: &Raw<AnySyncTimelineEvent>) -> Self {
-        Self {
-            is_spoiler: media_spoiler_from_event_json(raw.json().get()).is_some(),
-            blurhash: blurhash_from_raw_event(raw),
-        }
-    }
-}
 
 struct LatestVisibleEvent {
     event_id: Option<String>,
@@ -75,7 +52,8 @@ enum LatestPreview {
 /// before the event it applies to.
 #[derive(Default)]
 struct ScanState {
-    latest_edit_for_event: HashMap<OwnedEventId, MessageType>,
+    /// Newest first.
+    edits_by_target: HashMap<OwnedEventId, Vec<TimelineEvent>>,
     redacted_event_ids: HashSet<OwnedEventId>,
 }
 
@@ -181,23 +159,38 @@ async fn build_last_message_from_event_cache(room: &Room) -> Option<RoomMessageB
 /// Only the edit's own timestamp is at hand, so the result is flagged as a
 /// replacement rather than passed off as the original.
 fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleEvent> {
-    let mut scan_state = ScanState::default();
-    if let Some(visible) = latest_visible_event(event, &mut scan_state) {
+    if let Some(visible) = latest_visible_event(event, &mut ScanState::default()) {
         return Some(visible);
     }
-    let (edited_event_id, edited_msgtype) = scan_state.latest_edit_for_event.into_iter().next()?;
+    let (edited_event_id, edited_msgtype) = replacement_of(event)?;
     Some(LatestVisibleEvent {
         event_id: Some(edited_event_id.to_string()),
         preview: LatestPreview::Message(room_preview_from_msgtype(
             &edited_msgtype,
             true,
-            &MediaPreviewHints::from_raw_event(event.raw()),
+            &MediaPreviewHints::for_event(event.raw(), Some(event.raw())),
         )),
         sender_id: event.sender()?.to_string(),
         timestamp_millis: event_timestamp_millis(event),
         is_highlighted: is_highlighted(event),
         is_replacement: true,
     })
+}
+
+/// The event an edit replaces, and the content it replaces it with.
+fn replacement_of(edit: &TimelineEvent) -> Option<(OwnedEventId, MessageType)> {
+    let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+        SyncMessageLikeEvent::Original(message),
+    )) = edit.raw().deserialize().ok()?
+    else {
+        return None;
+    };
+    match message.content.relates_to? {
+        Relation::Replacement(replacement) => {
+            Some((replacement.event_id, replacement.new_content.msgtype))
+        }
+        _ => None,
+    }
 }
 
 async fn brief_from_visible_event(event: LatestVisibleEvent, room: &Room) -> RoomMessageBriefData {
@@ -275,7 +268,7 @@ fn visible_message_like_content(
 ) -> Option<MessagePreviewData> {
     match message_like {
         AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
-            visible_room_message_content(message, event.raw(), scan_state)
+            visible_room_message_content(event, message, scan_state)
         }
         AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
             (!scan_state.redacted_event_ids.contains(&sticker.event_id))
@@ -287,17 +280,15 @@ fn visible_message_like_content(
             }
             None
         }
-        _ => {
-            let json = serde_json::from_str(event.raw().json().get()).ok()?;
-            poll_question_from_event_json(&json)
-                .map(|question| MessagePreviewData::Poll { question })
-        }
+        other => poll_start_question(&other)
+            .filter(|_| !scan_state.redacted_event_ids.contains(other.event_id()))
+            .map(|question| MessagePreviewData::Poll { question }),
     }
 }
 
 fn visible_room_message_content(
+    event: &TimelineEvent,
     message: OriginalSyncRoomMessageEvent,
-    raw: &Raw<AnySyncTimelineEvent>,
     scan_state: &mut ScanState,
 ) -> Option<MessagePreviewData> {
     if scan_state.redacted_event_ids.contains(&message.event_id) {
@@ -306,9 +297,10 @@ fn visible_room_message_content(
     match message.content.relates_to {
         Some(Relation::Replacement(replacement)) => {
             scan_state
-                .latest_edit_for_event
+                .edits_by_target
                 .entry(replacement.event_id)
-                .or_insert(replacement.new_content.msgtype);
+                .or_default()
+                .push(event.clone());
             return None;
         }
         // Hidden from the main timeline, which only shows the thread root.
@@ -319,153 +311,21 @@ fn visible_room_message_content(
         return None;
     }
 
-    let edited_msgtype = scan_state.latest_edit_for_event.remove(&message.event_id);
-    let is_edited = edited_msgtype.is_some();
-    let msgtype = edited_msgtype.unwrap_or(message.content.msgtype);
-    Some(room_preview_from_msgtype(
-        &msgtype,
-        is_edited,
-        &MediaPreviewHints::from_raw_event(raw),
-    ))
-}
-
-/// The preview of a message's content, shared by the room list (from both
-/// the open timeline and the event cache), thread previews and notifications.
-pub(super) fn room_preview_from_msgtype(
-    msgtype: &MessageType,
-    is_edited: bool,
-    hints: &MediaPreviewHints,
-) -> MessagePreviewData {
-    match msgtype {
-        MessageType::Image(image) => {
-            let info = image.info.as_deref();
-            return MessagePreviewData::Image {
-                caption: media_caption(image.caption(), image.formatted_caption(), is_edited),
-                thumbnail: preview_thumbnail(
-                    &image.source,
-                    info.and_then(|info| info.thumbnail_source.as_ref()),
-                    info.and_then(|info| info.blurhash.as_deref()),
-                    hints,
-                ),
-            };
-        }
-        MessageType::Video(video) => {
-            let info = video.info.as_deref();
-            return MessagePreviewData::Video {
-                caption: media_caption(video.caption(), video.formatted_caption(), is_edited),
-                thumbnail: info
-                    .and_then(|info| info.thumbnail_source.as_ref())
-                    .and_then(|thumbnail| {
-                        preview_thumbnail(
-                            thumbnail,
-                            None,
-                            info.and_then(|info| info.blurhash.as_deref()),
-                            hints,
-                        )
-                    }),
-            };
-        }
-        _ => {}
-    }
-    let (body, formatted) = match msgtype {
-        MessageType::Audio(audio) => (audio.caption().unwrap_or(""), audio.formatted_caption()),
-        MessageType::File(file) => (file.caption().unwrap_or(""), file.formatted_caption()),
-        MessageType::Text(text) => (text.body.as_str(), text.formatted.as_ref()),
-        MessageType::Notice(notice) => (notice.body.as_str(), notice.formatted.as_ref()),
-        MessageType::Emote(emote) => (emote.body.as_str(), emote.formatted.as_ref()),
-        other => (other.body(), None),
-    };
-    let html = html_body(formatted);
-    if let Some(spans) = html.and_then(emoticon_spans) {
-        let body = spans_plain_text(&spans);
-        if !body.is_empty() {
-            return MessagePreviewData::Text { body, spans };
-        }
-    }
-    let body = spoiler_safe_body(body, html);
-    let body = body.trim();
-    if !body.is_empty() {
-        return text_preview(body, is_edited);
-    }
-    match msgtype {
-        MessageType::Audio(audio) => audio_preview(audio.voice.is_some()),
-        MessageType::File(file) => MessagePreviewData::File {
-            name: file.filename().to_owned(),
-        },
-        _ => MessagePreviewData::Message,
-    }
-}
-
-/// Thumbnails would flatten animated stickers, but a still frame is all a
-/// preview needs, so the server is asked for one like for any image.
-pub(super) fn sticker_preview(sticker: &StickerEventContent) -> MessagePreviewData {
-    let body = collapse_whitespace(&sticker.body);
-    MessagePreviewData::Sticker {
-        body: (!body.is_empty()).then_some(body),
-        thumbnail: preview_thumbnail(
-            &MediaSource::from(sticker.source.clone()),
-            None,
-            sticker.info.blurhash.as_deref(),
-            &MediaPreviewHints::default(),
-        ),
-    }
-}
-
-fn preview_thumbnail(
-    source: &MediaSource,
-    thumbnail_source: Option<&MediaSource>,
-    blurhash: Option<&str>,
-    hints: &MediaPreviewHints,
-) -> Option<PreviewThumbnailData> {
-    Some(PreviewThumbnailData {
-        source: serde_json::to_string(source).ok()?,
-        thumbnail_source: thumbnail_source.and_then(|source| serde_json::to_string(source).ok()),
-        blurhash: valid_blurhash(blurhash).or_else(|| hints.blurhash.clone()),
-        is_spoiler: hints.is_spoiler,
-    })
-}
-
-fn media_caption(
-    caption: Option<&str>,
-    formatted: Option<&FormattedBody>,
-    is_edited: bool,
-) -> Option<String> {
-    let caption = spoiler_safe_body(caption?, html_body(formatted));
-    let caption = collapse_whitespace(room_preview_body(caption.trim(), is_edited));
-    (!caption.is_empty()).then_some(caption)
-}
-
-fn html_body(formatted: Option<&FormattedBody>) -> Option<&str> {
-    formatted
-        .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
-        .map(|formatted| formatted.body.as_str())
-}
-
-fn text_preview(body: &str, is_edited: bool) -> MessagePreviewData {
-    MessagePreviewData::Text {
-        body: collapse_whitespace(room_preview_body(body, is_edited)),
-        spans: Vec::new(),
-    }
-}
-
-fn room_preview_body(body: &str, is_edited: bool) -> &str {
-    if is_edited {
-        return body.strip_prefix("* ").unwrap_or(body);
-    }
-
-    body
-}
-
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn audio_preview(is_voice_message: bool) -> MessagePreviewData {
-    if is_voice_message {
-        MessagePreviewData::VoiceMessage
-    } else {
-        MessagePreviewData::Audio
-    }
+    let edits = scan_state
+        .edits_by_target
+        .remove(&message.event_id)
+        .unwrap_or_default();
+    let applied_edit = edits.iter().find_map(|edit| {
+        let (_, msgtype) = replacement_of(edit)?;
+        Some((edit, msgtype))
+    });
+    let hints = MediaPreviewHints::for_event(
+        event.raw(),
+        applied_edit.as_ref().map(|(edit, _)| edit.raw()),
+    );
+    let is_edited = applied_edit.is_some();
+    let msgtype = applied_edit.map_or(message.content.msgtype, |(_, msgtype)| msgtype);
+    Some(room_preview_from_msgtype(&msgtype, is_edited, &hints))
 }
 
 fn event_timestamp_millis(event: &TimelineEvent) -> i64 {
@@ -502,16 +362,75 @@ mod tests {
     const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
     fn event(event_type: &str, content: Value) -> TimelineEvent {
+        event_by("@bob:localhost", "$event", event_type, content)
+    }
+
+    fn event_by(sender: &str, event_id: &str, event_type: &str, content: Value) -> TimelineEvent {
         let raw = Raw::new(&json!({
             "type": event_type,
-            "event_id": "$event",
-            "sender": "@bob:localhost",
+            "event_id": event_id,
+            "sender": sender,
             "origin_server_ts": 1,
             "content": content,
         }))
         .map(Raw::cast_unchecked)
         .unwrap_or_else(|_| unreachable!("static JSON serializes"));
         TimelineEvent::from_plaintext(raw)
+    }
+
+    /// Scans `newest_first` like the event cache scan does and returns the
+    /// preview of the first visible event.
+    fn scanned_preview(newest_first: &[TimelineEvent]) -> Option<MessagePreviewData> {
+        let mut scan_state = ScanState::default();
+        newest_first.iter().find_map(|event| {
+            match latest_visible_event(event, &mut scan_state)?.preview {
+                LatestPreview::Message(preview) => Some(preview),
+                LatestPreview::RoomEvent(_) => None,
+            }
+        })
+    }
+
+    #[test]
+    fn an_edited_image_shows_the_blurhash_of_its_replacement() {
+        const EDITED_BLURHASH: &str = "00TI:j";
+        let original = event_by(
+            "@bob:localhost",
+            "$original",
+            "m.room.message",
+            json!({
+                "msgtype": "m.image",
+                "body": "cat.png",
+                "url": "mxc://localhost/cat",
+                "info": { "xyz.amorgan.blurhash": BLURHASH },
+            }),
+        );
+        let edit = event_by(
+            "@bob:localhost",
+            "$edit",
+            "m.room.message",
+            json!({
+                "msgtype": "m.image",
+                "body": "* cat.png",
+                "url": "mxc://localhost/dog",
+                "m.new_content": {
+                    "msgtype": "m.image",
+                    "body": "dog.png",
+                    "url": "mxc://localhost/dog",
+                    "info": { "blurhash": EDITED_BLURHASH },
+                },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$original" },
+            }),
+        );
+
+        let Some(MessagePreviewData::Image {
+            thumbnail: Some(thumbnail),
+            ..
+        }) = scanned_preview(&[edit, original])
+        else {
+            panic!("expected an image preview with a thumbnail");
+        };
+        assert!(thumbnail.source.contains("mxc://localhost/dog"));
+        assert_eq!(thumbnail.blurhash.as_deref(), Some(EDITED_BLURHASH));
     }
 
     fn preview(event: &TimelineEvent) -> Option<MessagePreviewData> {

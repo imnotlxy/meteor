@@ -8,11 +8,12 @@
 //! short-lived standalone client is restored from the shared session store and
 //! `NotificationClient` takes care of fetching missing room keys.
 
+use super::message_content::{
+    MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview,
+};
 use super::room_events::{RoomEventDraft, sync_state_event};
-use super::room_latest_message::{MediaPreviewHints, room_preview_from_msgtype, sticker_preview};
 use super::rooms::{known_room_name, room_identity};
 use super::session::{build_standalone_client, current_client, running_client};
-use super::timeline_projection::poll_question_from_event_json;
 use crate::dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use crate::error::{HubError, HubResult};
 use crate::ffi::runtime;
@@ -37,7 +38,7 @@ use matrix_sdk::{
 };
 use matrix_sdk_ui::notification_client::{
     NotificationClient, NotificationEvent, NotificationItem, NotificationProcessSetup,
-    NotificationStatus, RawNotificationEvent,
+    NotificationStatus,
 };
 use std::{path::Path, sync::Arc, sync::mpsc::RecvTimeoutError, time::Duration};
 
@@ -291,15 +292,10 @@ fn notification_item_to_data(
     event_id: &EventId,
     own_user_id: &str,
 ) -> PushNotificationData {
-    let raw_json = match &item.raw_event {
-        RawNotificationEvent::Timeline(raw) => raw.json().get().to_owned(),
-        RawNotificationEvent::Invite(raw) => raw.json().get().to_owned(),
-    };
     let (sender_id, preview) = match &item.event {
-        NotificationEvent::Timeline(event) => (
-            event.sender().to_string(),
-            describe_timeline_event(event, &raw_json),
-        ),
+        NotificationEvent::Timeline(event) => {
+            (event.sender().to_string(), describe_timeline_event(event))
+        }
         NotificationEvent::Invite(event) => (
             event.sender.to_string(),
             Some(PreviewDraft::Ready(MessagePreviewData::Invitation)),
@@ -416,10 +412,9 @@ async fn fetch_with_client(
             .raw()
             .deserialize()
             .map_err(|e| format!("Invalid decrypted event: {e}"))?;
-        let raw_json = event.raw().json().get();
         (
             Some(parsed.sender().to_string()),
-            describe_timeline_event(&parsed, raw_json),
+            describe_timeline_event(&parsed),
         )
     };
     let Some(preview) = preview else {
@@ -595,7 +590,7 @@ impl PreviewDraft {
 /// Preview for a notification event, mirroring the room list preview so the
 /// notification and the room list agree. `None` means the event has no
 /// user-visible representation and should not be shown.
-fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Option<PreviewDraft> {
+fn describe_timeline_event(event: &AnySyncTimelineEvent) -> Option<PreviewDraft> {
     let preview = match event {
         AnySyncTimelineEvent::MessageLike(message_like) => match message_like {
             AnySyncMessageLikeEvent::RoomMessage(SyncRoomMessageEvent::Original(message)) => {
@@ -616,12 +611,9 @@ fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Opti
             AnySyncMessageLikeEvent::CallInvite(_) | AnySyncMessageLikeEvent::CallNotify(_) => {
                 MessagePreviewData::IncomingCall
             }
-            _ => {
-                let json = serde_json::from_str(raw_json).ok()?;
-                MessagePreviewData::Poll {
-                    question: poll_question_from_event_json(&json)?,
-                }
-            }
+            other => MessagePreviewData::Poll {
+                question: poll_start_question(other)?,
+            },
         },
         AnySyncTimelineEvent::State(state) => {
             return sync_state_event(state.clone()).map(PreviewDraft::RoomEvent);

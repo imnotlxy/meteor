@@ -1,7 +1,7 @@
 //! Paginated list of a room's threads, backed by the SDK's `ThreadListService`.
 
 use super::{
-    room_latest_message::{MediaPreviewHints, room_preview_from_msgtype},
+    message_content::{MediaPreviewHints, room_preview_from_msgtype},
     session::current_client,
     timeline_projection::thread_event_preview,
 };
@@ -191,7 +191,7 @@ pub(super) async fn timeline_event_preview(
         preview.preview = room_preview_from_msgtype(
             &message.content.msgtype,
             false,
-            &MediaPreviewHints::from_raw_event(event.raw()),
+            &MediaPreviewHints::for_event(event.raw(), None),
         );
     }
     Some(preview)
