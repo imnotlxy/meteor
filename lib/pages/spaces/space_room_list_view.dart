@@ -9,6 +9,7 @@ import 'package:meteor/pages/spaces/add_space_rooms_page.dart';
 import 'package:meteor/pages/spaces/space_info_sheet.dart';
 import 'package:meteor/pages/spaces/space_room_tile.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
+import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
@@ -351,8 +352,8 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
         ),
         if (_canAddRooms)
           PositionedDirectional(
-            end: 16,
-            bottom: 16,
+            end: kFloatingActionButtonMargin,
+            bottom: floatingFabBottomOffset(context),
             child: FloatingActionButton.extended(
               heroTag: null,
               onPressed: _showAddRoomsMenu,
@@ -373,7 +374,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.only(
-        bottom: _canAddRooms ? spacesPaneFabClearance : 16,
+        bottom: _canAddRooms ? extendedFabClearance(context) : 16,
       ),
       itemCount: rooms.length + 2,
       itemBuilder: (context, index) {

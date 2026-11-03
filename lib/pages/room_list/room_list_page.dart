@@ -33,6 +33,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 
@@ -592,8 +593,8 @@ class _RoomListPageState extends State<RoomListPage>
                       ],
                     ),
                     PositionedDirectional(
-                      end: 16,
-                      bottom: 16,
+                      end: kFloatingActionButtonMargin,
+                      bottom: floatingFabBottomOffset(context),
                       child: FloatingActionButton.extended(
                         heroTag: null,
                         onPressed: _openNewChatActions,
@@ -687,6 +688,7 @@ class _RoomListPageState extends State<RoomListPage>
     return ListView.builder(
       controller: _roomListScrollController,
       physics: _roomListScrollPhysics,
+      padding: EdgeInsets.only(bottom: extendedFabClearance(context)),
       itemCount: sortedRooms.length,
       // A row that moves keeps its element, and with it its focus, instead of
       // being rebuilt from scratch at its new index.

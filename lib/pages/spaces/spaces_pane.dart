@@ -8,6 +8,7 @@ import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/spaces/new_space_page.dart';
 import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
+import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
@@ -269,12 +270,12 @@ class _SpaceListView extends StatelessWidget {
                 ),
               ],
             ),
-            Expanded(child: _buildBody(l10n)),
+            Expanded(child: _buildBody(context, l10n)),
           ],
         ),
         PositionedDirectional(
-          end: 16,
-          bottom: 16,
+          end: kFloatingActionButtonMargin,
+          bottom: floatingFabBottomOffset(context),
           child: FloatingActionButton.extended(
             heroTag: null,
             onPressed: onAddSpace,
@@ -286,7 +287,7 @@ class _SpaceListView extends StatelessWidget {
     );
   }
 
-  Widget _buildBody(AppLocalizations l10n) {
+  Widget _buildBody(BuildContext context, AppLocalizations l10n) {
     final spaces = this.spaces;
     if (spaces == null) {
       return const Center(child: CircularProgressIndicator());
@@ -296,7 +297,7 @@ class _SpaceListView extends StatelessWidget {
     }
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: spacesPaneFabClearance),
+      padding: EdgeInsets.only(bottom: extendedFabClearance(context)),
       children: [
         if (invites.isNotEmpty) ...[
           _SectionLabel(l10n.spacesInvites),
