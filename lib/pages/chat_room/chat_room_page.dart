@@ -1004,50 +1004,58 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                     ? const Center(child: CircularProgressIndicator())
                     : Stack(
                         children: [
-                          NotificationListener<ScrollNotification>(
-                            onNotification: _handleReadingScroll,
-                            child: _MessageList(
-                              key: _messageListKey,
-                              unreadDividerMessageId: _unreadDividerMessageId,
-                              messages: _messages,
-                              replyTargets: _timelineMessages,
-                              extentRevision: _messageExtentRevision,
-                              messageRevision: _messageDataRevision,
-                              readReceiptsByMessageId:
-                                  _readReceiptsByMessageId(),
-                              typingUsers: _typingUsers,
-                              scrollController: _scrollController,
-                              history: (
-                                isLoading:
-                                    _pagination.isLoadingPreviousMessages,
-                                hasMore: _pagination.hasMorePreviousMessages,
-                                hasFailed:
-                                    _pagination.hasPreviousMessagesLoadFailed,
-                                onRetry: _pagination.retryPreviousMessages,
-                                onOpenPredecessor: switch (_predecessor) {
-                                  final predecessor? when !_isThread =>
-                                    () => _openPredecessor(predecessor),
-                                  _ => null,
-                                },
+                          Visibility(
+                            visible: !_hidesMessagesUntilPlaced,
+                            maintainState: true,
+                            maintainAnimation: true,
+                            maintainSize: true,
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: _handleReadingScroll,
+                              child: _MessageList(
+                                key: _messageListKey,
+                                unreadDividerMessageId: _unreadDividerMessageId,
+                                messages: _messages,
+                                replyTargets: _timelineMessages,
+                                extentRevision: _messageExtentRevision,
+                                messageRevision: _messageDataRevision,
+                                readReceiptsByMessageId:
+                                    _readReceiptsByMessageId(),
+                                typingUsers: _typingUsers,
+                                scrollController: _scrollController,
+                                history: (
+                                  isLoading:
+                                      _pagination.isLoadingPreviousMessages,
+                                  hasMore: _pagination.hasMorePreviousMessages,
+                                  hasFailed:
+                                      _pagination.hasPreviousMessagesLoadFailed,
+                                  onRetry: _pagination.retryPreviousMessages,
+                                  onOpenPredecessor: switch (_predecessor) {
+                                    final predecessor? when !_isThread =>
+                                      () => _openPredecessor(predecessor),
+                                    _ => null,
+                                  },
+                                ),
+                                rowInputs: (
+                                  roomId: widget.roomId,
+                                  threadRootEventId: widget.threadRootEventId,
+                                  focusedEventId:
+                                      _focusedTimeline?.focusedEventId,
+                                  chatFontScale: chatFontScale,
+                                  timelineGeneration: _timelineGeneration,
+                                  interactionRevision:
+                                      _messageInteractionRevision,
+                                  selection: _selection,
+                                  dissolveCaptures: _animateMessageDeletion
+                                      ? _dissolveCaptures
+                                      : null,
+                                  actions: _messageRowActions,
+                                ),
+                                dissolvingMessages: _dissolvingMessages,
                               ),
-                              rowInputs: (
-                                roomId: widget.roomId,
-                                threadRootEventId: widget.threadRootEventId,
-                                focusedEventId:
-                                    _focusedTimeline?.focusedEventId,
-                                chatFontScale: chatFontScale,
-                                timelineGeneration: _timelineGeneration,
-                                interactionRevision:
-                                    _messageInteractionRevision,
-                                selection: _selection,
-                                dissolveCaptures: _animateMessageDeletion
-                                    ? _dissolveCaptures
-                                    : null,
-                                actions: _messageRowActions,
-                              ),
-                              dissolvingMessages: _dissolvingMessages,
                             ),
                           ),
+                          if (_hidesMessagesUntilPlaced)
+                            const Center(child: CircularProgressIndicator()),
                           PositionedDirectional(
                             end: 16,
                             bottom: 16,

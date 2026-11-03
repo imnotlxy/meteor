@@ -23,6 +23,9 @@ class _FakeNative extends MeteorNative {
 
   final List<({String name, Map<String, Object?> args})> commands = [];
   String? unloadedOldestUnreadEvent;
+
+  /// How many `mark_room_read_up_to` commands fail before they succeed.
+  int failingReads = 0;
   final StreamController<NativeEvent> _events = StreamController.broadcast();
 
   @override
@@ -40,6 +43,15 @@ class _FakeNative extends MeteorNative {
     Uint8List? payload,
   ]) async {
     commands.add((name: name, args: args));
+    if (name == 'mark_room_read_up_to' && failingReads > 0) {
+      failingReads--;
+      return const NativeCommandResult(
+        ok: false,
+        error: 'offline',
+        json: null,
+        bytes: null,
+      );
+    }
     return NativeCommandResult(
       ok: true,
       error: null,
@@ -59,6 +71,10 @@ class _FakeNative extends MeteorNative {
           'warnings': <Object>[],
         }),
         'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
+        'own_membership' => jsonEncode({
+          'roomId': _roomId,
+          'membership': 'joined',
+        }),
         'timeline_unloaded_oldest_unread_event' => jsonEncode(
           unloadedOldestUnreadEvent,
         ),
@@ -69,13 +85,20 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-ChatMessage _message(int index) => ChatMessage(
-  id: 'id$index',
-  eventId: '\$event$index',
-  senderId: '@l249_bob:localhost',
-  senderName: 'bob',
-  body: 'message #$index.',
-  timestamp: DateTime(2026, 11, 3, 12, index ~/ 60, index % 60),
+ChatMessage _message(int index, {String? body, ChatRedaction? redaction}) =>
+    ChatMessage(
+      id: 'id$index',
+      eventId: '\$event$index',
+      senderId: '@l249_bob:localhost',
+      senderName: 'bob',
+      body: body ?? 'message #$index.',
+      timestamp: DateTime(2026, 11, 3, 12, index ~/ 60, index % 60),
+      redaction: redaction,
+    );
+
+ChatMessage _deleted(ChatMessage message) => _message(
+  int.parse(message.id.replaceFirst('id', '')),
+  redaction: const ChatRedaction(),
 );
 
 /// Far older than the live timeline holds.
@@ -104,13 +127,20 @@ void main() {
 
   Future<void> pumpRoom(
     WidgetTester tester,
-    ChatTimelineFactory timelineFactory,
-  ) async {
+    ChatTimelineFactory timelineFactory, {
+    bool showDeletedMessages = true,
+    bool settle = true,
+  }) async {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final settings = createTestSettings();
     addTearDown(settings.dispose);
+    if (!showDeletedMessages) {
+      // Outside the fake async zone, whose microtasks would hold up the
+      // write.
+      await tester.runAsync(() => settings.setShowDeletedMessages(false));
+    }
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
@@ -126,7 +156,9 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    }
   }
 
   Finder messageText(String body) {
@@ -343,6 +375,169 @@ void main() {
         (read) => (read['eventId']! as String).startsWith(r'$old'),
       ),
       isTrue,
+    );
+  });
+
+  testWidgets('the room stays hidden until it is placed at the unread '
+      'messages, never showing the newest ones first', (tester) async {
+    final live = FakeTimeline(
+      messages: [for (var i = 0; i < 60; i++) _message(i)],
+      readMarkerMessageId: 'id30',
+    );
+    await pumpRoom(tester, onlyLive(live), settle: false);
+
+    var framesHidden = 0;
+    for (var frame = 0; frame < 30; frame++) {
+      await tester.pump();
+      final isHidden = tester
+          .widgetList<Visibility>(
+            find.ancestor(
+              of: find.byType(Scrollable).first,
+              matching: find.byType(Visibility),
+            ),
+          )
+          .any((visibility) => !visibility.visible);
+      if (isHidden) {
+        framesHidden++;
+      } else if (find.byType(Scrollable).evaluate().isNotEmpty) {
+        expect(isOnScreen(tester, messageText('message 59')), isFalse);
+      }
+    }
+    await tester.pumpAndSettle();
+
+    expect(framesHidden, greaterThan(0));
+    expect(isOnScreen(tester, messageText('message 30')), isTrue);
+    expect(isOnScreen(tester, messageText('message 59')), isFalse);
+  });
+
+  testWidgets('a hidden deleted oldest unread message moves the divider to '
+      'the next one', (tester) async {
+    final messages = [for (var i = 0; i < 60; i++) _message(i)];
+    messages[30] = _deleted(messages[30]);
+    final live = FakeTimeline(messages: messages, readMarkerMessageId: 'id30');
+    await pumpRoom(tester, onlyLive(live), showDeletedMessages: false);
+
+    final divider = find.text(l10n.messageListNewMessages);
+    expect(divider, findsOneWidget);
+    expect(tester.getRect(divider).top, lessThan(listRect(tester).top + 60));
+    expect(
+      tester.getRect(messageText('message 31')).top,
+      greaterThan(tester.getRect(divider).bottom),
+    );
+    expect(native.readPositions.last['reachedLatest'], isFalse);
+
+    // Deleted while shown, the divider moves on with the user's choice.
+    live.replaceMessages([
+      for (final message in live.messages)
+        message.id == 'id31' ? _deleted(message) : message,
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text(l10n.messageListNewMessages), findsOneWidget);
+    expect(
+      tester.getRect(messageText('message 32')).top,
+      greaterThan(
+        tester.getRect(find.text(l10n.messageListNewMessages)).bottom,
+      ),
+    );
+  });
+
+  testWidgets('a message taller than the viewport is read only once both its '
+      'edges were shown', (tester) async {
+    final tall = _message(
+      59,
+      body: 'message #59.\n${List.filled(120, 'line').join('\n')}',
+    );
+    final live = FakeTimeline(
+      messages: [for (var i = 0; i < 59; i++) _message(i), tall],
+    );
+    await pumpRoom(tester, onlyLive(live));
+
+    // Only its lower part is on screen.
+    expect(
+      native.readPositions.where((read) => read['eventId'] == r'$event59'),
+      isEmpty,
+    );
+
+    final tallHeight = tester.getRect(messageText('message 59')).height;
+    final viewportHeight = tester.getRect(find.byType(Scrollable).first).height;
+    // Brings its top edge on screen while its bottom edge leaves it.
+    await tester.drag(
+      find.byType(Scrollable).first,
+      Offset(0, tallHeight - viewportHeight / 2),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      native.readPositions.where((read) => read['eventId'] == r'$event59'),
+      isEmpty,
+    );
+
+    await tester.drag(
+      find.byType(Scrollable).first,
+      Offset(0, -tallHeight * 2),
+    );
+    await tester.pumpAndSettle();
+    expect(native.readPositions.last, {
+      'roomId': _roomId,
+      'eventId': r'$event59',
+      'reachedLatest': true,
+    });
+  });
+
+  testWidgets('messages arriving mid-scroll are read from where the scroll '
+      'stops', (tester) async {
+    final live = FakeTimeline(
+      messages: [for (var i = 0; i < 60; i++) _message(i)],
+      readMarkerMessageId: 'id30',
+    );
+    await pumpRoom(tester, onlyLive(live));
+    final readsBefore = native.readPositions.length;
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(Scrollable).first),
+    );
+    for (var step = 0; step < 10; step++) {
+      await gesture.moveBy(const Offset(0, -40));
+      await tester.pump();
+    }
+    live.replaceMessages([...live.messages, _message(60)]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(native.readPositions, hasLength(readsBefore));
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(native.readPositions.length, greaterThan(readsBefore));
+    final readUpTo = native.readPositions.last['eventId']! as String;
+    final readIndex = int.parse(readUpTo.replaceFirst(r'$event', ''));
+    expect(isOnScreen(tester, messageText('message $readIndex')), isTrue);
+  });
+
+  testWidgets('a read position the hub failed to take is sent again', (
+    tester,
+  ) async {
+    native.failingReads = 1;
+    final live = FakeTimeline(
+      messages: [for (var i = 0; i < 60; i++) _message(i)],
+    );
+    await pumpRoom(tester, onlyLive(live));
+    expect(native.readPositions.single['eventId'], r'$event59');
+
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+
+    expect(native.readPositions.last, {
+      'roomId': _roomId,
+      'eventId': r'$event59',
+      'reachedLatest': true,
+    });
+    expect(
+      native.readPositions.where((read) => read['eventId'] == r'$event59'),
+      hasLength(2),
     );
   });
 }

@@ -101,10 +101,13 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   /// Where the snapshot just applied opens the room, if not at the newest
   /// message; see [_ChatRoomReadingPosition].
   _PendingJump? _readingStartJump();
+  void _followUnreadDivider();
+  String? get _unreadDividerMessageId;
   void _onLiveTimelineOpened();
+  void _onLiveTimelineOpenFailed();
   void _onReadingStartPlaced();
   void _settleReadingStartByUser();
-  void _reportReadingProgress();
+  void _reportReadingProgressUnlessScrolling();
 
   Future<void> _openMessageSearch() async {
     final message = await Navigator.of(context).push<ChatMessage>(
@@ -278,8 +281,17 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     if (jump == null) {
       return;
     }
-    final message = _messages.where(jump.matches).firstOrNull;
-    if (message == null) {
+    final isReadingStart = jump.restoring != null || jump.isUnreadStart;
+    // The divider moves on to the next shown message if its own one gets
+    // hidden, e.g. as deleted messages are hidden once settings are read.
+    String? targetId() => jump.isUnreadStart
+        ? _unreadDividerMessageId
+        : _messages.where(jump.matches).firstOrNull?.id;
+    if (targetId() == null) {
+      if (isReadingStart) {
+        _pendingJump = null;
+        _onReadingStartPlaced();
+      }
       return;
     }
 
@@ -289,12 +301,15 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       }
 
       final list = _messageListKey.currentState;
+      final messageId = targetId();
       final restoring = jump.restoring;
-      if (list != null && (restoring != null || jump.isUnreadStart)) {
+      if (isReadingStart) {
         _pendingJump = null;
-        final placed = restoring != null
-            ? list.restoreReadingPosition(restoring)
-            : list.revealUnreadStart(message.id);
+        final placed = switch (list) {
+          _ when list == null || messageId == null => Future.value(false),
+          _ when restoring != null => list.restoreReadingPosition(restoring),
+          _ => list.revealUnreadStart(messageId),
+        };
         unawaited(
           placed.then((_) {
             if (mounted) {
@@ -305,11 +320,12 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         return;
       }
       final didScroll =
-          _messageListKey.currentState?.scrollToMessage(
-            message.id,
-            animate: jump.animate,
-          ) ??
-          false;
+          messageId != null &&
+          (_messageListKey.currentState?.scrollToMessage(
+                messageId,
+                animate: jump.animate,
+              ) ??
+              false);
       if (didScroll) {
         _pendingJump = null;
       }
@@ -359,6 +375,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         },
         onError: (Object error) {
           if (mounted && identical(timeline, _liveTimeline)) {
+            _onLiveTimelineOpenFailed();
             setState(() => _hasTimelineOpenFailed = true);
             showErrorSnackBar(
               context,
@@ -587,6 +604,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         (!_isFocused && change == _MessageListChange.append && _isNearBottom);
     setState(() {
       _messages = messages;
+      _followUnreadDivider();
       _messageDataRevision++;
       // Older insertions keep every newer message in place; the list detects
       // the unchanged suffix itself and keeps its measurements.
@@ -613,7 +631,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       _pagination
         ..loadPreviousMessagesIfNeeded()
         ..onFocusedTimelineScroll();
-      _reportReadingProgress();
+      _reportReadingProgressUnlessScrolling();
     });
   }
 

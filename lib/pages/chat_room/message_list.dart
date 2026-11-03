@@ -317,8 +317,13 @@ class _MessageListState extends State<_MessageList> {
             position.pixelsAboveRow;
       });
 
-  /// The newest message whose row the viewport shows down to its bottom
-  /// edge, which is how far the user has read; null when none is.
+  /// Rows whose top edge the viewport showed while they were the newest row
+  /// on screen, as rows taller than it show their edges one at a time.
+  final Set<String> _rowTopsSeen = {};
+
+  /// The newest message the viewport shows in full, which is how far the
+  /// user has read; null when none is. A row taller than the viewport counts
+  /// once its bottom edge shows after its top edge did, see [noteSeenRowTop].
   int? get newestSeenMessageIndex {
     if (!widget.scrollController.hasClients ||
         _geometry.itemCount <= 0 ||
@@ -326,6 +331,7 @@ class _MessageListState extends State<_MessageList> {
       return null;
     }
     final pixels = math.max(widget.scrollController.position.pixels, 0.0);
+    final viewportTop = pixels + _effectiveViewportHeight;
     var slot = math.max(
       _geometry.indexAtOffset(pixels),
       HistorySlots.newestMessage,
@@ -333,10 +339,37 @@ class _MessageListState extends State<_MessageList> {
     if (_geometry.offsetOf(slot) < pixels - 1) {
       slot++;
     }
-    if (_geometry.offsetOf(slot) > pixels + _effectiveViewportHeight) {
+    if (_geometry.offsetOf(slot) > viewportTop) {
       return null;
     }
-    return _slots.messageIndexAt(slot);
+    final messageIndex = _slots.messageIndexAt(slot);
+    if (messageIndex == null) {
+      return null;
+    }
+    final showsTop = _geometry.offsetOf(slot + 1) <= viewportTop + 1;
+    if (!showsTop && !_rowTopsSeen.contains(widget.messages[messageIndex].id)) {
+      return null;
+    }
+    return messageIndex;
+  }
+
+  /// Notes the top edge of the newest row on screen, if shown; only that row
+  /// can show it while its bottom edge is still below the viewport.
+  void noteSeenRowTop() {
+    if (!widget.scrollController.hasClients || _geometry.itemCount <= 0) {
+      return;
+    }
+    final pixels = math.max(widget.scrollController.position.pixels, 0.0);
+    final slot = math.max(
+      _geometry.indexAtOffset(pixels),
+      HistorySlots.newestMessage,
+    );
+    final messageIndex = _slots.messageIndexAt(slot);
+    final showsTop =
+        _geometry.offsetOf(slot + 1) <= pixels + _effectiveViewportHeight + 1;
+    if (messageIndex != null && showsTop) {
+      _rowTopsSeen.add(widget.messages[messageIndex].id);
+    }
   }
 
   /// Jumps to the offset [target] computes, again once the rows around it
