@@ -3779,5 +3779,64 @@
         "type": "int"
       }
     }
-  }
+  },
+  "chatRoomEditPollTitle": "Edit poll",
+  "chatRoomEditPollHasVotes": "Someone has voted, so this poll can no longer be edited.",
+  "@chatRoomEditPollHasVotes": {
+    "description": "Shown in the poll editor when a vote arrived after it was opened."
+  },
+  "chatRoomEditPollEnded": "This poll has ended and can no longer be edited.",
+  "chatRoomEditPollFailed": "Failed to edit poll",
+  "chatRoomPollMaxSelections": "Choices per voter",
+  "@chatRoomPollMaxSelections": {
+    "description": "Label of the setting for how many answers each voter may choose."
+  },
+  "chatRoomPollMaxSelectionsDescription": "How many options each voter can pick",
+  "chatRoomPollMaxSelectionsValue": "{count, plural, =1{1 choice} other{Up to {count} choices}}",
+  "@chatRoomPollMaxSelectionsValue": {
+    "description": "Accessibility label of a value in the choices per voter menu.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messagePollShowVoters": "Voters",
+  "@messagePollShowVoters": {
+    "description": "Button under a poll that lists who voted for each option."
+  },
+  "messagePollChooseUpTo": "Choose up to {count}",
+  "@messagePollChooseUpTo": {
+    "description": "Hint under a multiple choice poll.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messagePollStatusWithChoices": "{status} · {choices}",
+  "@messagePollStatusWithChoices": {
+    "description": "Status line of a multiple choice poll: the vote status, then how many options can be chosen.",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      },
+      "choices": {
+        "type": "String"
+      }
+    }
+  },
+  "messagePollVotersTab": "{answer}, {count, plural, =1{1 vote} other{{count} votes}}",
+  "@messagePollVotersTab": {
+    "description": "Accessibility label of a tab of one poll option in the voters sheet.",
+    "placeholders": {
+      "answer": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messagePollNoVoters": "Nobody chose this option"
 }

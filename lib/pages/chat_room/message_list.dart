@@ -39,12 +39,16 @@ abstract interface class _MessageRowActions {
   void toggleReaction(String eventId, String key, {String? shortcode});
 
   /// The reactions of [message] as the timeline changes; see
-  /// [_LiveMessageReactions].
+  /// [_LiveMessagePart].
   ValueListenable<List<ChatMessageReaction>?> watchReactions(
     ChatMessage message,
   );
 
-  void votePoll(String pollEventId, String answerId);
+  /// The poll of [message] as the timeline changes; see [_LiveMessagePart].
+  ValueListenable<ChatPoll?> watchPoll(ChatMessage message);
+
+  /// Sends the user's whole choice; an empty one withdraws their vote.
+  void votePoll(String pollEventId, List<String> answerIds);
 
   void endPoll(String pollEventId);
 
@@ -2009,5 +2013,9 @@ class _ThreadOpeningRowActions implements _MessageRowActions {
   ) => ValueNotifier(message.reactions);
 
   @override
-  void votePoll(String pollEventId, String answerId) {}
+  ValueListenable<ChatPoll?> watchPoll(ChatMessage message) =>
+      ValueNotifier(message.poll);
+
+  @override
+  void votePoll(String pollEventId, List<String> answerIds) {}
 }

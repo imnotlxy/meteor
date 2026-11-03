@@ -528,15 +528,24 @@ class _PageMessageRowActions implements _MessageRowActions {
   @override
   ValueListenable<List<ChatMessageReaction>?> watchReactions(
     ChatMessage message,
-  ) => _LiveMessageReactions(
+  ) => _LiveMessagePart(
     _page._timelineChanges,
     () => _page._messages,
     message,
+    (message) => message.reactions,
   );
 
   @override
-  void votePoll(String pollEventId, String answerId) {
-    if (_live) _page._votePoll(pollEventId, answerId);
+  ValueListenable<ChatPoll?> watchPoll(ChatMessage message) => _LiveMessagePart(
+    _page._timelineChanges,
+    () => _page._messages,
+    message,
+    (message) => message.poll,
+  );
+
+  @override
+  void votePoll(String pollEventId, List<String> answerIds) {
+    if (_live) _page._votePoll(pollEventId, answerIds);
   }
 
   @override
@@ -567,7 +576,11 @@ class _PageMessageRowActions implements _MessageRowActions {
           _page._openThread(eventId, focusComposer: true);
         }
       case MessageMenuAction.edit:
-        _page._editMessage(message);
+        if (message.hasPoll) {
+          await _page._editPoll(message);
+        } else {
+          _page._editMessage(message);
+        }
       case MessageMenuAction.selectText:
         await _page._showTextSelectionSheet(message);
       case MessageMenuAction.copy:

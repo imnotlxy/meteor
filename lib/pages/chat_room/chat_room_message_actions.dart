@@ -18,6 +18,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   List<ChatMessage> get _messages;
   ChatTimelineSource? get _focusedTimeline;
   List<RoomMember> get _roomMembers;
+  ValueNotifier<int> get _timelineChanges;
   void _returnToLive();
   void _handleTwoPaneTransition();
 
@@ -100,7 +101,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     return removed;
   }
 
-  void _votePoll(String pollEventId, String answerId) {
+  void _votePoll(String pollEventId, List<String> answerIds) {
     unawaited(
       _runRoomCommand(
         () => Hub.sendPollVote(
@@ -108,7 +109,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
           threadRootEventId: widget.threadRootEventId,
           focusedEventId: _focusedTimeline?.focusedEventId,
           pollEventId: pollEventId,
-          answerId: answerId,
+          answerIds: answerIds,
         ),
         context.l10n.chatRoomVoteFailed,
       ),
@@ -164,8 +165,37 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
           question: poll.question,
           answers: poll.answers,
           hideResultsUntilClosed: poll.hideResultsUntilClosed,
+          maxSelections: poll.maxSelections,
         ),
         context.l10n.chatRoomCreatePollFailed,
+      ),
+    );
+  }
+
+  /// The dialog itself sends the edit, so it can stay open and say so when
+  /// someone voted in the meantime.
+  Future<void> _editPoll(ChatMessage message) async {
+    final pollEventId = message.eventId;
+    if (pollEventId == null) {
+      return;
+    }
+    await showEditPollDialog(
+      context,
+      poll: _LiveMessagePart(
+        _timelineChanges,
+        () => _messages,
+        message,
+        (message) => message.poll,
+      ),
+      onSave: (draft) => Hub.editPoll(
+        roomId: widget.roomId,
+        threadRootEventId: widget.threadRootEventId,
+        focusedEventId: _focusedTimeline?.focusedEventId,
+        pollEventId: pollEventId,
+        question: draft.question,
+        answers: draft.answers,
+        hideResultsUntilClosed: draft.hideResultsUntilClosed,
+        maxSelections: draft.maxSelections,
       ),
     );
   }

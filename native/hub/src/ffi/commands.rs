@@ -779,9 +779,23 @@ pub(super) fn dispatch<'a>(
                 a.question,
                 a.answers,
                 a.hide_results_until_closed,
+                a.max_selections,
             )
             .await
             .unit()
+        }),
+        "edit_poll" => Box::pin(async move {
+            let a: EditPollArgs = parse(args)?;
+            let outcome = client::edit_room_poll(
+                a.timeline.target(),
+                &a.poll_event_id,
+                a.question,
+                a.answers,
+                a.hide_results_until_closed,
+                a.max_selections,
+            )
+            .await?;
+            CommandOutput::json(&outcome)
         }),
         "end_poll" => Box::pin(async move {
             let a: PollArgs = parse(args)?;
@@ -791,7 +805,7 @@ pub(super) fn dispatch<'a>(
         }),
         "send_poll_vote" => Box::pin(async move {
             let a: PollVoteArgs = parse(args)?;
-            client::send_room_poll_vote(a.timeline.target(), &a.poll_event_id, a.answer_id)
+            client::send_room_poll_vote(a.timeline.target(), &a.poll_event_id, a.answer_ids)
                 .await
                 .unit()
         }),
@@ -1915,6 +1929,19 @@ struct SendPollArgs {
     question: String,
     answers: Vec<String>,
     hide_results_until_closed: bool,
+    max_selections: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditPollArgs {
+    #[serde(flatten)]
+    timeline: TimelineArgs,
+    poll_event_id: String,
+    question: String,
+    answers: Vec<String>,
+    hide_results_until_closed: bool,
+    max_selections: u32,
 }
 
 #[derive(Deserialize)]
@@ -1931,7 +1958,7 @@ struct PollVoteArgs {
     #[serde(flatten)]
     timeline: TimelineArgs,
     poll_event_id: String,
-    answer_id: String,
+    answer_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]

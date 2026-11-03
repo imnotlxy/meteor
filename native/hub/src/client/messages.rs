@@ -16,7 +16,7 @@ use super::{
     timeline::{TimelineTarget, ensure_timeline},
     transfers::{QueuedUpload, UploadUpdates, track_upload},
 };
-use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
+use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData, PollEditOutcome};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     Client, Room,
@@ -1174,35 +1174,17 @@ pub async fn send_room_poll(
     question: String,
     answers: Vec<String>,
     hide_results_until_closed: bool,
+    max_selections: u32,
 ) -> HubResult<()> {
-    let question = question.trim();
-    if question.is_empty() {
-        return Err(HubError::invalid("Poll question cannot be empty"));
-    }
-
-    let answers = answers
-        .into_iter()
-        .map(|answer| answer.trim().to_string())
-        .filter(|answer| !answer.is_empty())
-        .take(20)
-        .enumerate()
-        .map(|(index, answer)| UnstablePollAnswer::new(format!("meteor-answer-{index}"), answer))
-        .collect::<Vec<_>>();
-    if answers.len() < 2 {
-        return Err(HubError::invalid("A poll needs at least two answers"));
-    }
-
+    let poll = poll_content(
+        &question,
+        answers,
+        hide_results_until_closed,
+        max_selections,
+        |index, _| format!("meteor-answer-{index}"),
+    )?;
     let room_timeline = ensure_timeline(target).await?;
-    let fallback = poll_fallback_text(question, &answers);
-    let answers = UnstablePollAnswers::try_from(answers)
-        .map_err(|_| HubError::invalid("A poll can contain between 1 and 20 answers"))?;
-    let mut poll = UnstablePollStartContentBlock::new(question, answers);
-    poll.kind = if hide_results_until_closed {
-        PollKind::Undisclosed
-    } else {
-        PollKind::Disclosed
-    };
-    let content = NewUnstablePollStartEventContent::plain_text(fallback, poll);
+    let content = NewUnstablePollStartEventContent::plain_text(poll_fallback_text(&poll), poll);
 
     room_timeline
         .timeline
@@ -1214,9 +1196,154 @@ pub async fn send_room_poll(
     Ok(())
 }
 
-fn poll_fallback_text(question: &str, answers: &[UnstablePollAnswer]) -> String {
-    let mut text = format!("Poll: {question}");
-    for (index, answer) in answers.iter().enumerate() {
+/// Replaces the question, answers, kind and maximum selections of the
+/// user's own poll. An answer whose text is unchanged keeps its id, so a vote
+/// that crosses the edit still counts for it; a new or reworded answer gets a
+/// fresh id, so such a vote can never count for an answer it was not cast
+/// for.
+pub async fn edit_room_poll(
+    target: TimelineTarget<'_>,
+    poll_event_id: &str,
+    question: String,
+    answers: Vec<String>,
+    hide_results_until_closed: bool,
+    max_selections: u32,
+) -> HubResult<PollEditOutcome> {
+    let room_timeline = ensure_timeline(target).await?;
+    let poll_event_id = EventId::parse(poll_event_id)
+        .map_err(|error| HubError::invalid(format!("Invalid poll event id: {error}")))?;
+    let item = room_timeline
+        .timeline
+        .item_by_event_id(&poll_event_id)
+        .await
+        .ok_or_else(|| HubError::not_found("The poll is not in the timeline"))?;
+    let result = item
+        .content()
+        .as_poll()
+        .ok_or_else(|| HubError::invalid("Only polls can be edited this way"))?
+        .results();
+    let poll = super::poll_outcomes::resolve_poll(Some(&poll_event_id), &result);
+    if poll.is_closed {
+        return Ok(PollEditOutcome::Ended);
+    }
+    if poll.votes.values().any(|voters| !voters.is_empty()) {
+        return Ok(PollEditOutcome::HasVotes);
+    }
+
+    let poll = edited_poll_content(
+        poll.content
+            .answers
+            .into_iter()
+            .map(|answer| (answer.id, answer.text))
+            .collect(),
+        &question,
+        answers,
+        hide_results_until_closed,
+        max_selections,
+    )?;
+    room_timeline
+        .timeline
+        .edit(
+            &item.identifier(),
+            EditedContent::PollStart {
+                fallback_text: poll_fallback_text(&poll),
+                new_content: poll,
+            },
+        )
+        .await
+        .map_err(|error| HubError::sdk("Failed to edit poll", &error))?;
+    Ok(PollEditOutcome::Sent)
+}
+
+/// `original_answers` are (id, text) pairs.
+fn edited_poll_content(
+    mut original_answers: Vec<(String, String)>,
+    question: &str,
+    answers: Vec<String>,
+    hide_results_until_closed: bool,
+    max_selections: u32,
+) -> HubResult<UnstablePollStartContentBlock> {
+    poll_content(
+        question,
+        answers,
+        hide_results_until_closed,
+        max_selections,
+        |_, text| match original_answers
+            .iter()
+            .position(|(_, original_text)| original_text == text)
+        {
+            Some(position) => original_answers.swap_remove(position).0,
+            None => format!("meteor-answer-{}", TransactionId::new()),
+        },
+    )
+}
+
+#[cfg(test)]
+pub(super) fn poll_content_for_test(
+    question: &str,
+    answers: Vec<String>,
+    hide_results_until_closed: bool,
+    max_selections: u32,
+) -> HubResult<UnstablePollStartContentBlock> {
+    poll_content(
+        question,
+        answers,
+        hide_results_until_closed,
+        max_selections,
+        |index, _| format!("meteor-answer-{index}"),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn edited_poll_content_for_test(
+    original_answers: Vec<(String, String)>,
+    answers: Vec<String>,
+) -> HubResult<UnstablePollStartContentBlock> {
+    edited_poll_content(original_answers, "Q", answers, false, 1)
+}
+
+/// MSC3381 allows up to 20 answers; `max_selections` is clamped into
+/// 1..=answers, as the poll could otherwise never be answered in full.
+fn poll_content(
+    question: &str,
+    answers: Vec<String>,
+    hide_results_until_closed: bool,
+    max_selections: u32,
+    mut answer_id: impl FnMut(usize, &str) -> String,
+) -> HubResult<UnstablePollStartContentBlock> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err(HubError::invalid("Poll question cannot be empty"));
+    }
+
+    let answers = answers
+        .into_iter()
+        .map(|answer| answer.trim().to_string())
+        .filter(|answer| !answer.is_empty())
+        .take(20)
+        .enumerate()
+        .map(|(index, answer)| UnstablePollAnswer::new(answer_id(index, &answer), answer))
+        .collect::<Vec<_>>();
+    if answers.len() < 2 {
+        return Err(HubError::invalid("A poll needs at least two answers"));
+    }
+    let max_selections = max_selections.clamp(1, answers.len() as u32);
+
+    let answers = UnstablePollAnswers::try_from(answers)
+        .map_err(|_| HubError::invalid("A poll can contain between 1 and 20 answers"))?;
+    let mut poll = UnstablePollStartContentBlock::new(question, answers);
+    poll.kind = if hide_results_until_closed {
+        PollKind::Undisclosed
+    } else {
+        PollKind::Disclosed
+    };
+    poll.max_selections = UInt::from(max_selections);
+    Ok(poll)
+}
+
+fn poll_fallback_text(poll: &UnstablePollStartContentBlock) -> String {
+    let mut text = format!("Poll: {}", poll.question.text);
+    for (index, answer) in poll.answers.iter().enumerate() {
         text.push_str(&format!("\n{}. {}", index + 1, answer.text));
     }
     text
@@ -1236,20 +1363,24 @@ pub async fn end_room_poll(target: TimelineTarget<'_>, poll_event_id: &str) -> H
     Ok(())
 }
 
+/// Sends the user's whole choice, which replaces their earlier one. An empty
+/// choice withdraws their vote, as MSC3381 counts a response without a valid
+/// answer as none.
 pub async fn send_room_poll_vote(
     target: TimelineTarget<'_>,
     poll_event_id: &str,
-    answer_id: String,
+    answer_ids: Vec<String>,
 ) -> HubResult<()> {
-    let answer_id = answer_id.trim();
-    if answer_id.is_empty() {
-        return Err(HubError::invalid("Poll answer cannot be empty"));
-    }
+    let answer_ids = answer_ids
+        .into_iter()
+        .map(|answer_id| answer_id.trim().to_string())
+        .filter(|answer_id| !answer_id.is_empty())
+        .collect::<Vec<_>>();
 
     let room_timeline = ensure_timeline(target).await?;
     let poll_event_id = matrix_sdk::ruma::EventId::parse(poll_event_id)
         .map_err(|error| HubError::invalid(format!("Invalid poll event id: {error}")))?;
-    let content = UnstablePollResponseEventContent::new(vec![answer_id.to_string()], poll_event_id);
+    let content = UnstablePollResponseEventContent::new(answer_ids, poll_event_id);
 
     room_timeline
         .timeline

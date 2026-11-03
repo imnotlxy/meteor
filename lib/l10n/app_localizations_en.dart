@@ -5483,4 +5483,63 @@ class AppLocalizationsEn extends AppLocalizations {
   String messageReactionTab(String reaction, int count) {
     return '$reaction, $count';
   }
+
+  @override
+  String get chatRoomEditPollTitle => 'Edit poll';
+
+  @override
+  String get chatRoomEditPollHasVotes =>
+      'Someone has voted, so this poll can no longer be edited.';
+
+  @override
+  String get chatRoomEditPollEnded =>
+      'This poll has ended and can no longer be edited.';
+
+  @override
+  String get chatRoomEditPollFailed => 'Failed to edit poll';
+
+  @override
+  String get chatRoomPollMaxSelections => 'Choices per voter';
+
+  @override
+  String get chatRoomPollMaxSelectionsDescription =>
+      'How many options each voter can pick';
+
+  @override
+  String chatRoomPollMaxSelectionsValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Up to $count choices',
+      one: '1 choice',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get messagePollShowVoters => 'Voters';
+
+  @override
+  String messagePollChooseUpTo(int count) {
+    return 'Choose up to $count';
+  }
+
+  @override
+  String messagePollStatusWithChoices(String status, String choices) {
+    return '$status · $choices';
+  }
+
+  @override
+  String messagePollVotersTab(String answer, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count votes',
+      one: '1 vote',
+    );
+    return '$answer, $_temp0';
+  }
+
+  @override
+  String get messagePollNoVoters => 'Nobody chose this option';
 }

@@ -1440,5 +1440,17 @@
   "messageReactionChipLabel": "{reaction}，{count} 个回应：{names}",
   "messageReactionShowSenders": "显示回应的人",
   "messageReactions": "表情回应",
-  "messageReactionTab": "{reaction}，{count}"
+  "messageReactionTab": "{reaction}，{count}",
+  "chatRoomEditPollTitle": "编辑投票",
+  "chatRoomEditPollHasVotes": "已经有人投票，这个投票不能再编辑了。",
+  "chatRoomEditPollEnded": "这个投票已经结束，不能再编辑了。",
+  "chatRoomEditPollFailed": "编辑投票失败",
+  "chatRoomPollMaxSelections": "每人可选项数",
+  "chatRoomPollMaxSelectionsDescription": "每位投票者最多能选几项",
+  "chatRoomPollMaxSelectionsValue": "{count, plural, =1{1 项} other{最多 {count} 项}}",
+  "messagePollShowVoters": "投票人",
+  "messagePollChooseUpTo": "最多选 {count} 项",
+  "messagePollStatusWithChoices": "{status} · {choices}",
+  "messagePollVotersTab": "{answer}，{count} 票",
+  "messagePollNoVoters": "还没有人选这一项"
 }

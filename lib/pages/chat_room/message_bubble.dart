@@ -277,9 +277,9 @@ class _MessageBubble extends StatelessWidget {
             message: message,
             chatFontScale: chatFontScale,
             onVote: switch (message.eventId) {
-              final eventId? => (answerId) => actions.votePoll(
+              final eventId? => (answerIds) => actions.votePoll(
                 eventId,
-                answerId,
+                answerIds,
               ),
               null => null,
             },
@@ -289,6 +289,13 @@ class _MessageBubble extends StatelessWidget {
                 actions.endPoll(eventId);
               }
             },
+            onShowVoters: (answerId) => _showPollVoters(
+              context,
+              roomId: roomId,
+              poll: actions.watchPoll(message),
+              initialAnswerId: answerId,
+              onOpenProfile: actions.openUserProfileByUserId,
+            ),
           )
         : _MessageText(
             text: message.bubbleBody(context.l10n),

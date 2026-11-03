@@ -12,6 +12,11 @@
 //! While the SDK shows a poll as open it has seen no end at all, so its own
 //! count stands; it is also the only one that knows unsent votes.
 //!
+//! The SDK also drops an edit of the poll once it has seen an end, even an
+//! edit sent before that end that only arrived after it, through federation
+//! delay or late decryption. So the poll's content is looked up again too:
+//! the latest valid edit sent before the end, or the original.
+//!
 //! The SDK timeline does not change a poll's item for an end after the first
 //! one, nor for a redacted or unsent end, so [`PollWatch`] follows the event
 //! cache and the send queue for those, and a poll is only looked up again
@@ -19,7 +24,7 @@
 
 use eyeball_im::VectorDiff;
 use matrix_sdk::{
-    Room,
+    Room, check_validity_of_replacement_events,
     deserialized_responses::TimelineEvent,
     event_cache::{RoomEventCache, RoomEventCacheSubscriber, RoomEventCacheUpdate},
     ruma::{
@@ -30,8 +35,10 @@ use matrix_sdk::{
             SyncMessageLikeEvent,
             poll::{
                 PollResponseData, compile_unstable_poll_results,
+                start::PollKind,
                 unstable_start::{
                     UnstablePollAnswer, UnstablePollAnswers, UnstablePollStartContentBlock,
+                    UnstablePollStartEventContent,
                 },
             },
             relation::RelationType,
@@ -58,6 +65,73 @@ struct PollRelations {
     /// will be later than every vote at hand, so all of them count.
     own_end_pending: bool,
     responses: Vec<PollResponse>,
+    /// What the poll asks once its edits up to the end are applied; unknown
+    /// when the event cache does not hold the poll itself.
+    content: Option<PollContent>,
+}
+
+/// What a poll asks.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PollContent {
+    pub(super) question: String,
+    kind: String,
+    pub(super) max_selections: u64,
+    pub(super) answers: Vec<PollAnswer>,
+    pub(super) is_edited: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PollAnswer {
+    pub(super) id: String,
+    pub(super) text: String,
+}
+
+impl PollContent {
+    fn new(poll: &UnstablePollStartContentBlock, is_edited: bool) -> Self {
+        Self {
+            question: poll.question.text.clone(),
+            kind: poll.kind.as_str().to_owned(),
+            max_selections: poll.max_selections.into(),
+            answers: poll
+                .answers
+                .iter()
+                .map(|answer| PollAnswer {
+                    id: answer.id.clone(),
+                    text: answer.text.clone(),
+                })
+                .collect(),
+            is_edited,
+        }
+    }
+
+    fn from_result(result: &PollResult) -> Self {
+        Self {
+            question: result.question.clone(),
+            kind: result.kind.as_str().to_owned(),
+            max_selections: result.max_selections,
+            answers: result
+                .answers
+                .iter()
+                .map(|answer| PollAnswer {
+                    id: answer.id.clone(),
+                    text: answer.text.clone(),
+                })
+                .collect(),
+            is_edited: result.has_been_edited,
+        }
+    }
+
+    pub(super) fn kind(&self) -> PollKind {
+        PollKind::from(self.kind.as_str())
+    }
+}
+
+/// A poll as the hub shows it.
+pub(super) struct ResolvedPoll {
+    pub(super) content: PollContent,
+    /// Voters per answer id.
+    pub(super) votes: HashMap<String, Vec<String>>,
+    pub(super) is_closed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,43 +156,51 @@ struct KnownPoll {
 static KNOWN_POLLS: Lazy<RwLock<HashMap<OwnedEventId, KnownPoll>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
-/// Votes per answer id and whether a poll is closed, recounted when the SDK
-/// has seen it end and the event cache has been asked about it.
-pub(super) fn poll_votes_and_closed(
-    poll_event_id: Option<&EventId>,
-    result: &PollResult,
-) -> (HashMap<String, Vec<String>>, bool) {
-    let relations = result.end_time.and(poll_event_id).and_then(|event_id| {
+/// The poll's content and votes, and whether it is closed, looked up again
+/// when the SDK has seen it end and the event cache has been asked about it.
+pub(super) fn resolve_poll(poll_event_id: Option<&EventId>, result: &PollResult) -> ResolvedPoll {
+    let sdk_poll = || ResolvedPoll {
+        content: PollContent::from_result(result),
+        votes: result.votes.clone(),
+        is_closed: result.end_time.is_some(),
+    };
+    let Some(relations) = result.end_time.and(poll_event_id).and_then(|event_id| {
         KNOWN_POLLS
             .read()
             .ok()
             .and_then(|known| known.get(event_id).map(|poll| poll.relations.clone()))
-    });
-    match relations.and_then(|relations| {
-        recount(result, &relations).map(|votes| {
-            (
-                votes,
-                relations.end_time.is_some() || relations.own_end_pending,
-            )
-        })
-    }) {
-        Some(recounted) => recounted,
-        None => (result.votes.clone(), result.end_time.is_some()),
+    }) else {
+        return sdk_poll();
+    };
+    let content = relations
+        .content
+        .clone()
+        .unwrap_or_else(|| PollContent::from_result(result));
+    match recount(&content, &relations) {
+        Some(votes) => ResolvedPoll {
+            content,
+            votes,
+            is_closed: relations.end_time.is_some() || relations.own_end_pending,
+        },
+        None => sdk_poll(),
     }
 }
 
-fn recount(result: &PollResult, relations: &PollRelations) -> Option<HashMap<String, Vec<String>>> {
+fn recount(
+    content: &PollContent,
+    relations: &PollRelations,
+) -> Option<HashMap<String, Vec<String>>> {
     let answers = UnstablePollAnswers::try_from(
-        result
+        content
             .answers
             .iter()
             .map(|answer| UnstablePollAnswer::new(answer.id.clone(), answer.text.clone()))
             .collect::<Vec<_>>(),
     )
     .ok()?;
-    let mut poll = UnstablePollStartContentBlock::new(result.question.clone(), answers);
-    poll.kind = result.kind.clone();
-    poll.max_selections = UInt::try_from(result.max_selections).ok()?;
+    let mut poll = UnstablePollStartContentBlock::new(content.question.clone(), answers);
+    poll.kind = content.kind();
+    poll.max_selections = UInt::try_from(content.max_selections).ok()?;
     let votes = compile_unstable_poll_results(
         &poll,
         relations.responses.iter().map(|response| PollResponseData {
@@ -520,11 +602,15 @@ pub(super) async fn resolve_poll_outcomes<'a>(
     let mut loaded = Vec::with_capacity(to_load.len());
     for (poll_event_id, creator) in to_load {
         let Ok(related) = event_cache
-            .find_event_relations(&poll_event_id, Some(vec![RelationType::Reference]))
+            .find_event_relations(
+                &poll_event_id,
+                Some(vec![RelationType::Reference, RelationType::Replacement]),
+            )
             .await
         else {
             continue;
         };
+        let original = event_cache.find_event(&poll_event_id).await.ok().flatten();
         let own_end_pending = watch
             .own_ends
             .is_pending(&poll_event_id, &event_cache)
@@ -541,6 +627,7 @@ pub(super) async fn resolve_poll_outcomes<'a>(
             .unwrap_or_default();
         let poll = known_poll(
             &poll_event_id,
+            original.as_ref(),
             &related,
             end_verdicts,
             |sender| may_end_poll(sender, &creator, power_levels.as_ref()),
@@ -589,8 +676,13 @@ fn may_end_poll(sender: &UserId, creator: &UserId, power_levels: Option<&RoomPow
 /// ends lose their relation, so they are not among `related`; undecryptable
 /// ones count as little for the SDK. A verdict on an end is only kept when
 /// the power levels it was judged by are known.
+///
+/// An edit counts when it is a valid replacement of `original` sent before
+/// the end, as MSC3381 closes a poll to edits only from its end on; the
+/// latest of them wins.
 fn known_poll(
     poll_event_id: &EventId,
+    original: Option<&TimelineEvent>,
     related: &[TimelineEvent],
     mut end_verdicts: HashMap<OwnedEventId, bool>,
     may_end: impl Fn(&UserId) -> bool,
@@ -603,11 +695,34 @@ fn known_poll(
     };
     let mut related_event_ids = HashSet::new();
     let mut end_times = Vec::new();
-    for event in related {
-        let Ok(AnySyncTimelineEvent::MessageLike(event)) = event.raw().deserialize() else {
+    let mut edits = Vec::new();
+    for related_event in related {
+        let Ok(AnySyncTimelineEvent::MessageLike(event)) = related_event.raw().deserialize() else {
             continue;
         };
         match event {
+            AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(edit)) => {
+                let UnstablePollStartEventContent::Replacement(replacement) = edit.content else {
+                    continue;
+                };
+                let is_valid = replacement.relates_to.event_id == poll_event_id
+                    && original.is_some_and(|original| {
+                        check_validity_of_replacement_events(
+                            original.raw(),
+                            original.encryption_info().map(|info| info.as_ref()),
+                            related_event.raw(),
+                            related_event.encryption_info().map(|info| info.as_ref()),
+                        )
+                        .is_ok()
+                    });
+                if is_valid {
+                    related_event_ids.insert(edit.event_id);
+                    edits.push((
+                        edit.origin_server_ts,
+                        replacement.relates_to.new_content.poll_start,
+                    ));
+                }
+            }
             AnySyncMessageLikeEvent::UnstablePollResponse(SyncMessageLikeEvent::Original(
                 response,
             )) if response.content.relates_to.event_id == poll_event_id => {
@@ -640,10 +755,33 @@ fn known_poll(
         }
     }
     relations.end_time = end_times.into_iter().min();
+    relations.content = original.and_then(|original| {
+        let latest_edit = edits
+            .into_iter()
+            .filter(|(timestamp, _)| relations.end_time.is_none_or(|end| *timestamp < end))
+            .max_by_key(|(timestamp, _)| *timestamp);
+        match latest_edit {
+            Some((_, poll)) => Some(PollContent::new(&poll, true)),
+            None => original_poll(original).map(|poll| PollContent::new(&poll, false)),
+        }
+    });
     KnownPoll {
         relations,
         related_event_ids,
         end_verdicts,
+    }
+}
+
+fn original_poll(original: &TimelineEvent) -> Option<UnstablePollStartContentBlock> {
+    let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(
+        SyncMessageLikeEvent::Original(event),
+    ))) = original.raw().deserialize()
+    else {
+        return None;
+    };
+    match event.content {
+        UnstablePollStartEventContent::New(poll) => Some(poll.poll_start),
+        _ => None,
     }
 }
 
@@ -783,7 +921,12 @@ mod tests {
     fn vote_counts(poll: &ChatPollData) -> Vec<(&str, u32)> {
         poll.answers
             .iter()
-            .map(|answer| (answer.id.as_str(), answer.vote_count))
+            .map(|answer| {
+                let Some(vote_count) = answer.vote_count else {
+                    panic!("the results of a disclosed poll should be visible");
+                };
+                (answer.id.as_str(), vote_count)
+            })
             .collect()
     }
 
@@ -800,7 +943,7 @@ mod tests {
 
         assert!(!poll.is_closed);
         assert_eq!(vote_counts(&poll), [("pizza", 1), ("sushi", 1)]);
-        assert_eq!(poll.total_votes, 2);
+        assert_eq!(poll.total_votes, Some(2));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -820,7 +963,7 @@ mod tests {
         assert!(poll.is_closed);
         assert!(poll.results_visible);
         assert_eq!(vote_counts(&poll), [("pizza", 1), ("sushi", 1)]);
-        assert_eq!(poll.total_votes, 2);
+        assert_eq!(poll.total_votes, Some(2));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -872,7 +1015,7 @@ mod tests {
 
         for poll in [&open, &ended] {
             assert_eq!(vote_counts(poll), [("pizza", 2), ("sushi", 1)]);
-            assert_eq!(poll.total_votes, 2);
+            assert_eq!(poll.total_votes, Some(2));
         }
         assert!(!open.is_closed);
         assert!(ended.is_closed);

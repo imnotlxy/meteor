@@ -34,7 +34,11 @@ mod messages;
 mod notification_modes;
 mod permalinks;
 mod pinned_messages;
+#[cfg(test)]
+mod poll_live_tests;
 mod poll_outcomes;
+#[cfg(test)]
+mod poll_tests;
 mod presence;
 mod preview_emoticons;
 mod push;
@@ -125,9 +129,9 @@ pub use member_profiles::get_room_member_profiles;
 pub use messages::{
     AttachmentBytes, ImageAttachment, OutgoingText, SpoilerImage, VideoAttachment,
     VideoThumbnailFile, delete_room_message, discard_unsent_room_message, edit_room_message,
-    end_room_poll, forward_room_messages, report_room_message, retry_room_message, send_room_audio,
-    send_room_file, send_room_image, send_room_message, send_room_poll, send_room_poll_vote,
-    send_room_spoiler_image, send_room_video, toggle_room_message_reaction,
+    edit_room_poll, end_room_poll, forward_room_messages, report_room_message, retry_room_message,
+    send_room_audio, send_room_file, send_room_image, send_room_message, send_room_poll,
+    send_room_poll_vote, send_room_spoiler_image, send_room_video, toggle_room_message_reaction,
 };
 pub use notification_modes::set_room_notification_mode;
 pub use permalinks::room_permalink;

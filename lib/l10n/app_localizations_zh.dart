@@ -5483,6 +5483,65 @@ class AppLocalizationsZh extends AppLocalizations {
   String messageReactionTab(String reaction, int count) {
     return '$reaction, $count';
   }
+
+  @override
+  String get chatRoomEditPollTitle => 'Edit poll';
+
+  @override
+  String get chatRoomEditPollHasVotes =>
+      'Someone has voted, so this poll can no longer be edited.';
+
+  @override
+  String get chatRoomEditPollEnded =>
+      'This poll has ended and can no longer be edited.';
+
+  @override
+  String get chatRoomEditPollFailed => 'Failed to edit poll';
+
+  @override
+  String get chatRoomPollMaxSelections => 'Choices per voter';
+
+  @override
+  String get chatRoomPollMaxSelectionsDescription =>
+      'How many options each voter can pick';
+
+  @override
+  String chatRoomPollMaxSelectionsValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Up to $count choices',
+      one: '1 choice',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get messagePollShowVoters => 'Voters';
+
+  @override
+  String messagePollChooseUpTo(int count) {
+    return 'Choose up to $count';
+  }
+
+  @override
+  String messagePollStatusWithChoices(String status, String choices) {
+    return '$status · $choices';
+  }
+
+  @override
+  String messagePollVotersTab(String answer, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count votes',
+      one: '1 vote',
+    );
+    return '$answer, $_temp0';
+  }
+
+  @override
+  String get messagePollNoVoters => 'Nobody chose this option';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -10714,4 +10773,54 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String messageReactionTab(String reaction, int count) {
     return '$reaction，$count';
   }
+
+  @override
+  String get chatRoomEditPollTitle => '编辑投票';
+
+  @override
+  String get chatRoomEditPollHasVotes => '已经有人投票，这个投票不能再编辑了。';
+
+  @override
+  String get chatRoomEditPollEnded => '这个投票已经结束，不能再编辑了。';
+
+  @override
+  String get chatRoomEditPollFailed => '编辑投票失败';
+
+  @override
+  String get chatRoomPollMaxSelections => '每人可选项数';
+
+  @override
+  String get chatRoomPollMaxSelectionsDescription => '每位投票者最多能选几项';
+
+  @override
+  String chatRoomPollMaxSelectionsValue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '最多 $count 项',
+      one: '1 项',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get messagePollShowVoters => '投票人';
+
+  @override
+  String messagePollChooseUpTo(int count) {
+    return '最多选 $count 项';
+  }
+
+  @override
+  String messagePollStatusWithChoices(String status, String choices) {
+    return '$status · $choices';
+  }
+
+  @override
+  String messagePollVotersTab(String answer, int count) {
+    return '$answer，$count 票';
+  }
+
+  @override
+  String get messagePollNoVoters => '还没有人选这一项';
 }

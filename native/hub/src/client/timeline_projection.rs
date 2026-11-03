@@ -9,7 +9,7 @@ use super::{
     },
     message_html::displayed_formatted_body,
     messages::{is_forwardable, message_type_supports_edit},
-    poll_outcomes::poll_votes_and_closed,
+    poll_outcomes::{ResolvedPoll, resolve_poll},
     reaction_shortcodes::reaction_group_shortcode,
     redactions::chat_redaction,
     room_events::{RoomEventDraft, membership_event, other_state_event, profile_event},
@@ -21,14 +21,14 @@ use super::{
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageReactionSenderData, ChatMessageSendState,
-    ChatPollAnswerData, ChatPollData, ChatReadReceiptData, ChatReplyDetailsData, ChatTextKind,
-    ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData, RoomEventData,
-    RoomMediaKind, ThreadEventPreviewData,
+    ChatPollAnswerData, ChatPollData, ChatPollVoterData, ChatReadReceiptData, ChatReplyDetailsData,
+    ChatTextKind, ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData,
+    RoomEventData, RoomMediaKind, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
     ruma::{
-        EventId, OwnedUserId, UserId,
+        OwnedUserId, UserId,
         events::{
             MessageLikeEventType, StateEventType,
             poll::start::PollKind,
@@ -41,8 +41,8 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    EmbeddedEvent, EventSendState, Message, PollResult, Profile, ReactionInfo, ThreadSummary,
-    TimelineDetails, TimelineEventItemId, TimelineItem, TimelineItemContent,
+    EmbeddedEvent, EventSendState, Message, Profile, ReactionInfo, ThreadSummary, TimelineDetails,
+    TimelineEventItemId, TimelineItem, TimelineItemContent,
 };
 use std::collections::{BTreeSet, HashSet};
 
@@ -138,7 +138,9 @@ pub(super) fn timeline_item_to_chat_message(
     let sender_id = event.sender().to_string();
     let (sender_name, sender_avatar_url) =
         sender_name_and_avatar(&sender_id, event.sender_profile());
-    let poll_state = content.as_poll();
+    let resolved_poll = content
+        .as_poll()
+        .map(|poll_state| resolve_poll(event.event_id(), &poll_state.results()));
     let mut room_event = None;
     let mut redaction = None;
     let (body, formatted_body, image_preview, audio_preview, file_preview, is_edited) =
@@ -157,14 +159,14 @@ pub(super) fn timeline_item_to_chat_message(
                 None,
                 false,
             )
-        } else if let Some(poll_state) = poll_state {
+        } else if let Some(poll) = &resolved_poll {
             (
-                poll_state.results().question,
+                poll.content.question.clone(),
                 None,
                 None,
                 None,
                 None,
-                poll_state.is_edit(),
+                poll.content.is_edited,
             )
         } else if content.is_unable_to_decrypt() {
             (String::new(), None, None, None, None, false)
@@ -219,9 +221,19 @@ pub(super) fn timeline_item_to_chat_message(
         } else {
             permissions.can_redact_others
         };
-    let is_supported_edit_type = content
-        .as_message()
-        .is_some_and(|message| message_type_supports_edit(message.msgtype()));
+    let is_poll = resolved_poll.is_some();
+    let poll = resolved_poll
+        .as_ref()
+        .map(|poll| chat_poll_data(poll, own_user_id));
+    // Changing the answers of a poll someone already voted in would turn
+    // their vote into one for something else, so polls are only editable
+    // until the first vote.
+    let is_supported_edit_type = match &poll {
+        Some(poll) => !poll.is_closed && !poll.has_votes,
+        None => content
+            .as_message()
+            .is_some_and(|message| message_type_supports_edit(message.msgtype())),
+    };
     let can_edit = event_id.is_some()
         && !is_system
         && !content.is_redacted()
@@ -245,9 +257,6 @@ pub(super) fn timeline_item_to_chat_message(
         })
         .collect();
     let reply_to_event_id = reply_to_event_id(event);
-    let is_poll = poll_state.is_some();
-    let poll = poll_state
-        .map(|poll_state| chat_poll_data(&poll_state.results(), event.event_id(), own_user_id));
     let media = content
         .as_message()
         .and_then(|message| visual_media(message.msgtype()));
@@ -592,39 +601,61 @@ fn content_preview(content: &TimelineItemContent) -> MessagePreviewData {
 }
 
 /// `total_votes` counts voters, not selections, so a multiple choice voter
-/// counts once.
-fn chat_poll_data(
-    result: &PollResult,
-    poll_event_id: Option<&EventId>,
-    own_user_id: &UserId,
-) -> ChatPollData {
-    let (votes, is_closed) = poll_votes_and_closed(poll_event_id, result);
+/// counts once. MSC3381 treats a kind it does not know as undisclosed, so
+/// only a disclosed poll shows its results while open; until then counts and
+/// voters stay in the hub, and only `has_votes` and the user's own choice
+/// leave it.
+fn chat_poll_data(poll: &ResolvedPoll, own_user_id: &UserId) -> ChatPollData {
+    let hide_results_until_closed = !matches!(poll.content.kind(), PollKind::Disclosed);
+    let results_visible = poll.is_closed || !hide_results_until_closed;
     let own_user_id = own_user_id.as_str();
-    let answers = result
+    let answers = poll
+        .content
         .answers
         .iter()
         .map(|answer| {
-            let voters = votes.get(&answer.id).map(Vec::as_slice).unwrap_or_default();
+            let voters = poll
+                .votes
+                .get(&answer.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             ChatPollAnswerData {
                 id: answer.id.clone(),
                 text: answer.text.clone(),
-                vote_count: voters.len() as u32,
+                vote_count: results_visible.then_some(voters.len() as u32),
                 is_selected: voters.iter().any(|user_id| user_id == own_user_id),
+                voters: if results_visible {
+                    poll_voters(voters, own_user_id)
+                } else {
+                    Vec::new()
+                },
             }
         })
         .collect::<Vec<_>>();
-    let total_votes = votes.values().flatten().collect::<BTreeSet<_>>().len() as u32;
-
-    let results_visible = is_closed || matches!(result.kind, PollKind::Disclosed);
+    let voter_count = poll.votes.values().flatten().collect::<BTreeSet<_>>().len() as u32;
 
     ChatPollData {
-        question: result.question.clone(),
+        question: poll.content.question.clone(),
         answers,
-        total_votes,
-        max_selections: u32::try_from(result.max_selections).unwrap_or(1),
+        total_votes: results_visible.then_some(voter_count),
+        has_votes: voter_count > 0,
+        max_selections: u32::try_from(poll.content.max_selections).unwrap_or(1),
+        hide_results_until_closed,
         results_visible,
-        is_closed,
+        is_closed: poll.is_closed,
     }
+}
+
+fn poll_voters(voters: &[String], own_user_id: &str) -> Vec<ChatPollVoterData> {
+    let mut voters = voters
+        .iter()
+        .map(|user_id| ChatPollVoterData {
+            user_id: user_id.clone(),
+            is_me: user_id == own_user_id,
+        })
+        .collect::<Vec<_>>();
+    voters.sort_by_key(|voter| !voter.is_me);
+    voters
 }
 
 /// Local echoes have no original JSON, so the SDK's parsed reply details are

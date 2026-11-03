@@ -242,8 +242,14 @@ pub enum ChatMessageSendState {
 pub struct ChatPollData {
     pub question: String,
     pub answers: Vec<ChatPollAnswerData>,
-    pub total_votes: u32,
+    /// None while the results are hidden.
+    pub total_votes: Option<u32>,
+    /// Whether anyone voted, even while the results are hidden: a poll can
+    /// only be edited until the first vote.
+    pub has_votes: bool,
     pub max_selections: u32,
+    /// Not MSC3381 `disclosed`: results stay hidden until the poll ends.
+    pub hide_results_until_closed: bool,
     pub results_visible: bool,
     pub is_closed: bool,
 }
@@ -253,8 +259,30 @@ pub struct ChatPollData {
 pub struct ChatPollAnswerData {
     pub id: String,
     pub text: String,
-    pub vote_count: u32,
+    /// None while the results are hidden.
+    pub vote_count: Option<u32>,
     pub is_selected: bool,
+    /// Who chose this answer, the user first; empty while the results are
+    /// hidden.
+    pub voters: Vec<ChatPollVoterData>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPollVoterData {
+    pub user_id: String,
+    pub is_me: bool,
+}
+
+/// What became of an edit of a poll; a poll only takes one while it is open
+/// and nobody has voted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PollEditOutcome {
+    Sent,
+    /// Someone voted meanwhile, and the answers they chose must stay.
+    HasVotes,
+    Ended,
 }
 
 #[derive(Clone, PartialEq, Serialize)]

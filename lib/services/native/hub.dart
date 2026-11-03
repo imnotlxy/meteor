@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/models/chat_message.dart' show PollEditOutcome;
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/device_info.dart';
@@ -1184,13 +1185,40 @@ abstract final class Hub {
     required String question,
     required List<String> answers,
     required bool hideResultsUntilClosed,
+    required int maxSelections,
   }) => _call('send_poll', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
     'question': question,
     'answers': answers,
     'hideResultsUntilClosed': hideResultsUntilClosed,
+    'maxSelections': maxSelections,
   });
+
+  /// Replaces the user's own poll while it is open and nobody has voted;
+  /// otherwise nothing is sent and the outcome says why.
+  static Future<PollEditOutcome> editPoll({
+    required String roomId,
+    String? threadRootEventId,
+    String? focusedEventId,
+    required String pollEventId,
+    required String question,
+    required List<String> answers,
+    required bool hideResultsUntilClosed,
+    required int maxSelections,
+  }) async {
+    final result = await _run('edit_poll', {
+      'roomId': roomId,
+      'threadRootEventId': threadRootEventId,
+      'focusedEventId': focusedEventId,
+      'pollEventId': pollEventId,
+      'question': question,
+      'answers': answers,
+      'hideResultsUntilClosed': hideResultsUntilClosed,
+      'maxSelections': maxSelections,
+    });
+    return PollEditOutcome.values.byName(result.value as String);
+  }
 
   static Future<void> endPoll(
     String roomId,
@@ -1209,13 +1237,13 @@ abstract final class Hub {
     String? threadRootEventId,
     String? focusedEventId,
     required String pollEventId,
-    required String answerId,
+    required List<String> answerIds,
   }) => _call('send_poll_vote', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
     'focusedEventId': focusedEventId,
     'pollEventId': pollEventId,
-    'answerId': answerId,
+    'answerIds': answerIds,
   });
 
   // Discovery

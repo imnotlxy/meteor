@@ -94,26 +94,48 @@ class ChatMessageReaction {
   }
 }
 
+/// Someone who chose a poll answer. Mirrors `ChatPollVoterData`.
+class ChatPollVoter {
+  final String userId;
+  final bool isMe;
+
+  const ChatPollVoter({required this.userId, this.isMe = false});
+
+  factory ChatPollVoter.fromJson(JsonMap json) {
+    return ChatPollVoter(
+      userId: json.string('userId'),
+      isMe: json.boolean('isMe'),
+    );
+  }
+}
+
 /// A single answer option in a poll message.
 class ChatPollAnswer {
   final String id;
   final String text;
-  final int voteCount;
+
+  /// Null while the results are hidden.
+  final int? voteCount;
   final bool isSelected;
+
+  /// The user first; empty while the results are hidden.
+  final List<ChatPollVoter> voters;
 
   const ChatPollAnswer({
     required this.id,
     required this.text,
-    required this.voteCount,
+    this.voteCount,
     this.isSelected = false,
+    this.voters = const [],
   });
 
   factory ChatPollAnswer.fromJson(JsonMap json) {
     return ChatPollAnswer(
       id: json.string('id'),
       text: json.string('text'),
-      voteCount: json.integer('voteCount'),
+      voteCount: json.integerOrNull('voteCount'),
       isSelected: json.boolean('isSelected'),
+      voters: json.list('voters', ChatPollVoter.fromJson),
     );
   }
 }
@@ -122,16 +144,26 @@ class ChatPollAnswer {
 class ChatPoll {
   final String question;
   final List<ChatPollAnswer> answers;
-  final int totalVotes;
+
+  /// Null while the results are hidden.
+  final int? totalVotes;
+
+  /// Whether anyone voted, even while the results are hidden.
+  final bool hasVotes;
   final int maxSelections;
+
+  /// Not MSC3381 `disclosed`: results stay hidden until the poll ends.
+  final bool hideResultsUntilClosed;
   final bool resultsVisible;
   final bool isClosed;
 
   const ChatPoll({
     required this.question,
     required this.answers,
-    required this.totalVotes,
+    this.totalVotes,
+    this.hasVotes = false,
     this.maxSelections = 1,
+    this.hideResultsUntilClosed = false,
     this.resultsVisible = true,
     this.isClosed = false,
   });
@@ -140,12 +172,48 @@ class ChatPoll {
     return ChatPoll(
       question: json.string('question'),
       answers: json.list('answers', ChatPollAnswer.fromJson),
-      totalVotes: json.integer('totalVotes'),
+      totalVotes: json.integerOrNull('totalVotes'),
+      hasVotes: json.boolean('hasVotes'),
       maxSelections: json.integer('maxSelections'),
+      hideResultsUntilClosed: json.boolean('hideResultsUntilClosed'),
       resultsVisible: json.boolean('resultsVisible'),
       isClosed: json.boolean('isClosed'),
     );
   }
+
+  bool get isMultipleChoice => maxSelections > 1;
+
+  /// The user's whole choice after tapping [answerId]: a single choice poll
+  /// takes the tapped answer instead, a multiple choice one toggles it,
+  /// unless that would choose more than [maxSelections]; null then.
+  List<String>? choiceAfterTapping(String answerId) {
+    final selected = [
+      for (final answer in answers)
+        if (answer.isSelected) answer.id,
+    ];
+    if (!isMultipleChoice) {
+      return [answerId];
+    }
+    if (selected.contains(answerId)) {
+      return selected.where((id) => id != answerId).toList();
+    }
+    if (selected.length >= maxSelections) {
+      return null;
+    }
+    return [
+      for (final answer in answers)
+        if (answer.isSelected || answer.id == answerId) answer.id,
+    ];
+  }
+}
+
+/// What became of an edit of a poll. Mirrors `PollEditOutcome`.
+enum PollEditOutcome {
+  sent,
+
+  /// Someone voted meanwhile, so the poll can no longer be edited.
+  hasVotes,
+  ended,
 }
 
 /// What a video message shows before it is downloaded. Mirrors

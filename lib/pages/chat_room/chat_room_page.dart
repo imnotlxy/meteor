@@ -534,6 +534,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   /// Bumped after every snapshot that changed [_messages], for what follows
   /// one message outside the list, like the open list of who reacted.
+  @override
   final ValueNotifier<int> _timelineChanges = ValueNotifier(0);
   @override
   bool _roomMembersLoaded = false;

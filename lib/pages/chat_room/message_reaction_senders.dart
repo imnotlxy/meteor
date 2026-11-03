@@ -13,31 +13,28 @@ class _MemberProfilesScope extends InheritedNotifier<RoomMemberProfileStore> {
       ?.notifier;
 }
 
-/// Someone who reacted, named as the room knows them, or by user id until
-/// their profile is known.
+/// Someone who reacted or voted, named as the room knows them, or by user
+/// id until their profile is known.
 class _ReactionSenderProfile {
-  final ChatMessageReactionSender sender;
   final String displayName;
   final String? avatarUrl;
 
-  const _ReactionSenderProfile({
-    required this.sender,
-    required this.displayName,
-    this.avatarUrl,
-  });
+  const _ReactionSenderProfile({required this.displayName, this.avatarUrl});
 
   factory _ReactionSenderProfile.resolve(
-    ChatMessageReactionSender sender,
+    String userId,
     RoomMemberProfileStore? profiles,
   ) {
-    final profile = profiles?[sender.userId];
+    final profile = profiles?[userId];
     return _ReactionSenderProfile(
-      sender: sender,
-      displayName: profile?.displayName ?? sender.userId,
+      displayName: profile?.displayName ?? userId,
       avatarUrl: profile?.avatarUrl,
     );
   }
 }
+
+/// A row of a [_ReactionSendersList].
+typedef _ListedMember = ({String userId, bool isMe});
 
 /// How many senders the hover summary of a reaction names.
 const _summaryMaxNames = 10;
@@ -57,7 +54,7 @@ String _reactionSendersSummary(
     for (final sender in senders.take(maxNames))
       sender.isMe
           ? l10n.memberBadgeYou
-          : _ReactionSenderProfile.resolve(sender, profiles).displayName,
+          : _ReactionSenderProfile.resolve(sender.userId, profiles).displayName,
   ].join(l10n.messageReactionNameSeparator);
   final hiddenCount = math.max(0, senders.length - maxNames);
   return hiddenCount > 0
@@ -78,25 +75,30 @@ void _requestSummaryProfiles(
   ]);
 }
 
-/// The reactions of one message as its timeline changes, read from the
-/// page's messages by event id each time; null once the timeline no longer
-/// shows the message or it was deleted.
-class _LiveMessageReactions
-    implements ValueListenable<List<ChatMessageReaction>?> {
+/// Part of one message, such as its reactions or poll, as its timeline
+/// changes, read from the page's messages by event id each time; null once
+/// the timeline no longer shows the message or it was deleted.
+class _LiveMessagePart<T> implements ValueListenable<T?> {
   final Listenable _timelineChanges;
   final List<ChatMessage> Function() _messages;
   final ChatMessage _message;
+  final T? Function(ChatMessage message) _part;
 
-  _LiveMessageReactions(this._timelineChanges, this._messages, this._message);
+  _LiveMessagePart(
+    this._timelineChanges,
+    this._messages,
+    this._message,
+    this._part,
+  );
 
   @override
-  List<ChatMessageReaction>? get value {
+  T? get value {
     final eventId = _message.eventId;
     for (final message in _messages()) {
       if (eventId == null
           ? message.id == _message.id
           : message.eventId == eventId) {
-        return message.isDeleted ? null : message.reactions;
+        return message.isDeleted ? null : _part(message);
       }
     }
     return null;
@@ -136,6 +138,16 @@ Future<void> _showReactionSenders(
     showsCloseButton: showsCloseButton,
     onOpenProfile: onOpenProfile,
   );
+  return _showMemberListModal(context, view);
+}
+
+/// Shows a list of room members as a dialog on wide layouts and a bottom
+/// sheet on compact ones; dialogs need a close button, sheets close by
+/// dragging or tapping outside.
+Future<void> _showMemberListModal(
+  BuildContext context,
+  Widget Function({required bool showsCloseButton}) view,
+) {
   if (MediaQuery.widthOf(context) < kTwoPaneBreakpoint) {
     return showModalBottomSheet<void>(
       context: context,
@@ -338,7 +350,10 @@ class _ReactionSendersViewState extends State<_ReactionSendersView>
                   _ReactionSendersList(
                     key: ValueKey(reaction.key),
                     roomId: widget.roomId,
-                    senders: reaction.senders,
+                    members: [
+                      for (final sender in reaction.senders)
+                        (userId: sender.userId, isMe: sender.isMe),
+                    ],
                     profiles: widget.profiles,
                     onOpenProfile: _openProfile,
                   ),
@@ -404,20 +419,20 @@ class _ReactionSendersTab extends StatelessWidget {
   }
 }
 
-/// Everyone who sent one reaction; only the rows built, i.e. shown or about
-/// to be, look up their sender's profile.
+/// Everyone who sent one reaction or chose one poll answer; only the rows
+/// built, i.e. shown or about to be, look up their member's profile.
 class _ReactionSendersList extends StatelessWidget {
   static const double verticalPadding = 8;
 
   final String roomId;
-  final List<ChatMessageReactionSender> senders;
+  final List<_ListedMember> members;
   final RoomMemberProfileStore? profiles;
   final ValueChanged<String> onOpenProfile;
 
   const _ReactionSendersList({
     super.key,
     required this.roomId,
-    required this.senders,
+    required this.members,
     required this.profiles,
     required this.onOpenProfile,
   });
@@ -428,12 +443,12 @@ class _ReactionSendersList extends StatelessWidget {
     return ListView.builder(
       shrinkWrap: true,
       padding: const EdgeInsets.symmetric(vertical: verticalPadding),
-      itemCount: senders.length,
+      itemCount: members.length,
       itemBuilder: (context, index) {
-        final sender = senders[index];
-        final userId = sender.userId;
+        final member = members[index];
+        final userId = member.userId;
         profiles?.requestShown(userId);
-        final profile = _ReactionSenderProfile.resolve(sender, profiles);
+        final profile = _ReactionSenderProfile.resolve(userId, profiles);
         return ListTile(
           leading: Avatar(
             name: profile.displayName,
@@ -449,7 +464,7 @@ class _ReactionSendersList extends StatelessWidget {
           subtitle: profile.displayName == userId
               ? null
               : Text(userId, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: profile.sender.isMe
+          trailing: member.isMe
               ? Text(
                   context.l10n.memberBadgeYou,
                   style: Theme.of(context).textTheme.labelMedium

@@ -8792,6 +8792,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{reaction}, {count}'**
   String messageReactionTab(String reaction, int count);
+
+  /// No description provided for @chatRoomEditPollTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit poll'**
+  String get chatRoomEditPollTitle;
+
+  /// Shown in the poll editor when a vote arrived after it was opened.
+  ///
+  /// In en, this message translates to:
+  /// **'Someone has voted, so this poll can no longer be edited.'**
+  String get chatRoomEditPollHasVotes;
+
+  /// No description provided for @chatRoomEditPollEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'This poll has ended and can no longer be edited.'**
+  String get chatRoomEditPollEnded;
+
+  /// No description provided for @chatRoomEditPollFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to edit poll'**
+  String get chatRoomEditPollFailed;
+
+  /// Label of the setting for how many answers each voter may choose.
+  ///
+  /// In en, this message translates to:
+  /// **'Choices per voter'**
+  String get chatRoomPollMaxSelections;
+
+  /// No description provided for @chatRoomPollMaxSelectionsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'How many options each voter can pick'**
+  String get chatRoomPollMaxSelectionsDescription;
+
+  /// Accessibility label of a value in the choices per voter menu.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 choice} other{Up to {count} choices}}'**
+  String chatRoomPollMaxSelectionsValue(int count);
+
+  /// Button under a poll that lists who voted for each option.
+  ///
+  /// In en, this message translates to:
+  /// **'Voters'**
+  String get messagePollShowVoters;
+
+  /// Hint under a multiple choice poll.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose up to {count}'**
+  String messagePollChooseUpTo(int count);
+
+  /// Status line of a multiple choice poll: the vote status, then how many options can be chosen.
+  ///
+  /// In en, this message translates to:
+  /// **'{status} · {choices}'**
+  String messagePollStatusWithChoices(String status, String choices);
+
+  /// Accessibility label of a tab of one poll option in the voters sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'{answer}, {count, plural, =1{1 vote} other{{count} votes}}'**
+  String messagePollVotersTab(String answer, int count);
+
+  /// No description provided for @messagePollNoVoters.
+  ///
+  /// In en, this message translates to:
+  /// **'Nobody chose this option'**
+  String get messagePollNoVoters;
 }
 
 class _AppLocalizationsDelegate
