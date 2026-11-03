@@ -31,7 +31,7 @@ use matrix_sdk::{
             poll::start::PollKind,
             room::{
                 MediaSource,
-                message::{FormattedBody, MessageType},
+                message::{FormattedBody, MessageType, sanitize::remove_plain_reply_fallback},
             },
             sticker::StickerEventContent,
         },
@@ -140,7 +140,7 @@ pub(super) fn timeline_item_to_chat_message(
             if !timeline_message_is_visible(message) {
                 return None;
             }
-            message_body_and_media_previews(message)
+            message_body_and_media_previews(message, content.in_reply_to().is_some())
         } else if let Some(sticker) = content.as_sticker() {
             let sticker = sticker.content();
             (
@@ -616,6 +616,7 @@ fn media_spoiler_for_event(
 
 fn message_body_and_media_previews(
     message: &Message,
+    is_reply: bool,
 ) -> (
     String,
     Option<String>,
@@ -689,8 +690,14 @@ fn message_body_and_media_previews(
             None,
             message.is_edited(),
         ),
+        // The SDK strips reply fallbacks from text, notice and emote bodies
+        // only, so a reply of a custom msgtype still carries its own.
         other => (
-            message.body().to_owned(),
+            if is_reply {
+                remove_plain_reply_fallback(message.body()).to_owned()
+            } else {
+                message.body().to_owned()
+            },
             custom_formatted_body(other)
                 .as_ref()
                 .and_then(html_formatted_body),
@@ -1105,6 +1112,15 @@ mod tests {
                 30,
                 json!({ "msgtype": "org.example.forecast", "body": "Dry" }),
             ),
+            message(
+                "$forecast-reply",
+                40,
+                json!({
+                    "msgtype": "org.example.forecast",
+                    "body": "> <@bob:localhost> Dry\n\nWet",
+                    "m.relates_to": { "m.in_reply_to": { "event_id": "$forecast" } },
+                }),
+            ),
         ];
         let client = synced_client(events, || json!({ "chunk": [], "start": "p0" })).await;
         let Some(room) = RoomId::parse(ROOM_ID)
@@ -1124,7 +1140,7 @@ mod tests {
             .iter()
             .filter_map(|message| message.event_id.as_deref())
             .collect::<Vec<_>>();
-        assert_eq!(event_ids, ["$weather", "$forecast"]);
+        assert_eq!(event_ids, ["$weather", "$forecast", "$forecast-reply"]);
 
         let weather = shown[0];
         assert_eq!(weather.body, "Rainy");
@@ -1139,6 +1155,7 @@ mod tests {
                 is_emote: false,
             }
         );
+        assert_eq!(shown[2].body, "Wet");
     }
     #[tokio::test(flavor = "current_thread")]
     async fn emotes_and_notices_keep_their_msgtype() {

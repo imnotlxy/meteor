@@ -353,4 +353,24 @@ void main() {
     expect(message.previewText(en), '* Alice waves hello');
     expect(message.bubbleBody(en), '* Alice   waves\n hello ');
   });
+
+  test('an HTML emote names its sender inside the first paragraph', () {
+    ChatMessage emote(String html) => ChatMessage(
+      id: 'e',
+      senderId: '@alice:localhost',
+      senderName: 'A<b>',
+      body: 'waves',
+      formattedBody: html,
+      textKind: ChatTextKind.emote,
+      timestamp: DateTime(2026),
+    );
+    expect(
+      emote('<p>waves</p><p>again</p>').bubbleFormattedBody(en),
+      '<p>* A&lt;b&gt; waves</p><p>again</p>',
+    );
+    expect(
+      emote('<b>waves</b>').bubbleFormattedBody(en),
+      '* A&lt;b&gt; <b>waves</b>',
+    );
+  });
 }

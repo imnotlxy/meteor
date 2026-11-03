@@ -236,6 +236,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         senderId: preview.senderId,
         senderName: preview.senderName,
         body: preview.preview.describe(l10n),
+        textKind: preview.preview.isEmote
+            ? ChatTextKind.emote
+            : ChatTextKind.text,
         timestamp: preview.timestamp,
         isMe: false,
       ),

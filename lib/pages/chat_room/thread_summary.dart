@@ -190,16 +190,25 @@ class _ThreadReplyPreviewText extends StatelessWidget {
 
     return Text.rich(
       TextSpan(
-        children: [
-          TextSpan(
-            text: reply.senderName,
-            style: TextStyle(
-              color: theme.colorScheme.onSurface,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          TextSpan(text: '  ${reply.preview.describe(context.l10n)}'),
-        ],
+        children: reply.preview.isEmote
+            ? [
+                TextSpan(
+                  text: reply.preview.describeBy(
+                    context.l10n,
+                    reply.senderName,
+                  ),
+                ),
+              ]
+            : [
+                TextSpan(
+                  text: reply.senderName,
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                TextSpan(text: '  ${reply.preview.describe(context.l10n)}'),
+              ],
       ),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,

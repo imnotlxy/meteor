@@ -283,10 +283,15 @@ class _ThreadListTile extends StatelessWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            context.l10n.chatRoomSenderPreview(
-                              latestReply.senderName,
-                              latestReply.preview.describe(context.l10n),
-                            ),
+                            latestReply.preview.isEmote
+                                ? latestReply.preview.describeBy(
+                                    context.l10n,
+                                    latestReply.senderName,
+                                  )
+                                : context.l10n.chatRoomSenderPreview(
+                                    latestReply.senderName,
+                                    latestReply.preview.describe(context.l10n),
+                                  ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(

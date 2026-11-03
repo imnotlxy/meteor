@@ -422,8 +422,20 @@ class ChatMessage {
       return html;
     }
     const escape = HtmlEscape(HtmlEscapeMode.element);
-    return l10n.messageEmote(escape.convert(senderName), html);
+    // The action joins the first paragraph rather than standing apart
+    // from it.
+    final openingParagraph = _openingParagraph.firstMatch(html);
+    if (openingParagraph == null) {
+      return l10n.messageEmote(escape.convert(senderName), html);
+    }
+    return html.replaceRange(
+      openingParagraph.end,
+      openingParagraph.end,
+      l10n.messageEmote(escape.convert(senderName), ''),
+    );
   }
+
+  static final _openingParagraph = RegExp(r'^\s*<p(\s[^>]*)?>');
 
   /// Text that follows this message's picture in a preview: only the
   /// caption, or a sticker's description, since the picture already says
