@@ -287,6 +287,7 @@
   "chatHeaderLeaveRoom": "退出房间",
   "chatHeaderCloseThread": "关闭讨论串",
   "chatHeaderThreadTitle": "讨论串",
+  "messageListNewMessages": "新消息",
   "messageListToday": "今天",
   "messageListTypingOne": "{name} 正在输入…",
   "messageListTypingTwo": "{first} 和 {second} 正在输入…",

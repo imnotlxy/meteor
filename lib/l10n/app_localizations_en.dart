@@ -1100,6 +1100,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatHeaderThreadTitle => 'Thread';
 
   @override
+  String get messageListNewMessages => 'New messages';
+
+  @override
   String get messageListToday => 'Today';
 
   @override

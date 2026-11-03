@@ -157,6 +157,15 @@ class _HistoryExtentEstimator {
         labelHeight;
   }
 
+  double get unreadDividerExtent =>
+      _UnreadDivider.verticalPadding * 2 +
+      _estimateTextHeight(
+        _l10n.messageListNewMessages,
+        _daySeparatorStyle,
+        maxWidth: contentWidth,
+        maxLines: 1,
+      );
+
   double typingIndicatorExtent(List<String> typingUsers) {
     final text = _formatTypingText(_l10n, typingUsers);
     final contentHeight = text == null

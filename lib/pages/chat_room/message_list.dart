@@ -103,6 +103,9 @@ class _MessageList extends StatefulWidget {
   /// id.
   final Map<String, _MessageDissolve> dissolvingMessages;
 
+  /// The oldest unread message, which a "new messages" divider precedes.
+  final String? unreadDividerMessageId;
+
   const _MessageList({
     super.key,
     required this.messages,
@@ -115,6 +118,7 @@ class _MessageList extends StatefulWidget {
     required this.history,
     required this.rowInputs,
     this.dissolvingMessages = const {},
+    this.unreadDividerMessageId,
   });
 
   @override
@@ -156,6 +160,7 @@ class _MessageListState extends State<_MessageList> {
   List<ChatMessage> _geometryMessagesSnapshot = const [];
   Map<String, int> _geometryMessageIndexById = const {};
   Map<String, int> _geometryReadReceiptCounts = const {};
+  String? _geometryUnreadDividerMessageId;
   int? _geometryMessagesRevision;
   int? _geometryDataToken;
   int _stableNewestMessageCount = 0;
@@ -263,6 +268,111 @@ class _MessageListState extends State<_MessageList> {
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOutCubic,
     );
+  }
+
+  /// Scrolls the oldest unread message's row, with the divider above it, to
+  /// the top of the viewport, or as far as the list goes. Completes with
+  /// false when the message is not in the list.
+  Future<bool> revealUnreadStart(String messageId) => _settleScrollAt(() {
+    final messageIndex = _messageIndexOf(messageId);
+    if (messageIndex < 0) {
+      return null;
+    }
+    final rowTop = _geometry.offsetOf(_slots.slotOfMessage(messageIndex) + 1);
+    return rowTop - _effectiveViewportHeight;
+  });
+
+  /// Where the viewport is, unless it follows the newest message.
+  _ReadingPosition? get readingPosition {
+    if (!widget.scrollController.hasClients || _geometry.itemCount <= 0) {
+      return null;
+    }
+    final pixels = widget.scrollController.position.pixels;
+    if (pixels <= 0.5) {
+      return null;
+    }
+    final slot = math.max(
+      _geometry.indexAtOffset(pixels),
+      HistorySlots.newestMessage,
+    );
+    final messageIndex = _slots.messageIndexAt(slot);
+    if (messageIndex == null) {
+      return null;
+    }
+    return _ReadingPosition(
+      messageId: widget.messages[messageIndex].id,
+      pixelsAboveRow: pixels - _geometry.offsetOf(slot),
+    );
+  }
+
+  /// Puts the viewport back where [readingPosition] said it was. Completes
+  /// with false when its message is not in the list.
+  Future<bool> restoreReadingPosition(_ReadingPosition position) =>
+      _settleScrollAt(() {
+        final messageIndex = _messageIndexOf(position.messageId);
+        if (messageIndex < 0) {
+          return null;
+        }
+        return _geometry.offsetOf(_slots.slotOfMessage(messageIndex)) +
+            position.pixelsAboveRow;
+      });
+
+  /// The newest message whose row the viewport shows down to its bottom
+  /// edge, which is how far the user has read; null when none is.
+  int? get newestSeenMessageIndex {
+    if (!widget.scrollController.hasClients ||
+        _geometry.itemCount <= 0 ||
+        widget.messages.isEmpty) {
+      return null;
+    }
+    final pixels = math.max(widget.scrollController.position.pixels, 0.0);
+    var slot = math.max(
+      _geometry.indexAtOffset(pixels),
+      HistorySlots.newestMessage,
+    );
+    if (_geometry.offsetOf(slot) < pixels - 1) {
+      slot++;
+    }
+    if (_geometry.offsetOf(slot) > pixels + _effectiveViewportHeight) {
+      return null;
+    }
+    return _slots.messageIndexAt(slot);
+  }
+
+  /// Jumps to the offset [target] computes, again once the rows around it
+  /// got measured, as rows far from the viewport only have estimated extents
+  /// until they are laid out.
+  Future<bool> _settleScrollAt(double? Function() target) async {
+    final controller = widget.scrollController;
+    if (!controller.hasClients || _geometry.itemCount <= 0) {
+      return false;
+    }
+    final generation = ++_revealGeneration;
+    for (var attempt = 0; attempt < _maxRevealAttempts; attempt++) {
+      final offset = target();
+      if (offset == null) {
+        return attempt > 0;
+      }
+      final maxScroll = math.max(
+        _geometry.estimatedTotalExtent - _effectiveViewportHeight,
+        0.0,
+      );
+      final clamped = offset.clamp(0.0, maxScroll).toDouble();
+      if (!controller.hasClients) {
+        return false;
+      }
+      if ((controller.position.pixels - clamped).abs() <= 0.5) {
+        return true;
+      }
+      _geometry.requestWindowRefresh();
+      _scheduleViewportMaintenance();
+      controller.jumpTo(clamped);
+      await SchedulerBinding.instance.endOfFrame;
+      if (!mounted || generation != _revealGeneration) {
+        return false;
+      }
+    }
+    return true;
   }
 
   double get _effectiveViewportHeight => _viewportHeight > 0
@@ -431,6 +541,7 @@ class _MessageListState extends State<_MessageList> {
         final dataToken = Object.hash(
           widget.extentRevision,
           _readReceiptLayoutFingerprint(),
+          widget.unreadDividerMessageId,
         );
         final messagesChanged =
             _geometryMessagesRevision != widget.messageRevision;
@@ -566,6 +677,7 @@ class _MessageListState extends State<_MessageList> {
       for (final entry in widget.readReceiptsByMessageId.entries)
         if (entry.value.isNotEmpty) entry.key: entry.value.length,
     };
+    _geometryUnreadDividerMessageId = widget.unreadDividerMessageId;
     _geometryMessagesRevision = widget.messageRevision;
     _geometryDataToken = dataToken;
   }
@@ -614,6 +726,10 @@ class _MessageListState extends State<_MessageList> {
     final receiptCount =
         widget.readReceiptsByMessageId[message.id]?.length ?? 0;
     if (receiptCount != (_geometryReadReceiptCounts[message.id] ?? 0)) {
+      return null;
+    }
+    if ((message.id == widget.unreadDividerMessageId) !=
+        (message.id == _geometryUnreadDividerMessageId)) {
       return null;
     }
     return previousSlots.slotOfMessage(previousMessageIndex);
@@ -1092,15 +1208,19 @@ class _MessageListState extends State<_MessageList> {
       return 56;
     }
 
-    final daySeparatorExtent = messageMetrics.daySeparatorLabel == null
-        ? 0.0
-        : _extentEstimator.daySeparatorExtent;
+    final separatorsExtent =
+        (messageMetrics.daySeparatorLabel == null
+            ? 0.0
+            : _extentEstimator.daySeparatorExtent) +
+        (messageMetrics.startsUnread
+            ? _extentEstimator.unreadDividerExtent
+            : 0.0);
     if (messageMetrics.message.isSystem) {
-      return daySeparatorExtent +
+      return separatorsExtent +
           _extentEstimator.systemMessageExtent(messageMetrics.message);
     }
 
-    return daySeparatorExtent +
+    return separatorsExtent +
         _extentEstimator.messageBubbleExtent(
           roomId: _rowInputs.roomId,
           message: messageMetrics.message,
@@ -1298,20 +1418,24 @@ class _MessageListState extends State<_MessageList> {
       transition: messageMetrics.regroupedBy?.progress,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-        child: daySeparator == null
+        child: daySeparator == null && !messageMetrics.startsUnread
             ? messageRow
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (messageMetrics.daySeparatorLeaves && dissolve != null)
-                    _HeightTransition(
-                      transition: dissolve.progress,
-                      collapses: true,
-                      child: daySeparator,
-                    )
-                  else
-                    daySeparator,
+                  if (daySeparator != null)
+                    messageMetrics.daySeparatorLeaves && dissolve != null
+                        ? _HeightTransition(
+                            transition: dissolve.progress,
+                            collapses: true,
+                            child: daySeparator,
+                          )
+                        : daySeparator,
+                  if (messageMetrics.startsUnread)
+                    _UnreadDivider(
+                      textStyle: messageTextStyles.daySeparatorStyle,
+                    ),
                   messageRow,
                 ],
               ),
@@ -1421,6 +1545,7 @@ class _MessageListState extends State<_MessageList> {
       regroupedBy:
           _regroupedBy(message, previousMessage, isFirstInGroup) ??
           _regroupedBy(message, nextMessage, isLastInGroup),
+      startsUnread: message.id == widget.unreadDividerMessageId,
     );
   }
 
@@ -1505,6 +1630,10 @@ class _MessageMetrics {
   /// so its height, which follows along.
   final _MessageDissolve? regroupedBy;
 
+  /// Whether this is the oldest unread message, which the "new messages"
+  /// divider precedes.
+  final bool startsUnread;
+
   const _MessageMetrics({
     required this.message,
     required this.isFirstInGroup,
@@ -1514,6 +1643,7 @@ class _MessageMetrics {
     required this.daySeparatorLabel,
     required this.daySeparatorLeaves,
     required this.regroupedBy,
+    required this.startsUnread,
   });
 }
 
@@ -1554,6 +1684,20 @@ String formatMessageTime(DateTime timestamp) {
 }
 
 String _twoDigits(int value) => value.toString().padLeft(2, '0');
+
+/// A scroll position that survives the list, kept by the message whose row
+/// is at the bottom edge of the viewport.
+class _ReadingPosition {
+  final String messageId;
+
+  /// How far the viewport's bottom edge is above that row's bottom edge.
+  final double pixelsAboveRow;
+
+  const _ReadingPosition({
+    required this.messageId,
+    required this.pixelsAboveRow,
+  });
+}
 
 class _BottomAnchor {
   final String messageId;
@@ -1596,6 +1740,7 @@ class _CachedHistoryItem {
         this.metrics.isLastInGroup == metrics.isLastInGroup &&
         this.metrics.daySeparatorLabel == metrics.daySeparatorLabel &&
         this.metrics.daySeparatorLeaves == metrics.daySeparatorLeaves &&
+        this.metrics.startsUnread == metrics.startsUnread &&
         identical(this.metrics.regroupedBy, metrics.regroupedBy) &&
         identical(this.repliedToMessage, repliedToMessage) &&
         identical(this.replyDetails, replyDetails) &&
@@ -1631,8 +1776,10 @@ Widget messageListForTesting({
   required ScrollController scrollController,
   required MessageSelectionController selection,
   required ValueChanged<String> onOpenThread,
+  String? unreadDividerMessageId,
 }) {
   return _MessageList(
+    unreadDividerMessageId: unreadDividerMessageId,
     messages: messages,
     replyTargets: messages,
     extentRevision: 0,

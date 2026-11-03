@@ -1821,6 +1821,12 @@ abstract class AppLocalizations {
   /// **'Thread'**
   String get chatHeaderThreadTitle;
 
+  /// Divider above the oldest unread message of a chat room.
+  ///
+  /// In en, this message translates to:
+  /// **'New messages'**
+  String get messageListNewMessages;
+
   /// Day separator label for messages sent today.
   ///
   /// In en, this message translates to:

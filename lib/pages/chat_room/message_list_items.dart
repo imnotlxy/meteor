@@ -241,6 +241,44 @@ class _TypingIndicator extends StatelessWidget {
   }
 }
 
+/// Marks where the unread messages start, above the oldest of them.
+class _UnreadDivider extends StatelessWidget {
+  static const double verticalPadding = 8;
+
+  final TextStyle textStyle;
+
+  const _UnreadDivider({required this.textStyle});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    final line = Expanded(child: Divider(height: 1, color: color));
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: verticalPadding,
+        horizontal: 8,
+      ),
+      child: Row(
+        children: [
+          line,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              context.l10n.messageListNewMessages,
+              style: textStyle.copyWith(
+                color: color,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+            ),
+          ),
+          line,
+        ],
+      ),
+    );
+  }
+}
+
 /// Draws a centered day label between two hairlines above the first message
 /// of each calendar day.
 class _DaySeparator extends StatelessWidget {

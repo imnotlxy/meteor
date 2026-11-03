@@ -1100,6 +1100,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatHeaderThreadTitle => 'Thread';
 
   @override
+  String get messageListNewMessages => 'New messages';
+
+  @override
   String get messageListToday => 'Today';
 
   @override
@@ -6242,6 +6245,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get chatHeaderThreadTitle => '讨论串';
+
+  @override
+  String get messageListNewMessages => '新消息';
 
   @override
   String get messageListToday => '今天';

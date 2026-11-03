@@ -828,6 +828,10 @@
   "@chatHeaderThreadTitle": {
     "description": "Title of the header of an open thread."
   },
+  "messageListNewMessages": "New messages",
+  "@messageListNewMessages": {
+    "description": "Divider above the oldest unread message of a chat room."
+  },
   "messageListToday": "Today",
   "@messageListToday": {
     "description": "Day separator label for messages sent today."
