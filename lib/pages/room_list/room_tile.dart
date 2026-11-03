@@ -434,7 +434,11 @@ class _Content extends StatelessWidget {
         else if (room.draftPreview case final draft?)
           _DraftText(draft: draft)
         else
-          _LastMessageText(roomId: room.id, message: room.lastMessage),
+          _LastMessageText(
+            roomId: room.id,
+            message: room.lastMessage,
+            senderLabel: room.lastMessageSenderLabel(context.l10n),
+          ),
       ],
     );
   }
@@ -498,21 +502,30 @@ class _DraftText extends StatelessWidget {
   }
 }
 
-/// Single-line preview of the last message, prefixed with the sender's name
-/// unless the message is a system event. Like Telegram, media shows a small
+/// Single-line preview of the last message, prefixed with [senderLabel]. Like Telegram, media shows a small
 /// thumbnail followed by only its caption, and custom emoticons are drawn
 /// inline.
 class _LastMessageText extends StatelessWidget {
   final String roomId;
   final RoomMessageBrief? message;
 
-  const _LastMessageText({required this.roomId, required this.message});
+  final String? senderLabel;
+
+  const _LastMessageText({
+    required this.roomId,
+    required this.message,
+    required this.senderLabel,
+  });
 
   @override
   Widget build(BuildContext context) {
     final thumbnail = message?.preview.thumbnail;
     if (thumbnail == null) {
-      return _LastMessageLine(roomId: roomId, message: message);
+      return _LastMessageLine(
+        roomId: roomId,
+        message: message,
+        senderLabel: senderLabel,
+      );
     }
     return MessageImageFailureBuilder(
       roomId: roomId,
@@ -520,6 +533,7 @@ class _LastMessageText extends StatelessWidget {
       builder: (context, hasFailed) => _LastMessageLine(
         roomId: roomId,
         message: message,
+        senderLabel: senderLabel,
         thumbnailHasFailed: hasFailed,
       ),
     );
@@ -534,6 +548,7 @@ class _LastMessageLine extends StatelessWidget {
 
   final String roomId;
   final RoomMessageBrief? message;
+  final String? senderLabel;
 
   /// A broken thumbnail no longer shows the kind of media, so the preview
   /// names it in text as if there were no thumbnail.
@@ -542,6 +557,7 @@ class _LastMessageLine extends StatelessWidget {
   const _LastMessageLine({
     required this.roomId,
     required this.message,
+    required this.senderLabel,
     this.thumbnailHasFailed = false,
   });
 
@@ -551,7 +567,6 @@ class _LastMessageLine extends StatelessWidget {
     final baseStyle = Theme.of(context).textTheme.bodyMedium
         ?.copyWith(color: colorScheme.onSurfaceVariant);
     final l10n = context.l10n;
-    final senderLabel = message?.senderLabel(l10n);
     final preview = message?.preview;
     final thumbnail = preview?.thumbnail;
     final showsThumbnailOnly = thumbnail != null && !thumbnailHasFailed;
@@ -565,9 +580,9 @@ class _LastMessageLine extends StatelessWidget {
 
     final previewSpan = TextSpan(
       children: [
-        if (senderLabel != null)
+        if (senderLabel case final sender?)
           TextSpan(
-            text: l10n.roomTileSenderPrefix(senderLabel),
+            text: l10n.roomTileSenderPrefix(sender),
             style: TextStyle(color: colorScheme.onSurface),
           ),
         if (thumbnail != null)

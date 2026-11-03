@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/l10n/app_localizations_en.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 
 void main() {
@@ -104,5 +106,73 @@ void main() {
     expect(plain.successor, isNull);
     expect(plain.predecessor, isNull);
     expect(plain.isOutdatedVersion, isFalse);
+  });
+
+  group('names the sender of the last message', () {
+    final en = AppLocalizationsEn();
+    RoomMessageBrief brief(String senderId, {bool isOwnMessage = false}) =>
+        RoomMessageBrief(
+          preview: MessagePreview.fromJson({'type': 'text', 'body': 'hi'}),
+          timestamp: DateTime(2026),
+          senderId: senderId,
+          senderName: senderId.substring(1, 6),
+          isOwnMessage: isOwnMessage,
+        );
+
+    test('but not the partner of a direct chat, who names the room', () {
+      final room = RoomSummary(
+        id: '!dm:localhost',
+        name: 'carol',
+        isDirect: true,
+        activeMembersCount: 2,
+        directUserId: '@carol:localhost',
+        lastMessage: brief('@carol:localhost'),
+      );
+      expect(room.lastMessageSenderLabel(en), isNull);
+    });
+
+    test('in a direct chat a third member joined', () {
+      final room = RoomSummary(
+        id: '!dm:localhost',
+        name: 'carol',
+        isDirect: true,
+        activeMembersCount: 3,
+        directUserId: '@carol:localhost',
+        lastMessage: brief('@carol:localhost'),
+      );
+      expect(room.lastMessageSenderLabel(en), 'carol');
+    });
+
+    test('in a direct chat with oneself', () {
+      final room = RoomSummary(
+        id: '!self:localhost',
+        name: 'me',
+        isDirect: true,
+        activeMembersCount: 1,
+        directUserId: '@me:localhost',
+        lastMessage: brief('@me:localhost', isOwnMessage: true),
+      );
+      expect(room.lastMessageSenderLabel(en), en.roomTileSenderYou);
+    });
+
+    test('in a direct chat when it is the user', () {
+      final room = RoomSummary(
+        id: '!dm:localhost',
+        name: 'carol',
+        isDirect: true,
+        directUserId: '@carol:localhost',
+        lastMessage: brief('@me:localhost', isOwnMessage: true),
+      );
+      expect(room.lastMessageSenderLabel(en), en.roomTileSenderYou);
+    });
+
+    test('in a group', () {
+      final room = RoomSummary(
+        id: '!group:localhost',
+        name: 'Group',
+        lastMessage: brief('@carol:localhost'),
+      );
+      expect(room.lastMessageSenderLabel(en), 'carol');
+    });
   });
 }

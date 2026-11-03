@@ -129,6 +129,22 @@ class RoomSummary {
   bool get isUnread =>
       unreadCount > 0 || unreadMentionsCount > 0 || isMarkedUnread;
 
+  /// The name before the room list preview of [lastMessage]. A one-to-one
+  /// direct chat is already named after its partner, so their messages go
+  /// unprefixed; a direct chat someone else joined, or one only marked as
+  /// direct, keeps naming senders.
+  String? lastMessageSenderLabel(AppLocalizations l10n) {
+    final message = lastMessage;
+    if (message == null) return null;
+    final isFromPartner =
+        !message.isOwnMessage &&
+        isDirect &&
+        activeMembersCount <= 2 &&
+        message.senderId == directUserId;
+    if (isFromPartner) return null;
+    return message.senderLabel(l10n);
+  }
+
   RoomSummary copyWith({
     String? id,
     String? name,
