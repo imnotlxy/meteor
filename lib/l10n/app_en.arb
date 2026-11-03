@@ -1669,6 +1669,7 @@
   },
   "roomListLeaveRoomFailed": "Failed to leave room",
   "roomListPinFailed": "Failed to update pinned room",
+  "roomListReorderFailed": "Failed to reorder pinned rooms",
   "roomListDirectFlagFailed": "Failed to update direct message flag",
   "roomListDiscover": "Discover",
   "roomListDiscoverSubtitle": "Find and join public rooms",

@@ -20,6 +20,8 @@ pub struct RoomSummaryData {
     pub is_invited: bool,
     pub is_encrypted: bool,
     pub is_pinned: bool,
+    /// The `order` of the room's `m.favourite` tag, if it has one.
+    pub favourite_order: Option<f64>,
     pub is_direct: bool,
     pub is_space: bool,
     pub active_members_count: u32,
@@ -51,6 +53,15 @@ pub struct RoomSummaryData {
     /// Whether the user has moved on to the successor, which then stands in
     /// for this room in the room list.
     pub is_outdated_version: bool,
+}
+
+/// A favourite room's new place in the favourites, written to the `order`
+/// of its `m.favourite` tag.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FavouriteOrderData {
+    pub room_id: String,
+    pub order: f64,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]

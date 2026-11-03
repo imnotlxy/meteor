@@ -12,6 +12,9 @@ extension JsonMapReading on JsonMap {
 
   int? integerOrNull(String key) => this[key] as int?;
 
+  /// JSON does not tell whole doubles from integers, so either may arrive.
+  double? doubleOrNull(String key) => (this[key] as num?)?.toDouble();
+
   JsonMap? mapOrNull(String key) => this[key] as JsonMap?;
 
   List<T> list<T>(String key, T Function(JsonMap) decode) {

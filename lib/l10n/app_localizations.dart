@@ -4107,6 +4107,12 @@ abstract class AppLocalizations {
   /// **'Failed to update pinned room'**
   String get roomListPinFailed;
 
+  /// No description provided for @roomListReorderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to reorder pinned rooms'**
+  String get roomListReorderFailed;
+
   /// No description provided for @roomListDirectFlagFailed.
   ///
   /// In en, this message translates to:

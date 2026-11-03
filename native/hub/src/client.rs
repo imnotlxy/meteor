@@ -14,6 +14,7 @@ mod edit_history_tests;
 mod emoji_preferences;
 #[cfg(test)]
 mod emoji_preferences_tests;
+mod favourite_orders;
 mod handled_events;
 mod highlights;
 mod identity_reset;
@@ -101,6 +102,7 @@ pub use discovery::{
 pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
 pub use edit_history::message_edit_history;
 pub use emoji_preferences::{recent_emoji, record_recent_emoji};
+pub use favourite_orders::set_room_favourite_orders;
 pub use identity_reset::{
     await_identity_reset_approval, cancel_identity_reset, retry_identity_reset_approval,
     start_identity_reset, submit_identity_reset_password,

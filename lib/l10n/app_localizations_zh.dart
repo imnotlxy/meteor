@@ -2521,6 +2521,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomListPinFailed => 'Failed to update pinned room';
 
   @override
+  String get roomListReorderFailed => 'Failed to reorder pinned rooms';
+
+  @override
   String get roomListDirectFlagFailed => 'Failed to update direct message flag';
 
   @override
@@ -7867,6 +7870,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomListPinFailed => '无法更新置顶状态';
+
+  @override
+  String get roomListReorderFailed => '无法调整置顶房间的顺序';
 
   @override
   String get roomListDirectFlagFailed => '无法更新私聊标记';

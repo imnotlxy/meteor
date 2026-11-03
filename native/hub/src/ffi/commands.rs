@@ -8,10 +8,10 @@
 use super::runtime::CommandOutput;
 use crate::client;
 use crate::dto::{
-    ChatMessageData, ComposerDraftData, ComposerDraftSlotData, HistoryVisibilityData,
-    ImagePackImageData, JoinRuleData, MessageSearchFilterData, NewRoomAccessData,
-    PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData,
-    SpaceJoinActionData,
+    ChatMessageData, ComposerDraftData, ComposerDraftSlotData, FavouriteOrderData,
+    HistoryVisibilityData, ImagePackImageData, JoinRuleData, MessageSearchFilterData,
+    NewRoomAccessData, PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection,
+    RoomNotificationModeData, SpaceJoinActionData,
 };
 use crate::error::{ErrorCode, HubError};
 use futures_util::future::BoxFuture;
@@ -117,6 +117,10 @@ pub(super) fn dispatch<'a>(
             client::set_room_pinned(&a.room_id, a.is_pinned)
                 .await
                 .unit()
+        }),
+        "set_room_favourite_orders" => Box::pin(async move {
+            let a: SetRoomFavouriteOrdersArgs = parse(args)?;
+            client::set_room_favourite_orders(&a.orders).await.unit()
         }),
         "set_room_notification_mode" => Box::pin(async move {
             let a: SetRoomNotificationModeArgs = parse(args)?;
@@ -1565,6 +1569,12 @@ struct AccountAvatarArgs {
 struct SetRoomPinnedArgs {
     room_id: String,
     is_pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomFavouriteOrdersArgs {
+    orders: Vec<FavouriteOrderData>,
 }
 
 #[derive(Deserialize)]

@@ -4,6 +4,7 @@ use super::room_lookup::{joined_room, not_joined, parse_room_id, room_in_state};
 use super::session_tasks::SessionTasks;
 use super::{
     drafts::room_draft_preview,
+    favourite_orders::room_favourite_order,
     notification_modes::{effective_notification_mode, session_notification_settings},
     read_receipt_privacy::read_receipt_type,
     read_receipt_retries::{forget_failed_read_receipt, remember_failed_read_receipt},
@@ -212,6 +213,7 @@ async fn build_room_summary(
     );
 
     let is_pinned = room.is_favourite();
+    let favourite_order = room_favourite_order(room).await;
     let active_members_count = u32::try_from(room.active_members_count()).unwrap_or(u32::MAX);
     let joined_members_count = u32::try_from(room.joined_members_count()).unwrap_or(u32::MAX);
 
@@ -249,6 +251,7 @@ async fn build_room_summary(
         is_invited,
         is_encrypted,
         is_pinned,
+        favourite_order,
         is_direct,
         is_space: room.is_space(),
         active_members_count,
@@ -920,7 +923,8 @@ mod tests {
             avatar_url: None,
             is_invited: false,
             is_encrypted: false,
-            is_pinned: false,
+            is_pinned: true,
+            favourite_order: Some(0.25),
             is_direct: false,
             is_space: false,
             active_members_count: 2,
@@ -945,5 +949,6 @@ mod tests {
         };
         assert_eq!(encoded["isMarkedUnread"], serde_json::json!(true));
         assert_eq!(encoded["unreadCount"], serde_json::json!(0));
+        assert_eq!(encoded["favouriteOrder"], serde_json::json!(0.25));
     }
 }

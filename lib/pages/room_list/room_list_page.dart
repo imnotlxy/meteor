@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -22,6 +23,7 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/request_generation.dart';
+import 'package:meteor/pages/room_list/favourite_order.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_navigation.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
@@ -92,6 +94,17 @@ class _RoomListPageState extends State<RoomListPage>
   final Set<String> _pendingMarkUnreadRoomIds = <String>{};
   final Map<String, Route<Object?>> _leaveRoomRoutesToPop = {};
   final Map<String, bool> _pinOverrides = <String, bool>{};
+  late final FavouriteOrderWrites _favouriteOrders = FavouriteOrderWrites(
+    write: Hub.setRoomFavouriteOrders,
+    onWritten: _handleFavouriteOrdersWritten,
+  );
+
+  /// The rows as they were when a favourite was lifted, shown until it is
+  /// dropped so that sync cannot move the rows its indices refer to.
+  List<RoomSummary>? _roomsWhileDragging;
+  int? _dragStartIndex;
+  int _favouriteDrag = 0;
+  int _favouriteDragShown = 0;
   final Map<String, bool> _directOverrides = <String, bool>{};
   final Map<String, RoomNotificationMode> _notificationModeOverrides =
       <String, RoomNotificationMode>{};
@@ -680,81 +693,159 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Widget _buildRoomList({required bool isTwoPane}) {
-    final sortedRooms = _sortedRoomsOf(_filteredRooms);
+    final sortedRooms = _roomsWhileDragging ?? _sortedRoomsOf(_filteredRooms);
     final indexByRoomId = {
       for (final (index, room) in sortedRooms.indexed) room.id: index,
     };
+    final platform = Theme.of(context).platform;
 
-    return ListView.builder(
+    Widget rowAt(int index, {int? reorderIndex}) {
+      final room = sortedRooms[index];
+      final tile = _RoomTileFocusHandoff(
+        key: ValueKey(room.id),
+        roomId: room.id,
+        index: index,
+        focusNodes: _roomTileFocusNodes,
+        onRemovedWhileFocused: _handOffRoomTileFocus,
+        child: _buildSelectableRoomTile(
+          room,
+          isTwoPane: isTwoPane,
+          reorderIndex: reorderIndex,
+        ),
+      );
+      if (reorderIndex == null) {
+        return tile;
+      }
+      return _FavouriteMoveShortcuts(
+        key: ValueKey(room.id),
+        platform: platform,
+        onMove: (offset) => _moveFavouriteBy(room.id, offset),
+        child: tile,
+      );
+    }
+
+    // A row that moves keeps its element, and with it its focus, instead of
+    // being rebuilt from scratch at its new index.
+    SliverList rowsBetween(int start, int end) => SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, index) => rowAt(start + index),
+        childCount: end - start,
+        findChildIndexCallback: (key) {
+          final index = key is ValueKey<String>
+              ? indexByRoomId[key.value]
+              : null;
+          return index != null && index >= start && index < end
+              ? index - start
+              : null;
+        },
+      ),
+    );
+
+    final fabClearance = SliverPadding(
+      padding: EdgeInsets.only(bottom: extendedFabClearance(context)),
+    );
+
+    final favourites = _reorderableFavouritesRange(sortedRooms);
+    if (favourites == null) {
+      return CustomScrollView(
+        controller: _roomListScrollController,
+        physics: _roomListScrollPhysics,
+        slivers: [rowsBetween(0, sortedRooms.length), fabClearance],
+      );
+    }
+    final (:start, :end) = favourites;
+    return CustomScrollView(
       controller: _roomListScrollController,
       physics: _roomListScrollPhysics,
-      padding: EdgeInsets.only(bottom: extendedFabClearance(context)),
-      itemCount: sortedRooms.length,
-      // A row that moves keeps its element, and with it its focus, instead of
-      // being rebuilt from scratch at its new index.
-      findChildIndexCallback: (key) =>
-          key is ValueKey<String> ? indexByRoomId[key.value] : null,
-      itemBuilder: (context, index) {
-        final room = sortedRooms[index];
-
-        return _RoomTileFocusHandoff(
-          key: ValueKey(room.id),
-          roomId: room.id,
-          index: index,
-          focusNodes: _roomTileFocusNodes,
-          onRemovedWhileFocused: _handOffRoomTileFocus,
-          child: _SelectableRoomTile(
-            room: room,
-            isSelected: isTwoPane && room.id == _selectedRoomId,
-            onPinToggle: () => _togglePin(room.id),
-            onDirectToggle: () => _toggleDirect(room.id),
-            onMuteToggle: () => _toggleMute(room.id),
-            onMarkUnreadToggle: isTwoPane && room.id == _selectedRoomId
-                ? null
-                : () => _toggleMarkedUnread(room.id),
-            onTap: room.isInvited
-                ? null
-                : () => _openRoom(room, isTwoPane: isTwoPane),
-            onAcceptInvite: room.isInvited
-                ? () => _acceptInvite(room.id)
-                : null,
-            onRejectInvite: room.isInvited
-                ? () => _rejectInvite(room.id)
-                : null,
-            onDeclineAndBlockInvite: room.isInvited
-                ? () => _declineAndBlockInvite(room)
-                : null,
-            onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
-            onReportRoom: room.isInvited ? null : () => _reportRoom(room),
-            isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
-            isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(room.id),
-            isPinActionPending: _pendingPinRoomIds.contains(room.id),
-            isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
-            isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
-            isMarkUnreadActionPending: _pendingMarkUnreadRoomIds.contains(
-              room.id,
-            ),
-          ),
-        );
-      },
+      slivers: [
+        rowsBetween(0, start),
+        SliverReorderableList(
+          itemCount: end - start,
+          onReorderStart: (index) => _startFavouriteDrag(sortedRooms, index),
+          onReorderEnd: (insertIndex) {
+            // The list only reports a drop that moves the row.
+            final start = _dragStartIndex;
+            if (start == null ||
+                insertIndex == start ||
+                insertIndex == start + 1) {
+              setState(_endFavouriteDrag);
+            }
+          },
+          onReorderItem: (from, to) =>
+              _dropFavourite(sortedRooms.sublist(start, end), from, to),
+          proxyDecorator: (child, index, animation) {
+            final drag = _favouriteDrag;
+            return _FavouriteDragProxy(
+              room: sortedRooms[start + index],
+              lift: animation,
+              onShown: () => _favouriteDragShown = drag,
+              onGone: () => _handleFavouriteDragProxyGone(drag),
+            );
+          },
+          itemBuilder: (context, index) =>
+              rowAt(start + index, reorderIndex: index),
+        ),
+        rowsBetween(end, sortedRooms.length),
+        fabClearance,
+      ],
     );
   }
 
-  /// Moves focus to the tile that took over [index] once the focused room
-  /// [roomId] left the list, e.g. because opening it dropped it out of the
-  /// active filter.
+  Widget _buildSelectableRoomTile(
+    RoomSummary room, {
+    required bool isTwoPane,
+    int? reorderIndex,
+  }) {
+    final isOpen = isTwoPane && room.id == _selectedRoomId;
+    return _SelectableRoomTile(
+      room: room,
+      isSelected: isOpen,
+      reorderIndex: reorderIndex,
+      onPinToggle: () => _togglePin(room.id),
+      onDirectToggle: () => _toggleDirect(room.id),
+      onMuteToggle: () => _toggleMute(room.id),
+      onMarkUnreadToggle: isOpen ? null : () => _toggleMarkedUnread(room.id),
+      onTap: room.isInvited
+          ? null
+          : () => _openRoom(room, isTwoPane: isTwoPane),
+      onAcceptInvite: room.isInvited ? () => _acceptInvite(room.id) : null,
+      onRejectInvite: room.isInvited ? () => _rejectInvite(room.id) : null,
+      onDeclineAndBlockInvite: room.isInvited
+          ? () => _declineAndBlockInvite(room)
+          : null,
+      onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
+      onReportRoom: room.isInvited ? null : () => _reportRoom(room),
+      isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
+      isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(room.id),
+      isPinActionPending: _pendingPinRoomIds.contains(room.id),
+      isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
+      isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
+      isMarkUnreadActionPending: _pendingMarkUnreadRoomIds.contains(room.id),
+    );
+  }
+
+  /// Gives focus back once the focused room [roomId] lost its tile: to the
+  /// room's new tile when it is still listed, as the favourites' reorderable
+  /// list builds a row anew whenever its index changes or it moves between
+  /// sections; otherwise to the tile that took over [index], e.g. when
+  /// opening the room dropped it out of the active filter.
   void _handOffRoomTileFocus(String roomId, int index) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      final rooms = _sortedRoomsOf(_filteredRooms);
-      if (rooms.isEmpty || rooms.any((room) => room.id == roomId)) {
+      final rooms = _roomsWhileDragging ?? _sortedRoomsOf(_filteredRooms);
+      if (rooms.isEmpty) {
         return;
       }
-      final nextRoomId = rooms[min(index, rooms.length - 1)].id;
-      _roomTileFocusNodes[nextRoomId]?.traversalDescendants.firstOrNull
-          ?.requestFocus();
+      final focusedRoomId = rooms.any((room) => room.id == roomId)
+          ? roomId
+          : rooms[min(index, rooms.length - 1)].id;
+      final tile = _roomTileFocusNodes[focusedRoomId];
+      if (tile == null || tile.hasFocus) {
+        return;
+      }
+      tile.traversalDescendants.firstOrNull?.requestFocus();
     });
   }
 
@@ -1331,7 +1422,9 @@ class _RoomListPageState extends State<RoomListPage>
     return _markRoomAsReadLocally(
       _applyMarkedUnreadOverrides(
         _applyNotificationModeOverrides(
-          _applyDirectOverrides(_applyPinOverrides(chats)),
+          _applyDirectOverrides(
+            _favouriteOrders.apply(_applyPinOverrides(chats)),
+          ),
         ),
       ),
       _selectedRoomId,
@@ -1397,6 +1490,7 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   void _removeSyncedOverrides(List<RoomSummary> serverRooms) {
+    _favouriteOrders.removeSynced(serverRooms);
     _pinOverrides.removeWhere((roomId, isPinned) {
       if (_pendingPinRoomIds.contains(roomId)) {
         return false;
@@ -1685,10 +1779,117 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     invited.sort(compareByLastMessage);
-    pinned.sort(compareByLastMessage);
+    pinned.sort((a, b) => compareFavourites(a, b, compareByLastMessage));
     unpinned.sort(compareByLastMessage);
 
     return [...invited, ...pinned, ...unpinned];
+  }
+
+  static bool _isFavouriteRow(RoomSummary room) =>
+      !room.isInvited && room.isPinned;
+
+  /// Where the favourites are among [rows] when they can be reordered: only
+  /// while every room is listed, as their order is among all of them, and
+  /// only once there are two to put in order. They follow the invites.
+  ({int start, int end})? _reorderableFavouritesRange(List<RoomSummary> rows) {
+    if (_filter != RoomListFilter.all || _searchQuery.trim().isNotEmpty) {
+      return null;
+    }
+    final start = rows.indexWhere(_isFavouriteRow);
+    if (start < 0) {
+      return null;
+    }
+    var end = start;
+    while (end < rows.length && _isFavouriteRow(rows[end])) {
+      end++;
+    }
+    return end - start > 1 ? (start: start, end: end) : null;
+  }
+
+  void _startFavouriteDrag(List<RoomSummary> rows, int index) {
+    final drag = ++_favouriteDrag;
+    setState(() {
+      _roomsWhileDragging = rows;
+      _dragStartIndex = index;
+    });
+    // The lifted row shows up in the next frame unless the drag ended before.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_favouriteDragShown != drag) {
+        _endFavouriteDragOf(drag);
+      }
+    });
+  }
+
+  /// The list ends every drag, dropped, cancelled or cut short by the list
+  /// going away, by taking its lifted row off the screen; only a drop is
+  /// reported, so the rows are let go of here too.
+  void _handleFavouriteDragProxyGone(int drag) {
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _endFavouriteDragOf(drag),
+    );
+  }
+
+  void _endFavouriteDragOf(int drag) {
+    if (mounted && drag == _favouriteDrag && _roomsWhileDragging != null) {
+      setState(_endFavouriteDrag);
+    }
+  }
+
+  void _endFavouriteDrag() {
+    _roomsWhileDragging = null;
+    _dragStartIndex = null;
+  }
+
+  /// [from] and [to] index [favourites], [to] counted with the row taken out.
+  void _dropFavourite(List<RoomSummary> favourites, int from, int to) {
+    setState(_endFavouriteDrag);
+    _moveFavourite(favourites, from, to);
+  }
+
+  /// Moves a favourite one place up ([offset] -1) or down (1) from the
+  /// keyboard.
+  void _moveFavouriteBy(String roomId, int offset) {
+    if (_roomsWhileDragging != null) {
+      return;
+    }
+    final favourites = _sortedRoomsOf(_filteredRooms)
+        .where(_isFavouriteRow)
+        .toList();
+    final from = favourites.indexWhere((room) => room.id == roomId);
+    final to = from + offset;
+    if (from < 0 || to < 0 || to >= favourites.length) {
+      return;
+    }
+    _moveFavourite(favourites, from, to);
+  }
+
+  void _moveFavourite(List<RoomSummary> favourites, int from, int to) {
+    if (from == to) {
+      return;
+    }
+    final orders = favouriteOrderWrites(favourites, from, to);
+    if (orders.isEmpty) {
+      return;
+    }
+    setState(() {
+      _favouriteOrders.move(orders, _serverRooms);
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+  }
+
+  void _handleFavouriteOrdersWritten(HubException? error) {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _favouriteOrders.removeSynced(_serverRooms);
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+    if (error != null) {
+      showHubErrorSnackBar(context, context.l10n.roomListReorderFailed, error);
+    }
   }
 
   Future<void> _togglePin(String roomId) async {
@@ -2095,10 +2296,12 @@ class _SelectableRoomTile extends StatelessWidget {
   final bool isDirectActionPending;
   final bool isMuteActionPending;
   final bool isMarkUnreadActionPending;
+  final int? reorderIndex;
 
   const _SelectableRoomTile({
     required this.room,
     required this.isSelected,
+    this.reorderIndex,
     required this.onPinToggle,
     this.onDirectToggle,
     this.onTap,
@@ -2153,7 +2356,98 @@ class _SelectableRoomTile extends StatelessWidget {
           isDirectActionPending: isDirectActionPending,
           isMuteActionPending: isMuteActionPending,
           isMarkUnreadActionPending: isMarkUnreadActionPending,
+          reorderIndex: reorderIndex,
         ),
+      ),
+    );
+  }
+}
+
+/// Moves a favourite one place up or down with Ctrl+Shift+arrow (⌘⇧ on
+/// Apple platforms) while its row has focus. Screen readers get the same
+/// from the reorderable list's own actions.
+class _FavouriteMoveShortcuts extends StatelessWidget {
+  final TargetPlatform platform;
+  final ValueChanged<int> onMove;
+  final Widget child;
+
+  const _FavouriteMoveShortcuts({
+    super.key,
+    required this.platform,
+    required this.onMove,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {
+        primaryShortcut(
+          LogicalKeyboardKey.arrowUp,
+          platform,
+          shift: true,
+        ): () =>
+            onMove(-1),
+        primaryShortcut(
+          LogicalKeyboardKey.arrowDown,
+          platform,
+          shift: true,
+        ): () =>
+            onMove(1),
+      },
+      child: child,
+    );
+  }
+}
+
+/// A lifted favourite, raised above the list while it is dragged.
+///
+/// It is on screen exactly as long as the drag, so it reports when it shows
+/// up and when it goes.
+class _FavouriteDragProxy extends StatefulWidget {
+  final RoomSummary room;
+  final Animation<double> lift;
+  final VoidCallback onShown;
+  final VoidCallback onGone;
+
+  const _FavouriteDragProxy({
+    required this.room,
+    required this.lift,
+    required this.onShown,
+    required this.onGone,
+  });
+
+  @override
+  State<_FavouriteDragProxy> createState() => _FavouriteDragProxyState();
+}
+
+class _FavouriteDragProxyState extends State<_FavouriteDragProxy> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onShown();
+  }
+
+  @override
+  void dispose() {
+    widget.onGone();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return AnimatedBuilder(
+      animation: widget.lift,
+      builder: (context, child) => Material(
+        color: colorScheme.surfaceContainerHigh,
+        elevation: Curves.easeOut.transform(widget.lift.value) * 6,
+        shape: roomTileShape,
+        child: child,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: RoomTile(room: widget.room, onPinToggle: () {}),
       ),
     );
   }

@@ -9,6 +9,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
+import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
@@ -99,7 +100,7 @@ void main() {
   }
 
   Finder roomTile(String name) =>
-      find.descendant(of: find.byType(ListView), matching: find.text(name));
+      find.descendant(of: find.byType(RoomTile), matching: find.text(name));
 
   String searchFieldText(WidgetTester tester) => tester
       .widget<TextField>(

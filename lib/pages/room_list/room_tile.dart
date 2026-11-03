@@ -8,6 +8,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/typing_users.dart';
+import 'package:meteor/pages/room_list/favourite_drag_start.dart';
 import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/widgets/animated_ellipsis.dart';
@@ -50,6 +51,10 @@ class RoomTile extends StatelessWidget {
   final bool isMuteActionPending;
   final bool isMarkUnreadActionPending;
 
+  /// The row's index in the room list's [SliverReorderableList] when it is
+  /// a favourite that can be dragged to another place among the favourites.
+  final int? reorderIndex;
+
   const RoomTile({
     super.key,
     required this.room,
@@ -69,6 +74,7 @@ class RoomTile extends StatelessWidget {
     this.isDirectActionPending = false,
     this.isMuteActionPending = false,
     this.isMarkUnreadActionPending = false,
+    this.reorderIndex,
   });
 
   @override
@@ -132,6 +138,7 @@ class RoomTile extends StatelessWidget {
           : null,
       isMarkedUnread: room.isMarkedUnread,
       isMarkUnreadActionPending: isMarkUnreadActionPending,
+      reorderIndex: reorderIndex,
       child: inkedContent,
     );
   }
@@ -260,6 +267,11 @@ class ContextMenuRegion extends StatelessWidget {
   final bool isMarkUnreadActionPending;
   final bool isLeaveRoomPending;
 
+  /// Set for a favourite that can be dragged, see [RoomTile.reorderIndex]. A
+  /// long press then lifts the row, and the menu opens once it is released
+  /// in place.
+  final int? reorderIndex;
+
   const ContextMenuRegion({
     super.key,
     required this.child,
@@ -278,6 +290,7 @@ class ContextMenuRegion extends StatelessWidget {
     this.isMuteActionPending = false,
     this.isMarkUnreadActionPending = false,
     required this.isLeaveRoomPending,
+    this.reorderIndex,
   });
 
   String _pinMenuLabel(AppLocalizations l10n) {
@@ -298,8 +311,15 @@ class ContextMenuRegion extends StatelessWidget {
     return isDirect ? l10n.roomTileUnmarkDirect : l10n.roomTileMarkDirect;
   }
 
-  void _showContextMenu(BuildContext context, Offset globalPosition) {
-    HapticFeedback.mediumImpact();
+  /// [withHaptics] is off when lifting the row already gave the feedback.
+  void _showContextMenu(
+    BuildContext context,
+    Offset globalPosition, {
+    bool withHaptics = true,
+  }) {
+    if (withHaptics) {
+      HapticFeedback.mediumImpact();
+    }
     final l10n = context.l10n;
 
     showPopDialogMenu<String>(
@@ -386,14 +406,39 @@ class ContextMenuRegion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onSecondaryTapDown: (details) =>
-          _showContextMenu(context, details.globalPosition),
-      onLongPressStart: (details) =>
-          _showContextMenu(context, details.globalPosition),
-      child: child,
+    final reorderIndex = this.reorderIndex;
+    if (reorderIndex == null) {
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: (details) =>
+            _showContextMenu(context, details.globalPosition),
+        onLongPressStart: (details) =>
+            _showContextMenu(context, details.globalPosition),
+        child: child,
+      );
+    }
+    return Semantics(
+      onLongPress: () => _showContextMenuAtCenter(context),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: (details) =>
+            _showContextMenu(context, details.globalPosition),
+        child: FavouriteDragStart(
+          index: reorderIndex,
+          onHeldInPlace: (position) =>
+              _showContextMenu(context, position, withHaptics: false),
+          child: child,
+        ),
+      ),
     );
+  }
+
+  void _showContextMenuAtCenter(BuildContext context) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      return;
+    }
+    _showContextMenu(context, box.localToGlobal(box.size.center(Offset.zero)));
   }
 }
 

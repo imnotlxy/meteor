@@ -77,7 +77,12 @@ void main() {
   }
 
   Future<void> expectLastRoomClearOfFab(WidgetTester tester) async {
-    final roomList = find.byType(ListView).first;
+    final roomList = find
+        .ancestor(
+          of: find.byType(RoomTile).first,
+          matching: find.byType(CustomScrollView),
+        )
+        .first;
     for (var i = 0; i < 10; i++) {
       await tester.drag(roomList, const Offset(0, -2000));
       await tester.pumpAndSettle();

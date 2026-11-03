@@ -666,6 +666,7 @@
   "roomListLeave": "退出",
   "roomListLeaveRoomFailed": "无法退出房间",
   "roomListPinFailed": "无法更新置顶状态",
+  "roomListReorderFailed": "无法调整置顶房间的顺序",
   "roomListDirectFlagFailed": "无法更新私聊标记",
   "roomListDiscover": "探索",
   "roomListDiscoverSubtitle": "查找并加入公开房间",

@@ -2521,6 +2521,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomListPinFailed => 'Failed to update pinned room';
 
   @override
+  String get roomListReorderFailed => 'Failed to reorder pinned rooms';
+
+  @override
   String get roomListDirectFlagFailed => 'Failed to update direct message flag';
 
   @override

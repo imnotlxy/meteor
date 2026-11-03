@@ -183,6 +183,16 @@ abstract final class Hub {
   static Future<void> setRoomPinned(String roomId, bool isPinned) =>
       _call('set_room_pinned', {'roomId': roomId, 'isPinned': isPinned});
 
+  /// Writes each room's place among the favourites, [orders] mapping room
+  /// IDs to their new `m.favourite` tag order.
+  static Future<void> setRoomFavouriteOrders(Map<String, double> orders) =>
+      _call('set_room_favourite_orders', {
+        'orders': [
+          for (final MapEntry(key: roomId, value: order) in orders.entries)
+            {'roomId': roomId, 'order': order},
+        ],
+      });
+
   static Future<void> setRoomNotificationMode(
     String roomId,
     RoomNotificationMode mode,
