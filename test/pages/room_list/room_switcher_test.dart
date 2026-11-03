@@ -32,7 +32,12 @@ const _space = RoomSummary(
   name: 'General space',
   isSpace: true,
 );
-const _rooms = [_general, _design, _bobDm, _project, _space];
+const _invite = RoomSummary(
+  id: '!invite:localhost',
+  name: 'General invite',
+  isInvited: true,
+);
+const _rooms = [_general, _design, _bobDm, _project, _space, _invite];
 
 List<String> _ids(List<RoomSummary> rooms) => [
   for (final room in rooms) room.id,
@@ -49,6 +54,11 @@ void main() {
       );
 
       expect(_ids(ranked), [_project.id, _bobDm.id, _design.id]);
+    });
+
+    test('leaves out invites, with or without a query', () {
+      expect(_ids(rankSwitcherRooms(_rooms, '')), isNot(contains(_invite.id)));
+      expect(_ids(rankSwitcherRooms(_rooms, 'general')), [_general.id]);
     });
 
     test('matches names, aliases, member names and user IDs', () {

@@ -6,8 +6,8 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
 
-/// Quick switcher: a keyboard-driven dialog that finds a joined room or
-/// invite by name, alias or member name and pops the chosen [RoomSummary].
+/// Quick switcher: a keyboard-driven dialog that finds a joined room by
+/// name, alias or member name and pops the chosen [RoomSummary].
 Future<RoomSummary?> showRoomSwitcher(
   BuildContext context, {
   required List<RoomSummary> rooms,
@@ -29,6 +29,9 @@ const int _maxResultCount = 50;
 
 /// Orders [rooms] for the switcher.
 ///
+/// Invites are left out: like in the room list, they are not opened but
+/// accepted or declined from their tile.
+///
 /// Without a query the most recently opened rooms come first, topped up with
 /// the room list's own order. With a query only matching rooms remain, best
 /// match first; ties keep recency and then the room list's order.
@@ -40,7 +43,7 @@ List<RoomSummary> rankSwitcherRooms(
 }) {
   final candidates = [
     for (final room in rooms)
-      if (!room.isSpace && room.id != currentRoomId) room,
+      if (!room.isSpace && !room.isInvited && room.id != currentRoomId) room,
   ];
   final recency = {for (final (index, id) in recentRoomIds.indexed) id: index};
   int recencyRank(RoomSummary room) => recency[room.id] ?? recency.length;
