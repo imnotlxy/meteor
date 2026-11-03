@@ -511,6 +511,39 @@ struct Server<'a> {
 }
 
 async fn start(server: Server<'_>) -> Client {
+    start_with_sync(server, |_| {}).await
+}
+
+/// A synced client that is invited to `room_id` with `invite_state` and has
+/// joined only the empty [`ROOM_ID`].
+pub(super) async fn invited_client(room_id: &str, invite_state: Vec<Value>) -> Client {
+    let room_id = room_id.to_owned();
+    start_with_sync(
+        Server {
+            room_id: ROOM_ID,
+            state: Vec::new(),
+            timeline: Vec::new(),
+            ephemeral: Vec::new(),
+            messages: Arc::new(|| json!({})),
+            device_id: "DEVICE",
+            refresh_token: None,
+            requests: Requests::default(),
+            state_writes: StateWrites::Accept,
+            routes: None,
+            event_cache_store: None,
+            room_account_data: Vec::new(),
+            account_data: Vec::new(),
+        },
+        move |sync| {
+            sync["rooms"]["invite"][room_id] =
+                json!({ "invite_state": { "events": invite_state } });
+        },
+    )
+    .await
+}
+
+/// Like [`start`], with every sync response changed by `customize`.
+async fn start_with_sync(server: Server<'_>, customize: impl FnOnce(&mut Value)) -> Client {
     let Server {
         room_id,
         state,
@@ -537,6 +570,7 @@ async fn start(server: Server<'_>) -> Client {
     let mut sync = sync_response(room_id, state, timeline, ephemeral);
     sync["account_data"] = json!({ "events": account_data });
     sync["rooms"]["join"][room_id]["account_data"] = json!({ "events": room_account_data });
+    customize(&mut sync);
     let sync = Arc::new(sync);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {

@@ -15,13 +15,14 @@ use super::timeline::cached_last_message;
 use crate::dto::{MessagePreviewData, RoomMessageBriefData};
 use matrix_sdk::{
     Room, check_validity_of_replacement_events,
-    deserialized_responses::TimelineEvent,
+    deserialized_responses::{RawSyncOrStrippedState, TimelineEvent},
     latest_events::LatestEventValue,
     ruma::{
-        OwnedEventId, UserId,
+        MilliSecondsSinceUnixEpoch, OwnedEventId, UserId,
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
             room::{
+                member::RoomMemberEventContent,
                 message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
                 redaction::SyncRoomRedactionEvent,
             },
@@ -80,7 +81,10 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
         LatestEventValue::Remote(event) => visible_event_from_sdk_latest(&event),
         LatestEventValue::RemoteInvite {
             inviter, timestamp, ..
-        } => return Some(invite_brief(inviter.as_deref(), timestamp.get().into())),
+        } => {
+            let timestamp = invite_timestamp(room).await.unwrap_or(timestamp);
+            return Some(invite_brief(inviter.as_deref(), timestamp.get().into()));
+        }
         LatestEventValue::None
         | LatestEventValue::LocalIsSending(_)
         | LatestEventValue::LocalHasBeenSent { .. }
@@ -88,6 +92,22 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
     };
     let visible = from_sdk.or(scan.unresolved_edit)?;
     Some(brief_from_visible_event(visible, room).await)
+}
+
+/// The SDK reads an invite as stripped state, which has no
+/// `origin_server_ts`, and stamps it with the time it was synced, so after a
+/// fresh login every invite would look new. Servers still send the timestamp
+/// with the invite, and the store keeps it in the raw event.
+async fn invite_timestamp(room: &Room) -> Option<MilliSecondsSinceUnixEpoch> {
+    let member = room
+        .get_state_event_static_for_key::<RoomMemberEventContent, _>(room.own_user_id())
+        .await
+        .ok()??;
+    let timestamp = match member {
+        RawSyncOrStrippedState::Stripped(raw) => raw.get_field("origin_server_ts"),
+        RawSyncOrStrippedState::Sync(raw) => raw.get_field("origin_server_ts"),
+    };
+    timestamp.ok().flatten()
 }
 
 /// Dart words an invite from `preview` and `is_system`, so an invite whose
@@ -396,11 +416,13 @@ mod tests {
         invite_brief, latest_visible_event, local_echo_brief, visible_event_from_sdk_latest,
     };
     use crate::client::test_homeserver::{
-        OWN_USER_ID, ROOM_ID, Requests, routed_client_with_state, synced_client,
+        OWN_USER_ID, ROOM_ID, Requests, invited_client, routed_client_with_state, synced_client,
     };
     use crate::dto::{MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData};
     use matrix_sdk::{
+        config::SyncSettings,
         deserialized_responses::TimelineEvent,
+        latest_events::LatestEventValue,
         ruma::{
             push::{Action, Tweak},
             room_id,
@@ -947,6 +969,58 @@ mod tests {
         assert_eq!(brief.sender_id, "");
         assert_eq!(brief.sender_name, "");
         assert!(brief.is_system);
+    }
+
+    #[tokio::test]
+    async fn an_invite_is_dated_by_its_member_event_rather_than_by_its_sync() {
+        const ROOM: &str = "!invite:localhost";
+        let client = invited_client(
+            ROOM,
+            vec![
+                json!({
+                    "type": "m.room.name",
+                    "state_key": "",
+                    "sender": "@bob:localhost",
+                    "content": { "name": "Invite" },
+                }),
+                json!({
+                    "type": "m.room.member",
+                    "state_key": OWN_USER_ID,
+                    "sender": "@bob:localhost",
+                    "event_id": "$invite",
+                    "origin_server_ts": 1_700_000_000_000_u64,
+                    "content": { "membership": "invite" },
+                }),
+            ],
+        )
+        .await;
+        let Some(room) = client.get_room(room_id!("!invite:localhost")) else {
+            panic!("the invited room is missing");
+        };
+        let mut latest = match client
+            .latest_events()
+            .await
+            .listen_and_subscribe_to_room(room.room_id())
+            .await
+        {
+            Ok(Some(latest)) => latest,
+            other => panic!("subscribing to the latest event failed: {other:?}"),
+        };
+        // The SDK only computes the latest event of a listened room on its
+        // next update.
+        if let Err(error) = client.sync_once(SyncSettings::new()).await {
+            panic!("syncing failed: {error:?}");
+        }
+        while !matches!(latest.get().await, LatestEventValue::RemoteInvite { .. }) {
+            latest.next().await;
+        }
+
+        let Some(brief) = build_last_message(&room, ROOM).await else {
+            panic!("expected an invite preview");
+        };
+        assert_eq!(brief.preview, MessagePreviewData::Invitation);
+        assert_eq!(brief.timestamp_millis, 1_700_000_000_000);
+        assert_eq!(brief.sender_id, "@bob:localhost");
     }
 
     #[tokio::test]
