@@ -66,12 +66,19 @@ pub async fn set_user_ignored(user_id: &str, ignored: bool) -> HubResult<()> {
     }
 }
 
+/// What saving the profile does to the account avatar.
+pub enum AvatarChange {
+    Keep,
+    Replace {
+        content_type: Option<String>,
+        data: Vec<u8>,
+    },
+    Remove,
+}
+
 pub async fn update_account_profile(
     display_name: Option<String>,
-    update_avatar: bool,
-    remove_avatar: bool,
-    avatar_content_type: Option<String>,
-    avatar_data: Vec<u8>,
+    avatar: AvatarChange,
 ) -> HubResult<AccountInfoData> {
     async {
         let client = current_client().await?;
@@ -84,20 +91,24 @@ pub async fn update_account_profile(
                 .map_err(|error| HubError::sdk("Failed to update display name", &error))?;
         }
 
-        if update_avatar {
-            if avatar_data.is_empty() {
-                return Err("Selected avatar is empty".into());
+        match avatar {
+            AvatarChange::Keep => {}
+            AvatarChange::Replace { content_type, data } => {
+                if data.is_empty() {
+                    return Err(HubError::invalid("Selected avatar is empty"));
+                }
+                let content_type = avatar_mime(content_type.as_deref())?;
+                account
+                    .upload_avatar(&content_type, data)
+                    .await
+                    .map_err(|error| HubError::sdk("Failed to update avatar", &error))?;
             }
-            let avatar_content_type = avatar_mime(avatar_content_type.as_deref())?;
-            account
-                .upload_avatar(&avatar_content_type, avatar_data)
-                .await
-                .map_err(|error| HubError::sdk("Failed to update avatar", &error))?;
-        } else if remove_avatar {
-            account
-                .set_avatar_url(None)
-                .await
-                .map_err(|error| HubError::sdk("Failed to remove avatar", &error))?;
+            AvatarChange::Remove => {
+                account
+                    .set_avatar_url(None)
+                    .await
+                    .map_err(|error| HubError::sdk("Failed to remove avatar", &error))?;
+            }
         }
 
         current_account_info_for_client(&client)

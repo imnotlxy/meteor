@@ -851,14 +851,15 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "update_account_profile" => {
             let a: UpdateAccountProfileArgs = parse(args)?;
-            let profile = client::update_account_profile(
-                a.display_name,
-                a.update_avatar,
-                a.remove_avatar,
-                a.avatar_content_type,
-                payload,
-            )
-            .await?;
+            let avatar = match a.avatar {
+                AvatarChangeArgs::Keep => client::AvatarChange::Keep,
+                AvatarChangeArgs::Replace { content_type } => client::AvatarChange::Replace {
+                    content_type,
+                    data: payload,
+                },
+                AvatarChangeArgs::Remove => client::AvatarChange::Remove,
+            };
+            let profile = client::update_account_profile(a.display_name, avatar).await?;
             CommandOutput::json(&profile)
         }
         "change_password" => {
@@ -1801,10 +1802,20 @@ struct SetOwnPresenceArgs {
 #[serde(rename_all = "camelCase")]
 struct UpdateAccountProfileArgs {
     display_name: Option<String>,
-    update_avatar: bool,
-    #[serde(default)]
-    remove_avatar: bool,
-    avatar_content_type: Option<String>,
+    avatar: AvatarChangeArgs,
+}
+
+/// The new avatar itself is the command payload.
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum AvatarChangeArgs {
+    Keep,
+    Replace { content_type: Option<String> },
+    Remove,
 }
 
 #[derive(Deserialize)]
@@ -1848,4 +1859,33 @@ struct SetPusherArgs {
 struct DeletePusherArgs {
     pushkey: String,
     app_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AvatarChangeArgs, UpdateAccountProfileArgs, parse};
+
+    fn avatar_of(args: &str) -> Option<AvatarChangeArgs> {
+        parse::<UpdateAccountProfileArgs>(args)
+            .ok()
+            .map(|args| args.avatar)
+    }
+
+    #[test]
+    fn a_profile_update_names_one_avatar_change() {
+        assert!(matches!(
+            avatar_of(r#"{"displayName":"Me","avatar":{"kind":"keep"}}"#),
+            Some(AvatarChangeArgs::Keep)
+        ));
+        assert!(matches!(
+            avatar_of(r#"{"avatar":{"kind":"replace","contentType":"image/png"}}"#),
+            Some(AvatarChangeArgs::Replace { content_type: Some(content_type) })
+                if content_type == "image/png"
+        ));
+        assert!(matches!(
+            avatar_of(r#"{"avatar":{"kind":"remove"}}"#),
+            Some(AvatarChangeArgs::Remove)
+        ));
+        assert!(avatar_of(r#"{"updateAvatar":true,"removeAvatar":true}"#).is_none());
+    }
 }

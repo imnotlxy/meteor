@@ -1287,17 +1287,16 @@ abstract final class Hub {
 
   static Future<AccountProfile> updateAccountProfile({
     String? displayName,
-    required bool updateAvatar,
-    bool removeAvatar = false,
-    String? avatarContentType,
-    Uint8List? avatarBytes,
+    AvatarChange avatar = const KeepAvatar(),
   }) async {
-    final result = await _run('update_account_profile', {
-      'displayName': displayName,
-      'updateAvatar': updateAvatar,
-      'removeAvatar': removeAvatar,
-      'avatarContentType': avatarContentType,
-    }, avatarBytes);
+    final result = await _run(
+      'update_account_profile',
+      {'displayName': displayName, 'avatar': avatar.toJson()},
+      switch (avatar) {
+        ReplaceAvatar(:final bytes) => bytes,
+        KeepAvatar() || RemoveAvatar() => null,
+      },
+    );
     return AccountProfile.fromJson(result.value as JsonMap);
   }
 

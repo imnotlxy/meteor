@@ -154,23 +154,26 @@ void main() {
     });
     tearDown(() => temp.deleteSync(recursive: true));
 
-    CargoLibrary library() {
+    CargoLibrary library({List<Map<String, Object?>>? packages}) {
       final metadata = jsonEncode({
         'workspace_root': workspace.resolve('.').toFilePath(),
         'target_directory': workspace.resolve('target').toFilePath(),
-        'packages': [
-          {
-            'manifest_path': workspace
-                .resolve('native/hub/Cargo.toml')
-                .toFilePath(),
-            'targets': [
+        'packages':
+            packages ??
+            [
               {
-                'kind': ['lib'],
                 'name': 'hub',
+                'manifest_path': workspace
+                    .resolve('native/hub/Cargo.toml')
+                    .toFilePath(),
+                'targets': [
+                  {
+                    'kind': ['lib'],
+                    'name': 'hub',
+                  },
+                ],
               },
             ],
-          },
-        ],
       });
       File.fromUri(log.resolve('metadata.json')).writeAsStringSync(metadata);
       final logPath = log.toFilePath();
@@ -257,6 +260,52 @@ esac
         if (line.indexOf('=') case final separator when separator > 0)
           line.substring(0, separator): line.substring(separator + 1),
     };
+
+    test('names the crate missing from the workspace', () async {
+      final output = BuildOutputBuilder();
+
+      await expectLater(
+        library(packages: [])
+            .build(input(OS.linux, Architecture.arm64), output),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('native/hub/Cargo.toml'),
+          ),
+        ),
+      );
+    });
+
+    test('names the crate without a library target', () async {
+      final output = BuildOutputBuilder();
+      final packages = [
+        {
+          'name': 'hub',
+          'manifest_path': workspace
+              .resolve('native/hub/Cargo.toml')
+              .toFilePath(),
+          'targets': [
+            {
+              'kind': ['bin'],
+              'name': 'hub',
+            },
+          ],
+        },
+      ];
+
+      await expectLater(
+        library(packages: packages)
+            .build(input(OS.linux, Architecture.arm64), output),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('hub has no library target'),
+          ),
+        ),
+      );
+    });
 
     test('bundles the cdylib cargo builds for the host', () async {
       final output = await build(input(OS.linux, Architecture.arm64));

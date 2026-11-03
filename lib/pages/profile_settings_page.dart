@@ -254,14 +254,23 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       _saveError = null;
     });
 
+    final selectedAvatarBytes = _selectedAvatarBytes;
+    final AvatarChange avatar = switch ((
+      selectedAvatarBytes,
+      _isAvatarRemovalPending,
+    )) {
+      (final bytes?, _) => ReplaceAvatar(
+        bytes,
+        contentType: _selectedAvatarContentType,
+      ),
+      (null, true) => const RemoveAvatar(),
+      (null, false) => const KeepAvatar(),
+    };
     final AccountProfile updatedProfile;
     try {
       updatedProfile = await AccountInfoStore.instance.update(
         displayName: _hasDisplayNameChange ? displayName : null,
-        updateAvatar: _selectedAvatarBytes != null,
-        removeAvatar: _isAvatarRemovalPending,
-        avatarContentType: _selectedAvatarContentType,
-        avatarBytes: _selectedAvatarBytes,
+        avatar: avatar,
       );
     } on HubException catch (error) {
       if (!mounted) return;

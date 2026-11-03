@@ -288,7 +288,10 @@ final class CargoLibrary {
   Future<String> _hostTarget(Uri crateRoot) async {
     final host = const LineSplitter()
         .convert(await _rustc(crateRoot, ['-vV']))
-        .firstWhere((line) => line.startsWith('host: '));
+        .firstWhere(
+          (line) => line.startsWith('host: '),
+          orElse: () => throw StateError('rustc -vV did not name a host'),
+        );
     return host.substring('host: '.length);
   }
 
@@ -441,11 +444,18 @@ final class _Workspace {
     final path = File.fromUri(manifest).resolveSymbolicLinksSync();
     final package = (_metadata['packages'] as List<Object?>)
         .cast<Map<String, Object?>>()
-        .firstWhere((package) => package['manifest_path'] == path);
+        .firstWhere(
+          (package) => package['manifest_path'] == path,
+          orElse: () =>
+              throw StateError('No crate in the Cargo workspace at $path'),
+        );
     final library = (package['targets'] as List<Object?>)
         .cast<Map<String, Object?>>()
         .firstWhere(
           (target) => (target['kind'] as List<Object?>).contains('lib'),
+          orElse: () => throw StateError(
+            'The crate ${package['name'] ?? path} has no library target',
+          ),
         );
     return (library['name'] as String).replaceAll('-', '_');
   }

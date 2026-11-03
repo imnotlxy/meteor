@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -47,18 +45,12 @@ class AccountInfoStore {
 
   Future<AccountProfile> update({
     String? displayName,
-    required bool updateAvatar,
-    bool removeAvatar = false,
-    String? avatarContentType,
-    Uint8List? avatarBytes,
+    AvatarChange avatar = const KeepAvatar(),
   }) async {
     final session = AccountSession.current;
     final profile = await Hub.updateAccountProfile(
       displayName: displayName,
-      updateAvatar: updateAvatar,
-      removeAvatar: removeAvatar,
-      avatarContentType: avatarContentType,
-      avatarBytes: avatarBytes,
+      avatar: avatar,
     );
     _store(session, profile);
     return profile;
