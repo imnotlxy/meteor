@@ -20,6 +20,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
@@ -96,6 +97,11 @@ class _RoomListPageState extends State<RoomListPage>
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounceTimer;
   String _searchQuery = '';
+  final RequestGeneration _roomListRequests = RequestGeneration();
+
+  /// Summaries pushed since the latest room list request began, which its
+  /// answer predates.
+  final Map<String, RoomSummary> _summariesSinceRoomListRequest = {};
   RoomListFilter _filter = RoomListFilter.all;
   List<RoomSummary>? _filterCountsSource;
   String? _filterCountsQuery;
@@ -124,11 +130,12 @@ class _RoomListPageState extends State<RoomListPage>
     _roomListScrollController = ScrollController();
     widget.pendingOpenRoomIdListenable?.addListener(_handlePendingOpenRoom);
     _searchController.addListener(_onSearchTextChanged);
-    _roomListSubscription = HubEvents.roomList.listen(_applyServerRooms);
+    _roomListSubscription = HubEvents.roomList.listen(_applyPushedRoomList);
     _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
       if (!mounted) {
         return;
       }
+      _summariesSinceRoomListRequest[room.id] = room;
       _applyRoomSummaryUpdate(room);
     });
     unawaited(_refreshRoomList());
@@ -140,12 +147,33 @@ class _RoomListPageState extends State<RoomListPage>
     });
   }
 
+  /// A pushed room list is newer than any answer still in flight, and a
+  /// pushed summary newer than that room in it.
   Future<void> _refreshRoomList() async {
+    final request = _roomListRequests.begin();
+    _summariesSinceRoomListRequest.clear();
+    final List<RoomSummary> rooms;
     try {
-      _applyServerRooms(await Hub.roomList());
+      rooms = await Hub.roomList();
     } on HubException {
       // Sync keeps pushing `room_list` events; nothing to do here.
+      return;
     }
+    if (!request.isCurrent) {
+      return;
+    }
+    final answeredIds = {for (final room in rooms) room.id};
+    _applyServerRooms([
+      for (final room in rooms) _summariesSinceRoomListRequest[room.id] ?? room,
+      for (final room in _summariesSinceRoomListRequest.values)
+        if (!answeredIds.contains(room.id)) room,
+    ]);
+  }
+
+  void _applyPushedRoomList(List<RoomSummary> rooms) {
+    _roomListRequests.invalidate();
+    _summariesSinceRoomListRequest.clear();
+    _applyServerRooms(rooms);
   }
 
   void _applyServerRooms(List<RoomSummary> serverRooms) {

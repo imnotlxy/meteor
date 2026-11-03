@@ -305,4 +305,54 @@ void main() {
       expect(find.text('On top'), findsOneWidget);
     }, variant: linux);
   });
+
+  group('room list refresh', () {
+    final added = _room('!added:localhost', 'Added');
+
+    testWidgets('an answer older than a pushed list is dropped', (
+      tester,
+    ) async {
+      native.roomListGate = Completer();
+      await pumpPage(tester, width: 1200, settle: false);
+
+      native.push('room_list', [_general, _design, added]);
+      await tester.pumpAndSettle();
+      expect(roomTile('Added'), findsOneWidget);
+
+      native.roomListGate!.complete();
+      await tester.pumpAndSettle();
+      expect(roomTile('Added'), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('a summary pushed meanwhile wins over the answer', (
+      tester,
+    ) async {
+      native.roomListGate = Completer();
+      await pumpPage(tester, width: 1200, settle: false);
+
+      native.push('room_summary', {..._design, 'name': 'Design renamed'});
+      await tester.pumpAndSettle();
+
+      native.roomListGate!.complete();
+      await tester.pumpAndSettle();
+      expect(roomTile('Design renamed'), findsOneWidget);
+      expect(roomTile('General'), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('a room first pushed meanwhile survives the answer', (
+      tester,
+    ) async {
+      native.roomListGate = Completer();
+      await pumpPage(tester, width: 1200, settle: false);
+
+      native.push('room_summary', added);
+      await tester.pumpAndSettle();
+      expect(roomTile('Added'), findsOneWidget);
+
+      native.roomListGate!.complete();
+      await tester.pumpAndSettle();
+      expect(roomTile('Added'), findsOneWidget);
+      expect(roomTile('General'), findsOneWidget);
+    }, variant: linux);
+  });
 }
