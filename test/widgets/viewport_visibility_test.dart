@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/viewport_visibility.dart';
@@ -17,7 +18,7 @@ void main() {
             height: 300,
             child: ListView.builder(
               controller: controller,
-              cacheExtent: 1000,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
               itemCount: 10,
               itemBuilder: (context, index) => ViewportVisibilityBuilder(
                 builder: (context, isVisible) {
@@ -60,7 +61,7 @@ void main() {
               builder: (context, setState) {
                 setOuter = setState;
                 return ListView(
-                  cacheExtent: 1000,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
                   children: [
                     SizedBox(height: topHeight),
                     ViewportVisibilityBuilder(

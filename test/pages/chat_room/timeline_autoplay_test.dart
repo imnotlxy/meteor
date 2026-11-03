@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -81,7 +82,7 @@ void main() {
             body: SizedBox(
               height: 400,
               child: ListView(
-                cacheExtent: 2000,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
                 children: [
                   for (final message in messages)
                     Padding(
