@@ -25,8 +25,11 @@ class MatrixLinkRouter {
   MatrixLinkRouter();
 
   MatrixLinkHandler? _handler;
-  MatrixLink? _pendingLink;
+  final _pendingLink = ValueNotifier<MatrixLink?>(null);
   bool _hasSession = false;
+
+  /// The link kept until a handler attaches, if any.
+  ValueListenable<MatrixLink?> get pendingLink => _pendingLink;
 
   /// Opens [url] in the app when it is a Matrix link, and returns whether it
   /// was one; any other URL is left to the caller.
@@ -42,7 +45,7 @@ class MatrixLinkRouter {
   void open(MatrixLink link) {
     final handler = _handler;
     if (handler == null) {
-      _pendingLink = link;
+      _pendingLink.value = link;
       return;
     }
     _deliver(handler, link);
@@ -56,15 +59,15 @@ class MatrixLinkRouter {
   /// Called when the session ends or could not be restored.
   void sessionEnded() {
     if (_hasSession) {
-      _pendingLink = null;
+      _pendingLink.value = null;
     }
     _hasSession = false;
   }
 
   void attach(MatrixLinkHandler handler) {
     _handler = handler;
-    final pendingLink = _pendingLink;
-    _pendingLink = null;
+    final pendingLink = _pendingLink.value;
+    _pendingLink.value = null;
     if (pendingLink != null) {
       _deliver(handler, pendingLink);
     }
