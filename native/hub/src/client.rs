@@ -53,6 +53,7 @@ mod room_latest_message;
 mod room_lookup;
 mod room_media_history;
 mod room_members;
+mod room_pack_requests;
 mod room_power_levels;
 mod room_profile;
 mod room_security;

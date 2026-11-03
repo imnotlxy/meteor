@@ -10,7 +10,7 @@
 use super::{
     describe_error,
     discovery::emit_own_membership_changes,
-    image_packs::emit_image_pack_changes,
+    image_packs::{emit_all_image_packs_changed, emit_image_pack_changes},
     read_receipt_retries::{forget_failed_read_receipts_of_left_rooms, retry_failed_read_receipts},
     room_members::forget_changed_members,
     room_profile::emit_room_details_changes,
@@ -389,7 +389,7 @@ fn spawn_room_update_listener(
                 }
                 Err(RecvError::Lagged(_)) => {
                     verification.on_missed_room_updates();
-                    events::image_packs_changed(None);
+                    emit_all_image_packs_changed();
                     request_room_list_refresh();
                     retry_failed_read_receipts(false);
                 }

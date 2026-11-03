@@ -1368,6 +1368,7 @@ pub(super) fn running_client() -> Option<Arc<Client>> {
 /// or sees that its session ended and drops what it would have written.
 fn forget_ended_sessions() {
     super::transfers::reset_for_new_session(current_session());
+    super::room_pack_requests::forget_pack_connection();
     clear_presence_state();
     clear_pending_media_spoilers();
     super::read_receipt_retries::clear_failed_read_receipts();

@@ -60,6 +60,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// them goes out as plain text.
   List<ImagePack> _imagePacks = const [];
   Future<List<ImagePack>>? _imagePacksLoad;
+
+  /// Counts pack loads, so that one that was overtaken changes nothing.
+  int _imagePackLoads = 0;
   late final StreamSubscription<String?> _imagePackChanges;
 
   /// The text before the latest change, to tell a typed closing colon from
@@ -624,22 +627,29 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _imagePacksLoad = _loadImagePacks();
   }
 
-  /// Sync changed some room's packs; only packs already loaded are kept up
-  /// to date, the others load when a shortcode is first typed.
-  void _reloadImagePacks() {
-    if (_imagePacksLoad != null) {
-      _imagePacksLoad = _loadImagePacks();
+  /// Sync changed packs in [changedRoomId], or in every room for `null`;
+  /// only packs already loaded are kept up to date, the others load when a
+  /// shortcode is first typed. Sending keeps the packs at hand rather than
+  /// waiting for the reload.
+  void _reloadImagePacks(String? changedRoomId) {
+    if (_imagePacksLoad != null &&
+        _packChangeConcerns(changedRoomId, widget.roomId, _imagePacks)) {
+      unawaited(_loadImagePacks());
     }
   }
 
   Future<List<ImagePack>> _loadImagePacks() async {
     final session = AccountSession.current;
+    final load = ++_imagePackLoads;
     final List<ImagePack> packs;
     try {
       packs = await Hub.imagePacks(roomId: widget.roomId);
     } on HubException {
       // Completion and sending still have standard emoji and cached packs.
       return _imagePacks;
+    }
+    if (load != _imagePackLoads) {
+      return packs;
     }
     _ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
     if (!mounted || !session.isCurrent) {

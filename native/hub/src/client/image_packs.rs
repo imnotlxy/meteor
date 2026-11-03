@@ -7,8 +7,9 @@ use super::account_data::{
     ACCOUNT_DATA_EDIT, fetched_account_data, save_account_data, stored_account_data,
 };
 use super::room_lookup::{known_room, parse_room_id};
+use super::room_pack_requests::{Fetched, PackState, Wanted, WantedPacks, pack_connection};
 use super::{
-    session::current_client,
+    session::{check_issuing_session, current_client},
     session_tasks::SessionTasks,
     timeline::{TimelineTarget, ensure_timeline},
 };
@@ -17,6 +18,7 @@ use crate::error::{HubError, HubResult};
 use crate::ffi::events;
 use matrix_sdk::{
     Client, Room,
+    config::RequestConfig,
     deserialized_responses::RawAnySyncOrStrippedState,
     ruma::{
         EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, RoomId, UInt,
@@ -42,8 +44,8 @@ const USER_EMOTES: &str = "im.ponies.user_emotes";
 const ROOM_EMOTES: &str = "im.ponies.room_emotes";
 const EMOTE_ROOMS: &str = "im.ponies.emote_rooms";
 const USER_PACK_ID: &str = "user";
-const PACK_CONNECTION_ID: &str = "meteor-image-packs";
-static PACK_CONNECTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Ruma and the SDK allow a connection ID of up to 16 characters.
+const PACK_CONNECTION_ID: &str = "meteor-packs";
 const USAGE_STICKER: &str = "sticker";
 const USAGE_EMOTICON: &str = "emoticon";
 
@@ -60,25 +62,77 @@ async fn image_packs_of(client: &Client, room_id: Option<&str>) -> HubResult<Vec
 
 /// Room packs arrive as state events in a room's timeline, and the user's
 /// own pack and enabled rooms in account data; open pickers and completion
-/// reload when either changes. `None` stands for every room.
+/// reload when either changes.
 pub(super) fn emit_image_pack_changes(updates: &RoomUpdates) {
-    for room_id in rooms_with_pack_changes(updates) {
+    let connection = pack_connection();
+    let changed: Vec<&OwnedRoomId> =
+        rooms_with_pack_changes(updates, |room_id, event| match event {
+            PackEvidence::Gap => connection.has_answered_for(room_id),
+            PackEvidence::Redaction(event_id) => connection.holds_pack_event(room_id, event_id),
+        })
+        .collect();
+    if !changed.is_empty() {
+        connection.note_change();
+    }
+    for room_id in changed {
         events::image_packs_changed(Some(room_id.as_str()));
     }
 }
 
-fn rooms_with_pack_changes(updates: &RoomUpdates) -> impl Iterator<Item = &OwnedRoomId> {
+/// The packs offered in every room may have changed.
+pub(super) fn emit_all_image_packs_changed() {
+    pack_connection().note_change();
+    events::image_packs_changed(None);
+}
+
+/// Something in a sync that changes a room's packs only if they were
+/// fetched before.
+enum PackEvidence<'a> {
+    /// A limited timeline may have skipped a pack state event.
+    Gap,
+    Redaction(&'a EventId),
+}
+
+fn rooms_with_pack_changes<'a>(
+    updates: &'a RoomUpdates,
+    is_stale: impl Fn(&RoomId, PackEvidence<'_>) -> bool + 'a,
+) -> impl Iterator<Item = &'a OwnedRoomId> {
     updates
         .joined
         .iter()
-        .filter(|(_, update)| {
-            update
-                .timeline
-                .events
-                .iter()
-                .any(|event| is_room_pack_event(event.raw()))
+        .filter(move |(room_id, update)| {
+            let events = &update.timeline.events;
+            events.iter().any(|event| is_room_pack_event(event.raw()))
+                || (update.timeline.limited && is_stale(room_id, PackEvidence::Gap))
+                || events.iter().any(|event| {
+                    redacted_event_id(event.raw()).is_some_and(|event_id| {
+                        is_stale(room_id, PackEvidence::Redaction(&event_id))
+                    })
+                })
         })
         .map(|(room_id, _)| room_id)
+}
+
+/// Room versions up to 10 name the redacted event at the top level, later
+/// ones in the content.
+fn redacted_event_id(event: &Raw<AnySyncTimelineEvent>) -> Option<OwnedEventId> {
+    let event_type = event.get_field::<String>("type").ok().flatten()?;
+    if event_type != "m.room.redaction" {
+        return None;
+    }
+    event
+        .get_field::<OwnedEventId>("redacts")
+        .ok()
+        .flatten()
+        .or_else(|| {
+            event
+                .get_field::<Value>("content")
+                .ok()
+                .flatten()?
+                .get("redacts")?
+                .as_str()
+                .and_then(|event_id| EventId::parse(event_id).ok())
+        })
 }
 
 fn is_room_pack_event(event: &Raw<AnySyncTimelineEvent>) -> bool {
@@ -91,7 +145,7 @@ pub(super) fn spawn_image_pack_listener(client: &Client, tasks: &SessionTasks) {
     let handle = client.add_event_handler(|event: Raw<AnyGlobalAccountDataEvent>| async move {
         let event_type = event.get_field::<String>("type").ok().flatten();
         if matches!(event_type.as_deref(), Some(USER_EMOTES | EMOTE_ROOMS)) {
-            events::image_packs_changed(None);
+            emit_all_image_packs_changed();
         }
     });
     let handler_guard = client.event_handler_drop_guard(handle);
@@ -285,7 +339,7 @@ async fn collect_image_packs(
             state_keys.insert(state_key.clone());
         }
     }
-    let mut room_packs = room_pack_contents(client, &wanted).await;
+    let mut room_packs = room_pack_contents(client, &wanted).await?;
 
     if let Some(room) = &current_room {
         let room_name = room_display_name(room).await;
@@ -323,26 +377,47 @@ async fn collect_image_packs(
     Ok(packs)
 }
 
-enum WantedPacks {
-    All,
-    Keys(BTreeSet<String>),
-}
-
 /// The pack contents of each wanted room, by state key.
 ///
 /// matrix-sdk-ui fixes the `required_state` of the room list and of room
 /// subscriptions, so sync never stores room packs. A sliding sync request on
 /// a connection of its own, which never waits and asks for no timeline,
 /// returns exactly the pack state, however large the rest of the room's
-/// state; a room's whole `/state` would also list every member. Whatever an
-/// earlier sync stored only stands in while the server cannot be reached.
+/// state; a room's whole `/state` would also list every member. While the
+/// server cannot be reached, its last answer stands in, and for rooms it
+/// never answered for, whatever an earlier sync stored.
 async fn room_pack_contents(
     client: &Client,
-    wanted: &BTreeMap<OwnedRoomId, WantedPacks>,
-) -> BTreeMap<OwnedRoomId, BTreeMap<String, Value>> {
+    wanted: &Wanted,
+) -> HubResult<BTreeMap<OwnedRoomId, BTreeMap<String, Value>>> {
     if wanted.is_empty() {
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
+    let connection = pack_connection();
+    check_issuing_session()?;
+    let sender = client.clone();
+    let answer = connection
+        .packs(wanted.clone(), move |wanted| async move {
+            // A retry would hold the connection that newer requests wait
+            // for, while the next change or picker asks again anyway.
+            let response = sender
+                .send(room_packs_request(&wanted))
+                .with_request_config(RequestConfig::new().disable_retry())
+                .await?;
+            Ok(fetched_packs(response))
+        })
+        .await;
+    let mut contents = answer.contents;
+    let unknown: Wanted = wanted
+        .iter()
+        .filter(|(room_id, _)| answer.unknown.contains(room_id))
+        .map(|(room_id, packs)| (room_id.clone(), packs.clone()))
+        .collect();
+    contents.extend(stored_room_pack_contents(client, &unknown).await);
+    Ok(contents)
+}
+
+fn room_packs_request(wanted: &Wanted) -> sliding_sync::Request {
     let mut request = sliding_sync::Request::new();
     request.conn_id = Some(PACK_CONNECTION_ID.to_owned());
     request.timeout = Some(Duration::ZERO);
@@ -362,40 +437,27 @@ async fn room_pack_contents(
             (room_id.clone(), subscription)
         })
         .collect();
+    request
+}
 
-    let response = {
-        // Requests without a position each start the connection afresh, so
-        // two at once would interleave on it.
-        let _connection = PACK_CONNECTION.lock().await;
-        client.send(request).await
-    };
-    let mut contents: BTreeMap<OwnedRoomId, BTreeMap<String, Value>> = match response {
-        Ok(response) => response
-            .rooms
-            .into_iter()
-            .map(|(room_id, room)| {
-                let packs = room
-                    .required_state
-                    .iter()
-                    .filter_map(|state| room_pack_state(state.json().get()))
-                    .collect();
-                (room_id, packs)
-            })
-            .collect(),
-        Err(_) => stored_room_pack_contents(client, wanted).await,
-    };
-    for (room_id, packs) in wanted {
-        if let (WantedPacks::Keys(state_keys), Some(contents)) = (packs, contents.get_mut(room_id))
-        {
-            contents.retain(|state_key, _| state_keys.contains(state_key));
-        }
-    }
-    contents
+fn fetched_packs(response: sliding_sync::Response) -> Fetched {
+    response
+        .rooms
+        .into_iter()
+        .map(|(room_id, room)| {
+            let packs = room
+                .required_state
+                .iter()
+                .filter_map(|state| room_pack_state(state.json().get()))
+                .collect();
+            (room_id, packs)
+        })
+        .collect()
 }
 
 async fn stored_room_pack_contents(
     client: &Client,
-    wanted: &BTreeMap<OwnedRoomId, WantedPacks>,
+    wanted: &Wanted,
 ) -> BTreeMap<OwnedRoomId, BTreeMap<String, Value>> {
     let mut contents = BTreeMap::new();
     for room_id in wanted.keys() {
@@ -414,20 +476,30 @@ async fn stored_room_pack_contents(
                 RawAnySyncOrStrippedState::Sync(raw) => room_pack_state(raw.json().get()),
                 RawAnySyncOrStrippedState::Stripped(raw) => room_pack_state(raw.json().get()),
             })
+            .filter(|(state_key, _)| match &wanted[room_id] {
+                WantedPacks::All => true,
+                WantedPacks::Keys(state_keys) => state_keys.contains(state_key),
+            })
+            .map(|(state_key, pack)| (state_key, pack.content))
             .collect();
         contents.insert(room_id.clone(), packs);
     }
     contents
 }
 
-/// The state key and content of a room pack state event's JSON.
-fn room_pack_state(json: &str) -> Option<(String, Value)> {
+/// The state key and pack of a room pack state event's JSON.
+fn room_pack_state(json: &str) -> Option<(String, PackState)> {
     let mut event: Value = serde_json::from_str(json).ok()?;
     if event.get("type")?.as_str()? != ROOM_EMOTES {
         return None;
     }
     let state_key = event.get("state_key")?.as_str()?.to_string();
-    Some((state_key, event.get_mut("content")?.take()))
+    let event_id = event
+        .get("event_id")
+        .and_then(Value::as_str)
+        .and_then(|event_id| EventId::parse(event_id).ok());
+    let content = event.get_mut("content")?.take();
+    Some((state_key, PackState { event_id, content }))
 }
 
 struct PackOrigin {
@@ -983,6 +1055,10 @@ mod tests {
     }
 
     fn updates_with(room_id: &str, events: &[Value]) -> RoomUpdates {
+        updates_of(room_id, events, false)
+    }
+
+    fn updates_of(room_id: &str, events: &[Value], limited: bool) -> RoomUpdates {
         use matrix_sdk::{
             deserialized_responses::TimelineEvent,
             sync::{JoinedRoomUpdate, Timeline},
@@ -998,7 +1074,7 @@ mod tests {
             .collect();
         let room = JoinedRoomUpdate {
             timeline: Timeline {
-                limited: false,
+                limited,
                 prev_batch: None,
                 events,
             },
@@ -1029,7 +1105,7 @@ mod tests {
         };
         let changed = |events: &[Value]| {
             let updates = updates_with("!packs:localhost", events);
-            rooms_with_pack_changes(&updates)
+            rooms_with_pack_changes(&updates, |_, _| false)
                 .map(|room_id| room_id.to_string())
                 .collect::<Vec<_>>()
         };
@@ -1045,6 +1121,115 @@ mod tests {
         assert!(changed(&[event(ROOM_EMOTES, None)]).is_empty());
         assert!(changed(&[event("m.room.name", Some(""))]).is_empty());
         assert!(changed(&[event("m.room.message", None)]).is_empty());
+    }
+
+    /// Neither a redaction nor a gap in the timeline names the pack it
+    /// changes, so they count only for a room whose packs were fetched, and
+    /// a redaction only for one of the pack events fetched.
+    #[test]
+    fn a_redacted_pack_or_a_gap_changes_the_packs_fetched() {
+        const ROOM: &str = "!packs:localhost";
+        let redaction = |redacts: Value| {
+            let mut event = json!({
+                "type": "m.room.redaction",
+                "event_id": "$redaction",
+                "sender": "@peer:localhost",
+                "origin_server_ts": 1,
+                "content": {},
+            });
+            match redacts {
+                Value::Object(content) => event["content"] = Value::Object(content),
+                event_id => event["redacts"] = event_id,
+            }
+            event
+        };
+        let message = json!({
+            "type": "m.room.message",
+            "event_id": "$message",
+            "sender": "@peer:localhost",
+            "origin_server_ts": 1,
+            "content": {"msgtype": "m.text", "body": "hi"},
+        });
+        let changed = |events: &[Value], limited: bool, fetched: bool| {
+            let updates = updates_of(ROOM, events, limited);
+            rooms_with_pack_changes(&updates, |room_id, evidence| {
+                fetched
+                    && room_id.as_str() == ROOM
+                    && match evidence {
+                        PackEvidence::Gap => true,
+                        PackEvidence::Redaction(event_id) => event_id.as_str() == "$cats",
+                    }
+            })
+            .count()
+                == 1
+        };
+
+        assert!(changed(&[redaction(json!("$cats"))], false, true));
+        assert!(changed(
+            &[redaction(json!({"redacts": "$cats"}))],
+            false,
+            true
+        ));
+        assert!(!changed(&[redaction(json!("$message"))], false, true));
+        assert!(!changed(&[redaction(json!("$cats"))], false, false));
+        assert!(changed(std::slice::from_ref(&message), true, true));
+        assert!(!changed(std::slice::from_ref(&message), true, false));
+        assert!(!changed(std::slice::from_ref(&message), false, true));
+    }
+
+    /// Once the server answered, a failed request still lists its packs,
+    /// while a successful one without them clears them.
+    #[tokio::test]
+    async fn packs_fetched_once_stay_while_the_server_fails() {
+        use crate::client::test_homeserver::{Route, routed_client};
+        const ROOM: &str = "!offline:localhost";
+        let answers = std::sync::Mutex::new(std::collections::VecDeque::from([
+            Route::ok(json!({
+                "pos": "1",
+                "rooms": {ROOM: {"required_state": [{
+                    "type": ROOM_EMOTES,
+                    "state_key": "cats",
+                    "event_id": "$cats",
+                    "sender": "@peer:localhost",
+                    "origin_server_ts": 1,
+                    "content": {"images": {"cat": {"url": "mxc://localhost/cat"}}},
+                }]}},
+            })),
+            Route {
+                status: "502 Bad Gateway",
+                body: String::new(),
+                delay: Duration::ZERO,
+            },
+            Route::ok(json!({"pos": "1", "rooms": {}})),
+            Route {
+                status: "502 Bad Gateway",
+                body: String::new(),
+                delay: Duration::ZERO,
+            },
+        ]));
+        let (client, _requests) = routed_client(ROOM, move |line| {
+            line.contains("/org.matrix.simplified_msc3575/sync")
+                .then(|| answers.lock().ok()?.pop_front())
+                .flatten()
+        })
+        .await;
+        let shortcodes = || async {
+            match collect_image_packs(&client, Some(ROOM), &Value::Null, &Value::Null).await {
+                Ok(packs) => packs
+                    .iter()
+                    .flat_map(|pack| pack.images.iter().map(|image| image.shortcode.clone()))
+                    .collect::<Vec<_>>(),
+                Err(error) => panic!("listing the packs failed: {}", error.message),
+            }
+        };
+
+        assert_eq!(shortcodes().await, ["cat"]);
+        assert_eq!(shortcodes().await, ["cat"], "kept while the server fails");
+        assert!(shortcodes().await.is_empty(), "cleared by the server");
+        assert!(
+            shortcodes().await.is_empty(),
+            "still cleared while it fails"
+        );
     }
 
     /// The packs come from one sliding sync request of their own that asks

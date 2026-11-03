@@ -574,9 +574,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       }
     });
     _syncStatusSubscription = HubEvents.syncState.listen(_onSyncStatus);
-    _imagePackChanges = HubEvents.imagePacksChanged.listen(
-      (_) => _reloadImagePacks(),
-    );
+    _imagePackChanges = HubEvents.imagePacksChanged.listen(_reloadImagePacks);
     _typingUsersSubscription = HubEvents.typingUsers.listen((typing) {
       if (mounted && !_isThread && typing.roomId == widget.roomId) {
         _hasTypingUsersUpdate = true;

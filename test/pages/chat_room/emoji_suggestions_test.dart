@@ -381,6 +381,82 @@ void main() {
     expect(find.byTooltip(':blobowl:'), findsOneWidget);
   }, variant: _desktop);
 
+  testWidgets('a change elsewhere reloads only packs that room offers here', (
+    tester,
+  ) async {
+    final native = await _openRoom(tester);
+    await _type(tester, ':blo');
+    expect(native.imagePackRequests, 1);
+
+    native.emit('image_packs_changed', '!elsewhere:localhost');
+    await tester.pumpAndSettle();
+    expect(native.imagePackRequests, 1);
+
+    native.responses['image_packs'] = [
+      _packJson('user', 'My pack', ['blobcat']),
+      {
+        ..._packJson('global', 'Shared pack', ['blobseal']),
+        'source': 'global',
+        'roomId': '!elsewhere:localhost',
+      },
+    ];
+    native.emit('image_packs_changed');
+    await tester.pumpAndSettle();
+    native.emit('image_packs_changed', '!elsewhere:localhost');
+    await tester.pumpAndSettle();
+
+    expect(native.imagePackRequests, 3);
+    expect(find.text(':blobseal:'), findsOneWidget);
+  }, variant: _desktop);
+
+  testWidgets('sending does not wait for packs reloading after a change', (
+    tester,
+  ) async {
+    final native = await _openRoom(tester);
+    await _type(tester, ':blo');
+    final reload = Completer<Object?>();
+    native.responses['image_packs'] = (Map<String, Object?> _) => reload.future;
+    native.emit('image_packs_changed', _roomId);
+    await tester.pump();
+
+    await tester.enterText(_composer, 'hi :blobfox:');
+    await tester.pump();
+    await _press(tester, LogicalKeyboardKey.enter);
+
+    expect(native.sent.single['formattedBody'], contains('blobfox'));
+    reload.complete([]);
+    await tester.pumpAndSettle();
+  }, variant: _desktop);
+
+  testWidgets('a reload overtaken by a newer one changes nothing', (
+    tester,
+  ) async {
+    final native = await _openRoom(tester);
+    await _type(tester, ':blo');
+    final reloads = <Completer<Object?>>[];
+    native.responses['image_packs'] = (Map<String, Object?> _) {
+      final reload = Completer<Object?>();
+      reloads.add(reload);
+      return reload.future;
+    };
+    native.emit('image_packs_changed', _roomId);
+    await tester.pump();
+    native.emit('image_packs_changed', _roomId);
+    await tester.pump();
+    expect(reloads, hasLength(2));
+
+    reloads[1].complete([
+      _packJson('room', 'Room pack', ['blobfox', 'blobowl']),
+    ]);
+    await tester.pumpAndSettle();
+    reloads[0].complete([
+      _packJson('room', 'Room pack', ['blobfox']),
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(find.text(':blobowl:'), findsOneWidget);
+  }, variant: _desktop);
+
   testWidgets('sending waits for image packs still loading, in order', (
     tester,
   ) async {

@@ -28,6 +28,18 @@ class _ImagePackStore {
   }
 }
 
+/// Whether a change sync reported in [changedRoomId], `null` for every room,
+/// can touch [packs], the packs offered in [roomId], which include those
+/// other rooms offer everywhere.
+bool _packChangeConcerns(
+  String? changedRoomId,
+  String roomId,
+  List<ImagePack>? packs,
+) =>
+    changedRoomId == null ||
+    changedRoomId == roomId ||
+    (packs ?? const <ImagePack>[]).any((pack) => pack.roomId == changedRoomId);
+
 /// Shortcodes are typed between colons, so colons and whitespace are
 /// replaced; the result may be empty.
 String _sanitizeShortcode(String text) {
@@ -84,6 +96,9 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
   String? _error;
   bool _isBusy = false;
 
+  /// Counts refreshes, so that one that was overtaken changes nothing.
+  int _refreshes = 0;
+
   @override
   void initState() {
     super.initState();
@@ -91,9 +106,11 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
         ? _ImagePackPickerTab.stickers
         : _ImagePackPickerTab.emoticons;
     _packs = _ImagePackStore.instance.cached(widget.roomId);
-    _packChanges = HubEvents.imagePacksChanged.listen(
-      (_) => unawaited(_refresh()),
-    );
+    _packChanges = HubEvents.imagePacksChanged.listen((changedRoomId) {
+      if (_packChangeConcerns(changedRoomId, widget.roomId, _packs)) {
+        unawaited(_refresh());
+      }
+    });
     unawaited(_refresh());
   }
 
@@ -105,11 +122,14 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
 
   Future<void> _refresh() async {
     final session = AccountSession.current;
+    final refresh = ++_refreshes;
     try {
       final packs = await Hub.imagePacks(roomId: widget.roomId);
-      _applyPacks(packs, session);
+      if (refresh == _refreshes) {
+        _applyPacks(packs, session);
+      }
     } on HubException catch (error) {
-      if (mounted) {
+      if (mounted && refresh == _refreshes) {
         setState(
           () => _error = hubErrorMessage(
             context.l10n,
@@ -898,13 +918,18 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
   List<ImagePack>? _packs;
   String? _error;
 
+  /// Counts refreshes, so that one that was overtaken changes nothing.
+  int _refreshes = 0;
+
   @override
   void initState() {
     super.initState();
     _packs = _ImagePackStore.instance.cached(widget.roomId);
-    _packChanges = HubEvents.imagePacksChanged.listen(
-      (_) => unawaited(_refresh()),
-    );
+    _packChanges = HubEvents.imagePacksChanged.listen((changedRoomId) {
+      if (_packChangeConcerns(changedRoomId, widget.roomId, _packs)) {
+        unawaited(_refresh());
+      }
+    });
     unawaited(_refresh());
   }
 
@@ -917,8 +942,12 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
 
   Future<void> _refresh() async {
     final session = AccountSession.current;
+    final refresh = ++_refreshes;
     try {
       final packs = await Hub.imagePacks(roomId: widget.roomId);
+      if (refresh != _refreshes) {
+        return;
+      }
       _ImagePackStore.instance.store(
         widget.roomId,
         packs,
@@ -931,7 +960,7 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
         });
       }
     } on HubException catch (error) {
-      if (mounted) {
+      if (mounted && refresh == _refreshes) {
         setState(
           () => _error = hubErrorMessage(
             context.l10n,

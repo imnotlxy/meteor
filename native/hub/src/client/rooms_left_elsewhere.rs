@@ -268,19 +268,23 @@ enum InvitesUnknown {
 
 impl From<HttpError> for InvitesUnknown {
     fn from(error: HttpError) -> Self {
-        let unrecognized = error.client_api_error_kind() == Some(&ErrorKind::Unrecognized)
-            || error.as_client_api_error().is_some_and(|error| {
-                matches!(
-                    error.status_code,
-                    StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
-                ) && error.error_kind().is_none()
-            });
-        if unrecognized {
+        if endpoint_unsupported(&error) {
             Self::Unsupported
         } else {
             Self::Failed(error)
         }
     }
+}
+
+/// The server does not know the endpoint, so asking again cannot succeed.
+pub(super) fn endpoint_unsupported(error: &HttpError) -> bool {
+    error.client_api_error_kind() == Some(&ErrorKind::Unrecognized)
+        || error.as_client_api_error().is_some_and(|error| {
+            matches!(
+                error.status_code,
+                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+            ) && error.error_kind().is_none()
+        })
 }
 
 /// Continuwuity's sliding sync filters a list down to invites, as the spec
