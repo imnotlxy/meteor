@@ -150,6 +150,7 @@ class _MessageListState extends State<_MessageList> {
   );
 
   final _HistoryGeometry _geometry = _HistoryGeometry();
+  final GlobalKey _viewportKey = GlobalKey();
   late final KeyedSubscription _transcriptionChanges;
   final _HistoryExtentEstimator _extentEstimator = _HistoryExtentEstimator();
   // Scroll-driven materialization changes only rebuild the viewport subtree
@@ -460,6 +461,20 @@ class _MessageListState extends State<_MessageList> {
         _geometry.offsetOf(viewportIndex) < pixels + _effectiveViewportHeight;
   }
 
+  /// Keeps the row of the message with [eventId] where it is through the
+  /// next layout, as when the list is about to become narrower or wider and
+  /// its rows rewrap; the user is looking at that row. Off screen, the
+  /// viewport's usual anchor stays in charge.
+  void keepEventInPlace(String eventId) {
+    final message = _messagesByEventId()[eventId];
+    final messageIndex = message == null ? -1 : _messageIndexOf(message.id);
+    final viewport = _viewportKey.currentContext?.findRenderObject();
+    if (messageIndex < 0 || viewport is! _RenderHistoryViewport) {
+      return;
+    }
+    viewport.keepVisibleRowInPlace(_slots.slotOfMessage(messageIndex));
+  }
+
   int _messageIndexOf(String messageId) =>
       widget.messages.indexWhere((message) => message.id == messageId);
 
@@ -615,6 +630,10 @@ class _MessageListState extends State<_MessageList> {
         final messagesChanged =
             _geometryMessagesRevision != widget.messageRevision;
         final bottomAnchor = messagesChanged ? _captureBottomAnchor() : null;
+        final relayoutAnchor =
+            _geometry.resetToken != _extentEstimator.layoutFingerprint
+            ? _captureRelayoutAnchor()
+            : null;
         _syncStableNewestMessageCount(messagesChanged);
         _geometry.configure(
           itemCount: _slots.count,
@@ -633,6 +652,9 @@ class _MessageListState extends State<_MessageList> {
               _estimateExtentForIndex(index, showHistoryStatus),
           previousIndexOf: _previousViewportIndexOf,
         );
+        if (relayoutAnchor != null) {
+          _keepPositionOnRelayout(relayoutAnchor);
+        }
         if (bottomAnchor != null) {
           _keepPositionOnNewerInsertions(bottomAnchor);
         }
@@ -684,6 +706,46 @@ class _MessageListState extends State<_MessageList> {
       messageId: previous[messageIndex].id,
       offset: _geometry.offsetOf(viewportIndex),
     );
+  }
+
+  /// The row at the viewport's anchor line and its offset, taken before a
+  /// layout change (another width or text scale) drops every measured row
+  /// height.
+  ({int index, double offset})? _captureRelayoutAnchor() {
+    final offset = _viewportOffset;
+    if (offset == null ||
+        !offset.hasPixels ||
+        _geometry.itemCount <= 0 ||
+        (_rowInputs.focusedEventId == null && offset.pixels <= 0.5)) {
+      return null;
+    }
+    final index = _geometry.indexAtOffset(
+      offset.pixels + _viewportHeight * (1 - _historyAnchorFromTop),
+    );
+    return (index: index, offset: _geometry.offsetOf(index));
+  }
+
+  /// Once the measured heights are gone, the rows below the anchor row are
+  /// estimated anew, and the unchanged scroll offset would point somewhere
+  /// else: the rows around it would be materialized instead of those on
+  /// screen, leaving the viewport's layout anchor nothing to hold on to. The
+  /// offset follows the anchor row before the rows are materialized, and the
+  /// layout anchor corrects the estimates once they are measured.
+  void _keepPositionOnRelayout(({int index, double offset}) anchor) {
+    final offset = _viewportOffset;
+    if (offset == null || anchor.index >= _geometry.itemCount) {
+      return;
+    }
+    final correction = math.max(
+      _geometry.offsetOf(anchor.index) - anchor.offset,
+      -offset.pixels,
+    );
+    if (correction.abs() <= 0.5) {
+      return;
+    }
+    offset.correctBy(correction);
+    _geometry.pendingLayoutCorrection += correction;
+    _refreshVisibleRange(notify: false);
   }
 
   /// Scroll offsets count from the newest message, so messages added below
@@ -871,6 +933,7 @@ class _MessageListState extends State<_MessageList> {
     _mountedItemKeys = liveKeys;
 
     return _HistoryViewport(
+      key: _viewportKey,
       offset: offset,
       geometry: _geometry,
       cacheExtent: _materializedCacheExtent,

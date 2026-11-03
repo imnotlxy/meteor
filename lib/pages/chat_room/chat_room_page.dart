@@ -931,6 +931,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }) {
     final roomWidth = context.size?.width ?? 0;
     if (roomWidth >= _threadSidePaneMinRoomWidth) {
+      // The pane narrows the room's timeline, whose rows then rewrap; the
+      // root the user opened the thread from stays where they saw it.
+      if (_sidePaneThreadRootEventId == null) {
+        _messageListKey.currentState?.keepEventInPlace(rootEventId);
+      }
       setState(() {
         // A new pane for a jump, so an open pane of the same thread shows
         // the target too.
@@ -965,9 +970,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   void _closeSidePaneThread() {
-    if (_sidePaneThreadRootEventId == null) {
+    final threadRootEventId = _sidePaneThreadRootEventId;
+    if (threadRootEventId == null) {
       return;
     }
+    // As when it opened, the rewrapping timeline keeps the root in place.
+    _messageListKey.currentState?.keepEventInPlace(threadRootEventId);
     setState(() {
       _sidePaneThreadRootEventId = null;
       _sidePaneThreadKey = null;

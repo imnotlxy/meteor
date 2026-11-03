@@ -1,5 +1,9 @@
 part of 'chat_room_page.dart';
 
+/// Where in the viewport, as a fraction of its height from the top, the row
+/// lies that stays in place when rows around it change height.
+const double _historyAnchorFromTop = 0.35;
+
 class _HistoryViewport extends MultiChildRenderObjectWidget {
   final ViewportOffset offset;
   final _HistoryGeometry geometry;
@@ -7,6 +11,7 @@ class _HistoryViewport extends MultiChildRenderObjectWidget {
   final bool followsNewest;
 
   const _HistoryViewport({
+    super.key,
     required this.offset,
     required this.geometry,
     required this.cacheExtent,
@@ -184,6 +189,23 @@ class _RenderHistoryViewport extends RenderBox
     markNeedsLayout();
   }
 
+  /// Keeps the row at viewport [index] in place on the next layout like
+  /// [keepInPlace], provided any of it is on screen.
+  void keepVisibleRowInPlace(int index) {
+    var child = firstChild;
+    while (child != null) {
+      final parentData = child.parentData! as _HistoryViewportParentData;
+      if (parentData.index == index) {
+        final top = parentData.offset.dy + _paintScrollPixels();
+        if (child.hasSize && top < size.height && top + child.size.height > 0) {
+          keepInPlace(child);
+        }
+        return;
+      }
+      child = parentData.nextSibling;
+    }
+  }
+
   void _handleOffsetChanged() {
     final paintScrollPixels = _paintScrollPixels();
     final lastPaintScrollPixels = _lastPaintScrollPixels;
@@ -282,7 +304,7 @@ class _RenderHistoryViewport extends RenderBox
     RenderBox? bestChild;
     double? bestOffset;
     var bestDistance = double.infinity;
-    final viewportAnchorY = size.height * 0.35;
+    final viewportAnchorY = size.height * _historyAnchorFromTop;
 
     var child = firstChild;
     while (child != null) {
@@ -441,6 +463,9 @@ class _HistoryGeometry extends ChangeNotifier {
   bool _isDisposed = false;
 
   int get itemCount => _itemCount;
+
+  /// See [configure].
+  int? get resetToken => _resetToken;
 
   double extentOfRange(int startIndex, int endIndex) {
     if (startIndex < 0 || startIndex >= _itemCount || endIndex < startIndex) {
