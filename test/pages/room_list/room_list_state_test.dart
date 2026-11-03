@@ -6,8 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
+import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
@@ -202,5 +204,54 @@ void main() {
       expect(searchFieldText(tester), 'des');
       expect(roomTile('General'), findsNothing);
     }, variant: linux);
+  });
+
+  group('composer focus', () {
+    Future<void> switchTo(WidgetTester tester, String query) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(RoomSwitcherDialog),
+          matching: find.byType(TextField),
+        ),
+        query,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+
+    bool composerFocused() {
+      final context = FocusManager.instance.primaryFocus?.context;
+      return context?.findAncestorStateOfType<EditableTextState>() != null &&
+          context!.findAncestorWidgetOfExactType<ChatRoomPage>() != null;
+    }
+
+    for (final width in [1200.0, 500.0]) {
+      testWidgets(
+        'only the room switcher\'s own open focuses the composer at $width',
+        (tester) async {
+          await pumpPage(tester, width: width);
+          await switchTo(tester, 'design');
+          expect(composerFocused(), isTrue);
+
+          if (width < 840) {
+            await tester.tap(find.byIcon(Icons.arrow_back));
+            await tester.pumpAndSettle();
+          } else {
+            await tester.tap(roomTile('General'));
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(roomTile('Design'));
+          await tester.pumpAndSettle();
+
+          expect(find.byType(ChatRoomPage), findsOneWidget);
+          expect(composerFocused(), isFalse);
+        },
+        variant: linux,
+      );
+    }
   });
 }

@@ -303,6 +303,7 @@ class _RoomListPageState extends State<RoomListPage>
         if (topRoute.isActive) {
           if (identical(_roomToOpenAfterRouteClose, room)) {
             _roomToOpenAfterRouteClose = null;
+            _focusComposerOnOpenRoomId = null;
           }
           return;
         }
@@ -349,7 +350,7 @@ class _RoomListPageState extends State<RoomListPage>
         successor: selectedRoom.successor,
         predecessor: selectedRoom.predecessor,
         timelineFactory: widget.timelineFactory,
-        focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
+        focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
         onBack: _closeSinglePaneInlineRoom,
         onLeaveRoom: ({bool confirmed = false}) =>
             _leaveRoom(selectedRoom, confirmed: confirmed),
@@ -540,7 +541,7 @@ class _RoomListPageState extends State<RoomListPage>
       successor: selectedRoom.successor,
       predecessor: selectedRoom.predecessor,
       timelineFactory: widget.timelineFactory,
-      focusComposerOnOpen: _focusComposerOnOpenRoomId == selectedRoom.id,
+      focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
       onLeaveRoom: ({bool confirmed = false}) =>
           _leaveRoom(selectedRoom, confirmed: confirmed),
       isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
@@ -979,6 +980,22 @@ class _RoomListPageState extends State<RoomListPage>
     return linkedEvent.eventId;
   }
 
+  /// Whether the page for [roomId] created now should focus its composer.
+  /// Only the page the room switcher opened does, so like
+  /// [_linkedEventIn] the request is dropped after this frame; rooms opened
+  /// later the usual way leave the focus where it is.
+  bool _takeFocusComposerOnOpen(String roomId) {
+    if (_focusComposerOnOpenRoomId != roomId) {
+      return false;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_focusComposerOnOpenRoomId == roomId) {
+        _focusComposerOnOpenRoomId = null;
+      }
+    });
+    return true;
+  }
+
   void _closeSinglePaneInlineRoom() {
     setState(() {
       _selectedRoomId = null;
@@ -1027,6 +1044,7 @@ class _RoomListPageState extends State<RoomListPage>
     // animating out when the next one is pushed.
     final chatRoomKey = _activeRoomRouteKey = GlobalKey();
     final initialJumpEventId = _linkedEventIn(room.id);
+    final focusComposerOnOpen = _takeFocusComposerOnOpen(room.id);
     final route = _activeRoomRoute = MaterialPageRoute<void>(
       builder: (routeContext) => _ShortcutScope(
         actions: _chatShortcutActions(() => _shortcutTargetOf(chatRoomKey)),
@@ -1039,7 +1057,7 @@ class _RoomListPageState extends State<RoomListPage>
           successor: room.successor,
           predecessor: room.predecessor,
           timelineFactory: widget.timelineFactory,
-          focusComposerOnOpen: _focusComposerOnOpenRoomId == room.id,
+          focusComposerOnOpen: focusComposerOnOpen,
           onBack: () => Navigator.of(routeContext).pop(),
           onEnterTwoPane: () => _moveRoomRouteToTwoPane(room.id, routeContext),
           onLeaveRoom: ({bool confirmed = false}) => _leaveRoom(
