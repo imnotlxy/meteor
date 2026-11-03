@@ -69,6 +69,25 @@ class _HistoryViewportItem
 
   @override
   Type get debugTypicalAncestorWidgetClass => _HistoryViewport;
+
+  /// Keeps the top of the row holding [context] in place on the next layout,
+  /// so that a height change the user caused there, such as expanding a
+  /// `<details>`, only moves the rows below it. While the newest message is
+  /// shown the list stays at the bottom instead.
+  static void keepInPlace(BuildContext context) {
+    final viewport = context
+        .findAncestorRenderObjectOfType<_RenderHistoryViewport>();
+    if (viewport == null) {
+      return;
+    }
+    var row = context.findRenderObject();
+    while (row != null && row.parent != viewport) {
+      row = row.parent;
+    }
+    if (row is RenderBox) {
+      viewport.keepInPlace(row);
+    }
+  }
 }
 
 class _HistoryViewportParentData extends ContainerBoxParentData<RenderBox> {
@@ -93,6 +112,7 @@ class _RenderHistoryViewport extends RenderBox
   double _scrollMin = 0;
   double _scrollMax = 0;
   double? _lastPaintScrollPixels;
+  RenderBox? _keptInPlace;
 
   /// While the newest message is shown, a live list keeps showing the newest
   /// as messages arrive. A focused list that paginates forwards keeps the
@@ -157,6 +177,11 @@ class _RenderHistoryViewport extends RenderBox
     _offset.removeListener(_handleOffsetChanged);
     _geometry.removeListener(_handleGeometryChanged);
     super.detach();
+  }
+
+  void keepInPlace(RenderBox child) {
+    _keptInPlace = child;
+    markNeedsLayout();
   }
 
   void _handleOffsetChanged() {
@@ -238,9 +263,20 @@ class _RenderHistoryViewport extends RenderBox
   /// [appliedCorrection] has moved the offset since the children were last
   /// laid out.
   _HistoryLayoutAnchor? _captureLayoutAnchor(double appliedCorrection) {
+    final keptInPlace = _keptInPlace;
+    _keptInPlace = null;
     if (!_offset.hasPixels ||
         (followsNewest && _offset.pixels <= _scrollMin + 0.5)) {
       return null;
+    }
+    if (keptInPlace != null &&
+        keptInPlace.parent == this &&
+        keptInPlace.hasSize) {
+      final parentData = keptInPlace.parentData! as _HistoryViewportParentData;
+      return _HistoryLayoutAnchor(
+        child: keptInPlace,
+        offset: parentData.offset.dy,
+      );
     }
 
     RenderBox? bestChild;

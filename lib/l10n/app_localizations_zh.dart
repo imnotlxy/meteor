@@ -3485,6 +3485,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get messageDetailsFallbackSummary => 'Details';
+
+  @override
   String get messageCustomEmoji => 'Custom emoji';
 
   @override
@@ -8521,6 +8524,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String messageTableSemantics(int rows, int columns) {
     return '表格，共 $rows 行 $columns 列';
   }
+
+  @override
+  String get messageDetailsFallbackSummary => '详细信息';
 
   @override
   String get messageCustomEmoji => '自定义表情';

@@ -946,6 +946,7 @@
   "spoilerLabel": "剧透",
   "spoilerLabelWithReason": "剧透：{reason}",
   "messageTableSemantics": "表格，共 {rows} 行 {columns} 列",
+  "messageDetailsFallbackSummary": "详细信息",
   "messageCustomEmoji": "自定义表情",
   "messagePreviewSticker": "贴纸",
   "messagePreviewImage": "图片",

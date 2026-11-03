@@ -101,6 +101,12 @@ void main() {
         'intro<blockquote><strong>first</strong><br>second</blockquote>reply',
       );
     });
+
+    test('typed "> " lines go out as plain text with Markdown off', () {
+      final message = composeMessage(FormattedText('> not a quote\nok'));
+      expect(message.body, '> not a quote\nok');
+      expect(message.formattedBody, isNull);
+    });
   });
 
   group('mentions', () {

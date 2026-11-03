@@ -24,14 +24,15 @@ class _MessageBubbleFooter extends StatelessWidget {
   });
 
   /// Whether the bubble ends with a body paragraph the footer can share a
-  /// line with. Tables and polls have no free trailing space to borrow.
+  /// line with. Block layouts (tables, `<details>`, nested quotes) and polls
+  /// have no free trailing space to borrow.
   static bool canInlineWithBody(ChatMessage message) {
     if (message.hasPoll || message.isSticker || message.body.isEmpty) {
       return false;
     }
     final formattedBody = message.formattedBody;
     return formattedBody == null ||
-        !_MessageDocumentCache.instance.obtain(formattedBody).hasTables;
+        !_MessageDocumentCache.instance.obtain(formattedBody).hasBlocks;
   }
 
   static double _iconSize(TextStyle style) => (style.fontSize ?? 11) + 1;

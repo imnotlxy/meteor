@@ -2215,6 +2215,10 @@
       }
     }
   },
+  "messageDetailsFallbackSummary": "Details",
+  "@messageDetailsFallbackSummary": {
+    "description": "Toggle label of a collapsible section in a message whose sender gave it no summary."
+  },
   "messageCustomEmoji": "Custom emoji",
   "@messageCustomEmoji": {
     "description": "Names a custom image reaction that has no shortcode."

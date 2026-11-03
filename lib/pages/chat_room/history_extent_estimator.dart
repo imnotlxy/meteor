@@ -496,15 +496,9 @@ class _HistoryExtentEstimator {
   String _messageTextForEstimate(ChatMessage message) {
     final formattedBody = message.formattedBody;
     if (formattedBody == null) {
-      return _PlainTextQuoteParser(message.displayBody(_l10n)).parse().text;
+      return message.displayBody(_l10n);
     }
-    final markup = _MessageMarkupCache.instance.obtain(formattedBody);
-    if (markup.quoteRanges.isEmpty &&
-        markup.runs.isEmpty &&
-        markup.linkRanges.isEmpty) {
-      return _PlainTextQuoteParser(markup.text).parse().text;
-    }
-    return markup.text;
+    return _MessageDocumentCache.instance.obtain(formattedBody).estimatedText;
   }
 
   double _estimateTextHeight(

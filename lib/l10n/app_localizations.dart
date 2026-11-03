@@ -5787,6 +5787,12 @@ abstract class AppLocalizations {
   /// **'Table with {rows, plural, =1{1 row} other{{rows} rows}} and {columns, plural, =1{1 column} other{{columns} columns}}'**
   String messageTableSemantics(int rows, int columns);
 
+  /// Toggle label of a collapsible section in a message whose sender gave it no summary.
+  ///
+  /// In en, this message translates to:
+  /// **'Details'**
+  String get messageDetailsFallbackSummary;
+
   /// Names a custom image reaction that has no shortcode.
   ///
   /// In en, this message translates to:

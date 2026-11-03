@@ -156,6 +156,7 @@ void clearChatRoomCaches() {
   _MessageAudioRepository.instance.clear();
   _MessageAudioTranscriptionRepository.instance.clear();
   _SpoilerReveals.instance.clear();
+  _ExpandedDetails.instance.clear();
   _ImagePackStore.instance.clear();
   _ThreadLatestReply.clearCache();
   _ReadingPositions.clear();

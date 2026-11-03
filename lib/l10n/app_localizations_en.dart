@@ -3485,6 +3485,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get messageDetailsFallbackSummary => 'Details';
+
+  @override
   String get messageCustomEmoji => 'Custom emoji';
 
   @override

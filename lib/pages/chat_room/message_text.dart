@@ -27,6 +27,10 @@ class _MessageText extends StatelessWidget {
   /// widget.
   final String? spoilerScope;
 
+  /// Identifies the message in [_ExpandedDetails]; without it `<details>`
+  /// collapse again when the bubble is rebuilt.
+  final _MessageDetailsScope? detailsScope;
+
   const _MessageText({
     required this.text,
     this.formattedText,
@@ -38,6 +42,7 @@ class _MessageText extends StatelessWidget {
     this.selectable = false,
     this.trailingInset,
     this.spoilerScope,
+    this.detailsScope,
   });
 
   @override
@@ -46,7 +51,7 @@ class _MessageText extends StatelessWidget {
     final document = html == null
         ? null
         : _MessageDocumentCache.instance.obtain(html);
-    final content = document == null || !document.hasTables
+    final content = document == null || !document.hasBlocks
         ? _MessageParagraph(
             text: text,
             formattedText: formattedText,
@@ -66,6 +71,7 @@ class _MessageText extends StatelessWidget {
             mentionColor: mentionColor,
             linkColor: linkColor,
             spoilerScope: spoilerScope,
+            detailsScope: detailsScope,
           );
 
     if (!selectable || !_supportsInlineMessageSelection) {
@@ -259,15 +265,36 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       for (final spoiler in content.spoilerRanges)
         if (!_revealedSpoilers.contains(spoiler.index)) spoiler,
     ];
+    final maskedSpoilers = content.scriptSegments.isEmpty
+        ? hiddenSpoilers
+        : [
+            for (final spoiler in hiddenSpoilers)
+              _MessageSpoilerRange(
+                index: spoiler.index,
+                start: content.paragraphOffset(spoiler.start),
+                end: content.paragraphOffset(spoiler.end, isEnd: true),
+                reason: spoiler.reason,
+              ),
+          ];
     // Hidden spoiler text is still laid out (transparent) so revealing it
     // doesn't reflow the bubble; excluding the paragraph from selection
     // keeps it from being selected or copied meanwhile.
-    final paragraph = hiddenSpoilers.isEmpty
+    // A divider spans the paragraph, which is only as wide as its text.
+    final sizedText = content.horizontalRules.isEmpty
         ? text
-        : SelectionContainer.disabled(child: text);
+        : ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: _MessageParagraphContent.horizontalRuleMinWidth,
+            ),
+            child: text,
+          );
+    final paragraph = hiddenSpoilers.isEmpty
+        ? sizedText
+        : SelectionContainer.disabled(child: sizedText);
     if (content.quoteRanges.isEmpty &&
         content.codeBlockRanges.isEmpty &&
         content.mentionRanges.isEmpty &&
+        content.horizontalRules.isEmpty &&
         hiddenSpoilers.isEmpty) {
       return paragraph;
     }
@@ -286,7 +313,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
           : _SpoilerMaskPainter(
               paragraphKey: _paragraphKey,
               paragraphOffset: paragraphOffset,
-              spoilers: hiddenSpoilers,
+              spoilers: maskedSpoilers,
               color:
                   widget.style.color ?? Theme.of(context).colorScheme.onSurface,
             ),
@@ -322,7 +349,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       return TextSpan(
         style: style,
         children: [
-          TextSpan(text: text),
+          TextSpan(text: content.endsWithHorizontalRule ? '$text\n' : text),
           trailingPlaceholder,
         ],
       );
@@ -331,64 +358,43 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     final children = <InlineSpan>[];
     var cursor = 0;
     if (content.runs.isNotEmpty) {
-      for (final run in content.runs) {
+      final runs = content.runs;
+      var index = 0;
+      while (index < runs.length) {
+        final run = runs[index];
         _addTextWithInlineImages(children, content, cursor, run.start);
-        var runStyle = _styleForMarkupRun(
-          style,
-          run,
-          linkColor: widget.linkColor,
-          monospaceFamily: fonts.monospace,
-        );
-        if (run.code &&
-            run.backgroundColor == null &&
-            !content.isInsideCodeBlock(run.start)) {
-          runStyle = runStyle.copyWith(
-            backgroundColor: (style.color ?? Colors.black).withValues(
-              alpha: 0.15,
-            ),
-          );
-        }
-        final spoilerIndex = run.spoilerIndex;
-        if (spoilerIndex != null && !_revealedSpoilers.contains(spoilerIndex)) {
-          final spoiler = content.spoilerRanges.firstWhere(
-            (range) => range.index == spoilerIndex,
-          );
-          children.add(
-            TextSpan(
-              text: text.substring(run.start, run.end),
-              style: _hiddenSpoilerStyle(runStyle),
-              mouseCursor: SystemMouseCursors.click,
-              recognizer: _spoilerRecognizer(spoilerIndex),
-              semanticsLabel: spoilerLabels.add(spoilerIndex)
-                  ? spoiler.semanticsLabel(context.l10n)
-                  : '',
-            ),
-          );
+        final segment = run.scriptIndex == null
+            ? null
+            : content.scriptSegments.firstWhere(
+                (segment) =>
+                    segment.start <= run.start && segment.end >= run.end,
+              );
+        if (segment == null) {
+          children.add(_runSpan(content, run, style, fonts, spoilerLabels));
           cursor = run.end;
+          index++;
           continue;
         }
-        if (spoilerIndex != null) {
-          runStyle = runStyle.copyWith(
-            backgroundColor: (style.color ?? Colors.black).withValues(
-              alpha: 0.1,
-            ),
+        final scriptStyle = style.copyWith(
+          fontSize: (style.fontSize ?? 14) * _scriptScale,
+        );
+        final scriptChildren = <InlineSpan>[];
+        while (index < runs.length && runs[index].end <= segment.end) {
+          scriptChildren.add(
+            _runSpan(content, runs[index], scriptStyle, fonts, spoilerLabels),
           );
+          index++;
         }
         children.add(
-          TextSpan(
-            text: text.substring(run.start, run.end),
-            style: runStyle,
-            mouseCursor: run.link || run.mention
-                ? SystemMouseCursors.click
-                : null,
-            recognizer: run.link && run.linkUrl != null
-                ? _linkRecognizer(run.linkUrl!)
-                : run.mention && run.mentionUserId != null
-                ? _mentionRecognizer(run.mentionUserId!)
-                : null,
+          _scriptSpan(
+            withEmojiFont(
+              TextSpan(style: scriptStyle, children: scriptChildren),
+              fonts.emoji,
+            ),
+            superscript: segment.superscript,
           ),
         );
-        cursor = run.end;
+        cursor = segment.end;
       }
     } else {
       for (final link in content.linkRanges) {
@@ -406,14 +412,83 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     }
     _addTextWithInlineImages(children, content, cursor, text.length);
     if (trailingPlaceholder != null) {
-      // The code block background spans its widest line, so a footer
-      // reserved on its last line would be drawn over the code.
-      if (content.endsWithCodeBlock) {
+      // The code block background spans its widest line and a divider the
+      // whole width, so a footer reserved on their line would be drawn over
+      // them.
+      if (content.endsWithCodeBlock || content.endsWithHorizontalRule) {
         children.add(const TextSpan(text: '\n'));
       }
       children.add(trailingPlaceholder);
     }
     return TextSpan(style: style, children: children);
+  }
+
+  static const double _scriptScale = 0.75;
+
+  /// Raises or lowers [span] by a fraction of its own height while painting
+  /// only, so that the line keeps its height and baseline at any text scale.
+  WidgetSpan _scriptSpan(InlineSpan span, {required bool superscript}) {
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.baseline,
+      baseline: TextBaseline.alphabetic,
+      child: FractionalTranslation(
+        translation: Offset(0, superscript ? -0.35 : 0.22),
+        child: Text.rich(span),
+      ),
+    );
+  }
+
+  TextSpan _runSpan(
+    _MessageParagraphContent content,
+    _MessageMarkupRun run,
+    TextStyle style,
+    AppFonts fonts,
+    Set<int> spoilerLabels,
+  ) {
+    final text = content.text;
+    var runStyle = _styleForMarkupRun(
+      style,
+      run,
+      linkColor: widget.linkColor,
+      monospaceFamily: fonts.monospace,
+    );
+    if (run.code &&
+        run.backgroundColor == null &&
+        !content.isInsideCodeBlock(run.start)) {
+      runStyle = runStyle.copyWith(
+        backgroundColor: (style.color ?? Colors.black).withValues(alpha: 0.15),
+      );
+    }
+    final spoilerIndex = run.spoilerIndex;
+    if (spoilerIndex != null && !_revealedSpoilers.contains(spoilerIndex)) {
+      final spoiler = content.spoilerRanges.firstWhere(
+        (range) => range.index == spoilerIndex,
+      );
+      return TextSpan(
+        text: text.substring(run.start, run.end),
+        style: _hiddenSpoilerStyle(runStyle),
+        mouseCursor: SystemMouseCursors.click,
+        recognizer: _spoilerRecognizer(spoilerIndex),
+        semanticsLabel: spoilerLabels.add(spoilerIndex)
+            ? spoiler.semanticsLabel(context.l10n)
+            : '',
+      );
+    }
+    if (spoilerIndex != null) {
+      runStyle = runStyle.copyWith(
+        backgroundColor: (style.color ?? Colors.black).withValues(alpha: 0.1),
+      );
+    }
+    return TextSpan(
+      text: text.substring(run.start, run.end),
+      style: runStyle,
+      mouseCursor: run.link || run.mention ? SystemMouseCursors.click : null,
+      recognizer: run.link && run.linkUrl != null
+          ? _linkRecognizer(run.linkUrl!)
+          : run.mention && run.mentionUserId != null
+          ? _mentionRecognizer(run.mentionUserId!)
+          : null,
+    );
   }
 
   /// Inline images never fall inside a markup run, so only the unstyled gaps
@@ -532,6 +607,7 @@ class _MessageParagraphContent {
   static const double quoteStrokeWidth = 3;
   static const double codeBlockInset = 6;
   static const double codeBlockVerticalInset = 4;
+  static const double horizontalRuleMinWidth = 96;
 
   final String text;
   final List<_MessageMarkupRun> runs;
@@ -541,6 +617,8 @@ class _MessageParagraphContent {
   final List<_MessageMentionRange> mentionRanges;
   final List<_MessageInlineImage> inlineImages;
   final List<_MessageSpoilerRange> spoilerRanges;
+  final List<int> horizontalRules;
+  final List<_MessageScriptSegment> scriptSegments;
 
   const _MessageParagraphContent({
     required this.text,
@@ -551,8 +629,13 @@ class _MessageParagraphContent {
     required this.mentionRanges,
     required this.inlineImages,
     required this.spoilerRanges,
+    this.horizontalRules = const [],
+    this.scriptSegments = const [],
   });
 
+  /// A message without `formatted_body` is shown exactly as typed: like
+  /// Element, `> ` lines are not turned into quotes, so the sender and every
+  /// reader see the same text.
   static _MessageParagraphContent resolve({
     required String text,
     required String? formattedText,
@@ -560,43 +643,61 @@ class _MessageParagraphContent {
     final markup = formattedText == null
         ? null
         : _MessageMarkupCache.instance.obtain(formattedText);
-    final canParsePlainTextQuotes =
-        markup == null ||
-        (markup.quoteRanges.isEmpty &&
-            markup.runs.isEmpty &&
-            markup.linkRanges.isEmpty &&
-            markup.inlineImages.isEmpty);
-    final plainTextQuoteMarkup = canParsePlainTextQuotes
-        ? _PlainTextQuoteParser(markup?.text ?? text).parse()
-        : null;
-    final hasPlainTextQuotes =
-        plainTextQuoteMarkup?.quoteRanges.isNotEmpty == true;
-    final paragraphText = hasPlainTextQuotes
-        ? plainTextQuoteMarkup!.text
-        : markup?.text ?? plainTextQuoteMarkup!.text;
-    final shouldDetectPlainTextLinks = markup == null || hasPlainTextQuotes;
-    final linkRanges = shouldDetectPlainTextLinks
-        ? _detectPlainTextLinks(paragraphText)
-        : markup.linkRanges;
-    final quoteRanges =
-        (markup?.quoteRanges.isNotEmpty == true ? markup!.quoteRanges : null) ??
-        plainTextQuoteMarkup?.quoteRanges ??
-        const <_MessageTextRange>[];
-
+    if (markup == null) {
+      return _MessageParagraphContent(
+        text: text,
+        runs: const [],
+        quoteRanges: const [],
+        codeBlockRanges: const [],
+        linkRanges: _detectPlainTextLinks(text),
+        mentionRanges: const [],
+        inlineImages: const [],
+        spoilerRanges: const [],
+      );
+    }
     return _MessageParagraphContent(
-      text: paragraphText,
-      runs: markup?.runs ?? const <_MessageMarkupRun>[],
-      quoteRanges: quoteRanges,
-      codeBlockRanges: markup?.codeBlockRanges ?? const <_MessageTextRange>[],
-      linkRanges: linkRanges,
-      mentionRanges: markup?.mentionRanges ?? const <_MessageMentionRange>[],
-      inlineImages: markup?.inlineImages ?? const <_MessageInlineImage>[],
-      spoilerRanges: markup?.spoilerRanges ?? const <_MessageSpoilerRange>[],
+      text: markup.text,
+      runs: markup.runs,
+      quoteRanges: markup.quoteRanges,
+      codeBlockRanges: markup.codeBlockRanges,
+      linkRanges: markup.linkRanges,
+      mentionRanges: markup.mentionRanges,
+      inlineImages: markup.inlineImages,
+      spoilerRanges: markup.spoilerRanges,
+      horizontalRules: markup.horizontalRules,
+      scriptSegments: markup.scriptSegments,
     );
   }
 
+  /// Maps an offset into [text] to the laid-out paragraph, where each
+  /// [scriptSegments] entry is a single placeholder; an [isEnd] offset inside
+  /// a segment includes that placeholder.
+  int paragraphOffset(int offset, {bool isEnd = false}) {
+    var removed = 0;
+    for (final segment in scriptSegments) {
+      if (offset <= segment.start) {
+        break;
+      }
+      if (offset >= segment.end) {
+        removed += segment.end - segment.start - 1;
+        continue;
+      }
+      return segment.start - removed + (isEnd ? 1 : 0);
+    }
+    return offset - removed;
+  }
+
+  TextSelection paragraphSelection(int start, int end) => TextSelection(
+    baseOffset: paragraphOffset(start),
+    extentOffset: paragraphOffset(end, isEnd: true),
+  );
+
   bool get endsWithCodeBlock =>
       codeBlockRanges.isNotEmpty && codeBlockRanges.last.end == text.length;
+
+  /// Whether the last line is the empty line of an `<hr>`.
+  bool get endsWithHorizontalRule =>
+      horizontalRules.isNotEmpty && horizontalRules.last == text.length;
 
   bool isInsideCodeBlock(int offset) {
     for (final range in codeBlockRanges) {
@@ -635,6 +736,27 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
     _paintCodeBlocks(canvas, paragraph);
     _paintMentions(canvas, paragraph);
     _paintQuotes(canvas, paragraph);
+    _paintHorizontalRules(canvas, paragraph);
+  }
+
+  void _paintHorizontalRules(Canvas canvas, RenderParagraph paragraph) {
+    if (content.horizontalRules.isEmpty) {
+      return;
+    }
+    final paint = Paint()
+      ..color = (style.color ?? Colors.black).withValues(alpha: 0.35)
+      ..strokeWidth = 1;
+    for (final offset in content.horizontalRules) {
+      final position = TextPosition(offset: content.paragraphOffset(offset));
+      final lineTop = paragraph.getOffsetForCaret(position, Rect.zero).dy;
+      final lineHeight = paragraph.getFullHeightForCaret(position);
+      final y = paragraphOffset.dy + lineTop + lineHeight / 2;
+      canvas.drawLine(
+        Offset(paragraphOffset.dx, y),
+        Offset(paragraphOffset.dx + paragraph.size.width, y),
+        paint,
+      );
+    }
   }
 
   RenderParagraph? _findRenderParagraph(RenderObject? root) {
@@ -650,7 +772,7 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
 
   List<TextBox> _boxesFor(RenderParagraph paragraph, int start, int end) {
     return paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: start, extentOffset: end),
+      content.paragraphSelection(start, end),
     );
   }
 
@@ -918,6 +1040,8 @@ class _MessageDocumentView extends StatelessWidget {
   final Color? mentionColor;
   final Color? linkColor;
   final String? spoilerScope;
+  final _MessageDetailsScope? detailsScope;
+  final int quoteDepth;
 
   const _MessageDocumentView({
     required this.document,
@@ -927,6 +1051,8 @@ class _MessageDocumentView extends StatelessWidget {
     this.mentionColor,
     this.linkColor,
     this.spoilerScope,
+    this.detailsScope,
+    this.quoteDepth = 0,
   });
 
   @override
@@ -934,7 +1060,7 @@ class _MessageDocumentView extends StatelessWidget {
     final children = <Widget>[];
     for (var index = 0; index < document.blocks.length; index++) {
       if (children.isNotEmpty) {
-        children.add(const SizedBox(height: 8));
+        children.add(const SizedBox(height: _MessageDocument.blockSpacing));
       }
       final block = document.blocks[index];
       final blockScope = spoilerScope == null ? null : '$spoilerScope/$index';
@@ -947,6 +1073,28 @@ class _MessageDocumentView extends StatelessWidget {
             mentionColor: mentionColor,
             linkColor: linkColor,
             spoilerScope: blockScope,
+          ),
+        );
+      } else if (block.quote case final quote?) {
+        children.add(
+          _MessageQuoteBlock(
+            depth: quoteDepth + 1,
+            color: style.color,
+            child: _nested(quote, blockScope, quoteDepth: quoteDepth + 1),
+          ),
+        );
+      } else if (block.details case final details?) {
+        children.add(
+          _MessageDetailsBlock(
+            details: details,
+            style: style,
+            textAlign: textAlign,
+            onMentionTap: onMentionTap,
+            mentionColor: mentionColor,
+            linkColor: linkColor,
+            scope: blockScope,
+            detailsScope: detailsScope,
+            body: _nested(details.body, blockScope, quoteDepth: quoteDepth),
           ),
         );
       } else {
@@ -970,6 +1118,356 @@ class _MessageDocumentView extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: children,
+    );
+  }
+
+  _MessageDocumentView _nested(
+    _MessageDocument document,
+    String? scope, {
+    required int quoteDepth,
+  }) {
+    return _MessageDocumentView(
+      document: document,
+      style: style,
+      textAlign: textAlign,
+      onMentionTap: onMentionTap,
+      mentionColor: mentionColor,
+      linkColor: linkColor,
+      spoilerScope: scope,
+      detailsScope: detailsScope,
+      quoteDepth: quoteDepth,
+    );
+  }
+}
+
+/// A quote bar beside [child], indented one level per nested quote. Beyond
+/// [maxIndentedDepth] levels further quotes add no more indentation, so that
+/// deep nesting keeps room for the text on a phone.
+class _MessageQuoteBlock extends StatelessWidget {
+  static const int maxIndentedDepth = 5;
+
+  final int depth;
+  final Color? color;
+  final Widget child;
+
+  const _MessageQuoteBlock({
+    required this.depth,
+    required this.color,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (depth > maxIndentedDepth) {
+      return child;
+    }
+    return CustomPaint(
+      painter: _QuoteBarPainter(
+        (color ?? Theme.of(context).colorScheme.onSurface).withValues(
+          alpha: 0.45,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.only(
+          left: _MessageParagraphContent.quoteInset,
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Draws the same bar as a quote inside a paragraph, along the whole height.
+class _QuoteBarPainter extends CustomPainter {
+  final Color color;
+
+  const _QuoteBarPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeWidth = _MessageParagraphContent.quoteStrokeWidth;
+    const top = 1.0;
+    final bottom = size.height - 1;
+    if (bottom <= top) {
+      return;
+    }
+    canvas.drawLine(
+      const Offset(strokeWidth / 2, top),
+      Offset(strokeWidth / 2, bottom),
+      Paint()
+        ..color = color
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _QuoteBarPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+/// Identifies a message across timelines, so that the same event shows its
+/// `<details>` expanded in the room and in a thread alike. A local echo is
+/// known by its transaction id until the server assigns the event id.
+class _MessageDetailsScope {
+  final String roomId;
+  final String? eventId;
+  final String? transactionId;
+  final String messageId;
+
+  const _MessageDetailsScope({
+    required this.roomId,
+    required this.eventId,
+    required this.transactionId,
+    required this.messageId,
+  });
+
+  factory _MessageDetailsScope.of(String roomId, ChatMessage message) =>
+      _MessageDetailsScope(
+        roomId: roomId,
+        eventId: message.eventId,
+        transactionId: message.transactionId,
+        messageId: message.id,
+      );
+
+  String? get _eventKey => switch (eventId) {
+    final eventId? => '$roomId/event/$eventId',
+    null => null,
+  };
+
+  String? get _transactionKey => switch (transactionId) {
+    final transactionId? => '$roomId/transaction/$transactionId',
+    null => null,
+  };
+
+  /// The key state is written under: the event id once known.
+  String get _primaryKey =>
+      _eventKey ?? _transactionKey ?? '$roomId/item/$messageId';
+
+  @override
+  bool operator ==(Object other) =>
+      other is _MessageDetailsScope &&
+      other.roomId == roomId &&
+      other.eventId == eventId &&
+      other.transactionId == transactionId &&
+      other.messageId == messageId;
+
+  @override
+  int get hashCode => Object.hash(roomId, eventId, transactionId, messageId);
+}
+
+/// `<details>` the user expanded during this app session, by message and
+/// [_MessageDetailsData.identity], so they stay open when the bubble is
+/// rebuilt after scrolling out of view and every bubble showing the same
+/// message follows a toggle.
+class _ExpandedDetails extends ChangeNotifier {
+  static const int _maxMessages = 2048;
+  static final _ExpandedDetails instance = _ExpandedDetails._();
+
+  final LinkedHashMap<String, Set<String>> _expanded =
+      LinkedHashMap<String, Set<String>>();
+
+  _ExpandedDetails._();
+
+  void clear() {
+    _expanded.clear();
+  }
+
+  bool isExpanded(_MessageDetailsScope scope, String identity) =>
+      _expanded[scope._primaryKey]?.contains(identity) ?? false;
+
+  /// Moves what was expanded while [scope] was a local echo to its event,
+  /// where bubbles of the event in other timelines look for it.
+  void adoptLocalEcho(_MessageDetailsScope scope) {
+    final eventKey = scope._eventKey;
+    final transactionKey = scope._transactionKey;
+    if (eventKey == null || transactionKey == null) {
+      return;
+    }
+    final identities = _expanded.remove(transactionKey);
+    if (identities == null) {
+      return;
+    }
+    (_expanded[eventKey] ??= <String>{}).addAll(identities);
+    // Called while building; bubbles built before this one learn of it
+    // once the frame is done.
+    SchedulerBinding.instance.addPostFrameCallback((_) => notifyListeners());
+  }
+
+  void setExpanded(_MessageDetailsScope scope, String identity, bool expanded) {
+    final key = scope._primaryKey;
+    final identities = _expanded.remove(key) ?? <String>{};
+    if (expanded) {
+      identities.add(identity);
+    } else {
+      identities.remove(identity);
+    }
+    if (identities.isNotEmpty) {
+      _expanded[key] = identities;
+    }
+    while (_expanded.length > _maxMessages) {
+      _expanded.remove(_expanded.keys.first);
+    }
+    notifyListeners();
+  }
+}
+
+/// A `<details>` element: collapsed to its summary until the summary is
+/// activated by tap, click, Enter or Space.
+class _MessageDetailsBlock extends StatefulWidget {
+  final _MessageDetailsData details;
+  final TextStyle style;
+  final TextAlign textAlign;
+  final ValueChanged<String>? onMentionTap;
+  final Color? mentionColor;
+  final Color? linkColor;
+  final String? scope;
+  final _MessageDetailsScope? detailsScope;
+  final Widget body;
+
+  const _MessageDetailsBlock({
+    required this.details,
+    required this.style,
+    required this.textAlign,
+    this.onMentionTap,
+    this.mentionColor,
+    this.linkColor,
+    this.scope,
+    this.detailsScope,
+    required this.body,
+  });
+
+  @override
+  State<_MessageDetailsBlock> createState() => _MessageDetailsBlockState();
+}
+
+class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
+  late bool _expanded;
+
+  bool get _storedExpanded {
+    final scope = widget.detailsScope;
+    return scope != null &&
+        _ExpandedDetails.instance.isExpanded(scope, widget.details.identity);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _adoptLocalEcho();
+    _expanded = _storedExpanded;
+    _ExpandedDetails.instance.addListener(_handleStoredChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageDetailsBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.detailsScope != widget.detailsScope ||
+        oldWidget.details.identity != widget.details.identity) {
+      _adoptLocalEcho();
+      _expanded = _storedExpanded;
+    }
+  }
+
+  void _adoptLocalEcho() {
+    if (widget.detailsScope case final scope?) {
+      _ExpandedDetails.instance.adoptLocalEcho(scope);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ExpandedDetails.instance.removeListener(_handleStoredChange);
+    super.dispose();
+  }
+
+  /// Follows a toggle of the same `<details>` in another bubble, such as the
+  /// thread root shown both in the room and in its thread.
+  void _handleStoredChange() {
+    if (widget.detailsScope == null) {
+      return;
+    }
+    final expanded = _storedExpanded;
+    if (expanded != _expanded) {
+      _setExpanded(expanded);
+    }
+  }
+
+  void _toggle() {
+    final expanded = !_expanded;
+    final scope = widget.detailsScope;
+    if (scope != null) {
+      _ExpandedDetails.instance.setExpanded(
+        scope,
+        widget.details.identity,
+        expanded,
+      );
+    }
+    _setExpanded(expanded);
+  }
+
+  void _setExpanded(bool expanded) {
+    _HistoryViewportItem.keepInPlace(context);
+    setState(() => _expanded = expanded);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = widget.style;
+    final details = widget.details;
+    final summaryHtml = details.summaryHtml;
+    final summary = summaryHtml == null
+        ? Text(context.l10n.messageDetailsFallbackSummary, style: style)
+        : _MessageParagraph(
+            text: details.summaryMarkup!.text,
+            formattedText: summaryHtml,
+            style: style,
+            textAlign: widget.textAlign,
+            onMentionTap: widget.onMentionTap,
+            mentionColor: widget.mentionColor,
+            linkColor: widget.linkColor,
+            spoilerScope: widget.scope == null
+                ? null
+                : '${widget.scope}/summary',
+          );
+    final fontSize = MediaQuery.textScalerOf(context)
+        .scale(style.fontSize ?? 14);
+    final toggle = Semantics(
+      button: true,
+      expanded: _expanded,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: _toggle,
+          borderRadius: BorderRadius.circular(6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedRotation(
+                turns: _expanded ? 0.25 : 0,
+                duration: const Duration(milliseconds: 150),
+                child: Icon(
+                  Icons.arrow_right,
+                  size: fontSize * 1.4,
+                  color: style.color,
+                ),
+              ),
+              Flexible(child: summary),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!_expanded) {
+      return toggle;
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        toggle,
+        const SizedBox(height: _MessageDocument.blockSpacing / 2),
+        widget.body,
+      ],
     );
   }
 }
@@ -1113,16 +1611,42 @@ class _MessageTable extends StatelessWidget {
   }
 }
 
+/// Message HTML split into blocks that need their own widgets: tables,
+/// `<details>` and, once a message has any of those or nested quotes,
+/// `<blockquote>`. Everything else stays in text blocks drawn as one
+/// paragraph each.
 class _MessageDocument {
+  static const double blockSpacing = 8;
+
   final List<_MessageDocumentBlock> blocks;
 
   const _MessageDocument(this.blocks);
 
-  bool get hasTables => blocks.any((block) => block.table != null);
+  /// Whether the message needs more than a single paragraph.
+  bool get hasBlocks => blocks.any((block) => block.markup == null);
+
+  /// The text the height estimate measures: a collapsed `<details>` shows
+  /// only its summary, and tables are estimated by
+  /// [additionalEstimatedHeight] instead.
+  String get estimatedText => [
+    for (final block in blocks)
+      if (block.markup case final markup?)
+        markup.text
+      else if (block.quote case final quote?)
+        quote.estimatedText
+      else if (block.details case final details?)
+        details.summaryMarkup?.text ?? '',
+  ].join('\n\n');
 
   double get additionalEstimatedHeight {
-    var height = 0.0;
+    if (!hasBlocks) {
+      return 0;
+    }
+    var height = math.max(0, blocks.length - 1) * blockSpacing;
     for (final block in blocks) {
+      if (block.quote case final quote?) {
+        height += quote.additionalEstimatedHeight;
+      }
       final table = block.table;
       if (table == null) {
         continue;
@@ -1138,10 +1662,7 @@ class _MessageDocument {
         }
         tableHeight += 16 + estimatedLines * 20;
       }
-      height += math.max(0, tableHeight - 20);
-    }
-    if (hasTables) {
-      height += math.max(0, blocks.length - 1) * 8;
+      height += tableHeight;
     }
     return height;
   }
@@ -1151,11 +1672,50 @@ class _MessageDocumentBlock {
   final String? html;
   final _MessageMarkup? markup;
   final _MessageTableData? table;
+  final _MessageDocument? quote;
+  final _MessageDetailsData? details;
 
   const _MessageDocumentBlock.text({required this.html, required this.markup})
-    : table = null;
+    : table = null,
+      quote = null,
+      details = null;
 
-  const _MessageDocumentBlock.table(this.table) : html = null, markup = null;
+  const _MessageDocumentBlock.table(this.table)
+    : html = null,
+      markup = null,
+      quote = null,
+      details = null;
+
+  const _MessageDocumentBlock.quote(this.quote)
+    : html = null,
+      markup = null,
+      table = null,
+      details = null;
+
+  const _MessageDocumentBlock.details(this.details)
+    : html = null,
+      markup = null,
+      table = null,
+      quote = null;
+}
+
+/// A `<details>` element; [summaryHtml] is null when it has no non-empty
+/// `<summary>`.
+class _MessageDetailsData {
+  /// Tells this `<details>` apart from the others in its message by its
+  /// content, so that an edit that changes or inserts a `<details>` doesn't
+  /// open the new one where an expanded one was.
+  final String identity;
+  final String? summaryHtml;
+  final _MessageMarkup? summaryMarkup;
+  final _MessageDocument body;
+
+  const _MessageDetailsData({
+    required this.identity,
+    required this.summaryHtml,
+    required this.summaryMarkup,
+    required this.body,
+  });
 }
 
 class _MessageTableData {
@@ -1208,12 +1768,79 @@ class _MessageDocumentCache {
   }
 }
 
+class _HtmlTag {
+  final int start;
+  final int end;
+  final String name;
+  final bool isClosing;
+
+  const _HtmlTag({
+    required this.start,
+    required this.end,
+    required this.name,
+    required this.isClosing,
+  });
+}
+
+/// The tags of [html] in order, skipping elements that are dropped with
+/// their content, such as the reply fallback.
+Iterable<_HtmlTag> _htmlTags(String html) sync* {
+  var index = 0;
+  while (true) {
+    final open = html.indexOf('<', index);
+    if (open == -1) {
+      return;
+    }
+    final close = html.indexOf('>', open + 1);
+    if (close == -1) {
+      return;
+    }
+    final rawTag = html.substring(open + 1, close);
+    final droppedEnd = _endOfDroppedHtmlElement(html, rawTag, close + 1);
+    if (droppedEnd != null) {
+      index = droppedEnd;
+      continue;
+    }
+    final trimmed = rawTag.trim();
+    final isClosing = trimmed.startsWith('/');
+    final name = _htmlTagName(
+      isClosing ? trimmed.substring(1).trimLeft() : trimmed,
+    ).toLowerCase();
+    if (name.isNotEmpty) {
+      yield _HtmlTag(
+        start: open,
+        end: close + 1,
+        name: name,
+        isClosing: isClosing,
+      );
+    }
+    index = close + 1;
+  }
+}
+
 class _MessageDocumentParser {
-  static final RegExp _tableStart = RegExp(
-    r'<table(?:\s[^>]*)?>',
-    caseSensitive: false,
-  );
-  static final RegExp _tableEnd = RegExp(r'</table\s*>', caseSensitive: false);
+  static const Set<String> _blockElements = {'table', 'details', 'blockquote'};
+
+  /// Inline elements whose formatting applies to every block split out of
+  /// them, most importantly a spoiler wrapping a quote or `<details>`.
+  static const Set<String> _inheritedElements = {
+    'a',
+    'b',
+    'code',
+    'del',
+    'em',
+    'font',
+    'i',
+    'ins',
+    's',
+    'span',
+    'strike',
+    'strong',
+    'sub',
+    'sup',
+    'u',
+  };
+
   static final RegExp _rowPattern = RegExp(
     r'<tr(?:\s[^>]*)?>(.*?)</tr\s*>',
     caseSensitive: false,
@@ -1232,53 +1859,222 @@ class _MessageDocumentParser {
 
   final String html;
 
-  const _MessageDocumentParser(this.html);
+  /// How often each `<details>` content was seen so far, which tells apart
+  /// identical `<details>` in one message.
+  final Map<String, int> _detailsOccurrences = {};
+
+  _MessageDocumentParser(this.html);
 
   _MessageDocument parse() {
-    final blocks = <_MessageDocumentBlock>[];
-    var cursor = 0;
-    while (true) {
-      final start = _tableStart.allMatches(html, cursor).firstOrNull;
-      if (start == null) {
-        _appendTextBlock(blocks, html.substring(cursor));
-        break;
-      }
-      final end = _tableEnd.allMatches(html, start.end).firstOrNull;
-      if (end == null) {
-        _appendTextBlock(blocks, html.substring(cursor));
-        break;
-      }
-
-      _appendTextBlock(blocks, html.substring(cursor, start.start));
-      final tableHtml = html.substring(start.end, end.start);
-      final table = _parseTable(tableHtml);
-      if (table == null) {
-        _appendTextBlock(blocks, html.substring(start.start, end.end));
-      } else {
-        blocks.add(_MessageDocumentBlock.table(table));
-      }
-      cursor = end.end;
-    }
-
-    if (blocks.isEmpty) {
+    final blocks = _needsBlocks() ? _parseBlocks(html) : null;
+    if (blocks == null || blocks.isEmpty) {
       final markup = _MessageMarkupCache.instance.obtain(html);
-      blocks.add(_MessageDocumentBlock.text(html: html, markup: markup));
+      return _MessageDocument([
+        _MessageDocumentBlock.text(html: html, markup: markup),
+      ]);
     }
     return _MessageDocument(List.unmodifiable(blocks));
   }
 
-  void _appendTextBlock(List<_MessageDocumentBlock> blocks, String fragment) {
+  /// A single paragraph paints quote bars beside its lines but cannot indent
+  /// them, so nested quotes need blocks just like tables and `<details>`.
+  bool _needsBlocks() {
+    var quoteDepth = 0;
+    for (final tag in _htmlTags(html)) {
+      switch (tag.name) {
+        case 'table' || 'details':
+          if (!tag.isClosing) {
+            return true;
+          }
+        case 'blockquote':
+          quoteDepth += tag.isClosing ? -1 : 1;
+          if (quoteDepth > 1) {
+            return true;
+          }
+      }
+    }
+    return false;
+  }
+
+  /// Splits [fragment] into blocks; each block's HTML is prefixed with the
+  /// opening tags of the inline elements enclosing it, starting with
+  /// [inherited], so that formatting and spoilers outside a block still apply
+  /// inside it.
+  List<_MessageDocumentBlock> _parseBlocks(
+    String fragment, {
+    String inherited = '',
+  }) {
+    final blocks = <_MessageDocumentBlock>[];
+    final openInline = <(String, String)>[];
+    String enclosing() =>
+        inherited + openInline.map((element) => element.$2).join();
+    var textStart = 0;
+    var textPrefix = inherited;
+    final tags = _htmlTags(fragment).iterator;
+    while (tags.moveNext()) {
+      final start = tags.current;
+      if (_inheritedElements.contains(start.name)) {
+        _trackInlineElement(openInline, fragment, start);
+        continue;
+      }
+      if (start.isClosing || !_blockElements.contains(start.name)) {
+        continue;
+      }
+      final end = _matchingEndTag(tags, start.name);
+      final contentEnd = end?.start ?? fragment.length;
+      final elementEnd = end?.end ?? fragment.length;
+      _appendTextBlock(
+        blocks,
+        textPrefix,
+        fragment.substring(textStart, start.start),
+      );
+      final prefix = enclosing();
+      final content = fragment.substring(start.end, contentEnd);
+      switch (start.name) {
+        case 'table':
+          final table = _parseTable(content, prefix);
+          if (table == null) {
+            _appendTextBlock(
+              blocks,
+              prefix,
+              fragment.substring(start.start, elementEnd),
+            );
+          } else {
+            blocks.add(_MessageDocumentBlock.table(table));
+          }
+        case 'blockquote':
+          final body = _parseBlocks(content, inherited: prefix);
+          if (body.isNotEmpty) {
+            blocks.add(
+              _MessageDocumentBlock.quote(
+                _MessageDocument(List.unmodifiable(body)),
+              ),
+            );
+          }
+        case 'details':
+          blocks.add(
+            _MessageDocumentBlock.details(_parseDetails(content, prefix)),
+          );
+      }
+      textStart = elementEnd;
+      textPrefix = prefix;
+    }
+    _appendTextBlock(blocks, textPrefix, fragment.substring(textStart));
+    return blocks;
+  }
+
+  void _trackInlineElement(
+    List<(String, String)> openInline,
+    String fragment,
+    _HtmlTag tag,
+  ) {
+    if (tag.isClosing) {
+      final index = openInline.lastIndexWhere(
+        (element) => element.$1 == tag.name,
+      );
+      if (index != -1) {
+        openInline.removeRange(index, openInline.length);
+      }
+      return;
+    }
+    final rawTag = fragment.substring(tag.start, tag.end);
+    if (rawTag.endsWith('/>')) {
+      return;
+    }
+    // A carried spoiler masks the block without repeating its reason, which
+    // is already shown once where the spoiler starts.
+    final carried = tag.name == 'span' && _spoilerAttribute.hasMatch(rawTag)
+        ? '<span data-mx-spoiler>'
+        : rawTag;
+    openInline.add((tag.name, carried));
+  }
+
+  static final RegExp _spoilerAttribute = RegExp(
+    r'\sdata-mx-spoiler(?=[\s=/>])',
+    caseSensitive: false,
+  );
+
+  /// Advances [tags] to the end tag closing an already opened [name]
+  /// element, or to the end when it is never closed.
+  _HtmlTag? _matchingEndTag(Iterator<_HtmlTag> tags, String name) {
+    var depth = 1;
+    while (tags.moveNext()) {
+      final tag = tags.current;
+      if (tag.name != name) {
+        continue;
+      }
+      depth += tag.isClosing ? -1 : 1;
+      if (depth == 0) {
+        return tag;
+      }
+    }
+    return null;
+  }
+
+  _MessageDetailsData _parseDetails(String content, String prefix) {
+    final occurrence = _detailsOccurrences[content] ?? 0;
+    _detailsOccurrences[content] = occurrence + 1;
+    final identity = '${content.length}:${content.hashCode}:$occurrence';
+    final tags = _htmlTags(content).iterator;
+    var nestedDetails = 0;
+    while (tags.moveNext()) {
+      final tag = tags.current;
+      if (tag.name == 'details') {
+        nestedDetails += tag.isClosing ? -1 : 1;
+        continue;
+      }
+      if (tag.name != 'summary' || tag.isClosing || nestedDetails > 0) {
+        continue;
+      }
+      final end = _matchingEndTag(tags, 'summary');
+      final summaryHtml = content.substring(
+        tag.end,
+        end?.start ?? content.length,
+      );
+      final bodyHtml =
+          content.substring(0, tag.start) +
+          (end == null ? '' : content.substring(end.end));
+      final prefixedSummary = prefix + summaryHtml;
+      final summaryMarkup = _MessageMarkupCache.instance.obtain(
+        prefixedSummary,
+      );
+      final hasSummary = summaryMarkup.text.trim().isNotEmpty;
+      return _MessageDetailsData(
+        identity: identity,
+        summaryHtml: hasSummary ? prefixedSummary : null,
+        summaryMarkup: hasSummary ? summaryMarkup : null,
+        body: _MessageDocument(
+          List.unmodifiable(_parseBlocks(bodyHtml, inherited: prefix)),
+        ),
+      );
+    }
+    return _MessageDetailsData(
+      identity: identity,
+      summaryHtml: null,
+      summaryMarkup: null,
+      body: _MessageDocument(
+        List.unmodifiable(_parseBlocks(content, inherited: prefix)),
+      ),
+    );
+  }
+
+  void _appendTextBlock(
+    List<_MessageDocumentBlock> blocks,
+    String prefix,
+    String fragment,
+  ) {
     if (fragment.isEmpty) {
       return;
     }
-    final markup = _MessageMarkupCache.instance.obtain(fragment);
-    if (markup.text.trim().isEmpty) {
+    final html = prefix + fragment;
+    final markup = _MessageMarkupCache.instance.obtain(html);
+    if (markup.text.trim().isEmpty && markup.horizontalRules.isEmpty) {
       return;
     }
-    blocks.add(_MessageDocumentBlock.text(html: fragment, markup: markup));
+    blocks.add(_MessageDocumentBlock.text(html: html, markup: markup));
   }
 
-  _MessageTableData? _parseTable(String tableHtml) {
+  _MessageTableData? _parseTable(String tableHtml, String prefix) {
     final rows = <_MessageTableRow>[];
     final tableHeadRanges = _tableHeadPattern
         .allMatches(tableHtml)
@@ -1292,7 +2088,7 @@ class _MessageDocumentParser {
         (range) => rowMatch.start >= range.start && rowMatch.end <= range.end,
       );
       for (final cellMatch in _cellPattern.allMatches(rowHtml)) {
-        final cellHtml = cellMatch.group(2)!;
+        final cellHtml = prefix + cellMatch.group(2)!;
         final markup = _MessageMarkupCache.instance.obtain(cellHtml);
         cells.add(
           _MessageTableCell(
@@ -1327,6 +2123,10 @@ class _MessageMarkup {
   final List<_MessageInlineImage> inlineImages;
   final List<_MessageSpoilerRange> spoilerRanges;
 
+  /// Offsets of the empty lines on which `<hr>` dividers are painted.
+  final List<int> horizontalRules;
+  final List<_MessageScriptSegment> scriptSegments;
+
   const _MessageMarkup({
     required this.text,
     required this.runs,
@@ -1336,6 +2136,8 @@ class _MessageMarkup {
     required this.mentionRanges,
     required this.inlineImages,
     required this.spoilerRanges,
+    this.horizontalRules = const [],
+    this.scriptSegments = const [],
   });
 
   /// Whether the markup is nothing but one to three custom emoticons,
@@ -1378,111 +2180,34 @@ class _MessageInlineImage {
   });
 }
 
+/// The text of a `<sup>` or `<sub>`, which is laid out as one inline
+/// widget and so takes a single placeholder character in the paragraph.
+class _MessageScriptSegment {
+  final int index;
+  final int start;
+  final int end;
+  final bool superscript;
+
+  const _MessageScriptSegment({
+    required this.index,
+    required this.start,
+    required this.end,
+    required this.superscript,
+  });
+
+  _MessageScriptSegment extendedTo(int end) => _MessageScriptSegment(
+    index: index,
+    start: start,
+    end: end,
+    superscript: superscript,
+  );
+}
+
 class _MessageTextRange {
   final int start;
   final int end;
 
   const _MessageTextRange({required this.start, required this.end});
-}
-
-class _PlainTextQuoteMarkup {
-  final String text;
-  final List<_MessageTextRange> quoteRanges;
-
-  const _PlainTextQuoteMarkup({required this.text, required this.quoteRanges});
-}
-
-class _PlainTextQuoteParser {
-  final String text;
-
-  const _PlainTextQuoteParser(this.text);
-
-  _PlainTextQuoteMarkup parse() {
-    final buffer = StringBuffer();
-    final quoteRanges = <_MessageTextRange>[];
-    var hasQuoteLine = false;
-    int? quoteStart;
-    var index = 0;
-
-    void closeQuoteRange() {
-      final start = quoteStart;
-      if (start == null) {
-        return;
-      }
-      var end = buffer.length;
-      final parsedText = buffer.toString();
-      while (end > start && parsedText.codeUnitAt(end - 1) == 0x0a) {
-        end--;
-      }
-      if (start < end) {
-        quoteRanges.add(_MessageTextRange(start: start, end: end));
-      }
-      quoteStart = null;
-    }
-
-    while (index < text.length) {
-      final lineStart = index;
-      while (index < text.length) {
-        final codeUnit = text.codeUnitAt(index);
-        if (codeUnit == 0x0a || codeUnit == 0x0d) {
-          break;
-        }
-        index++;
-      }
-
-      final line = text.substring(lineStart, index);
-      final quotePrefixLength = _quotePrefixLength(line);
-      if (quotePrefixLength == null) {
-        closeQuoteRange();
-        buffer.write(line);
-      } else {
-        hasQuoteLine = true;
-        quoteStart ??= buffer.length;
-        buffer.write(line.substring(quotePrefixLength));
-      }
-
-      if (index < text.length) {
-        final codeUnit = text.codeUnitAt(index);
-        if (codeUnit == 0x0d &&
-            index + 1 < text.length &&
-            text.codeUnitAt(index + 1) == 0x0a) {
-          index += 2;
-        } else {
-          index++;
-        }
-        buffer.write('\n');
-      }
-    }
-
-    closeQuoteRange();
-    if (!hasQuoteLine) {
-      return _PlainTextQuoteMarkup(text: text, quoteRanges: const []);
-    }
-
-    return _PlainTextQuoteMarkup(
-      text: buffer.toString(),
-      quoteRanges: quoteRanges,
-    );
-  }
-
-  int? _quotePrefixLength(String line) {
-    var index = 0;
-    var leadingSpaces = 0;
-    while (index < line.length &&
-        leadingSpaces < 3 &&
-        line.codeUnitAt(index) == 0x20) {
-      index++;
-      leadingSpaces++;
-    }
-    if (index >= line.length || line.codeUnitAt(index) != 0x3e) {
-      return null;
-    }
-    index++;
-    if (index < line.length && line.codeUnitAt(index) == 0x20) {
-      index++;
-    }
-    return index;
-  }
 }
 
 class _MessageMarkupRun {
@@ -1510,6 +2235,10 @@ class _MessageMarkupRun {
   final Color? color;
   final Color? backgroundColor;
 
+  /// Index of the outermost `<sup>` or `<sub>` this run belongs to.
+  final int? scriptIndex;
+  final bool superscript;
+
   const _MessageMarkupRun({
     required this.start,
     required this.end,
@@ -1528,6 +2257,8 @@ class _MessageMarkupRun {
     this.spoilerLabel = false,
     this.color,
     this.backgroundColor,
+    this.scriptIndex,
+    this.superscript = false,
   });
 }
 
@@ -1567,7 +2298,10 @@ Widget messageTextForTesting({
   required TextStyle style,
   Color? linkColor,
   String? spoilerScope,
+  String roomId = '!room:localhost',
+  ChatMessage? message,
   double? trailingInset,
+  bool selectable = false,
 }) {
   return _MessageText(
     text: text,
@@ -1575,7 +2309,11 @@ Widget messageTextForTesting({
     style: style,
     linkColor: linkColor,
     spoilerScope: spoilerScope,
+    detailsScope: message == null
+        ? null
+        : _MessageDetailsScope.of(roomId, message),
     trailingInset: trailingInset,
+    selectable: selectable,
   );
 }
 
@@ -1592,6 +2330,13 @@ List<({String text, String reason})> parseMessageSpoilersForTesting(
         reason: spoiler.reason,
       ),
   ];
+}
+
+/// The offsets of the empty lines on which [html]'s `<hr>` dividers are
+/// painted.
+@visibleForTesting
+List<int> parseMessageHorizontalRulesForTesting(String html) {
+  return _MessageHtmlParser(html).parse().horizontalRules;
 }
 
 @visibleForTesting
@@ -1626,26 +2371,65 @@ bool isShortEmoticonOnlyHtmlForTesting(String html) {
   return _MessageHtmlParser(html).parse().isShortEmoticonOnly;
 }
 
+/// Elements whose text is code or metadata rather than message content.
+/// Their content ends at the first matching end tag, as in HTML.
+const Set<String> _rawTextHtmlElements = {
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'iframe',
+  'noscript',
+  'noembed',
+  'noframes',
+  'xmp',
+};
+
+/// Elements dropped together with everything nested in them; `mx-reply`
+/// holds a reply fallback, which the reply preview already shows.
+const Set<String> _droppedHtmlElements = {'mx-reply', 'template'};
+
+String _htmlTagName(String body) {
+  final match = RegExp(r'^[A-Za-z][A-Za-z0-9-]*').firstMatch(body);
+  return match?.group(0) ?? '';
+}
+
+/// Where parsing of [html] resumes when the tag opened by [rawTag] starts an
+/// element that is dropped with its content, or null for any other tag.
+int? _endOfDroppedHtmlElement(String html, String rawTag, int contentStart) {
+  final trimmed = rawTag.trim();
+  if (trimmed.startsWith('/') || trimmed.startsWith('!')) {
+    return null;
+  }
+  final tagName = _htmlTagName(trimmed).toLowerCase();
+  final isRawText = _rawTextHtmlElements.contains(tagName);
+  if (!isRawText && !_droppedHtmlElements.contains(tagName)) {
+    return null;
+  }
+  if (trimmed.endsWith('/') && !isRawText) {
+    return contentStart;
+  }
+  final tags = RegExp(
+    '<(/?)${RegExp.escape(tagName)}(?=[\\s/>])',
+    caseSensitive: false,
+  );
+  var depth = 1;
+  for (final match in tags.allMatches(html, contentStart)) {
+    if (match.group(1)!.isNotEmpty) {
+      depth--;
+    } else if (!isRawText) {
+      depth++;
+    }
+    if (depth == 0) {
+      final tagEnd = html.indexOf('>', match.end);
+      return tagEnd == -1 ? html.length : tagEnd + 1;
+    }
+  }
+  return html.length;
+}
+
 class _MessageHtmlParser {
   static const List<String> _unorderedListMarkers = ['•', '◦', '▪'];
-
-  /// Elements whose text is code or metadata rather than message content.
-  /// Their content ends at the first matching end tag, as in HTML.
-  static const Set<String> _rawTextElements = {
-    'script',
-    'style',
-    'textarea',
-    'title',
-    'iframe',
-    'noscript',
-    'noembed',
-    'noframes',
-    'xmp',
-  };
-
-  /// Elements dropped together with everything nested in them; `mx-reply`
-  /// holds a reply fallback, which the reply preview already shows.
-  static const Set<String> _droppedElements = {'mx-reply', 'template'};
 
   static final RegExp _collapsibleWhitespace = RegExp(r'[ \t\n\r\f]+');
   static final RegExp _hexColor = RegExp(r'^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$');
@@ -1661,6 +2445,12 @@ class _MessageHtmlParser {
   final List<int> _codeBlockStartStack = [];
   final List<_MessageListContext> _listStack = [];
   final List<String> _spoilerReasons = [];
+  final List<int> _horizontalRules = [];
+  int _scriptCount = 0;
+
+  /// The buffer length right after the empty line of the last `<hr>`, which
+  /// already separates it from the next block.
+  int? _horizontalRuleEnd;
 
   _MessageHtmlParser(this.html);
 
@@ -1676,7 +2466,7 @@ class _MessageHtmlParser {
         }
         final rawTag = html.substring(index + 1, tagEnd);
         index = tagEnd + 1;
-        final droppedEnd = _endOfDroppedElement(rawTag, index);
+        final droppedEnd = _endOfDroppedHtmlElement(html, rawTag, index);
         if (droppedEnd != null) {
           index = droppedEnd;
           continue;
@@ -1696,7 +2486,11 @@ class _MessageHtmlParser {
       _closeCodeBlockRange();
     }
 
-    final text = _trimTrailingNewlines(_buffer.toString());
+    // A trailing `<hr>` keeps its empty line, the last line of the text.
+    final text = _trimTrailingNewlines(
+      _buffer.toString(),
+      minLength: _horizontalRules.lastOrNull ?? 0,
+    );
     final runs = _runs
         .where((run) => run.start < run.end && run.start < text.length)
         .map((run) {
@@ -1719,6 +2513,8 @@ class _MessageHtmlParser {
             spoilerLabel: run.spoilerLabel,
             color: run.color,
             backgroundColor: run.backgroundColor,
+            scriptIndex: run.scriptIndex,
+            superscript: run.superscript,
           );
         })
         .where((run) => run.start < run.end)
@@ -1786,6 +2582,28 @@ class _MessageHtmlParser {
         ),
       );
     }
+    final scriptSegments = <_MessageScriptSegment>[];
+    for (final run in runs) {
+      final scriptIndex = run.scriptIndex;
+      if (scriptIndex == null) {
+        continue;
+      }
+      final previous = scriptSegments.lastOrNull;
+      if (previous != null &&
+          previous.index == scriptIndex &&
+          previous.end == run.start) {
+        scriptSegments.last = previous.extendedTo(run.end);
+      } else {
+        scriptSegments.add(
+          _MessageScriptSegment(
+            index: scriptIndex,
+            start: run.start,
+            end: run.end,
+            superscript: run.superscript,
+          ),
+        );
+      }
+    }
     return _MessageMarkup(
       text: text,
       runs: runs,
@@ -1795,6 +2613,10 @@ class _MessageHtmlParser {
       mentionRanges: mentionRanges,
       inlineImages: inlineImages,
       spoilerRanges: List.unmodifiable(spoilerRanges),
+      horizontalRules: List.unmodifiable(
+        _horizontalRules.where((offset) => offset <= text.length),
+      ),
+      scriptSegments: List.unmodifiable(scriptSegments),
     );
   }
 
@@ -1809,15 +2631,16 @@ class _MessageHtmlParser {
     final body = isClosing
         ? trimmed.substring(1).trimLeft()
         : trimmed.substring(0, isSelfClosing ? trimmed.length - 1 : null);
-    final tagName = _tagName(body).toLowerCase();
+    final tagName = _htmlTagName(body).toLowerCase();
     if (tagName.isEmpty) {
       return;
     }
 
-    // `img` is a void element: it must neither push nor pop a style.
-    if (tagName == 'img') {
+    // `img` and `hr` are void elements: they must neither push nor pop a
+    // style.
+    if (tagName == 'img' || tagName == 'hr') {
       if (!isClosing) {
-        _appendInlineImage(body);
+        tagName == 'img' ? _appendInlineImage(body) : _appendHorizontalRule();
       }
       return;
     }
@@ -1850,6 +2673,17 @@ class _MessageHtmlParser {
         _pushStyle(_style.copyWith(code: true, preserveWhitespace: true));
       case 'code':
         _pushStyle(_style.copyWith(code: true));
+      case 'sup' || 'sub':
+        // A script nested in another one stays part of the outer one, which
+        // is rendered as a single raised or lowered piece.
+        _pushStyle(
+          _style.scriptIndex != null
+              ? _style
+              : _style.copyWith(
+                  scriptIndex: _scriptCount++,
+                  superscript: tagName == 'sup',
+                ),
+        );
       case 'b' || 'strong':
         _pushStyle(_style.copyWith(bold: true));
       case 'i' || 'em':
@@ -2022,6 +2856,8 @@ class _MessageHtmlParser {
           spoilerLabel: style.spoilerLabel,
           color: style.color,
           backgroundColor: style.backgroundColor,
+          scriptIndex: style.scriptIndex,
+          superscript: style.superscript,
         ),
       );
     }
@@ -2052,6 +2888,23 @@ class _MessageHtmlParser {
     _buffer.write(_MessageInlineImage.placeholder);
   }
 
+  /// An `<hr>` takes an empty line of its own, on which the divider is
+  /// painted; an empty line that already separates two blocks is reused
+  /// unless it is the line of the previous `<hr>`.
+  void _appendHorizontalRule() {
+    final text = _buffer.toString();
+    if (text.endsWith('\n\n') && text.length != _horizontalRuleEnd) {
+      _horizontalRules.add(text.length - 1);
+    } else {
+      if (text.isNotEmpty && !text.endsWith('\n')) {
+        _buffer.write('\n');
+      }
+      _horizontalRules.add(_buffer.length);
+      _buffer.write('\n');
+    }
+    _horizontalRuleEnd = _buffer.length;
+  }
+
   void _appendNewline() {
     if (_buffer.isEmpty || _buffer.toString().endsWith('\n')) {
       return;
@@ -2060,7 +2913,7 @@ class _MessageHtmlParser {
   }
 
   void _appendBlockBreak() {
-    if (_buffer.isEmpty) {
+    if (_buffer.isEmpty || _buffer.length == _horizontalRuleEnd) {
       return;
     }
     final text = _buffer.toString();
@@ -2079,45 +2932,6 @@ class _MessageHtmlParser {
       return;
     }
     _buffer.write('\n');
-  }
-
-  String _tagName(String body) {
-    final match = RegExp(r'^[A-Za-z][A-Za-z0-9-]*').firstMatch(body);
-    return match?.group(0) ?? '';
-  }
-
-  /// Where parsing resumes when the tag opened by [rawTag] starts an element
-  /// that is dropped with its content, or null for any other tag.
-  int? _endOfDroppedElement(String rawTag, int contentStart) {
-    final trimmed = rawTag.trim();
-    if (trimmed.startsWith('/') || trimmed.startsWith('!')) {
-      return null;
-    }
-    final tagName = _tagName(trimmed).toLowerCase();
-    final isRawText = _rawTextElements.contains(tagName);
-    if (!isRawText && !_droppedElements.contains(tagName)) {
-      return null;
-    }
-    if (trimmed.endsWith('/') && !isRawText) {
-      return contentStart;
-    }
-    final tags = RegExp(
-      '<(/?)${RegExp.escape(tagName)}(?=[\\s/>])',
-      caseSensitive: false,
-    );
-    var depth = 1;
-    for (final match in tags.allMatches(html, contentStart)) {
-      if (match.group(1)!.isNotEmpty) {
-        depth--;
-      } else if (!isRawText) {
-        depth++;
-      }
-      if (depth == 0) {
-        final tagEnd = html.indexOf('>', match.end);
-        return tagEnd == -1 ? html.length : tagEnd + 1;
-      }
-    }
-    return html.length;
   }
 
   /// A `#rrggbb` or `#rgb` color attribute; Matrix allows nothing else.
@@ -2175,9 +2989,9 @@ class _MessageHtmlParser {
     return decodeHtmlEntities(reason).trim();
   }
 
-  String _trimTrailingNewlines(String text) {
+  String _trimTrailingNewlines(String text, {int minLength = 0}) {
     var end = text.length;
-    while (end > 0 && text.codeUnitAt(end - 1) == 0x0a) {
+    while (end > minLength && text.codeUnitAt(end - 1) == 0x0a) {
       end--;
     }
     return text.substring(0, end);
@@ -2245,6 +3059,8 @@ class _MessageMarkupStyle {
   final bool spoilerLabel;
   final Color? color;
   final Color? backgroundColor;
+  final int? scriptIndex;
+  final bool superscript;
 
   const _MessageMarkupStyle({
     this.bold = false,
@@ -2263,6 +3079,8 @@ class _MessageMarkupStyle {
     this.spoilerLabel = false,
     this.color,
     this.backgroundColor,
+    this.scriptIndex,
+    this.superscript = false,
   });
 
   bool get hasFormatting =>
@@ -2278,7 +3096,8 @@ class _MessageMarkupStyle {
       spoilerIndex != null ||
       spoilerLabel ||
       color != null ||
-      backgroundColor != null;
+      backgroundColor != null ||
+      scriptIndex != null;
 
   _MessageMarkupStyle copyWith({
     bool? bold,
@@ -2297,6 +3116,8 @@ class _MessageMarkupStyle {
     bool? spoilerLabel,
     Color? color,
     Color? backgroundColor,
+    int? scriptIndex,
+    bool? superscript,
   }) {
     return _MessageMarkupStyle(
       bold: bold ?? this.bold,
@@ -2315,6 +3136,8 @@ class _MessageMarkupStyle {
       spoilerLabel: spoilerLabel ?? this.spoilerLabel,
       color: color ?? this.color,
       backgroundColor: backgroundColor ?? this.backgroundColor,
+      scriptIndex: scriptIndex ?? this.scriptIndex,
+      superscript: superscript ?? this.superscript,
     );
   }
 }

@@ -2,15 +2,19 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/theme/app_fonts.dart';
 
 void main() {
+  richHtmlTests();
+
   group('Matrix HTML lists', () {
     test('renders unordered list items with bullets and compact spacing', () {
       final text = parseMessageHtmlForTesting(
@@ -686,4 +690,598 @@ class _RecordingLinkHandler implements MatrixLinkHandler {
 
   @override
   void openUserLink(MatrixUserLink link) => opened.add(link);
+}
+
+Future<void> _pumpMessageText(
+  WidgetTester tester, {
+  required String text,
+  String? formattedText,
+  String? scope,
+  bool selectable = false,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: appLocalizationsDelegates,
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 360,
+            child: Builder(
+              builder: (context) => messageTextForTesting(
+                text: text,
+                formattedText: formattedText,
+                style: Theme.of(context).textTheme.bodyMedium!,
+                spoilerScope: scope,
+                message: scope == null
+                    ? null
+                    : ChatMessage(
+                        id: scope,
+                        eventId: '\$$scope',
+                        senderId: '@erin:localhost',
+                        senderName: 'Erin',
+                        body: text,
+                        formattedBody: formattedText,
+                        timestamp: DateTime(2026),
+                      ),
+                selectable: selectable,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Finder _richText(String text) => find.text(text, findRichText: true);
+
+void richHtmlTests() {
+  group('Plain-text messages', () {
+    testWidgets('show "> " lines as typed instead of as a quote', (
+      tester,
+    ) async {
+      await _pumpMessageText(tester, text: '> quoted\nreply');
+
+      expect(_richText('> quoted\nreply'), findsOneWidget);
+    });
+  });
+
+  group('Details', () {
+    const html =
+        '<p>before</p><details><summary>Spoiler-free <b>summary</b>'
+        '</summary><p>hidden body</p></details><p>after</p>';
+
+    testWidgets('start collapsed and expand when the summary is tapped', (
+      tester,
+    ) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: html,
+        scope: 'details-tap',
+        selectable: true,
+      );
+
+      expect(_richText('Spoiler-free summary'), findsOneWidget);
+      expect(_richText('hidden body'), findsNothing);
+      expect(_richText('before'), findsOneWidget);
+      expect(_richText('after'), findsOneWidget);
+
+      await tester.tap(_richText('Spoiler-free summary'));
+      await tester.pumpAndSettle();
+      expect(_richText('hidden body'), findsOneWidget);
+
+      await tester.tap(_richText('Spoiler-free summary'));
+      await tester.pumpAndSettle();
+      expect(_richText('hidden body'), findsNothing);
+    }, variant: TargetPlatformVariant.all());
+
+    testWidgets('stay expanded when the message is rebuilt', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: html,
+        scope: 'details-rebuild',
+      );
+      await tester.tap(_richText('Spoiler-free summary'));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox());
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: html,
+        scope: 'details-rebuild',
+      );
+      expect(_richText('hidden body'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: html,
+        scope: 'details-other',
+      );
+      expect(_richText('hidden body'), findsNothing);
+    });
+
+    testWidgets('toggle from the keyboard and report their state', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpMessageText(tester, text: 'fallback', formattedText: html);
+
+      expect(
+        tester.getSemantics(find.byType(InkWell)),
+        matchesSemantics(
+          isButton: true,
+          hasExpandedState: true,
+          isExpanded: false,
+          hasTapAction: true,
+          isFocusable: true,
+          hasFocusAction: true,
+          label: 'Spoiler-free summary',
+        ),
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_richText('hidden body'), findsOneWidget);
+      expect(
+        tester.getSemantics(find.byType(InkWell)),
+        isSemantics(isExpanded: true),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('fall back to a generic summary', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: '<details><p>body only</p></details>',
+      );
+
+      expect(find.text('Details'), findsOneWidget);
+      expect(_richText('body only'), findsNothing);
+    });
+
+    testWidgets('keep links in the body tappable', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText:
+            '<details><summary>s</summary>'
+            '<a href="https://matrix.to/#/!room:localhost">room</a>'
+            '</details>',
+      );
+      await tester.tap(_richText('s'));
+      await tester.pumpAndSettle();
+
+      final richText = tester.widget<RichText>(_richText('room'));
+      TextSpan? link;
+      richText.text.visitChildren((span) {
+        if (span is TextSpan && span.text == 'room') link = span;
+        return true;
+      });
+      expect(link!.recognizer, isA<TapGestureRecognizer>());
+    });
+  });
+
+  group('Nested quotes', () {
+    double leftOf(WidgetTester tester, String text) =>
+        tester.getTopLeft(_richText(text)).dx;
+
+    testWidgets('indent each level up to a cap', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText:
+            '<blockquote>one<blockquote>two<blockquote>three<blockquote>four'
+            '<blockquote>five<blockquote>six<blockquote>seven'
+            '</blockquote></blockquote></blockquote></blockquote>'
+            '</blockquote></blockquote></blockquote>after',
+      );
+
+      final lefts = [
+        for (final level in [
+          'one',
+          'two',
+          'three',
+          'four',
+          'five',
+          'six',
+          'seven',
+        ])
+          leftOf(tester, level),
+      ];
+      for (var level = 1; level < 5; level++) {
+        expect(lefts[level], greaterThan(lefts[level - 1]));
+      }
+      expect(lefts[5], lefts[4]);
+      expect(lefts[6], lefts[4]);
+      expect(leftOf(tester, 'after'), lessThan(lefts[0]));
+    });
+
+    testWidgets('indent Markdown quotes', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText:
+            '<blockquote>\n<p>outer</p>\n<blockquote>\n<p>middle</p>\n'
+            '<blockquote>\n<p>inner</p>\n</blockquote>\n</blockquote>\n'
+            '</blockquote>\n',
+      );
+
+      expect(leftOf(tester, 'middle'), greaterThan(leftOf(tester, 'outer')));
+      expect(leftOf(tester, 'inner'), greaterThan(leftOf(tester, 'middle')));
+    });
+
+    test('ignore quotes inside the reply fallback', () {
+      // Only the dropped fallback nests quotes, so the message stays a single
+      // paragraph.
+      expect(
+        parseMessageHtmlForTesting(
+          '<mx-reply><blockquote><blockquote>old</blockquote></blockquote>'
+          '</mx-reply><blockquote>quote</blockquote>answer',
+        ),
+        'quote\n\nanswer',
+      );
+    });
+  });
+
+  group('Superscript, subscript and dividers', () {
+    test('keep the script text in the message text', () {
+      expect(parseMessageHtmlForTesting('E=mc<sup>2</sup>'), 'E=mc2');
+      expect(parseMessageHtmlForTesting('H<sub>2</sub>O'), 'H2O');
+    });
+
+    testWidgets('raise superscripts and lower subscripts', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: 'x<sup>up</sup> y<sub>down</sub> z',
+      );
+
+      final paragraph = find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText && widget.text.toPlainText().startsWith('x'),
+      );
+      final base = tester.getCenter(paragraph).dy;
+      final up = tester.getRect(_richText('up'));
+      final down = tester.getRect(_richText('down'));
+      final baseHeight = tester.getSize(paragraph).height;
+      expect(up.center.dy, lessThan(base));
+      expect(down.center.dy, greaterThan(base));
+      expect(up.height, lessThan(baseHeight));
+    });
+
+    testWidgets('keep a link inside a superscript tappable', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: 'note<sup><a href="https://example.org">1</a></sup>',
+      );
+
+      final richText = tester.widget<RichText>(_richText('1'));
+      TextSpan? link;
+      richText.text.visitChildren((span) {
+        if (span is TextSpan && span.text == '1') link = span;
+        return true;
+      });
+      expect(link!.recognizer, isA<TapGestureRecognizer>());
+    });
+
+    test('put a divider on its own line between blocks', () {
+      const html = '<p>above</p><hr><p>below</p>';
+
+      expect(parseMessageHtmlForTesting(html), 'above\n\nbelow');
+      expect(parseMessageHorizontalRulesForTesting(html), [6]);
+      expect(parseMessageHtmlForTesting('a<hr/>b'), 'a\n\nb');
+      expect(parseMessageHorizontalRulesForTesting('a<hr/>b'), [2]);
+    });
+
+    testWidgets('paint the divider across the paragraph', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: '<p>above the line</p><hr><p>below</p>',
+      );
+
+      final paragraph = _richText('above the line\n\nbelow');
+      final painted = find
+          .ancestor(of: paragraph, matching: find.byType(CustomPaint))
+          .first;
+      final lineY =
+          tester.getCenter(paragraph).dy - tester.getTopLeft(painted).dy;
+      expect(
+        tester.renderObject(painted),
+        paints..something((method, arguments) {
+          if (method != #drawLine) return false;
+          final start = arguments[0] as Offset;
+          final end = arguments[1] as Offset;
+          return start.dx == 0 &&
+              (start.dy - lineY).abs() < 0.5 &&
+              (end.dx - tester.getSize(paragraph).width).abs() < 0.5 &&
+              end.dy == start.dy;
+        }),
+      );
+    });
+
+    test('give a trailing, standalone or repeated divider its own line', () {
+      expect(parseMessageHtmlForTesting('<p>above</p><hr>'), 'above\n');
+      expect(parseMessageHorizontalRulesForTesting('<p>above</p><hr>'), [6]);
+      expect(parseMessageHtmlForTesting('<hr>'), '');
+      expect(parseMessageHorizontalRulesForTesting('<hr>'), [0]);
+      expect(parseMessageHtmlForTesting('<hr><hr>'), '\n');
+      expect(parseMessageHorizontalRulesForTesting('<hr><hr>'), [0, 1]);
+      const between = '<p>a</p><hr><hr><p>b</p>';
+      expect(parseMessageHtmlForTesting(between), 'a\n\n\nb');
+      expect(parseMessageHorizontalRulesForTesting(between), [2, 3]);
+    });
+
+    PaintPattern paintsDividerBelow(double top) =>
+        paints..something((method, arguments) {
+          if (method != #drawLine) return false;
+          final start = arguments[0] as Offset;
+          final end = arguments[1] as Offset;
+          return start.dy == end.dy && start.dy > top && end.dx > start.dx;
+        });
+
+    testWidgets('paint a divider that ends the message below its text and '
+        'above the footer space', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 360,
+                child: Builder(
+                  builder: (context) => messageTextForTesting(
+                    text: 'fallback',
+                    formattedText: '<p>above</p><hr>',
+                    style: Theme.of(context).textTheme.bodyMedium!,
+                    trailingInset: 40,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final paragraph = find.byType(RichText).first;
+      final lineHeight = tester
+          .renderObject<RenderParagraph>(paragraph)
+          .getFullHeightForCaret(const TextPosition(offset: 0));
+      expect(
+        tester.renderObject(
+          find
+              .ancestor(of: paragraph, matching: find.byType(CustomPaint))
+              .first,
+        ),
+        paintsDividerBelow(lineHeight),
+      );
+      final placeholderTop = tester
+          .getTopLeft(
+            find.byWidgetPredicate(
+              (widget) => widget is SizedBox && widget.width == 40,
+            ),
+          )
+          .dy;
+      expect(
+        placeholderTop - tester.getTopLeft(paragraph).dy,
+        greaterThan(lineHeight * 1.5),
+      );
+    });
+
+    testWidgets('paint a standalone divider', (tester) async {
+      await _pumpMessageText(tester, text: 'fallback', formattedText: '<hr>');
+
+      final paragraph = find.byType(RichText).first;
+      expect(
+        tester.renderObject(
+          find
+              .ancestor(of: paragraph, matching: find.byType(CustomPaint))
+              .first,
+        ),
+        paintsDividerBelow(0),
+      );
+    });
+
+    testWidgets('paint a divider after nested quotes', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText:
+            '<blockquote>a<blockquote>b</blockquote></blockquote><hr>',
+      );
+
+      final dividers = find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.painter.runtimeType.toString() ==
+                '_MessageParagraphDecorationPainter',
+      );
+      expect(tester.renderObject(dividers.last), paintsDividerBelow(0));
+      expect(
+        tester.getTopLeft(dividers.last).dy,
+        greaterThan(tester.getBottomLeft(_richText('b')).dy),
+      );
+    });
+  });
+
+  group('Blocks inside a spoiler', () {
+    TextSpan spanOf(WidgetTester tester, String text) {
+      TextSpan? found;
+      for (final richText in tester.widgetList<RichText>(
+        find.byType(RichText),
+      )) {
+        richText.text.visitChildren((span) {
+          if (span is TextSpan && span.text == text) found ??= span;
+          return true;
+        });
+      }
+      return found!;
+    }
+
+    bool isHidden(TextSpan span) => span.style?.color?.a == 0;
+
+    testWidgets('keep nested quotes hidden and unselectable', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText:
+            '<span data-mx-spoiler><blockquote>outer'
+            '<blockquote>secret</blockquote></blockquote></span>',
+        selectable: true,
+      );
+
+      expect(isHidden(spanOf(tester, 'outer')), isTrue);
+      expect(isHidden(spanOf(tester, 'secret')), isTrue);
+      expect(
+        find.ancestor(
+          of: find.byWidgetPredicate(
+            (widget) =>
+                widget is RichText &&
+                widget.text.toPlainText(includeSemanticsLabels: false) ==
+                    'secret',
+          ),
+          matching: find.byType(SelectionContainer),
+        ),
+        findsWidgets,
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('keep a summary and its body hidden', (tester) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText:
+            '<span data-mx-spoiler="plot"><details><summary>title</summary>'
+            '<p>secret</p></details></span>',
+        scope: 'spoiler-details',
+      );
+
+      expect(isHidden(spanOf(tester, 'title')), isTrue);
+      expect(find.textContaining('(plot)', findRichText: true), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.arrow_right));
+      await tester.pumpAndSettle();
+      expect(isHidden(spanOf(tester, 'secret')), isTrue);
+    });
+  });
+
+  group('Expanded details', () {
+    ChatMessage message(
+      String id, {
+      String? eventId,
+      String? transactionId,
+      required String html,
+    }) => ChatMessage(
+      id: id,
+      eventId: eventId,
+      transactionId: transactionId,
+      senderId: '@erin:localhost',
+      senderName: 'Erin',
+      body: 'fallback',
+      formattedBody: html,
+      timestamp: DateTime(2026),
+    );
+
+    Future<void> pumpMessages(
+      WidgetTester tester,
+      List<ChatMessage> messages,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final message in messages)
+                    messageTextForTesting(
+                      text: message.body,
+                      formattedText: message.formattedBody,
+                      style: Theme.of(context).textTheme.bodyMedium!,
+                      message: message,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    const html = '<details><summary>Notes</summary><p>body</p></details>';
+
+    testWidgets('follow a toggle of the same event in another timeline', (
+      tester,
+    ) async {
+      await pumpMessages(tester, [
+        message('room-item', eventId: r'$shared', html: html),
+        message('thread-item', eventId: r'$shared', html: html),
+      ]);
+
+      await tester.tap(_richText('Notes').first);
+      await tester.pumpAndSettle();
+      expect(_richText('body'), findsNWidgets(2));
+
+      await tester.tap(_richText('Notes').last);
+      await tester.pumpAndSettle();
+      expect(_richText('body'), findsNothing);
+    });
+
+    testWidgets('keep a local echo expanded once its event id is known', (
+      tester,
+    ) async {
+      await pumpMessages(tester, [
+        message('echo', transactionId: 'txn-1', html: html),
+      ]);
+      await tester.tap(_richText('Notes'));
+      await tester.pumpAndSettle();
+
+      await pumpMessages(tester, [
+        message('echo', eventId: r'$sent', transactionId: 'txn-1', html: html),
+        message('elsewhere', eventId: r'$sent', html: html),
+      ]);
+      expect(_richText('body'), findsNWidgets(2));
+    });
+
+    testWidgets('do not open content an edit put in place of open details', (
+      tester,
+    ) async {
+      await pumpMessages(tester, [
+        message('edited', eventId: r'$edited', html: html),
+      ]);
+      await tester.tap(_richText('Notes'));
+      await tester.pumpAndSettle();
+
+      await pumpMessages(tester, [
+        message(
+          'edited',
+          eventId: r'$edited',
+          html: '<details><summary>New</summary><p>new body</p></details>$html',
+        ),
+      ]);
+      expect(_richText('new body'), findsNothing);
+      expect(_richText('body'), findsOneWidget);
+
+      await pumpMessages(tester, [
+        message(
+          'edited',
+          eventId: r'$edited',
+          html: '<details><summary>Notes</summary><p>changed</p></details>',
+        ),
+      ]);
+      expect(_richText('changed'), findsNothing);
+    });
+  });
 }
