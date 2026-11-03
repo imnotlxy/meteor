@@ -130,6 +130,22 @@ impl MediaPreviewHints {
     }
 }
 
+/// The formatted body of a message type ruma does not model, which keeps
+/// `format` and `formatted_body` among its other fields. The spec has such
+/// messages shown like `m.text`.
+pub(super) fn custom_formatted_body(msgtype: &MessageType) -> Option<FormattedBody> {
+    if !matches!(msgtype, MessageType::_Custom(_)) {
+        return None;
+    }
+    let data = msgtype.data();
+    let format = data.get("format")?.as_str()?;
+    let body = data.get("formatted_body")?.as_str()?;
+    Some(FormattedBody {
+        format: format.into(),
+        body: body.to_owned(),
+    })
+}
+
 /// The preview of a message's content, shared by the room list (from both
 /// the open timeline and the event cache), thread previews and notifications.
 pub(super) fn room_preview_from_msgtype(
@@ -168,13 +184,17 @@ pub(super) fn room_preview_from_msgtype(
             },
         };
     }
+    let custom_formatted;
     let (body, formatted) = match msgtype {
         MessageType::Audio(audio) => (audio.caption().unwrap_or(""), audio.formatted_caption()),
         MessageType::File(file) => (file.caption().unwrap_or(""), file.formatted_caption()),
         MessageType::Text(text) => (text.body.as_str(), text.formatted.as_ref()),
         MessageType::Notice(notice) => (notice.body.as_str(), notice.formatted.as_ref()),
         MessageType::Emote(emote) => (emote.body.as_str(), emote.formatted.as_ref()),
-        other => (other.body(), None),
+        other => {
+            custom_formatted = custom_formatted_body(other);
+            (other.body(), custom_formatted.as_ref())
+        }
     };
     let html = html_body(formatted);
     if let Some(spans) = html.and_then(emoticon_spans) {

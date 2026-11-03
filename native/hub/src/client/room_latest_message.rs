@@ -939,6 +939,20 @@ mod tests {
     }
 
     #[test]
+    fn unknown_msgtypes_preview_the_text_of_their_html() {
+        let weather = event(
+            "m.room.message",
+            json!({
+                "msgtype": "org.example.weather",
+                "body": "**Sunny**",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<strong>Sunny</strong>",
+            }),
+        );
+        assert_eq!(preview(&weather), text_preview("Sunny"));
+    }
+
+    #[test]
     fn edited_captions_preview_the_text_of_their_html() {
         let original = event_by(
             "@bob:localhost",

@@ -3,8 +3,8 @@
 use super::{
     blurhash::{media_blurhash, valid_blurhash},
     message_content::{
-        MediaPreviewHints, VisualMedia, duration_millis_u32, media_source_json,
-        room_preview_from_msgtype, sticker_preview, visual_media,
+        MediaPreviewHints, VisualMedia, custom_formatted_body, duration_millis_u32,
+        media_source_json, room_preview_from_msgtype, sticker_preview, visual_media,
     },
     message_html::displayed_formatted_body,
     messages::{is_forwardable, message_type_supports_edit},
@@ -348,9 +348,10 @@ pub(super) fn timeline_item_to_chat_message(
 
 fn message_content_kind(msgtype: &MessageType) -> Option<MessageContentKind> {
     match msgtype {
-        MessageType::Text(_) | MessageType::Notice(_) | MessageType::Emote(_) => {
-            Some(MessageContentKind::Text)
-        }
+        MessageType::Text(_)
+        | MessageType::Notice(_)
+        | MessageType::Emote(_)
+        | MessageType::_Custom(_) => Some(MessageContentKind::Text),
         MessageType::Image(_) => Some(MessageContentKind::Image),
         MessageType::Video(_) => Some(MessageContentKind::Video),
         MessageType::Audio(audio) if audio.voice.is_some() => Some(MessageContentKind::Voice),
@@ -685,9 +686,11 @@ fn message_body_and_media_previews(
             None,
             message.is_edited(),
         ),
-        _ => (
+        other => (
             message.body().to_owned(),
-            None,
+            custom_formatted_body(other)
+                .as_ref()
+                .and_then(html_formatted_body),
             None,
             None,
             None,
@@ -920,6 +923,7 @@ mod tests {
         assert_eq!(kind("m.file"), Some(MessageContentKind::File));
         assert_eq!(kind("m.audio"), Some(MessageContentKind::File));
         assert_eq!(kind("m.location"), None);
+        assert_eq!(kind("org.example.weather"), Some(MessageContentKind::Text));
     }
 
     #[test]
@@ -1046,6 +1050,82 @@ mod tests {
                 .as_ref()
                 .and_then(|video| video.blurhash.as_deref()),
             Some(BLURHASH)
+        );
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn messages_of_unknown_types_show_their_body_and_html() {
+        let message = |event_id: &str, ts: u64, content: serde_json::Value| {
+            json!({
+                "type": "m.room.message",
+                "sender": OWN_USER_ID,
+                "event_id": event_id,
+                "origin_server_ts": ts,
+                "content": content,
+            })
+        };
+        let events = vec![
+            message(
+                "$weather",
+                10,
+                json!({
+                    "msgtype": "org.example.weather",
+                    "body": "Sunny, 21 °C",
+                    "format": "org.matrix.custom.html",
+                    "formatted_body": "<b>Sunny</b>, 21 °C",
+                }),
+            ),
+            message(
+                "$weather-edit",
+                20,
+                json!({
+                    "msgtype": "org.example.weather",
+                    "body": "* Rainy",
+                    "m.new_content": {
+                        "msgtype": "org.example.weather",
+                        "body": "Rainy",
+                        "format": "org.matrix.custom.html",
+                        "formatted_body": "<i>Rainy</i>",
+                    },
+                    "m.relates_to": { "rel_type": "m.replace", "event_id": "$weather" },
+                }),
+            ),
+            message(
+                "$forecast",
+                30,
+                json!({ "msgtype": "org.example.forecast", "body": "Dry" }),
+            ),
+        ];
+        let client = synced_client(events, || json!({ "chunk": [], "start": "p0" })).await;
+        let Some(room) = RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        else {
+            panic!("the synced room is missing");
+        };
+        let room_timeline = track_live_timeline_for_test(&room).await;
+        room_timeline.flush_projection().await;
+        let messages = room_timeline.messages.read().await;
+        let shown = messages
+            .iter()
+            .filter(|message| message.event_id.is_some())
+            .collect::<Vec<_>>();
+        let event_ids = shown
+            .iter()
+            .filter_map(|message| message.event_id.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(event_ids, ["$weather", "$forecast"]);
+
+        let weather = shown[0];
+        assert_eq!(weather.body, "Rainy");
+        assert_eq!(weather.formatted_body.as_deref(), Some("<i>Rainy</i>"));
+        assert!(weather.is_edited);
+        assert_eq!(weather.content_kind, Some(MessageContentKind::Text));
+        assert_eq!(
+            shown[1].preview,
+            MessagePreviewData::Text {
+                body: "Dry".to_owned(),
+                spans: Vec::new(),
+            }
         );
     }
 }

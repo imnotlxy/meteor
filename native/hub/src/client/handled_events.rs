@@ -7,10 +7,21 @@
 //! timeline's state for writing. So once the filter has seen one of the loaded
 //! events, the next read of the timeline's items waits until the whole update
 //! is applied.
+//!
+//! The filter is also where the timeline learns which events get an item, so
+//! it is the SDK's own plus messages of unknown types, see
+//! [`shows_event`].
 
 use matrix_sdk::{
     deserialized_responses::TimelineEvent,
-    ruma::{OwnedEventId, events::AnySyncTimelineEvent, room_version_rules::RoomVersionRules},
+    ruma::{
+        OwnedEventId,
+        events::{
+            AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+            room::message::{MessageType, Relation},
+        },
+        room_version_rules::RoomVersionRules,
+    },
 };
 use matrix_sdk_ui::timeline::default_event_filter;
 use std::{
@@ -37,15 +48,15 @@ pub(super) struct HandledEventsRecording {
 }
 
 impl HandledEvents {
-    /// The event filter to build the timeline with: the SDK's own, which also
-    /// records what it is asked about.
+    /// The event filter to build the timeline with: [`shows_event`], which
+    /// also records what it is asked about.
     pub(super) fn filter(
         self: &Arc<Self>,
     ) -> impl Fn(&AnySyncTimelineEvent, &RoomVersionRules) -> bool + Send + Sync + 'static {
         let handled = self.clone();
         move |event, rules| {
             handled.record(event.event_id());
-            default_event_filter(event, rules)
+            shows_event(event, rules)
         }
     }
 
@@ -78,6 +89,23 @@ impl HandledEvents {
             .push(Arc::downgrade(&recording));
         HandledEventsRecording { recording }
     }
+}
+
+/// The SDK's filter hides messages whose `msgtype` it does not know, while
+/// the spec has clients show their `body` like `m.text`, as Element does.
+fn shows_event(event: &AnySyncTimelineEvent, rules: &RoomVersionRules) -> bool {
+    default_event_filter(event, rules) || is_unknown_type_message(event)
+}
+
+fn is_unknown_type_message(event: &AnySyncTimelineEvent) -> bool {
+    let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+        SyncMessageLikeEvent::Original(message),
+    )) = event
+    else {
+        return false;
+    };
+    matches!(message.content.msgtype, MessageType::_Custom(_))
+        && !matches!(message.content.relates_to, Some(Relation::Replacement(_)))
 }
 
 impl HandledEventsRecording {
