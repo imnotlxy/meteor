@@ -63,6 +63,7 @@ class _RoomListPageState extends State<RoomListPage>
     parent: AlwaysScrollableScrollPhysics(),
   );
   static const int _maxRecentRoomCount = 20;
+  static const Duration _searchDebounce = Duration(milliseconds: 300);
 
   final GlobalKey<SpacesPaneState> _spacesPaneKey = GlobalKey();
   late final ScrollController _roomListScrollController;
@@ -87,6 +88,8 @@ class _RoomListPageState extends State<RoomListPage>
   final Map<String, bool> _markedUnreadOverrides = <String, bool>{};
   final SelectedRoomKey _responsiveChatRoomKey = SelectedRoomKey();
   final Map<String, FocusNode> _roomTileFocusNodes = <String, FocusNode>{};
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounceTimer;
   String _searchQuery = '';
   RoomListFilter _filter = RoomListFilter.all;
   List<RoomSummary>? _filterCountsSource;
@@ -115,6 +118,7 @@ class _RoomListPageState extends State<RoomListPage>
     super.initState();
     _roomListScrollController = ScrollController();
     widget.pendingOpenRoomIdListenable?.addListener(_handlePendingOpenRoom);
+    _searchController.addListener(_onSearchTextChanged);
     _roomListSubscription = HubEvents.roomList.listen(_applyServerRooms);
     _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
       if (!mounted) {
@@ -192,6 +196,8 @@ class _RoomListPageState extends State<RoomListPage>
     _roomSummaryUpdateSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
+    _searchDebounceTimer?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -378,7 +384,7 @@ class _RoomListPageState extends State<RoomListPage>
         children: [
           Column(
             children: [
-              RoomSearchBar(onChanged: _onSearchChanged),
+              RoomSearchBar(controller: _searchController),
               _buildFilterBar(),
               Expanded(child: _buildRoomListBody(isTwoPane: false)),
             ],
@@ -479,7 +485,7 @@ class _RoomListPageState extends State<RoomListPage>
                         // inset detail pane.
                         const SizedBox(height: 8),
                         _RoomListHeader(onOpenSettings: _openSettings),
-                        RoomSearchBar(onChanged: _onSearchChanged),
+                        RoomSearchBar(controller: _searchController),
                         _buildFilterBar(),
                         Expanded(child: _buildRoomListBody(isTwoPane: true)),
                       ],
@@ -1093,10 +1099,17 @@ class _RoomListPageState extends State<RoomListPage>
     _notificationCoordinator?.setActiveRoom(null);
   }
 
-  void _onSearchChanged(String query) {
-    setState(() {
-      _searchQuery = query;
-      _filteredRooms = _filterRooms(query);
+  void _onSearchTextChanged() {
+    _searchDebounceTimer?.cancel();
+    if (_searchController.text == _searchQuery) {
+      return;
+    }
+    _searchDebounceTimer = Timer(_searchDebounce, () {
+      final query = _searchController.text;
+      setState(() {
+        _searchQuery = query;
+        _filteredRooms = _filterRooms(query);
+      });
     });
   }
 

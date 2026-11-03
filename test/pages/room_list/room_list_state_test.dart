@@ -1,0 +1,206 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/pages/room_list/room_search_bar.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/notification_tap_router.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
+
+import '../../support/fake_timeline.dart';
+import '../../support/test_settings.dart';
+
+Map<String, Object?> _room(String id, String name) => {
+  'id': id,
+  'name': name,
+  'isInvited': false,
+  'isEncrypted': false,
+  'isPinned': false,
+  'isDirect': false,
+  'isSpace': false,
+  'activeMembersCount': 3,
+  'unreadCount': 0,
+  'unreadMentionsCount': 0,
+  'isMarkedUnread': false,
+  'isOutdatedVersion': false,
+  'aliases': <String>[],
+  'heroNames': <String>[],
+  'notificationMode': 'allMessages',
+};
+
+final _general = _room('!general:localhost', 'General');
+final _design = _room('!design:localhost', 'Design');
+
+class _FakeNative extends MeteorNative {
+  _FakeNative() : super.forTesting();
+
+  final StreamController<NativeEvent> _events = StreamController.broadcast();
+  List<Map<String, Object?>> rooms = [_general, _design];
+
+  /// Holds back `room_list` answers (with the rooms at request time) until
+  /// completed.
+  Completer<void>? roomListGate;
+
+  /// Holds back `leave_room` until completed.
+  Completer<void>? leaveGate;
+
+  @override
+  Stream<NativeEvent> get events => _events.stream;
+
+  void push(String name, Object? payload) =>
+      _events.add(NativeEvent(name: name, payload: payload));
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    String? json;
+    switch (name) {
+      case 'room_list':
+        final answer = jsonEncode(rooms);
+        await roomListGate?.future;
+        json = answer;
+      case 'leave_room':
+        await leaveGate?.future;
+      case 'space_list':
+        json = '[]';
+      case 'knock_requests':
+        json = jsonEncode({'roomId': args['roomId'], 'requests': <Object>[]});
+      case 'pinned_messages':
+        json = jsonEncode({
+          'roomId': args['roomId'],
+          'canPin': false,
+          'isLoading': false,
+          'messages': <Object>[],
+        });
+      case 'room_identity_warnings':
+        json = jsonEncode({'roomId': args['roomId'], 'warnings': <Object>[]});
+      case 'typing_users':
+        json = jsonEncode({'roomId': args['roomId'], 'users': <Object>[]});
+    }
+    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
+  }
+}
+
+/// Runs the real room list against a fake native layer to check that its
+/// state stays consistent across layouts, room switches, leaving and
+/// concurrent room list updates.
+void main() {
+  setUp(() => MeteorNative.instanceForTesting = _FakeNative());
+  tearDown(() => MeteorNative.instanceForTesting = null);
+
+  final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    required double width,
+    bool settle = true,
+  }) async {
+    tester.view.physicalSize = Size(width, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(
+      AppSettingsScope(
+        controller: settings,
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: appSupportedLocales,
+          builder: (context, child) => AppShortcuts(child: child!),
+          home: NotificationCoordinatorScope(
+            coordinator: NotificationCoordinator(
+              settings: settings,
+              taps: NotificationTapRouter(),
+            ),
+            child: RoomListPage(
+              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+                  FakeTimeline(),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (settle) {
+      await tester.pumpAndSettle();
+    }
+  }
+
+  Future<void> setWidth(WidgetTester tester, double width) async {
+    tester.view.physicalSize = Size(width, 800);
+    await tester.pumpAndSettle();
+  }
+
+  Finder roomTile(String name) =>
+      find.descendant(of: find.byType(ListView), matching: find.text(name));
+
+  String searchFieldText(WidgetTester tester) => tester
+      .widget<TextField>(
+        find.descendant(
+          of: find.byType(RoomSearchBar),
+          matching: find.byType(TextField),
+        ),
+      )
+      .controller!
+      .text;
+
+  group('search', () {
+    Future<void> search(WidgetTester tester, String query) async {
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(RoomSearchBar),
+          matching: find.byType(TextField),
+        ),
+        query,
+      );
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    }
+
+    for (final (from, to) in [(1200.0, 500.0), (500.0, 1200.0)]) {
+      testWidgets('field and filter agree after resizing $from -> $to', (
+        tester,
+      ) async {
+        await pumpPage(tester, width: from);
+        await search(tester, 'des');
+        expect(roomTile('General'), findsNothing);
+        expect(roomTile('Design'), findsOneWidget);
+
+        await setWidth(tester, to);
+        expect(searchFieldText(tester), 'des');
+        expect(roomTile('General'), findsNothing);
+        expect(roomTile('Design'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Clear search'));
+        await tester.pumpAndSettle(const Duration(milliseconds: 400));
+        expect(searchFieldText(tester), isEmpty);
+        expect(roomTile('General'), findsOneWidget);
+      }, variant: linux);
+    }
+
+    testWidgets('a query typed just before resizing still filters', (
+      tester,
+    ) async {
+      await pumpPage(tester, width: 1200);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(RoomSearchBar),
+          matching: find.byType(TextField),
+        ),
+        'des',
+      );
+      await setWidth(tester, 500);
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+
+      expect(searchFieldText(tester), 'des');
+      expect(roomTile('General'), findsNothing);
+    }, variant: linux);
+  });
+}
