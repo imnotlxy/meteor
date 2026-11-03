@@ -91,8 +91,20 @@ abstract final class Hub {
 
   // Session
 
-  static Future<void> configureStorage(String dataDir) =>
-      _call('configure_storage', {'dataDir': dataDir});
+  /// Also applies [hideUnknownEvents] before the session is restored, so
+  /// the first timelines and previews already follow it.
+  static Future<void> configureStorage(
+    String dataDir, {
+    required bool hideUnknownEvents,
+  }) => _call('configure_storage', {
+    'dataDir': dataDir,
+    'hideUnknownEvents': hideUnknownEvents,
+  });
+
+  /// Rebuilds open timelines and refreshes room previews to follow the
+  /// "Hide unknown events" setting.
+  static Future<void> setHideUnknownEvents(bool hide) =>
+      _call('set_hide_unknown_events', {'hide': hide});
 
   static Future<LoginTypes> probeLoginTypes(String serverNameOrUrl) => _decode(
     'probe_login_types',

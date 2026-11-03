@@ -9,8 +9,10 @@
 //! is applied.
 //!
 //! The filter is also where the timeline learns which events get an item, so
-//! it is the SDK's own plus messages of unknown types, see
-//! [`shows_event`].
+//! it is the SDK's own plus messages of unknown types unless the user hides
+//! those, see [`shows_event`]. The SDK applies it to each event once, so a
+//! timeline keeps the setting it was built with and is rebuilt when it
+//! changes.
 
 use matrix_sdk::{
     deserialized_responses::TimelineEvent,
@@ -23,6 +25,7 @@ use matrix_sdk::{
         room_version_rules::RoomVersionRules,
     },
 };
+use super::unknown_msgtypes;
 use matrix_sdk_ui::timeline::default_event_filter;
 use std::{
     collections::HashSet,
@@ -31,9 +34,9 @@ use std::{
 use tokio::sync::Notify;
 
 /// Fed by the event filter of one SDK timeline, see [`Self::filter`].
-#[derive(Default)]
 pub(super) struct HandledEvents {
     recordings: Mutex<Vec<Weak<Recording>>>,
+    hides_unknown_msgtypes: bool,
 }
 
 #[derive(Default)]
@@ -48,6 +51,19 @@ pub(super) struct HandledEventsRecording {
 }
 
 impl HandledEvents {
+    /// Takes the current "Hide unknown events" setting.
+    pub(super) fn new() -> Self {
+        Self {
+            recordings: Mutex::default(),
+            hides_unknown_msgtypes: unknown_msgtypes::are_hidden(),
+        }
+    }
+
+    /// The setting the filter applies.
+    pub(super) fn hides_unknown_msgtypes(&self) -> bool {
+        self.hides_unknown_msgtypes
+    }
+
     /// The event filter to build the timeline with: [`shows_event`], which
     /// also records what it is asked about.
     pub(super) fn filter(
@@ -56,7 +72,7 @@ impl HandledEvents {
         let handled = self.clone();
         move |event, rules| {
             handled.record(event.event_id());
-            shows_event(event, rules)
+            shows_event(event, rules, handled.hides_unknown_msgtypes)
         }
     }
 
@@ -92,9 +108,15 @@ impl HandledEvents {
 }
 
 /// The SDK's filter hides messages whose `msgtype` it does not know, while
-/// the spec has clients show their `body` like `m.text`, as Element does.
-fn shows_event(event: &AnySyncTimelineEvent, rules: &RoomVersionRules) -> bool {
-    default_event_filter(event, rules) || is_unknown_type_message(event)
+/// the spec has clients show their `body` like `m.text`, as Element does;
+/// `hides_unknown_msgtypes` keeps the SDK's way.
+fn shows_event(
+    event: &AnySyncTimelineEvent,
+    rules: &RoomVersionRules,
+    hides_unknown_msgtypes: bool,
+) -> bool {
+    default_event_filter(event, rules)
+        || (!hides_unknown_msgtypes && is_unknown_type_message(event))
 }
 
 fn is_unknown_type_message(event: &AnySyncTimelineEvent) -> bool {

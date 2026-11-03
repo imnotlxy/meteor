@@ -243,6 +243,10 @@ class AppSettingsController extends ChangeNotifier {
     'animateMessageDeletion',
     defaultValue: true,
   );
+  static final _hideUnknownEvents = AppSetting<bool>.flag(
+    'hideUnknownEvents',
+    defaultValue: false,
+  );
   static final _emojiSkinTone = AppSetting<EmojiSkinTone>.choice(
     'emojiSkinTone',
     defaultValue: EmojiSkinTone.none,
@@ -289,6 +293,7 @@ class AppSettingsController extends ChangeNotifier {
     _sendMessageShortcut,
     _showDeletedMessages,
     _animateMessageDeletion,
+    _hideUnknownEvents,
     _emojiSkinTone,
     _shareOnlineStatus,
     _showMoreErrorMessages,
@@ -351,6 +356,11 @@ class AppSettingsController extends ChangeNotifier {
   /// Whether a deleted message crumbles away and its row resizes smoothly,
   /// instead of being replaced at once.
   bool get animateMessageDeletion => _get(_animateMessageDeletion);
+
+  /// Whether messages of a type Meteor does not know are left out, as the
+  /// Matrix SDK would, rather than shown by their text. Rust reads the saved
+  /// value too, for notifications resolved without the app running.
+  bool get hideUnknownEvents => _get(_hideUnknownEvents);
   EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
   bool get shareOnlineStatus => _get(_shareOnlineStatus);
   bool get showMoreErrorMessages => _get(_showMoreErrorMessages);
@@ -494,6 +504,9 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setAnimateMessageDeletion(bool animateMessageDeletion) =>
       _set(_animateMessageDeletion, animateMessageDeletion);
+
+  Future<void> setHideUnknownEvents(bool hideUnknownEvents) =>
+      _set(_hideUnknownEvents, hideUnknownEvents);
 
   Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) =>
       _set(_emojiSkinTone, emojiSkinTone);

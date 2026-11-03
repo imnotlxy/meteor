@@ -6,6 +6,7 @@ mod pagination;
 mod reconnect;
 #[cfg(test)]
 mod reconnect_tests;
+mod refilter;
 mod registry;
 mod reply_details;
 #[cfg(test)]
@@ -25,6 +26,7 @@ pub(super) use decryption::{
     retry_active_timeline_decryption, spawn_active_timeline_decryption_retry,
 };
 pub(super) use pagination::paginate_backwards_once;
+pub(super) use refilter::refilter_open_timelines;
 pub(super) use registry::{
     cached_last_message, cached_latest_event_id, clear_room_timelines, ensure_room_timeline,
     ensure_timeline, open_focused_event_ids, remove_room_timeline,

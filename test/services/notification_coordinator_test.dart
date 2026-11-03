@@ -397,6 +397,45 @@ void main() {
     ]);
   });
 
+  test(
+    'a latest message that unknown events being shown reveal does not notify',
+    () async {
+      await receive(
+        _room(
+          unread: 1,
+          mentions: 0,
+          body: 'one',
+          eventId: r'$one',
+          timestamp: 1,
+        ),
+      );
+      coordinator.rebaseline();
+      await receive(
+        _room(
+          unread: 1,
+          mentions: 0,
+          body: 'Sunny',
+          eventId: r'$weather',
+          timestamp: 2,
+        ),
+      );
+      await receive(
+        _room(
+          unread: 2,
+          mentions: 0,
+          body: 'two',
+          eventId: r'$two',
+          timestamp: 3,
+        ),
+      );
+
+      expect(notifications.shown.map((message) => message.body), [
+        'tpl2: one',
+        'tpl2: two',
+      ]);
+    },
+  );
+
   test('an edit standing in for an unread message does not notify', () async {
     await receive(
       _room(

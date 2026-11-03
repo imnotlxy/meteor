@@ -1679,6 +1679,17 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save deletion animation setting';
 
   @override
+  String get settingsHideUnknownEvents => 'Hide unknown events';
+
+  @override
+  String get settingsHideUnknownEventsDescription =>
+      'Leave out messages of types Meteor does not know instead of showing their text';
+
+  @override
+  String get settingsHideUnknownEventsSaveFailed =>
+      'Could not save unknown events setting';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override
@@ -6888,6 +6899,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsAnimateMessageDeletionSaveFailed => '无法保存删除消息动画设置';
+
+  @override
+  String get settingsHideUnknownEvents => '隐藏未知事件';
+
+  @override
+  String get settingsHideUnknownEventsDescription =>
+      '不显示 Meteor 不认识的消息类型，而不是显示其文字';
+
+  @override
+  String get settingsHideUnknownEventsSaveFailed => '无法保存未知事件设置';
 
   @override
   String get settingsPrivacy => '隐私';

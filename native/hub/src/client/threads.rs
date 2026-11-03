@@ -4,7 +4,8 @@ use super::room_lookup::known_room;
 use super::{
     message_content::{MediaPreviewHints, room_preview_from_msgtype},
     session::current_client,
-    timeline_projection::thread_event_preview,
+    timeline_projection::{is_hidden_content, thread_event_preview},
+    unknown_msgtypes,
 };
 use crate::dto::{MessagePreviewData, RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
 use crate::error::{HubError, HubResult};
@@ -70,7 +71,18 @@ pub async fn room_threads(room_id: &str, load_more: bool) -> HubResult<RoomThrea
     };
     // Filling in missing replies goes to the network, which the next request
     // need not wait for.
-    let threads = join_all(items.into_iter().map(|item| room_thread_data(&room, item))).await;
+    let threads = join_all(
+        items
+            .into_iter()
+            .filter(|item| {
+                item.root_event
+                    .content
+                    .as_ref()
+                    .is_none_or(|content| !is_hidden_content(content))
+            })
+            .map(|item| room_thread_data(&room, item)),
+    )
+    .await;
     Ok(RoomThreadsPageData {
         threads,
         end_reached,
@@ -113,6 +125,7 @@ async fn room_thread_list(room: &Room) -> Arc<RoomThreadList> {
 
 async fn room_thread_data(room: &Room, item: ThreadListItem) -> RoomThreadData {
     let latest_reply = match &item.latest_event {
+        Some(event) if event.content.as_ref().is_some_and(is_hidden_content) => None,
         Some(event) => Some(thread_list_event_preview(event)),
         None if item.num_replies > 0 => fetch_latest_reply(room, &item.root_event.event_id).await,
         None => None,
@@ -146,7 +159,19 @@ async fn fetch_latest_reply(
     };
     let relations = room.relations(root_event_id.clone(), options).await.ok()?;
     let event = relations.chunk.into_iter().next()?;
+    if is_hidden_event(&event) {
+        return None;
+    }
     timeline_event_preview(room, &event).await
+}
+
+fn is_hidden_event(event: &TimelineEvent) -> bool {
+    matches!(
+        event.raw().deserialize(),
+        Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+            SyncMessageLikeEvent::Original(message),
+        ))) if unknown_msgtypes::hides(&message.content.msgtype)
+    )
 }
 
 /// One-line preview of an event loaded outside a timeline.

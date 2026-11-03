@@ -65,7 +65,7 @@ impl BuiltTimeline {
     ) -> Result<Self, matrix_sdk_ui::timeline::Error> {
         // Taken first: building loads the queued local echoes.
         let local_echoes = LocalEchoLease::acquire(room_id);
-        let handled_events = Arc::new(HandledEvents::default());
+        let handled_events = Arc::new(HandledEvents::new());
         let timeline = builder
             .event_filter(handled_events.filter())
             .build()

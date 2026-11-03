@@ -566,6 +566,17 @@ class _GeneralSettingsPage extends StatelessWidget {
                   (l10n) => l10n.settingsAnimateMessageDeletionSaveFailed,
                 ),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.extension_off_outlined),
+                title: Text(l10n.settingsHideUnknownEvents),
+                subtitle: Text(l10n.settingsHideUnknownEventsDescription),
+                value: settings.hideUnknownEvents,
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setHideUnknownEvents(value),
+                  (l10n) => l10n.settingsHideUnknownEventsSaveFailed,
+                ),
+              ),
               _EmojiSkinToneSetting(
                 selected: settings.emojiSkinTone,
                 onSelected: (tone) => _saveSetting(

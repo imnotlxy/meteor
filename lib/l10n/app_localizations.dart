@@ -2715,6 +2715,24 @@ abstract class AppLocalizations {
   /// **'Could not save deletion animation setting'**
   String get settingsAnimateMessageDeletionSaveFailed;
 
+  /// No description provided for @settingsHideUnknownEvents.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide unknown events'**
+  String get settingsHideUnknownEvents;
+
+  /// No description provided for @settingsHideUnknownEventsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave out messages of types Meteor does not know instead of showing their text'**
+  String get settingsHideUnknownEventsDescription;
+
+  /// No description provided for @settingsHideUnknownEventsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save unknown events setting'**
+  String get settingsHideUnknownEventsSaveFailed;
+
   /// No description provided for @settingsPrivacy.
   ///
   /// In en, this message translates to:

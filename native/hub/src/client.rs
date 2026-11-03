@@ -75,6 +75,7 @@ mod transfer_tests;
 mod transfers;
 mod typing;
 mod uiaa;
+mod unknown_msgtypes;
 mod unread_marks;
 mod verification;
 mod verification_sync;
@@ -156,6 +157,7 @@ pub use timeline::{
 pub use timeline_queries::{cancel_message_search, load_room_media_page, search_room_messages};
 pub use transfers::{cancel_transfer, dismiss_transfer, list_transfers, retry_transfer};
 pub use typing::{all_typing_users, room_typing_users, send_typing_notice};
+pub use unknown_msgtypes::set_hide_unknown_events;
 pub use verification::{
     accept_sas_verification, cancel_sas_verification, confirm_sas_verification,
     current_verification_status, dismiss_sas_verification, enable_backup,

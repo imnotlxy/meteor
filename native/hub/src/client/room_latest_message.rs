@@ -12,6 +12,7 @@ use super::message_content::{
 };
 use super::room_events::{RoomEventDraft, sync_state_event};
 use super::timeline::cached_last_message;
+use super::unknown_msgtypes;
 use crate::dto::{MessagePreviewData, RoomMessageBriefData};
 use matrix_sdk::{
     Room, check_validity_of_replacement_events,
@@ -220,6 +221,10 @@ fn visible_event_from_sdk_latest(event: &TimelineEvent) -> Option<LatestVisibleE
         return Some(visible);
     }
     let (edited_event_id, edited_msgtype) = replacement_of(event)?;
+    // Edits keep the msgtype of their original, which is hidden as well.
+    if unknown_msgtypes::hides(&edited_msgtype) {
+        return None;
+    }
     Some(LatestVisibleEvent {
         event_id: Some(edited_event_id.to_string()),
         preview: LatestPreview::Message(room_preview_from_msgtype(
@@ -372,7 +377,9 @@ fn visible_room_message_content(
         Some(Relation::Thread(_)) => return None,
         _ => {}
     }
-    if matches!(message.content.msgtype, MessageType::VerificationRequest(_)) {
+    if matches!(message.content.msgtype, MessageType::VerificationRequest(_))
+        || unknown_msgtypes::hides(&message.content.msgtype)
+    {
         return None;
     }
 
@@ -418,6 +425,7 @@ mod tests {
     use crate::client::test_homeserver::{
         OWN_USER_ID, ROOM_ID, Requests, invited_client, routed_client_with_state, synced_client,
     };
+    use crate::client::unknown_msgtypes::set_hidden_for_tests;
     use crate::dto::{MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData};
     use matrix_sdk::{
         config::SyncSettings,
@@ -975,6 +983,31 @@ mod tests {
             }),
         );
         assert_eq!(preview(&weather), text_preview("Sunny"));
+    }
+
+    #[test]
+    fn hidden_unknown_msgtypes_leave_the_preview_to_the_message_before() {
+        let before = event_by(
+            "@bob:localhost",
+            "$before",
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "before" }),
+        );
+        let weather = event_by(
+            "@bob:localhost",
+            "$weather",
+            "m.room.message",
+            json!({ "msgtype": "org.example.weather", "body": "Sunny" }),
+        );
+        let newest_first = [weather, before];
+
+        let shown = scanned_preview(&newest_first);
+        set_hidden_for_tests(true);
+        let hidden = scanned_preview(&newest_first);
+        set_hidden_for_tests(false);
+
+        assert_eq!(shown, text_preview("Sunny"));
+        assert_eq!(hidden, text_preview("before"));
     }
 
     #[test]

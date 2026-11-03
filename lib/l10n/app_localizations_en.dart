@@ -1679,6 +1679,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save deletion animation setting';
 
   @override
+  String get settingsHideUnknownEvents => 'Hide unknown events';
+
+  @override
+  String get settingsHideUnknownEventsDescription =>
+      'Leave out messages of types Meteor does not know instead of showing their text';
+
+  @override
+  String get settingsHideUnknownEventsSaveFailed =>
+      'Could not save unknown events setting';
+
+  @override
   String get settingsPrivacy => 'Privacy';
 
   @override

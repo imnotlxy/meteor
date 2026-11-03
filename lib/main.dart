@@ -114,6 +114,7 @@ class _MainAppState extends State<MainApp> {
   late ThemeMode _themeMode;
   late Color _themeSeedColor;
   late bool _themeUsePureBackground;
+  late bool _hideUnknownEvents;
   late AppLanguage _language;
   late AppFonts _fonts;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -155,6 +156,8 @@ class _MainAppState extends State<MainApp> {
     _language = _settings.language;
     _fonts = widget.initialFonts;
     _settings.addListener(_handleAppearanceSettingsChanged);
+    _hideUnknownEvents = _settings.hideUnknownEvents;
+    _settings.addListener(_handleHideUnknownEventsChanged);
     unawaited(_pushManager.start());
     unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
@@ -190,7 +193,12 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription = HubEvents.verificationStatus.listen(
       _handleVerificationStatus,
     );
-    unawaited(Hub.configureStorage(widget.dataDir));
+    unawaited(
+      Hub.configureStorage(
+        widget.dataDir,
+        hideUnknownEvents: _hideUnknownEvents,
+      ),
+    );
   }
 
   @override
@@ -208,6 +216,7 @@ class _MainAppState extends State<MainApp> {
     _verificationFlowsNotifier.dispose();
     _pageDepthObserver.depth.dispose();
     _settings.removeListener(_handleAppearanceSettingsChanged);
+    _settings.removeListener(_handleHideUnknownEventsChanged);
     _settings.dispose();
     super.dispose();
   }
@@ -232,6 +241,16 @@ class _MainAppState extends State<MainApp> {
     setState(() {
       _authState = state;
     });
+  }
+
+  void _handleHideUnknownEventsChanged() {
+    final hideUnknownEvents = _settings.hideUnknownEvents;
+    if (_hideUnknownEvents == hideUnknownEvents) {
+      return;
+    }
+    _hideUnknownEvents = hideUnknownEvents;
+    _notificationCoordinator.rebaseline();
+    unawaited(Hub.setHideUnknownEvents(hideUnknownEvents));
   }
 
   void _handleAppearanceSettingsChanged() {

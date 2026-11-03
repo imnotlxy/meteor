@@ -138,6 +138,20 @@ void main() {
     expect(restored.animateMessageDeletion, isFalse);
   });
 
+  test('unknown events are shown by default and the choice persists', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.hideUnknownEvents, isFalse);
+
+    await settings.setHideUnknownEvents(true);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    // Rust reads this key for notifications resolved without the app.
+    expect(saved['hideUnknownEvents'], isTrue);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.hideUnknownEvents, isTrue);
+  });
   test('emoji skin tone defaults to yellow and is persisted', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);
     await settings.load();
@@ -548,6 +562,7 @@ void main() {
       'sendMessageShortcut': SendMessageShortcut.primaryModifierEnter,
       'showDeletedMessages': false,
       'animateMessageDeletion': false,
+      'hideUnknownEvents': true,
       'emojiSkinTone': EmojiSkinTone.dark,
       'shareOnlineStatus': false,
       'showMoreErrorMessages': true,

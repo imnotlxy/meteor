@@ -107,6 +107,13 @@ class NotificationCoordinator {
     unawaited(_notifications.requestPermission());
   }
 
+  /// Forgets each room's latest message, so the next summary of every room
+  /// is taken as it is rather than as news. Hiding or showing unknown events
+  /// changes which message is a room's latest, which is nothing new.
+  void rebaseline() {
+    _snapshots.clear();
+  }
+
   AppLocalizations get _l10n => appLocalizationsFor(_settings.language);
 
   void _applyNotificationLanguage() {

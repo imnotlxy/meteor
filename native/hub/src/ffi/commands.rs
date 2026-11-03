@@ -22,6 +22,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
     match name {
         "configure_storage" => {
             let a: StorageArgs = parse(args)?;
+            // Before the session is restored, so the first timelines and
+            // previews already follow it.
+            client::set_hide_unknown_events(a.hide_unknown_events).await;
             client::configure_app_data_dir(a.data_dir).await;
             unit()
         }
@@ -874,6 +877,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: UserPresencesArgs = parse(args)?;
             CommandOutput::json(&client::user_presences(a.user_ids).await?)
         }
+        "set_hide_unknown_events" => {
+            let a: HideUnknownEventsArgs = parse(args)?;
+            client::set_hide_unknown_events(a.hide).await;
+            unit()
+        }
         "set_own_presence" => {
             let a: SetOwnPresenceArgs = parse(args)?;
             client::set_own_presence(a.presence).await.unit()
@@ -1069,6 +1077,14 @@ fn optional_bytes(bytes: Option<Vec<u8>>) -> CommandOutput {
 #[serde(rename_all = "camelCase")]
 struct StorageArgs {
     data_dir: String,
+    #[serde(default)]
+    hide_unknown_events: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HideUnknownEventsArgs {
+    hide: bool,
 }
 
 #[derive(Deserialize)]

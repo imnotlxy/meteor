@@ -16,6 +16,7 @@ use super::{
         MediaSpoiler, forget_pending_media_spoiler, media_spoiler_from_event_json,
         pending_media_spoiler, spoiler_safe_body,
     },
+    unknown_msgtypes,
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
@@ -446,7 +447,9 @@ pub(super) fn sender_name_and_avatar(
 
 fn chat_thread_summary_data(summary: ThreadSummary) -> ChatThreadSummaryData {
     let latest_reply = match summary.latest_event {
-        TimelineDetails::Ready(event) => Some(embedded_event_preview(&event)),
+        TimelineDetails::Ready(event) if !is_hidden_content(&event.content) => {
+            Some(embedded_event_preview(&event))
+        }
         _ => None,
     };
     ChatThreadSummaryData {
@@ -478,6 +481,14 @@ fn embedded_event_preview(event: &EmbeddedEvent) -> ThreadEventPreviewData {
         Some(&event.content),
         event.timestamp.get().into(),
     )
+}
+
+/// A message the "Hide unknown events" setting keeps out of the timeline,
+/// and so out of what previews it elsewhere.
+pub(super) fn is_hidden_content(content: &TimelineItemContent) -> bool {
+    content
+        .as_message()
+        .is_some_and(|message| unknown_msgtypes::hides(message.msgtype()))
 }
 
 pub(super) fn thread_event_preview(

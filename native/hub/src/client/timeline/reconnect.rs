@@ -248,12 +248,45 @@ pub(super) fn rebuild_live_timeline(
     stale_timeline: Arc<Timeline>,
     shown: Vec<ChatMessageData>,
 ) -> BoxFuture<'static, ()> {
-    async move {
-        let target = TimelineTarget {
-            room_id: &room_id,
-            thread_root_event_id: thread_root_event_id.as_deref(),
+    rebuild_timeline(
+        OwnedTarget {
+            room_id,
+            thread_root_event_id,
             focused_event_id: None,
-        };
+        },
+        stale_timeline,
+        shown,
+    )
+}
+
+/// A [`TimelineTarget`] that outlives the command that named it.
+#[derive(Clone)]
+pub(super) struct OwnedTarget {
+    pub(super) room_id: String,
+    pub(super) thread_root_event_id: Option<String>,
+    pub(super) focused_event_id: Option<String>,
+}
+
+impl OwnedTarget {
+    fn target(&self) -> TimelineTarget<'_> {
+        TimelineTarget {
+            room_id: &self.room_id,
+            thread_root_event_id: self.thread_root_event_id.as_deref(),
+            focused_event_id: self.focused_event_id.as_deref(),
+        }
+    }
+}
+
+/// Replaces `stale_timeline` under `target`'s key with one built afresh, the
+/// way [`rebuild_live_timeline`] does; a focused timeline is loaded around its
+/// event again. Completes once the new timeline is in place.
+pub(super) fn rebuild_timeline(
+    owned_target: OwnedTarget,
+    stale_timeline: Arc<Timeline>,
+    shown: Vec<ChatMessageData>,
+) -> BoxFuture<'static, ()> {
+    async move {
+        let target = owned_target.target();
         let key = target.key();
         let Ok(client) = current_client().await else {
             return;
@@ -275,10 +308,9 @@ pub(super) fn rebuild_live_timeline(
             ) {
                 return;
             }
-            let creation = recreate_live_timeline(
+            let creation = recreate_timeline(
                 client.clone(),
-                room_id.clone(),
-                thread_root_event_id.clone(),
+                owned_target.clone(),
                 shown,
                 cancelled.clone(),
             )
@@ -297,7 +329,12 @@ pub(super) fn rebuild_live_timeline(
         };
         let result = creation.await;
         match settle_creation(&key, &client, &cancelled, result).await {
-            Ok(rebuilt) => fill_carried_history(&key, &rebuilt).await,
+            // Returns once the rebuilt timeline is in place, which whoever
+            // waits for the rebuild relies on; loading back what it carries
+            // may take until the network is back.
+            Ok(rebuilt) => {
+                tokio::spawn(async move { fill_carried_history(&key, &rebuilt).await });
+            }
             // Dart learns that what it paginated no longer holds; its next
             // page opens the timeline afresh.
             Err(_) if !cancelled.is_cancelled() => {
@@ -317,19 +354,14 @@ struct ShownHistory {
 
 static REBUILT_TIMELINES: AtomicU64 = AtomicU64::new(0);
 
-async fn recreate_live_timeline(
+async fn recreate_timeline(
     client: Arc<Client>,
-    room_id: String,
-    thread_root_event_id: Option<String>,
+    owned_target: OwnedTarget,
     shown: ShownHistory,
     cancelled: Arc<CancellationToken>,
 ) -> HubResult<Arc<RoomTimelineState>> {
-    let target = TimelineTarget {
-        room_id: &room_id,
-        thread_root_event_id: thread_root_event_id.as_deref(),
-        focused_event_id: None,
-    };
-    let room = known_room(&client, &room_id)?;
+    let target = owned_target.target();
+    let room = known_room(&client, target.room_id)?;
     // Followed from before the build, so a clear right after it rebuilds
     // again instead of slipping past both timelines.
     let clears = subscribe_to_event_cache_clears(&room, target).await;

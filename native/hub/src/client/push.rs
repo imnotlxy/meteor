@@ -14,6 +14,7 @@ use super::message_content::{
 use super::room_events::{RoomEventDraft, sync_state_event};
 use super::rooms::{known_room_name, room_identity};
 use super::session::{build_standalone_client, current_client, running_client};
+use super::unknown_msgtypes;
 use crate::dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use crate::error::{HubError, HubResult};
 use crate::ffi::runtime;
@@ -140,7 +141,13 @@ pub fn fetch_push_notification_blocking(
         return fetch_in_process(client, data_dir, parsed_room_id, parsed_event_id);
     }
 
-    fetch_standalone(data_dir, parsed_room_id, parsed_event_id)
+    let hides_unknown_msgtypes = unknown_msgtypes::hidden_in_settings_file(data_dir);
+    fetch_standalone(
+        data_dir,
+        parsed_room_id,
+        parsed_event_id,
+        hides_unknown_msgtypes,
+    )
 }
 
 fn fetch_in_process(
@@ -157,7 +164,13 @@ fn fetch_in_process(
     let task_event_id = event_id.clone();
     let task_data_dir = data_dir.to_path_buf();
     let fetch = async move {
-        let mut result = fetch_with_client(&client, &task_room_id, &task_event_id).await;
+        let mut result = fetch_with_client(
+            &client,
+            &task_room_id,
+            &task_event_id,
+            unknown_msgtypes::are_hidden(),
+        )
+        .await;
         if let Ok(data) = &mut result {
             attach_room_avatar(&client, &task_data_dir, data).await;
         }
@@ -199,6 +212,7 @@ fn fetch_standalone(
     data_dir: &Path,
     room_id: OwnedRoomId,
     event_id: OwnedEventId,
+    hides_unknown_msgtypes: bool,
 ) -> PushNotificationData {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -210,7 +224,7 @@ fn fetch_standalone(
     let result = rt.block_on(async {
         tokio::time::timeout(
             STANDALONE_TIMEOUT,
-            fetch_with_standalone_client(data_dir, &room_id, &event_id),
+            fetch_with_standalone_client(data_dir, &room_id, &event_id, hides_unknown_msgtypes),
         )
         .await
         .unwrap_or_else(|_| Err("Timed out fetching event".to_owned()))
@@ -225,13 +239,21 @@ async fn fetch_with_standalone_client(
     data_dir: &Path,
     room_id: &RoomId,
     event_id: &EventId,
+    hides_unknown_msgtypes: bool,
 ) -> Result<PushNotificationData, String> {
     let client = build_standalone_client(data_dir, STANDALONE_LOCK_HOLDER, room_id).await?;
     let notification_client =
         NotificationClient::new(client.clone(), NotificationProcessSetup::MultipleProcesses)
             .await
             .map_err(|e| format!("Failed to create notification client: {e}"))?;
-    let mut data = notification_data(&client, &notification_client, room_id, event_id).await?;
+    let mut data = notification_data(
+        &client,
+        &notification_client,
+        room_id,
+        event_id,
+        hides_unknown_msgtypes,
+    )
+    .await?;
     attach_room_avatar(&client, data_dir, &mut data).await;
     Ok(data)
 }
@@ -241,6 +263,7 @@ async fn notification_data(
     notification_client: &NotificationClient,
     room_id: &RoomId,
     event_id: &EventId,
+    hides_unknown_msgtypes: bool,
 ) -> Result<PushNotificationData, String> {
     let status = match notification_client
         .get_notification(room_id, event_id)
@@ -261,7 +284,13 @@ async fn notification_data(
                 .user_id()
                 .map(ToString::to_string)
                 .unwrap_or_default();
-            let mut data = notification_item_to_data(*item, room_id, event_id, &own_user_id);
+            let mut data = notification_item_to_data(
+                *item,
+                room_id,
+                event_id,
+                &own_user_id,
+                hides_unknown_msgtypes,
+            );
             // The parent client only holds the state loaded at startup; the
             // notification client keeps its own store and has just synced
             // the room. Without that sync, the `/context` fallback built the
@@ -291,11 +320,13 @@ fn notification_item_to_data(
     room_id: &RoomId,
     event_id: &EventId,
     own_user_id: &str,
+    hides_unknown_msgtypes: bool,
 ) -> PushNotificationData {
     let (sender_id, preview) = match &item.event {
-        NotificationEvent::Timeline(event) => {
-            (event.sender().to_string(), describe_timeline_event(event))
-        }
+        NotificationEvent::Timeline(event) => (
+            event.sender().to_string(),
+            describe_timeline_event(event, hides_unknown_msgtypes),
+        ),
         NotificationEvent::Invite(event) => (
             event.sender.to_string(),
             Some(PreviewDraft::Ready(MessagePreviewData::Invitation)),
@@ -338,6 +369,7 @@ async fn fetch_with_client(
     client: &Client,
     room_id: &RoomId,
     event_id: &EventId,
+    hides_unknown_msgtypes: bool,
 ) -> Result<PushNotificationData, String> {
     let Some(room) = client.get_room(room_id) else {
         return Ok(PushNotificationData::empty(
@@ -414,7 +446,7 @@ async fn fetch_with_client(
             .map_err(|e| format!("Invalid decrypted event: {e}"))?;
         (
             Some(parsed.sender().to_string()),
-            describe_timeline_event(&parsed),
+            describe_timeline_event(&parsed, hides_unknown_msgtypes),
         )
     };
     let Some(preview) = preview else {
@@ -589,11 +621,21 @@ impl PreviewDraft {
 
 /// Preview for a notification event, mirroring the room list preview so the
 /// notification and the room list agree. `None` means the event has no
-/// user-visible representation and should not be shown.
-fn describe_timeline_event(event: &AnySyncTimelineEvent) -> Option<PreviewDraft> {
+/// user-visible representation and should not be shown, like a message the
+/// timeline hides with `hides_unknown_msgtypes`.
+fn describe_timeline_event(
+    event: &AnySyncTimelineEvent,
+    hides_unknown_msgtypes: bool,
+) -> Option<PreviewDraft> {
     let preview = match event {
         AnySyncTimelineEvent::MessageLike(message_like) => match message_like {
             AnySyncMessageLikeEvent::RoomMessage(SyncRoomMessageEvent::Original(message)) => {
+                if unknown_msgtypes::hides_msgtype(
+                    &message.content.msgtype,
+                    hides_unknown_msgtypes,
+                ) {
+                    return None;
+                }
                 room_preview_from_msgtype(
                     &message.content.msgtype,
                     false,
@@ -627,7 +669,7 @@ mod tests {
     use super::{fetch_with_client, notification_data, wait_on_runtime};
     use crate::client::rooms::room_identity;
     use crate::client::test_homeserver::{OWN_USER_ID, direct_chat_client};
-    use crate::dto::PushNotificationStatus;
+    use crate::dto::{MessagePreviewData, PushNotificationStatus};
     use matrix_sdk::{
         ruma::{event_id, room_id},
         sliding_sync::Version as SlidingSyncVersion,
@@ -708,7 +750,7 @@ mod tests {
             panic!("the synced room is missing");
         };
 
-        let data = match fetch_with_client(&client, room_id, event_id!("$hello")).await {
+        let data = match fetch_with_client(&client, room_id, event_id!("$hello"), false).await {
             Ok(data) => data,
             Err(error) => panic!("fetching the push failed: {error}"),
         };
@@ -719,6 +761,44 @@ mod tests {
         assert_eq!(data.room_avatar_url.as_deref(), Some("mxc://localhost/bob"));
         assert_eq!(data.room_avatar_url, listed.avatar_url);
         assert_eq!(data.room_name, Some(listed.name));
+    }
+
+    #[tokio::test]
+    async fn a_push_for_an_unknown_msgtype_is_filtered_out_while_those_are_hidden() {
+        let weather = json!({
+            "type": "m.room.message",
+            "sender": BOB,
+            "event_id": "$weather",
+            "origin_server_ts": 4,
+            "content": { "msgtype": "org.example.weather", "body": "Sunny" },
+        });
+        let client = direct_chat_client(
+            DIRECT_ROOM_ID,
+            BOB,
+            vec![bob_member("$bob-member", "Bob", "mxc://localhost/bob")],
+            vec![weather],
+            None,
+        )
+        .await;
+        let room_id = room_id!("!direct-push:localhost");
+        let fetch = |hidden| fetch_with_client(&client, room_id, event_id!("$weather"), hidden);
+
+        let shown = match fetch(false).await {
+            Ok(data) => data,
+            Err(error) => panic!("fetching the push failed: {error}"),
+        };
+        let hidden = match fetch(true).await {
+            Ok(data) => data,
+            Err(error) => panic!("fetching the push failed: {error}"),
+        };
+
+        assert!(matches!(shown.status, PushNotificationStatus::Event));
+        assert!(matches!(
+            shown.preview,
+            Some(MessagePreviewData::Text { ref body, .. }) if body == "Sunny"
+        ));
+        assert!(matches!(hidden.status, PushNotificationStatus::FilteredOut));
+        assert!(hidden.preview.is_none());
     }
 
     fn bob_member(event_id: &str, displayname: &str, avatar_url: &str) -> Value {
@@ -797,6 +877,7 @@ mod tests {
             &notification_client,
             room_id!("!direct-push:localhost"),
             event_id!("$renamed"),
+            false,
         )
         .await
         {
