@@ -2,8 +2,6 @@
 
 part of 'chat_room_page.dart';
 
-typedef _MessageAudioChangeListener = void Function();
-
 /// Local copies of audio messages, which Rust downloads, decrypts and keeps
 /// in its media cache. Only their paths are held here; what plays one holds
 /// a lease on it, which keeps the cache from evicting it meanwhile.
@@ -16,8 +14,7 @@ class _MessageAudioRepository {
   final Map<String, String> _paths = <String, String>{};
   final Map<String, DateTime> _pendingAtByKey = <String, DateTime>{};
   final Map<String, DateTime> _failedAtByKey = <String, DateTime>{};
-  final Map<String, Set<_MessageAudioChangeListener>> _listeners =
-      <String, Set<_MessageAudioChangeListener>>{};
+  final KeyedListeners _listeners = KeyedListeners();
 
   _MessageAudioRepository._();
 
@@ -90,22 +87,8 @@ class _MessageAudioRepository {
     return _failedAtByKey.containsKey(key);
   }
 
-  _MessageAudioSubscription watch(
-    String key,
-    _MessageAudioChangeListener listener,
-  ) {
-    (_listeners[key] ??= <_MessageAudioChangeListener>{}).add(listener);
-    return _MessageAudioSubscription(() {
-      final listeners = _listeners[key];
-      if (listeners == null) {
-        return;
-      }
-      listeners.remove(listener);
-      if (listeners.isEmpty) {
-        _listeners.remove(key);
-      }
-    });
-  }
+  KeyedSubscription watch(String key, VoidCallback listener) =>
+      _listeners.watch(key, listener);
 
   void preload({required String roomId, required ChatMessage message}) {
     final audioSource = message.audioSource;
@@ -149,7 +132,7 @@ class _MessageAudioRepository {
     _failedAtByKey.remove(key);
     _pendingAtByKey[key] = now;
     _schedulePendingTimeout(key, now);
-    _notify(key);
+    _listeners.notify(key);
     final session = AccountSession.current;
 
     String? path;
@@ -181,7 +164,7 @@ class _MessageAudioRepository {
       _failedAtByKey[key] = DateTime.now();
     }
 
-    _notify(key);
+    _listeners.notify(key);
   }
 
   void _schedulePendingTimeout(String key, DateTime pendingAt) {
@@ -192,29 +175,8 @@ class _MessageAudioRepository {
 
       _pendingAtByKey.remove(key);
       _failedAtByKey[key] = DateTime.now();
-      _notify(key);
+      _listeners.notify(key);
     });
-  }
-
-  void _notify(String key) {
-    final listeners = _listeners[key];
-    if (listeners == null || listeners.isEmpty) {
-      return;
-    }
-
-    for (final listener in List<_MessageAudioChangeListener>.of(listeners)) {
-      listener();
-    }
-  }
-}
-
-class _MessageAudioSubscription {
-  final VoidCallback _cancel;
-
-  _MessageAudioSubscription(this._cancel);
-
-  void cancel() {
-    _cancel();
   }
 }
 

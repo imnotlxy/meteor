@@ -69,6 +69,7 @@ import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
 import 'package:meteor/services/formatting/message_html.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';

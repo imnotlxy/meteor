@@ -1,11 +1,5 @@
 part of 'chat_room_page.dart';
 
-typedef _MessageAudioTranscriptionChangeListener = void Function();
-
-typedef _MessageAudioTranscriptionGlobalChangeListener = void Function(
-  String transcriptionKey,
-);
-
 enum _AudioTranscriptionStatus { idle, loading, success, error }
 
 /// What a loading or failed transcription tells the user; resolved to text
@@ -89,10 +83,7 @@ class _MessageAudioTranscriptionRepository {
 
   final Map<String, _AudioTranscriptionSnapshot> _snapshots =
       <String, _AudioTranscriptionSnapshot>{};
-  final Map<String, Set<_MessageAudioTranscriptionChangeListener>> _listeners =
-      <String, Set<_MessageAudioTranscriptionChangeListener>>{};
-  final Set<_MessageAudioTranscriptionGlobalChangeListener> _globalListeners =
-      <_MessageAudioTranscriptionGlobalChangeListener>{};
+  final KeyedListeners _listeners = KeyedListeners();
   final Set<String> _activeRequests = <String>{};
 
   _MessageAudioTranscriptionRepository._();
@@ -108,36 +99,12 @@ class _MessageAudioTranscriptionRepository {
     return _snapshots[key] ?? _AudioTranscriptionSnapshot.idle;
   }
 
-  void addGlobalListener(
-    _MessageAudioTranscriptionGlobalChangeListener listener,
-  ) {
-    _globalListeners.add(listener);
-  }
+  /// Hears of every transcription change, told whose.
+  KeyedSubscription watchEveryKey(void Function(String key) listener) =>
+      _listeners.watchEveryKey(listener);
 
-  void removeGlobalListener(
-    _MessageAudioTranscriptionGlobalChangeListener listener,
-  ) {
-    _globalListeners.remove(listener);
-  }
-
-  _MessageAudioSubscription watch(
-    String key,
-    _MessageAudioTranscriptionChangeListener listener,
-  ) {
-    (_listeners[key] ??= <_MessageAudioTranscriptionChangeListener>{}).add(
-      listener,
-    );
-    return _MessageAudioSubscription(() {
-      final listeners = _listeners[key];
-      if (listeners == null) {
-        return;
-      }
-      listeners.remove(listener);
-      if (listeners.isEmpty) {
-        _listeners.remove(key);
-      }
-    });
-  }
+  KeyedSubscription watch(String key, VoidCallback listener) =>
+      _listeners.watch(key, listener);
 
   Future<void> transcribe({
     required String roomId,
@@ -268,7 +235,7 @@ class _MessageAudioTranscriptionRepository {
     final repository = _MessageAudioRepository.instance;
 
     final completer = Completer<void>();
-    late final _MessageAudioSubscription subscription;
+    late final KeyedSubscription subscription;
     subscription = repository.watch(key, () {
       final path = repository.cachedPathFor(key);
       if (path != null && !completer.isCompleted) {
@@ -313,28 +280,6 @@ class _MessageAudioTranscriptionRepository {
 
   void _setSnapshot(String key, _AudioTranscriptionSnapshot snapshot) {
     _snapshots[key] = snapshot;
-    _notify(key);
-  }
-
-  void _notify(String key) {
-    final listeners = _listeners[key];
-    if (listeners != null && listeners.isNotEmpty) {
-      for (final listener in List<_MessageAudioTranscriptionChangeListener>.of(
-        listeners,
-      )) {
-        listener();
-      }
-    }
-
-    if (_globalListeners.isEmpty) {
-      return;
-    }
-
-    for (final listener
-        in List<_MessageAudioTranscriptionGlobalChangeListener>.of(
-          _globalListeners,
-        )) {
-      listener(key);
-    }
+    _listeners.notify(key);
   }
 }

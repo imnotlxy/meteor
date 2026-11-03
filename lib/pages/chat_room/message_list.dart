@@ -117,6 +117,7 @@ class _MessageListState extends State<_MessageList> {
   );
 
   final _HistoryGeometry _geometry = _HistoryGeometry();
+  late final KeyedSubscription _transcriptionChanges;
   final _HistoryExtentEstimator _extentEstimator = _HistoryExtentEstimator();
   // Scroll-driven materialization changes only rebuild the viewport subtree
   // (via this notifier), never the LayoutBuilder/Scrollable above it.
@@ -314,9 +315,8 @@ class _MessageListState extends State<_MessageList> {
   void initState() {
     super.initState();
     _geometry.addListener(_handleGeometryChanged);
-    _MessageAudioTranscriptionRepository.instance.addGlobalListener(
-      _handleTranscriptionLayoutChanged,
-    );
+    _transcriptionChanges = _MessageAudioTranscriptionRepository.instance
+        .watchEveryKey(_handleTranscriptionLayoutChanged);
   }
 
   @override
@@ -341,9 +341,7 @@ class _MessageListState extends State<_MessageList> {
   void dispose() {
     _viewportOffset?.removeListener(_handleViewportOffsetChanged);
     _geometry.removeListener(_handleGeometryChanged);
-    _MessageAudioTranscriptionRepository.instance.removeGlobalListener(
-      _handleTranscriptionLayoutChanged,
-    );
+    _transcriptionChanges.cancel();
     _geometry.dispose();
     _materializedRevision.dispose();
     jumpHighlight.dispose();

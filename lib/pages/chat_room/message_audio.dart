@@ -105,7 +105,7 @@ class _AudioTranscriptionContentState
   static final _MessageAudioTranscriptionRepository _repository =
       _MessageAudioTranscriptionRepository.instance;
 
-  _MessageAudioSubscription? _subscription;
+  KeyedSubscription? _subscription;
   String? _activeKey;
   _AudioTranscriptionSnapshot _snapshot = _AudioTranscriptionSnapshot.idle;
 
@@ -257,7 +257,7 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
   static _MessageAudioPlaybackController get _playback =>
       _MessageAudioPlaybackController.instance;
 
-  _MessageAudioSubscription? _subscription;
+  KeyedSubscription? _subscription;
   late final _MessageAudioPlaybackController _listenedPlayback;
   late _AudioPlaybackSnapshot _playbackSnapshot;
   String? _activeKey;
