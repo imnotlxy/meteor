@@ -394,36 +394,46 @@ class _MessageBubble extends StatelessWidget {
                       ),
                     Flexible(
                       child: Builder(
-                        builder: (bubbleContext) => GestureDetector(
-                          onTap: message.hasUnsentActions
-                              ? () => _showUnsentMessageActions(context)
-                              : null,
-                          onLongPressStart: (details) => _showContextMenu(
-                            bubbleContext,
-                            details.globalPosition,
-                            fromPointer: false,
-                          ),
-                          onSecondaryTapDown: (details) => _showContextMenu(
-                            bubbleContext,
-                            details.globalPosition,
-                            fromPointer: true,
-                          ),
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: maxBubbleWidth,
+                        // A raw pointer listener rather than a secondary tap
+                        // gesture: on desktop the selectable message text
+                        // claims secondary taps in the gesture arena, so a
+                        // right click there never reached the bubble.
+                        builder: (bubbleContext) => Listener(
+                          onPointerDown: (event) {
+                            if (event.buttons & kSecondaryButton != 0) {
+                              _showContextMenu(
+                                bubbleContext,
+                                event.position,
+                                fromPointer: true,
+                              );
+                            }
+                          },
+                          child: GestureDetector(
+                            onTap: message.hasUnsentActions
+                                ? () => _showUnsentMessageActions(context)
+                                : null,
+                            onLongPressStart: (details) => _showContextMenu(
+                              bubbleContext,
+                              details.globalPosition,
+                              fromPointer: false,
                             ),
-                            child: Container(
-                              padding: bubblePadding,
-                              decoration: isBareSticker
-                                  ? null
-                                  : BoxDecoration(
-                                      color: bubbleColor,
-                                      borderRadius: _bubbleRadius(),
-                                    ),
-                              clipBehavior: isBareSticker
-                                  ? Clip.none
-                                  : Clip.antiAlias,
-                              child: bubbleContent,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: maxBubbleWidth,
+                              ),
+                              child: Container(
+                                padding: bubblePadding,
+                                decoration: isBareSticker
+                                    ? null
+                                    : BoxDecoration(
+                                        color: bubbleColor,
+                                        borderRadius: _bubbleRadius(),
+                                      ),
+                                clipBehavior: isBareSticker
+                                    ? Clip.none
+                                    : Clip.antiAlias,
+                                child: bubbleContent,
+                              ),
                             ),
                           ),
                         ),
