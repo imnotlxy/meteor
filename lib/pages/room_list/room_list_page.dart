@@ -75,12 +75,17 @@ class _RoomListPageState extends State<RoomListPage>
   List<RoomSummary>? _sortedRoomsSource;
   List<RoomSummary> _sortedRooms = const [];
   final Set<String> _pendingInviteRoomIds = <String>{};
-  final Set<String> _pendingLeaveRoomIds = <String>{};
+
+  /// Listenable so the single-pane room route, built once by its route,
+  /// shows the pending state too.
+  final ValueNotifier<Set<String>> _pendingLeaveRoomIds = ValueNotifier(
+    const {},
+  );
   final Set<String> _pendingPinRoomIds = <String>{};
   final Set<String> _pendingDirectRoomIds = <String>{};
   final Set<String> _pendingMuteRoomIds = <String>{};
   final Set<String> _pendingMarkUnreadRoomIds = <String>{};
-  final Set<String> _leaveRoomRoutePopIds = <String>{};
+  final Map<String, Route<Object?>> _leaveRoomRoutesToPop = {};
   final Map<String, bool> _pinOverrides = <String, bool>{};
   final Map<String, bool> _directOverrides = <String, bool>{};
   final Map<String, RoomNotificationMode> _notificationModeOverrides =
@@ -198,6 +203,7 @@ class _RoomListPageState extends State<RoomListPage>
     _roomListScrollController.dispose();
     _searchDebounceTimer?.cancel();
     _searchController.dispose();
+    _pendingLeaveRoomIds.dispose();
     super.dispose();
   }
 
@@ -354,7 +360,9 @@ class _RoomListPageState extends State<RoomListPage>
         onBack: _closeSinglePaneInlineRoom,
         onLeaveRoom: ({bool confirmed = false}) =>
             _leaveRoom(selectedRoom, confirmed: confirmed),
-        isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
+        isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(
+          selectedRoom.id,
+        ),
       ),
     );
   }
@@ -544,7 +552,7 @@ class _RoomListPageState extends State<RoomListPage>
       focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
       onLeaveRoom: ({bool confirmed = false}) =>
           _leaveRoom(selectedRoom, confirmed: confirmed),
-      isLeaveRoomPending: _pendingLeaveRoomIds.contains(selectedRoom.id),
+      isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(selectedRoom.id),
     );
   }
 
@@ -623,7 +631,7 @@ class _RoomListPageState extends State<RoomListPage>
             onLeaveRoom: room.isInvited ? null : () => _leaveRoom(room),
             onReportRoom: room.isInvited ? null : () => _reportRoom(room),
             isInviteActionPending: _pendingInviteRoomIds.contains(room.id),
-            isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
+            isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(room.id),
             isPinActionPending: _pendingPinRoomIds.contains(room.id),
             isDirectActionPending: _pendingDirectRoomIds.contains(room.id),
             isMuteActionPending: _pendingMuteRoomIds.contains(room.id),
@@ -714,9 +722,9 @@ class _RoomListPageState extends State<RoomListPage>
   Future<void> _leaveRoom(
     RoomSummary room, {
     bool confirmed = false,
-    bool popRoomRouteOnSuccess = false,
+    Route<Object?>? roomRouteToPop,
   }) async {
-    if (_pendingLeaveRoomIds.contains(room.id)) {
+    if (_pendingLeaveRoomIds.value.contains(room.id)) {
       return;
     }
 
@@ -728,9 +736,9 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     setState(() {
-      _pendingLeaveRoomIds.add(room.id);
-      if (popRoomRouteOnSuccess) {
-        _leaveRoomRoutePopIds.add(room.id);
+      _pendingLeaveRoomIds.value = {..._pendingLeaveRoomIds.value, room.id};
+      if (roomRouteToPop != null) {
+        _leaveRoomRoutesToPop[room.id] = roomRouteToPop;
       }
     });
     HubException? error;
@@ -1048,24 +1056,28 @@ class _RoomListPageState extends State<RoomListPage>
     final route = _activeRoomRoute = MaterialPageRoute<void>(
       builder: (routeContext) => _ShortcutScope(
         actions: _chatShortcutActions(() => _shortcutTargetOf(chatRoomKey)),
-        child: ChatRoomPage(
-          key: chatRoomKey,
-          roomId: room.id,
-          roomName: room.name,
-          initialJumpEventId: initialJumpEventId,
-          directUserId: room.directUserId,
-          successor: room.successor,
-          predecessor: room.predecessor,
-          timelineFactory: widget.timelineFactory,
-          focusComposerOnOpen: focusComposerOnOpen,
-          onBack: () => Navigator.of(routeContext).pop(),
-          onEnterTwoPane: () => _moveRoomRouteToTwoPane(room.id, routeContext),
-          onLeaveRoom: ({bool confirmed = false}) => _leaveRoom(
-            room,
-            confirmed: confirmed,
-            popRoomRouteOnSuccess: true,
+        child: ValueListenableBuilder(
+          valueListenable: _pendingLeaveRoomIds,
+          builder: (context, pendingLeaveRoomIds, _) => ChatRoomPage(
+            key: chatRoomKey,
+            roomId: room.id,
+            roomName: room.name,
+            initialJumpEventId: initialJumpEventId,
+            directUserId: room.directUserId,
+            successor: room.successor,
+            predecessor: room.predecessor,
+            timelineFactory: widget.timelineFactory,
+            focusComposerOnOpen: focusComposerOnOpen,
+            onBack: () => Navigator.of(routeContext).pop(),
+            onEnterTwoPane: () =>
+                _moveRoomRouteToTwoPane(room.id, routeContext),
+            onLeaveRoom: ({bool confirmed = false}) => _leaveRoom(
+              room,
+              confirmed: confirmed,
+              roomRouteToPop: ModalRoute.of(routeContext),
+            ),
+            isLeaveRoomPending: pendingLeaveRoomIds.contains(room.id),
           ),
-          isLeaveRoomPending: _pendingLeaveRoomIds.contains(room.id),
         ),
       ),
     );
@@ -1408,10 +1420,10 @@ class _RoomListPageState extends State<RoomListPage>
 
     final success = error == null;
     final wasSelectedRoom = _selectedRoomId == roomId;
-    final shouldPopRoomRoute = _leaveRoomRoutePopIds.contains(roomId);
+    final roomRouteToPop = _leaveRoomRoutesToPop.remove(roomId);
     setState(() {
-      _pendingLeaveRoomIds.remove(roomId);
-      _leaveRoomRoutePopIds.remove(roomId);
+      _pendingLeaveRoomIds.value = {..._pendingLeaveRoomIds.value}
+        ..remove(roomId);
       if (success) {
         _pinOverrides.remove(roomId);
         _pendingPinRoomIds.remove(roomId);
@@ -1439,9 +1451,11 @@ class _RoomListPageState extends State<RoomListPage>
       if (wasSelectedRoom) {
         _notificationCoordinator?.setActiveRoom(null);
       }
-      if (shouldPopRoomRoute &&
-          MediaQuery.widthOf(context) < kTwoPaneBreakpoint) {
-        Navigator.of(context).maybePop();
+      // Whatever was opened on top of the room stays; the room page is
+      // only closed while it is the one showing. It no longer guards
+      // anything worth keeping, so it is popped outright.
+      if (roomRouteToPop != null && roomRouteToPop.isCurrent) {
+        Navigator.of(context).pop();
       }
       return;
     }

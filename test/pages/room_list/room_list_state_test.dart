@@ -96,7 +96,8 @@ class _FakeNative extends MeteorNative {
 /// state stays consistent across layouts, room switches, leaving and
 /// concurrent room list updates.
 void main() {
-  setUp(() => MeteorNative.instanceForTesting = _FakeNative());
+  late _FakeNative native;
+  setUp(() => MeteorNative.instanceForTesting = native = _FakeNative());
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   final linux = TargetPlatformVariant.only(TargetPlatform.linux);
@@ -253,5 +254,55 @@ void main() {
         variant: linux,
       );
     }
+  });
+
+  group('leaving from the single-pane room page', () {
+    Future<void> openGeneralAndLeave(WidgetTester tester) async {
+      await pumpPage(tester, width: 500);
+      await tester.tap(roomTile('General'));
+      await tester.pumpAndSettle();
+      native.leaveGate = Completer();
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Leave room'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Leave'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows the leave as pending', (tester) async {
+      await openGeneralAndLeave(tester);
+
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      expect(find.text('Leaving room…'), findsOneWidget);
+      expect(find.text('Leave room'), findsNothing);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+
+      native.leaveGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatRoomPage), findsNothing);
+      expect(roomTile('General'), findsNothing);
+      expect(roomTile('Design'), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('keeps a page opened on top of the room', (tester) async {
+      await openGeneralAndLeave(tester);
+      unawaited(
+        tester
+            .state<NavigatorState>(find.byType(Navigator).first)
+            .push(
+              MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('On top')),
+              ),
+            ),
+      );
+      await tester.pumpAndSettle();
+
+      native.leaveGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('On top'), findsOneWidget);
+    }, variant: linux);
   });
 }
