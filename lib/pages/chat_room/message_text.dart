@@ -2897,15 +2897,17 @@ class _MessageHtmlParser {
 
   /// Appends [text] whose entities are already decoded, such as an attribute
   /// value, so that an escaped `&amp;#65;` stays `&#65;`.
-  void _appendDecodedText(String text) {
-    if (text.isEmpty) {
-      return;
-    }
-    // Drop inter-block whitespace (e.g. newlines between </p> and <p> in the
-    // HTML source) so it does not break the \n\n dedup in _appendBlockBreak.
+  void _appendDecodedText(String decoded) {
+    var text = decoded;
+    // Whitespace at the start of a line is dropped like in a browser: the
+    // source line break after a `<br />`, or between </p> and <p>, which
+    // would also break the \n\n dedup in _appendBlockBreak.
     if (!_style.preserveWhitespace &&
-        text == ' ' &&
+        text.startsWith(' ') &&
         (_buffer.isEmpty || _buffer.toString().endsWith('\n'))) {
+      text = text.substring(1);
+    }
+    if (text.isEmpty) {
       return;
     }
 

@@ -148,6 +148,13 @@ void main() {
       expect(parseMessageHtmlForTesting('a \n &nbsp; b'), 'a \u00a0 b');
     });
 
+    test('a line break in the source after <br /> adds no space', () {
+      expect(
+        parseMessageHtmlForTesting('<p>line one<br />\nline two</p>'),
+        'line one\nline two',
+      );
+    });
+
     test('decodes entities in link targets', () {
       expect(
         parseMessageHtmlLinksForTesting(
