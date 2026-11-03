@@ -28,6 +28,11 @@ impl ShownMessages {
         shown
     }
 
+    /// How many carried messages come ahead of the timeline's own.
+    pub(super) fn carried_len(&self) -> usize {
+        self.carried
+    }
+
     /// The timeline's own messages, which follow its items.
     #[cfg(test)]
     pub(in crate::client) fn own(&self) -> &[ChatMessageData] {

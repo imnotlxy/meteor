@@ -102,6 +102,32 @@ pub(super) async fn synced_client_with_ephemeral(
         state_writes: StateWrites::Accept,
         routes: None,
         event_cache_store: None,
+        room_account_data: Vec::new(),
+        account_data: Vec::new(),
+    })
+    .await
+}
+
+/// Like [`synced_client`], with `room_account_data` such as `m.fully_read`
+/// in every sync response.
+pub(super) async fn synced_client_with_room_account_data(
+    timeline: Vec<Value>,
+    room_account_data: Vec<Value>,
+    messages: impl Fn() -> Value + Send + Sync + 'static,
+) -> Client {
+    start(Server {
+        room_id: ROOM_ID,
+        state: Vec::new(),
+        timeline,
+        ephemeral: Vec::new(),
+        messages: Arc::new(messages),
+        device_id: "DEVICE",
+        refresh_token: None,
+        requests: Requests::default(),
+        state_writes: StateWrites::Accept,
+        routes: None,
+        event_cache_store: None,
+        room_account_data,
         account_data: Vec::new(),
     })
     .await
@@ -179,6 +205,7 @@ pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
         state_writes: StateWrites::Accept,
         routes: None,
         event_cache_store: None,
+        room_account_data: Vec::new(),
         account_data: Vec::new(),
     })
     .await;
@@ -204,6 +231,7 @@ pub(super) async fn routed_client(
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
         event_cache_store: None,
+        room_account_data: Vec::new(),
         account_data: Vec::new(),
     })
     .await;
@@ -229,6 +257,7 @@ pub(super) async fn routed_client_with_event_cache_store(
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
         event_cache_store: Some(event_cache_store),
+        room_account_data: Vec::new(),
         account_data: Vec::new(),
     })
     .await;
@@ -255,6 +284,7 @@ pub(super) async fn refreshing_client(
         state_writes: StateWrites::Accept,
         routes: Some(Arc::new(routes)),
         event_cache_store: None,
+        room_account_data: Vec::new(),
         account_data: Vec::new(),
     })
     .await;
@@ -280,6 +310,7 @@ pub(super) async fn profile_client(
         state_writes,
         routes: None,
         event_cache_store: None,
+        room_account_data: Vec::new(),
         account_data: Vec::new(),
     })
     .await;
@@ -322,6 +353,7 @@ pub(super) async fn moderation_client(
             }
         })),
         event_cache_store: None,
+        room_account_data: Vec::new(),
         account_data: Vec::new(),
     })
     .await;
@@ -365,6 +397,7 @@ pub(super) async fn routed_client_with_state(
             }
         })),
         event_cache_store: None,
+        room_account_data: Vec::new(),
         account_data: Vec::new(),
     })
     .await
@@ -421,6 +454,7 @@ pub(super) async fn direct_chat_client(
             }
         })),
         event_cache_store: None,
+        room_account_data: Vec::new(),
         account_data: vec![json!({
             "type": "m.direct",
             "content": { other_user_id: [room_id] },
@@ -443,6 +477,8 @@ struct Server<'a> {
     event_cache_store: Option<Arc<DynEventCacheStore>>,
     /// Global account data, such as `m.direct`.
     account_data: Vec<Value>,
+    /// Account data of the room, such as `m.fully_read`.
+    room_account_data: Vec<Value>,
 }
 
 async fn start(server: Server<'_>) -> Client {
@@ -459,6 +495,7 @@ async fn start(server: Server<'_>) -> Client {
         routes,
         event_cache_store,
         account_data,
+        room_account_data,
     } = server;
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
@@ -470,6 +507,7 @@ async fn start(server: Server<'_>) -> Client {
     };
     let mut sync = sync_response(room_id, state, timeline, ephemeral);
     sync["account_data"] = json!({ "events": account_data });
+    sync["rooms"]["join"][room_id]["account_data"] = json!({ "events": room_account_data });
     let sync = Arc::new(sync);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {

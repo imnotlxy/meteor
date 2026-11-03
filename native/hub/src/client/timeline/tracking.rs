@@ -19,6 +19,7 @@ use crate::client::{
     pinned_messages::{self, pinned_event_id_set},
     poll_outcomes::{PollWatch, resolve_poll_outcomes},
     reaction_shortcodes::{resolve_reaction_shortcodes, subscribe_to_resolved_shortcodes},
+    read_markers::{fully_read_event_id, subscribe_to_fully_read_moves},
     redactions::resolve_redactions,
     rooms::push_room_summary_update,
     send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
@@ -29,10 +30,13 @@ use crate::client::{
 };
 use crate::dto::ChatMessageData;
 use crate::error::{HubError, HubResult};
-use futures_util::{StreamExt, stream::BoxStream};
+use futures_util::{
+    StreamExt,
+    stream::{self, BoxStream},
+};
 use matrix_sdk::{
     Client,
-    ruma::{OwnedEventId, RoomId},
+    ruma::{EventId, OwnedEventId, RoomId, UserId},
 };
 use matrix_sdk_ui::timeline::{Timeline, TimelineReadReceiptTracking, TimelineUniqueId};
 use std::sync::{
@@ -177,14 +181,19 @@ fn update_snapshot(
     !diffs.is_empty()
 }
 
-/// Places the snapshot's read marker where `items` have it, behind the
-/// `prefix_len` carried messages. Returns whether it moved.
+/// Places the snapshot's read marker on the oldest message of `items` unread
+/// after `fully_read`, behind the `prefix_len` carried messages. Returns
+/// whether it moved.
 fn update_read_marker(
     snapshot_items: &mut SnapshotItems,
     items: &[Arc<matrix_sdk_ui::timeline::TimelineItem>],
     prefix_len: usize,
+    fully_read: Option<&EventId>,
+    own_user_id: &UserId,
 ) -> bool {
-    snapshot_items.set_read_marker(read_marker_message_index(items).map(|index| prefix_len + index))
+    let index =
+        fully_read.and_then(|fully_read| read_marker_message_index(items, fully_read, own_user_id));
+    snapshot_items.set_read_marker(index.map(|index| prefix_len + index))
 }
 
 /// Mirrors the timeline into `ChatMessageData` and publishes it as the
@@ -226,6 +235,19 @@ pub(super) async fn track_timeline(
     let mut pinned_event_ids = pinned_event_id_set(&room);
     let mut send_queue_paused = is_send_queue_paused(&room);
     let own_user_id = room.own_user_id().to_owned();
+    // Threads have no read marker of their own. Followed from before it is
+    // read, so no move slips by.
+    let follows_read_marker = target.thread_root_event_id.is_none();
+    let mut fully_read_moves = if follows_read_marker {
+        subscribe_to_fully_read_moves(&room).await
+    } else {
+        stream::pending().boxed()
+    };
+    let mut fully_read = if follows_read_marker {
+        fully_read_event_id(&room).await
+    } else {
+        None
+    };
     let mut resolved_shortcodes = subscribe_to_resolved_shortcodes(room.room_id());
     resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref), &closed);
     resolve_redactions(&room, items.iter().map(AsRef::as_ref)).await;
@@ -249,7 +271,13 @@ pub(super) async fn track_timeline(
     } else {
         SnapshotItems::continuing(&key, &initial_shown)
     };
-    update_read_marker(&mut snapshot_items, &items, initial_prefix_len);
+    update_read_marker(
+        &mut snapshot_items,
+        &items,
+        initial_prefix_len,
+        fully_read.as_deref(),
+        &own_user_id,
+    );
     snapshot_items.publish(&key, &closed, replaces);
     let messages = Arc::new(RwLock::new(initial_shown));
     let unable_to_decrypt_session_ids = Arc::new(RwLock::new(
@@ -287,6 +315,23 @@ pub(super) async fn track_timeline(
                     // Dart keeps the history shown so far until the rebuilt
                     // timeline replaces it, instead of the cleared cache.
                     break;
+                }
+                Some(moved) = fully_read_moves.next() => {
+                    fully_read = match moved {
+                        Some(event_id) => Some(event_id),
+                        None => fully_read_event_id(&stream_room).await,
+                    };
+                    let marker_moved = update_read_marker(
+                        &mut snapshot_items,
+                        &items,
+                        stream_messages.read().await.carried_len(),
+                        fully_read.as_deref(),
+                        &stream_own_user_id,
+                    );
+                    if marker_moved {
+                        snapshot_items.publish(&stream_key, &stream_closed, false);
+                    }
+                    continue;
                 }
                 diffs = timeline_stream.next() => match diffs {
                     Some(diffs) => diffs,
@@ -330,8 +375,13 @@ pub(super) async fn track_timeline(
                             &messages,
                             &[],
                         );
-                        let marker_moved =
-                            update_read_marker(&mut snapshot_items, &items, prefix.len());
+                        let marker_moved = update_read_marker(
+                            &mut snapshot_items,
+                            &items,
+                            prefix.len(),
+                            fully_read.as_deref(),
+                            &stream_own_user_id,
+                        );
                         shown.join(prefix, messages);
                         changed || marker_moved
                     };
@@ -411,7 +461,13 @@ pub(super) async fn track_timeline(
                     &messages,
                     &message_diffs,
                 );
-                let marker_moved = update_read_marker(&mut snapshot_items, &items, prefix.len());
+                let marker_moved = update_read_marker(
+                    &mut snapshot_items,
+                    &items,
+                    prefix.len(),
+                    fully_read.as_deref(),
+                    &stream_own_user_id,
+                );
                 shown.join(prefix, messages);
                 changed || marker_moved
             };

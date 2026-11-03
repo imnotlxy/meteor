@@ -3,14 +3,13 @@
 use super::reconnect::InheritedMessageIds;
 use crate::client::{
     timeline_projection::{
-        RoomMessagePermissions, timeline_item_is_read_marker, timeline_item_is_visible_message,
-        timeline_item_to_chat_message,
+        RoomMessagePermissions, timeline_item_is_visible_message, timeline_item_to_chat_message,
     },
     timeline_snapshot::MessageListDiff,
 };
 use crate::dto::ChatMessageData;
 use eyeball_im::VectorDiff;
-use matrix_sdk::ruma::UserId;
+use matrix_sdk::ruma::{EventId, UserId};
 use matrix_sdk_ui::timeline::TimelineItem;
 use std::{collections::HashSet, sync::Arc};
 
@@ -211,20 +210,31 @@ pub(super) fn timeline_items_to_chat_messages(
         .collect()
 }
 
-/// The index among the shown `items`' messages of the first one after the
-/// read marker, i.e. the oldest unread message. `None` without a marker or
-/// when only hidden items follow it.
-pub(super) fn read_marker_message_index(items: &[Arc<TimelineItem>]) -> Option<usize> {
+/// The index among the shown `items`' messages of the oldest unread one: the
+/// first after the `fully_read` event that someone else sent. `None` when
+/// that event is not loaded or nothing unread follows it.
+///
+/// The SDK's own read marker item is not used: when a backwards pagination
+/// loads the `fully_read` event behind messages the timeline already held,
+/// the SDK places its marker in front of those, as if they were unread, and
+/// never moves it back.
+pub(super) fn read_marker_message_index(
+    items: &[Arc<TimelineItem>],
+    fully_read: &EventId,
+    own_user_id: &UserId,
+) -> Option<usize> {
     let mut messages_before = 0;
-    let mut passed_marker = false;
+    let mut passed_fully_read = false;
     for item in items {
+        let event = item.as_event();
         if timeline_item_is_visible_message(item) {
-            if passed_marker {
+            if passed_fully_read && event.is_some_and(|event| event.sender() != own_user_id) {
                 return Some(messages_before);
             }
             messages_before += 1;
-        } else if timeline_item_is_read_marker(item) {
-            passed_marker = true;
+        }
+        if event.and_then(|event| event.event_id()) == Some(fully_read) {
+            passed_fully_read = true;
         }
     }
     None
@@ -282,13 +292,15 @@ mod tests {
     };
     use crate::client::{
         pinned_messages::pinned_event_id_set,
-        test_homeserver::{ROOM_ID, synced_client, synced_client_with_ephemeral, text_event},
+        test_homeserver::{
+            ROOM_ID, synced_client, synced_client_with_room_account_data, text_event,
+        },
         timeline::{reconnect::InheritedMessageIds, track_live_timeline_for_test},
-        timeline_projection::{room_message_permissions, timeline_item_is_read_marker},
+        timeline_projection::room_message_permissions,
         timeline_snapshot,
     };
     use eyeball_im::VectorDiff;
-    use matrix_sdk::ruma::RoomId;
+    use matrix_sdk::ruma::{RoomId, event_id};
     use matrix_sdk_ui::timeline::RoomExt;
     use serde_json::json;
 
@@ -378,62 +390,35 @@ mod tests {
         }
     }
 
-    const DAY_MILLIS: u64 = 24 * 60 * 60 * 1000;
-
-    /// Six messages of someone else, the last three a day after the first
-    /// three, with the user's read receipt on the third: the SDK puts its
-    /// read marker right after it, next to the day divider.
-    async fn room_read_up_to_the_third_message() -> matrix_sdk::Room {
-        let events = (0..6u64)
-            .map(|i| {
-                let mut event = text_event(
-                    &format!("${i}"),
-                    &format!("message {i}"),
-                    i / 3 * DAY_MILLIS + i,
-                );
-                event["sender"] = json!("@other:localhost");
-                event
-            })
-            .collect();
-        let receipt = json!({
-            "type": "m.receipt",
-            "content": { "$2": { "m.read": { "@me:localhost": { "ts": 2 } } } },
-        });
-        let client =
-            synced_client_with_ephemeral(events, vec![receipt], || json!({ "chunk": [] })).await;
-        match RoomId::parse(ROOM_ID)
-            .ok()
-            .and_then(|room_id| client.get_room(&room_id))
-        {
-            Some(room) => room,
-            None => panic!("the synced room is missing"),
-        }
-    }
-
     #[tokio::test(flavor = "current_thread")]
-    async fn the_read_marker_points_past_hidden_items_at_the_oldest_unread_message() {
-        let room = room_read_up_to_the_third_message().await;
+    async fn the_read_marker_points_past_hidden_items_and_own_messages_at_the_oldest_unread_one() {
+        let room = room_read_up_to(&["$2"], 0..6, &["$3"], || json!({ "chunk": [] })).await;
         let Ok(timeline) = room.timeline_builder().build().await else {
             panic!("building the timeline failed");
         };
         let (items, _stream) = timeline.subscribe().await;
         let items = items.into_iter().collect::<Vec<_>>();
-        let Some(marker) = items
-            .iter()
-            .position(|item| timeline_item_is_read_marker(item))
-        else {
-            panic!("the timeline has no read marker");
-        };
         assert!(items.iter().any(|item| item.is_date_divider()));
+        let me = room.own_user_id();
 
-        assert_eq!(read_marker_message_index(&items), Some(3));
-        assert_eq!(read_marker_message_index(&items[..=marker]), None);
-        assert_eq!(read_marker_message_index(&items[..marker]), None);
+        assert_eq!(
+            read_marker_message_index(&items, event_id!("$2"), me),
+            Some(4)
+        );
+        assert_eq!(
+            read_marker_message_index(&items, event_id!("$0"), me),
+            Some(1)
+        );
+        assert_eq!(read_marker_message_index(&items, event_id!("$5"), me), None);
+        assert_eq!(
+            read_marker_message_index(&items, event_id!("$unloaded"), me),
+            None
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn the_published_snapshot_keeps_the_read_marker() {
-        let room = room_read_up_to_the_third_message().await;
+        let room = room_read_up_to(&["$2"], 0..6, &[], || json!({ "chunk": [] })).await;
         let _room_timeline = track_live_timeline_for_test(&room).await;
 
         let Some(snapshot) = timeline_snapshot::current(ROOM_ID) else {
@@ -443,6 +428,79 @@ mod tests {
         assert_eq!(snapshot.read_marker_index, Some(3));
         let oldest_unread = String::from_utf8_lossy(&snapshot.items[3].encoded);
         assert!(oldest_unread.contains("message 3"));
+    }
+
+    /// The SDK's own marker would land in front of the messages the
+    /// timeline held before the page, after the last one paginated.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_read_marker_stays_on_the_oldest_unread_message_when_a_page_loads_the_fully_read_one()
+     {
+        let older = || {
+            let mut chunk = (0..40u64).map(other_message).collect::<Vec<_>>();
+            chunk.reverse();
+            json!({ "chunk": chunk, "start": "p0" })
+        };
+        let room = room_read_up_to(&["$2"], 40..46, &[], older).await;
+        let room_timeline = track_live_timeline_for_test(&room).await;
+        let marker = || timeline_snapshot::current(ROOM_ID).and_then(|s| s.read_marker_index);
+        assert_eq!(marker(), None);
+
+        if let Err(error) = room_timeline.timeline.paginate_backwards(100).await {
+            panic!("paginating failed: {error:?}");
+        }
+        room_timeline.flush_projection().await;
+
+        let Some(snapshot) = timeline_snapshot::current(ROOM_ID) else {
+            panic!("no snapshot was published");
+        };
+        assert_eq!(snapshot.items.len(), 46);
+        assert_eq!(marker(), Some(3));
+        let oldest_unread = String::from_utf8_lossy(&snapshot.items[3].encoded);
+        assert!(oldest_unread.contains("message 3"));
+    }
+
+    const DAY_MILLIS: u64 = 24 * 60 * 60 * 1000;
+
+    /// Message `i` of someone else, a day after the first three.
+    fn other_message(i: u64) -> serde_json::Value {
+        let mut event = text_event(
+            &format!("${i}"),
+            &format!("message {i}"),
+            i / 3 * DAY_MILLIS + i,
+        );
+        event["sender"] = json!("@other:localhost");
+        event
+    }
+
+    /// A room synced with `messages` of someone else, except `own` ones,
+    /// whose `m.fully_read` names `fully_read`; `older` answers paginations.
+    async fn room_read_up_to(
+        fully_read: &[&str],
+        messages: std::ops::Range<u64>,
+        own: &[&str],
+        older: impl Fn() -> serde_json::Value + Send + Sync + 'static,
+    ) -> matrix_sdk::Room {
+        let events = messages
+            .map(|i| {
+                let mut event = other_message(i);
+                if own.contains(&event["event_id"].as_str().unwrap_or_default()) {
+                    event["sender"] = json!("@me:localhost");
+                }
+                event
+            })
+            .collect();
+        let fully_read = fully_read
+            .iter()
+            .map(|event_id| json!({ "type": "m.fully_read", "content": { "event_id": event_id } }))
+            .collect();
+        let client = synced_client_with_room_account_data(events, fully_read, older).await;
+        match RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        {
+            Some(room) => room,
+            None => panic!("the synced room is missing"),
+        }
     }
 
     fn replay(messages: &mut Vec<ChatMessageData>, diff: MessageListDiff) {

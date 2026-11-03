@@ -1,23 +1,27 @@
-//! Where the user stopped reading a room, kept in its `m.fully_read` marker,
-//! which the timeline shows as the SDK's read marker item.
+//! Where the user stopped reading a room, kept in its `m.fully_read` marker.
 
 use super::{
     rooms::mark_room_as_read,
     timeline::{TimelineTarget, ensure_timeline},
-    timeline_projection::timeline_item_is_read_marker,
 };
 use crate::error::{HubError, HubResult};
+use futures_util::{
+    StreamExt,
+    stream::{self, BoxStream},
+};
 use matrix_sdk::{
     Room,
+    event_cache::RoomEventCacheUpdate,
     ruma::{
         OwnedEventId, api::client::receipt::create_receipt::v3::ReceiptType,
         events::fully_read::FullyReadEventContent,
     },
 };
+use tokio::sync::broadcast::error::RecvError;
 
 /// The event `m.fully_read` names when unread messages follow it but the
-/// room's live timeline has not loaded it, so the read marker is missing
-/// there. A room its own receipts count as read has nothing to show: its
+/// room's live timeline has not loaded it, so it cannot show where they
+/// start. A room its own receipts count as read has nothing to show: its
 /// marker may just have been left behind by a client that only sends those.
 pub async fn unloaded_fully_read_event(room_id: &str) -> HubResult<Option<String>> {
     let room_timeline = ensure_timeline(TimelineTarget::room(room_id)).await?;
@@ -29,21 +33,45 @@ pub async fn unloaded_fully_read_event(room_id: &str) -> HubResult<Option<String
         return Ok(None);
     };
     let is_loaded = room_timeline.timeline.items().await.iter().any(|item| {
-        timeline_item_is_read_marker(item)
-            || item
-                .as_event()
-                .and_then(|event| event.event_id())
-                .is_some_and(|event_id| event_id == fully_read)
+        item.as_event()
+            .and_then(|event| event.event_id())
+            .is_some_and(|event_id| event_id == fully_read)
     });
     Ok((!is_loaded).then(|| fully_read.to_string()))
 }
 
-async fn fully_read_event_id(room: &Room) -> Option<OwnedEventId> {
+pub(super) async fn fully_read_event_id(room: &Room) -> Option<OwnedEventId> {
     let raw = room
         .account_data_static::<FullyReadEventContent>()
         .await
         .ok()??;
     Some(raw.deserialize().ok()?.content.event_id)
+}
+
+/// The events `m.fully_read` of `room` moves to as sync brings it. `None`
+/// when moves were missed, so the stored one is to be read again.
+pub(super) async fn subscribe_to_fully_read_moves(
+    room: &Room,
+) -> BoxStream<'static, Option<OwnedEventId>> {
+    let Ok((event_cache, _drop_handles)) = room.event_cache().await else {
+        return stream::pending().boxed();
+    };
+    let Ok((_, subscriber)) = event_cache.subscribe().await else {
+        return stream::pending().boxed();
+    };
+    stream::unfold(subscriber, |mut subscriber| async move {
+        loop {
+            match subscriber.recv().await {
+                Ok(RoomEventCacheUpdate::MoveReadMarkerTo { event_id }) => {
+                    return Some((Some(event_id), subscriber));
+                }
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) => return Some((None, subscriber)),
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    })
+    .boxed()
 }
 
 /// Moves the read marker and the read receipt up to `event_id`, the newest

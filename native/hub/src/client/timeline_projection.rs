@@ -39,7 +39,7 @@ use matrix_sdk::{
 };
 use matrix_sdk_ui::timeline::{
     EmbeddedEvent, EventSendState, Message, PollResult, Profile, ThreadSummary, TimelineDetails,
-    TimelineEventItemId, TimelineItem, TimelineItemContent, VirtualTimelineItem,
+    TimelineEventItemId, TimelineItem, TimelineItemContent,
 };
 use std::collections::{BTreeSet, HashSet};
 
@@ -114,12 +114,6 @@ pub(super) fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
     }
 
     timeline_room_event(content).is_some()
-}
-
-/// The SDK's `m.fully_read` marker, which shows no message of its own but
-/// tells where the unread ones start.
-pub(super) fn timeline_item_is_read_marker(item: &TimelineItem) -> bool {
-    matches!(item.as_virtual(), Some(VirtualTimelineItem::ReadMarker))
 }
 
 fn timeline_message_is_visible(message: &Message) -> bool {
