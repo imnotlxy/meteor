@@ -1,7 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -13,6 +9,7 @@ import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -47,73 +44,35 @@ Map<String, Object?> _room(
     },
 };
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          ...chatRoomResponses,
+          'space_list': <Object>[],
+          'lookup_room_address': {
+            'roomId': '!book club:localhost',
+            'name': 'Book club',
+            'alias': '#books:remote.example',
+            'isSpace': false,
+            'membership': 'none',
+            'joinRule': 'public',
+            'joinAction': 'join',
+            'via': <String>[],
+          },
+        },
+      ) {
+    responses['room_list'] = (_) => rooms;
+    responses['join_discovered_room'] = (_) {
+      rooms.add(_room('Book club'));
+      return '!book club:localhost';
+    };
+  }
 
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
   final rooms = [
     _room('General', aliases: ['#general:localhost']),
     _room('Design'),
   ];
-  final commands = <(String, Map<String, Object?>)>[];
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add((name, args));
-    if (name == 'join_discovered_room') {
-      rooms.add(_room('Book club'));
-    }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'room_list' => jsonEncode(rooms),
-        'space_list' => '[]',
-        'lookup_room_address' => jsonEncode({
-          'roomId': '!book club:localhost',
-          'name': 'Book club',
-          'alias': '#books:remote.example',
-          'isSpace': false,
-          'membership': 'none',
-          'joinRule': 'public',
-          'joinAction': 'join',
-          'via': <String>[],
-        }),
-        'join_discovered_room' => jsonEncode('!book club:localhost'),
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
 }
 
 /// Opens room and event links through [MatrixLinkRouter] against a fake
@@ -183,10 +142,7 @@ void main() {
 
     await openLink(tester, 'matrix:r/general:localhost');
     expect(shownRoomIds(tester), ['!general:localhost']);
-    expect(
-      native.commands.map((command) => command.$1),
-      isNot(contains('lookup_room_address')),
-    );
+    expect(native.commandNames, isNot(contains('lookup_room_address')));
   });
 
   testWidgets('an event link opens the room loaded around the event', (
@@ -237,10 +193,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Join'));
     await tester.pumpAndSettle();
 
-    final joins = native.commands.where(
-      (command) => command.$1 == 'join_discovered_room',
-    );
-    expect(joins.single.$2, {
+    expect(native.argsOf('join_discovered_room').single, {
       'roomIdOrAlias': '#books:remote.example',
       'via': ['remote.example'],
     });
@@ -256,10 +209,7 @@ void main() {
     await openLink(tester, 'https://matrix.to/#/!fresh:localhost');
 
     expect(shownRoomIds(tester), ['!fresh:localhost']);
-    expect(
-      native.commands.map((command) => command.$1),
-      isNot(contains('lookup_room_address')),
-    );
+    expect(native.commandNames, isNot(contains('lookup_room_address')));
   });
 
   testWidgets('a replaced room stays listed, marked, until its successor is '
@@ -292,9 +242,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(shownRoomIds(tester), ['!old:localhost']);
-    expect(
-      native.commands.map((command) => command.$1),
-      isNot(contains('lookup_room_address')),
-    );
+    expect(native.commandNames, isNot(contains('lookup_room_address')));
   });
 }

@@ -1,7 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -9,40 +5,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../support/fake_native.dart';
 import '../support/test_settings.dart';
-
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final commands = <(String, Map<String, Object?>)>[];
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add((name, args));
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'probe_login_types' => jsonEncode({
-          'homeserverUrl': 'https://matrix.example.org/',
-          'supportsPassword': true,
-          'supportsSso': false,
-          'ssoOauthAwarePreferred': false,
-          'ssoIdentityProviders': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
 
 Widget _app(AppSettingsController settings) => AppSettingsScope(
   controller: settings,
@@ -62,10 +26,20 @@ Future<void> _submit(WidgetTester tester) async {
 }
 
 void main() {
-  late _FakeNative native;
+  late FakeNative native;
 
   setUp(() {
-    native = _FakeNative();
+    native = FakeNative(
+      responses: {
+        'probe_login_types': {
+          'homeserverUrl': 'https://matrix.example.org/',
+          'supportsPassword': true,
+          'supportsSso': false,
+          'ssoOauthAwarePreferred': false,
+          'ssoIdentityProviders': <Object>[],
+        },
+      },
+    );
     MeteorNative.instanceForTesting = native;
   });
   tearDown(() => MeteorNative.instanceForTesting = null);
@@ -91,8 +65,8 @@ void main() {
       await settings.pendingSave;
     });
     await tester.pumpAndSettle();
-    expect(native.commands.single.$1, 'probe_login_types');
-    expect(native.commands.single.$2['serverNameOrUrl'], 'example.org');
+    expect(native.commands.single.name, 'probe_login_types');
+    expect(native.commands.single.args['serverNameOrUrl'], 'example.org');
     expect(settings.lastLoginServer, 'example.org');
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -143,8 +117,8 @@ void main() {
     // spinning here.
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
-    expect(native.commands.single.$1, 'login');
-    expect(native.commands.single.$2, {
+    expect(native.commands.single.name, 'login');
+    expect(native.commands.single.args, {
       'homeserverUrl': 'https://matrix.example.org/',
       'username': 'alice',
       'password': 'secret',

@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +11,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -44,62 +42,19 @@ final _rooms = [
   _room('!design:localhost', 'Design'),
 ];
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-  final commands = <String>[];
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add(name);
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'room_list' => jsonEncode(_rooms),
-        'space_list' => '[]',
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
-
 /// Runs the real room list, with its chat rooms, against a fake native layer
 /// to check that shortcuts keep working as rooms open, close and change
 /// layout.
 void main() {
-  setUp(() => MeteorNative.instanceForTesting = _FakeNative());
+  setUp(
+    () => MeteorNative.instanceForTesting = FakeNative(
+      responses: {
+        ...chatRoomResponses,
+        'room_list': _rooms,
+        'space_list': <Object>[],
+      },
+    ),
+  );
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   final linux = TargetPlatformVariant.only(TargetPlatform.linux);

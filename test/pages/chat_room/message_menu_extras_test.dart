@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -19,75 +18,36 @@ import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor_files/meteor_files.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 
 const _roomId = '!group:localhost';
 const _directRoomId = '!direct:localhost';
 const _imageSource = '{"url":"mxc://localhost/photo"}';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final List<({String name, Map<String, Object?> args})> calls = [];
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          ...chatRoomResponses,
+          'user_presence': FakeNative.notFaked,
+          'user_presences': FakeNative.notFaked,
+          'room_permalink': {
+            'roomId': _roomId,
+            'alias': null,
+            'via': ['localhost'],
+          },
+          'create_direct_chat': _directRoomId,
+        },
+      );
 
   /// Saved message drafts by room.
-  final Map<String, Map<String, Object?>> savedDrafts = {};
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    calls.add((name: name, args: args));
-    if (name.startsWith('user_presence')) {
-      return const NativeCommandResult(
-        ok: false,
-        error: 'not faked',
-        json: null,
-        bytes: null,
-      );
-    }
-    if (name == 'save_composer_draft' && args['slot'] == 'message') {
-      savedDrafts[args['roomId'] as String] = (args['draft'] as Map)
-          .cast<String, Object?>();
-    }
-    final json = switch (name) {
-      'knock_requests' => jsonEncode({
-        'roomId': args['roomId'],
-        'requests': <Object>[],
-      }),
-      'own_membership' => jsonEncode({
-        'roomId': args['roomId'],
-        'membership': 'joined',
-      }),
-      'pinned_messages' => jsonEncode({
-        'roomId': args['roomId'],
-        'canPin': false,
-        'isLoading': false,
-        'messages': <Object>[],
-      }),
-      'room_identity_warnings' => jsonEncode({
-        'roomId': args['roomId'],
-        'warnings': <Object>[],
-      }),
-      'typing_users' => jsonEncode({
-        'roomId': args['roomId'],
-        'users': <Object>[],
-      }),
-      'room_permalink' => jsonEncode({
-        'roomId': _roomId,
-        'alias': null,
-        'via': ['localhost'],
-      }),
-      'create_direct_chat' => jsonEncode(_directRoomId),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
+  Map<String, Map<String, Object?>> get savedDrafts => {
+    for (final args in argsOf('save_composer_draft'))
+      if (args['slot'] == 'message')
+        args['roomId']! as String: (args['draft']! as Map)
+            .cast<String, Object?>(),
+  };
 }
 
 class _FakeClipboard implements ImageClipboard {
@@ -204,7 +164,7 @@ void main() {
       await tester.tap(find.text('Reply privately'));
       await tester.pump(const Duration(seconds: 1));
 
-      final directChat = native.calls.singleWhere(
+      final directChat = native.commands.singleWhere(
         (call) => call.name == 'create_direct_chat',
       );
       expect(directChat.args['userId'], '@erin:localhost');

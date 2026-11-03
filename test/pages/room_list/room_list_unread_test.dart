@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +11,7 @@ import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 
 import 'package:meteor/services/notification_coordinator.dart';
@@ -51,12 +51,16 @@ final _initialRooms = [
   _room('Archive'),
 ];
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          ...chatRoomResponses,
+          'room_list': _initialRooms,
+          'space_list': <Object>[],
+        },
+      );
 
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-  final markedUnread = <(String, bool)>[];
-  final markedRead = <String>[];
   final _serverRooms = {
     for (final room in _initialRooms) room['id']! as String: room,
   };
@@ -69,24 +73,29 @@ class _FakeNative extends MeteorNative {
   /// Holds back marks (not clears) until completed.
   Completer<void>? markGate;
 
-  @override
-  Stream<NativeEvent> get events => _events.stream;
+  List<(String, bool)> get markedUnread => [
+    for (final args in argsOf('set_room_marked_unread'))
+      (args['roomId']! as String, args['unread']! as bool),
+  ];
+
+  List<Object?> get markedRead => [
+    for (final args in argsOf('mark_room_as_read')) args['roomId'],
+  ];
 
   void emitSummary(Map<String, Object?> room) {
     _serverRooms[room['id']! as String] = room;
-    _events.add(NativeEvent(name: 'room_summary', payload: room));
+    emit('room_summary', room);
   }
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-  ]) async {
+  ) async {
     if (name == 'set_room_marked_unread') {
       final roomId = args['roomId']! as String;
       final unread = args['unread']! as bool;
-      markedUnread.add((roomId, unread));
       if (unread) {
         await markGate?.future;
       }
@@ -103,41 +112,7 @@ class _FakeNative extends MeteorNative {
         emitSummary({..._serverRooms[roomId]!, 'isMarkedUnread': unread});
       }
     }
-    if (name == 'mark_room_as_read') {
-      markedRead.add(args['roomId']! as String);
-    }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'room_list' => jsonEncode(_initialRooms),
-        'space_list' => '[]',
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
+    return super.onCommand(name, args, payload);
   }
 }
 

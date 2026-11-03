@@ -9,6 +9,8 @@ import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/transfers.dart';
 
+import '../support/fake_native.dart';
+
 const _roomId = '!room:localhost';
 const _source = 'mxc://localhost/clip';
 
@@ -31,33 +33,15 @@ Transfer _download(
   canRetry: canRetry,
 );
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final commands = <String>[];
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add('$name ${args['transferId']}');
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: name == 'transfer_cancel' ? 'true' : null,
-      bytes: null,
-    );
-  }
-}
+/// The transfer commands sent, each as its name and transfer id.
+List<String> _transfers(FakeNative native) => [
+  for (final command in native.commands)
+    '${command.name} ${command.args['transferId']}',
+];
 
 void main() {
   late TransferStore store;
-  late _FakeNative native;
+  late FakeNative native;
   late Directory temporary;
   late List<String> destinations;
   late List<String> exported;
@@ -124,7 +108,7 @@ void main() {
 
   setUp(() {
     store = TransferStore.forTesting();
-    native = _FakeNative();
+    native = FakeNative(responses: {'transfer_cancel': true});
     MeteorNative.instanceForTesting = native;
     temporary = Directory.systemTemp.createTempSync('meteor-downloads-test');
     destinations = [];
@@ -184,7 +168,7 @@ void main() {
     store.apply(_download(TransferPhase.cancelled, canRetry: true));
     await download.retry();
 
-    expect(native.commands, [
+    expect(_transfers(native), [
       'transfer_cancel download:1',
       'transfer_retry download:1',
     ]);
@@ -354,7 +338,7 @@ void main() {
       expect(store.transfers.single.phase, TransferPhase.saving);
       expect(store.activeCount, 1);
       await store.dismissFinished();
-      expect(native.commands, isEmpty);
+      expect(_transfers(native), isEmpty);
 
       exporting.complete(true);
       await exportEnded(download);
@@ -373,7 +357,7 @@ void main() {
         await exportEnded(download);
 
         expect(download.stage, FileDownloadStage.notSaved);
-        expect(native.commands, ['transfer_dismiss download:1']);
+        expect(_transfers(native), ['transfer_dismiss download:1']);
         expect(store.transfers, isEmpty);
         expect(download.isBusy, isFalse);
       },
@@ -399,7 +383,7 @@ void main() {
         exportOutcome = () async => true;
         await store.retry(failed.id);
 
-        expect(native.commands, ['transfer_dismiss download:1']);
+        expect(_transfers(native), ['transfer_dismiss download:1']);
         expect(destinations, hasLength(2));
         expect(download.stage, FileDownloadStage.transferring);
         File(destinations.last).writeAsStringSync('video');

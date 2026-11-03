@@ -1,7 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -10,54 +6,11 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!room:localhost';
-
-/// Answers every hub command with an empty success, so the page can run
-/// without the Rust library.
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': _roomId,
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': _roomId,
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': _roomId,
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
 
 ChatMessage _message(
   String eventId,
@@ -99,7 +52,11 @@ TextStyle? _styleOf(WidgetTester tester, String text) {
 }
 
 void main() {
-  setUp(() => MeteorNative.instanceForTesting = _FakeNative());
+  setUp(
+    () => MeteorNative.instanceForTesting = FakeNative(
+      responses: chatRoomResponses,
+    ),
+  );
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<ColorScheme> pumpMessages(

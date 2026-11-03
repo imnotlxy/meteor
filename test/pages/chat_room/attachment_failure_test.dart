@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -12,6 +11,7 @@ import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor_files/meteor_files.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -35,44 +35,6 @@ class _FakeTransfer implements AttachmentTransfer {
   Future<ClipboardAttachment> readClipboard() async => answers[reads++];
 }
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    final json = switch (name) {
-      'knock_requests' => jsonEncode({
-        'roomId': _roomId,
-        'requests': <Object>[],
-      }),
-      'own_membership' => jsonEncode({
-        'roomId': _roomId,
-        'membership': 'joined',
-      }),
-      'pinned_messages' => jsonEncode({
-        'roomId': _roomId,
-        'canPin': false,
-        'isLoading': false,
-        'messages': <Object>[],
-      }),
-      'room_identity_warnings' => jsonEncode({
-        'roomId': args['roomId'],
-        'warnings': <Object>[],
-      }),
-      'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
-}
-
 List<ChatMessage> _timelineMessages() => [
   ChatMessage(
     id: 'id0',
@@ -85,7 +47,7 @@ List<ChatMessage> _timelineMessages() => [
 ];
 
 Future<void> _openRoom(WidgetTester tester) async {
-  MeteorNative.instanceForTesting = _FakeNative();
+  MeteorNative.instanceForTesting = FakeNative(responses: chatRoomResponses);
   tester.view.physicalSize = const Size(600, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);

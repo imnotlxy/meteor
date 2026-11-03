@@ -1,7 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -11,6 +7,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -41,58 +38,23 @@ Map<String, Object?> _imageMessage({required bool isSpoiler}) => {
   'readReceiptUserIds': <String>[],
 };
 
-class _FakeNative extends MeteorNative {
-  final bool isSpoiler;
-
-  _FakeNative({required this.isSpoiler}) : super.forTesting();
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': [
-            {
-              'eventId': r'$pinned',
-              'message': _imageMessage(isSpoiler: isSpoiler),
-              'isRedacted': false,
-            },
-          ],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
+FakeNative _pinnedImageNative({required bool isSpoiler}) => FakeNative(
+  responses: {
+    ...chatRoomResponses,
+    'pinned_messages': {
+      'roomId': _roomId,
+      'canPin': false,
+      'isLoading': false,
+      'messages': [
+        {
+          'eventId': r'$pinned',
+          'message': _imageMessage(isSpoiler: isSpoiler),
+          'isRedacted': false,
+        },
+      ],
+    },
+  },
+);
 
 Future<void> _openRoom(WidgetTester tester) async {
   tester.view.physicalSize = const Size(600, 900);
@@ -124,7 +86,7 @@ void main() {
   testWidgets('a pinned spoiler image stays hidden in the banner and page', (
     tester,
   ) async {
-    MeteorNative.instanceForTesting = _FakeNative(isSpoiler: true);
+    MeteorNative.instanceForTesting = _pinnedImageNative(isSpoiler: true);
     await _openRoom(tester);
     expect(find.textContaining('Alice'), findsOneWidget);
     expect(find.byType(MessageImagePreview), findsNothing);
@@ -138,7 +100,7 @@ void main() {
   testWidgets('a pinned plain image shows in the banner and page', (
     tester,
   ) async {
-    MeteorNative.instanceForTesting = _FakeNative(isSpoiler: false);
+    MeteorNative.instanceForTesting = _pinnedImageNative(isSpoiler: false);
     await _openRoom(tester);
     expect(find.byType(MessageImagePreview), findsOneWidget);
 

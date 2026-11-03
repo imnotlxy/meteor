@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -13,80 +12,11 @@ import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!keys:localhost';
-
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-
-  final List<Map<String, Object?>> sentMessages = [];
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name == 'send_message') {
-      sentMessages.add(args);
-    }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': _roomId,
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': _roomId,
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': _roomId,
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-        'room_members' => jsonEncode({
-          'members': [
-            {
-              'userId': '@carol:localhost',
-              'displayName': 'Carol',
-              'avatarUrl': null,
-              'membership': 'joined',
-              'role': 'user',
-              'isCurrentUser': false,
-              'powerLevel': 0,
-              'canKick': false,
-              'canBan': false,
-              'canUnban': false,
-              'canChangePowerLevel': false,
-              'verification': 'unknown',
-            },
-          ],
-          'canChangePowerLevels': false,
-          'maxGrantablePowerLevel': 0,
-          'defaultPowerLevel': 0,
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
 
 ChatMessage _message(
   int index,
@@ -114,13 +44,37 @@ List<ChatMessage> _conversation() => [
   _message(3, 'newest'),
 ];
 
+const _members = {
+  'members': [
+    {
+      'userId': '@carol:localhost',
+      'displayName': 'Carol',
+      'avatarUrl': null,
+      'membership': 'joined',
+      'role': 'user',
+      'isCurrentUser': false,
+      'powerLevel': 0,
+      'canKick': false,
+      'canBan': false,
+      'canUnban': false,
+      'canChangePowerLevel': false,
+      'verification': 'unknown',
+    },
+  ],
+  'canChangePowerLevels': false,
+  'maxGrantablePowerLevel': 0,
+  'defaultPowerLevel': 0,
+};
+
 /// Runs the real chat room under the app's shortcut bindings.
 void main() {
   late List<String> announcements;
-  late _FakeNative native;
+  late FakeNative native;
 
   setUp(() {
-    MeteorNative.instanceForTesting = native = _FakeNative();
+    MeteorNative.instanceForTesting = native = FakeNative(
+      responses: {...chatRoomResponses, 'room_members': _members},
+    );
     announcements = [];
   });
   tearDown(() {
@@ -409,9 +363,12 @@ void main() {
 
       await press(tester, LogicalKeyboardKey.enter);
 
-      expect(native.sentMessages, hasLength(1));
-      expect(native.sentMessages.single['body'], 'answer');
-      expect(native.sentMessages.single['replyToEventId'], r'$event2');
+      expect(native.argsOf('send_message'), hasLength(1));
+      expect(native.argsOf('send_message').single['body'], 'answer');
+      expect(
+        native.argsOf('send_message').single['replyToEventId'],
+        r'$event2',
+      );
       expect(replyPreviewBody(tester), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 

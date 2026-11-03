@@ -1,5 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,38 +9,36 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!room:localhost';
 
-/// Answers every hub command with an empty success, except that
-/// `timeline_unloaded_oldest_unread_event` names [unloadedOldestUnreadEvent].
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          ...chatRoomResponses,
+          'timeline_unloaded_oldest_unread_event': null,
+        },
+      );
 
-  final List<({String name, Map<String, Object?> args})> commands = [];
-  String? unloadedOldestUnreadEvent;
+  set unloadedOldestUnreadEvent(String eventId) =>
+      responses['timeline_unloaded_oldest_unread_event'] = eventId;
 
   /// How many `mark_room_read_up_to` commands fail before they succeed.
   int failingReads = 0;
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
+
+  List<Map<String, Object?>> get readPositions =>
+      argsOf('mark_room_read_up_to');
 
   @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  List<Map<String, Object?>> get readPositions => [
-    for (final command in commands)
-      if (command.name == 'mark_room_read_up_to') command.args,
-  ];
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-  ]) async {
-    commands.add((name: name, args: args));
+  ) async {
     if (name == 'mark_room_read_up_to' && failingReads > 0) {
       failingReads--;
       return const NativeCommandResult(
@@ -52,36 +48,7 @@ class _FakeNative extends MeteorNative {
         bytes: null,
       );
     }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': _roomId,
-          'requests': <Object>[],
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': _roomId,
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-        'own_membership' => jsonEncode({
-          'roomId': _roomId,
-          'membership': 'joined',
-        }),
-        'timeline_unloaded_oldest_unread_event' => jsonEncode(
-          unloadedOldestUnreadEvent,
-        ),
-        _ => null,
-      },
-      bytes: null,
-    );
+    return super.onCommand(name, args, payload);
   }
 }
 

@@ -1,5 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -14,63 +12,13 @@ import 'package:meteor/models/timeline_lifecycle.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 
 const _roomId = '!dissolve:localhost';
 const _dissolveDuration = Duration(milliseconds: 800);
 const _frame = Duration(milliseconds: 16);
 const _recorderChannel = MethodChannel('com.llfbandit.record/messages');
-
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-  final List<String> deletedEventIds = [];
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name == 'delete_message') {
-      deletedEventIds.add(args['eventId']! as String);
-    }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
 
 ChatMessage _message(
   String id,
@@ -115,16 +63,20 @@ final _below = _message('below', 'Below the deleted one');
 
 Finder _dissolving(String id) => find.byKey(ValueKey('dissolving-$id'));
 
+Iterable<Object?> _deletedEventIds(FakeNative native) => [
+  for (final args in native.argsOf('delete_message')) args['eventId'],
+];
+
 void main() {
   late Directory dataDir;
-  late _FakeNative native;
+  late FakeNative native;
   late List<Object?> haptics;
 
   int mediumImpacts() =>
       haptics.where((type) => type == 'HapticFeedbackType.mediumImpact').length;
 
   setUp(() async {
-    native = _FakeNative();
+    native = FakeNative(responses: chatRoomResponses);
     MeteorNative.instanceForTesting = native;
     dataDir = await Directory.systemTemp.createTemp('meteor_dissolve_test');
     addTearDown(() => dataDir.delete(recursive: true));
@@ -312,7 +264,7 @@ void main() {
     final timeline = await openRoom(tester);
 
     await deleteFromMenu(tester, 'First to go');
-    expect(native.deletedEventIds, [r'$target']);
+    expect(_deletedEventIds(native), [r'$target']);
     haptics.clear();
 
     await deliver(tester, timeline, [_above, _deleted(_target), _below]);
@@ -343,7 +295,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
-    expect(native.deletedEventIds, unorderedEquals([r'$target', r'$other']));
+    expect(_deletedEventIds(native), unorderedEquals([r'$target', r'$other']));
     haptics.clear();
 
     await deliver(tester, timeline, [

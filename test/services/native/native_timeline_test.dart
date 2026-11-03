@@ -1,7 +1,5 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,41 +8,17 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/sign_out.dart';
 
+import '../../support/fake_native.dart';
+
 /// Stands in for Rust's timeline snapshots: each timeline key maps to the
 /// revisions of its items, and every item read counts as one decode.
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative() : super(logsOut: true);
 
   final Map<String, List<int>> revisionsByKey = {};
   final List<int> decodedRevisions = [];
   final List<String> _openSnapshots = [];
   final List<Pointer<NativeType>> _allocations = [];
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name) {
-    _events.add(NativeEvent(name: name, payload: null));
-  }
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name == 'logout') {
-      emit('logged_out');
-    }
-    return const NativeCommandResult(
-      ok: true,
-      error: null,
-      json: null,
-      bytes: null,
-    );
-  }
-
   @override
   Pointer<Void> timelineSnapshot(Pointer<Uint8> key, int keyLength) {
     final timelineKey = utf8.decode(key.asTypedList(keyLength));
@@ -96,7 +70,7 @@ class _FakeNative extends MeteorNative {
     for (final allocation in _allocations) {
       malloc.free(allocation);
     }
-    _events.close();
+    close();
   }
 }
 

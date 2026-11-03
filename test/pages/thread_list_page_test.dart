@@ -1,12 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+
+import '../support/fake_native.dart';
 
 class _ThreadsRequest {
   final bool loadMore;
@@ -18,41 +18,20 @@ class _ThreadsRequest {
   void complete(List<String> bodies) => answer.complete(bodies);
 }
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final List<_ThreadsRequest> requests = [];
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name != 'room_threads') {
-      return const NativeCommandResult(
-        ok: false,
-        error: 'not faked',
-        json: null,
-        bytes: null,
-      );
-    }
-    final request = _ThreadsRequest(args['loadMore'] == true);
-    requests.add(request);
-    final bodies = await request.answer.future;
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: jsonEncode({
+class _FakeNative extends FakeNative {
+  _FakeNative() : super(failUnanswered: true) {
+    responses['room_threads'] = (Map<String, Object?> args) async {
+      final request = _ThreadsRequest(args['loadMore'] == true);
+      requests.add(request);
+      final bodies = await request.answer.future;
+      return {
         'threads': [for (final body in bodies) _thread(body)],
         'endReached': false,
-      }),
-      bytes: null,
-    );
+      };
+    };
   }
+
+  final List<_ThreadsRequest> requests = [];
 }
 
 Map<String, Object?> _thread(String body) => {

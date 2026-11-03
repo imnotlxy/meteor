@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -9,47 +6,28 @@ import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
 
-/// Creates the room, but fails to add it to its space.
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          'create_room': {'roomId': '!new:localhost', 'addedToSpace': false},
+        },
+      );
 
-  int createCalls = 0;
-  Map<String, Object?>? createArgs;
-  String? createErrorCode;
+  int get createCalls => argsOf('create_room').length;
+  Map<String, Object?>? get createArgs => argsOf('create_room').lastOrNull;
 
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name == 'create_room') {
-      createCalls++;
-      createArgs = args;
-      if (createErrorCode case final code?) {
-        return NativeCommandResult(
-          ok: false,
-          error: 'M_FORBIDDEN',
-          json: null,
-          bytes: null,
-          errorCode: code,
-        );
-      }
-    }
-    final json = switch (name) {
-      'create_room' => jsonEncode({
-        'roomId': '!new:localhost',
-        'addedToSpace': false,
-      }),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
+  set createErrorCode(String code) =>
+      responses['create_room'] = NativeCommandResult(
+        ok: false,
+        error: 'M_FORBIDDEN',
+        json: null,
+        bytes: null,
+        errorCode: code,
+      );
 }
 
 void main() {

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +14,7 @@ import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -40,67 +40,20 @@ Map<String, Object?> _room(String id, String name) => {
 final _general = _room('!general:localhost', 'General');
 final _design = _room('!design:localhost', 'Design');
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-  List<Map<String, Object?>> rooms = [_general, _design];
-
-  /// Holds back `room_list` answers (with the rooms at request time) until
-  /// completed.
-  Completer<void>? roomListGate;
-
-  /// Holds back `leave_room` until completed.
-  Completer<void>? leaveGate;
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void push(String name, Object? payload) =>
-      _events.add(NativeEvent(name: name, payload: payload));
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    String? json;
-    switch (name) {
-      case 'room_list':
-        final answer = jsonEncode(rooms);
-        await roomListGate?.future;
-        json = answer;
-      case 'leave_room':
-        await leaveGate?.future;
-      case 'space_list':
-        json = '[]';
-      case 'knock_requests':
-        json = jsonEncode({'roomId': args['roomId'], 'requests': <Object>[]});
-      case 'own_membership':
-        json = jsonEncode({'roomId': args['roomId'], 'membership': 'joined'});
-      case 'pinned_messages':
-        json = jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        });
-      case 'room_identity_warnings':
-        json = jsonEncode({'roomId': args['roomId'], 'warnings': <Object>[]});
-      case 'typing_users':
-        json = jsonEncode({'roomId': args['roomId'], 'users': <Object>[]});
-    }
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
-}
-
 /// Runs the real room list against a fake native layer to check that its
 /// state stays consistent across layouts, room switches, leaving and
 /// concurrent room list updates.
 void main() {
-  late _FakeNative native;
-  setUp(() => MeteorNative.instanceForTesting = native = _FakeNative());
+  late FakeNative native;
+  setUp(
+    () => MeteorNative.instanceForTesting = native = FakeNative(
+      responses: {
+        ...chatRoomResponses,
+        'room_list': [_general, _design],
+        'space_list': <Object>[],
+      },
+    ),
+  );
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   final linux = TargetPlatformVariant.only(TargetPlatform.linux);
@@ -264,7 +217,7 @@ void main() {
       await pumpPage(tester, width: 500);
       await tester.tap(roomTile('General'));
       await tester.pumpAndSettle();
-      native.leaveGate = Completer();
+      native.gates['leave_room'] = Completer();
       await tester.tap(find.byIcon(Icons.more_vert));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Leave room'));
@@ -283,7 +236,7 @@ void main() {
       await tester.tapAt(Offset.zero);
       await tester.pumpAndSettle();
 
-      native.leaveGate!.complete();
+      native.gates['leave_room']!.complete();
       await tester.pumpAndSettle();
       expect(find.byType(ChatRoomPage), findsNothing);
       expect(roomTile('General'), findsNothing);
@@ -303,7 +256,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      native.leaveGate!.complete();
+      native.gates['leave_room']!.complete();
       await tester.pumpAndSettle();
       expect(find.text('On top'), findsOneWidget);
     }, variant: linux);
@@ -315,14 +268,14 @@ void main() {
     testWidgets('an answer older than a pushed list is dropped', (
       tester,
     ) async {
-      native.roomListGate = Completer();
+      native.gates['room_list'] = Completer();
       await pumpPage(tester, width: 1200, settle: false);
 
-      native.push('room_list', [_general, _design, added]);
+      native.emit('room_list', [_general, _design, added]);
       await tester.pumpAndSettle();
       expect(roomTile('Added'), findsOneWidget);
 
-      native.roomListGate!.complete();
+      native.gates['room_list']!.complete();
       await tester.pumpAndSettle();
       expect(roomTile('Added'), findsOneWidget);
     }, variant: linux);
@@ -330,13 +283,13 @@ void main() {
     testWidgets('a summary pushed meanwhile wins over the answer', (
       tester,
     ) async {
-      native.roomListGate = Completer();
+      native.gates['room_list'] = Completer();
       await pumpPage(tester, width: 1200, settle: false);
 
-      native.push('room_summary', {..._design, 'name': 'Design renamed'});
+      native.emit('room_summary', {..._design, 'name': 'Design renamed'});
       await tester.pumpAndSettle();
 
-      native.roomListGate!.complete();
+      native.gates['room_list']!.complete();
       await tester.pumpAndSettle();
       expect(roomTile('Design renamed'), findsOneWidget);
       expect(roomTile('General'), findsOneWidget);
@@ -345,14 +298,14 @@ void main() {
     testWidgets('a room first pushed meanwhile survives the answer', (
       tester,
     ) async {
-      native.roomListGate = Completer();
+      native.gates['room_list'] = Completer();
       await pumpPage(tester, width: 1200, settle: false);
 
-      native.push('room_summary', added);
+      native.emit('room_summary', added);
       await tester.pumpAndSettle();
       expect(roomTile('Added'), findsOneWidget);
 
-      native.roomListGate!.complete();
+      native.gates['room_list']!.complete();
       await tester.pumpAndSettle();
       expect(roomTile('Added'), findsOneWidget);
       expect(roomTile('General'), findsOneWidget);

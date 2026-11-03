@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
@@ -7,21 +5,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final List<(String, Map<String, Object?>)> commands = [];
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add((name, args));
-    return NativeCommandResult(ok: true, error: null, json: null, bytes: null);
-  }
-}
+import '../support/fake_native.dart';
 
 VerificationFlow _flow(
   VerificationFlowState state, {
@@ -41,11 +25,11 @@ VerificationFlow _flow(
 );
 
 void main() {
-  late _FakeNative native;
+  late FakeNative native;
   late ValueNotifier<List<VerificationFlow>> flows;
 
   setUp(() {
-    native = _FakeNative();
+    native = FakeNative();
     MeteorNative.instanceForTesting = native;
     flows = ValueNotifier(const []);
   });
@@ -90,8 +74,8 @@ void main() {
 
     await tester.tap(find.text('Cancel'));
     await tester.pump();
-    expect(native.commands.single.$1, 'cancel_sas_verification');
-    expect(native.commands.single.$2, {
+    expect(native.commands.single.name, 'cancel_sas_verification');
+    expect(native.commands.single.args, {
       'userId': '@me:example.org',
       'flowId': r'$flow',
     });
@@ -121,8 +105,8 @@ void main() {
     );
     await tester.tap(find.text('Compare emoji'));
     await tester.pump();
-    expect(native.commands.single.$1, 'start_sas_comparison');
-    expect(native.commands.single.$2, {
+    expect(native.commands.single.name, 'start_sas_comparison');
+    expect(native.commands.single.args, {
       'userId': '@me:example.org',
       'flowId': r'$flow',
     });
@@ -156,7 +140,7 @@ void main() {
 
     await tester.tap(find.text('OK'));
     await tester.pump();
-    expect(native.commands.single.$1, 'dismiss_sas_verification');
+    expect(native.commands.single.name, 'dismiss_sas_verification');
 
     flows.value = const [];
     await tester.pumpAndSettle();

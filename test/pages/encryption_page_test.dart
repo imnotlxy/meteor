@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,41 +7,28 @@ import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+import '../support/fake_native.dart';
+
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          'verification_status': {
+            'ownDeviceStatus': 'verified',
+            'recoveryState': 'disabled',
+            'devices': <Object>[],
+            'flows': <Object>[],
+          },
+        },
+      ) {
+    responses['enable_backup'] = (_) => backupKey.future;
+  }
 
   /// Created by the page's request so that it completes inside the test's
   /// fake async zone.
   Completer<String>? _backupKey;
 
   Completer<String> get backupKey => _backupKey ??= Completer<String>();
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    final Object? value = switch (name) {
-      'verification_status' => {
-        'ownDeviceStatus': 'verified',
-        'recoveryState': 'disabled',
-        'devices': <Object>[],
-        'flows': <Object>[],
-      },
-      'enable_backup' => await backupKey.future,
-      _ => null,
-    };
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: jsonEncode(value),
-      bytes: null,
-    );
-  }
 }
 
 Finder get _dialog => find.byType(AlertDialog);

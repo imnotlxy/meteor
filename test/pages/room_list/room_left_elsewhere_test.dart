@@ -1,7 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -12,6 +8,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -34,18 +31,17 @@ Map<String, Object?> _room(String name) => {
   'notificationMode': 'allMessages',
 };
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative() : super(responses: {...chatRoomResponses, 'space_list': []}) {
+    responses['room_list'] = (_) => rooms;
+    responses['own_membership'] = (Map<String, Object?> args) => {
+      'roomId': args['roomId'],
+      'membership': memberships[args['roomId']] ?? 'joined',
+    };
+  }
 
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
   var rooms = [_room('General'), _room('Design')];
   final memberships = <String, String>{};
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name, Object? payload) =>
-      _events.add(NativeEvent(name: name, payload: payload));
 
   /// What the hub sends once it finds the user no longer in [name]: the own
   /// membership first, then the room list without the room.
@@ -58,46 +54,6 @@ class _FakeNative extends MeteorNative {
     });
     rooms = rooms.where((room) => room['id'] != roomId).toList();
     emit('room_list', rooms);
-  }
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'room_list' => jsonEncode(rooms),
-        'space_list' => '[]',
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': memberships[args['roomId']] ?? 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
   }
 }
 

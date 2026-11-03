@@ -1,7 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -12,76 +8,12 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!old:localhost';
 const _successorId = '!new:localhost';
-
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-
-  final joinRequests = <String>[];
-
-  /// The answer to joining the successor; it succeeds when null.
-  NativeCommandResult? joinResult;
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name, Object? payload) =>
-      _events.add(NativeEvent(name: name, payload: payload));
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name == 'join_successor_room') {
-      joinRequests.add(args['roomId']! as String);
-      return joinResult ??
-          NativeCommandResult(
-            ok: true,
-            error: null,
-            json: jsonEncode(_successorId),
-            bytes: null,
-          );
-    }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
 
 class _RecordingLinkHandler implements MatrixLinkHandler {
   final roomLinks = <MatrixRoomLink>[];
@@ -118,11 +50,13 @@ Map<String, Object?> _summary({
 };
 
 void main() {
-  late _FakeNative native;
+  late FakeNative native;
   late _RecordingLinkHandler links;
 
   setUp(() {
-    native = _FakeNative();
+    native = FakeNative(
+      responses: {...chatRoomResponses, 'join_successor_room': _successorId},
+    );
     MeteorNative.instanceForTesting = native;
     links = _RecordingLinkHandler();
     MatrixLinkRouter.instance.attach(links);
@@ -202,14 +136,16 @@ void main() {
     await tester.tap(find.text('Go to new room'));
     await tester.pumpAndSettle();
 
-    expect(native.joinRequests, [_roomId]);
+    expect(native.argsOf('join_successor_room'), [
+      {'roomId': _roomId},
+    ]);
     expect(links.roomLinks, [const MatrixRoomLink(_successorId)]);
   });
 
   testWidgets('a failed join is explained in the banner and can be retried', (
     tester,
   ) async {
-    native.joinResult = NativeCommandResult(
+    native.responses['join_successor_room'] = NativeCommandResult(
       ok: false,
       error: 'Failed to join the new room: forbidden',
       errorCode: 'forbidden',
@@ -231,7 +167,7 @@ void main() {
       findsOneWidget,
     );
 
-    native.joinResult = null;
+    native.responses['join_successor_room'] = _successorId;
     await tester.tap(find.text('Go to new room'));
     await tester.pumpAndSettle();
     expect(links.roomLinks, [const MatrixRoomLink(_successorId)]);

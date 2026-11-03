@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,27 +10,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name, Object? payload) {
-    _events.add(NativeEvent(name: name, payload: payload));
-  }
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    return NativeCommandResult(ok: true, error: null, json: null, bytes: null);
-  }
-}
+import '../support/fake_native.dart';
 
 Map<String, Object?> _room(String id, String notificationMode) => {
   'id': id,
@@ -55,12 +34,12 @@ Map<String, Object?> _room(String id, String notificationMode) => {
 void main() {
   late Directory dataDir;
   late AppSettingsController settings;
-  late _FakeNative native;
+  late FakeNative native;
 
   setUp(() async {
     dataDir = await Directory.systemTemp.createTemp('meteor_room_notif_dialog');
     settings = AppSettingsController(dataDir: dataDir.path);
-    native = _FakeNative();
+    native = FakeNative();
     MeteorNative.instanceForTesting = native;
   });
 

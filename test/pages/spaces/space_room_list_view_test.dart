@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -9,6 +6,7 @@ import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
 
 const _space = SpaceRoom(
@@ -18,53 +16,32 @@ const _space = SpaceRoom(
   membership: SpaceRoomMembership.joined,
 );
 
-/// Shows an empty space the user may add rooms to, and creates rooms that
-/// could not be added to it.
-class _FakeNative extends MeteorNative {
-  _FakeNative({this.roomCount = 0}) : super.forTesting();
-
-  final int roomCount;
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    final json = switch (name) {
-      'open_space_room_list' => jsonEncode({
-        'spaceId': _space.roomId,
-        'rooms': [
-          for (var i = 0; i < roomCount; i++)
-            {
-              'roomId': '!room$i:localhost',
-              'name': 'Room $i',
-              'isSpace': false,
-              'joinedMembersCount': 2,
-              'childrenCount': 0,
-              'membership': 'joined',
-              'joinRule': 'public',
-              'joinAction': 'join',
-              'suggested': false,
-              'via': ['localhost'],
-            },
-        ],
-        'isLoading': false,
-        'endReached': true,
-        'canManageChildren': true,
-      }),
-      'create_room' => jsonEncode({
-        'roomId': '!new:localhost',
-        'addedToSpace': false,
-      }),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
-}
+FakeNative _spaceNative({int roomCount = 0}) => FakeNative(
+  responses: {
+    'open_space_room_list': {
+      'spaceId': _space.roomId,
+      'rooms': [
+        for (var i = 0; i < roomCount; i++)
+          {
+            'roomId': '!room$i:localhost',
+            'name': 'Room $i',
+            'isSpace': false,
+            'joinedMembersCount': 2,
+            'childrenCount': 0,
+            'membership': 'joined',
+            'joinRule': 'public',
+            'joinAction': 'join',
+            'suggested': false,
+            'via': ['localhost'],
+          },
+      ],
+      'isLoading': false,
+      'endReached': true,
+      'canManageChildren': true,
+    },
+    'create_room': {'roomId': '!new:localhost', 'addedToSpace': false},
+  },
+);
 
 Future<void> _pumpView(
   WidgetTester tester, {
@@ -99,7 +76,7 @@ void main() {
   testWidgets('the header names the space only once its card scrolled away', (
     tester,
   ) async {
-    MeteorNative.instanceForTesting = _FakeNative(roomCount: 30);
+    MeteorNative.instanceForTesting = _spaceNative(roomCount: 30);
     await _pumpView(tester);
     double headerTitleOpacity() => tester
         .widget<AnimatedOpacity>(
@@ -124,7 +101,7 @@ void main() {
 
   testWidgets('a room created from a space opens even when it could not be '
       'added to the space', (tester) async {
-    MeteorNative.instanceForTesting = _FakeNative();
+    MeteorNative.instanceForTesting = _spaceNative();
     final openedRoomIds = <String>[];
     await _pumpView(
       tester,

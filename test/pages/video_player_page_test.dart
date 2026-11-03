@@ -13,6 +13,8 @@ import 'package:meteor/services/playback_problem.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import '../support/fake_native.dart';
+
 const _video = PlayableVideo(
   roomId: '!room:localhost',
   source: 'mxc://localhost/clip',
@@ -90,21 +92,6 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   }
 }
 
-class _SilentNative extends MeteorNative {
-  _SilentNative() : super.forTesting();
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async =>
-      const NativeCommandResult(ok: true, error: null, json: null, bytes: null);
-}
-
 Widget _app(Widget child) => MaterialApp(
   locale: const Locale('en'),
   localizationsDelegates: appLocalizationsDelegates,
@@ -127,7 +114,7 @@ void main() {
     platform = _FakeVideoPlatform();
     releasedAfterDisposing = [];
     VideoPlayerPlatform.instance = platform;
-    MeteorNative.instanceForTesting = _SilentNative();
+    MeteorNative.instanceForTesting = FakeNative();
   });
 
   tearDown(() => MeteorNative.instanceForTesting = null);

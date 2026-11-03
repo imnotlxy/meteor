@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,45 +14,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
+import '../support/fake_native.dart';
 import '../support/test_settings.dart';
-
-/// Stands in for Rust: answers commands from [responses] and, like the real
-/// `logout`, emits `logged_out` before the command completes.
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final List<String> commands = [];
-  final Map<String, Object?> responses = {};
-  final Map<String, Completer<void>> gates = {};
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name, [Object? payload]) {
-    _events.add(NativeEvent(name: name, payload: payload));
-  }
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add(name);
-    await gates[name]?.future;
-    if (name == 'logout') {
-      emit('logged_out');
-    }
-    final response = responses[name];
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: response == null ? null : jsonEncode(response),
-      bytes: null,
-    );
-  }
-}
 
 Map<String, Object?> _profile(String matrixId, String displayName) => {
   'matrixId': matrixId,
@@ -62,12 +24,12 @@ Map<String, Object?> _profile(String matrixId, String displayName) => {
 };
 
 void main() {
-  late _FakeNative native;
+  late FakeNative native;
   late List<String> calls;
   late SignOutController controller;
 
   setUp(() {
-    native = _FakeNative();
+    native = FakeNative(logsOut: true);
     native.responses['user_presences'] = <Object>[];
     MeteorNative.instanceForTesting = native;
     calls = [];
@@ -124,7 +86,7 @@ void main() {
 
   void expectSignedOutThroughTheSharedFlow() {
     expect(calls, ['removePusher', 'discardPushRegistration']);
-    expect(native.commands.where((name) => name == 'logout'), hasLength(1));
+    expect(native.commandNames.where((name) => name == 'logout'), hasLength(1));
     expect(AccountInfoStore.instance.profile, isNull);
   }
 
@@ -182,7 +144,7 @@ void main() {
       discardPushRegistration: () async {},
     );
     await failingPush.signOut();
-    expect(native.commands, ['logout']);
+    expect(native.commandNames, ['logout']);
   });
 
   test('a second sign-out joins the one in progress', () async {
@@ -194,7 +156,7 @@ void main() {
     gate.complete();
     await Future.wait([first, second]);
 
-    expect(native.commands.where((name) => name == 'logout'), hasLength(1));
+    expect(native.commandNames.where((name) => name == 'logout'), hasLength(1));
     expect(calls.where((call) => call == 'removePusher'), hasLength(1));
   });
 
@@ -210,7 +172,7 @@ void main() {
 
     await tester.pump(const Duration(seconds: 6));
 
-    expect(native.commands, ['logout']);
+    expect(native.commandNames, ['logout']);
     expect(signedOut, isTrue);
   });
 
@@ -224,7 +186,7 @@ void main() {
 
     expect(AccountInfoStore.instance.profile, isNull);
     expect(calls, ['discardPushRegistration']);
-    expect(native.commands, isNot(contains('logout')));
+    expect(native.commandNames, isNot(contains('logout')));
   });
 
   test('a restored session that fails to start clears the account but keeps '

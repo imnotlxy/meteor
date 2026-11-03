@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -13,6 +12,7 @@ import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor_files/meteor_files.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
@@ -37,159 +37,138 @@ class _SupportedTransfer implements AttachmentTransfer {
   Future<ClipboardAttachment> readClipboard() => throw UnimplementedError();
 }
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          ...chatRoomResponses,
+          'room_members': {
+            'members': [
+              {
+                'userId': '@carol:localhost',
+                'displayName': 'Carol',
+                'avatarUrl': null,
+                'membership': 'joined',
+                'role': 'user',
+                'isCurrentUser': false,
+                'powerLevel': 0,
+                'canKick': false,
+                'canBan': false,
+                'canUnban': false,
+                'canChangePowerLevel': false,
+                'verification': 'unknown',
+              },
+            ],
+            'canChangePowerLevels': false,
+            'maxGrantablePowerLevel': 0,
+            'defaultPowerLevel': 0,
+          },
+          'image_packs': [
+            {
+              'id': 'pack',
+              'source': 'room',
+              'displayName': 'Pack',
+              'avatarUrl': null,
+              'roomId': _roomId,
+              'stateKey': '',
+              'isEnabledGlobally': false,
+              'images': [
+                {
+                  'shortcode': 'wave',
+                  'url': 'mxc://localhost/wave',
+                  'body': null,
+                  'width': null,
+                  'height': null,
+                  'mimeType': null,
+                  'size': null,
+                  'isSticker': true,
+                  'isEmoticon': false,
+                },
+              ],
+            },
+          ],
+        },
+      ) {
+    responses['load_composer_draft'] = (Map<String, Object?> args) =>
+        drafts[args['slot']];
+  }
 
   final List<Completer<void>> sendCalls = [];
-  final Map<String, Map<String, Object?>> lastArgs = {};
-  final Map<String, Uint8List?> lastPayloads = {};
+  final List<Completer<void>> editCalls = [];
 
   /// Fails `send_audio` the way a send that could not be queued does.
   bool failAudio = false;
 
   /// Holds `send_audio` back while the attachment is being queued.
   Completer<void>? audioGate;
-  int audioSends = 0;
 
   /// How many `room_members` requests fail before one succeeds.
   int memberFailures = 0;
-  final List<Completer<void>> editCalls = [];
-  Completer<void>? loadGate;
-  int draftLoads = 0;
+
+  set loadGate(Completer<void> gate) => gates['load_composer_draft'] = gate;
+  Completer<void>? get loadGate => gates['load_composer_draft'];
+
   final List<String> savedDrafts = [];
   final Map<String, Map<String, Object?>> drafts = {};
 
   Map<String, Object?>? draftIn(String slot) => drafts[slot];
 
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
+  int get audioSends => argsOf('send_audio').length;
+  int get draftLoads => argsOf('load_composer_draft').length;
+
+  Map<String, Map<String, Object?>> get lastArgs => {
+    for (final command in commands) command.name: command.args,
+  };
+  Map<String, Uint8List?> get lastPayloads => {
+    for (final command in commands) command.name: command.payload,
+  };
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-  ]) async {
-    lastArgs[name] = args;
-    lastPayloads[name] = payload;
-    if (name == 'send_audio') {
-      audioSends++;
-      await audioGate?.future;
+  ) async {
+    switch (name) {
+      case 'send_audio':
+        await audioGate?.future;
+        if (failAudio) {
+          return const NativeCommandResult(
+            ok: false,
+            error: 'Room timeline is not available',
+            json: null,
+            bytes: null,
+          );
+        }
+      case 'room_members' when memberFailures > 0:
+        memberFailures--;
+        return const NativeCommandResult(
+          ok: false,
+          error: 'Network error',
+          json: null,
+          bytes: null,
+        );
+      case 'send_message' || 'edit_message':
+        final call = Completer<void>();
+        (name == 'send_message' ? sendCalls : editCalls).add(call);
+        await call.future;
+        return const NativeCommandResult(
+          ok: false,
+          error: 'Room timeline is unavailable',
+          json: null,
+          bytes: null,
+        );
+      case 'save_composer_draft':
+        final draft = (args['draft']! as Map).cast<String, Object?>();
+        final slot = args['slot']! as String;
+        savedDrafts.add('$slot ${draft['plainText']}');
+        if ('${draft['plainText']}'.trim().isEmpty) {
+          drafts.remove(slot);
+        } else {
+          drafts[slot] = draft;
+        }
     }
-    if (name == 'send_audio' && failAudio) {
-      return const NativeCommandResult(
-        ok: false,
-        error: 'Room timeline is not available',
-        json: null,
-        bytes: null,
-      );
-    }
-    if (name == 'room_members' && memberFailures > 0) {
-      memberFailures--;
-      return const NativeCommandResult(
-        ok: false,
-        error: 'Network error',
-        json: null,
-        bytes: null,
-      );
-    }
-    if (name == 'send_message' || name == 'edit_message') {
-      final call = Completer<void>();
-      (name == 'send_message' ? sendCalls : editCalls).add(call);
-      await call.future;
-      return const NativeCommandResult(
-        ok: false,
-        error: 'Room timeline is unavailable',
-        json: null,
-        bytes: null,
-      );
-    }
-    if (name == 'load_composer_draft') {
-      draftLoads++;
-      await loadGate?.future;
-    }
-    if (name == 'save_composer_draft') {
-      final draft = (args['draft'] as Map).cast<String, Object?>();
-      final slot = args['slot'] as String;
-      savedDrafts.add('$slot ${draft['plainText']}');
-      if ('${draft['plainText']}'.trim().isEmpty) {
-        drafts.remove(slot);
-      } else {
-        drafts[slot] = draft;
-      }
-    }
-    final json = switch (name) {
-      'knock_requests' => jsonEncode({
-        'roomId': _roomId,
-        'requests': <Object>[],
-      }),
-      'own_membership' => jsonEncode({
-        'roomId': _roomId,
-        'membership': 'joined',
-      }),
-      'pinned_messages' => jsonEncode({
-        'roomId': _roomId,
-        'canPin': false,
-        'isLoading': false,
-        'messages': <Object>[],
-      }),
-      'room_identity_warnings' => jsonEncode({
-        'roomId': args['roomId'],
-        'warnings': <Object>[],
-      }),
-      'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-      'room_members' => jsonEncode({
-        'members': [
-          {
-            'userId': '@carol:localhost',
-            'displayName': 'Carol',
-            'avatarUrl': null,
-            'membership': 'joined',
-            'role': 'user',
-            'isCurrentUser': false,
-            'powerLevel': 0,
-            'canKick': false,
-            'canBan': false,
-            'canUnban': false,
-            'canChangePowerLevel': false,
-            'verification': 'unknown',
-          },
-        ],
-        'canChangePowerLevels': false,
-        'maxGrantablePowerLevel': 0,
-        'defaultPowerLevel': 0,
-      }),
-      'load_composer_draft' => switch (drafts[args['slot']]) {
-        final draft? => jsonEncode(draft),
-        null => null,
-      },
-      'image_packs' => jsonEncode([
-        {
-          'id': 'pack',
-          'source': 'room',
-          'displayName': 'Pack',
-          'avatarUrl': null,
-          'roomId': _roomId,
-          'stateKey': '',
-          'isEnabledGlobally': false,
-          'images': [
-            {
-              'shortcode': 'wave',
-              'url': 'mxc://localhost/wave',
-              'body': null,
-              'width': null,
-              'height': null,
-              'mimeType': null,
-              'size': null,
-              'isSticker': true,
-              'isEmoticon': false,
-            },
-          ],
-        },
-      ]),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
+    return super.onCommand(name, args, payload);
   }
 }
 

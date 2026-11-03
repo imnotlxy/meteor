@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +8,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!general:localhost';
@@ -34,26 +32,29 @@ Map<String, Object?> _room(String notificationMode) => {
   'notificationMode': notificationMode,
 };
 
-class _FakeNative extends MeteorNative {
-  _FakeNative(this.initialMode) : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative(String initialMode)
+    : super(
+        responses: {
+          'room_list': [_room(initialMode)],
+          'space_list': <Object>[],
+        },
+      );
 
-  final String initialMode;
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-  final savedModes = <Object?>[];
   bool failSaves = false;
 
-  @override
-  Stream<NativeEvent> get events => _events.stream;
+  List<Object?> get savedModes => [
+    for (final args in argsOf('set_room_notification_mode')) args['mode'],
+  ];
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-  ]) async {
+  ) async {
     if (name == 'set_room_notification_mode') {
       expect(args['roomId'], _roomId);
-      savedModes.add(args['mode']);
       if (failSaves) {
         return const NativeCommandResult(
           ok: false,
@@ -64,20 +65,9 @@ class _FakeNative extends MeteorNative {
         );
       }
       // The hub re-emits the room once its push rules change.
-      _events.add(
-        NativeEvent(name: 'room_summary', payload: _room('${args['mode']}')),
-      );
+      emit('room_summary', _room('${args['mode']}'));
     }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'room_list' => jsonEncode([_room(initialMode)]),
-        'space_list' => '[]',
-        _ => null,
-      },
-      bytes: null,
-    );
+    return super.onCommand(name, args, payload);
   }
 }
 

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +12,7 @@ import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -56,66 +56,27 @@ Map<String, Object?> _memberJson(String name) => {
   'verification': 'unknown',
 };
 
-/// Serves a personal and a room image pack and records sent messages.
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          ...chatRoomResponses,
+          'room_members': {
+            'members': [_memberJson('Carol')],
+            'canChangePowerLevels': false,
+            'maxGrantablePowerLevel': 0,
+            'defaultPowerLevel': 0,
+          },
+          'image_packs': [
+            _packJson('user', 'My pack', ['blobcat']),
+            _packJson('room', 'Room pack', ['blobfox']),
+          ],
+        },
+      );
 
-  final sent = <Map<String, Object?>>[];
-  var imagePackRequests = 0;
+  List<Map<String, Object?>> get sent => argsOf('send_message');
 
-  /// Holds back the image packs until completed, when set.
-  Completer<void>? imagePacksGate;
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name == 'send_message') {
-      sent.add(args);
-    }
-    if (name == 'image_packs') {
-      imagePackRequests++;
-      await imagePacksGate?.future;
-    }
-    final json = switch (name) {
-      'knock_requests' => jsonEncode({
-        'roomId': _roomId,
-        'requests': <Object>[],
-      }),
-      'own_membership' => jsonEncode({
-        'roomId': _roomId,
-        'membership': 'joined',
-      }),
-      'pinned_messages' => jsonEncode({
-        'roomId': _roomId,
-        'canPin': false,
-        'isLoading': false,
-        'messages': <Object>[],
-      }),
-      'room_identity_warnings' => jsonEncode({
-        'roomId': args['roomId'],
-        'warnings': <Object>[],
-      }),
-      'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-      'room_members' => jsonEncode({
-        'members': [_memberJson('Carol')],
-        'canChangePowerLevels': false,
-        'maxGrantablePowerLevel': 0,
-        'defaultPowerLevel': 0,
-      }),
-      'image_packs' => jsonEncode([
-        _packJson('user', 'My pack', ['blobcat']),
-        _packJson('room', 'Room pack', ['blobfox']),
-      ]),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
+  int get imagePackRequests => argsOf('image_packs').length;
 }
 
 final _composer = find.byType(TextField);
@@ -370,7 +331,8 @@ void main() {
   testWidgets('sending waits for image packs still loading, in order', (
     tester,
   ) async {
-    final native = _FakeNative()..imagePacksGate = Completer();
+    final native = _FakeNative();
+    final imagePacks = native.gates['image_packs'] = Completer();
     await _openRoom(tester, native: native);
     await tester.enterText(_composer, 'first :blobfox: here');
     await tester.pump();
@@ -380,7 +342,7 @@ void main() {
     await _press(tester, LogicalKeyboardKey.enter);
     expect(native.sent, isEmpty);
 
-    native.imagePacksGate!.complete();
+    imagePacks.complete();
     await tester.pumpAndSettle();
 
     expect(

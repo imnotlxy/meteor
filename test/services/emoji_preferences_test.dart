@@ -12,10 +12,14 @@ void main() {
     });
 
     test('tops the most used emoji up with the defaults, each once', () {
-      expect(
-        resolveQuickReactions(recent: const ['🎉', '😂']),
-        ['🎉', '😂', '👍', '❤️', '😮', '😢'],
-      );
+      expect(resolveQuickReactions(recent: const ['🎉', '😂']), [
+        '🎉',
+        '😂',
+        '👍',
+        '❤️',
+        '😮',
+        '😢',
+      ]);
     });
 
     test('shows only as many as the menu holds, in count order', () {
@@ -60,7 +64,9 @@ void main() {
     });
 
     test('sequences without their selectors count in qualified form', () {
-      expect(emojiUsedIn('👩\u200D⚕ and 👩\u200D⚕\u{FE0F}'), {'👩\u200D⚕\u{FE0F}'});
+      expect(emojiUsedIn('👩\u200D⚕ and 👩\u200D⚕\u{FE0F}'), {
+        '👩\u200D⚕\u{FE0F}',
+      });
       expect(emojiUsedIn('1\u20E3'), {'1\u{FE0F}\u20E3'});
     });
   });

@@ -1,11 +1,11 @@
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
+
+import '../support/fake_native.dart';
 
 const _invite = RoomSummary(
   id: '!spam:localhost',
@@ -14,35 +14,11 @@ const _invite = RoomSummary(
   inviter: Inviter(userId: '@spammer:localhost', displayName: 'Spammer'),
 );
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final commands = <(String, Map<String, Object?>)>[];
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add((name, args));
-    return const NativeCommandResult(
-      ok: true,
-      error: null,
-      json: null,
-      bytes: null,
-    );
-  }
-}
-
 void main() {
-  late _FakeNative native;
+  late FakeNative native;
 
   setUp(() {
-    native = _FakeNative();
+    native = FakeNative();
     MeteorNative.instanceForTesting = native;
   });
 
@@ -146,11 +122,8 @@ void main() {
     await tester.tap(find.text('apply'));
     await tester.pumpAndSettle();
 
-    expect(native.commands.map((command) => command.$1), [
-      'report_room',
-      'set_user_ignored',
-    ]);
-    expect(native.commands.map((command) => command.$2), [
+    expect(native.commandNames, ['report_room', 'set_user_ignored']);
+    expect(native.commands.map((command) => command.args), [
       {'roomId': '!spam:localhost', 'reason': 'scam'},
       {'userId': '@spammer:localhost', 'ignored': true},
     ]);

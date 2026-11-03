@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -14,6 +13,7 @@ import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/video_metadata.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 
 const _roomId = '!media:localhost';
@@ -31,49 +31,6 @@ final _jpeg = Uint8List.fromList(const [
   0xFF, 0xCC, 0x00, 0x06, 0x00, 0x10, 0x10, 0x05, 0xFF, 0xDA, 0x00, 0x08,
   0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xD2, 0xCF, 0x20, 0xFF, 0xD9,
 ]);
-
-class _FakeNative extends MeteorNative {
-  final List<(String, Map<String, Object?>)> sends = [];
-
-  _FakeNative() : super.forTesting();
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name.startsWith('send_')) {
-      sends.add((name, args));
-    }
-    final json = switch (name) {
-      'knock_requests' => jsonEncode({
-        'roomId': _roomId,
-        'requests': <Object>[],
-      }),
-      'own_membership' => jsonEncode({
-        'roomId': _roomId,
-        'membership': 'joined',
-      }),
-      'pinned_messages' => jsonEncode({
-        'roomId': _roomId,
-        'canPin': false,
-        'isLoading': false,
-        'messages': <Object>[],
-      }),
-      'room_identity_warnings' => jsonEncode({
-        'roomId': _roomId,
-        'warnings': <Object>[],
-      }),
-      'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
-}
 
 class _FakeMediaPicker implements MediaPicker {
   List<PickedMedia> picked = const [];
@@ -114,15 +71,20 @@ class _FakeMediaPicker implements MediaPicker {
   }
 }
 
+List<FakeCommand> _sends(FakeNative native) => [
+  for (final command in native.commands)
+    if (command.name.startsWith('send_')) command,
+];
+
 void main() {
   late Directory files;
-  late _FakeNative native;
+  late FakeNative native;
   late _FakeMediaPicker picker;
   late List<String> reads;
 
   setUp(() {
     files = Directory.systemTemp.createTempSync('meteor_media_pick');
-    native = _FakeNative();
+    native = FakeNative(responses: chatRoomResponses);
     MeteorNative.instanceForTesting = native;
     picker = _FakeMediaPicker();
     reads = [];
@@ -297,7 +259,7 @@ void main() {
 
     await tester.tap(find.text('Send'));
     await tester.pump();
-    for (var i = 0; i < 100 && native.sends.length < 2; i++) {
+    for (var i = 0; i < 100 && _sends(native).length < 2; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
@@ -308,8 +270,11 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
 
-    expect(native.sends.map((send) => send.$1), ['send_image', 'send_video']);
-    final video = native.sends.last.$2;
+    expect(_sends(native).map((send) => send.name), [
+      'send_image',
+      'send_video',
+    ]);
+    final video = _sends(native).last.args;
     expect(video['durationMillis'], 42000);
     expect(video['width'], 640);
     expect(video['thumbnail'], isA<Map<String, Object?>>());
@@ -333,7 +298,7 @@ void main() {
 
     expect(picker.calls, ['photo']);
     expect(find.text('Send attachment'), findsOne);
-    expect(native.sends, isEmpty);
+    expect(_sends(native), isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a video recorded with the iOS camera goes through the preview', (
@@ -355,7 +320,7 @@ void main() {
     expect(picker.calls, ['camera']);
     expect(find.text('Send attachment'), findsOne);
     expect(find.text('camera.mov'), findsOne);
-    expect(native.sends, isEmpty);
+    expect(_sends(native), isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('an iPhone without a camera says so beside the composer', (
@@ -400,7 +365,7 @@ void main() {
       expect(find.byType(BottomSheet), findsNothing);
       expect(find.byType(SnackBar), findsNothing);
       expect(find.text('The attachments could not be added'), findsNothing);
-      expect(native.sends, isEmpty);
+      expect(_sends(native), isEmpty);
     }, variant: TargetPlatformVariant.only(platform));
   }
 }

@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,67 +9,17 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!room:localhost';
 
-/// Answers every hub command with an empty success, so the page can run
-/// without the Rust library.
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final List<String> commands = [];
-
-  /// Event ids `message_search` finds, newest first.
-  List<String> searchResults = const [];
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    commands.add(name);
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': _roomId,
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': _roomId,
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': _roomId,
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-        'message_search' => jsonEncode({
-          'messages': [
-            for (final eventId in searchResults) _searchHit(eventId),
-          ],
-          'reachedStart': true,
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
-  }
-}
+/// What `message_search` answers when it finds [eventIds], newest first.
+Map<String, Object?> _searchResults(List<String> eventIds) => {
+  'messages': [for (final eventId in eventIds) _searchHit(eventId)],
+  'reachedStart': true,
+};
 
 Map<String, Object?> _searchHit(String eventId) => {
   'id': 'hit-$eventId',
@@ -157,13 +105,15 @@ ChatMessage _ancient(int index) => ChatMessage(
 );
 
 void main() {
-  late _FakeNative native;
+  late FakeNative native;
   late _FakeTimeline live;
   late List<_FakeTimeline> focused;
   Completer<void>? newerPagesGate;
 
   setUp(() {
-    native = _FakeNative();
+    native = FakeNative(
+      responses: {...chatRoomResponses, 'message_search': _searchResults([])},
+    );
     MeteorNative.instanceForTesting = native;
     live = _FakeTimeline([
       for (var i = 0; i < 60; i++) _message(i),
@@ -357,7 +307,7 @@ void main() {
   });
 
   Future<void> searchAndOpen(WidgetTester tester, String eventId) async {
-    native.searchResults = [eventId];
+    native.responses['message_search'] = _searchResults([eventId]);
     final l10n = lookupAppLocalizations(const Locale('en'));
     await tester.tap(find.byTooltip(l10n.messageSearchTitle));
     await tester.pumpAndSettle();

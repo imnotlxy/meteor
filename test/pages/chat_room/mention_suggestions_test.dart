@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +8,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
@@ -35,55 +33,22 @@ Map<String, Object?> _memberJson(String name) => {
   'verification': 'unknown',
 };
 
-/// Answers hub commands with an empty success, serves [_memberNames] as the
-/// room members and counts sent messages.
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative()
+    : super(
+        responses: {
+          ...chatRoomResponses,
+          'room_members': {
+            'members': [for (final name in _memberNames) _memberJson(name)],
+            'canChangePowerLevels': false,
+            'maxGrantablePowerLevel': 0,
+            'defaultPowerLevel': 0,
+          },
+        },
+      );
 
-  int sends = 0;
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async {
-    if (name == 'send_message' || name == 'edit_message') {
-      sends++;
-    }
-    final json = switch (name) {
-      'knock_requests' => jsonEncode({
-        'roomId': _roomId,
-        'requests': <Object>[],
-      }),
-      'own_membership' => jsonEncode({
-        'roomId': _roomId,
-        'membership': 'joined',
-      }),
-      'pinned_messages' => jsonEncode({
-        'roomId': _roomId,
-        'canPin': false,
-        'isLoading': false,
-        'messages': <Object>[],
-      }),
-      'room_identity_warnings' => jsonEncode({
-        'roomId': args['roomId'],
-        'warnings': <Object>[],
-      }),
-      'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-      'room_members' => jsonEncode({
-        'members': [for (final name in _memberNames) _memberJson(name)],
-        'canChangePowerLevels': false,
-        'maxGrantablePowerLevel': 0,
-        'defaultPowerLevel': 0,
-      }),
-      _ => null,
-    };
-    return NativeCommandResult(ok: true, error: null, json: json, bytes: null);
-  }
+  int get sends =>
+      argsOf('send_message').length + argsOf('edit_message').length;
 }
 
 List<ChatMessage> _timelineMessages() => [
