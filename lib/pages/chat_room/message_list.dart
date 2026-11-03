@@ -1,106 +1,120 @@
 part of 'chat_room_page.dart';
 
-class _MessageList extends StatefulWidget {
-  final String roomId;
-  final String? threadRootEventId;
+/// What the rows of a [_MessageList] ask of the page that shows them.
+///
+/// The page hands over one instance for its whole life, which reaches the
+/// page's current state; actions that outlive their row, like a request the
+/// user waits for, report back through the page's context, which stays
+/// mounted.
+abstract interface class _MessageRowActions {
+  /// False inside a thread view, which cannot nest threads.
+  bool get canOpenThreads;
 
-  /// The event the shown focused timeline was loaded around, if any.
-  final String? focusedEventId;
+  void openThread(String rootEventId);
+
+  void openUserProfile(ChatMessage message);
+
+  void openUserProfileByUserId(String userId);
+
+  void mention(ChatMessage message);
+
+  void openImage(ChatMessage message);
+
+  void reply(ChatMessage message);
+
+  /// Scrolls to the replied-to event, loading it first when needed.
+  void jumpToEvent(String eventId);
+
+  /// Fetches the quote of the reply with this event id; `false` when the
+  /// timeline does not hold the reply yet.
+  Future<bool> fetchReplyDetails(String replyEventId);
+
+  bool isReactionTogglePending(String eventId, String key);
+
+  void toggleReaction(String eventId, String key, {String? shortcode});
+
+  void votePoll(String pollEventId, String answerId);
+
+  void endPoll(String pollEventId);
+
+  Future<void> runMenuAction(ChatMessage message, MessageMenuAction action);
+
+  Future<void> resolveUnsentMessage(
+    ChatMessage message,
+    _UnsentMessageAction action,
+  );
+
+  void finishDissolving(String messageId);
+}
+
+/// The inputs every message row of a [_MessageList] is built from, unlike the
+/// per-message ones; when any of them changes, every cached row is rebuilt.
+/// A record, so that its equality covers every field.
+///
+/// `focusedEventId` is the event the shown focused timeline was loaded
+/// around, if any. `timelineGeneration` changes whenever another timeline
+/// instance is shown, which the reply quotes requested so far were not
+/// requested of. `interactionRevision` changes with row state that is only
+/// reachable through [_MessageRowActions], like pending reactions.
+/// `dissolveCaptures` is set when deleted messages crumble away, to picture
+/// their rows.
+typedef _MessageRowInputs = ({
+  String roomId,
+  String? threadRootEventId,
+  String? focusedEventId,
+  double chatFontScale,
+  int timelineGeneration,
+  int interactionRevision,
+  MessageSelectionController selection,
+  _DissolveCaptures? dissolveCaptures,
+  _MessageRowActions actions,
+});
+
+/// The state of loading older history, shown above the oldest message.
+///
+/// `onOpenPredecessor` opens the room this one replaced, offered once the
+/// list reached the start of this room; null when there is none.
+typedef _HistoryLoadStatus = ({
+  bool isLoading,
+  bool hasMore,
+  bool hasFailed,
+  VoidCallback onRetry,
+  VoidCallback? onOpenPredecessor,
+});
+
+/// The chat history: the messages from the newest at the bottom upwards,
+/// with the typing indicator below and the history loading status above
+/// them. Rows are materialized around the viewport only, and reused while
+/// their inputs stay the same.
+class _MessageList extends StatefulWidget {
   final List<ChatMessage> messages;
 
   /// The messages a reply can quote, which include hidden deleted ones.
   final List<ChatMessage> replyTargets;
   final int extentRevision;
   final int messageRevision;
-  final int interactionRevision;
   final Map<String, List<_ReadReceiptUser>> readReceiptsByMessageId;
   final List<String> typingUsers;
   final ScrollController scrollController;
-  final bool isLoadingPreviousMessages;
-  final bool hasMorePreviousMessages;
-  final bool hasPreviousMessagesLoadFailed;
-  final VoidCallback onRetryPreviousMessages;
-
-  /// Opens the room this one replaced, offered once the list reached the
-  /// start of this room; null when there is none.
-  final VoidCallback? onOpenPredecessor;
-  final double chatFontScale;
-  final ValueChanged<ChatMessage> onOpenUserProfile;
-  final ValueChanged<String> onOpenUserProfileByUserId;
-  final ValueChanged<ChatMessage> onMention;
-  final ValueChanged<ChatMessage> onOpenImage;
-  final ValueChanged<ChatMessage> onReplyToMessage;
-  final ValueChanged<ChatMessage> onEditMessage;
-  final MessageSelectionController selection;
-  final ValueChanged<ChatMessage> onSelectMessage;
-  final ValueChanged<String> onOpenReplyTarget;
-
-  /// Fetches the quote of the reply with this event id; `false` when the
-  /// timeline does not hold the reply yet.
-  final Future<bool> Function(String replyEventId) onReplyDetailsNeeded;
-
-  /// Changes whenever another timeline instance is shown, which the reply
-  /// quotes requested so far were not requested of.
-  final int timelineGeneration;
-  final bool Function(String eventId, String key) isReactionTogglePending;
-  final void Function(String eventId, String key, {String? shortcode})
-  onToggleReaction;
-  final void Function(String pollEventId, String answerId) onVotePoll;
-  final ValueChanged<String> onEndPoll;
-  final Future<void> Function(String eventId) onDeleteMessage;
-
-  /// Set when deleted messages crumble away, to picture their rows.
-  final _DissolveCaptures? dissolveCaptures;
+  final _HistoryLoadStatus history;
+  final _MessageRowInputs rowInputs;
 
   /// The rows of deleted messages that are still crumbling away, by message
   /// id.
   final Map<String, _MessageDissolve> dissolvingMessages;
-  final ValueChanged<String> onDissolveFinished;
-
-  /// Both `null` inside a thread view, which cannot nest threads.
-  final ValueChanged<String>? onOpenThread;
-  final ValueChanged<String>? onReplyInThread;
 
   const _MessageList({
     super.key,
-    required this.roomId,
-    required this.threadRootEventId,
-    this.focusedEventId,
     required this.messages,
     required this.replyTargets,
     required this.extentRevision,
     required this.messageRevision,
-    required this.interactionRevision,
     required this.readReceiptsByMessageId,
     required this.typingUsers,
     required this.scrollController,
-    required this.isLoadingPreviousMessages,
-    required this.hasMorePreviousMessages,
-    required this.hasPreviousMessagesLoadFailed,
-    required this.onRetryPreviousMessages,
-    this.onOpenPredecessor,
-    required this.chatFontScale,
-    required this.onOpenUserProfile,
-    required this.onOpenUserProfileByUserId,
-    required this.onMention,
-    required this.onOpenImage,
-    required this.onReplyToMessage,
-    required this.onEditMessage,
-    required this.selection,
-    required this.onSelectMessage,
-    required this.onOpenReplyTarget,
-    required this.onReplyDetailsNeeded,
-    required this.timelineGeneration,
-    required this.isReactionTogglePending,
-    required this.onToggleReaction,
-    required this.onVotePoll,
-    required this.onEndPoll,
-    required this.onDeleteMessage,
-    this.dissolveCaptures,
+    required this.history,
+    required this.rowInputs,
     this.dissolvingMessages = const {},
-    required this.onDissolveFinished,
-    required this.onOpenThread,
-    required this.onReplyInThread,
   });
 
   @override
@@ -108,6 +122,8 @@ class _MessageList extends StatefulWidget {
 }
 
 class _MessageListState extends State<_MessageList> {
+  _MessageRowInputs get _rowInputs => widget.rowInputs;
+
   HistorySlots get _slots => HistorySlots(widget.messages.length);
 
   static const int _preloadedScreensCount = 4;
@@ -157,7 +173,7 @@ class _MessageListState extends State<_MessageList> {
 
   /// Replies whose quote was requested while the SDK had none; a reply is
   /// dropped once the SDK has one. Both sets hold for the timeline instance
-  /// of [_MessageList.timelineGeneration] only.
+  /// of the row inputs' `timelineGeneration` only.
   final Set<String> _replyDetailsRequested = {};
 
   /// Replies whose quote could not even be requested, which isn't retried.
@@ -324,11 +340,14 @@ class _MessageListState extends State<_MessageList> {
   @override
   void didUpdateWidget(covariant _MessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.timelineGeneration != widget.timelineGeneration) {
+    final oldRowInputs = oldWidget.rowInputs;
+    if (oldRowInputs.timelineGeneration != _rowInputs.timelineGeneration) {
       _replyDetailsRequested.clear();
       _replyDetailsFailed.clear();
     }
-    if (_itemInputsChanged(oldWidget)) {
+    // Per-message inputs (the message itself, grouping, reply target, read
+    // receipts) are compared individually in [_reuseCachedItem].
+    if (oldRowInputs != _rowInputs) {
       _itemCache.clear();
     }
   }
@@ -350,34 +369,6 @@ class _MessageListState extends State<_MessageList> {
     super.dispose();
   }
 
-  /// Inputs that affect every cached bubble at once. Per-message inputs
-  /// (the message itself, grouping, reply target, read receipts) are compared
-  /// individually in [_reuseCachedItem].
-  bool _itemInputsChanged(_MessageList old) {
-    return old.roomId != widget.roomId ||
-        old.focusedEventId != widget.focusedEventId ||
-        old.interactionRevision != widget.interactionRevision ||
-        old.chatFontScale != widget.chatFontScale ||
-        old.onOpenUserProfile != widget.onOpenUserProfile ||
-        old.onOpenUserProfileByUserId != widget.onOpenUserProfileByUserId ||
-        old.onMention != widget.onMention ||
-        old.onOpenImage != widget.onOpenImage ||
-        old.onReplyToMessage != widget.onReplyToMessage ||
-        old.onEditMessage != widget.onEditMessage ||
-        old.selection != widget.selection ||
-        old.onSelectMessage != widget.onSelectMessage ||
-        old.onOpenReplyTarget != widget.onOpenReplyTarget ||
-        old.onReplyDetailsNeeded != widget.onReplyDetailsNeeded ||
-        old.timelineGeneration != widget.timelineGeneration ||
-        old.isReactionTogglePending != widget.isReactionTogglePending ||
-        old.onToggleReaction != widget.onToggleReaction ||
-        old.onVotePoll != widget.onVotePoll ||
-        old.onEndPoll != widget.onEndPoll ||
-        old.onDeleteMessage != widget.onDeleteMessage ||
-        old.dissolveCaptures != widget.dissolveCaptures ||
-        old.onDissolveFinished != widget.onDissolveFinished;
-  }
-
   void _handleTranscriptionLayoutChanged(String transcriptionKey) {
     if (!mounted) {
       return;
@@ -390,7 +381,7 @@ class _MessageListState extends State<_MessageList> {
       }
 
       final key = _MessageAudioRepository.instance.buildKey(
-        widget.roomId,
+        _rowInputs.roomId,
         audioSource,
       );
       if (key != transcriptionKey) {
@@ -414,9 +405,9 @@ class _MessageListState extends State<_MessageList> {
   @override
   Widget build(BuildContext context) {
     final showHistoryStatus =
-        widget.isLoadingPreviousMessages ||
-        !widget.hasMorePreviousMessages ||
-        widget.hasPreviousMessagesLoadFailed;
+        widget.history.isLoading ||
+        !widget.history.hasMore ||
+        widget.history.hasFailed;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -431,11 +422,11 @@ class _MessageListState extends State<_MessageList> {
           context: context,
           contentWidth: contentWidth,
           maxBubbleWidth: maxBubbleWidth,
-          chatFontScale: widget.chatFontScale,
+          chatFontScale: _rowInputs.chatFontScale,
         );
         final messageTextStyles = _MessageTextStyles.fromContext(
           context,
-          widget.chatFontScale,
+          _rowInputs.chatFontScale,
         );
         final dataToken = Object.hash(
           widget.extentRevision,
@@ -451,9 +442,9 @@ class _MessageListState extends State<_MessageList> {
           dataToken: dataToken,
           estimateToken: Object.hash(
             showHistoryStatus,
-            widget.isLoadingPreviousMessages,
-            widget.hasPreviousMessagesLoadFailed,
-            widget.onOpenPredecessor != null,
+            widget.history.isLoading,
+            widget.history.hasFailed,
+            widget.history.onOpenPredecessor != null,
             widget.typingUsers.length,
           ),
           stableItemCount:
@@ -497,7 +488,7 @@ class _MessageListState extends State<_MessageList> {
     if (previous.isEmpty ||
         offset == null ||
         !offset.hasPixels ||
-        (widget.focusedEventId == null && offset.pixels <= 0.5)) {
+        (_rowInputs.focusedEventId == null && offset.pixels <= 0.5)) {
       return null;
     }
     final viewportIndex = math.max(
@@ -698,7 +689,7 @@ class _MessageListState extends State<_MessageList> {
       offset: offset,
       geometry: _geometry,
       cacheExtent: _materializedCacheExtent,
-      followsNewest: widget.focusedEventId == null,
+      followsNewest: _rowInputs.focusedEventId == null,
       children: children,
     );
   }
@@ -1086,11 +1077,9 @@ class _MessageListState extends State<_MessageList> {
           return 0;
         }
         return _extentEstimator.historyPaginationExtent(
-          isLoading: widget.isLoadingPreviousMessages,
-          hasFailed:
-              widget.hasPreviousMessagesLoadFailed &&
-              widget.hasMorePreviousMessages,
-          hasPredecessor: widget.onOpenPredecessor != null,
+          isLoading: widget.history.isLoading,
+          hasFailed: widget.history.hasFailed && widget.history.hasMore,
+          hasPredecessor: widget.history.onOpenPredecessor != null,
         );
       case HistorySlotKind.topPadding:
         return _viewportPadding.top;
@@ -1113,7 +1102,7 @@ class _MessageListState extends State<_MessageList> {
 
     return daySeparatorExtent +
         _extentEstimator.messageBubbleExtent(
-          roomId: widget.roomId,
+          roomId: _rowInputs.roomId,
           message: messageMetrics.message,
           showSenderName: messageMetrics.isFirstInGroup,
           showAvatar:
@@ -1124,7 +1113,7 @@ class _MessageListState extends State<_MessageList> {
                   ?.isNotEmpty ??
               false,
           hasThreadSummary:
-              widget.onOpenThread != null &&
+              _rowInputs.actions.canOpenThreads &&
               messageMetrics.message.threadSummary != null,
         );
   }
@@ -1192,16 +1181,16 @@ class _MessageListState extends State<_MessageList> {
     if (!_replyDetailsRequested.add(eventId)) {
       return;
     }
-    final generation = widget.timelineGeneration;
-    bool isStale() => !mounted || generation != widget.timelineGeneration;
+    final generation = _rowInputs.timelineGeneration;
+    bool isStale() => !mounted || generation != _rowInputs.timelineGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (isStale()) {
         return;
       }
       // A timeline that does not hold the reply yet shows it as awaiting the
       // timeline until it does, which asks again.
-      widget
-          .onReplyDetailsNeeded(eventId)
+      _rowInputs.actions
+          .fetchReplyDetails(eventId)
           .then<void>(
             (_) {},
             onError: (_) {
@@ -1228,7 +1217,7 @@ class _MessageListState extends State<_MessageList> {
           padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
           child: _TypingIndicator(
             typingUsers: widget.typingUsers,
-            chatFontScale: widget.chatFontScale,
+            chatFontScale: _rowInputs.chatFontScale,
           ),
         );
       case HistorySlotKind.pagination:
@@ -1238,14 +1227,12 @@ class _MessageListState extends State<_MessageList> {
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
           child: _HistoryPaginationIndicator(
-            isLoading: widget.isLoadingPreviousMessages,
-            hasFailed:
-                widget.hasPreviousMessagesLoadFailed &&
-                widget.hasMorePreviousMessages,
-            onRetry: widget.onRetryPreviousMessages,
-            onOpenPredecessor: widget.onOpenPredecessor,
-            isThread: widget.threadRootEventId != null,
-            chatFontScale: widget.chatFontScale,
+            isLoading: widget.history.isLoading,
+            hasFailed: widget.history.hasFailed && widget.history.hasMore,
+            onRetry: widget.history.onRetry,
+            onOpenPredecessor: widget.history.onOpenPredecessor,
+            isThread: _rowInputs.threadRootEventId != null,
+            chatFontScale: _rowInputs.chatFontScale,
           ),
         );
       case HistorySlotKind.topPadding:
@@ -1264,13 +1251,13 @@ class _MessageListState extends State<_MessageList> {
     final repliedToMessage = _repliedToMessage(message);
     final daySeparatorLabel = messageMetrics.daySeparatorLabel;
     final dissolve = widget.dissolvingMessages[message.id];
-    final dissolveCaptures = widget.dissolveCaptures;
+    final dissolveCaptures = _rowInputs.dissolveCaptures;
     final Widget messageRow;
     if (dissolve != null) {
       messageRow = _DissolvingRow(
         key: ValueKey('dissolving-${message.id}'),
         dissolve: dissolve,
-        onFinished: () => widget.onDissolveFinished(message.id),
+        onFinished: () => _rowInputs.actions.finishDissolving(message.id),
         child: dissolve.leavesNote
             ? _SystemTimelineEvent(
                 message: message,
@@ -1347,22 +1334,20 @@ class _MessageListState extends State<_MessageList> {
         : _SelectableMessageRow(
             key: ValueKey('selectable-${message.id}'),
             message: message,
-            selection: widget.selection,
+            selection: _rowInputs.selection,
             jumpHighlight: jumpHighlight,
             previousRowMessageId: messageMetrics.highlightJoinsPreviousId,
             nextRowMessageId: messageMetrics.highlightJoinsNextId,
             child: _SwipeToReply(
               key: ValueKey('swipe-to-reply-${message.id}'),
               enabled: message.eventId != null,
-              onReply: () => widget.onReplyToMessage(message),
+              onReply: () => _rowInputs.actions.reply(message),
               child: _MessageBubble(
-                roomId: widget.roomId,
-                threadRootEventId: widget.threadRootEventId,
-                focusedEventId: widget.focusedEventId,
+                roomId: _rowInputs.roomId,
                 message: message,
                 maxBubbleWidth: maxBubbleWidth,
                 textStyles: messageTextStyles,
-                chatFontScale: widget.chatFontScale,
+                chatFontScale: _rowInputs.chatFontScale,
                 showSenderName: messageMetrics.isFirstInGroup,
                 showAvatar: !message.isMe && messageMetrics.isFirstInGroup,
                 isFirstInGroup: messageMetrics.isFirstInGroup,
@@ -1371,21 +1356,7 @@ class _MessageListState extends State<_MessageList> {
                 replyDetails: _replyDetails(message),
                 readReceipts:
                     widget.readReceiptsByMessageId[message.id] ?? const [],
-                onOpenUserProfile: widget.onOpenUserProfile,
-                onOpenUserProfileByUserId: widget.onOpenUserProfileByUserId,
-                onMention: widget.onMention,
-                onOpenImage: widget.onOpenImage,
-                onReplyToMessage: widget.onReplyToMessage,
-                onEditMessage: widget.onEditMessage,
-                onSelectMessage: widget.onSelectMessage,
-                onOpenReplyTarget: widget.onOpenReplyTarget,
-                isReactionTogglePending: widget.isReactionTogglePending,
-                onToggleReaction: widget.onToggleReaction,
-                onVotePoll: widget.onVotePoll,
-                onEndPoll: widget.onEndPoll,
-                onDeleteMessage: widget.onDeleteMessage,
-                onOpenThread: widget.onOpenThread,
-                onReplyInThread: widget.onReplyInThread,
+                actions: _rowInputs.actions,
               ),
             ),
           );
@@ -1508,7 +1479,7 @@ class _MessageListState extends State<_MessageList> {
       if (message == null || !message.hasAudio) {
         continue;
       }
-      repository.preload(roomId: widget.roomId, message: message);
+      repository.preload(roomId: _rowInputs.roomId, message: message);
     }
   }
 }
@@ -1650,4 +1621,104 @@ class _CachedHistoryItem {
     }
     return true;
   }
+}
+
+/// A chat history of [messages] whose thread summaries open threads with
+/// [onOpenThread]; every call hands the list new row actions.
+@visibleForTesting
+Widget messageListForTesting({
+  required List<ChatMessage> messages,
+  required ScrollController scrollController,
+  required MessageSelectionController selection,
+  required ValueChanged<String> onOpenThread,
+}) {
+  return _MessageList(
+    messages: messages,
+    replyTargets: messages,
+    extentRevision: 0,
+    messageRevision: 0,
+    readReceiptsByMessageId: const {},
+    typingUsers: const [],
+    scrollController: scrollController,
+    history: (
+      isLoading: false,
+      hasMore: false,
+      hasFailed: false,
+      onRetry: _ignore,
+      onOpenPredecessor: null,
+    ),
+    rowInputs: (
+      roomId: '!room:localhost',
+      threadRootEventId: null,
+      focusedEventId: null,
+      chatFontScale: 1,
+      timelineGeneration: 0,
+      interactionRevision: 0,
+      selection: selection,
+      dissolveCaptures: null,
+      actions: _ThreadOpeningRowActions(onOpenThread),
+    ),
+  );
+}
+
+void _ignore() {}
+
+class _ThreadOpeningRowActions implements _MessageRowActions {
+  final ValueChanged<String> onOpenThread;
+
+  _ThreadOpeningRowActions(this.onOpenThread);
+
+  @override
+  bool get canOpenThreads => true;
+
+  @override
+  void openThread(String rootEventId) => onOpenThread(rootEventId);
+
+  @override
+  Future<bool> fetchReplyDetails(String replyEventId) async => true;
+
+  @override
+  bool isReactionTogglePending(String eventId, String key) => false;
+
+  @override
+  void endPoll(String pollEventId) {}
+
+  @override
+  void finishDissolving(String messageId) {}
+
+  @override
+  void jumpToEvent(String eventId) {}
+
+  @override
+  void mention(ChatMessage message) {}
+
+  @override
+  void openImage(ChatMessage message) {}
+
+  @override
+  void openUserProfile(ChatMessage message) {}
+
+  @override
+  void openUserProfileByUserId(String userId) {}
+
+  @override
+  void reply(ChatMessage message) {}
+
+  @override
+  Future<void> resolveUnsentMessage(
+    ChatMessage message,
+    _UnsentMessageAction action,
+  ) async {}
+
+  @override
+  Future<void> runMenuAction(
+    ChatMessage message,
+    MessageMenuAction action,
+  ) async {}
+
+  @override
+  void toggleReaction(String eventId, String key, {String? shortcode}) {}
+
+  @override
+  void votePoll(String pollEventId, String answerId) {}
 }

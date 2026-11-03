@@ -119,13 +119,12 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
   }
 }
 
+/// One message of the chat history: the bubble with its content, sender,
+/// reactions, thread summary and read receipts. What the user does with it
+/// goes to the page through [actions], since a row can be recycled while an
+/// action it started is still running.
 class _MessageBubble extends StatelessWidget {
   final String roomId;
-  final String? threadRootEventId;
-
-  /// The event the shown focused timeline was loaded around, if any; actions
-  /// on the message go to that timeline.
-  final String? focusedEventId;
   final ChatMessage message;
   final double maxBubbleWidth;
   final _MessageTextStyles textStyles;
@@ -139,27 +138,10 @@ class _MessageBubble extends StatelessWidget {
   /// Quoted when [repliedToMessage] isn't loaded.
   final ChatReplyDetails? replyDetails;
   final List<_ReadReceiptUser> readReceipts;
-  final ValueChanged<ChatMessage> onOpenUserProfile;
-  final ValueChanged<String> onOpenUserProfileByUserId;
-  final ValueChanged<ChatMessage> onMention;
-  final ValueChanged<ChatMessage> onOpenImage;
-  final ValueChanged<ChatMessage> onReplyToMessage;
-  final ValueChanged<ChatMessage> onEditMessage;
-  final ValueChanged<ChatMessage> onSelectMessage;
-  final ValueChanged<String> onOpenReplyTarget;
-  final bool Function(String eventId, String key) isReactionTogglePending;
-  final void Function(String eventId, String key, {String? shortcode})
-  onToggleReaction;
-  final void Function(String pollEventId, String answerId) onVotePoll;
-  final ValueChanged<String> onEndPoll;
-  final Future<void> Function(String eventId) onDeleteMessage;
-  final ValueChanged<String>? onOpenThread;
-  final ValueChanged<String>? onReplyInThread;
+  final _MessageRowActions actions;
 
   const _MessageBubble({
     required this.roomId,
-    required this.threadRootEventId,
-    required this.focusedEventId,
     required this.message,
     required this.maxBubbleWidth,
     required this.textStyles,
@@ -171,21 +153,7 @@ class _MessageBubble extends StatelessWidget {
     required this.repliedToMessage,
     required this.replyDetails,
     required this.readReceipts,
-    required this.onOpenUserProfile,
-    required this.onOpenUserProfileByUserId,
-    required this.onMention,
-    required this.onOpenImage,
-    required this.onReplyToMessage,
-    required this.onEditMessage,
-    required this.onSelectMessage,
-    required this.onOpenReplyTarget,
-    required this.isReactionTogglePending,
-    required this.onToggleReaction,
-    required this.onVotePoll,
-    required this.onEndPoll,
-    required this.onDeleteMessage,
-    required this.onOpenThread,
-    required this.onReplyInThread,
+    required this.actions,
   });
 
   @override
@@ -193,7 +161,6 @@ class _MessageBubble extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final isMe = message.isMe;
     final threadSummary = message.threadSummary;
-    final onOpenThread = this.onOpenThread;
     final eventId = message.eventId;
 
     final bubbleColor = isMe
@@ -241,8 +208,8 @@ class _MessageBubble extends StatelessWidget {
                 ? BorderRadius.zero
                 : const BorderRadius.all(Radius.circular(12)),
             bodyStyle: bodyStyle,
-            onOpenImage: onOpenImage,
-            onMentionTap: onOpenUserProfileByUserId,
+            onOpenImage: actions.openImage,
+            onMentionTap: actions.openUserProfileByUserId,
             mentionColor: mentionColor,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
@@ -256,7 +223,7 @@ class _MessageBubble extends StatelessWidget {
               bodyMaxWidth,
             ),
             bodyStyle: bodyStyle,
-            onMentionTap: onOpenUserProfileByUserId,
+            onMentionTap: actions.openUserProfileByUserId,
             mentionColor: mentionColor,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
@@ -266,7 +233,7 @@ class _MessageBubble extends StatelessWidget {
             roomId: roomId,
             message: message,
             bodyStyle: bodyStyle,
-            onMentionTap: onOpenUserProfileByUserId,
+            onMentionTap: actions.openUserProfileByUserId,
             mentionColor: mentionColor,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
@@ -276,7 +243,7 @@ class _MessageBubble extends StatelessWidget {
             roomId: roomId,
             message: message,
             bodyStyle: bodyStyle,
-            onMentionTap: onOpenUserProfileByUserId,
+            onMentionTap: actions.openUserProfileByUserId,
             mentionColor: mentionColor,
             linkColor: linkColor,
             bodyTrailingInset: bodyTrailingInset,
@@ -286,13 +253,16 @@ class _MessageBubble extends StatelessWidget {
             message: message,
             chatFontScale: chatFontScale,
             onVote: switch (message.eventId) {
-              final eventId? => (answerId) => onVotePoll(eventId, answerId),
+              final eventId? => (answerId) => actions.votePoll(
+                eventId,
+                answerId,
+              ),
               null => null,
             },
             onEndPoll: () {
               final eventId = message.eventId;
               if (eventId != null) {
-                onEndPoll(eventId);
+                actions.endPoll(eventId);
               }
             },
           )
@@ -300,7 +270,7 @@ class _MessageBubble extends StatelessWidget {
             text: message.displayBody(context.l10n),
             formattedText: message.formattedBody,
             style: bodyStyle,
-            onMentionTap: onOpenUserProfileByUserId,
+            onMentionTap: actions.openUserProfileByUserId,
             mentionColor: mentionColor,
             linkColor: linkColor,
             selectable: true,
@@ -321,7 +291,7 @@ class _MessageBubble extends StatelessWidget {
                 onTap: () {
                   final replyToEventId = message.replyToEventId;
                   if (replyToEventId != null) {
-                    onOpenReplyTarget(replyToEventId);
+                    actions.jumpToEvent(replyToEventId);
                   }
                 },
               ),
@@ -381,8 +351,8 @@ class _MessageBubble extends StatelessWidget {
                         roomId: roomId,
                         name: message.senderName,
                         avatarUrl: message.senderAvatarUrl,
-                        onTap: () => onOpenUserProfile(message),
-                        onMention: () => onMention(message),
+                        onTap: () => actions.openUserProfile(message),
+                        onMention: () => actions.mention(message),
                       ),
                     )
                   : const SizedBox.shrink(),
@@ -494,7 +464,7 @@ class _MessageBubble extends StatelessWidget {
                     ),
                   ),
                 if (threadSummary != null &&
-                    onOpenThread != null &&
+                    actions.canOpenThreads &&
                     eventId != null)
                   Padding(
                     padding: const EdgeInsets.only(
@@ -507,7 +477,7 @@ class _MessageBubble extends StatelessWidget {
                         rootEventId: eventId,
                         summary: threadSummary,
                         chatFontScale: chatFontScale,
-                        onTap: () => onOpenThread(eventId),
+                        onTap: () => actions.openThread(eventId),
                       ),
                     ),
                   ),
@@ -529,8 +499,7 @@ class _MessageBubble extends StatelessWidget {
   }
 
   Future<void> _showUnsentMessageActions(BuildContext context) async {
-    final transactionId = message.transactionId;
-    if (transactionId == null) {
+    if (message.transactionId == null) {
       return;
     }
     final action = await showModalBottomSheet<_UnsentMessageAction>(
@@ -540,31 +509,8 @@ class _MessageBubble extends StatelessWidget {
         onSelected: (action) => Navigator.of(sheetContext).pop(action),
       ),
     );
-    if (action == null || !context.mounted) {
-      return;
-    }
-    try {
-      switch (action) {
-        case _UnsentMessageAction.retry:
-          await Hub.retryMessage(
-            roomId,
-            transactionId,
-            threadRootEventId: threadRootEventId,
-          );
-        case _UnsentMessageAction.discard:
-          await Hub.discardUnsentMessage(
-            roomId,
-            transactionId,
-            threadRootEventId: threadRootEventId,
-          );
-      }
-    } on HubException catch (error) {
-      if (context.mounted) {
-        showHubErrorSnackBar(context, switch (action) {
-          _UnsentMessageAction.retry => context.l10n.messageResendFailed,
-          _UnsentMessageAction.discard => context.l10n.messageDiscardFailed,
-        }, error);
-      }
+    if (action != null) {
+      await actions.resolveUnsentMessage(message, action);
     }
   }
 
@@ -607,7 +553,7 @@ class _MessageBubble extends StatelessWidget {
                             : Text(reader.userId),
                         onTap: () {
                           Navigator.of(sheetContext).pop();
-                          onOpenUserProfileByUserId(reader.userId);
+                          actions.openUserProfileByUserId(reader.userId);
                         },
                       );
                     },
@@ -632,184 +578,19 @@ class _MessageBubble extends StatelessWidget {
       position,
       fromPointer: fromPointer,
     );
-    if (!context.mounted || choice == null) {
-      return;
-    }
-
     if (choice is MessageMenuMoreReactions) {
-      choice = await _showEmojiPickerContextMenu(context, position);
-      if (!context.mounted || choice == null) {
+      if (!context.mounted) {
         return;
       }
+      choice = await _showEmojiPickerContextMenu(context, position);
     }
-
-    final MessageMenuAction action;
     switch (choice) {
-      case MessageMenuMoreReactions():
+      case null || MessageMenuMoreReactions():
         return;
       case MessageMenuReaction(:final key, :final shortcode):
         _toggleReaction(key, shortcode: shortcode);
-        return;
-      case MessageMenuActionChoice(action: final chosen):
-        action = chosen;
-    }
-    switch (action) {
-      case MessageMenuAction.reply:
-        onReplyToMessage(message);
-      case MessageMenuAction.replyInThread:
-        final eventId = message.eventId;
-        if (eventId != null) {
-          onReplyInThread?.call(eventId);
-        }
-      case MessageMenuAction.edit:
-        onEditMessage(message);
-      case MessageMenuAction.selectText:
-        await _showTextSelectionSheet(context);
-      case MessageMenuAction.copy:
-        await _copyMessageBody(context);
-      case MessageMenuAction.copyLink:
-        await _copyMessageLink(context);
-      case MessageMenuAction.forward:
-        final summary = await showForwardMessagePage(
-          context,
-          sourceRoomId: roomId,
-          sourceThreadRootEventId: threadRootEventId,
-          sourceFocusedEventId: focusedEventId,
-          messages: [message],
-        );
-        if (context.mounted && summary != null) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(summary)));
-        }
-      case MessageMenuAction.select:
-        onSelectMessage(message);
-      case MessageMenuAction.pin:
-        await _setPinned(context, isPinned: true);
-      case MessageMenuAction.unpin:
-        await _setPinned(context, isPinned: false);
-      case MessageMenuAction.report:
-        await _confirmAndReportMessage(context);
-      case MessageMenuAction.delete:
-        final eventId = message.eventId;
-        if (eventId == null) {
-          return;
-        }
-        final shouldDelete = await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => const _DeleteMessageDialog(),
-        );
-        if (shouldDelete != true || !context.mounted) {
-          return;
-        }
-        try {
-          await onDeleteMessage(eventId);
-        } on HubException catch (error) {
-          if (context.mounted) {
-            showHubErrorSnackBar(
-              context,
-              context.l10n.messageDeleteFailed,
-              error,
-            );
-          }
-        }
-      case MessageMenuAction.transcribeAudio:
-        await _MessageAudioTranscriptionRepository.instance.transcribe(
-          roomId: roomId,
-          message: message,
-        );
-      case MessageMenuAction.addToMyStickers:
-        await _addStickerToUserPack(context);
-    }
-  }
-
-  Future<void> _addStickerToUserPack(BuildContext context) async {
-    final url = message.plainImageUrl;
-    if (url == null) {
-      return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    final l10n = context.l10n;
-    final session = AccountSession.current;
-    try {
-      final packs = await Hub.addImageToUserPack(
-        image: ImagePackImage(
-          shortcode: _shortcodeSuggestion(message.body),
-          url: url,
-          body: message.body.trim().isEmpty ? null : message.body.trim(),
-          width: message.imageWidth,
-          height: message.imageHeight,
-          isEmoticon: false,
-        ),
-        roomId: roomId,
-      );
-      _ImagePackStore.instance.store(roomId, packs, requestedIn: session);
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.messageAddedToStickers)),
-      );
-    } on HubException catch (error) {
-      showHubErrorSnackBarOn(
-        messenger,
-        l10n.messageAddToStickersFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
-    }
-  }
-
-  Future<void> _setPinned(
-    BuildContext context, {
-    required bool isPinned,
-  }) async {
-    final eventId = message.eventId;
-    if (eventId == null) {
-      return;
-    }
-    try {
-      if (isPinned) {
-        await Hub.pinMessage(roomId, eventId);
-      } else {
-        await Hub.unpinMessage(roomId, eventId);
-      }
-    } on HubException catch (error) {
-      if (context.mounted) {
-        showHubErrorSnackBar(
-          context,
-          isPinned
-              ? context.l10n.messagePinFailed
-              : context.l10n.messageUnpinFailed,
-          error,
-        );
-      }
-    }
-  }
-
-  Future<void> _copyMessageBody(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: message.body));
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(context.l10n.messageCopied)));
-    }
-  }
-
-  Future<void> _copyMessageLink(BuildContext context) async {
-    final eventId = message.eventId;
-    if (eventId == null) {
-      return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    final l10n = context.l10n;
-    try {
-      final target = await Hub.roomPermalink(roomId);
-      final link = MatrixRoomLink.toEvent(target, eventId).toMatrixToUrl();
-      await Clipboard.setData(ClipboardData(text: link));
-      messenger.showSnackBar(SnackBar(content: Text(l10n.permalinkCopied)));
-    } on HubException catch (error) {
-      showHubErrorSnackBarOn(
-        messenger,
-        l10n.permalinkCopyFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      case MessageMenuActionChoice(:final action):
+        await actions.runMenuAction(message, action);
     }
   }
 
@@ -836,9 +617,9 @@ class _MessageBubble extends StatelessWidget {
     required bool fromPointer,
   }) {
     final l10n = context.l10n;
-    final actions = MessageMenuActions.forMessage(
+    final menuActions = MessageMenuActions.forMessage(
       message,
-      canReplyInThread: onReplyInThread != null,
+      canReplyInThread: actions.canOpenThreads,
       canTranscribe: _MessageAudioTranscriptionRepository.isSupported,
     );
     AnchoredMenuAction<MessageMenuChoice> entry(MessageMenuAction action) {
@@ -917,109 +698,9 @@ class _MessageBubble extends StatelessWidget {
               isReactionPending: _isReactionPending,
             )
           : null,
-      actions: actions.primary.map(entry).toList(),
-      moreActions: actions.more.map(entry).toList(),
+      actions: menuActions.primary.map(entry).toList(),
+      moreActions: menuActions.more.map(entry).toList(),
       moreLabel: l10n.messageActionMore,
-    );
-  }
-
-  Future<void> _confirmAndReportMessage(BuildContext context) async {
-    final eventId = message.eventId;
-    if (eventId == null) {
-      return;
-    }
-
-    final reason = await showReportMessageDialog(context);
-    if (reason == null || !context.mounted) {
-      return;
-    }
-
-    HubException? error;
-    try {
-      await Hub.reportMessage(
-        roomId: roomId,
-        eventId: eventId,
-        reason: reason.isEmpty ? null : reason,
-      );
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!context.mounted) {
-      return;
-    }
-    if (error != null) {
-      showHubErrorSnackBar(
-        context,
-        context.l10n.messageReportFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
-      return;
-    }
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(context.l10n.messageReported)));
-  }
-
-  Future<void> _showTextSelectionSheet(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            0,
-            24,
-            20 + MediaQuery.viewInsetsOf(sheetContext).bottom,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.l10n.messageActionSelectText,
-                        style: Theme.of(sheetContext).textTheme.titleMedium,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: context.l10n.messageCopyEntire,
-                      onPressed: () async {
-                        Navigator.pop(sheetContext);
-                        await _copyMessageBody(context);
-                      },
-                      icon: const Icon(Icons.copy_all_outlined),
-                    ),
-                  ],
-                ),
-                Text(
-                  context.l10n.messageSelectTextHint,
-                  style: Theme.of(sheetContext).textTheme.bodySmall
-                      ?.copyWith(color: colorScheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 16),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      message.body,
-                      style: Theme.of(sheetContext).textTheme.bodyLarge,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -1059,7 +740,7 @@ class _MessageBubble extends StatelessWidget {
     if (eventId == null || message.isSystem || _isReactionPending(key)) {
       return;
     }
-    onToggleReaction(eventId, key.trim(), shortcode: shortcode);
+    actions.toggleReaction(eventId, key.trim(), shortcode: shortcode);
   }
 
   bool _isReactionPending(String emoji) {
@@ -1067,7 +748,7 @@ class _MessageBubble extends StatelessWidget {
     if (eventId == null) {
       return false;
     }
-    return isReactionTogglePending(eventId, emoji);
+    return actions.isReactionTogglePending(eventId, emoji);
   }
 
   BorderRadius _bubbleRadius() {

@@ -236,6 +236,27 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
     );
   }
 
+  Future<void> _confirmAndDeleteMessage(ChatMessage message) async {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return;
+    }
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => const _DeleteMessageDialog(),
+    );
+    if (shouldDelete != true || !mounted) {
+      return;
+    }
+    try {
+      await _deleteMessage(eventId);
+    } on HubException catch (error) {
+      if (mounted) {
+        showHubErrorSnackBar(context, context.l10n.messageDeleteFailed, error);
+      }
+    }
+  }
+
   Future<void> _requestDeletion(
     String eventId, {
     required String? focusedEventId,

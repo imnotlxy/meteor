@@ -144,6 +144,7 @@ part 'chat_room_composer.dart';
 part 'chat_room_voice_recording.dart';
 part 'chat_room_attachments.dart';
 part 'chat_room_message_actions.dart';
+part 'chat_room_message_menu.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
 /// visits, so none of it outlives the account it was loaded for.
@@ -309,6 +310,7 @@ abstract interface class ChatRoomLinkTarget {
 
 class _ChatRoomPageState extends State<ChatRoomPage>
     with
+        _ChatRoomMessageMenu,
         _ChatRoomVoiceRecording,
         _ChatRoomComposer,
         _ChatRoomAttachments,
@@ -361,7 +363,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   final GlobalKey _roomContentKey = GlobalKey();
 
   @override
+  @override
   bool get _isThread => widget.threadRootEventId != null;
+
+  late final _MessageRowActions _messageRowActions = _PageMessageRowActions(
+    this,
+  );
 
   int _roomMembersRevision = 0;
   int _readReceiptsMessageRevision = -1;
@@ -976,59 +983,39 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         children: [
                           _MessageList(
                             key: _messageListKey,
-                            roomId: widget.roomId,
-                            threadRootEventId: widget.threadRootEventId,
-                            focusedEventId: _focusedTimeline?.focusedEventId,
                             messages: _messages,
                             replyTargets: _timelineMessages,
                             extentRevision: _messageExtentRevision,
                             messageRevision: _messageDataRevision,
-                            interactionRevision: _messageInteractionRevision,
                             readReceiptsByMessageId: _readReceiptsByMessageId(),
                             typingUsers: _typingUsers,
                             scrollController: _scrollController,
-                            isLoadingPreviousMessages:
-                                _pagination.isLoadingPreviousMessages,
-                            hasMorePreviousMessages:
-                                _pagination.hasMorePreviousMessages,
-                            hasPreviousMessagesLoadFailed:
-                                _pagination.hasPreviousMessagesLoadFailed,
-                            onRetryPreviousMessages:
-                                _pagination.retryPreviousMessages,
-                            onOpenPredecessor: switch (_predecessor) {
-                              final predecessor? when !_isThread =>
-                                () => _openPredecessor(predecessor),
-                              _ => null,
-                            },
-                            chatFontScale: chatFontScale,
-                            onOpenUserProfile: _openUserProfile,
-                            onOpenUserProfileByUserId: _openUserProfileByUserId,
-                            onMention: _onMentionMessage,
-                            onOpenImage: _openImageGallery,
-                            onReplyToMessage: _replyToMessage,
-                            onEditMessage: _editMessage,
-                            selection: _selection,
-                            onSelectMessage: _startSelection,
-                            onOpenReplyTarget: _jumpToEvent,
-                            onReplyDetailsNeeded: _fetchReplyDetails,
-                            timelineGeneration: _timelineGeneration,
-                            isReactionTogglePending: _isReactionTogglePending,
-                            onToggleReaction: _toggleMessageReaction,
-                            onVotePoll: _votePoll,
-                            onEndPoll: _confirmEndPoll,
-                            onDeleteMessage: _deleteMessage,
-                            dissolveCaptures: _animateMessageDeletion
-                                ? _dissolveCaptures
-                                : null,
+                            history: (
+                              isLoading: _pagination.isLoadingPreviousMessages,
+                              hasMore: _pagination.hasMorePreviousMessages,
+                              hasFailed:
+                                  _pagination.hasPreviousMessagesLoadFailed,
+                              onRetry: _pagination.retryPreviousMessages,
+                              onOpenPredecessor: switch (_predecessor) {
+                                final predecessor? when !_isThread =>
+                                  () => _openPredecessor(predecessor),
+                                _ => null,
+                              },
+                            ),
+                            rowInputs: (
+                              roomId: widget.roomId,
+                              threadRootEventId: widget.threadRootEventId,
+                              focusedEventId: _focusedTimeline?.focusedEventId,
+                              chatFontScale: chatFontScale,
+                              timelineGeneration: _timelineGeneration,
+                              interactionRevision: _messageInteractionRevision,
+                              selection: _selection,
+                              dissolveCaptures: _animateMessageDeletion
+                                  ? _dissolveCaptures
+                                  : null,
+                              actions: _messageRowActions,
+                            ),
                             dissolvingMessages: _dissolvingMessages,
-                            onDissolveFinished: _finishDissolving,
-                            onOpenThread: _isThread ? null : _openThread,
-                            onReplyInThread: _isThread
-                                ? null
-                                : (rootEventId) => _openThread(
-                                    rootEventId,
-                                    focusComposer: true,
-                                  ),
                           ),
                           PositionedDirectional(
                             end: 16,
