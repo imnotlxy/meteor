@@ -294,6 +294,21 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .unit()
         }
+        "room_unread_mentions" => {
+            let a: RoomArgs = parse(args)?;
+            // Boxed like `room_event_at`.
+            CommandOutput::json(&Box::pin(client::room_unread_mentions(&a.room_id)).await?)
+        }
+        "jump_to_date_supported" => {
+            CommandOutput::json(&Box::pin(client::jump_to_date_supported()).await?)
+        }
+        "room_event_at" => {
+            let a: RoomEventAtArgs = parse(args)?;
+            // Boxed: its requests make a large future, which inline would
+            // enlarge every command's poll frame on the hub thread's stack.
+            let event_id = Box::pin(client::room_event_at(&a.room_id, a.timestamp_ms)).await?;
+            CommandOutput::json(&event_id)
+        }
         "timeline_unloaded_oldest_unread_event" => {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::unloaded_oldest_unread_event(&a.room_id).await?)
@@ -1124,6 +1139,13 @@ struct OAuthRedirectArgs {
 #[serde(rename_all = "camelCase")]
 struct RoomArgs {
     room_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomEventAtArgs {
+    room_id: String,
+    timestamp_ms: u64,
 }
 
 #[derive(Deserialize)]

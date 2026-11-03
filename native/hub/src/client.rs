@@ -4,6 +4,7 @@ mod account;
 mod account_data;
 mod backwards_pagination;
 mod blurhash;
+mod date_jumps;
 mod devices;
 mod discovery;
 mod drafts;
@@ -78,6 +79,7 @@ mod typing;
 mod uiaa;
 mod unknown_msgtypes;
 mod unread_marks;
+mod unread_mentions;
 mod verification;
 mod verification_sync;
 
@@ -85,6 +87,7 @@ pub use account::{
     AvatarChange, cached_account_info, change_password, current_account_info, deactivate_account,
     ignored_users, set_user_ignored, update_account_profile,
 };
+pub use date_jumps::{jump_to_date_supported, room_event_at};
 pub use devices::{delete_device, list_devices, rename_device};
 pub use discovery::{
     discover_public_rooms, join_discovered_room, knock_discovered_room, lookup_direct_chat_user,
@@ -160,6 +163,7 @@ pub use timeline_queries::{cancel_message_search, load_room_media_page, search_r
 pub use transfers::{cancel_transfer, dismiss_transfer, list_transfers, retry_transfer};
 pub use typing::{all_typing_users, room_typing_users, send_typing_notice};
 pub use unknown_msgtypes::set_hide_unknown_events;
+pub use unread_mentions::room_unread_mentions;
 pub use verification::{
     accept_sas_verification, cancel_sas_verification, confirm_sas_verification,
     current_verification_status, dismiss_sas_verification, enable_backup,

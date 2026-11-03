@@ -295,7 +295,7 @@ pub async fn current_room_list() -> Vec<RoomSummaryData> {
     build_room_list(&client).await
 }
 
-async fn unread_counts(room: &Room, room_id: &str) -> (u32, u32) {
+pub(super) async fn unread_counts(room: &Room, room_id: &str) -> (u32, u32) {
     let unread_count = room.num_unread_notifications() as u32;
     let unread_mentions_count = room.num_unread_mentions() as u32;
     if unread_count == 0 && unread_mentions_count == 0 {

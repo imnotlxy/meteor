@@ -37,9 +37,9 @@ use std::{
 };
 use tokio::sync::{Mutex, broadcast::error::RecvError};
 
-/// Events loaded after an unloaded in-thread `m.fully_read` event to find
-/// the first one the room's main view shows.
-const UNREAD_CONTEXT_EVENTS: u32 = 20;
+/// Events loaded after an in-thread event to find the first one the room's
+/// main view shows.
+const MAIN_VIEW_CONTEXT_EVENTS: u32 = 20;
 
 static READ_PROGRESS: Lazy<StdMutex<HashMap<String, Arc<Mutex<ReadProgress>>>>> =
     Lazy::new(|| StdMutex::new(HashMap::new()));
@@ -116,21 +116,48 @@ async fn focus_for_fully_read(
     room: &Room,
     fully_read: OwnedEventId,
 ) -> HubResult<Option<OwnedEventId>> {
+    Ok(match main_view_focus(room, &fully_read).await? {
+        MainViewFocus::Itself => Some(fully_read),
+        MainViewFocus::After(successor) => {
+            lock(&THREAD_ANCHOR_SUCCESSORS)
+                .insert(room.room_id().to_string(), (fully_read, successor.clone()));
+            Some(successor)
+        }
+        MainViewFocus::Nothing => None,
+    })
+}
+
+/// Where the room's main view shows `event_id`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MainViewFocus {
+    /// The event is not in a thread, so the main view can be focused on it.
+    Itself,
+    /// The event is an in-thread reply; this is the first event after it
+    /// outside any thread.
+    After(OwnedEventId),
+    /// The event is an in-thread reply that nothing outside threads follows.
+    Nothing,
+}
+
+/// Where a focused timeline of the room's main view is to be loaded to show
+/// `event_id`: around it, unless it is an in-thread reply, which only its
+/// thread's view shows.
+pub(super) async fn main_view_focus(room: &Room, event_id: &EventId) -> HubResult<MainViewFocus> {
     if let Ok((event_cache, _drop_handles)) = room.event_cache().await
-        && let Ok(Some(event)) = event_cache.find_event(&fully_read).await
+        && let Ok(Some(event)) = event_cache.find_event(event_id).await
         && extract_thread_root(event.raw()).is_none()
     {
-        return Ok(Some(fully_read));
+        return Ok(MainViewFocus::Itself);
     }
     let context = room
-        .event_with_context(&fully_read, false, UInt::from(UNREAD_CONTEXT_EVENTS), None)
+        .event_with_context(event_id, false, UInt::from(MAIN_VIEW_CONTEXT_EVENTS), None)
         .await
-        .map_err(|error| HubError::sdk("Failed to load the unread messages", &error))?;
+        .map_err(|error| HubError::sdk("Failed to load the event's surroundings", &error))?;
     let Some(event) = context.event else {
-        return Ok(None);
+        return Ok(MainViewFocus::Nothing);
     };
     if extract_thread_root(event.raw()).is_none() {
-        return Ok(Some(fully_read));
+        return Ok(MainViewFocus::Itself);
     }
     let mut events = context.events_after;
     let mut next_batch = context.next_batch_token;
@@ -140,19 +167,17 @@ async fn focus_for_fully_read(
             .filter(|event| extract_thread_root(event.raw()).is_none())
             .find_map(|event| event.event_id());
         if let Some(successor) = outside_threads {
-            lock(&THREAD_ANCHOR_SUCCESSORS)
-                .insert(room.room_id().to_string(), (fully_read, successor.clone()));
-            return Ok(Some(successor));
+            return Ok(MainViewFocus::After(successor));
         }
         let Some(from) = next_batch.take() else {
-            return Ok(None);
+            return Ok(MainViewFocus::Nothing);
         };
         let page = room
             .messages(MessagesOptions::forward().from(from.as_str()))
             .await
-            .map_err(|error| HubError::sdk("Failed to load the unread messages", &error))?;
+            .map_err(|error| HubError::sdk("Failed to load the event's surroundings", &error))?;
         if page.chunk.is_empty() {
-            return Ok(None);
+            return Ok(MainViewFocus::Nothing);
         }
         events = page.chunk;
         next_batch = page.end;
