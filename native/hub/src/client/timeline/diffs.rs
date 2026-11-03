@@ -119,7 +119,7 @@ pub(super) fn apply_timeline_diffs(
             }
             VectorDiff::Insert { index, value } => {
                 if index <= items.len() {
-                    let message_index = visible_message_count_before(items, index);
+                    let message_index = visible_message_count_before(items, messages, index);
                     let message = to_message(&value);
                     items.insert(index, value);
                     if let Some(message) = message {
@@ -133,25 +133,28 @@ pub(super) fn apply_timeline_diffs(
             }
             VectorDiff::Set { index, value } => {
                 if index < items.len() {
-                    let message_index = visible_message_count_before(items, index);
-                    let previous_message = to_message(&items[index]);
+                    let message_index = visible_message_count_before(items, messages, index);
+                    // The shown message already is the old item's projection:
+                    // whatever else it depends on changes only together with a
+                    // full reprojection.
+                    let was_visible = timeline_item_is_visible_message(&items[index]);
                     let next_message = to_message(&value);
                     items[index] = value;
-                    match (previous_message, next_message) {
-                        (Some(previous), Some(next)) if previous != next => {
+                    match (was_visible, next_message) {
+                        (true, Some(next)) if messages[message_index] != next => {
                             messages[message_index] = next.clone();
                             message_diffs.push(MessageListDiff::Set {
                                 index: message_index,
                                 message: Box::new(next),
                             });
                         }
-                        (Some(_), None) => {
+                        (true, None) => {
                             messages.remove(message_index);
                             message_diffs.push(MessageListDiff::Remove {
                                 index: message_index,
                             });
                         }
-                        (None, Some(next)) => {
+                        (false, Some(next)) => {
                             messages.insert(message_index, next.clone());
                             message_diffs.push(MessageListDiff::Insert {
                                 index: message_index,
@@ -164,7 +167,7 @@ pub(super) fn apply_timeline_diffs(
             }
             VectorDiff::Remove { index } => {
                 if index < items.len() {
-                    let message_index = visible_message_count_before(items, index);
+                    let message_index = visible_message_count_before(items, messages, index);
                     if timeline_item_is_visible_message(&items[index]) {
                         messages.remove(message_index);
                         message_diffs.push(MessageListDiff::Remove {
@@ -176,7 +179,7 @@ pub(super) fn apply_timeline_diffs(
             }
             VectorDiff::Truncate { length } => {
                 if length < items.len() {
-                    let new_message_length = visible_message_count_before(items, length);
+                    let new_message_length = visible_message_count_before(items, messages, length);
                     if new_message_length < messages.len() {
                         messages.truncate(new_message_length);
                         message_diffs.push(MessageListDiff::Truncate {
@@ -236,6 +239,139 @@ fn visible_message_count(items: &[Arc<TimelineItem>]) -> usize {
         .count()
 }
 
-fn visible_message_count_before(items: &[Arc<TimelineItem>], index: usize) -> usize {
-    visible_message_count(&items[..index.min(items.len())])
+/// Counts from whichever end is closer: receipts and new messages change the
+/// newest items, so most diffs land near the end of a long timeline.
+fn visible_message_count_before(
+    items: &[Arc<TimelineItem>],
+    messages: &[ChatMessageData],
+    index: usize,
+) -> usize {
+    let index = index.min(items.len());
+    if index <= items.len() / 2 {
+        visible_message_count(&items[..index])
+    } else {
+        messages.len() - visible_message_count(&items[index..])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ChatMessageData, MessageListDiff, MessageProjection, apply_timeline_diffs,
+        timeline_items_to_chat_messages,
+    };
+    use crate::client::{
+        pinned_messages::pinned_event_id_set,
+        test_homeserver::{ROOM_ID, synced_client, text_event},
+        timeline::reconnect::InheritedMessageIds,
+        timeline_projection::room_message_permissions,
+    };
+    use eyeball_im::VectorDiff;
+    use matrix_sdk::ruma::RoomId;
+    use matrix_sdk_ui::timeline::RoomExt;
+    use serde_json::json;
+
+    /// Diffs at both ends and in the middle of a timeline that interleaves
+    /// shown messages with hidden items (day dividers, the timeline start)
+    /// land on the same messages a full projection yields.
+    #[tokio::test(flavor = "current_thread")]
+    async fn diffs_anywhere_keep_the_messages_in_step_with_the_items() {
+        let day = 24 * 60 * 60 * 1000;
+        let events = (0..40u64)
+            .map(|i| text_event(&format!("${i}"), &format!("message {i}"), i / 8 * day + i))
+            .collect();
+        let client = synced_client(events, || json!({ "chunk": [], "start": "p0" })).await;
+        let Some(room) = RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        else {
+            panic!("the synced room is missing");
+        };
+        let Ok(timeline) = room.timeline_builder().build().await else {
+            panic!("building the timeline failed");
+        };
+        while !timeline
+            .paginate_backwards(20)
+            .await
+            .is_ok_and(|start| start)
+        {}
+        let (items, _stream) = timeline.subscribe().await;
+        let mut items = items.into_iter().collect::<Vec<_>>();
+        let pinned_event_ids = pinned_event_id_set(&room);
+        let inherited_ids = InheritedMessageIds::default();
+        let projection = MessageProjection {
+            permissions: room_message_permissions(&room).await,
+            own_user_id: room.own_user_id(),
+            pinned_event_ids: &pinned_event_ids,
+            send_queue_paused: false,
+            inherited_ids: &inherited_ids,
+        };
+        let mut messages = timeline_items_to_chat_messages(&items, &projection);
+        assert_eq!(messages.len(), 40);
+        assert!(items.len() > messages.len());
+
+        let hidden = items
+            .iter()
+            .position(|item| item.as_event().is_none())
+            .unwrap_or_default();
+        let last = items.len() - 1;
+        let middle = last / 2;
+        let mut diffs = (0..items.len())
+            .map(|index| VectorDiff::Set {
+                index,
+                value: items[index].clone(),
+            })
+            .collect::<Vec<_>>();
+        diffs.extend([
+            VectorDiff::Set {
+                index: last,
+                value: items[hidden].clone(),
+            },
+            VectorDiff::Set {
+                index: hidden,
+                value: items[middle].clone(),
+            },
+            VectorDiff::Remove { index: last - 1 },
+            VectorDiff::Insert {
+                index: middle + 3,
+                value: items[2].clone(),
+            },
+            VectorDiff::Remove { index: 3 },
+            VectorDiff::Truncate { length: last - 4 },
+        ]);
+        let mut replayed = messages.clone();
+        for diff in diffs {
+            let emitted = apply_timeline_diffs(&mut items, &mut messages, vec![diff], &projection);
+            for message_diff in emitted {
+                replay(&mut replayed, message_diff);
+            }
+            let projected = timeline_items_to_chat_messages(&items, &projection);
+            assert!(
+                messages == projected,
+                "the messages left the items' projection"
+            );
+            assert!(
+                replayed == projected,
+                "the emitted diffs left the projection"
+            );
+        }
+    }
+
+    fn replay(messages: &mut Vec<ChatMessageData>, diff: MessageListDiff) {
+        match diff {
+            MessageListDiff::Reset(reset) => *messages = reset,
+            MessageListDiff::Clear => messages.clear(),
+            MessageListDiff::Insert {
+                index,
+                messages: inserted,
+            } => {
+                messages.splice(index..index, inserted);
+            }
+            MessageListDiff::Set { index, message } => messages[index] = *message,
+            MessageListDiff::Remove { index } => {
+                messages.remove(index);
+            }
+            MessageListDiff::Truncate { length } => messages.truncate(length),
+        }
+    }
 }
