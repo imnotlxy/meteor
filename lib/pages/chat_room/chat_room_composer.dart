@@ -954,8 +954,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       return;
     }
     final shortcodePattern = RegExp(r'^:([^:\s]+):$');
-    for (final image
-        in _MessageMarkupCache.instance.obtain(formattedBody).inlineImages) {
+    for (final image in _MessageMarkupBuilder.parse(
+      formattedBody,
+    ).inlineImages) {
       final shortcode = shortcodePattern.firstMatch(image.alt)?.group(1);
       if (image.isEmoticon && shortcode != null) {
         _emoticonsByShortcode[shortcode] = ImagePackImage(

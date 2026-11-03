@@ -1,6 +1,5 @@
-/// Decoding of HTML character references, shared by everything that reads
-/// message HTML so a message shows the same text in its bubble and in the
-/// composer when it is edited.
+/// Decoding of HTML character references in text that is not parsed as
+/// HTML, such as the escaped text of a Markdown node.
 library;
 
 final RegExp _characterReference = RegExp(

@@ -20,8 +20,10 @@ bool _shouldUseLargeEmojiMessageStyle(ChatMessage message) {
     return false;
   }
   final formattedBody = message.formattedBody;
-  if (formattedBody != null &&
-      _MessageMarkupCache.instance.obtain(formattedBody).isShortEmoticonOnly) {
+  final markup = formattedBody == null
+      ? null
+      : _MessageDocumentCache.instance.obtain(formattedBody).markup;
+  if (markup != null && markup.isShortEmoticonOnly) {
     return true;
   }
   return _isShortSingleLineEmojiText(message.body);

@@ -7,10 +7,11 @@
 /// back to the plain-text body.
 library;
 
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' show parseFragment;
 import 'package:meta/meta.dart';
 
 import 'formatted_text.dart';
-import 'html_entities.dart';
 import 'message_html.dart';
 
 @immutable
@@ -30,11 +31,6 @@ ImportedMessage? importFormattedBody(String? html) {
 
 final RegExp _matrixToPattern = RegExp(
   r'^https://matrix\.to/#/([^/?#]+)$',
-  caseSensitive: false,
-);
-
-final RegExp _literalQuotePattern = RegExp(
-  '\\s$literalQuoteAttribute(?:[\\s=/]|\$)',
   caseSensitive: false,
 );
 
@@ -69,28 +65,9 @@ class _HtmlImporter {
   int _pendingNewlines = 0;
   bool _atBlockStart = true;
   int _preDepth = 0;
-  int _replyDepth = 0;
 
   ImportedMessage? run() {
-    var index = 0;
-    while (index < html.length) {
-      if (html.codeUnitAt(index) == 0x3c) {
-        final tagEnd = html.indexOf('>', index + 1);
-        if (tagEnd < 0) return null;
-        if (!_handleTag(html.substring(index + 1, tagEnd))) return null;
-        index = tagEnd + 1;
-      } else {
-        final nextTag = html.indexOf('<', index);
-        final end = nextTag < 0 ? html.length : nextTag;
-        if (_replyDepth == 0) {
-          _appendText(decodeHtmlEntities(html.substring(index, end)));
-        }
-        index = end;
-      }
-    }
-    while (_stack.isNotEmpty) {
-      _close(_stack.last.tag);
-    }
+    if (!_visitAll(parseFragment(html).nodes)) return null;
 
     var end = _text.length;
     while (end > 0 && _text.codeUnitAt(end - 1) == 0x0a) {
@@ -103,32 +80,23 @@ class _HtmlImporter {
   }
 
   /// Returns false for markup that cannot be represented.
-  bool _handleTag(String rawTag) {
-    final tag = rawTag.trim();
-    if (tag.isEmpty || tag.startsWith('!')) return true;
-    final isClosing = tag.startsWith('/');
-    final body = isClosing ? tag.substring(1).trim() : tag;
-    final name = RegExp(r'^[A-Za-z][A-Za-z0-9-]*')
-        .firstMatch(body)
-        ?.group(0)
-        ?.toLowerCase();
-    if (name == null) return false;
+  bool _visitAll(List<dom.Node> nodes) => nodes.every(_visit);
 
-    if (name == 'mx-reply') {
-      _replyDepth += isClosing ? -1 : 1;
-      if (_replyDepth < 0) _replyDepth = 0;
+  bool _visit(dom.Node node) {
+    if (node is dom.Text) {
+      _appendText(node.data);
       return true;
     }
-    if (_replyDepth > 0) return true;
-
-    if (isClosing) {
-      _close(name);
-      return true;
+    if (node is! dom.Element || node.localName == 'mx-reply') return true;
+    final depth = _stack.length;
+    if (!_open(node.localName!, node.attributes) || !_visitAll(node.nodes)) {
+      return false;
     }
-    return _open(name, body, selfClosing: body.endsWith('/'));
+    if (_stack.length > depth) _finish(_stack.removeLast());
+    return true;
   }
 
-  bool _open(String name, String body, {required bool selfClosing}) {
+  bool _open(String name, Map<Object, String> attributes) {
     switch (name) {
       case 'br':
         _flushPendingNewlines();
@@ -146,7 +114,7 @@ class _HtmlImporter {
             name,
             _text.length,
             format: TextFormat.quote,
-            isLiteral: _literalQuotePattern.hasMatch(body),
+            isLiteral: attributes.containsKey(literalQuoteAttribute),
           ),
         );
       case 'pre':
@@ -175,14 +143,14 @@ class _HtmlImporter {
           _OpenElement(name, _text.length, format: TextFormat.strikethrough),
         );
       case 'img':
-        final alt = _attribute(body, 'alt');
-        if (!RegExp(r'\bdata-mx-emoticon\b').hasMatch(body) || alt == null) {
+        final alt = attributes['alt'];
+        if (!attributes.containsKey('data-mx-emoticon') || alt == null) {
           return false;
         }
         _appendText(alt);
         return true;
       case 'span':
-        final reason = _spoilerReason(body);
+        final reason = attributes['data-mx-spoiler']?.trim();
         if (reason == null) return false;
         _stack.add(
           _OpenElement(
@@ -193,7 +161,7 @@ class _HtmlImporter {
           ),
         );
       case 'a':
-        final href = _attribute(body, 'href');
+        final href = attributes['href'];
         if (href == null) return false;
         final mentionUserId = _mentionUserId(href);
         if (mentionUserId != null) {
@@ -214,17 +182,7 @@ class _HtmlImporter {
       default:
         return false;
     }
-    if (selfClosing) _close(name);
     return true;
-  }
-
-  void _close(String name) {
-    final index = _stack.lastIndexWhere((element) => element.tag == name);
-    if (index < 0) return;
-    while (_stack.length > index) {
-      final element = _stack.removeLast();
-      _finish(element);
-    }
   }
 
   void _finish(_OpenElement element) {
@@ -303,26 +261,5 @@ class _HtmlImporter {
     if (identifier == null) return null;
     final decoded = Uri.decodeComponent(identifier);
     return decoded.startsWith('@') ? decoded : null;
-  }
-
-  /// The `data-mx-spoiler` value, empty for a spoiler without reason, or null
-  /// when [body] is not a spoiler.
-  String? _spoilerReason(String body) {
-    final match = RegExp(
-      r'''(?:^|\s)data-mx-spoiler(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?''',
-      caseSensitive: false,
-    ).firstMatch(body);
-    if (match == null) return null;
-    final value = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
-    return decodeHtmlEntities(value).trim();
-  }
-
-  String? _attribute(String body, String attribute) {
-    final match = RegExp(
-      '\\b$attribute\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')',
-      caseSensitive: false,
-    ).firstMatch(body);
-    final value = match?.group(1) ?? match?.group(2);
-    return value == null ? null : decodeHtmlEntities(value);
   }
 }

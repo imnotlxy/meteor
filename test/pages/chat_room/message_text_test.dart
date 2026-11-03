@@ -177,6 +177,45 @@ void main() {
     });
   });
 
+  group('Malformed Matrix HTML', () {
+    test('keeps a bare < and > in text', () {
+      expect(parseMessageHtmlForTesting('1 < 2 and 3 > 2'), '1 < 2 and 3 > 2');
+    });
+
+    test('ignores a comment containing >', () {
+      expect(parseMessageHtmlForTesting('a<!-- x > y -->b'), 'ab');
+    });
+
+    test('closes unclosed paragraphs and list items', () {
+      expect(parseMessageHtmlForTesting('<p>one<p>two'), 'one\n\ntwo');
+      expect(
+        parseMessageHtmlForTesting('<ol><li>one<li>two</ol>after'),
+        '1. one\n2. two\n\nafter',
+      );
+    });
+
+    test('keeps the text of misnested formatting', () {
+      expect(parseMessageHtmlForTesting('<b>x<i>y</b>z</i>'), 'xyz');
+    });
+
+    test('reads upper-case tags and unquoted attributes', () {
+      expect(parseMessageHtmlForTesting('<B>x</B><BR>y'), 'x\ny');
+      expect(
+        parseMessageHtmlLinksForTesting('<A HREF=https://example.com/>e</A>'),
+        [('e', 'https://example.com/')],
+      );
+    });
+
+    test('decodes entities in a spoiler reason', () {
+      expect(
+        parseMessageSpoilersForTesting(
+          '<span data-mx-spoiler="a &amp; b">x</span>',
+        ),
+        [(text: 'x', reason: 'a & b')],
+      );
+    });
+  });
+
   group('Matrix HTML dropped content', () {
     test('drops script and style elements with their content', () {
       expect(
