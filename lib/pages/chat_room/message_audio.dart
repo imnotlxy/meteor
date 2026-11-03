@@ -258,6 +258,8 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
       _MessageAudioPlaybackController.instance;
 
   _MessageAudioSubscription? _subscription;
+  late final _MessageAudioPlaybackController _listenedPlayback;
+  late _AudioPlaybackSnapshot _playbackSnapshot;
   String? _activeKey;
   String? _path;
   bool _isPending = false;
@@ -266,6 +268,9 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
   @override
   void initState() {
     super.initState();
+    _listenedPlayback = _playback;
+    _playbackSnapshot = _listenedPlayback.snapshot.value;
+    _listenedPlayback.snapshot.addListener(_handlePlaybackChanged);
     _syncAudioRequest();
   }
 
@@ -280,8 +285,21 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
 
   @override
   void dispose() {
+    _listenedPlayback.snapshot.removeListener(_handlePlaybackChanged);
     _subscription?.cancel();
     super.dispose();
+  }
+
+  /// The player's state only shows in the bubble it plays: the others
+  /// rebuild when it starts or stops playing them, not on every position.
+  void _handlePlaybackChanged() {
+    final previous = _playbackSnapshot;
+    _playbackSnapshot = _listenedPlayback.snapshot.value;
+    final key = _activeKey;
+    if (key != null &&
+        (previous.activeKey == key || _playbackSnapshot.activeKey == key)) {
+      setState(() {});
+    }
   }
 
   void _syncAudioRequest() {
@@ -353,70 +371,64 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<_AudioPlaybackSnapshot>(
-      valueListenable: _playback.snapshot,
-      builder: (context, snapshot, _) {
-        final key = _activeKey;
-        final isActive = key != null && snapshot.activeKey == key;
-        final position = isActive ? snapshot.position : Duration.zero;
-        final duration = isActive
-            ? snapshot.duration ?? widget.message.audioDuration
-            : widget.message.audioDuration;
-        final bufferedPosition = isActive
-            ? snapshot.bufferedPosition
-            : (_path == null ? Duration.zero : duration ?? Duration.zero);
-        final isLoading =
-            (isActive && snapshot.isLoading) || (_path == null && _isPending);
-        final hasError = _isUnavailable || (isActive && snapshot.error != null);
+    final snapshot = _playbackSnapshot;
+    final key = _activeKey;
+    final isActive = key != null && snapshot.activeKey == key;
+    final position = isActive ? snapshot.position : Duration.zero;
+    final duration = isActive
+        ? snapshot.duration ?? widget.message.audioDuration
+        : widget.message.audioDuration;
+    final bufferedPosition = isActive
+        ? snapshot.bufferedPosition
+        : (_path == null ? Duration.zero : duration ?? Duration.zero);
+    final isLoading =
+        (isActive && snapshot.isLoading) || (_path == null && _isPending);
+    final hasError = _isUnavailable || (isActive && snapshot.error != null);
 
-        final problem = isActive ? snapshot.problem : null;
-        final surface = _AudioPlayerSurface(
-          message: widget.message,
-          isActive: isActive,
-          isPlaying: isActive && snapshot.playing,
-          isLoading: isLoading,
-          hasError: hasError,
-          position: position,
-          bufferedPosition: bufferedPosition,
-          duration: duration,
-          onTogglePlayback: _togglePlayback,
-          onSeek: key == null
-              ? null
-              : (position) => _playback.seek(key, position),
-        );
-        final trailing = widget.trailing;
-        final player = trailing == null
-            ? surface
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(child: surface),
-                  trailing,
-                ],
-              );
-        if (problem == null || problem is MediaNotPlayable) {
-          return player;
-        }
-        final colorScheme = Theme.of(context).colorScheme;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            player,
-            const SizedBox(height: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 320),
-              child: PlaybackProblemView(
-                problem: problem,
-                compact: true,
-                color: widget.message.isMe
-                    ? colorScheme.onPrimary
-                    : colorScheme.onSurface,
-              ),
-            ),
-          ],
-        );
-      },
+    final problem = isActive ? snapshot.problem : null;
+    final surface = _AudioPlayerSurface(
+      message: widget.message,
+      isActive: isActive,
+      isPlaying: isActive && snapshot.playing,
+      isLoading: isLoading,
+      hasError: hasError,
+      position: position,
+      bufferedPosition: bufferedPosition,
+      duration: duration,
+      onTogglePlayback: _togglePlayback,
+      onSeek: key == null ? null : (position) => _playback.seek(key, position),
+    );
+    final trailing = widget.trailing;
+    final player = trailing == null
+        ? surface
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: surface),
+              trailing,
+            ],
+          );
+    if (problem == null || problem is MediaNotPlayable) {
+      return player;
+    }
+    final colorScheme = Theme.of(context).colorScheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        player,
+        const SizedBox(height: 6),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: PlaybackProblemView(
+            problem: problem,
+            compact: true,
+            color: widget.message.isMe
+                ? colorScheme.onPrimary
+                : colorScheme.onSurface,
+          ),
+        ),
+      ],
     );
   }
 }

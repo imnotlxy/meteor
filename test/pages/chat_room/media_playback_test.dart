@@ -132,6 +132,12 @@ class _FakeAudioPlayer extends AudioPlayerPlatform {
     );
   }
 
+  /// Reports [elapsed] more of playback, as the platform does while playing.
+  void advance(Duration elapsed) {
+    position += elapsed;
+    _emit(ProcessingStateMessage.ready);
+  }
+
   void finish() {
     position = length;
     _emit(ProcessingStateMessage.completed);
@@ -357,6 +363,63 @@ void main() {
       final pauseIcon = tester.getCenter(find.byIcon(Icons.pause_rounded));
       final secondPlayer = tester.getCenter(find.byTooltip('Download b.ogg'));
       expect((pauseIcon.dy - secondPlayer.dy).abs(), lessThan(40));
+      await stopPlayback(tester);
+    });
+
+    testWidgets('while one voice message plays, only its own player follows '
+        'the position', (tester) async {
+      const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+      await tester.pumpWidget(
+        _app(
+          Column(
+            children: [
+              for (final id in ids)
+                audioMessageContentForTesting(
+                  roomId: _roomId,
+                  message: _voice(id),
+                ),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded).first);
+      await settle(tester);
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+      final rebuildsById = <String, int>{};
+      final previousCallback = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        // The player's own rebuilds, not those of animations inside it.
+        final widget = element.widget;
+        final type = widget.runtimeType.toString();
+        Widget? player;
+        if (type == '_MessageAudioPlayer') {
+          player = widget;
+        } else if (type.startsWith('ValueListenableBuilder<_AudioPlayback')) {
+          element.visitAncestorElements((ancestor) {
+            player = ancestor.widget;
+            return false;
+          });
+        }
+        if (player != null) {
+          final id = ((player as dynamic).message as ChatMessage).id;
+          rebuildsById[id] = (rebuildsById[id] ?? 0) + 1;
+        }
+      };
+      try {
+        for (var frame = 0; frame < 60; frame++) {
+          activePlayer().advance(const Duration(milliseconds: 16));
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      } finally {
+        debugOnRebuildDirtyWidget = previousCallback;
+      }
+
+      expect(rebuildsById['a'], greaterThan(0));
+      expect(rebuildsById.keys, ['a']);
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNWidgets(5));
       await stopPlayback(tester);
     });
 
