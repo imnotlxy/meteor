@@ -11,6 +11,9 @@ class _ChatHeader extends StatelessWidget {
   final VoidCallback onSearch;
   final VoidCallback onOpenRoomDetails;
   final VoidCallback onOpenThreads;
+
+  /// Null while the homeserver is not known to find events by date.
+  final VoidCallback? onJumpToDate;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
@@ -23,6 +26,7 @@ class _ChatHeader extends StatelessWidget {
     required this.onSearch,
     required this.onOpenRoomDetails,
     required this.onOpenThreads,
+    this.onJumpToDate,
     this.onBack,
     this.onLeaveRoom,
     required this.isLeaveRoomPending,
@@ -54,6 +58,7 @@ class _ChatHeader extends StatelessWidget {
                 chatFontScale: chatFontScale,
                 onOpenRoomDetails: onOpenRoomDetails,
                 onOpenThreads: onOpenThreads,
+                onJumpToDate: onJumpToDate,
                 onLeaveRoom: onLeaveRoom,
                 isLeaveRoomPending: isLeaveRoomPending,
               ),
@@ -184,6 +189,7 @@ class _ChatHeaderMenu extends StatelessWidget {
   final double chatFontScale;
   final VoidCallback onOpenRoomDetails;
   final VoidCallback onOpenThreads;
+  final VoidCallback? onJumpToDate;
   final VoidCallback? onLeaveRoom;
   final bool isLeaveRoomPending;
 
@@ -191,6 +197,7 @@ class _ChatHeaderMenu extends StatelessWidget {
     required this.chatFontScale,
     required this.onOpenRoomDetails,
     required this.onOpenThreads,
+    required this.onJumpToDate,
     required this.onLeaveRoom,
     required this.isLeaveRoomPending,
   });
@@ -210,6 +217,8 @@ class _ChatHeaderMenu extends StatelessWidget {
         onOpenRoomDetails();
       case _ChatRoomAction.threads:
         onOpenThreads();
+      case _ChatRoomAction.jumpToDate:
+        onJumpToDate?.call();
       case _ChatRoomAction.leaveRoom:
         onLeaveRoom?.call();
     }
@@ -230,6 +239,13 @@ class _ChatHeaderMenu extends StatelessWidget {
         icon: Icons.forum_outlined,
         label: l10n.threadListTitle,
       ),
+      if (onJumpToDate != null)
+        _buildMenuItem(
+          context: context,
+          value: _ChatRoomAction.jumpToDate,
+          icon: Icons.event_outlined,
+          label: l10n.chatRoomJumpToDate,
+        ),
       if (onLeaveRoom != null) ...[
         const PopupMenuDivider(),
         _buildLeaveRoomMenuItem(context),
@@ -280,7 +296,7 @@ class _ChatHeaderMenu extends StatelessWidget {
   }
 }
 
-enum _ChatRoomAction { roomDetails, threads, leaveRoom }
+enum _ChatRoomAction { roomDetails, threads, jumpToDate, leaveRoom }
 
 /// Header of a thread view: names the thread's room under the title.
 class _ThreadHeader extends StatelessWidget {

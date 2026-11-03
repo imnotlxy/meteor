@@ -439,6 +439,7 @@ class _RoomListPageState extends State<RoomListPage>
         joinedMembersCount: selectedRoom.joinedMembersCount,
         successor: selectedRoom.successor,
         predecessor: selectedRoom.predecessor,
+        unreadMentionsCount: selectedRoom.unreadMentionsCount,
         timelineFactory: widget.timelineFactory,
         focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
         onBack: _closeSinglePaneInlineRoom,
@@ -640,6 +641,7 @@ class _RoomListPageState extends State<RoomListPage>
       joinedMembersCount: selectedRoom.joinedMembersCount,
       successor: selectedRoom.successor,
       predecessor: selectedRoom.predecessor,
+      unreadMentionsCount: selectedRoom.unreadMentionsCount,
       timelineFactory: widget.timelineFactory,
       focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
       onLeaveRoom: ({bool confirmed = false}) =>
@@ -1160,6 +1162,7 @@ class _RoomListPageState extends State<RoomListPage>
             joinedMembersCount: room.joinedMembersCount,
             successor: room.successor,
             predecessor: room.predecessor,
+            unreadMentionsCount: room.unreadMentionsCount,
             timelineFactory: widget.timelineFactory,
             focusComposerOnOpen: focusComposerOnOpen,
             onBack: () => Navigator.of(routeContext).pop(),

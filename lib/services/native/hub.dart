@@ -448,6 +448,31 @@ abstract final class Hub {
     return result.value as String?;
   }
 
+  /// The event IDs of the room's unread mentions of the user, oldest first:
+  /// the messages that make up the room's unread mention count.
+  static Future<List<String>> roomUnreadMentions(String roomId) async {
+    final result = await _run('room_unread_mentions', {'roomId': roomId});
+    return (result.value as List<Object?>).cast<String>();
+  }
+
+  /// Whether the homeserver can find a room's event by date
+  /// (`timestamp_to_event`).
+  static Future<bool> jumpToDateSupported() async {
+    final result = await _run('jump_to_date_supported', const {});
+    return result.value as bool;
+  }
+
+  /// The first event at or after [time] that the room's main view can be
+  /// focused on, or null when the room has nothing from then on. Throws with
+  /// [HubErrorCode.unsupported] when the homeserver cannot look it up.
+  static Future<String?> roomEventAt(String roomId, DateTime time) async {
+    final result = await _run('room_event_at', {
+      'roomId': roomId,
+      'timestampMs': time.millisecondsSinceEpoch,
+    });
+    return result.value as String?;
+  }
+
   /// Downloads the keys of the room's undecryptable messages from key backup
   /// and retries decrypting them. Throws with the reason when some keys could
   /// not be obtained.

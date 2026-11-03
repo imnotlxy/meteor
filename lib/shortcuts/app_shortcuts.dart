@@ -33,6 +33,11 @@ class ReplyToAdjacentMessageIntent extends Intent {
   const ReplyToAdjacentMessageIntent({required this.older});
 }
 
+/// Opens a date picker and shows the open room's history from that day on.
+class JumpToDateIntent extends Intent {
+  const JumpToDateIntent();
+}
+
 /// Opens the room above or below the open one in the room list, or the
 /// nearest one with unread messages in that direction.
 class SwitchRoomIntent extends Intent {
@@ -121,6 +126,8 @@ Map<ShortcutActivator, Intent> appShortcutBindings(TargetPlatform platform) {
     const CharacterActivator('?'): const ShowShortcutsHelpIntent(),
     const SingleActivator(LogicalKeyboardKey.escape):
         const FocusComposerIntent(),
+    primaryShortcut(LogicalKeyboardKey.keyG, platform):
+        const JumpToDateIntent(),
     primaryShortcut(LogicalKeyboardKey.arrowUp, platform):
         const ReplyToAdjacentMessageIntent(older: true),
     primaryShortcut(LogicalKeyboardKey.arrowDown, platform):

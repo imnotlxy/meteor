@@ -13,7 +13,11 @@ part of 'chat_room_page.dart';
 /// message the viewport has shown in full, once scrolling stops; the room
 /// counts as read once that is the newest message there is.
 mixin _ChatRoomReadingPosition
-    on State<ChatRoomPage>, _ChatRoomComposer, _ChatRoomTimelineView {
+    on
+        State<ChatRoomPage>,
+        _ChatRoomComposer,
+        _ChatRoomTimelineView,
+        _ChatRoomJumps {
   _ReadingStart _readingStart = _ReadingStart.awaitingSnapshot;
 
   /// The event the focused timeline being opened for the unread messages is
@@ -419,6 +423,8 @@ mixin _ChatRoomReadingPosition
     switch (notification) {
       case UserScrollNotification(direction: != ScrollDirection.idle):
         _settleReadingStartByUser();
+      case UserScrollNotification():
+        _onUserScrollEnded();
       case ScrollUpdateNotification():
         _messageListKey.currentState?.noteSeenRowTop();
         _updateNewMessageCount();

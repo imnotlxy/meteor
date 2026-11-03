@@ -968,6 +968,36 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get chatRoomJumpBack => 'Back to where you were';
+
+  @override
+  String get chatRoomNextUnreadMention => 'Next unread mention';
+
+  @override
+  String chatRoomUnreadMentionCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unread mentions',
+      one: '1 unread mention',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRoomJumpToDate => 'Jump to date';
+
+  @override
+  String get chatRoomJumpToDateConfirm => 'Jump';
+
+  @override
+  String get chatRoomJumpToDateUnsupported =>
+      'Your server can\'t jump to a date';
+
+  @override
+  String get chatRoomJumpToDateFailed => 'Couldn\'t jump to that date';
+
+  @override
   String get chatRoomManyNewMessages => 'More than 99 new messages';
 
   @override
@@ -4159,6 +4189,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shortcutsSearchRoom => 'Search messages in this room';
 
   @override
+  String get shortcutsJumpToDate => 'Jump to a date in this room';
+
+  @override
   String get shortcutsFocusComposer => 'Return to the message field';
 
   @override
@@ -6322,6 +6355,34 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
     );
     return '$_temp0';
   }
+
+  @override
+  String get chatRoomJumpBack => '回到跳转前的位置';
+
+  @override
+  String get chatRoomNextUnreadMention => '下一条未读提及';
+
+  @override
+  String chatRoomUnreadMentionCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条未读提及',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRoomJumpToDate => '跳转到日期';
+
+  @override
+  String get chatRoomJumpToDateConfirm => '跳转';
+
+  @override
+  String get chatRoomJumpToDateUnsupported => '你的服务器不支持跳转到日期';
+
+  @override
+  String get chatRoomJumpToDateFailed => '无法跳转到该日期';
 
   @override
   String get chatRoomManyNewMessages => '超过 99 条新消息';
@@ -9387,6 +9448,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get shortcutsSearchRoom => '搜索本房间的消息';
+
+  @override
+  String get shortcutsJumpToDate => '跳转到本房间的某个日期';
 
   @override
   String get shortcutsFocusComposer => '回到消息输入框';

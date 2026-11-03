@@ -1593,6 +1593,48 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 new message} other{{count} new messages}}'**
   String chatRoomNewMessageCount(int count);
 
+  /// Tooltip of the scroll to bottom button after jumping to a message (reply quote, link, pinned message, search result, date): it first leads back to where the user was before the jump.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to where you were'**
+  String get chatRoomJumpBack;
+
+  /// Tooltip of the button above the scroll to bottom button that jumps to the oldest unread message mentioning the user.
+  ///
+  /// In en, this message translates to:
+  /// **'Next unread mention'**
+  String get chatRoomNextUnreadMention;
+
+  /// Read out for the count on the next unread mention button.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 unread mention} other{{count} unread mentions}}'**
+  String chatRoomUnreadMentionCount(int count);
+
+  /// Room menu entry that opens a date picker and shows the room's messages from that day on.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to date'**
+  String get chatRoomJumpToDate;
+
+  /// Confirm button of the jump to date picker.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump'**
+  String get chatRoomJumpToDateConfirm;
+
+  /// Shown once, when the user first tries to jump to a date and the homeserver turns out not to support it; the room menu then drops the entry.
+  ///
+  /// In en, this message translates to:
+  /// **'Your server can\'t jump to a date'**
+  String get chatRoomJumpToDateUnsupported;
+
+  /// Shown when finding the messages of the picked date fails, e.g. offline or the server cannot look messages up by date.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t jump to that date'**
+  String get chatRoomJumpToDateFailed;
+
   /// Read out for the scroll to bottom button when its count shows 99+.
   ///
   /// In en, this message translates to:
@@ -6578,6 +6620,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Search messages in this room'**
   String get shortcutsSearchRoom;
+
+  /// No description provided for @shortcutsJumpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to a date in this room'**
+  String get shortcutsJumpToDate;
 
   /// No description provided for @shortcutsFocusComposer.
   ///

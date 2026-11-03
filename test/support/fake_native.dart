@@ -123,6 +123,7 @@ final Map<String, Object?> chatRoomResponses = {
     'roomId': args['roomId'],
     'membership': 'joined',
   },
+  'room_unread_mentions': <String>[],
   'pinned_messages': (Map<String, Object?> args) => {
     'roomId': args['roomId'],
     'canPin': false,

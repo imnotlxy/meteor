@@ -114,6 +114,14 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   void _reportReadingProgressUnlessScrolling();
   void _updateNewMessageCount();
 
+  /// Whether the jump-to-bottom button leads back to where a jump left off
+  /// before it leads to the newest messages; see [_ChatRoomJumps].
+  bool get _hasReturnPoints;
+  void _rememberReturnPoint();
+  bool _returnToPreviousPoint();
+  void _forgetReturnPoints();
+  void _onUnreadMentionsMayHaveChanged();
+
   Future<void> _openMessageSearch() async {
     final message = await Navigator.of(context).push<ChatMessage>(
       MaterialPageRoute(
@@ -134,6 +142,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     focusComposer();
     final eventId = message?.eventId;
     if (preparedFocus != null && preparedFocus.eventId == eventId) {
+      _rememberReturnPoint();
       _focusRequestGeneration++;
       _showOpenedFocusedTimeline(
         preparedFocus.timeline,
@@ -152,8 +161,13 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     }
     // Search runs over the live timeline, so results without an event id
     // (local echoes) can only be found there.
-    _returnToLive();
-    _scrollToJump(_PendingJump.message(message.id));
+    _rememberReturnPoint();
+    final jump = _PendingJump.message(message.id);
+    if (_isFocused) {
+      _returnToLive(jump: jump);
+    } else {
+      _scrollToJump(jump);
+    }
   }
 
   /// Checks a search result while the search page is still open, so one that
@@ -211,11 +225,24 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   /// focused timeline, is scrolled to without any request. Any other is
   /// loaded together with its surroundings into a focused timeline: a single
   /// `/context` request however old the message is.
-  void _jumpToEvent(String eventId) {
+  ///
+  /// Unless [returnable] is off, the jump-to-bottom button then first leads
+  /// back to where the viewport was. [onShown] follows once the message is
+  /// there to see, never when it could not be loaded or another jump came
+  /// first.
+  void _jumpToEvent(
+    String eventId, {
+    bool returnable = true,
+    VoidCallback? onShown,
+  }) {
+    if (returnable) {
+      _rememberReturnPoint();
+    }
     _settleReadingStartByUser();
     _focusRequestGeneration++;
     if (_hasMessageWithEventId(eventId)) {
       _scrollToJump(_PendingJump.event(eventId));
+      onShown?.call();
       return;
     }
     if (_timelineMessages.any(
@@ -226,12 +253,19 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     final liveMessages = _isFocused ? _liveTimeline.readMessages() : null;
     if (liveMessages?.any((message) => message.eventId == eventId) ?? false) {
       _returnToLive(jump: _PendingJump.event(eventId, animate: false));
+      onShown?.call();
       return;
     }
-    unawaited(_openFocusedTimeline(eventId));
+    unawaited(_openFocusedTimeline(eventId, onShown: onShown));
   }
 
-  Future<void> _openFocusedTimeline(String eventId) async {
+  /// Loads a focused timeline around [eventId] and shows [jump] there, or
+  /// the event itself; see [_jumpToEvent] for [onShown].
+  Future<void> _openFocusedTimeline(
+    String eventId, {
+    _PendingJump? jump,
+    VoidCallback? onShown,
+  }) async {
     final generation = _focusRequestGeneration;
     final timeline = widget.timelineFactory(
       widget.roomId,
@@ -258,7 +292,15 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       timeline.dispose();
       return;
     }
-    _showOpenedFocusedTimeline(timeline, opening, eventId);
+    final loaded = timeline.readMessages();
+    final isShown =
+        opening.threadRootEventId != null ||
+        loaded == null ||
+        loaded.any((message) => message.eventId == eventId);
+    _showOpenedFocusedTimeline(timeline, opening, eventId, jump: jump);
+    if (isShown) {
+      onShown?.call();
+    }
   }
 
   /// Shows a focused timeline that has finished opening, or, when its event
@@ -266,14 +308,18 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   void _showOpenedFocusedTimeline(
     ChatTimelineSource timeline,
     FocusedTimelineOpening opening,
-    String eventId,
-  ) {
+    String eventId, {
+    _PendingJump? jump,
+  }) {
     if (opening.threadRootEventId case final threadRootEventId?) {
       timeline.dispose();
       _openThread(threadRootEventId, jumpToEventId: eventId);
       return;
     }
-    _showFocusedTimeline(timeline, _PendingJump.event(eventId, animate: false));
+    _showFocusedTimeline(
+      timeline,
+      jump ?? _PendingJump.event(eventId, animate: false),
+    );
   }
 
   void _scrollToJump(_PendingJump jump) {
@@ -324,17 +370,34 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         );
         return;
       }
+      if (jump.returnOffset case final pixelsAboveRow?
+          when list != null && messageId != null) {
+        _pendingJump = null;
+        unawaited(
+          list.restoreReadingPosition(
+            _ReadingPosition(
+              messageId: messageId,
+              pixelsAboveRow: pixelsAboveRow,
+            ),
+          ),
+        );
+        return;
+      }
       final didScroll =
           messageId != null &&
-          (_messageListKey.currentState?.scrollToMessage(
+          (list?.scrollToMessage(
                 messageId,
-                animate: jump.animate,
+                animate:
+                    jump.animate && !MediaQuery.disableAnimationsOf(context),
               ) ??
               false);
       if (didScroll) {
         _pendingJump = null;
       }
     });
+    // A jump that changes nothing else, e.g. from a link, schedules no frame
+    // of its own.
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _attachTimeline() {
@@ -344,8 +407,14 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     );
     _liveTimeline = timeline;
     _liveTimelineChangesSubscription = timeline.changes.listen((_) {
-      if (mounted && identical(timeline, _timeline)) {
+      if (!mounted) {
+        return;
+      }
+      if (identical(timeline, _timeline)) {
         _refreshMessagesFromSnapshot();
+      }
+      if (identical(timeline, _liveTimeline)) {
+        _onUnreadMentionsMayHaveChanged();
       }
     });
     _liveTimelineLifecycleSubscription = timeline.lifecycle.listen((event) {
@@ -438,9 +507,15 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   /// Drops the focused timeline, if any, and shows the live one again, at
   /// the newest message unless [jump] says where. A focused timeline still
   /// loading is abandoned too.
+  ///
+  /// Going to the newest messages leaves the places jumps left off behind,
+  /// unless it is a jump of its own ([isReturnable]).
   @override
-  void _returnToLive({_PendingJump? jump}) {
+  void _returnToLive({_PendingJump? jump, bool isReturnable = false}) {
     _focusRequestGeneration++;
+    if (jump == null && !isReturnable) {
+      _forgetReturnPoints();
+    }
     if (!_isFocused) {
       return;
     }
@@ -854,9 +929,10 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   }
 
   /// Always shown on a focused timeline, where it leads back to the latest
-  /// messages even from the bottom of the loaded ones.
+  /// messages even from the bottom of the loaded ones, and while it leads
+  /// back to where a jump left off.
   bool get _shouldShowJumpToBottomButton {
-    if (_isFocused) {
+    if (_isFocused || _hasReturnPoints) {
       return true;
     }
     if (!_scrollController.hasClients || _isLoading) {
@@ -869,12 +945,25 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     return position.pixels - position.minScrollExtent > threshold;
   }
 
+  /// Back to where the last jump left off, if anywhere, and to the newest
+  /// messages otherwise.
+  void _onJumpToBottomPressed() {
+    if (_returnToPreviousPoint()) {
+      return;
+    }
+    if (_isFocused) {
+      _returnToLive();
+    } else {
+      _animateToBottom();
+    }
+  }
+
   void _jumpToBottom() {
     if (!_scrollController.hasClients) {
       return;
     }
     _scrollController.jumpTo(_scrollController.position.minScrollExtent);
-    if (_showJumpToBottomButton && !_isFocused) {
+    if (_showJumpToBottomButton && !_isFocused && !_hasReturnPoints) {
       setState(() {
         _showJumpToBottomButton = false;
       });
@@ -883,6 +972,10 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
 
   void _animateToBottom() {
     if (!_scrollController.hasClients) {
+      return;
+    }
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _jumpToBottom();
       return;
     }
 

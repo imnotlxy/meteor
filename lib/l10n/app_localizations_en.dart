@@ -968,6 +968,36 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get chatRoomJumpBack => 'Back to where you were';
+
+  @override
+  String get chatRoomNextUnreadMention => 'Next unread mention';
+
+  @override
+  String chatRoomUnreadMentionCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unread mentions',
+      one: '1 unread mention',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRoomJumpToDate => 'Jump to date';
+
+  @override
+  String get chatRoomJumpToDateConfirm => 'Jump';
+
+  @override
+  String get chatRoomJumpToDateUnsupported =>
+      'Your server can\'t jump to a date';
+
+  @override
+  String get chatRoomJumpToDateFailed => 'Couldn\'t jump to that date';
+
+  @override
   String get chatRoomManyNewMessages => 'More than 99 new messages';
 
   @override
@@ -4157,6 +4187,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shortcutsSearchRoom => 'Search messages in this room';
+
+  @override
+  String get shortcutsJumpToDate => 'Jump to a date in this room';
 
   @override
   String get shortcutsFocusComposer => 'Return to the message field';

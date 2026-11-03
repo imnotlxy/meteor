@@ -157,6 +157,7 @@ part 'room_media_page.dart';
 part 'timeline_pagination.dart';
 part 'chat_room_timeline.dart';
 part 'chat_room_reading_position.dart';
+part 'chat_room_jumps.dart';
 part 'chat_room_composer.dart';
 part 'chat_room_voice_recording.dart';
 part 'chat_room_attachments.dart';
@@ -174,6 +175,7 @@ void clearChatRoomCaches() {
   _ImagePackStore.instance.clear();
   _ThreadLatestReply.clearCache();
   _ReadingPositions.clear();
+  _ChatRoomJumps._forgetJumpToDateSupport();
 }
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
@@ -247,6 +249,10 @@ class ChatRoomPage extends StatefulWidget {
 
   /// The room this one replaced, as known when the page opened.
   final RoomPredecessor? predecessor;
+
+  /// The user's unread mentions in the room, as counted when the page
+  /// opened; sync keeps it current afterwards.
+  final int unreadMentionsCount;
   final VoidCallback? onBack;
   final IconData backIcon;
   final VoidCallback? onEnterTwoPane;
@@ -267,6 +273,7 @@ class ChatRoomPage extends StatefulWidget {
     this.joinedMembersCount,
     this.successor,
     this.predecessor,
+    this.unreadMentionsCount = 0,
     this.onBack,
     this.backIcon = Icons.arrow_back,
     this.onEnterTwoPane,
@@ -306,31 +313,88 @@ class _PendingJump {
   /// of showing it off.
   final bool isUnreadStart;
 
+  /// Set to show the first message sent at or after this time instead of a
+  /// given one.
+  final DateTime? since;
+
+  /// Set to put the message's row back where it was before a jump away
+  /// from it: this far above the viewport's bottom edge.
+  final double? returnOffset;
+
   const _PendingJump.event(String this.eventId, {this.animate = true})
     : messageId = null,
       restoring = null,
-      isUnreadStart = false;
+      isUnreadStart = false,
+      since = null,
+      returnOffset = null;
 
   const _PendingJump.message(String this.messageId)
     : eventId = null,
       animate = true,
       restoring = null,
-      isUnreadStart = false;
+      isUnreadStart = false,
+      since = null,
+      returnOffset = null;
 
   const _PendingJump.unreadStart(String this.messageId)
     : eventId = null,
       animate = false,
       restoring = null,
-      isUnreadStart = true;
+      isUnreadStart = true,
+      since = null,
+      returnOffset = null;
 
   _PendingJump.restore(_ReadingPosition this.restoring)
     : eventId = null,
       messageId = restoring.messageId,
       animate = false,
-      isUnreadStart = false;
+      isUnreadStart = false,
+      since = null,
+      returnOffset = null;
 
-  bool matches(ChatMessage message) =>
-      eventId != null ? message.eventId == eventId : message.id == messageId;
+  const _PendingJump.since(DateTime this.since)
+    : eventId = null,
+      animate = true,
+      messageId = null,
+      restoring = null,
+      isUnreadStart = false,
+      returnOffset = null;
+
+  /// Back to [point], by its event where it has one, as another timeline
+  /// gives the same event another message id.
+  _PendingJump.returnTo(_ReturnPoint point)
+    : eventId = point.eventId,
+      messageId = point.messageId,
+      animate = false,
+      restoring = null,
+      isUnreadStart = false,
+      since = null,
+      returnOffset = point.pixelsAboveRow;
+
+  bool matches(ChatMessage message) {
+    if (since case final since?) {
+      return !message.timestamp.isBefore(since);
+    }
+    return eventId != null
+        ? message.eventId == eventId
+        : message.id == messageId;
+  }
+}
+
+/// Where the viewport was before a jump away from it, which the
+/// jump-to-bottom button leads back to first.
+class _ReturnPoint {
+  final String messageId;
+  final String? eventId;
+
+  /// See [_ReadingPosition.pixelsAboveRow].
+  final double pixelsAboveRow;
+
+  const _ReturnPoint({
+    required this.messageId,
+    required this.eventId,
+    required this.pixelsAboveRow,
+  });
 }
 
 /// A focused timeline already opened around [eventId].
@@ -368,6 +432,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _ChatRoomAttachments,
         _ChatRoomMessageActions,
         _ChatRoomTimelineView,
+        _ChatRoomJumps,
         _ChatRoomReadingPosition,
         _ChatRoomMessageKeys
     implements ChatRoomShortcutTarget, ChatRoomLinkTarget {
@@ -508,6 +573,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _drafts = _attachDrafts();
     _initReadingStart();
     _attachTimeline();
+    _initJumps();
     if (widget.initialJumpEventId case final eventId?) {
       _jumpToEvent(eventId);
     }
@@ -551,6 +617,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           if (!mounted) {
             return;
           }
+          _onUnreadMentionCount(room.unreadMentionsCount);
           final versionsChanged =
               room.successor != _successor || room.predecessor != _predecessor;
           if (room.name != _roomName ||
@@ -773,6 +840,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           onInvoke: (intent) => replyToAdjacentMessage(older: intent.older),
           enabledWhen: () => _canMoveReplyTarget,
         ),
+    JumpToDateIntent: AppShortcutAction<JumpToDateIntent>(
+      onInvoke: () => unawaited(_pickDateToJumpTo()),
+      enabledWhen: () => _canJumpToDate && !_isThread,
+    ),
   };
 
   void _onRoomKeyDownload(RoomKeyDownload result) {
@@ -1040,6 +1111,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         onSearch: () => unawaited(_openMessageSearch()),
                         onOpenRoomDetails: _openRoomDetails,
                         onOpenThreads: () => unawaited(_openThreadsList()),
+                        onJumpToDate: _canJumpToDate
+                            ? () => unawaited(_pickDateToJumpTo())
+                            : null,
                         onLeaveRoom: _onLeaveRoom,
                         isLeaveRoomPending: widget.isLeaveRoomPending,
                       ),
@@ -1140,13 +1214,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                               newMessageCount: _newMessageCount,
                               heroTag:
                                   'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                              tooltip: _isFocused
+                              tooltip: _hasReturnPoints
+                                  ? context.l10n.chatRoomJumpBack
+                                  : _isFocused
                                   ? context.l10n.chatRoomJumpToLatest
                                   : context.l10n.chatRoomScrollToBottom,
-                              onPressed: _isFocused
-                                  ? _returnToLive
-                                  : _animateToBottom,
+                              onPressed: _onJumpToBottomPressed,
                             ),
+                          ),
+                          _UnreadMentionsButton(
+                            count: _pendingMentionEventIds.length,
+                            isAboveJumpToBottom: _showJumpToBottomButton,
+                            heroTag: 'unread-mentions-${widget.roomId}',
+                            onPressed: _jumpToNextUnreadMention,
                           ),
                         ],
                       ),
@@ -1225,6 +1305,74 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 }
 
+/// Leads to the room's oldest unread mention the user has not jumped to yet,
+/// counting those left, above the jump-to-bottom button while that shows.
+class _UnreadMentionsButton extends StatelessWidget {
+  static const double _gap = 16;
+  static const double _jumpToBottomStep = 40 + 12;
+
+  final int count;
+  final bool isAboveJumpToBottom;
+  final Object heroTag;
+  final VoidCallback onPressed;
+
+  const _UnreadMentionsButton({
+    required this.count,
+    required this.isAboveJumpToBottom,
+    required this.heroTag,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    final isShown = count > 0;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    return AnimatedPositionedDirectional(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      end: _gap,
+      bottom: _gap + (isAboveJumpToBottom ? _jumpToBottomStep : 0),
+      child: AnimatedScale(
+        scale: isShown ? 1 : 0.85,
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        child: AnimatedOpacity(
+          opacity: isShown ? 1 : 0,
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: IgnorePointer(
+            ignoring: !isShown,
+            child: ExcludeSemantics(
+              excluding: !isShown,
+              child: Badge(
+                isLabelVisible: isShown,
+                backgroundColor: colorScheme.primary,
+                textColor: colorScheme.onPrimary,
+                label: Text(
+                  count > _maxShownNewMessageCount
+                      ? '$_maxShownNewMessageCount+'
+                      : '$count',
+                  semanticsLabel: l10n.chatRoomUnreadMentionCount(count),
+                ),
+                child: FloatingActionButton.small(
+                  heroTag: heroTag,
+                  tooltip: l10n.chatRoomNextUnreadMention,
+                  onPressed: onPressed,
+                  child: const Icon(Icons.alternate_email),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Leads to the newest messages and counts those from others that arrived
 /// below what the user has read.
 class _JumpToBottomButton extends StatelessWidget {
@@ -1246,7 +1394,9 @@ class _JumpToBottomButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
-    const duration = Duration(milliseconds: 160);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
     return AnimatedScale(
       scale: isShown ? 1 : 0.85,
       duration: duration,
