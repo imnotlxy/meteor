@@ -308,9 +308,9 @@ pub(super) fn dispatch<'a>(
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_unread_mentions(&a.room_id).await?)
         }),
-        "jump_to_date_supported" => Box::pin(async move {
-            CommandOutput::json(&client::jump_to_date_supported().await?)
-        }),
+        "jump_to_date_supported" => {
+            Box::pin(async move { CommandOutput::json(&client::jump_to_date_supported().await?) })
+        }
         "room_event_at" => Box::pin(async move {
             let a: RoomEventAtArgs = parse(args)?;
             CommandOutput::json(&client::room_event_at(&a.room_id, a.timestamp_ms).await?)
