@@ -108,6 +108,8 @@ class _RoomListPageState extends State<RoomListPage>
   List<RoomSummary>? _filterCountsSource;
   String? _filterCountsQuery;
   Map<RoomListFilter, int> _filterCounts = const {};
+  List<RoomSummary>? _waitingChatsSource;
+  int _waitingChats = 0;
   final List<String> _recentRoomIds = [];
   String? _selectedRoomId;
 
@@ -467,8 +469,11 @@ class _RoomListPageState extends State<RoomListPage>
         onDestinationSelected: _selectSection,
         destinations: [
           NavigationDestination(
-            icon: const Icon(Icons.chat_bubble_outline),
-            selectedIcon: const Icon(Icons.chat_bubble),
+            icon: _ChatsIcon(waitingCount: _waitingChatsCount),
+            selectedIcon: _ChatsIcon(
+              waitingCount: _waitingChatsCount,
+              isSelected: true,
+            ),
             label: l10n.roomListChats,
           ),
           NavigationDestination(
@@ -520,8 +525,11 @@ class _RoomListPageState extends State<RoomListPage>
             groupAlignment: -1,
             destinations: [
               NavigationRailDestination(
-                icon: const Icon(Icons.chat_bubble_outline),
-                selectedIcon: const Icon(Icons.chat_bubble),
+                icon: _ChatsIcon(waitingCount: _waitingChatsCount),
+                selectedIcon: _ChatsIcon(
+                  waitingCount: _waitingChatsCount,
+                  isSelected: true,
+                ),
                 label: Text(l10n.roomListChats),
               ),
               NavigationRailDestination(
@@ -1246,6 +1254,19 @@ class _RoomListPageState extends State<RoomListPage>
     return _filterCounts;
   }
 
+  /// The chats that wait for the user, badged on the Chats destination so
+  /// they show while the Spaces destination is open; recounted only when the
+  /// rooms change.
+  int get _waitingChatsCount {
+    if (!identical(_rooms, _waitingChatsSource)) {
+      _waitingChatsSource = _rooms;
+      _waitingChats = _rooms
+          .where((room) => _isListed(room) && (room.isInvited || room.isUnread))
+          .length;
+    }
+    return _waitingChats;
+  }
+
   void _applyRoomSummaryUpdate(RoomSummary updatedRoom) {
     final nextServerRooms = List<RoomSummary>.of(_serverRooms);
     final index = nextServerRooms.indexWhere(
@@ -1901,6 +1922,24 @@ class _NewChatActionsSheet extends StatelessWidget {
 }
 
 enum _RoomListSection { chats, spaces }
+
+/// Navigation icon of the Chats destination, badged with the chats that hold
+/// unread messages or a pending invite.
+class _ChatsIcon extends StatelessWidget {
+  final int waitingCount;
+  final bool isSelected;
+
+  const _ChatsIcon({required this.waitingCount, this.isSelected = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Badge.count(
+      count: waitingCount,
+      isLabelVisible: waitingCount > 0,
+      child: Icon(isSelected ? Icons.chat_bubble : Icons.chat_bubble_outline),
+    );
+  }
+}
 
 /// Navigation icon of the Spaces destination, badged with pending invites.
 class _SpacesIcon extends StatelessWidget {

@@ -248,6 +248,42 @@ void main() {
     expect(find.text('General'), findsOneWidget);
   });
 
+  testWidgets('the Chats destination counts the chats that wait, also from '
+      'Spaces', (tester) async {
+    await pumpPage(tester);
+    Finder chatsBadge(String count) => find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text(count),
+    );
+    expect(chatsBadge('2'), findsOneWidget);
+
+    await tester.tap(find.text('Spaces'));
+    await tester.pumpAndSettle();
+    native.emitSummary(_room('Archive', unread: 1));
+    native.emitSummary({..._room('Invite'), 'isInvited': true});
+    await tester.pumpAndSettle();
+    expect(chatsBadge('4'), findsOneWidget);
+
+    native.emitSummary(_room('General'));
+    native.emitSummary(_room('Design'));
+    native.emitSummary(_room('Archive'));
+    native.emitSummary(_room('Invite'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Badge>(
+            find
+                .descendant(
+                  of: find.byType(NavigationBar),
+                  matching: find.byType(Badge),
+                )
+                .first,
+          )
+          .isLabelVisible,
+      isFalse,
+    );
+  });
+
   testWidgets('filters combine with the name search', (tester) async {
     await pumpPage(tester);
     await selectFilter(tester, RoomListFilter.unread);
