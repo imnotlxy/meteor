@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/message_image_repository.dart';
@@ -24,7 +26,7 @@ void main() {
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   );
   late List<bool> requestedOriginal;
-  late DateTime now;
+  late List<bool> requestedRefetch;
 
   void useFetcher(_Fetch fetch) {
     repository.fetcher =
@@ -35,21 +37,18 @@ void main() {
           required width,
           required height,
           required original,
+          required refetch,
         }) {
           requestedOriginal.add(original);
+          requestedRefetch.add(refetch);
           return fetch(original: original);
         };
   }
 
   setUp(() {
-    repository.clear();
+    MediaByteCache.instance.clear();
     requestedOriginal = [];
-    now = DateTime(2026);
-    repository.now = () => now;
-  });
-
-  tearDown(() {
-    repository.now = DateTime.now;
+    requestedRefetch = [];
   });
 
   Future<void> cacheTimelineThumbnail() => repository.request(
@@ -86,7 +85,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the gallery keeps retrying an original that failed', (
+  testWidgets('the gallery retries a failed original once sync recovers', (
     tester,
   ) async {
     var originalAttempts = 0;
@@ -95,19 +94,45 @@ void main() {
         return thumbnail;
       }
       originalAttempts++;
-      return originalAttempts == 1 ? null : originalBytes;
+      return originalAttempts == 1
+          ? throw const HubException('offline')
+          : originalBytes;
     });
     await cacheTimelineThumbnail();
     await pumpGallery(tester);
     expect(originalAttempts, 1);
     expect(repository.cachedBytesFor(key, original: true), isNull);
 
-    now = now.add(MessageImageRepository.retryDelay);
-    await tester.pump(MessageImageRepository.retryDelay);
+    await tester.pump(const Duration(minutes: 1));
+    expect(originalAttempts, 1, reason: 'no timer retries on its own');
+
+    MediaByteCache.instance.retryFailed();
     await tester.pump();
 
     expect(originalAttempts, 2);
     expect(repository.cachedBytesFor(key, original: true), isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('reopening an original that did not decode downloads it again', (
+    tester,
+  ) async {
+    final corrupt = Uint8List.fromList([1, 2, 3]);
+    useFetcher(({required original}) async => originalBytes);
+    MediaByteCache.instance.seedForTesting(key, corrupt);
+    await pumpGallery(tester);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    await tester.pump();
+    expect(repository.isUndecodable(corrupt), isTrue);
+    expect(requestedOriginal, isEmpty);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpGallery(tester);
+
+    expect(requestedOriginal, [true]);
+    expect(requestedRefetch, [true]);
+    expect(repository.cachedBytesFor(key, original: true), originalBytes);
     await tester.pumpWidget(const SizedBox());
   });
 

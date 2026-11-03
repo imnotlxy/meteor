@@ -1,15 +1,15 @@
-import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/keyed_listeners.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Shows an image addressed only by its mxc URI, such as a custom emoticon or
 /// an image pack entry.
 ///
 /// Bytes come from Rust through [Hub.mxcImage] so authenticated media works,
-/// and are kept in a small in-memory cache shared by every instance.
+/// and are kept in the shared [MediaByteCache].
 class MxcImage extends StatefulWidget {
   final String url;
   final double? width;
@@ -25,6 +25,10 @@ class MxcImage extends StatefulWidget {
   /// with the emoticon's shortcode.
   final Widget? fallback;
 
+  /// Lets a tap on the broken-image icon download the image again. Off
+  /// where an ancestor already handles taps, such as a sticker picker cell.
+  final bool retriesOnTap;
+
   const MxcImage({
     super.key,
     required this.url,
@@ -34,6 +38,7 @@ class MxcImage extends StatefulWidget {
     this.original = false,
     this.semanticLabel,
     this.fallback,
+    this.retriesOnTap = false,
   });
 
   @override
@@ -41,172 +46,209 @@ class MxcImage extends StatefulWidget {
 }
 
 class _MxcImageState extends State<MxcImage> {
-  Future<Uint8List?>? _bytes;
+  static final MxcImageCache _cache = MxcImageCache.instance;
+
+  KeyedSubscription? _subscription;
+  String? _activeKey;
+  int _extent = 0;
+  Uint8List? _bytes;
+  bool _isUnavailable = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _bytes ??= _load();
+    _syncRequest();
   }
 
   @override
   void didUpdateWidget(covariant MxcImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url || oldWidget.original != widget.original) {
-      _bytes = _load();
+    if (oldWidget.url != widget.url ||
+        oldWidget.original != widget.original ||
+        oldWidget.width != widget.width ||
+        oldWidget.height != widget.height) {
+      _syncRequest();
     }
   }
 
-  Future<Uint8List?> _load() {
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _syncRequest() {
+    final key = _cache.buildKey(widget.url);
+    if (_activeKey != key) {
+      _subscription?.cancel();
+      _activeKey = key;
+      _subscription = _cache.watch(key, _handleChanged);
+    }
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
-    final extent = ((widget.width ?? widget.height) * devicePixelRatio)
-        .ceil()
-        .clamp(32, 1024);
-    return MxcImageCache.instance.load(
-      widget.url,
-      extent: extent,
+    _extent = ((widget.width ?? widget.height) * devicePixelRatio).ceil().clamp(
+      32,
+      1024,
+    );
+    _bytes = _cache.cachedBytesFor(
+      key,
+      extent: _extent,
       original: widget.original,
+    );
+    if (_bytes == null) {
+      _cache.request(widget.url, extent: _extent, original: widget.original);
+    }
+    _isUnavailable = _bytes == null && _cache.isUnavailable(key);
+  }
+
+  void _handleChanged() {
+    if (mounted) {
+      setState(_syncRequest);
+    }
+  }
+
+  void _retry() {
+    _cache.request(
+      widget.url,
+      extent: _extent,
+      original: widget.original,
+      retryIfFailed: true,
+    );
+  }
+
+  /// Listeners rebuild, so they hear of it only after this frame.
+  void _reportUndecodable(Uint8List bytes) {
+    final key = _activeKey;
+    if (key == null || _cache.isUndecodable(bytes)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _cache.markUndecodable(key, bytes),
+    );
+  }
+
+  Widget _buildBroken(ColorScheme colorScheme) {
+    final icon = SizedBox(
+      width: widget.width ?? widget.height,
+      height: widget.height,
+      child: Icon(
+        Icons.broken_image_outlined,
+        size: widget.height * 0.6,
+        color: colorScheme.onSurfaceVariant,
+      ),
+    );
+    if (!widget.retriesOnTap) {
+      return icon;
+    }
+    return GestureDetector(
+      onTap: _retry,
+      behavior: HitTestBehavior.opaque,
+      child: icon,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final placeholderWidth = widget.width ?? widget.height;
-
-    return FutureBuilder<Uint8List?>(
-      future: _bytes,
-      initialData: MxcImageCache.instance.cachedBytes(
-        widget.url,
-        original: widget.original,
-      ),
-      builder: (context, snapshot) {
-        final bytes = snapshot.data;
-        final fallback = widget.fallback;
-        if (bytes == null && fallback != null) {
-          return fallback;
-        }
-        if (bytes == null) {
-          final isLoading = snapshot.connectionState != ConnectionState.done;
-          return SizedBox(
-            width: placeholderWidth,
-            height: widget.height,
-            child: isLoading
-                ? DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(widget.height / 6),
-                    ),
-                  )
-                : Icon(
-                    Icons.broken_image_outlined,
-                    size: widget.height * 0.6,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-          );
-        }
-        return Image.memory(
-          bytes,
-          width: widget.width,
-          height: widget.height,
-          fit: widget.fit,
-          gaplessPlayback: true,
-          semanticLabel: widget.semanticLabel,
-          errorBuilder: (context, error, stackTrace) =>
-              widget.fallback ??
-              SizedBox(
-                width: placeholderWidth,
-                height: widget.height,
-                child: Icon(
-                  Icons.broken_image_outlined,
-                  size: widget.height * 0.6,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-        );
+    final bytes = _bytes;
+    final fallback = widget.fallback;
+    if (bytes == null && fallback != null) {
+      return fallback;
+    }
+    if (bytes == null) {
+      if (_isUnavailable) {
+        return _buildBroken(colorScheme);
+      }
+      return SizedBox(
+        width: widget.width ?? widget.height,
+        height: widget.height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(widget.height / 6),
+          ),
+        ),
+      );
+    }
+    return Image.memory(
+      bytes,
+      width: widget.width,
+      height: widget.height,
+      fit: widget.fit,
+      gaplessPlayback: true,
+      semanticLabel: widget.semanticLabel,
+      errorBuilder: (context, error, stackTrace) {
+        _reportUndecodable(bytes);
+        return widget.fallback ?? _buildBroken(colorScheme);
       },
     );
   }
 }
 
-/// Least-recently-used cache of mxc image downloads, keyed by URI and whether
-/// the original file was requested.
+/// Downloads an emoticon or sticker; see [Hub.mxcImage].
+typedef MxcImageFetcher = Future<Uint8List?> Function(
+  String url,
+  int extent, {
+  required bool original,
+  required bool refetch,
+});
+
+/// Emoticons and stickers addressed only by mxc URI, in the shared
+/// [MediaByteCache]. A copy only serves requests up to the size it was
+/// fetched for, or any size once it is the original file.
 class MxcImageCache {
-  static const int _maxEntries = 256;
   static final MxcImageCache instance = MxcImageCache._();
 
-  final LinkedHashMap<String, Uint8List> _bytes =
-      LinkedHashMap<String, Uint8List>();
-  final Map<String, Future<Uint8List?>> _pending = {};
+  final MediaByteCache _cache = MediaByteCache.instance;
 
   /// Downloads an image; replaceable so widget tests can run without Rust.
   @visibleForTesting
-  Future<Uint8List?> Function(String url, int extent, bool original) fetcher =
-      _fetchFromHub;
+  MxcImageFetcher fetcher = _fetchFromHub;
 
   MxcImageCache._();
 
-  void clear() {
-    _bytes.clear();
-    _pending.clear();
-  }
-
   static Future<Uint8List?> _fetchFromHub(
     String url,
-    int extent,
-    bool original,
-  ) =>
-      Hub.mxcImage(url: url, width: extent, height: extent, original: original);
+    int extent, {
+    required bool original,
+    required bool refetch,
+  }) => Hub.mxcImage(
+    url: url,
+    width: extent,
+    height: extent,
+    original: original,
+    refetch: refetch,
+  );
 
-  String _key(String url, bool original) => '$original|$url';
+  String buildKey(String url) => 'mxc|$url';
 
-  Uint8List? cachedBytes(String url, {required bool original}) {
-    final key = _key(url, original);
-    final bytes = _bytes.remove(key);
-    if (bytes != null) {
-      _bytes[key] = bytes;
-    }
-    return bytes;
-  }
+  Uint8List? cachedBytesFor(
+    String key, {
+    required int extent,
+    required bool original,
+  }) => _cache.cachedBytesFor(key, minLongSide: extent, original: original);
 
-  Future<Uint8List?> load(
+  bool isUnavailable(String key) => _cache.isUnavailable(key);
+
+  void markUndecodable(String key, Uint8List bytes) =>
+      _cache.markUndecodable(key, bytes);
+
+  bool isUndecodable(Uint8List bytes) => _cache.isUndecodable(bytes);
+
+  KeyedSubscription watch(String key, VoidCallback listener) =>
+      _cache.watch(key, listener);
+
+  /// See [MediaByteCache.request].
+  Future<void> request(
     String url, {
     required int extent,
     required bool original,
-  }) {
-    final cached = cachedBytes(url, original: original);
-    if (cached != null) {
-      return Future.value(cached);
-    }
-    final key = _key(url, original);
-    return _pending[key] ??= _fetch(key, url, extent, original);
-  }
-
-  Future<Uint8List?> _fetch(
-    String key,
-    String url,
-    int extent,
-    bool original,
-  ) async {
-    final session = AccountSession.current;
-    try {
-      final bytes = await fetcher(url, extent, original);
-      if (!session.isCurrent) {
-        return null;
-      }
-      if (bytes != null) {
-        _bytes[key] = bytes;
-        while (_bytes.length > _maxEntries) {
-          _bytes.remove(_bytes.keys.first);
-        }
-      }
-      return bytes;
-    } on HubException {
-      return null;
-    } finally {
-      if (session.isCurrent) {
-        _pending.remove(key);
-      }
-    }
-  }
+    bool retryIfFailed = false,
+  }) => _cache.request(
+    buildKey(url),
+    longSide: extent,
+    original: original,
+    retryIfFailed: retryIfFailed,
+    fetch: ({required refetch}) =>
+        fetcher(url, extent, original: original, refetch: refetch),
+  );
 }

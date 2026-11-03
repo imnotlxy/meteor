@@ -10,6 +10,7 @@ import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/mxc_image.dart';
@@ -273,12 +274,12 @@ void main() {
 
   group('MxcImageCache', () {
     final cache = MxcImageCache.instance;
-    late Future<Uint8List?> Function(String, int, bool) realFetcher;
+    late MxcImageFetcher realFetcher;
 
     setUp(() => realFetcher = cache.fetcher);
     tearDown(() {
       cache.fetcher = realFetcher;
-      cache.clear();
+      MediaByteCache.instance.clear();
     });
 
     test('drops a download that finished after the logout', () async {
@@ -286,26 +287,30 @@ void main() {
       final secondAccount = Completer<Uint8List?>();
       final responses = [firstAccount, secondAccount];
       var fetches = 0;
-      cache.fetcher = (url, extent, original) => responses[fetches++].future;
+      cache.fetcher = (url, extent, {required original, required refetch}) =>
+          responses[fetches++].future;
       const url = 'mxc://example.org/same';
+      final key = cache.buildKey(url);
+      Uint8List? cached() =>
+          cache.cachedBytesFor(key, extent: 64, original: false);
 
-      final stale = cache.load(url, extent: 64, original: false);
+      final stale = cache.request(url, extent: 64, original: false);
       native.emit('logged_out');
       await pumpEventQueue();
-      final fresh = cache.load(url, extent: 64, original: false);
+      final fresh = cache.request(url, extent: 64, original: false);
 
       firstAccount.complete(Uint8List.fromList([1]));
-      expect(await stale, isNull);
-      expect(cache.cachedBytes(url, original: false), isNull);
+      await stale;
+      expect(cached(), isNull);
       expect(
-        cache.load(url, extent: 64, original: false),
+        cache.request(url, extent: 64, original: false),
         same(fresh),
         reason: 'the stale download must not drop the new one',
       );
 
       secondAccount.complete(Uint8List.fromList([2]));
-      expect(await fresh, [2]);
-      expect(cache.cachedBytes(url, original: false), [2]);
+      await fresh;
+      expect(cached(), [2]);
       expect(fetches, 2);
     });
   });

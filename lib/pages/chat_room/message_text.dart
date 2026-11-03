@@ -516,6 +516,7 @@ class _InlineMessageImage extends StatelessWidget {
       height: height,
       original: image.isEmoticon,
       semanticLabel: image.alt,
+      retriesOnTap: true,
     );
     if (image.alt.isEmpty || !_supportsInlineMessageSelection) {
       return picture;

@@ -698,8 +698,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   late final AnimationController _zoomAnimationController;
   Animation<Matrix4>? _zoomAnimation;
 
-  MessageImageSubscription? _subscription;
-  Timer? _retryTimer;
+  KeyedSubscription? _subscription;
   String? _activeKey;
   Uint8List? _bytes;
   bool _isUnavailable = false;
@@ -735,7 +734,6 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   @override
   void dispose() {
-    _retryTimer?.cancel();
     _subscription?.cancel();
     _zoomAnimationController.dispose();
     _transformationController.dispose();
@@ -744,7 +742,11 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   void _syncImageRequest() {
     final key = _repository.buildKey(widget.roomId, widget.image.imageSource);
-    if (_activeKey != key) {
+    // Opening an image is the user asking for it, so it retries even after
+    // a failure or a copy that did not decode; later changes only retry once
+    // the cache allows it again.
+    final isNewImage = _activeKey != key;
+    if (isNewImage) {
       _subscription?.cancel();
       _activeKey = key;
       _subscription = _repository.watch(key, _handleImageChanged);
@@ -752,11 +754,10 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     }
 
     _bytes = _repository.bestAvailableBytesFor(key);
-    _isUnavailable = _repository.isUnavailable(key);
     // Server thumbnails top out well below screen size and drop animation
     // frames, so the viewer shows the timeline's copy only until the original
-    // arrives, and keeps retrying the original while it shows that copy.
-    if (_repository.cachedBytesFor(key, original: true) == null) {
+    // arrives.
+    if (isNewImage || _repository.cachedBytesFor(key, original: true) == null) {
       _repository.request(
         roomId: widget.roomId,
         imageSource: widget.image.imageSource,
@@ -764,23 +765,10 @@ class _GalleryImageViewState extends State<_GalleryImageView>
         width: widget.targetWidth,
         height: widget.targetHeight,
         original: true,
+        retryIfFailed: isNewImage,
       );
-      _scheduleRetry();
-    } else {
-      _retryTimer?.cancel();
     }
-  }
-
-  void _scheduleRetry() {
-    if (_retryTimer?.isActive ?? false) {
-      return;
-    }
-
-    _retryTimer = Timer(MessageImageRepository.retryDelay, () {
-      if (mounted) {
-        setState(_syncImageRequest);
-      }
-    });
+    _isUnavailable = _repository.isUnavailable(key);
   }
 
   void _handleImageChanged() {
@@ -789,6 +777,17 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     }
 
     setState(_syncImageRequest);
+  }
+
+  /// Listeners rebuild, so they hear of it only after this frame.
+  void _reportUndecodable(Uint8List bytes) {
+    final key = _activeKey;
+    if (key == null || _repository.isUndecodable(bytes)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _repository.markUndecodable(key, bytes),
+    );
   }
 
   double get _currentScale {
@@ -1028,11 +1027,14 @@ class _GalleryImageViewState extends State<_GalleryImageView>
                     bytes,
                     fit: BoxFit.contain,
                     gaplessPlayback: true,
-                    errorBuilder: (context, error, stackTrace) => Icon(
-                      Icons.broken_image_outlined,
-                      size: 48,
-                      color: foregroundColor,
-                    ),
+                    errorBuilder: (context, error, stackTrace) {
+                      _reportUndecodable(bytes);
+                      return Icon(
+                        Icons.broken_image_outlined,
+                        size: 48,
+                        color: foregroundColor,
+                      );
+                    },
                   ),
           ),
         ),

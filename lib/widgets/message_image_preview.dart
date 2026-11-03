@@ -1,8 +1,8 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/blurhash_placeholder.dart';
 
@@ -26,6 +26,10 @@ class MessageImagePreview extends StatefulWidget {
   final String? semanticLabel;
   final VoidCallback? onTap;
 
+  /// Without [onTap], lets a tap on a broken picture download it again.
+  /// Off where an ancestor already handles taps, such as a room list tile.
+  final bool retriesOnTap;
+
   const MessageImagePreview({
     super.key,
     required this.roomId,
@@ -39,6 +43,7 @@ class MessageImagePreview extends StatefulWidget {
     this.isSticker = false,
     this.semanticLabel,
     this.onTap,
+    this.retriesOnTap = false,
   });
 
   @override
@@ -50,8 +55,7 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
   static final MessageImageRepository _repository =
       MessageImageRepository.instance;
 
-  MessageImageSubscription? _subscription;
-  Timer? _retryTimer;
+  KeyedSubscription? _subscription;
   String? _activeKey;
   Uint8List? _bytes;
   bool _isUnavailable = false;
@@ -81,7 +85,6 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
 
   @override
   void dispose() {
-    _retryTimer?.cancel();
     _subscription?.cancel();
     super.dispose();
   }
@@ -109,30 +112,33 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
           original: widget.isSticker,
         ) !=
         null) {
-      _retryTimer?.cancel();
       return;
     }
+    _request(retryIfFailed: false);
+  }
+
+  void _request({required bool retryIfFailed}) {
     _repository.request(
       roomId: widget.roomId,
       imageSource: widget.imageSource,
       imageThumbnailSource: widget.imageThumbnailSource,
-      width: width,
-      height: height,
+      width: widget.width.ceil(),
+      height: widget.height.ceil(),
       original: widget.isSticker,
+      retryIfFailed: retryIfFailed,
     );
-    _scheduleRetry();
   }
 
-  void _scheduleRetry() {
-    if (_retryTimer?.isActive ?? false) {
-      return;
-    }
+  bool get _isBroken {
+    final bytes = _bytes;
+    return bytes == null ? _isUnavailable : _repository.isUndecodable(bytes);
+  }
 
-    _retryTimer = Timer(MessageImageRepository.retryDelay, () {
-      if (mounted) {
-        setState(_syncImageRequest);
-      }
-    });
+  VoidCallback? get _tapHandler {
+    if (widget.onTap != null || !widget.retriesOnTap || !_isBroken) {
+      return widget.onTap;
+    }
+    return () => _request(retryIfFailed: true);
   }
 
   void _handleImageChanged() {
@@ -198,7 +204,7 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     );
 
     return GestureDetector(
-      onTap: widget.onTap,
+      onTap: _tapHandler,
       behavior: HitTestBehavior.opaque,
       child: ClipRRect(
         borderRadius: widget.borderRadius,
@@ -279,7 +285,7 @@ class _MessageImageFailureBuilderState
   static final MessageImageRepository _repository =
       MessageImageRepository.instance;
 
-  MessageImageSubscription? _subscription;
+  KeyedSubscription? _subscription;
   String? _key;
   bool _hasFailed = false;
 

@@ -14,6 +14,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
@@ -141,6 +142,7 @@ class _MainAppState extends State<MainApp> {
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     PresenceStore.instance.start();
     TransferStore.instance.start();
+    MediaByteCache.instance.start();
     _themeMode = _settings.themeMode;
     _themeSeedColor = _settings.themeSeedColor;
     _themeUsePureBackground = _settings.usePureBackground;

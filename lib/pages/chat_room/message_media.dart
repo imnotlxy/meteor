@@ -59,6 +59,7 @@ class _ImageMessageContent extends StatelessWidget {
               isSticker: message.isSticker,
               semanticLabel: message.isSticker ? message.body : null,
               onTap: message.isSticker ? null : () => onOpenImage(message),
+              retriesOnTap: message.isSticker,
             ),
           ),
         ),

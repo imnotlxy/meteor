@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -59,7 +60,7 @@ void main() {
       imageFetch = Completer<Uint8List?>();
       // A failed fetch is backed off, so an earlier test's request for the
       // same image would suppress this one's.
-      MessageImageRepository.instance.clear();
+      MediaByteCache.instance.clear();
       MessageImageRepository.instance.fetcher =
           ({
             required roomId,
@@ -68,11 +69,17 @@ void main() {
             required width,
             required height,
             required original,
+            required refetch,
           }) {
             imageRequests.add(imageSource);
             return imageFetch.future;
           };
-      MxcImageCache.instance.fetcher = (url, extent, original) async => null;
+      MxcImageCache.instance.fetcher = (
+        url,
+        extent, {
+        required original,
+        required refetch,
+      }) async => null;
     });
 
     RoomSummary roomWith(MessagePreview preview, {int unreadCount = 0}) =>

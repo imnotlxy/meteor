@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -22,7 +23,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final repository = MessageImageRepository.instance;
-    repository.seedForTesting(
+    MediaByteCache.instance.seedForTesting(
       repository.buildKey(roomId, 'mxc://test/0'),
       Uint8List.fromList(const [0]),
     );

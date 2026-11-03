@@ -631,6 +631,7 @@ abstract final class Hub {
     required int width,
     required int height,
     bool original = false,
+    bool refetch = false,
   }) => _bytes('message_image', {
     'roomId': roomId,
     'imageSource': imageSource,
@@ -638,20 +639,25 @@ abstract final class Hub {
     'width': width,
     'height': height,
     'original': original,
+    'refetch': refetch,
   });
 
   /// Fetches an image addressed only by its mxc URI, such as an inline
-  /// emoticon; [original] skips thumbnailing so animations survive.
+  /// emoticon; [original] skips thumbnailing so animations survive. With
+  /// [refetch] (and in [messageImage]), copies in the SDK's media store are
+  /// dropped first, for when the stored copy did not decode.
   static Future<Uint8List?> mxcImage({
     required String url,
     required int width,
     required int height,
     bool original = false,
+    bool refetch = false,
   }) => _bytes('mxc_image', {
     'url': url,
     'width': width,
     'height': height,
     'original': original,
+    'refetch': refetch,
   });
 
   /// Returns a local, decrypted copy of a message's media for playing it,

@@ -110,6 +110,7 @@ void main() {
     required int width,
     required int height,
     required bool original,
+    required bool refetch,
   })
   originalFetcher;
 
@@ -122,6 +123,7 @@ void main() {
       required width,
       required height,
       required original,
+      required refetch,
     }) async => _transparentPng;
   });
 

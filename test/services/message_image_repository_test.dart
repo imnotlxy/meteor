@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
 typedef _FetchCall = ({int width, bool original, Completer<Uint8List?> result});
@@ -14,7 +15,7 @@ void main() {
   late List<_FetchCall> calls;
 
   setUp(() {
-    repository.clear();
+    MediaByteCache.instance.clear();
     calls = [];
     repository.fetcher =
         ({
@@ -24,6 +25,7 @@ void main() {
           required width,
           required height,
           required original,
+          required refetch,
         }) {
           final result = Completer<Uint8List?>();
           calls.add((width: width, original: original, result: result));
@@ -95,15 +97,15 @@ void main() {
   test('cached bytes stay within the budget except for shown images', () async {
     final shownKey = repository.buildKey(roomId, 'shown');
     final subscription = repository.watch(shownKey, () {});
-    final chunk = MessageImageRepository.maxCachedBytes ~/ 4;
-    repository.seedForTesting(shownKey, bytesOf(chunk));
+    final chunk = MediaByteCache.maxCachedBytes ~/ 4;
+    MediaByteCache.instance.seedForTesting(shownKey, bytesOf(chunk));
     for (var index = 0; index < 8; index++) {
-      repository.seedForTesting('$roomId|$index', bytesOf(chunk));
+      MediaByteCache.instance.seedForTesting('$roomId|$index', bytesOf(chunk));
     }
 
     expect(
-      repository.cachedBytesTotalForTesting,
-      lessThanOrEqualTo(MessageImageRepository.maxCachedBytes),
+      MediaByteCache.instance.cachedBytesTotalForTesting,
+      lessThanOrEqualTo(MediaByteCache.maxCachedBytes),
     );
     expect(repository.bestAvailableBytesFor(shownKey), isNotNull);
     expect(repository.bestAvailableBytesFor('$roomId|0'), isNull);
@@ -116,14 +118,14 @@ void main() {
     final secondKey = repository.buildKey(roomId, 'second');
     final first = repository.watch(firstKey, () {});
     final second = repository.watch(secondKey, () {});
-    final chunk = MessageImageRepository.maxCachedBytes * 5 ~/ 8;
-    repository.seedForTesting(firstKey, bytesOf(chunk));
-    repository.seedForTesting(secondKey, bytesOf(chunk));
-    expect(repository.cachedBytesTotalForTesting, chunk * 2);
+    final chunk = MediaByteCache.maxCachedBytes * 5 ~/ 8;
+    MediaByteCache.instance.seedForTesting(firstKey, bytesOf(chunk));
+    MediaByteCache.instance.seedForTesting(secondKey, bytesOf(chunk));
+    expect(MediaByteCache.instance.cachedBytesTotalForTesting, chunk * 2);
 
     first.cancel();
 
-    expect(repository.cachedBytesTotalForTesting, chunk);
+    expect(MediaByteCache.instance.cachedBytesTotalForTesting, chunk);
     expect(repository.bestAvailableBytesFor(firstKey), isNull);
     expect(repository.bestAvailableBytesFor(secondKey), isNotNull);
     second.cancel();

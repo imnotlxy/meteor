@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 void main() {
@@ -9,7 +11,7 @@ void main() {
     tester,
   ) async {
     final requestedSizes = <int>[];
-    Avatar.clearCache();
+    MediaByteCache.instance.clear();
     Avatar.fetcherForTesting =
         ({
           required roomId,
@@ -44,6 +46,91 @@ void main() {
     await pumpAvatar(48);
 
     expect(requestedSizes, [32, 128]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a failed avatar downloads again once failures are retried', (
+    tester,
+  ) async {
+    var fetches = 0;
+    Uint8List? nextResult;
+    MediaByteCache.instance.clear();
+    addTearDown(MediaByteCache.instance.clear);
+    Avatar.fetcherForTesting =
+        ({
+          required roomId,
+          required avatarUrl,
+          required width,
+          required height,
+        }) async {
+          fetches++;
+          return nextResult ?? (throw const HubException('offline'));
+        };
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Avatar(
+          name: 'Room',
+          roomId: '!r:localhost',
+          avatarUrl: 'mxc://localhost/offline-avatar',
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(fetches, 1);
+    expect(find.byType(Image), findsNothing);
+
+    nextResult = Uint8List.fromList([1, 2, 3]);
+    MediaByteCache.instance.retryFailed();
+    await tester.pump();
+    await tester.pump();
+
+    expect(fetches, 2);
+    expect(find.byType(Image), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a failed avatar loads once another download gets through', (
+    tester,
+  ) async {
+    final failing = <String>{'mxc://localhost/first'};
+    MediaByteCache.instance.clear();
+    addTearDown(MediaByteCache.instance.clear);
+    Avatar.fetcherForTesting =
+        ({
+          required roomId,
+          required avatarUrl,
+          required width,
+          required height,
+        }) async {
+          if (failing.contains(avatarUrl)) {
+            throw const HubException('offline', code: HubErrorCode.network);
+          }
+          return Uint8List.fromList([1, 2, 3]);
+        };
+
+    Future<void> pumpAvatars(List<String> urls) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Column(
+            children: [
+              for (final url in urls)
+                Avatar(name: url, roomId: '!r:localhost', avatarUrl: url),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await pumpAvatars(['mxc://localhost/first']);
+    expect(find.byType(Image), findsNothing);
+
+    failing.clear();
+    await pumpAvatars(['mxc://localhost/first', 'mxc://localhost/second']);
+    await tester.pump();
+
+    expect(find.byType(Image), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox());
   });
 }

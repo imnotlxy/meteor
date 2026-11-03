@@ -6,15 +6,13 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/file_downloads.dart';
-import 'package:meteor/services/message_image_repository.dart';
+import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
-import 'package:meteor/widgets/avatar.dart';
-import 'package:meteor/widgets/mxc_image.dart';
 
 /// The one sign-out flow every "log out" action in the app goes through, and
 /// the reset of account-scoped state that follows every `logged_out` event.
@@ -107,9 +105,7 @@ void resetAccountScopedCaches() {
   AccountSession.end();
   AccountInfoStore.instance.clear();
   PresenceStore.instance.clear();
-  MessageImageRepository.instance.clear();
-  MxcImageCache.instance.clear();
-  Avatar.clearCache();
+  MediaByteCache.instance.clear();
   clearChatRoomCaches();
   NativeTimeline.clearDecodedMessages();
   ComposerDraftRegistry.instance.clear();

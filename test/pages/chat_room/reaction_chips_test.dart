@@ -28,8 +28,7 @@ Finder _tooltip(String message) => find.byWidgetPredicate(
 
 void main() {
   late List<(String, String?)> reacted;
-  late Future<Uint8List?> Function(String url, int extent, bool original)
-  originalFetcher;
+  late MxcImageFetcher originalFetcher;
 
   setUp(() {
     reacted = [];
@@ -55,8 +54,12 @@ void main() {
   testWidgets('shows an image reaction as its image with the count', (
     tester,
   ) async {
-    MxcImageCache.instance.fetcher = (url, extent, original) async =>
-        _transparentPng;
+    MxcImageCache.instance.fetcher = (
+      url,
+      extent, {
+      required original,
+      required refetch,
+    }) async => _transparentPng;
 
     await tester.pumpWidget(
       buildChips(const [
@@ -82,8 +85,12 @@ void main() {
     tester,
   ) async {
     final pending = Completer<Uint8List?>();
-    MxcImageCache.instance.fetcher = (url, extent, original) =>
-        url.endsWith('loading') ? pending.future : Future.value(null);
+    MxcImageCache.instance.fetcher = (
+      url,
+      extent, {
+      required original,
+      required refetch,
+    }) => url.endsWith('loading') ? pending.future : Future.value(null);
 
     await tester.pumpWidget(
       buildChips(const [
@@ -111,7 +118,12 @@ void main() {
   testWidgets('shows a broken image without a shortcode to fall back on', (
     tester,
   ) async {
-    MxcImageCache.instance.fetcher = (url, extent, original) async => null;
+    MxcImageCache.instance.fetcher = (
+      url,
+      extent, {
+      required original,
+      required refetch,
+    }) async => null;
 
     await tester.pumpWidget(
       buildChips(const [
@@ -127,7 +139,12 @@ void main() {
   testWidgets('tapping an image chip toggles it with its shortcode', (
     tester,
   ) async {
-    MxcImageCache.instance.fetcher = (url, extent, original) async => null;
+    MxcImageCache.instance.fetcher = (
+      url,
+      extent, {
+      required original,
+      required refetch,
+    }) async => null;
 
     await tester.pumpWidget(
       buildChips(const [

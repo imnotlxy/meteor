@@ -416,13 +416,14 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 a.width,
                 a.height,
                 a.original,
+                a.refetch,
             )
             .await
             .optional_bytes()
         }
         "mxc_image" => {
             let a: MxcImageArgs = parse(args)?;
-            client::get_mxc_image(&a.url, a.width, a.height, a.original)
+            client::get_mxc_image(&a.url, a.width, a.height, a.original, a.refetch)
                 .await
                 .optional_bytes()
         }
@@ -1560,6 +1561,8 @@ struct MessageImageArgs {
     height: u32,
     #[serde(default)]
     original: bool,
+    #[serde(default)]
+    refetch: bool,
 }
 
 #[derive(Deserialize)]
@@ -1570,6 +1573,8 @@ struct MxcImageArgs {
     height: u32,
     #[serde(default)]
     original: bool,
+    #[serde(default)]
+    refetch: bool,
 }
 
 #[derive(Deserialize)]
