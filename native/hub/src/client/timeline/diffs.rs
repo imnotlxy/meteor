@@ -2,6 +2,7 @@
 
 use super::reconnect::InheritedMessageIds;
 use crate::client::{
+    highlights::Highlights,
     read_markers::ReadBoundary,
     timeline_projection::{
         RoomMessagePermissions, timeline_item_is_visible_message, timeline_item_to_chat_message,
@@ -256,18 +257,22 @@ pub(super) struct MessageProjection<'a> {
     pub(super) pinned_event_ids: &'a HashSet<String>,
     pub(super) send_queue_paused: bool,
     pub(super) inherited_ids: &'a InheritedMessageIds,
+    pub(super) highlights: &'a Highlights,
 }
 
 impl MessageProjection<'_> {
     fn message(&self, item: &TimelineItem) -> Option<ChatMessageData> {
-        timeline_item_to_chat_message(
+        let mut message = timeline_item_to_chat_message(
             item,
             self.permissions,
             self.own_user_id,
             self.pinned_event_ids,
             self.send_queue_paused,
-        )
-        .map(|message| self.inherited_ids.apply(message))
+        )?;
+        message.is_highlighted = item
+            .as_event()
+            .is_some_and(|event| self.highlights.is_highlighted(event));
+        Some(self.inherited_ids.apply(message))
     }
 }
 
@@ -300,6 +305,7 @@ mod tests {
         read_marker_message_index, timeline_items_to_chat_messages,
     };
     use crate::client::{
+        highlights::Highlights,
         pinned_messages::pinned_event_id_set,
         read_markers::ReadBoundary::After,
         test_homeserver::{
@@ -348,6 +354,7 @@ mod tests {
             pinned_event_ids: &pinned_event_ids,
             send_queue_paused: false,
             inherited_ids: &inherited_ids,
+            highlights: &Highlights::default(),
         };
         let mut messages = timeline_items_to_chat_messages(&items, &projection);
         assert_eq!(messages.len(), 40);

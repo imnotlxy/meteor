@@ -14,6 +14,7 @@ mod emoji_preferences;
 #[cfg(test)]
 mod emoji_preferences_tests;
 mod handled_events;
+mod highlights;
 mod identity_reset;
 mod identity_warnings;
 #[cfg(test)]

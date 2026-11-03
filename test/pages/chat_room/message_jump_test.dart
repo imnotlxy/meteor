@@ -83,6 +83,7 @@ Map<String, Object?> _searchHit(String eventId) => {
   'timestampMillis': 0,
   'isSticker': false,
   'isMe': false,
+  'isHighlighted': false,
   'canDelete': false,
   'canEdit': false,
   'canForward': false,

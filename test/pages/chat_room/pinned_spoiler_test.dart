@@ -30,6 +30,7 @@ Map<String, Object?> _imageMessage({required bool isSpoiler}) => {
   'isVoiceMessage': false,
   'timestampMillis': 0,
   'isMe': false,
+  'isHighlighted': false,
   'canDelete': false,
   'canEdit': false,
   'canForward': false,

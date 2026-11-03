@@ -1074,29 +1074,17 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                           PositionedDirectional(
                             end: 16,
                             bottom: 16,
-                            child: AnimatedScale(
-                              scale: _showJumpToBottomButton ? 1 : 0.85,
-                              duration: const Duration(milliseconds: 160),
-                              curve: Curves.easeOutCubic,
-                              child: AnimatedOpacity(
-                                opacity: _showJumpToBottomButton ? 1 : 0,
-                                duration: const Duration(milliseconds: 160),
-                                curve: Curves.easeOutCubic,
-                                child: IgnorePointer(
-                                  ignoring: !_showJumpToBottomButton,
-                                  child: FloatingActionButton.small(
-                                    heroTag:
-                                        'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                                    tooltip: _isFocused
-                                        ? context.l10n.chatRoomJumpToLatest
-                                        : context.l10n.chatRoomScrollToBottom,
-                                    onPressed: _isFocused
-                                        ? _returnToLive
-                                        : _animateToBottom,
-                                    child: const Icon(Icons.arrow_downward),
-                                  ),
-                                ),
-                              ),
+                            child: _JumpToBottomButton(
+                              isShown: _showJumpToBottomButton,
+                              newMessageCount: _newMessageCount,
+                              heroTag:
+                                  'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
+                              tooltip: _isFocused
+                                  ? context.l10n.chatRoomJumpToLatest
+                                  : context.l10n.chatRoomScrollToBottom,
+                              onPressed: _isFocused
+                                  ? _returnToLive
+                                  : _animateToBottom,
                             ),
                           ),
                         ],
@@ -1165,6 +1153,66 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Leads to the newest messages and counts those from others that arrived
+/// below what the user has read.
+class _JumpToBottomButton extends StatelessWidget {
+  final bool isShown;
+  final int newMessageCount;
+  final Object heroTag;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  const _JumpToBottomButton({
+    required this.isShown,
+    required this.newMessageCount,
+    required this.heroTag,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    const duration = Duration(milliseconds: 160);
+    return AnimatedScale(
+      scale: isShown ? 1 : 0.85,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      child: AnimatedOpacity(
+        opacity: isShown ? 1 : 0,
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        child: IgnorePointer(
+          ignoring: !isShown,
+          child: Badge(
+            isLabelVisible: newMessageCount > 0,
+            backgroundColor: colorScheme.primary,
+            textColor: colorScheme.onPrimary,
+            label: newMessageCount > _maxShownNewMessageCount
+                ? Text(
+                    '$_maxShownNewMessageCount+',
+                    semanticsLabel: l10n.chatRoomManyNewMessages,
+                  )
+                : Text(
+                    '$newMessageCount',
+                    semanticsLabel: l10n.chatRoomNewMessageCount(
+                      newMessageCount,
+                    ),
+                  ),
+            child: FloatingActionButton.small(
+              heroTag: heroTag,
+              tooltip: tooltip,
+              onPressed: onPressed,
+              child: const Icon(Icons.arrow_downward),
+            ),
           ),
         ),
       ),

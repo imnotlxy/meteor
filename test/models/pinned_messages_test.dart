@@ -13,6 +13,7 @@ Map<String, Object?> _messageJson(String eventId, String body) => {
   'timestampMillis': 0,
   'isSticker': false,
   'isMe': false,
+  'isHighlighted': false,
   'canDelete': false,
   'canEdit': false,
   'canForward': false,

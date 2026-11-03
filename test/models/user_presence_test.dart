@@ -93,7 +93,9 @@ void main() {
     });
 
     test('is localized', () {
-      final zh = lookupAppLocalizations(const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'));
+      final zh = lookupAppLocalizations(
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+      );
       expect(
         lastSeenLabel(zh, now.subtract(const Duration(minutes: 5)), now),
         '5 分钟前在线',

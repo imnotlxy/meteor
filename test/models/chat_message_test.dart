@@ -43,6 +43,7 @@ void main() {
       'body': 'reply',
       'timestampMillis': 0,
       'isMe': true,
+      'isHighlighted': false,
       'canDelete': false,
       'canEdit': false,
       'canForward': false,
@@ -141,6 +142,7 @@ void main() {
       'isSticker': false,
       'timestampMillis': 0,
       'isMe': false,
+      'isHighlighted': false,
       'canDelete': false,
       'canEdit': false,
       'canForward': false,
@@ -159,6 +161,34 @@ void main() {
     expect(message.hasImage, isTrue);
   });
 
+  test('decodes whether the message mentions the user', () {
+    final message = ChatMessage.fromJson({
+      'id': 'mention',
+      'isSystem': false,
+      'senderId': '@bob:localhost',
+      'senderName': 'bob',
+      'body': 'hi me',
+      'isSticker': false,
+      'timestampMillis': 0,
+      'isMe': false,
+      'isHighlighted': true,
+      'canDelete': false,
+      'canEdit': false,
+      'canForward': false,
+      'isPinned': false,
+      'canPin': false,
+      'isEdited': false,
+      'isVoiceMessage': false,
+      'isUnableToDecrypt': false,
+      'isSpoiler': false,
+      'reactions': <Object>[],
+      'readReceiptUserIds': <Object>[],
+      'audioWaveform': <Object>[],
+    });
+
+    expect(message.isHighlighted, isTrue);
+  });
+
   test('decodes MSC4193 media spoiler fields', () {
     final message = ChatMessage.fromJson({
       'id': 'img',
@@ -170,6 +200,7 @@ void main() {
       'isSticker': false,
       'timestampMillis': 0,
       'isMe': false,
+      'isHighlighted': false,
       'canDelete': false,
       'canEdit': false,
       'canForward': false,
@@ -290,6 +321,7 @@ void main() {
         'body': '',
         'timestampMillis': 0,
         'isMe': false,
+        'isHighlighted': false,
         'canDelete': false,
         'canEdit': false,
         'canForward': false,

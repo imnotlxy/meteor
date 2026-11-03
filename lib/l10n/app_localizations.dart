@@ -1545,6 +1545,18 @@ abstract class AppLocalizations {
   /// **'Scroll to bottom'**
   String get chatRoomScrollToBottom;
 
+  /// Read out for the count on the scroll to bottom button: messages from others that arrived below what the user has read.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 new message} other{{count} new messages}}'**
+  String chatRoomNewMessageCount(int count);
+
+  /// Read out for the scroll to bottom button when its count shows 99+.
+  ///
+  /// In en, this message translates to:
+  /// **'More than 99 new messages'**
+  String get chatRoomManyNewMessages;
+
   /// No description provided for @chatRoomLoadPreviousFailed.
   ///
   /// In en, this message translates to:

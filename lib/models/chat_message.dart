@@ -295,6 +295,10 @@ class ChatMessage {
   final ChatPoll? poll;
   final DateTime timestamp;
   final bool isMe;
+
+  /// Someone else's message that mentions the user or matches one of their
+  /// keyword push rules, as it reads now.
+  final bool isHighlighted;
   final bool canDelete;
   final bool canEdit;
   final bool canForward;
@@ -466,6 +470,7 @@ class ChatMessage {
     this.poll,
     required this.timestamp,
     this.isMe = false,
+    this.isHighlighted = false,
     this.canDelete = false,
     this.canEdit = false,
     this.canForward = false,
@@ -527,6 +532,7 @@ class ChatMessage {
         json.integer('timestampMillis'),
       ),
       isMe: json.boolean('isMe'),
+      isHighlighted: json.boolean('isHighlighted'),
       canDelete: json.boolean('canDelete'),
       canEdit: json.boolean('canEdit'),
       canForward: json.boolean('canForward'),

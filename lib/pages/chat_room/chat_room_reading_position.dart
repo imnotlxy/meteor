@@ -29,6 +29,21 @@ mixin _ChatRoomReadingPosition
   @override
   String? _unreadDividerMessageId;
 
+  /// The first shown message from someone else that the room's read marker
+  /// counts as unread, for the [_markedUnreadFor] it was found for.
+  String? _markedUnreadMessageId;
+  ({List<ChatMessage> messages, String? marker})? _markedUnreadFor;
+
+  /// The newest message the viewport showed in full since the room opened,
+  /// and where it is in [_newestSeenIndexIn].
+  String? _newestSeenMessageId;
+  int _newestSeenIndex = -1;
+  List<ChatMessage>? _newestSeenIndexIn;
+
+  /// Messages from others below the newest one the user has read, which the
+  /// jump-to-bottom button shows; see [_countNewMessages].
+  int _newMessageCount = 0;
+
   /// What the hub confirmed, and what it is sending: only a confirmed report
   /// is not sent again.
   _ReadReport? _confirmedRead;
@@ -198,6 +213,7 @@ mixin _ChatRoomReadingPosition
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        _updateNewMessageCount();
         _reportReadingProgress();
       }
     });
@@ -207,12 +223,118 @@ mixin _ChatRoomReadingPosition
   /// which reports from where the viewport stopped.
   @override
   void _reportReadingProgressUnlessScrolling() {
+    _updateNewMessageCount();
     final isScrolling =
         _scrollController.hasClients &&
         _scrollController.position.isScrollingNotifier.value;
     if (!isScrolling) {
       _reportReadingProgress();
     }
+  }
+
+  @override
+  void _updateNewMessageCount() {
+    final count = _countNewMessages();
+    if (count != _newMessageCount) {
+      setState(() => _newMessageCount = count);
+    }
+  }
+
+  /// Counts what the unread divider would cover below the viewport: shown
+  /// messages from others after both the read marker and the newest message
+  /// seen here, so it drops as the user reads, here or on another device.
+  /// Threads have no read marker and count only what arrived after the
+  /// newest reply seen. A focused timeline has not loaded the newest
+  /// messages, so it counts none.
+  int _countNewMessages() {
+    if (_isFocused || _readingStart != _ReadingStart.settled || _isLoading) {
+      return 0;
+    }
+    var start = _noteNewestSeenIndex() + 1;
+    if (start <= 0) {
+      return 0;
+    }
+    if (!_isThread) {
+      final marked = _shownMarkedUnreadMessageId();
+      if (marked == null) {
+        return 0;
+      }
+      start = math.max(
+        start,
+        _messages.lastIndexWhere((message) => message.id == marked),
+      );
+    }
+    var count = 0;
+    for (final message in _messages.skip(start)) {
+      if (!message.isMe &&
+          !message.isSystem &&
+          message.eventId != null &&
+          !message.isDeleted) {
+        count++;
+        if (count > _maxShownNewMessageCount) {
+          break;
+        }
+      }
+    }
+    return count;
+  }
+
+  /// The hub moves the read marker without changing any message, so it is
+  /// looked up again whenever either changed.
+  String? _shownMarkedUnreadMessageId() {
+    final marker = _liveTimeline.readMarkerMessageId;
+    final markedFor = _markedUnreadFor;
+    if (markedFor == null ||
+        !identical(markedFor.messages, _timelineMessages) ||
+        markedFor.marker != marker) {
+      _markedUnreadMessageId = _shownUnreadStart(marker);
+      _markedUnreadFor = (messages: _timelineMessages, marker: marker);
+    }
+    return _markedUnreadMessageId;
+  }
+
+  /// Returns the index in [_messages] of the newest message seen in full
+  /// since the room opened, or -1 before any was.
+  int _noteNewestSeenIndex() {
+    if (!identical(_newestSeenIndexIn, _messages)) {
+      _newestSeenIndex = _survivingSeenIndex(_newestSeenIndexIn);
+      _newestSeenIndexIn = _messages;
+    }
+    final seen = _messageListKey.currentState?.newestSeenMessageIndex;
+    if (seen != null && seen > _newestSeenIndex) {
+      _newestSeenIndex = seen;
+      _newestSeenMessageId = _messages[seen].id;
+    }
+    return _newestSeenIndex;
+  }
+
+  /// A seen message that is no longer shown (redacted and hidden) hands
+  /// the boundary to the nearest older message still shown, so what was
+  /// seen after it isn't counted as new again.
+  int _survivingSeenIndex(List<ChatMessage>? previous) {
+    final seenId = _newestSeenMessageId;
+    if (seenId == null) {
+      return -1;
+    }
+    final index = _messages.lastIndexWhere((message) => message.id == seenId);
+    if (index >= 0 || previous == null) {
+      return index;
+    }
+    final previousIndex = previous.lastIndexWhere(
+      (message) => message.id == seenId,
+    );
+    final shownIds = {
+      for (final (i, message) in _messages.indexed) message.id: i,
+    };
+    for (var i = previousIndex - 1; i >= 0; i--) {
+      final survivor = shownIds[previous[i].id];
+      if (survivor != null) {
+        _newestSeenMessageId = previous[i].id;
+        return survivor;
+      }
+    }
+    _newestSeenMessageId = null;
+    return -1;
   }
 
   void _reportReadingProgress() {
@@ -299,6 +421,7 @@ mixin _ChatRoomReadingPosition
         _settleReadingStartByUser();
       case ScrollUpdateNotification():
         _messageListKey.currentState?.noteSeenRowTop();
+        _updateNewMessageCount();
       case ScrollEndNotification():
         _reportReadingProgress();
     }
@@ -307,6 +430,9 @@ mixin _ChatRoomReadingPosition
 }
 
 typedef _ReadReport = ({String eventId, bool reachedLatest});
+
+/// More show as "99+".
+const _maxShownNewMessageCount = 99;
 
 enum _ReadingStart {
   /// Until the live timeline's first snapshot shows whether its read marker

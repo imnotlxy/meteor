@@ -172,9 +172,7 @@ void main() {
     expect(composer.hitTestable(), findsNothing);
   });
 
-  testWidgets('a thread opened after leaving shows the banner', (
-    tester,
-  ) async {
+  testWidgets('a thread opened after leaving shows the banner', (tester) async {
     native.memberships[_roomId] = 'left';
 
     await pumpPage(tester, threadRootEventId: r'$root');

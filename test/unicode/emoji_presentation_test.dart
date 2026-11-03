@@ -90,12 +90,7 @@ void main() {
         ['❤\uFE0F'],
         ['❤\uFE0F'],
       ),
-      (
-        'emoji and a trailing ZWJ',
-        '\u{1F600}\u200D',
-        ['\u{1F600}'],
-        [],
-      ),
+      ('emoji and a trailing ZWJ', '\u{1F600}\u200D', ['\u{1F600}'], []),
       ('VS16 after a combining mark', '❤\u0301\uFE0F', [], []),
       (
         'VS16 on a non variation base',

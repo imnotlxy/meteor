@@ -108,6 +108,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   void _onReadingStartPlaced();
   void _settleReadingStartByUser();
   void _reportReadingProgressUnlessScrolling();
+  void _updateNewMessageCount();
 
   Future<void> _openMessageSearch() async {
     final message = await Navigator.of(context).push<ChatMessage>(
@@ -593,6 +594,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         setState(() => _messageDataRevision++);
         _resolveDraftTargetFromTimeline();
       }
+      _updateNewMessageCount();
       return;
     }
 

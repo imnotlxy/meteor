@@ -926,6 +926,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatRoomScrollToBottom => 'Scroll to bottom';
 
   @override
+  String chatRoomNewMessageCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new messages',
+      one: '1 new message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRoomManyNewMessages => 'More than 99 new messages';
+
+  @override
   String get chatRoomLoadPreviousFailed => 'Failed to load previous messages';
 
   @override
@@ -6154,6 +6168,19 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get chatRoomScrollToBottom => '滚动到底部';
+
+  @override
+  String chatRoomNewMessageCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条新消息',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRoomManyNewMessages => '超过 99 条新消息';
 
   @override
   String get chatRoomLoadPreviousFailed => '加载更早的消息失败';

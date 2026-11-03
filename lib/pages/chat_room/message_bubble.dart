@@ -163,16 +163,32 @@ class _MessageBubble extends StatelessWidget {
     final threadSummary = message.threadSummary;
     final eventId = message.eventId;
 
+    // Tertiary keeps it apart from own bubbles (primary) and from the
+    // secondary container that selected rows sit on.
+    final isHighlighted = message.isHighlighted && !isMe;
+    final contentColorScheme = isHighlighted
+        ? _highlightedBubbleColorScheme(colorScheme)
+        : colorScheme;
     final bubbleColor = isMe
         ? colorScheme.primary
+        : isHighlighted
+        ? colorScheme.tertiaryContainer
         : colorScheme.surfaceContainerHigh;
     final mentionColor = isMe
         ? Color.lerp(colorScheme.primary, colorScheme.shadow, 0.28)!
+        : isHighlighted
+        ? Color.lerp(colorScheme.tertiary, bubbleColor, 0.72)!
         : Color.lerp(colorScheme.primary, colorScheme.surface, 0.72)!;
-    final linkColor = isMe ? null : colorScheme.primary;
+    final linkColor = isMe ? null : contentColorScheme.primary;
     final bodyStyle = _messageBodyStyleForMessage(
       message,
-      isMe ? textStyles.outgoingBodyStyle : textStyles.incomingBodyStyle,
+      isMe
+          ? textStyles.outgoingBodyStyle
+          : isHighlighted
+          ? textStyles.incomingBodyStyle.copyWith(
+              color: contentColorScheme.onSurface,
+            )
+          : textStyles.incomingBodyStyle,
     );
     final bodyMaxWidth = (maxBubbleWidth - 28)
         .clamp(0, double.infinity)
@@ -439,7 +455,16 @@ class _MessageBubble extends StatelessWidget {
                                 clipBehavior: isBareSticker
                                     ? Clip.none
                                     : Clip.antiAlias,
-                                child: bubbleContent,
+                                // Inside the gesture detector, so menus the
+                                // bubble opens keep the page's colours.
+                                child: isHighlighted
+                                    ? Theme(
+                                        data: Theme.of(context).copyWith(
+                                          colorScheme: contentColorScheme,
+                                        ),
+                                        child: bubbleContent,
+                                      )
+                                    : bubbleContent,
                               ),
                             ),
                           ),
@@ -911,3 +936,20 @@ class _ParticipantAvatar extends StatelessWidget {
 }
 
 enum _AvatarAction { profile, mention }
+
+/// The colours a highlighted incoming bubble gives its content: the roles
+/// incoming content is drawn with (surface text, primary accents, primary
+/// containers) moved onto the tertiary container, so quotes, captions, files,
+/// polls and timestamps keep their contrast without knowing about highlights.
+ColorScheme _highlightedBubbleColorScheme(ColorScheme colorScheme) {
+  final foreground = colorScheme.onTertiaryContainer;
+  return colorScheme.copyWith(
+    primary: colorScheme.tertiary,
+    onPrimary: colorScheme.onTertiary,
+    primaryContainer: foreground.withValues(alpha: 0.12),
+    onPrimaryContainer: foreground,
+    onSurface: foreground,
+    onSurfaceVariant: foreground.withValues(alpha: 0.78),
+    outlineVariant: foreground.withValues(alpha: 0.24),
+  );
+}

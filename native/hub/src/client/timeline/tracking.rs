@@ -15,6 +15,7 @@ use super::{
 use crate::client::{
     backwards_pagination::BackwardsPagination,
     handled_events::HandledEvents,
+    highlights::{Highlights, subscribe_to_push_rule_changes},
     knock_requests,
     pinned_messages::{self, pinned_event_id_set},
     poll_outcomes::{PollWatch, resolve_poll_outcomes},
@@ -281,6 +282,9 @@ pub(super) async fn track_timeline(
     resolve_redactions(&room, items.iter().map(AsRef::as_ref)).await;
     let mut poll_watch = PollWatch::subscribe(&room).await;
     resolve_poll_outcomes(&room, items.iter().map(AsRef::as_ref), [], &mut poll_watch).await;
+    let mut push_rule_changes = subscribe_to_push_rule_changes(&room);
+    let mut highlights = Highlights::default();
+    highlights.follow_context(&room, &items).await;
     let initial_messages = timeline_items_to_chat_messages(
         &items,
         &MessageProjection {
@@ -289,6 +293,7 @@ pub(super) async fn track_timeline(
             pinned_event_ids: &pinned_event_ids,
             send_queue_paused,
             inherited_ids: &inherited_ids,
+            highlights: &highlights,
         },
     );
     let initial_prefix = carried.prefix(&initial_messages);
@@ -323,6 +328,9 @@ pub(super) async fn track_timeline(
     let subscription = spawn(async move {
         let mut shortcodes_resolved = false;
         loop {
+            // Push rules, the user's display name and power levels decide
+            // what highlights; only these arms can bring a change of them.
+            let mut push_context_may_differ = false;
             let diffs = tokio::select! {
                 // Biased so a flush is answered only once every diff that is
                 // already waiting has been applied, and so a clear is seen
@@ -361,6 +369,11 @@ pub(super) async fn track_timeline(
                     if room_info.is_none() {
                         break;
                     }
+                    push_context_may_differ = true;
+                    Vec::new()
+                }
+                Some(()) = push_rule_changes.next() => {
+                    push_context_may_differ = true;
                     Vec::new()
                 }
                 pause_change = send_queue_pause_changes.changed() => {
@@ -433,7 +446,11 @@ pub(super) async fn track_timeline(
                 &mut poll_watch,
             )
             .await;
+            let highlights_changed =
+                push_context_may_differ && highlights.follow_context(&stream_room, &items).await;
+            highlights.evaluate(timeline_diff_items(&diffs)).await;
             let needs_reprojection = std::mem::take(&mut shortcodes_resolved)
+                || highlights_changed
                 || next_permissions != permissions
                 || next_pinned_event_ids != pinned_event_ids
                 || next_send_queue_paused != send_queue_paused
@@ -470,6 +487,7 @@ pub(super) async fn track_timeline(
                     pinned_event_ids: &pinned_event_ids,
                     send_queue_paused,
                     inherited_ids: &inherited_ids,
+                    highlights: &highlights,
                 };
                 let mut message_diffs =
                     apply_timeline_diffs(&mut items, &mut messages, diffs, &projection);

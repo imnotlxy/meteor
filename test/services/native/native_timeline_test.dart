@@ -108,6 +108,7 @@ Map<String, Object?> _messageJson(String id) => {
   'body': 'decrypted secret',
   'timestampMillis': 0,
   'isMe': false,
+  'isHighlighted': false,
   'canDelete': false,
   'canEdit': false,
   'canForward': false,

@@ -241,6 +241,8 @@
   "chatRoomJumpTargetUnavailable": "无法加载这条消息",
   "chatRoomJumpToLatest": "回到最新消息",
   "chatRoomScrollToBottom": "滚动到底部",
+  "chatRoomNewMessageCount": "{count, plural, other{{count} 条新消息}}",
+  "chatRoomManyNewMessages": "超过 99 条新消息",
   "chatRoomLoadPreviousFailed": "加载更早的消息失败",
   "chatRoomLoadNewerFailed": "加载更新的消息失败",
   "chatRoomOpenTimelineFailed": "无法打开聊天",

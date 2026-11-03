@@ -926,6 +926,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRoomScrollToBottom => 'Scroll to bottom';
 
   @override
+  String chatRoomNewMessageCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new messages',
+      one: '1 new message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatRoomManyNewMessages => 'More than 99 new messages';
+
+  @override
   String get chatRoomLoadPreviousFailed => 'Failed to load previous messages';
 
   @override

@@ -140,6 +140,7 @@ ChatMessage _message(String body, {bool isEdited = false}) =>
       'body': body,
       'timestampMillis': 1700000000000,
       'isMe': false,
+      'isHighlighted': false,
       'canDelete': false,
       'canEdit': false,
       'canForward': false,

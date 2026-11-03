@@ -15,6 +15,7 @@ void main() {
         'shortcode': ':party:',
         'count': 2,
         'isMe': true,
+        'isHighlighted': false,
       });
 
       expect(reaction.isImage, isTrue);
@@ -29,6 +30,7 @@ void main() {
         'key': 'mxc://localhost/anon',
         'count': 1,
         'isMe': false,
+        'isHighlighted': false,
       });
 
       expect(reaction.shortcode, isNull);

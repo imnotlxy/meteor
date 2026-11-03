@@ -317,7 +317,7 @@ pub(super) fn timeline_item_to_chat_message(
         poll,
         timestamp_millis: event.timestamp().get().into(),
         is_me: event.is_own(),
-        is_highlighted: event.is_highlighted(),
+        is_highlighted: !event.is_own() && event.is_highlighted(),
         content_kind: content
             .as_message()
             .and_then(|message| message_content_kind(message.msgtype())),

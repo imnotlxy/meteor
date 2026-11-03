@@ -85,16 +85,25 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-ChatMessage _message(int index, {String? body, ChatRedaction? redaction}) =>
-    ChatMessage(
-      id: 'id$index',
-      eventId: '\$event$index',
-      senderId: '@l249_bob:localhost',
-      senderName: 'bob',
-      body: body ?? 'message #$index.',
-      timestamp: DateTime(2026, 11, 3, 12, index ~/ 60, index % 60),
-      redaction: redaction,
-    );
+ChatMessage _message(
+  int index, {
+  String? body,
+  ChatRedaction? redaction,
+  bool isMe = false,
+  bool isHighlighted = false,
+  bool isSystem = false,
+}) => ChatMessage(
+  id: 'id$index',
+  eventId: '\$event$index',
+  senderId: isMe ? '@me:localhost' : '@l249_bob:localhost',
+  senderName: isMe ? 'me' : 'bob',
+  body: body ?? 'message #$index.',
+  timestamp: DateTime(2026, 11, 3, 12, index ~/ 60, index % 60),
+  redaction: redaction,
+  isMe: isMe,
+  isHighlighted: isHighlighted,
+  isSystem: isSystem,
+);
 
 ChatMessage _deleted(ChatMessage message) => _message(
   int.parse(message.id.replaceFirst('id', '')),
@@ -130,6 +139,7 @@ void main() {
     ChatTimelineFactory timelineFactory, {
     bool showDeletedMessages = true,
     bool settle = true,
+    String? threadRootEventId,
   }) async {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1;
@@ -151,6 +161,7 @@ void main() {
             key: UniqueKey(),
             roomId: _roomId,
             roomName: 'Room',
+            threadRootEventId: threadRootEventId,
             timelineFactory: timelineFactory,
           ),
         ),
@@ -539,5 +550,184 @@ void main() {
       native.readPositions.where((read) => read['eventId'] == r'$event59'),
       hasLength(2),
     );
+  });
+
+  Finder newMessageCount(String label) =>
+      find.descendant(of: find.byType(Badge), matching: find.text(label));
+
+  /// Scrolls a read room up from its newest message, then lets [arriving]
+  /// come in, which the hub marks unread from the first one of someone else.
+  Future<FakeTimeline> scrolledUpWhile(
+    WidgetTester tester,
+    List<ChatMessage> arriving, {
+    bool showDeletedMessages = true,
+  }) async {
+    final live = FakeTimeline(
+      messages: [for (var i = 0; i < 60; i++) _message(i)],
+    );
+    await pumpRoom(
+      tester,
+      onlyLive(live),
+      showDeletedMessages: showDeletedMessages,
+    );
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
+    await tester.pumpAndSettle();
+    live
+      ..readMarkerMessageId = arriving
+          .firstWhere((message) => !message.isMe && !message.isDeleted)
+          .id
+      ..replaceMessages([...live.messages, ...arriving]);
+    await tester.pumpAndSettle();
+    return live;
+  }
+
+  group('the jump-to-bottom button', () {
+    testWidgets('counts messages of others arriving while scrolled up, '
+        'not own, deleted or state ones', (tester) async {
+      await scrolledUpWhile(tester, [
+        _message(60, isMe: true),
+        _message(61),
+        _deleted(_message(62)),
+        _message(63),
+        _message(64, body: 'bob changed the room name', isSystem: true),
+      ]);
+
+      expect(newMessageCount('2'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(l10n.chatRoomNewMessageCount(2)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('keeps what a thread showed seen after the newest seen '
+        'reply is hidden', (tester) async {
+      final live = FakeTimeline(
+        messages: [for (var i = 0; i < 60; i++) _message(i)],
+      );
+      await pumpRoom(
+        tester,
+        onlyLive(live),
+        showDeletedMessages: false,
+        threadRootEventId: r'$root',
+      );
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
+      await tester.pumpAndSettle();
+
+      live.replaceMessages([
+        for (var i = 0; i < 59; i++) _message(i),
+        _deleted(_message(59)),
+        _message(60),
+        _message(61),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(newMessageCount('2'), findsOneWidget);
+    });
+
+    testWidgets('stops counting once the newest message is reached', (
+      tester,
+    ) async {
+      await scrolledUpWhile(tester, [_message(60), _message(61)]);
+      expect(newMessageCount('2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip(l10n.chatRoomScrollToBottom));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip(l10n.chatRoomScrollToBottom), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(Badge), matching: find.byType(Text)),
+        findsNothing,
+      );
+    });
+
+    testWidgets('stops counting what was read on another device', (
+      tester,
+    ) async {
+      final live = await scrolledUpWhile(tester, [_message(60), _message(61)]);
+      expect(newMessageCount('2'), findsOneWidget);
+
+      live
+        ..readMarkerMessageId = 'id61'
+        ..notifyChanged();
+      await tester.pumpAndSettle();
+      expect(newMessageCount('1'), findsOneWidget);
+
+      live
+        ..readMarkerMessageId = null
+        ..notifyChanged();
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byType(Badge), matching: find.byType(Text)),
+        findsNothing,
+      );
+    });
+
+    testWidgets('shows more than 99 messages as 99+', (tester) async {
+      await scrolledUpWhile(tester, [
+        for (var i = 60; i < 180; i++) _message(i),
+      ]);
+
+      expect(newMessageCount('99+'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(l10n.chatRoomManyNewMessages),
+        findsOneWidget,
+      );
+    });
+  });
+
+  testWidgets('a message that mentions the user stands out from the others', (
+    tester,
+  ) async {
+    final live = FakeTimeline(
+      messages: [
+        for (var i = 0; i < 3; i++) _message(i),
+        _message(3, isHighlighted: true),
+      ],
+    );
+    await pumpRoom(tester, onlyLive(live));
+
+    BoxDecoration? bubbleOf(String body) {
+      final container = tester.widget<Container>(
+        find
+            .ancestor(of: messageText(body), matching: find.byType(Container))
+            .first,
+      );
+      return container.decoration as BoxDecoration?;
+    }
+
+    Color? bodyColorOf(String body) {
+      final [kind, number] = body.split(' ');
+      Color? colorOf(InlineSpan span, Color? inherited) {
+        final color = span.style?.color ?? inherited;
+        if (span is! TextSpan) {
+          return null;
+        }
+        if (span.text?.contains('$kind #$number.') ?? false) {
+          return color;
+        }
+        for (final child in span.children ?? const <InlineSpan>[]) {
+          final found = colorOf(child, color);
+          if (found != null) {
+            return found;
+          }
+        }
+        return null;
+      }
+
+      return colorOf(
+        tester.widget<RichText>(messageText(body).first).text,
+        null,
+      );
+    }
+
+    final colorScheme = Theme.of(tester.element(find.byType(Scaffold).first))
+        .colorScheme;
+    expect(bubbleOf('message 3')?.color, colorScheme.tertiaryContainer);
+    expect(bubbleOf('message 3')?.border, isNull);
+    expect(bodyColorOf('message 3'), colorScheme.onTertiaryContainer);
+    expect(bubbleOf('message 2')?.color, colorScheme.surfaceContainerHigh);
+    expect(bodyColorOf('message 2'), colorScheme.onSurface);
   });
 }

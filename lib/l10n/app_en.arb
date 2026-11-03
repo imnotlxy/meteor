@@ -723,6 +723,19 @@
     "description": "Tooltip of the button that leaves an older part of the history, opened by jumping to a message, for the latest messages."
   },
   "chatRoomScrollToBottom": "Scroll to bottom",
+  "chatRoomNewMessageCount": "{count, plural, =1{1 new message} other{{count} new messages}}",
+  "@chatRoomNewMessageCount": {
+    "description": "Read out for the count on the scroll to bottom button: messages from others that arrived below what the user has read.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRoomManyNewMessages": "More than 99 new messages",
+  "@chatRoomManyNewMessages": {
+    "description": "Read out for the scroll to bottom button when its count shows 99+."
+  },
   "chatRoomLoadPreviousFailed": "Failed to load previous messages",
   "chatRoomLoadNewerFailed": "Failed to load newer messages",
   "chatRoomOpenTimelineFailed": "Failed to open chat",
