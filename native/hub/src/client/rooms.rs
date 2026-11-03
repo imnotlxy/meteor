@@ -658,6 +658,7 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
         id,
         name,
         explicit_name: room.name().filter(|name| !name.trim().is_empty()),
+        canonical_alias: room.canonical_alias().map(|alias| alias.to_string()),
         topic: room.topic().filter(|topic| !topic.trim().is_empty()),
         avatar_url,
         room_avatar_url: room.avatar_url().map(|url| url.to_string()),

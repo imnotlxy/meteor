@@ -40,6 +40,7 @@ class _FakeNative extends MeteorNative {
   /// Whether the room has a name of its own rather than one computed from
   /// its members.
   bool hasExplicitName = true;
+  String? canonicalAlias;
   String? topic = 'Old topic';
   bool isDirect = false;
   String? avatarUrl = 'mxc://localhost/room';
@@ -110,6 +111,7 @@ class _FakeNative extends MeteorNative {
           'id': _roomId,
           'name': detailsName,
           'explicitName': hasExplicitName ? detailsName : null,
+          'canonicalAlias': canonicalAlias,
           'topic': topic,
           'avatarUrl': avatarUrl,
           'roomAvatarUrl': roomAvatarUrl,
@@ -289,6 +291,20 @@ void main() {
     expect(native.savedModes, ['allMessages']);
     expect(find.byType(RoomNotificationModeDialog), findsNothing);
     expect(find.text('All messages'), findsOneWidget);
+  });
+
+  testWidgets('names the room by its address rather than its ID', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    expect(find.text(_roomId), findsOneWidget);
+
+    native.canonicalAlias = '#design:localhost';
+    native.emit('room_details_changed', _roomId);
+    await tester.pumpAndSettle();
+    expect(find.text('#design:localhost'), findsOneWidget);
+    expect(find.text(_roomId), findsNothing);
   });
 
   group('room profile', () {

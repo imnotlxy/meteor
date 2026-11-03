@@ -12,6 +12,9 @@ class RoomDetails {
 
   /// The room's own name, which is what editing the name changes.
   final String? explicitName;
+
+  /// The address people share the room by, shown in place of its ID.
+  final String? canonicalAlias;
   final String? topic;
 
   /// The avatar to show, the other member's in a direct chat.
@@ -36,6 +39,7 @@ class RoomDetails {
     required this.id,
     required this.name,
     this.explicitName,
+    this.canonicalAlias,
     this.topic,
     this.avatarUrl,
     this.roomAvatarUrl,
@@ -60,6 +64,7 @@ class RoomDetails {
       id: id,
       name: name,
       explicitName: explicitName,
+      canonicalAlias: canonicalAlias,
       topic: topic,
       avatarUrl: avatarUrl,
       roomAvatarUrl: roomAvatarUrl,
@@ -80,6 +85,7 @@ class RoomDetails {
       id: json.string('id'),
       name: json.string('name'),
       explicitName: json.stringOrNull('explicitName'),
+      canonicalAlias: json.stringOrNull('canonicalAlias'),
       topic: json.stringOrNull('topic'),
       avatarUrl: json.stringOrNull('avatarUrl'),
       roomAvatarUrl: json.stringOrNull('roomAvatarUrl'),

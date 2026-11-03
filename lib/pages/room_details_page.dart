@@ -432,7 +432,7 @@ class _RoomDetailsHero extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       SelectableText(
-                        details.id,
+                        details.canonicalAlias ?? details.id,
                         maxLines: 1,
                         style: textTheme.bodySmall?.copyWith(
                           color: colorScheme.onPrimaryContainer.withValues(

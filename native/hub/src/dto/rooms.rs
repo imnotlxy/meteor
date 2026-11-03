@@ -149,6 +149,7 @@ pub struct RoomDetailsData {
     pub name: String,
     /// The room's own `m.room.name`, which is what editing the name changes.
     pub explicit_name: Option<String>,
+    pub canonical_alias: Option<String>,
     pub topic: Option<String>,
     /// The avatar to show, the other member's in a direct chat.
     pub avatar_url: Option<String>,
