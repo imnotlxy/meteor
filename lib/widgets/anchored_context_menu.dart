@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'anchored_overlay_layout.dart';
+
 /// One row of an [showAnchoredContextMenu] menu.
 class AnchoredMenuAction<T> {
   final T value;
@@ -27,10 +29,14 @@ class AnchoredMenuAction<T> {
 /// Pointer mode (a right click) opens at the pointer without a scrim, like a
 /// desktop menu. [moreActions] are folded into a "more" page of the same menu,
 /// unless there is only one of them, which is not worth the extra step.
+/// With [anchor], the menu keeps to the widget [anchorRect] and
+/// [pointerPosition] were taken from while it moves, for example when the
+/// keyboard closes and the timeline slides down.
 /// Pops with the selected value, or with whatever the reaction bar pops.
 Future<T?> showAnchoredContextMenu<T>({
   required BuildContext context,
   required Rect anchorRect,
+  MenuAnchorTracker? anchor,
   Offset? pointerPosition,
   bool alignEnd = false,
   Widget? reactionBar,
@@ -50,6 +56,7 @@ Future<T?> showAnchoredContextMenu<T>({
       return AnchoredContextMenu<T>(
         animation: animation,
         anchorRect: anchorRect,
+        anchor: anchor,
         pointerPosition: pointerPosition,
         alignEnd: alignEnd,
         anchorRadius: anchorRadius,
@@ -70,6 +77,7 @@ class AnchoredContextMenu<T> extends StatelessWidget {
 
   final Animation<double> animation;
   final Rect anchorRect;
+  final MenuAnchorTracker? anchor;
   final Offset? pointerPosition;
   final bool alignEnd;
   final double anchorRadius;
@@ -82,6 +90,7 @@ class AnchoredContextMenu<T> extends StatelessWidget {
     super.key,
     required this.animation,
     required this.anchorRect,
+    this.anchor,
     required this.pointerPosition,
     required this.alignEnd,
     required this.anchorRadius,
@@ -113,63 +122,41 @@ class AnchoredContextMenu<T> extends StatelessWidget {
     final pointer = pointerPosition;
     final bar = reactionBar;
 
-    return Stack(
-      children: [
-        if (_isTouch)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: FadeTransition(
+    return AnchoredOverlayLayout(
+      delegate: _AnchoredContextMenuDelegate(
+        anchorRect: anchorRect,
+        pointerPosition: pointer,
+        alignEnd: alignEnd,
+        screenPadding: screenPadding,
+        hasReactionBar: bar != null,
+        scrim: _isTouch
+            ? _Scrim(
+                color: colorScheme.scrim.withValues(alpha: _scrimOpacity),
                 opacity: curved,
-                child: CustomPaint(
-                  painter: _ScrimPainter(
-                    color: colorScheme.scrim.withValues(alpha: _scrimOpacity),
-                    hole: RRect.fromRectAndRadius(
-                      anchorRect,
-                      Radius.circular(anchorRadius),
-                    ),
-                  ),
-                ),
-              ),
+                radius: Radius.circular(anchorRadius),
+              )
+            : null,
+        anchor: anchor,
+      ),
+      children: [
+        if (bar != null)
+          FadeTransition(
+            opacity: curved,
+            child: ScaleTransition(
+              scale: scale,
+              child: _ReactionPill(child: bar),
             ),
           ),
-        Positioned.fill(
-          child: CustomMultiChildLayout(
-            delegate: _AnchoredContextMenuDelegate(
-              anchorRect: pointer == null
-                  ? anchorRect
-                  : Rect.fromLTWH(pointer.dx, pointer.dy, 0, 0),
-              alignEnd: alignEnd,
-              followPointer: pointer != null,
-              screenPadding: screenPadding,
+        FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: scale,
+            child: _ActionMenu<T>(
+              actions: actions,
+              moreActions: moreActions,
+              moreLabel: moreLabel,
+              dense: !_isTouch,
             ),
-            children: [
-              if (bar != null)
-                LayoutId(
-                  id: _MenuPart.reactions,
-                  child: FadeTransition(
-                    opacity: curved,
-                    child: ScaleTransition(
-                      scale: scale,
-                      child: _ReactionPill(child: bar),
-                    ),
-                  ),
-                ),
-              LayoutId(
-                id: _MenuPart.menu,
-                child: FadeTransition(
-                  opacity: curved,
-                  child: ScaleTransition(
-                    scale: scale,
-                    child: _ActionMenu<T>(
-                      actions: actions,
-                      moreActions: moreActions,
-                      moreLabel: moreLabel,
-                      dense: !_isTouch,
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
       ],
@@ -257,84 +244,110 @@ class AnchoredContextMenuLayout {
   }
 }
 
-enum _MenuPart { reactions, menu }
+/// The dimming around the anchor in touch mode, fading in with [opacity].
+class _Scrim {
+  final Color color;
+  final Animation<double> opacity;
+  final Radius radius;
 
-class _AnchoredContextMenuDelegate extends MultiChildLayoutDelegate {
+  const _Scrim({
+    required this.color,
+    required this.opacity,
+    required this.radius,
+  });
+}
+
+class _AnchoredContextMenuDelegate extends AnchoredOverlayDelegate {
   final Rect anchorRect;
+  final Offset? pointerPosition;
   final bool alignEnd;
-  final bool followPointer;
   final EdgeInsets screenPadding;
+  final bool hasReactionBar;
+  final _Scrim? scrim;
 
   _AnchoredContextMenuDelegate({
     required this.anchorRect,
+    required this.pointerPosition,
     required this.alignEnd,
-    required this.followPointer,
     required this.screenPadding,
-  });
+    required this.hasReactionBar,
+    required this.scrim,
+    super.anchor,
+  }) : super(repaint: scrim?.opacity);
+
+  Rect get _currentAnchorRect => anchor?.rect ?? anchorRect;
+
+  /// The rect the menu is placed around: the anchor in touch mode, or the
+  /// pointer moved along with the anchor in pointer mode.
+  Rect get _placementRect {
+    final pointer = pointerPosition;
+    if (pointer == null) {
+      return _currentAnchorRect;
+    }
+    final shifted = pointer + (anchor?.shift ?? Offset.zero);
+    return Rect.fromLTWH(shifted.dx, shifted.dy, 0, 0);
+  }
 
   @override
-  void performLayout(Size size) {
+  BoxConstraints constraintsForChild(
+    int index,
+    Size size,
+    List<Size> previousSizes,
+  ) {
     final bounds = screenPadding.deflateRect(Offset.zero & size);
     final maxWidth = math.max(0.0, bounds.width);
-    Size? reactionSize;
-    if (hasChild(_MenuPart.reactions)) {
-      reactionSize = layoutChild(
-        _MenuPart.reactions,
-        BoxConstraints(maxWidth: maxWidth),
-      );
+    final isReactionBar = hasReactionBar && index == 0;
+    if (isReactionBar) {
+      return BoxConstraints(maxWidth: maxWidth);
     }
-    final reservedHeight = reactionSize == null
-        ? 0.0
-        : reactionSize.height + AnchoredContextMenuLayout.gap;
-    final menuSize = layoutChild(
-      _MenuPart.menu,
-      BoxConstraints(
-        maxWidth: maxWidth,
-        maxHeight: math.max(0.0, bounds.height - reservedHeight),
-      ),
+    final reservedHeight = hasReactionBar
+        ? previousSizes.first.height + AnchoredContextMenuLayout.gap
+        : 0.0;
+    return BoxConstraints(
+      maxWidth: maxWidth,
+      maxHeight: math.max(0.0, bounds.height - reservedHeight),
     );
+  }
+
+  @override
+  List<Offset> positionChildren(Size size, List<Size> childSizes) {
     final layout = AnchoredContextMenuLayout.compute(
-      bounds: bounds,
-      anchor: anchorRect,
-      menuSize: menuSize,
-      reactionSize: reactionSize,
+      bounds: screenPadding.deflateRect(Offset.zero & size),
+      anchor: _placementRect,
+      menuSize: childSizes.last,
+      reactionSize: hasReactionBar ? childSizes.first : null,
       alignEnd: alignEnd,
-      followPointer: followPointer,
+      followPointer: pointerPosition != null,
     );
-    final reactionOffset = layout.reactionOffset;
-    if (reactionOffset != null) {
-      positionChild(_MenuPart.reactions, reactionOffset);
+    return [?layout.reactionOffset, layout.menuOffset];
+  }
+
+  @override
+  void paintBehind(Canvas canvas, Size size) {
+    final scrim = this.scrim;
+    if (scrim == null || scrim.opacity.value == 0) {
+      return;
     }
-    positionChild(_MenuPart.menu, layout.menuOffset);
+    final hole = RRect.fromRectAndRadius(_currentAnchorRect, scrim.radius);
+    final path = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addRRect(hole);
+    final color = scrim.color;
+    canvas.drawPath(
+      path,
+      Paint()..color = color.withValues(alpha: color.a * scrim.opacity.value),
+    );
   }
 
   @override
   bool shouldRelayout(_AnchoredContextMenuDelegate oldDelegate) {
     return anchorRect != oldDelegate.anchorRect ||
+        pointerPosition != oldDelegate.pointerPosition ||
         alignEnd != oldDelegate.alignEnd ||
-        followPointer != oldDelegate.followPointer ||
-        screenPadding != oldDelegate.screenPadding;
-  }
-}
-
-class _ScrimPainter extends CustomPainter {
-  final Color color;
-  final RRect hole;
-
-  const _ScrimPainter({required this.color, required this.hole});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(Offset.zero & size)
-      ..addRRect(hole);
-    canvas.drawPath(path, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_ScrimPainter oldDelegate) {
-    return color != oldDelegate.color || hole != oldDelegate.hole;
+        screenPadding != oldDelegate.screenPadding ||
+        hasReactionBar != oldDelegate.hasReactionBar ||
+        anchor != oldDelegate.anchor;
   }
 }
 

@@ -98,6 +98,7 @@ import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/anchored_context_menu.dart';
+import 'package:meteor/widgets/anchored_overlay_layout.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
 import 'package:meteor/widgets/attachment_paste_actions.dart';
 import 'package:meteor/widgets/avatar.dart';

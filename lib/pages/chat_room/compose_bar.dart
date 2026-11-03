@@ -534,6 +534,7 @@ class _AttachmentButton extends StatelessWidget {
         offset.dy,
       ),
       opensAbove: true,
+      anchor: context,
       items: popDialogMenuGroups([
         [
           PopDialogMenuItem(

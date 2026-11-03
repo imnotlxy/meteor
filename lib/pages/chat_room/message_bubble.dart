@@ -630,6 +630,7 @@ class _MessageBubble extends StatelessWidget {
     // Read before the menu takes the focus, which clears the selection.
     final selectedText = _MessageTextSelection.textIn(message.id);
     unawaited(HapticFeedback.mediumImpact());
+    final bubble = MenuAnchorTracker.maybeOf(context);
     var choice = await _showCompactContextMenu(
       context,
       position,
@@ -639,7 +640,10 @@ class _MessageBubble extends StatelessWidget {
       if (!context.mounted) {
         return;
       }
-      choice = await _showEmojiPickerContextMenu(context, position);
+      choice = await _showEmojiPickerContextMenu(
+        context,
+        position + (bubble?.shift ?? Offset.zero),
+      );
     }
     switch (choice) {
       case null || MessageMenuMoreReactions():
@@ -657,18 +661,20 @@ class _MessageBubble extends StatelessWidget {
   /// The visible part of the bubble, kept clear of the scrim while the menu
   /// is open. Clipping to the timeline keeps a bubble scrolled half under the
   /// app bar from punching a hole through the bar.
-  Rect _bubbleRect(BuildContext context, Offset position) {
-    final box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) {
-      return Rect.fromLTWH(position.dx, position.dy, 0, 0);
-    }
-    final bubble = box.localToGlobal(Offset.zero) & box.size;
+  Rect _visibleBubbleRect(BuildContext context, RenderBox box) {
+    final bubble = MenuAnchorTracker.globalRectOf(box);
     final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
     if (viewport is! RenderBox || !viewport.hasSize) {
       return bubble;
     }
     final visible = viewport.localToGlobal(Offset.zero) & viewport.size;
-    return visible.overlaps(bubble) ? bubble.intersect(visible) : bubble;
+    if (visible.overlaps(bubble)) {
+      return bubble.intersect(visible);
+    }
+    // Fully scrolled out: an empty rect on the nearest timeline edge keeps
+    // the menu by the timeline without clearing a hole over unrelated UI.
+    final edge = bubble.bottom <= visible.top ? visible.top : visible.bottom;
+    return Rect.fromLTRB(bubble.left, edge, bubble.right, edge);
   }
 
   Future<MessageMenuChoice?> _showCompactContextMenu(
@@ -763,9 +769,17 @@ class _MessageBubble extends StatelessWidget {
       );
     }
 
+    final anchor = MenuAnchorTracker.maybeOf(
+      context,
+      rectOf: fromPointer
+          ? MenuAnchorTracker.globalRectOf
+          : (box) => _visibleBubbleRect(context, box),
+    );
     return showAnchoredContextMenu<MessageMenuChoice>(
       context: context,
-      anchorRect: _bubbleRect(context, position),
+      anchorRect:
+          anchor?.initialRect ?? Rect.fromLTWH(position.dx, position.dy, 0, 0),
+      anchor: anchor,
       pointerPosition: fromPointer ? position : null,
       alignEnd: message.isMe,
       reactionBar: message.eventId != null && !message.isSystem
@@ -789,6 +803,7 @@ class _MessageBubble extends StatelessWidget {
     return showPopDialogMenu<MessageMenuChoice>(
       context: context,
       position: _menuPosition(position),
+      anchor: context,
       constraints: const BoxConstraints(minWidth: 336, maxWidth: 420),
       padding: EdgeInsets.zero,
       items: [
