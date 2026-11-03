@@ -76,6 +76,8 @@ class _FakeNative extends MeteorNative {
         json = '[]';
       case 'knock_requests':
         json = jsonEncode({'roomId': args['roomId'], 'requests': <Object>[]});
+      case 'own_membership':
+        json = jsonEncode({'roomId': args['roomId'], 'membership': 'joined'});
       case 'pinned_messages':
         json = jsonEncode({
           'roomId': args['roomId'],

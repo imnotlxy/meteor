@@ -34,6 +34,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/room_thread.dart';
+import 'package:meteor/models/space.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/typing_users.dart';
@@ -48,6 +49,7 @@ import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
+import 'package:meteor/pages/chat_room/room_left_banner.dart';
 import 'package:meteor/pages/chat_room/room_replaced_banner.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
@@ -73,6 +75,7 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/own_membership.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/playback_problem.dart';
@@ -325,6 +328,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   late final StreamSubscription<TypingUsers> _typingUsersSubscription;
   late StreamSubscription<RoomSummary> _roomUpdatesSubscription;
+  late final OwnMembershipNotifier _ownMembership;
 
   /// The room's name as sync last reported it, which may be newer than the
   /// one this page was opened with.
@@ -341,9 +345,20 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   RoomPredecessor? get _predecessor =>
       _syncedRoom == null ? widget.predecessor : _syncedRoom!.predecessor;
 
-  /// Nothing can be sent to a room that was replaced.
-  @override
   bool get _isReplaced => _successor != null;
+
+  /// The user's own membership once it no longer lets them take part.
+  SpaceRoomMembership? get _lostMembership =>
+      _ownMembership.allowsTakingPart ? null : _ownMembership.value;
+
+  /// Nothing can be sent to a room that was replaced or that the user is no
+  /// longer in.
+  @override
+  bool get _isClosedToSending => _isReplaced || _lostMembership != null;
+
+  /// Leaving is only offered while the user is in the room.
+  LeaveRoomCallback? get _onLeaveRoom =>
+      _ownMembership.allowsTakingPart ? widget.onLeaveRoom : null;
   List<String> _typingUsers = const [];
   bool _hasTypingUsersUpdate = false;
   @override
@@ -419,6 +434,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       }
     });
     _listenToRoomUpdates();
+    _ownMembership = OwnMembershipNotifier(widget.roomId)
+      ..addListener(_onOwnMembershipChanged);
     _typingNotices = TypingNoticeSender(widget.roomId);
     unawaited(_loadTypingUsers());
     _drafts = _attachDrafts();
@@ -479,6 +496,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         });
   }
 
+  void _onOwnMembershipChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
   @override
   void didUpdateWidget(covariant ChatRoomPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -508,6 +531,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _syncStatusSubscription.cancel();
     _typingUsersSubscription.cancel();
     unawaited(_roomUpdatesSubscription.cancel());
+    _ownMembership.dispose();
     _typingNotices.stop();
     _pagination.dispose();
     _audioRecorder.dispose();
@@ -634,7 +658,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   bool get _canFocusComposer =>
-      !_selection.isActive && !_isReplaced && _inputFocusNode.context != null;
+      !_selection.isActive &&
+      !_isClosedToSending &&
+      _inputFocusNode.context != null;
 
   @override
   void searchMessages() => unawaited(_openMessageSearch());
@@ -744,7 +770,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         builder: (context) => RoomDetailsPage(
           roomId: widget.roomId,
           roomName: _roomName,
-          onLeaveRoom: widget.onLeaveRoom,
+          onLeaveRoom: _onLeaveRoom,
         ),
       ),
     );
@@ -952,7 +978,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         onSearch: () => unawaited(_openMessageSearch()),
                         onOpenRoomDetails: _openRoomDetails,
                         onOpenThreads: () => unawaited(_openThreadsList()),
-                        onLeaveRoom: widget.onLeaveRoom,
+                        onLeaveRoom: _onLeaveRoom,
                         isLeaveRoomPending: widget.isLeaveRoomPending,
                       ),
               ),
@@ -1066,11 +1092,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   key: ValueKey('room-replaced-${widget.roomId}'),
                   roomId: widget.roomId,
                   successor: successor,
+                )
+              else if (_lostMembership case final membership? when !isSelecting)
+                RoomLeftBanner(
+                  key: ValueKey('room-left-${widget.roomId}'),
+                  membership: membership,
                 ),
               // Kept mounted while hidden so a half-written draft, reply or
               // voice recording survives a round trip through selection mode.
               Visibility(
-                visible: !isSelecting && !_isReplaced,
+                visible: !isSelecting && !_isClosedToSending,
                 maintainState: true,
                 child: _ComposeBar(
                   textController: _textController,

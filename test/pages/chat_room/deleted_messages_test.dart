@@ -37,6 +37,10 @@ class _FakeNative extends MeteorNative {
           'roomId': args['roomId'],
           'requests': <Object>[],
         }),
+        'own_membership' => jsonEncode({
+          'roomId': args['roomId'],
+          'membership': 'joined',
+        }),
         'pinned_messages' => jsonEncode({
           'roomId': args['roomId'],
           'canPin': false,

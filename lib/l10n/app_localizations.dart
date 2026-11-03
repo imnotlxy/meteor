@@ -8277,6 +8277,30 @@ abstract class AppLocalizations {
   /// **'Could not join the new room'**
   String get roomReplacedJoinFailed;
 
+  /// Banner shown in place of the composer once the user is no longer in the open room: left from another session, removed, or seen on a page opened afterwards.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re no longer in this room'**
+  String get roomLeftTitle;
+
+  /// No description provided for @roomLeftHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You left this room or were removed from it. Messages can no longer be sent here.'**
+  String get roomLeftHint;
+
+  /// Banner shown in place of the composer once the user was banned from the open room.
+  ///
+  /// In en, this message translates to:
+  /// **'You were banned from this room'**
+  String get roomBannedTitle;
+
+  /// No description provided for @roomBannedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages can no longer be sent here.'**
+  String get roomBannedHint;
+
   /// Room list preview of a room that was upgraded, while the user has not joined the new room yet.
   ///
   /// In en, this message translates to:

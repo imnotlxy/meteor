@@ -16,6 +16,7 @@ import 'package:meteor/pages/room_roles/room_roles_page.dart';
 import 'package:meteor/pages/room_security/room_security_page.dart';
 import 'package:meteor/pages/room_upgrade_dialog.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/own_membership.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -57,6 +58,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   late final StreamSubscription<RoomNotificationMode> _notificationModeUpdates;
   late final StreamSubscription<String> _stateChanges;
   late final KnockRequestsController _knockRequests;
+  late final OwnMembershipNotifier _ownMembership;
 
   @override
   void initState() {
@@ -67,6 +69,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
         .where((roomId) => roomId == widget.roomId)
         .listen((_) => unawaited(_requestDetails()));
     _knockRequests = KnockRequestsController(widget.roomId);
+    _ownMembership = OwnMembershipNotifier(widget.roomId);
     _requestDetails();
   }
 
@@ -75,6 +78,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     unawaited(_notificationModeUpdates.cancel());
     unawaited(_stateChanges.cancel());
     _knockRequests.dispose();
+    _ownMembership.dispose();
     super.dispose();
   }
 
@@ -211,7 +215,10 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   }
 
   Future<void> _reportRoom() async {
-    final onLeaveRoom = widget.onLeaveRoom;
+    // Read when asked, as the user may have left elsewhere since opening.
+    final onLeaveRoom = _ownMembership.allowsTakingPart
+        ? widget.onLeaveRoom
+        : null;
     final outcome = await reportRoom(
       context,
       roomId: widget.roomId,

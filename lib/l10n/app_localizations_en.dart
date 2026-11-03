@@ -5138,6 +5138,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomReplacedJoinFailed => 'Could not join the new room';
 
   @override
+  String get roomLeftTitle => 'You\'re no longer in this room';
+
+  @override
+  String get roomLeftHint =>
+      'You left this room or were removed from it. Messages can no longer be sent here.';
+
+  @override
+  String get roomBannedTitle => 'You were banned from this room';
+
+  @override
+  String get roomBannedHint => 'Messages can no longer be sent here.';
+
+  @override
   String get roomTileReplaced => 'Replaced by a new room';
 
   @override

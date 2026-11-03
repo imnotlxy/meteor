@@ -77,7 +77,7 @@ pub use account::{
 pub use devices::{delete_device, list_devices, rename_device};
 pub use discovery::{
     discover_public_rooms, join_discovered_room, knock_discovered_room, lookup_direct_chat_user,
-    lookup_room_address, retract_knock, search_direct_chat_users,
+    lookup_room_address, own_membership, retract_knock, search_direct_chat_users,
 };
 pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
 pub use identity_reset::{

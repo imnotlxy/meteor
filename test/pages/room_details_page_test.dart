@@ -128,6 +128,10 @@ class _FakeNative extends MeteorNative {
           'roomId': _roomId,
           'requests': <Object>[],
         }),
+        'own_membership' => jsonEncode({
+          'roomId': _roomId,
+          'membership': 'joined',
+        }),
         _ => null,
       },
       bytes: null,

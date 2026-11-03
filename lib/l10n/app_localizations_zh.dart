@@ -5138,6 +5138,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomReplacedJoinFailed => 'Could not join the new room';
 
   @override
+  String get roomLeftTitle => 'You\'re no longer in this room';
+
+  @override
+  String get roomLeftHint =>
+      'You left this room or were removed from it. Messages can no longer be sent here.';
+
+  @override
+  String get roomBannedTitle => 'You were banned from this room';
+
+  @override
+  String get roomBannedHint => 'Messages can no longer be sent here.';
+
+  @override
   String get roomTileReplaced => 'Replaced by a new room';
 
   @override
@@ -10084,6 +10097,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomReplacedJoinFailed => '无法加入新房间';
+
+  @override
+  String get roomLeftTitle => '你已不在此房间中';
+
+  @override
+  String get roomLeftHint => '你已退出此房间，或被移出了房间。这里已无法发送消息。';
+
+  @override
+  String get roomBannedTitle => '你已被此房间封禁';
+
+  @override
+  String get roomBannedHint => '这里已无法发送消息。';
 
   @override
   String get roomTileReplaced => '已被新房间替换';

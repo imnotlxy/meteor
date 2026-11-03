@@ -1147,6 +1147,14 @@ abstract final class Hub {
     'joinAction': joinAction.name,
   }, KnockOutcome.fromJson);
 
+  /// The user's own membership of the room now, which
+  /// [HubEvents.ownMembershipChanged] keeps current from then on.
+  static Future<OwnMembershipChange> ownMembership(String roomId) => _decode(
+    'own_membership',
+    {'roomId': roomId},
+    OwnMembershipChange.fromJson,
+  );
+
   /// Withdraws a pending request to join.
   static Future<void> retractKnock(String roomId) =>
       _call('retract_knock', {'roomId': roomId});

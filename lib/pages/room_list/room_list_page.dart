@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -70,6 +71,7 @@ class _RoomListPageState extends State<RoomListPage>
   late final ScrollController _roomListScrollController;
   late final StreamSubscription _roomListSubscription;
   late final StreamSubscription _roomSummaryUpdateSubscription;
+  late final StreamSubscription<OwnMembershipChange> _ownMembershipSubscription;
   List<RoomSummary> _serverRooms = [];
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
@@ -108,6 +110,10 @@ class _RoomListPageState extends State<RoomListPage>
   Map<RoomListFilter, int> _filterCounts = const {};
   final List<String> _recentRoomIds = [];
   String? _selectedRoomId;
+
+  /// The open room's last summary once the user is no longer in it, so its
+  /// page stays open and says why instead of vanishing with the room.
+  RoomSummary? _selectedRoomNoLongerJoined;
   String? _focusComposerOnOpenRoomId;
   RoomSummary? _roomToOpenAfterRouteClose;
   String? _activeRoomRouteId;
@@ -138,6 +144,9 @@ class _RoomListPageState extends State<RoomListPage>
       _summariesSinceRoomListRequest[room.id] = room;
       _applyRoomSummaryUpdate(room);
     });
+    _ownMembershipSubscription = HubEvents.ownMembershipChanged.listen(
+      _onOwnMembershipChanged,
+    );
     unawaited(_refreshRoomList());
     // Links waiting for a session open once the page can navigate.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -188,6 +197,7 @@ class _RoomListPageState extends State<RoomListPage>
       _rooms = _applyRoomOverrides(serverRooms);
       _filteredRooms = _filterRooms(_searchQuery);
       if (_selectedRoomId != null &&
+          _selectedRoomNoLongerJoined?.id != _selectedRoomId &&
           !_rooms.any((room) => room.id == _selectedRoomId)) {
         _selectedRoomId = null;
         _showSelectedRoomInlineInSinglePane = false;
@@ -199,6 +209,16 @@ class _RoomListPageState extends State<RoomListPage>
         _handlePendingOpenRoom();
       }
     });
+  }
+
+  /// A room left in this app closes its page; one left elsewhere keeps it.
+  void _onOwnMembershipChanged(OwnMembershipChange change) {
+    if (change.roomId != _selectedRoomId ||
+        change.membership == SpaceRoomMembership.joined ||
+        _pendingLeaveRoomIds.value.contains(change.roomId)) {
+      return;
+    }
+    _selectedRoomNoLongerJoined = _selectedRoom;
   }
 
   @override
@@ -227,6 +247,7 @@ class _RoomListPageState extends State<RoomListPage>
     widget.pendingOpenRoomIdListenable?.removeListener(_handlePendingOpenRoom);
     _notificationCoordinator?.setActiveRoom(null);
     _roomSummaryUpdateSubscription.cancel();
+    _ownMembershipSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     _searchDebounceTimer?.cancel();
@@ -244,6 +265,10 @@ class _RoomListPageState extends State<RoomListPage>
       if (room.id == _selectedRoomId) {
         return room;
       }
+    }
+    if (_selectedRoomNoLongerJoined case final room?
+        when room.id == _selectedRoomId) {
+      return room;
     }
     return null;
   }
@@ -809,6 +834,7 @@ class _RoomListPageState extends State<RoomListPage>
     final wasMarkedUnread = (_findRoom(room.id) ?? room).isMarkedUnread;
     setState(() {
       _selectedRoomId = room.id;
+      _selectedRoomNoLongerJoined = null;
       _markedUnreadOverrides.remove(room.id);
       _rooms = _markRoomAsReadLocally(_rooms, room.id);
       _filteredRooms = _filterRooms(_searchQuery);

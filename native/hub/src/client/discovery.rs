@@ -1,6 +1,6 @@
 //! Public room discovery and direct-chat user lookup.
 
-use super::room_lookup::known_room;
+use super::room_lookup::{known_room, parse_room_id};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     Client, RoomState,
@@ -303,6 +303,17 @@ pub(super) fn emit_own_membership(room: &matrix_sdk::Room) {
         room_id: room.room_id().to_string(),
         membership: membership_data(Some(room.state())),
     });
+}
+
+/// The user's own membership of the room now, which `own_membership_changed`
+/// keeps current from then on; `None` for a room the account does not know.
+pub async fn own_membership(room_id: &str) -> HubResult<OwnMembershipData> {
+    let client = current_client().await?;
+    let room = client.get_room(&parse_room_id(room_id)?);
+    Ok(OwnMembershipData {
+        room_id: room_id.to_owned(),
+        membership: membership_data(room.map(|room| room.state())),
+    })
 }
 
 /// Tells Dart about rooms whose own membership sync changed: knocks

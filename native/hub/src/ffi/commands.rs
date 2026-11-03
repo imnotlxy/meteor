@@ -747,6 +747,10 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await?,
             )
         }
+        "own_membership" => {
+            let a: RoomArgs = parse(args)?;
+            CommandOutput::json(&client::own_membership(&a.room_id).await?)
+        }
         "retract_knock" => {
             let a: RoomArgs = parse(args)?;
             client::retract_knock(&a.room_id).await.unit()
