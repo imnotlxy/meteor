@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_security.dart';
@@ -10,6 +11,7 @@ import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 /// Form for creating non-DM Matrix rooms with optional initial invitees.
 class NewRoomPage extends StatefulWidget {
@@ -34,12 +36,18 @@ class _NewRoomPageState extends State<NewRoomPage> {
   bool _publishInDirectory = false;
   bool _isEncrypted = true;
   bool _isCreating = false;
+  final _nameFocusNode = FocusNode();
+
+  /// Set by a submission without a name, until the name is typed.
+  bool _isNameMissing = false;
+  HubException? _createError;
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
     _search.dispose();
     _nameController.dispose();
+    _nameFocusNode.dispose();
     _aliasController.dispose();
     _topicController.dispose();
     _inviteSearchController.dispose();
@@ -89,16 +97,14 @@ class _NewRoomPageState extends State<NewRoomPage> {
   Future<void> _createRoom() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      showErrorSnackBar(
-        context,
-        context.l10n.newRoomNameRequired,
-        kind: ErrorVisibility.essential,
-      );
+      setState(() => _isNameMissing = true);
+      _nameFocusNode.requestFocus();
       return;
     }
 
     setState(() {
       _isCreating = true;
+      _createError = null;
     });
 
     final CreatedRoom room;
@@ -117,13 +123,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
       if (!mounted) return;
       setState(() {
         _isCreating = false;
+        _createError = error;
       });
-      showHubErrorSnackBar(
-        context,
-        context.l10n.newRoomCreateFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
       return;
     }
     if (!mounted) return;
@@ -176,8 +177,15 @@ class _NewRoomPageState extends State<NewRoomPage> {
             const SizedBox(height: 20),
             TextField(
               controller: _nameController,
+              focusNode: _nameFocusNode,
               textInputAction: TextInputAction.next,
-              decoration: InputDecoration(labelText: l10n.newRoomName),
+              onChanged: (_) {
+                if (_isNameMissing) setState(() => _isNameMissing = false);
+              },
+              decoration: InputDecoration(
+                labelText: l10n.newRoomName,
+                errorText: _isNameMissing ? l10n.newRoomNameRequired : null,
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -246,6 +254,12 @@ class _NewRoomPageState extends State<NewRoomPage> {
               ),
             ),
             const SizedBox(height: 20),
+            if (_createError case final error?) ...[
+              InlineError(
+                hubErrorMessage(l10n, l10n.newRoomCreateFailed, error),
+              ),
+              const SizedBox(height: 12),
+            ],
             FilledButton.icon(
               onPressed: _isCreating ? null : _createRoom,
               icon: _isCreating

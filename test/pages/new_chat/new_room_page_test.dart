@@ -17,6 +17,7 @@ class _FakeNative extends MeteorNative {
 
   int createCalls = 0;
   Map<String, Object?>? createArgs;
+  String? createErrorCode;
 
   @override
   Stream<NativeEvent> get events => const Stream.empty();
@@ -30,6 +31,15 @@ class _FakeNative extends MeteorNative {
     if (name == 'create_room') {
       createCalls++;
       createArgs = args;
+      if (createErrorCode case final code?) {
+        return NativeCommandResult(
+          ok: false,
+          error: 'M_FORBIDDEN',
+          json: null,
+          bytes: null,
+          errorCode: code,
+        );
+      }
     }
     final json = switch (name) {
       'create_room' => jsonEncode({
@@ -123,5 +133,54 @@ void main() {
 
     expect(native.createArgs, containsPair('joinRule', 'knock'));
     expect(native.createArgs, containsPair('publishInDirectory', true));
+  });
+
+  testWidgets('a missing name is marked on its field rather than in a '
+      'snackbar', (tester) async {
+    final native = _FakeNative()..createErrorCode = 'forbidden';
+    MeteorNative.instanceForTesting = native;
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(
+      AppSettingsScope(
+        controller: settings,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const NewRoomPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    InputDecoration nameDecoration() =>
+        tester.widget<TextField>(find.byType(TextField).first).decoration!;
+
+    await tester.ensureVisible(find.text('Create Room'));
+    await tester.tap(find.text('Create Room'));
+    await tester.pumpAndSettle();
+
+    expect(native.createCalls, 0);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(nameDecoration().errorText, 'Room name is required');
+    expect(
+      tester
+          .widget<TextField>(find.byType(TextField).first)
+          .focusNode!
+          .hasFocus,
+      isTrue,
+    );
+
+    await tester.enterText(find.byType(TextField).first, 'Photos');
+    await tester.pump();
+    expect(nameDecoration().errorText, isNull);
+
+    await tester.ensureVisible(find.text('Create Room'));
+    await tester.tap(find.text('Create Room'));
+    await tester.pumpAndSettle();
+
+    expect(native.createCalls, 1);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.textContaining('Could not create room'), findsOneWidget);
   });
 }
