@@ -2679,6 +2679,18 @@ abstract class AppLocalizations {
   /// **'Could not save online status setting'**
   String get settingsOnlineStatusSaveFailed;
 
+  /// No description provided for @settingsReadReceiptsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save read receipt setting'**
+  String get settingsReadReceiptsSaveFailed;
+
+  /// No description provided for @settingsTypingNotificationsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save typing notification setting'**
+  String get settingsTypingNotificationsSaveFailed;
+
   /// No description provided for @settingsFontSizeSaveFailed.
   ///
   /// In en, this message translates to:
@@ -2840,6 +2852,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Let people see when you are online or idle. When off, you appear offline'**
   String get settingsShareOnlineStatusDescription;
+
+  /// No description provided for @settingsSendReadReceipts.
+  ///
+  /// In en, this message translates to:
+  /// **'Send read receipts'**
+  String get settingsSendReadReceipts;
+
+  /// No description provided for @settingsSendReadReceiptsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Let people see which messages you have read. When off, only your own devices learn where you stopped reading'**
+  String get settingsSendReadReceiptsDescription;
+
+  /// No description provided for @settingsSendTypingNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Send typing notifications'**
+  String get settingsSendTypingNotifications;
+
+  /// No description provided for @settingsSendTypingNotificationsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Let people see when you are typing a message'**
+  String get settingsSendTypingNotificationsDescription;
 
   /// No description provided for @settingsAdvanced.
   ///

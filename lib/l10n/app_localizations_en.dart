@@ -1674,6 +1674,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save online status setting';
 
   @override
+  String get settingsReadReceiptsSaveFailed =>
+      'Could not save read receipt setting';
+
+  @override
+  String get settingsTypingNotificationsSaveFailed =>
+      'Could not save typing notification setting';
+
+  @override
   String get settingsFontSizeSaveFailed => 'Could not save font size setting';
 
   @override
@@ -1764,6 +1772,20 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsShareOnlineStatusDescription =>
       'Let people see when you are online or idle. When off, you appear offline';
+
+  @override
+  String get settingsSendReadReceipts => 'Send read receipts';
+
+  @override
+  String get settingsSendReadReceiptsDescription =>
+      'Let people see which messages you have read. When off, only your own devices learn where you stopped reading';
+
+  @override
+  String get settingsSendTypingNotifications => 'Send typing notifications';
+
+  @override
+  String get settingsSendTypingNotificationsDescription =>
+      'Let people see when you are typing a message';
 
   @override
   String get settingsAdvanced => 'Advanced';

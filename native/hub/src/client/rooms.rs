@@ -5,6 +5,7 @@ use super::session_tasks::SessionTasks;
 use super::{
     drafts::room_draft_preview,
     notification_modes::{effective_notification_mode, session_notification_settings},
+    read_receipt_privacy::read_receipt_type,
     read_receipt_retries::{forget_failed_read_receipt, remember_failed_read_receipt},
     room_creation::{directory_visibility, normalize_alias_localpart, room_preset},
     room_latest_message::build_last_message,
@@ -31,10 +32,7 @@ use matrix_sdk::{
     notification_settings::NotificationSettings,
     ruma::{
         OwnedEventId, UserId,
-        api::client::{
-            receipt::create_receipt::v3::ReceiptType,
-            room::create_room::v3::Request as MatrixCreateRoomRequest,
-        },
+        api::client::room::create_room::v3::Request as MatrixCreateRoomRequest,
         events::{
             InitialStateEvent,
             receipt::{ReceiptThread, ReceiptType as ReceiptEventType},
@@ -367,7 +365,11 @@ pub async fn mark_room_as_read(room_id: &str) -> HubResult<()> {
 
     let latest_event_id = room_timeline.timeline.latest_event_id().await;
     let room = room_timeline.timeline.room();
-    if let Err(error) = room_timeline.timeline.mark_as_read(ReceiptType::Read).await {
+    if let Err(error) = room_timeline
+        .timeline
+        .mark_as_read(read_receipt_type())
+        .await
+    {
         remember_failed_read_receipt(room_id, || room.state() == RoomState::Joined);
         return Err(HubError::sdk("Failed to send read receipt", &error));
     }

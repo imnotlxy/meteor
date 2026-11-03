@@ -601,6 +601,28 @@ class _GeneralSettingsPage extends StatelessWidget {
                   (l10n) => l10n.settingsOnlineStatusSaveFailed,
                 ),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.done_all),
+                title: Text(l10n.settingsSendReadReceipts),
+                subtitle: Text(l10n.settingsSendReadReceiptsDescription),
+                value: settings.sendReadReceipts,
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setSendReadReceipts(value),
+                  (l10n) => l10n.settingsReadReceiptsSaveFailed,
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.keyboard_outlined),
+                title: Text(l10n.settingsSendTypingNotifications),
+                subtitle: Text(l10n.settingsSendTypingNotificationsDescription),
+                value: settings.sendTypingNotifications,
+                onChanged: (value) => _saveSetting(
+                  context,
+                  () => settings.setSendTypingNotifications(value),
+                  (l10n) => l10n.settingsTypingNotificationsSaveFailed,
+                ),
+              ),
             ],
           ),
           SettingsGroup(

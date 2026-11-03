@@ -33,6 +33,38 @@ void main() {
     sender.stop();
   });
 
+  testWidgets('sends nothing while typing notifications are off', (
+    tester,
+  ) async {
+    sender.isEnabled = false;
+    sender.composerChanged('hi');
+    await tester.pump(const Duration(seconds: 10));
+    sender.stop();
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    sender.isEnabled = true;
+    sender.composerChanged('hi again');
+    await tester.pump();
+    expect(sent, [true]);
+    sender.stop();
+    await tester.pump();
+  });
+
+  testWidgets('turning typing notifications off withdraws the notice once', (
+    tester,
+  ) async {
+    sender.composerChanged('hi');
+    await tester.pump();
+    sender.isEnabled = false;
+    await tester.pump();
+    expect(sent, [true, false]);
+
+    sender.composerChanged('hi there');
+    await tester.pump(const Duration(seconds: 10));
+    expect(sent, [true, false]);
+  });
+
   testWidgets('withdraws the notice after a pause', (tester) async {
     sender.composerChanged('hi');
     await tester.pump(const Duration(seconds: 4));

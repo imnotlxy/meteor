@@ -33,6 +33,7 @@ pub(super) fn dispatch<'a>(
             // Before the session is restored, so the first timelines and
             // previews already follow it.
             client::set_hide_unknown_events(a.hide_unknown_events).await;
+            client::set_send_read_receipts(a.send_read_receipts);
             client::configure_app_data_dir(a.data_dir).await;
             unit()
         }),
@@ -921,6 +922,11 @@ pub(super) fn dispatch<'a>(
             client::set_hide_unknown_events(a.hide).await;
             unit()
         }),
+        "set_send_read_receipts" => Box::pin(async move {
+            let a: SendReadReceiptsArgs = parse(args)?;
+            client::set_send_read_receipts(a.send);
+            unit()
+        }),
         "set_own_presence" => Box::pin(async move {
             let a: SetOwnPresenceArgs = parse(args)?;
             client::set_own_presence(a.presence).await.unit()
@@ -1134,12 +1140,24 @@ struct StorageArgs {
     data_dir: String,
     #[serde(default)]
     hide_unknown_events: bool,
+    #[serde(default = "default_true")]
+    send_read_receipts: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HideUnknownEventsArgs {
     hide: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendReadReceiptsArgs {
+    send: bool,
 }
 
 #[derive(Deserialize)]

@@ -111,6 +111,34 @@ void main() {
     expect(button.selected, {EmojiSkinTone.none});
   });
 
+  testWidgets(
+    'the read receipt and typing switches start on and save a change',
+    (tester) async {
+      await pumpPhoneSizedPage(tester, const Locale('en'));
+
+      for (final (title, isOn) in [
+        ('Send read receipts', () => settings.sendReadReceipts),
+        ('Send typing notifications', () => settings.sendTypingNotifications),
+      ]) {
+        final tile = find.widgetWithText(SwitchListTile, title);
+        // The settings never load here, so their progress bar keeps animating
+        // and nothing settles.
+        await tester.dragUntilVisible(
+          tile,
+          find.byType(Scrollable).first,
+          const Offset(0, -200),
+        );
+        expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+
+        await tester.tap(tile);
+        await tester.pump();
+
+        expect(isOn(), isFalse);
+        expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+      }
+    },
+  );
+
   testWidgets('tapping a segment saves its skin tone', (tester) async {
     await pumpPhoneSizedPage(tester, const Locale('en'));
 

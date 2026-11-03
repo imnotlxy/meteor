@@ -8,6 +8,7 @@
 //! those of the focused timelines open in the room's view.
 
 use super::{
+    read_receipt_privacy::read_receipt_type,
     read_receipt_retries::{forget_failed_read_progress, remember_failed_read_progress},
     rooms::settle_room_read,
     timeline::{RoomTimelineState, TimelineTarget, ensure_timeline, open_focused_event_ids},
@@ -24,7 +25,10 @@ use matrix_sdk::{
     ruma::{
         EventId, OwnedEventId, UInt,
         api::client::receipt::create_receipt::v3::ReceiptType,
-        events::{fully_read::FullyReadEventContent, receipt::ReceiptThread},
+        events::{
+            fully_read::FullyReadEventContent,
+            receipt::{ReceiptThread, ReceiptType as ReceiptEventType},
+        },
     },
     serde_helpers::extract_thread_root,
 };
@@ -449,15 +453,20 @@ async fn is_newest_message(room_timeline: &RoomTimelineState, event_id: &EventId
         .all(|message| message.event_id.is_none())
 }
 
-async fn own_read_receipt(room: &Room) -> Option<OwnedEventId> {
-    room.load_user_receipt(
-        matrix_sdk::ruma::events::receipt::ReceiptType::Read,
-        ReceiptThread::Main,
-        room.own_user_id(),
-    )
-    .await
-    .ok()?
-    .map(|(event_id, _)| event_id)
+/// The events the user's public and private read receipts name: either can
+/// be the newer one, as the user may have flipped "Send read receipts".
+async fn own_read_receipts(room: &Room) -> [Option<OwnedEventId>; 2] {
+    let own_receipt = async |receipt_type| {
+        room.load_user_receipt(receipt_type, ReceiptThread::Main, room.own_user_id())
+            .await
+            .ok()
+            .flatten()
+            .map(|(event_id, _)| event_id)
+    };
+    [
+        own_receipt(ReceiptEventType::Read).await,
+        own_receipt(ReceiptEventType::ReadPrivate).await,
+    ]
 }
 
 /// Aims the markers at `seen` where it is past what they name now.
@@ -488,11 +497,15 @@ async fn advance(
     if moves_fully_read {
         progress.fully_read.aim_at(seen);
     }
-    let server_read = own_read_receipt(room).await;
+    let [server_read, server_read_private] = own_read_receipts(room).await;
     let read = placement(
         &order,
         seen,
-        &[server_read.as_deref(), progress.read.target.as_deref()],
+        &[
+            server_read.as_deref(),
+            server_read_private.as_deref(),
+            progress.read.target.as_deref(),
+        ],
     );
     // The receipt follows the read marker where it cannot be placed: one
     // left on an old event that is no longer loaded would never move on.
@@ -527,7 +540,7 @@ async fn send_pending(
     }
     if let Some(target) = progress.read.pending().cloned() {
         match timeline
-            .send_single_receipt(ReceiptType::Read, target)
+            .send_single_receipt(read_receipt_type(), target)
             .await
         {
             Ok(_) => progress.read.sent = true,

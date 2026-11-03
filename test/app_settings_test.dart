@@ -180,6 +180,26 @@ void main() {
     expect(restored.shareOnlineStatus, isFalse);
   });
 
+  test('read receipts and typing notifications are sent by default and the '
+      'choices persist', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.sendReadReceipts, isTrue);
+    expect(settings.sendTypingNotifications, isTrue);
+
+    await settings.setSendReadReceipts(false);
+    await settings.setSendTypingNotifications(false);
+    await settings.pendingSave;
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['sendReadReceipts'], false);
+    expect(saved['sendTypingNotifications'], false);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.sendReadReceipts, isFalse);
+    expect(restored.sendTypingNotifications, isFalse);
+  });
+
   test(
     'more error messages are off by default and the choice persists',
     () async {
@@ -565,6 +585,8 @@ void main() {
       'hideUnknownEvents': true,
       'emojiSkinTone': EmojiSkinTone.dark,
       'shareOnlineStatus': false,
+      'sendReadReceipts': false,
+      'sendTypingNotifications': false,
       'showMoreErrorMessages': true,
       'pushProviderId': PushProviderKind.disabled,
       'lastLoginServer': 'example.org',

@@ -56,21 +56,21 @@ use crate::dto::{
 };
 use crate::ffi::events::posted_events_for_tests;
 
-const PASSWORD: &str = "meteor-sas-test-pass";
+pub(in crate::client) const PASSWORD: &str = "meteor-sas-test-pass";
 const REGISTRATION_TOKEN: &str = "meteor-dev";
 /// Bounds every wait so a stuck flow fails by name before nextest kills it.
 /// Continuwuity sometimes leaves a long poll asleep when an event lands while
 /// the poll is being set up, so an event can take one 30s poll to arrive.
 const STEP_LIMIT: Duration = Duration::from_secs(45);
 
-fn homeserver() -> String {
+pub(in crate::client) fn homeserver() -> String {
     match std::env::var("METEOR_TEST_HOMESERVER") {
         Ok(url) => url,
         Err(_) => panic!("set METEOR_TEST_HOMESERVER to a private homeserver from `mt-hs up`"),
     }
 }
 
-fn nonce() -> String {
+pub(in crate::client) fn nonce() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
@@ -78,14 +78,14 @@ fn nonce() -> String {
     format!("{}-{nanos}", std::process::id())
 }
 
-async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
+pub(in crate::client) async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
     match tokio::time::timeout(STEP_LIMIT, future).await {
         Ok(value) => value,
         Err(_) => panic!("timed out waiting for {what}"),
     }
 }
 
-async fn register(homeserver: &str, username: &str) -> OwnedUserId {
+pub(in crate::client) async fn register(homeserver: &str, username: &str) -> OwnedUserId {
     let client = match Client::builder().homeserver_url(homeserver).build().await {
         Ok(client) => client,
         Err(error) => panic!("building the registration client failed: {error:?}"),
@@ -381,7 +381,7 @@ async fn follow_sas(sas: SasVerification) {
 }
 
 /// Logs Meteor in through the hub like the login page does, as `device_id`.
-async fn login_meteor(homeserver: &str, user_id: &UserId, device_id: &str) {
+pub(in crate::client) async fn login_meteor(homeserver: &str, user_id: &UserId, device_id: &str) {
     let dir = std::env::temp_dir().join(format!("meteor-sas-{}", nonce()));
     configure_app_data_dir(dir.to_string_lossy().into_owned()).await;
     let response = login_as_device(
@@ -401,7 +401,7 @@ async fn login_meteor(homeserver: &str, user_id: &UserId, device_id: &str) {
         .await;
 }
 
-async fn meteor_client() -> Arc<Client> {
+pub(in crate::client) async fn meteor_client() -> Arc<Client> {
     match current_client().await {
         Ok(client) => client,
         Err(error) => panic!("no Meteor client: {}", error.message),

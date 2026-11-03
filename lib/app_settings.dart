@@ -257,6 +257,14 @@ class AppSettingsController extends ChangeNotifier {
     'shareOnlineStatus',
     defaultValue: true,
   );
+  static final _sendReadReceipts = AppSetting<bool>.flag(
+    'sendReadReceipts',
+    defaultValue: true,
+  );
+  static final _sendTypingNotifications = AppSetting<bool>.flag(
+    'sendTypingNotifications',
+    defaultValue: true,
+  );
   static final _showMoreErrorMessages = AppSetting<bool>.flag(
     'showMoreErrorMessages',
     defaultValue: false,
@@ -296,6 +304,8 @@ class AppSettingsController extends ChangeNotifier {
     _hideUnknownEvents,
     _emojiSkinTone,
     _shareOnlineStatus,
+    _sendReadReceipts,
+    _sendTypingNotifications,
     _showMoreErrorMessages,
     _pushProviderKind,
     _lastLoginServer,
@@ -363,6 +373,11 @@ class AppSettingsController extends ChangeNotifier {
   bool get hideUnknownEvents => _get(_hideUnknownEvents);
   EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
   bool get shareOnlineStatus => _get(_shareOnlineStatus);
+
+  /// Whether reading a room sends a public read receipt rather than a
+  /// private one only the user's own devices see.
+  bool get sendReadReceipts => _get(_sendReadReceipts);
+  bool get sendTypingNotifications => _get(_sendTypingNotifications);
   bool get showMoreErrorMessages => _get(_showMoreErrorMessages);
   PushProviderKind get pushProviderKind =>
       _get(_pushProviderKind) ?? PushProviderKind.platformDefault;
@@ -513,6 +528,12 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setShareOnlineStatus(bool shareOnlineStatus) =>
       _set(_shareOnlineStatus, shareOnlineStatus);
+
+  Future<void> setSendReadReceipts(bool sendReadReceipts) =>
+      _set(_sendReadReceipts, sendReadReceipts);
+
+  Future<void> setSendTypingNotifications(bool sendTypingNotifications) =>
+      _set(_sendTypingNotifications, sendTypingNotifications);
 
   Future<void> setShowMoreErrorMessages(bool showMoreErrorMessages) =>
       _set(_showMoreErrorMessages, showMoreErrorMessages);

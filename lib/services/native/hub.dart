@@ -92,20 +92,28 @@ abstract final class Hub {
 
   // Session
 
-  /// Also applies [hideUnknownEvents] before the session is restored, so
-  /// the first timelines and previews already follow it.
+  /// Also applies [hideUnknownEvents] and [sendReadReceipts] before the
+  /// session is restored, so the first timelines, previews and receipts
+  /// already follow them.
   static Future<void> configureStorage(
     String dataDir, {
     required bool hideUnknownEvents,
+    required bool sendReadReceipts,
   }) => _call('configure_storage', {
     'dataDir': dataDir,
     'hideUnknownEvents': hideUnknownEvents,
+    'sendReadReceipts': sendReadReceipts,
   });
 
   /// Rebuilds open timelines and refreshes room previews to follow the
   /// "Hide unknown events" setting.
   static Future<void> setHideUnknownEvents(bool hide) =>
       _call('set_hide_unknown_events', {'hide': hide});
+
+  /// Whether reading a room sends public `m.read` receipts rather than
+  /// `m.read.private` ones.
+  static Future<void> setSendReadReceipts(bool send) =>
+      _call('set_send_read_receipts', {'send': send});
 
   static Future<LoginTypes> probeLoginTypes(String serverNameOrUrl) => _decode(
     'probe_login_types',

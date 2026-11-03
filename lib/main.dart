@@ -115,6 +115,7 @@ class _MainAppState extends State<MainApp> {
   late Color _themeSeedColor;
   late bool _themeUsePureBackground;
   late bool _hideUnknownEvents;
+  late bool _sendReadReceipts;
   late AppLanguage _language;
   late AppFonts _fonts;
   final _navigatorKey = GlobalKey<NavigatorState>();
@@ -158,6 +159,8 @@ class _MainAppState extends State<MainApp> {
     _settings.addListener(_handleAppearanceSettingsChanged);
     _hideUnknownEvents = _settings.hideUnknownEvents;
     _settings.addListener(_handleHideUnknownEventsChanged);
+    _sendReadReceipts = _settings.sendReadReceipts;
+    _settings.addListener(_handleSendReadReceiptsChanged);
     unawaited(_pushManager.start());
     unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
@@ -197,6 +200,7 @@ class _MainAppState extends State<MainApp> {
       Hub.configureStorage(
         widget.dataDir,
         hideUnknownEvents: _hideUnknownEvents,
+        sendReadReceipts: _sendReadReceipts,
       ),
     );
   }
@@ -217,6 +221,7 @@ class _MainAppState extends State<MainApp> {
     _pageDepthObserver.depth.dispose();
     _settings.removeListener(_handleAppearanceSettingsChanged);
     _settings.removeListener(_handleHideUnknownEventsChanged);
+    _settings.removeListener(_handleSendReadReceiptsChanged);
     _settings.dispose();
     super.dispose();
   }
@@ -251,6 +256,15 @@ class _MainAppState extends State<MainApp> {
     _hideUnknownEvents = hideUnknownEvents;
     _notificationCoordinator.rebaseline();
     unawaited(Hub.setHideUnknownEvents(hideUnknownEvents));
+  }
+
+  void _handleSendReadReceiptsChanged() {
+    final sendReadReceipts = _settings.sendReadReceipts;
+    if (_sendReadReceipts == sendReadReceipts) {
+      return;
+    }
+    _sendReadReceipts = sendReadReceipts;
+    unawaited(Hub.setSendReadReceipts(sendReadReceipts));
   }
 
   void _handleAppearanceSettingsChanged() {

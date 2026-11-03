@@ -1674,6 +1674,14 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save online status setting';
 
   @override
+  String get settingsReadReceiptsSaveFailed =>
+      'Could not save read receipt setting';
+
+  @override
+  String get settingsTypingNotificationsSaveFailed =>
+      'Could not save typing notification setting';
+
+  @override
   String get settingsFontSizeSaveFailed => 'Could not save font size setting';
 
   @override
@@ -1764,6 +1772,20 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get settingsShareOnlineStatusDescription =>
       'Let people see when you are online or idle. When off, you appear offline';
+
+  @override
+  String get settingsSendReadReceipts => 'Send read receipts';
+
+  @override
+  String get settingsSendReadReceiptsDescription =>
+      'Let people see which messages you have read. When off, only your own devices learn where you stopped reading';
+
+  @override
+  String get settingsSendTypingNotifications => 'Send typing notifications';
+
+  @override
+  String get settingsSendTypingNotificationsDescription =>
+      'Let people see when you are typing a message';
 
   @override
   String get settingsAdvanced => 'Advanced';
@@ -7046,6 +7068,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsOnlineStatusSaveFailed => '无法保存在线状态设置';
 
   @override
+  String get settingsReadReceiptsSaveFailed => '无法保存已读回执设置';
+
+  @override
+  String get settingsTypingNotificationsSaveFailed => '无法保存“正在输入”提示设置';
+
+  @override
   String get settingsFontSizeSaveFailed => '无法保存字体大小设置';
 
   @override
@@ -7128,6 +7156,19 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsShareOnlineStatusDescription => '让他人看到你在线或离开。关闭后，你将显示为离线';
+
+  @override
+  String get settingsSendReadReceipts => '发送已读回执';
+
+  @override
+  String get settingsSendReadReceiptsDescription =>
+      '让他人看到你读到了哪条消息。关闭后，只有你自己的设备会同步阅读进度';
+
+  @override
+  String get settingsSendTypingNotifications => '发送“正在输入”提示';
+
+  @override
+  String get settingsSendTypingNotificationsDescription => '让他人看到你正在输入消息';
 
   @override
   String get settingsAdvanced => '高级';

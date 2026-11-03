@@ -35,10 +35,24 @@ class TypingNoticeSender {
   @visibleForTesting
   static void forgetQueuedNotices() => _lastNoticeByRoom.clear();
 
+  bool _isEnabled = true;
   bool _isTyping = false;
   String _lastText = '';
   Timer? _renewTimer;
   Timer? _idleTimer;
+
+  /// Whether notices are sent at all, following the "Send typing
+  /// notifications" setting. Turning it off withdraws a notice in effect.
+  bool get isEnabled => _isEnabled;
+  set isEnabled(bool isEnabled) {
+    if (_isEnabled == isEnabled) {
+      return;
+    }
+    _isEnabled = isEnabled;
+    if (!isEnabled) {
+      stop();
+    }
+  }
 
   /// Reports the composer's text; selection changes and the like are ignored.
   void composerChanged(String text) {
@@ -46,6 +60,9 @@ class TypingNoticeSender {
       return;
     }
     _lastText = text;
+    if (!_isEnabled) {
+      return;
+    }
     if (text.trim().isEmpty) {
       stop();
       return;

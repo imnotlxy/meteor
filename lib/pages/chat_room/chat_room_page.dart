@@ -599,6 +599,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _typingNotices.isEnabled =
+        AppSettingsScope.maybeOf(context)?.sendTypingNotifications ?? true;
     final showDeletedMessages =
         AppSettingsScope.maybeOf(context)?.showDeletedMessages ?? true;
     _animateMessageDeletion =
