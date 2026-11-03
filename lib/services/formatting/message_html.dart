@@ -129,9 +129,17 @@ sealed class FormattedBlock {
 }
 
 class QuoteBlock extends FormattedBlock {
-  const QuoteBlock(super.start, super.end, this.children);
+  const QuoteBlock(
+    super.start,
+    super.end,
+    this.children, {
+    this.isLiteral = false,
+  });
 
   final List<FormattedBlock> children;
+
+  /// See [FormatSpan.isLiteral].
+  final bool isLiteral;
 }
 
 class CodeBlock extends FormattedBlock {
@@ -146,13 +154,14 @@ class InlineBlock extends FormattedBlock {
 List<FormattedBlock> splitBlocks(FormattedText document) {
   final blocks = <FormattedBlock>[];
   var position = 0;
-  for (final quote in document.quoteBlocks()) {
+  for (final quote in document.quoteBlocksByOrigin()) {
     blocks.addAll(_splitCodeBlocks(document, position, quote.start));
     blocks.add(
       QuoteBlock(
         quote.start,
         quote.end,
         _splitCodeBlocks(document, quote.start, quote.end),
+        isLiteral: quote.isLiteral,
       ),
     );
     position = quote.end;
@@ -184,10 +193,23 @@ List<FormattedBlock> _splitCodeBlocks(
 }
 
 /// Renders [document] as Matrix HTML, with [tokens] in place of the text they
-/// cover.
-String renderHtml(FormattedText document, List<InlineToken> tokens) {
-  return _HtmlWriter(document, tokens).writeBlocks(splitBlocks(document));
+/// cover. With [marksLiteralQuotes], quotes of other messages carry
+/// [literalQuoteAttribute] so that a stored draft keeps them literal; sent
+/// messages leave it out.
+String renderHtml(
+  FormattedText document,
+  List<InlineToken> tokens, {
+  bool marksLiteralQuotes = false,
+}) {
+  return _HtmlWriter(
+    document,
+    tokens,
+    marksLiteralQuotes: marksLiteralQuotes,
+  ).writeBlocks(splitBlocks(document));
 }
+
+/// Marks a `<blockquote>` in a stored draft as [FormatSpan.isLiteral].
+const String literalQuoteAttribute = 'data-meteor-literal';
 
 /// Renders the inline content of `[start, end)` as HTML; line breaks become
 /// `<br>`.
@@ -283,10 +305,11 @@ const List<TextFormat> _inlineTagOrder = [
 ];
 
 class _HtmlWriter {
-  _HtmlWriter(this.document, this.tokens);
+  _HtmlWriter(this.document, this.tokens, {this.marksLiteralQuotes = false});
 
   final FormattedText document;
   final List<InlineToken> tokens;
+  final bool marksLiteralQuotes;
   final StringBuffer _buffer = StringBuffer();
   final List<FormatSpan> _openTags = [];
 
@@ -296,8 +319,12 @@ class _HtmlWriter {
     for (var i = 0; i < blocks.length; i++) {
       final block = blocks[i];
       switch (block) {
-        case QuoteBlock(:final children):
-          _buffer.write('<blockquote>');
+        case QuoteBlock(:final children, :final isLiteral):
+          _buffer.write(
+            isLiteral && marksLiteralQuotes
+                ? '<blockquote $literalQuoteAttribute>'
+                : '<blockquote>',
+          );
           writeBlocks(children);
           _buffer.write('</blockquote>');
         case CodeBlock(:final start, :final end):

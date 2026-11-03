@@ -1937,6 +1937,28 @@
   "permalinkCopyFailed": "Could not copy the link",
   "messageActionReply": "Reply",
   "messageActionReplyInThread": "Reply in thread",
+  "messageActionReplyPrivately": "Reply privately",
+  "@messageActionReplyPrivately": {
+    "description": "Context menu action in a group chat that opens the direct chat with the sender and quotes the message there."
+  },
+  "messagePrivateReplyQuoteHeader": "{sender} wrote in {room}:",
+  "@messagePrivateReplyQuoteHeader": {
+    "description": "First line of the quote a private reply starts with; links to the quoted message.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "messageActionSaveImage": "Save",
+  "@messageActionSaveImage": {
+    "description": "Context menu action that saves an image message's picture."
+  },
+  "messageActionCopyImage": "Copy image",
+  "messageImageCopyFailed": "Could not copy the image",
   "messageActionCopy": "Copy",
   "messageActionSelectText": "Select text",
   "messageActionForward": "Forward",

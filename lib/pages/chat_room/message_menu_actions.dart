@@ -5,8 +5,11 @@ import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 enum MessageMenuAction {
   reply,
   replyInThread,
+  replyPrivately,
   edit,
   copy,
+  saveImage,
+  copyImage,
   copyLink,
   viewEditHistory,
   forward,
@@ -29,21 +32,35 @@ class MessageMenuActions {
   const MessageMenuActions({required this.primary, required this.more});
 
   /// Sticker and audio actions stay at the top level because they are the
-  /// main thing to do with those messages, which have nothing to copy.
+  /// main thing to do with those messages, which have nothing to copy. Saving
+  /// and copying a picture is too, for images; a sticker is mostly a
+  /// reaction, so those go behind "more" there.
+  ///
+  /// [canReplyPrivately] is false in direct chats, where the room already is
+  /// the private one, and [canCopyImages] on platforms without an image
+  /// clipboard.
   factory MessageMenuActions.forMessage(
     ChatMessage message, {
     required bool canReplyInThread,
     required bool canTranscribe,
+    required bool canReplyPrivately,
+    required bool canCopyImages,
   }) {
     final hasEvent = message.eventId != null;
+    final isSent = hasEvent && message.sendState == null;
     final hasCopyableText = message.body.isNotEmpty && !message.isSticker;
+    final hasSavableImage = isSent && message.hasImage && !message.isDeleted;
+    final imageActions = [
+      if (hasSavableImage) MessageMenuAction.saveImage,
+      if (hasSavableImage && canCopyImages) MessageMenuAction.copyImage,
+    ];
     return MessageMenuActions(
       primary: [
         if (hasEvent) MessageMenuAction.reply,
-        if (canReplyInThread && hasEvent && message.sendState == null)
-          MessageMenuAction.replyInThread,
+        if (canReplyInThread && isSent) MessageMenuAction.replyInThread,
         if (message.canEdit && hasEvent) MessageMenuAction.edit,
         if (hasCopyableText) MessageMenuAction.copy,
+        if (!message.isSticker) ...imageActions,
         if (message.canForward) MessageMenuAction.forward,
         if (message.isSticker && message.plainImageUrl != null)
           MessageMenuAction.addToMyStickers,
@@ -52,8 +69,11 @@ class MessageMenuActions {
         if (message.canDelete && hasEvent) MessageMenuAction.delete,
       ],
       more: [
+        if (canReplyPrivately && isSent && !message.isMe && !message.isSystem)
+          MessageMenuAction.replyPrivately,
+        if (message.isSticker) ...imageActions,
         if (hasCopyableText) MessageMenuAction.selectText,
-        if (hasEvent && message.sendState == null) MessageMenuAction.copyLink,
+        if (isSent) MessageMenuAction.copyLink,
         if (message.hasEditHistory) MessageMenuAction.viewEditHistory,
         if (MessageSelectionController.isSelectable(message))
           MessageMenuAction.select,

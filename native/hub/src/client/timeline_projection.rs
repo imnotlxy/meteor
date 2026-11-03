@@ -58,6 +58,9 @@ struct MessageImagePreviewData {
     thumbnail_source: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+    file_name: Option<String>,
+    mime_type: Option<String>,
+    size: Option<u64>,
 }
 
 struct MessageAudioPreviewData {
@@ -293,7 +296,14 @@ pub(super) fn timeline_item_to_chat_message(
             .and_then(|image| image.thumbnail_source.clone()),
         image_blurhash,
         image_width: image_preview.as_ref().and_then(|image| image.width),
-        image_height: image_preview.and_then(|image| image.height),
+        image_height: image_preview.as_ref().and_then(|image| image.height),
+        image_file_name: image_preview
+            .as_ref()
+            .and_then(|image| image.file_name.clone()),
+        image_mime_type: image_preview
+            .as_ref()
+            .and_then(|image| image.mime_type.clone()),
+        image_size: image_preview.and_then(|image| image.size),
         is_sticker,
         is_spoiler: media_spoiler.is_some(),
         spoiler_reason: media_spoiler.and_then(|spoiler| spoiler.reason),
@@ -765,6 +775,9 @@ fn image_preview_data(msgtype: &MessageType) -> Option<MessageImagePreviewData> 
         thumbnail_source: media.thumbnail_source.and_then(media_source_json),
         width: media.width,
         height: media.height,
+        file_name: Some(media.file_name.to_owned()),
+        mime_type: media.mime_type.map(str::to_owned),
+        size: media.size,
     })
 }
 
@@ -782,6 +795,10 @@ fn sticker_preview_data(sticker: &StickerEventContent) -> Option<MessageImagePre
             .info
             .height
             .and_then(|height| u32::try_from(height).ok()),
+        // A sticker's body describes it rather than naming a file.
+        file_name: None,
+        mime_type: sticker.info.mimetype.clone(),
+        size: sticker.info.size.map(u64::from),
     })
 }
 
@@ -858,8 +875,8 @@ fn timeline_room_event(content: &TimelineItemContent) -> Option<RoomEventDraft> 
 #[cfg(test)]
 mod tests {
     use super::{
-        chat_message_send_state, media_blurhash, message_content_kind, reaction_senders,
-        reply_to_event_id_from_event_json, video_data, visual_media,
+        chat_message_send_state, image_preview_data, media_blurhash, message_content_kind,
+        reaction_senders, reply_to_event_id_from_event_json, video_data, visual_media,
     };
     use crate::client::test_homeserver::{OWN_USER_ID, ROOM_ID, synced_client};
     use crate::client::timeline::track_live_timeline_for_test;
@@ -1075,6 +1092,27 @@ mod tests {
                 height: Some(720),
             })
         );
+    }
+
+    #[test]
+    fn images_carry_what_saving_them_needs() {
+        let data = json!({
+            "url": "mxc://localhost/image",
+            "filename": "sunset.jpg",
+            "info": { "mimetype": "image/jpeg", "size": 2048 },
+        });
+        let Some(data) = data.as_object().cloned() else {
+            panic!("the data should be an object");
+        };
+        let Ok(msgtype) = MessageType::new("m.image", "A caption".to_owned(), data) else {
+            panic!("the msgtype should parse");
+        };
+        let Some(image) = image_preview_data(&msgtype) else {
+            panic!("an image should have preview data");
+        };
+        assert_eq!(image.file_name.as_deref(), Some("sunset.jpg"));
+        assert_eq!(image.mime_type.as_deref(), Some("image/jpeg"));
+        assert_eq!(image.size, Some(2048));
     }
 
     #[test]

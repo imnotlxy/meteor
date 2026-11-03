@@ -312,6 +312,11 @@ class ChatMessage {
   final int? imageWidth;
   final int? imageHeight;
 
+  /// What saving the image names the file; null for stickers.
+  final String? imageFileName;
+  final String? imageMimeType;
+  final int? imageSize;
+
   /// An `m.sticker` event: [body] is its alt text, not a caption.
   final bool isSticker;
 
@@ -529,6 +534,9 @@ class ChatMessage {
     this.imageBlurhash,
     this.imageWidth,
     this.imageHeight,
+    this.imageFileName,
+    this.imageMimeType,
+    this.imageSize,
     this.isSticker = false,
     this.isSpoiler = false,
     this.spoilerReason,
@@ -593,6 +601,9 @@ class ChatMessage {
       imageBlurhash: json.stringOrNull('imageBlurhash'),
       imageWidth: json.integerOrNull('imageWidth'),
       imageHeight: json.integerOrNull('imageHeight'),
+      imageFileName: json.stringOrNull('imageFileName'),
+      imageMimeType: json.stringOrNull('imageMimeType'),
+      imageSize: json.integerOrNull('imageSize'),
       isSticker: json.boolean('isSticker'),
       isSpoiler: json.boolean('isSpoiler'),
       spoilerReason: json.stringOrNull('spoilerReason'),

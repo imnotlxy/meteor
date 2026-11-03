@@ -31,6 +31,10 @@ class _MessageText extends StatelessWidget {
   /// collapse again when the bubble is rebuilt.
   final _MessageDetailsScope? detailsScope;
 
+  /// The message whose reply quotes what is selected in this text; see
+  /// [_MessageTextSelection].
+  final String? quotableMessageId;
+
   const _MessageText({
     required this.text,
     this.formattedText,
@@ -43,6 +47,7 @@ class _MessageText extends StatelessWidget {
     this.trailingInset,
     this.spoilerScope,
     this.detailsScope,
+    this.quotableMessageId,
   });
 
   @override
@@ -78,8 +83,8 @@ class _MessageText extends StatelessWidget {
       return content;
     }
 
-    final selectionArea = SelectionArea(
-      contextMenuBuilder: (_, _) => const SizedBox.shrink(),
+    final selectionArea = _QuotableSelectionArea(
+      messageId: quotableMessageId,
       child: content,
     );
     final textColor = style.color;
@@ -91,6 +96,80 @@ class _MessageText extends StatelessWidget {
       data: TextSelectionTheme.of(context)
           .copyWith(selectionColor: textColor.withValues(alpha: 0.28)),
       child: selectionArea,
+    );
+  }
+}
+
+/// The text selected in a message bubble on desktop, which replying from
+/// that message's menu quotes. Selecting in one bubble takes the focus from
+/// the others, which clears their selections, so only one is kept.
+abstract final class _MessageTextSelection {
+  static ({Object area, String messageId, String text})? _current;
+
+  /// What is selected in the message with [messageId], if anything.
+  static String? textIn(String messageId) {
+    final current = _current;
+    return current != null && current.messageId == messageId
+        ? current.text
+        : null;
+  }
+
+  static void _update(Object area, String messageId, String? text) {
+    if (text != null && text.trim().isNotEmpty) {
+      _current = (area: area, messageId: messageId, text: text);
+    } else {
+      _release(area);
+    }
+  }
+
+  static void _release(Object area) {
+    if (identical(_current?.area, area)) {
+      _current = null;
+    }
+  }
+}
+
+/// A [SelectionArea] without a context menu of its own: the message's menu
+/// opens instead, and offers to reply with a quote of the selection.
+class _QuotableSelectionArea extends StatefulWidget {
+  final String? messageId;
+  final Widget child;
+
+  const _QuotableSelectionArea({required this.messageId, required this.child});
+
+  @override
+  State<_QuotableSelectionArea> createState() => _QuotableSelectionAreaState();
+}
+
+class _QuotableSelectionAreaState extends State<_QuotableSelectionArea> {
+  void _handleSelectionChanged(SelectedContent? content) {
+    final messageId = widget.messageId;
+    if (messageId == null) {
+      return;
+    }
+    _MessageTextSelection._update(this, messageId, content?.plainText);
+  }
+
+  @override
+  void didUpdateWidget(_QuotableSelectionArea oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.messageId != widget.messageId) {
+      _MessageTextSelection._release(this);
+    }
+  }
+
+  @override
+  void dispose() {
+    _MessageTextSelection._release(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectionArea(
+      contextMenuBuilder: (_, _) => const SizedBox.shrink(),
+      onSelectionChanged: _handleSelectionChanged,
+      child: widget.child,
     );
   }
 }
@@ -960,9 +1039,7 @@ TextStyle _styleForMarkupRun(
     fontWeight: run.bold || run.headingLevel != null || run.mention
         ? FontWeight.w700
         : baseStyle.fontWeight,
-    fontStyle: run.italic
-        ? FontStyle.italic
-        : baseStyle.fontStyle,
+    fontStyle: run.italic ? FontStyle.italic : baseStyle.fontStyle,
     height: run.headingLevel != null ? 1.2 : baseStyle.height,
     backgroundColor: run.backgroundColor,
   );

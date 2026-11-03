@@ -3000,6 +3000,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageActionReplyInThread => 'Reply in thread';
 
   @override
+  String get messageActionReplyPrivately => 'Reply privately';
+
+  @override
+  String messagePrivateReplyQuoteHeader(String sender, String room) {
+    return '$sender wrote in $room:';
+  }
+
+  @override
+  String get messageActionSaveImage => 'Save';
+
+  @override
+  String get messageActionCopyImage => 'Copy image';
+
+  @override
+  String get messageImageCopyFailed => 'Could not copy the image';
+
+  @override
   String get messageActionCopy => 'Copy';
 
   @override

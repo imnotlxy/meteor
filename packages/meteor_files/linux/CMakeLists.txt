@@ -10,6 +10,7 @@ set(PLUGIN_NAME "meteor_files_plugin")
 
 add_library(${PLUGIN_NAME} SHARED
   "attachment_transfer.cc"
+  "image_clipboard.cc"
   "meteor_files_plugin.cc"
 )
 apply_standard_settings(${PLUGIN_NAME})

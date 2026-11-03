@@ -10,6 +10,9 @@ abstract interface class _MessageRowActions {
   /// False inside a thread view, which cannot nest threads.
   bool get canOpenThreads;
 
+  /// False in a direct chat, which already is the private one.
+  bool get canReplyPrivately;
+
   void openThread(String rootEventId);
 
   void openUserProfile(ChatMessage message);
@@ -20,7 +23,9 @@ abstract interface class _MessageRowActions {
 
   void openImage(ChatMessage message);
 
-  void reply(ChatMessage message);
+  /// With [quotedText], the part of the message the user selected, the
+  /// reply starts with a quote of it.
+  void reply(ChatMessage message, {String? quotedText});
 
   /// Scrolls to the replied-to event, loading it first when needed.
   void jumpToEvent(String eventId);
@@ -1883,6 +1888,9 @@ class _ThreadOpeningRowActions implements _MessageRowActions {
   bool get canOpenThreads => true;
 
   @override
+  bool get canReplyPrivately => false;
+
+  @override
   void openThread(String rootEventId) => onOpenThread(rootEventId);
 
   @override
@@ -1913,7 +1921,7 @@ class _ThreadOpeningRowActions implements _MessageRowActions {
   void openUserProfileByUserId(String userId) {}
 
   @override
-  void reply(ChatMessage message) {}
+  void reply(ChatMessage message, {String? quotedText}) {}
 
   @override
   Future<void> resolveUnsentMessage(

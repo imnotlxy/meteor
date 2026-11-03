@@ -301,6 +301,7 @@ class _MessageBubble extends StatelessWidget {
             trailingInset: bodyTrailingInset,
             spoilerScope: _textSpoilerScope(message),
             detailsScope: _MessageDetailsScope.of(roomId, message),
+            quotableMessageId: message.id,
           );
 
     final mainContent = hasReplyPreview
@@ -625,6 +626,8 @@ class _MessageBubble extends StatelessWidget {
     Offset position, {
     required bool fromPointer,
   }) async {
+    // Read before the menu takes the focus, which clears the selection.
+    final selectedText = _MessageTextSelection.textIn(message.id);
     unawaited(HapticFeedback.mediumImpact());
     var choice = await _showCompactContextMenu(
       context,
@@ -642,6 +645,9 @@ class _MessageBubble extends StatelessWidget {
         return;
       case MessageMenuReaction(:final key, :final shortcode):
         _toggleReaction(key, shortcode: shortcode);
+      case MessageMenuActionChoice(action: MessageMenuAction.reply)
+          when selectedText != null:
+        actions.reply(message, quotedText: selectedText);
       case MessageMenuActionChoice(:final action):
         await actions.runMenuAction(message, action);
     }
@@ -674,6 +680,8 @@ class _MessageBubble extends StatelessWidget {
       message,
       canReplyInThread: actions.canOpenThreads,
       canTranscribe: _MessageAudioTranscriptionRepository.isSupported,
+      canReplyPrivately: actions.canReplyPrivately,
+      canCopyImages: ImageClipboard.instance.isSupported,
     );
     AnchoredMenuAction<MessageMenuChoice> entry(MessageMenuAction action) {
       final (icon, label) = switch (action) {
@@ -685,8 +693,20 @@ class _MessageBubble extends StatelessWidget {
           Icons.forum_outlined,
           l10n.messageActionReplyInThread,
         ),
+        MessageMenuAction.replyPrivately => (
+          Icons.chat_outlined,
+          l10n.messageActionReplyPrivately,
+        ),
         MessageMenuAction.edit => (Icons.edit_outlined, l10n.edit),
         MessageMenuAction.copy => (Icons.copy_outlined, l10n.messageActionCopy),
+        MessageMenuAction.saveImage => (
+          Icons.download_outlined,
+          l10n.messageActionSaveImage,
+        ),
+        MessageMenuAction.copyImage => (
+          Icons.image_outlined,
+          l10n.messageActionCopyImage,
+        ),
         MessageMenuAction.copyLink => (
           Icons.link_rounded,
           l10n.messageActionCopyLink,

@@ -6,6 +6,7 @@ part of 'chat_room_page.dart';
 /// the outcome is still reported.
 mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
   ChatTimelineSource? get _focusedTimeline;
+  String get _roomName;
   void _openUserProfileByUserId(String userId);
 
   Future<void> _resolveUnsentMessage(
@@ -122,6 +123,121 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     }
   }
 
+  /// Saves the picture the way file messages are saved: where the user picks
+  /// on desktop, through the system's save sheet on mobile. The transfers
+  /// button follows the download from there.
+  Future<void> _saveMessageImage(ChatMessage message) async {
+    final source = message.imageSource;
+    if (source == null) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    final download = FileDownloads.instance.of(
+      roomId: widget.roomId,
+      source: source,
+      fileName: _imageFileName(message),
+      mimeType: message.imageMimeType,
+      declaredSize: message.imageSize,
+    );
+    await download.start(confirmButtonText: l10n.save);
+    if (download.stage
+        case FileDownloadStage.locationFailed ||
+            FileDownloadStage.startFailed) {
+      showErrorSnackBarOn(
+        messenger,
+        l10n.chatRoomSaveImageFailed,
+        kind: ErrorVisibility.essential,
+      );
+    }
+  }
+
+  /// Copies the original picture, which the bubble may already have loaded
+  /// for showing it full size.
+  Future<void> _copyMessageImage(ChatMessage message) async {
+    final source = message.imageSource;
+    if (source == null) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    final images = MessageImageRepository.instance;
+    final key = images.buildKey(widget.roomId, source);
+    await images.request(
+      roomId: widget.roomId,
+      imageSource: source,
+      imageThumbnailSource: null,
+      width: message.imageWidth ?? 0,
+      height: message.imageHeight ?? 0,
+      original: true,
+      retryIfFailed: true,
+    );
+    final bytes = images.cachedBytesFor(key, original: true);
+    var copied = false;
+    if (bytes != null) {
+      try {
+        await ImageClipboard.instance.write(
+          bytes,
+          mimeType: message.imageMimeType,
+        );
+        copied = true;
+      } on ImageClipboardException {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      showErrorSnackBarOn(
+        messenger,
+        l10n.messageImageCopyFailed,
+        kind: ErrorVisibility.essential,
+      );
+    }
+  }
+
+  /// Answers [message] in the direct chat with its sender, opened or created
+  /// like from their profile. A reply relation cannot point into another
+  /// room, so the composer there starts with a quote linking back to it.
+  Future<void> _replyPrivately(ChatMessage message) async {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    final header = l10n.messagePrivateReplyQuoteHeader(
+      message.senderName,
+      _roomName,
+    );
+    final content = _quotableContentOf(message, l10n);
+    final String directRoomId;
+    final MatrixRoomLink quotedEvent;
+    try {
+      final target = await Hub.roomPermalink(widget.roomId);
+      quotedEvent = MatrixRoomLink.toEvent(target, eventId);
+      directRoomId = await Hub.createDirectChat(message.senderId);
+    } on HubException catch (error) {
+      showHubErrorSnackBarOn(
+        messenger,
+        l10n.newDirectChatCreateFailed,
+        error,
+        kind: ErrorVisibility.essential,
+      );
+      return;
+    }
+    final quote = privateReplyQuote(
+      header: header,
+      permalink: quotedEvent.toMatrixToUrl(),
+      content: content,
+    );
+    await ComposerDraftRegistry.instance.appendToMessage(
+      directRoomId,
+      null,
+      composerDraftOf(quote),
+      quotedEvent: quotedEvent,
+    );
+    MatrixLinkRouter.instance.open(MatrixRoomLink(directRoomId));
+  }
+
   Future<void> _copyMessageLink(ChatMessage message) async {
     final eventId = message.eventId;
     if (eventId == null) {
@@ -201,6 +317,8 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
     );
   }
 
+  void _replyToMessage(ChatMessage message, {String? quotedText});
+
   Future<void> _showTextSelectionSheet(ChatMessage message) {
     final colorScheme = Theme.of(context).colorScheme;
     return showModalBottomSheet<void>(
@@ -253,6 +371,20 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
                     child: SelectableText(
                       message.body,
                       style: Theme.of(sheetContext).textTheme.bodyLarge,
+                      contextMenuBuilder: (menuContext, editableTextState) =>
+                          _quotingSelectionToolbar(
+                            menuContext,
+                            editableTextState,
+                            onReply: message.eventId == null
+                                ? null
+                                : (selectedText) {
+                                    Navigator.pop(sheetContext);
+                                    _replyToMessage(
+                                      message,
+                                      quotedText: selectedText,
+                                    );
+                                  },
+                          ),
                     ),
                   ),
                 ),
@@ -263,6 +395,68 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
       ),
     );
   }
+}
+
+/// The selection toolbar of the "Select text" sheet, which can also reply
+/// with a quote of what is selected; mobile selects message text only there.
+Widget _quotingSelectionToolbar(
+  BuildContext context,
+  EditableTextState editableTextState, {
+  required ValueChanged<String>? onReply,
+}) {
+  final value = editableTextState.textEditingValue;
+  final selectedText = value.selection.isValid
+      ? value.selection.textInside(value.text)
+      : '';
+  return AdaptiveTextSelectionToolbar.buttonItems(
+    anchors: editableTextState.contextMenuAnchors,
+    buttonItems: [
+      if (onReply != null && selectedText.trim().isNotEmpty)
+        ContextMenuButtonItem(
+          label: context.l10n.messageActionReply,
+          onPressed: () {
+            editableTextState.hideToolbar();
+            onReply(selectedText);
+          },
+        ),
+      ...editableTextState.contextMenuButtonItems,
+    ],
+  );
+}
+
+/// What a quote of [message] shows: its text with the formatting the
+/// composer keeps, but without mention pills, which would notify everyone
+/// mentioned again; media without a caption is named by its kind.
+FormattedText _quotableContentOf(ChatMessage message, AppLocalizations l10n) {
+  if (message.body.trim().isEmpty) {
+    return FormattedText(message.previewText(l10n));
+  }
+  return importFormattedBody(message.formattedBody)?.text ??
+      FormattedText(message.body);
+}
+
+/// What saving an image names the file; stickers have only a description,
+/// and some clients send a caption where the file name belongs.
+String _imageFileName(ChatMessage message) {
+  final extension = switch (message.imageMimeType) {
+    'image/png' => 'png',
+    'image/jpeg' => 'jpg',
+    'image/gif' => 'gif',
+    'image/webp' => 'webp',
+    'image/bmp' => 'bmp',
+    'image/avif' => 'avif',
+    _ => null,
+  };
+  final name = message.isSticker
+      ? null
+      : message.imageFileName?.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final base = name == null || name.isEmpty
+      ? (message.isSticker ? 'sticker' : 'image')
+      : name;
+  if (extension == null || _fileExtension(base).isNotEmpty) {
+    return base;
+  }
+  return '$base.$extension';
 }
 
 /// The [_MessageRowActions] of a chat room page, which forward to the page.
@@ -279,6 +473,9 @@ class _PageMessageRowActions implements _MessageRowActions {
 
   @override
   bool get canOpenThreads => !_page._isThread;
+
+  @override
+  bool get canReplyPrivately => _page.widget.directUserId == null;
 
   @override
   void openThread(String rootEventId) {
@@ -306,8 +503,8 @@ class _PageMessageRowActions implements _MessageRowActions {
   }
 
   @override
-  void reply(ChatMessage message) {
-    if (_live) _page._replyToMessage(message);
+  void reply(ChatMessage message, {String? quotedText}) {
+    if (_live) _page._replyToMessage(message, quotedText: quotedText);
   }
 
   @override
@@ -358,6 +555,12 @@ class _PageMessageRowActions implements _MessageRowActions {
     switch (action) {
       case MessageMenuAction.reply:
         _page._replyToMessage(message);
+      case MessageMenuAction.replyPrivately:
+        await _page._replyPrivately(message);
+      case MessageMenuAction.saveImage:
+        await _page._saveMessageImage(message);
+      case MessageMenuAction.copyImage:
+        await _page._copyMessageImage(message);
       case MessageMenuAction.replyInThread:
         final eventId = message.eventId;
         if (eventId != null && canOpenThreads) {

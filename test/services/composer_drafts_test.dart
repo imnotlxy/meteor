@@ -5,6 +5,8 @@ import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/services/formatting/message_html.dart';
+import 'package:meteor/services/formatting/message_quote.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
 
 class _MemoryBackend implements ComposerDraftBackend {
   final Map<(String, String?, ComposerDraftSlot), ComposerDraft> drafts = {};
@@ -996,5 +998,205 @@ void main() {
         expect(drafts.message.isEmpty, isTrue);
       },
     );
+  });
+
+  group('appendToMessage', () {
+    test('adds to a stored message and keeps what it replies to', () async {
+      final backend = _MemoryBackend();
+      backend.drafts[(
+        '!a:localhost',
+        null,
+        ComposerDraftSlot.message,
+      )] = const ComposerDraft(
+        plainText: 'already typed',
+        target: ComposerDraftTarget.reply(r'$earlier'),
+      );
+      final registry = ComposerDraftRegistry(backend);
+
+      await registry.appendToMessage(
+        '!a:localhost',
+        null,
+        const ComposerDraft(plainText: 'quoted', htmlText: '<b>quoted</b>'),
+      );
+
+      final stored = backend.message('!a:localhost', null);
+      expect(stored?.plainText, 'already typed\nquoted');
+      expect(stored?.htmlText, 'already typed<br><b>quoted</b>');
+      expect(stored?.target, const ComposerDraftTarget.reply(r'$earlier'));
+    });
+
+    test('shows the addition in a composer that is open', () async {
+      final backend = _MemoryBackend();
+      final registry = ComposerDraftRegistry(backend);
+      final attachment = registry.attach('!a:localhost', null);
+      await attachment.controller.loaded;
+      attachment.controller.updateShown(
+        const ComposerDraft(plainText: 'typing'),
+      );
+
+      await registry.appendToMessage(
+        '!a:localhost',
+        null,
+        const ComposerDraft(plainText: 'quoted'),
+      );
+
+      expect(attachment.controller.shown.plainText, 'typing\nquoted');
+      expect(
+        backend.message('!a:localhost', null)?.plainText,
+        'typing\nquoted',
+      );
+      await attachment.detach();
+    });
+
+    group('a private reply quote', () {
+      const roomId = '!dm:localhost';
+      final source = MatrixRoomLink(
+        '!group:localhost',
+        eventId: r'$quoted',
+        via: const ['localhost'],
+      );
+      ComposerDraft quoteOf(MatrixRoomLink event) => composerDraftOf(
+        privateReplyQuote(
+          header: 'Erin wrote in Lounge:',
+          permalink: event.toMatrixToUrl(),
+          content: FormattedText('*hello*'),
+        ),
+      );
+
+      test('is added once to a message already being written', () async {
+        final backend = _MemoryBackend();
+        backend.drafts[(roomId, null, ComposerDraftSlot.message)] =
+            const ComposerDraft(plainText: 'already typed');
+        final registry = ComposerDraftRegistry(backend);
+
+        for (var i = 0; i < 2; i++) {
+          await registry.appendToMessage(
+            roomId,
+            null,
+            quoteOf(source),
+            quotedEvent: source,
+          );
+        }
+
+        expect(
+          backend.message(roomId, null)?.plainText,
+          'already typed\nErin wrote in Lounge:\n*hello*\n',
+        );
+      });
+
+      test('of another message is added after the first one', () async {
+        final backend = _MemoryBackend();
+        final registry = ComposerDraftRegistry(backend);
+        final other = MatrixRoomLink('!group:localhost', eventId: r'$other');
+
+        await registry.appendToMessage(
+          roomId,
+          null,
+          quoteOf(source),
+          quotedEvent: source,
+        );
+        await registry.appendToMessage(
+          roomId,
+          null,
+          quoteOf(other),
+          quotedEvent: other,
+        );
+
+        expect(
+          backend.message(roomId, null)?.plainText,
+          'Erin wrote in Lounge:\n*hello*\n\nErin wrote in Lounge:\n*hello*\n',
+        );
+      });
+
+      test(
+        'is added when the message only links to the quoted event',
+        () async {
+          final backend = _MemoryBackend();
+          backend.drafts[(
+            roomId,
+            null,
+            ComposerDraftSlot.message,
+          )] = ComposerDraft(
+            plainText: 'look',
+            htmlText: '<a href="${source.toMatrixToUrl()}">look</a>',
+          );
+          final registry = ComposerDraftRegistry(backend);
+
+          await registry.appendToMessage(
+            roomId,
+            null,
+            quoteOf(source),
+            quotedEvent: source,
+          );
+
+          expect(
+            backend.message(roomId, null)?.plainText,
+            'look\nErin wrote in Lounge:\n*hello*\n',
+          );
+        },
+      );
+
+      test('is shown over a stored edit, which stays pending', () async {
+        final backend = _MemoryBackend();
+        backend.drafts[(roomId, null, ComposerDraftSlot.edit)] = _edit(
+          'fixed',
+          r'$mine',
+        );
+        final registry = ComposerDraftRegistry(backend);
+
+        await registry.appendToMessage(
+          roomId,
+          null,
+          quoteOf(source),
+          quotedEvent: source,
+        );
+        final attachment = registry.attach(roomId, null);
+        final drafts = attachment.controller;
+        await drafts.loaded;
+
+        expect(drafts.isEditing, isFalse);
+        expect(drafts.hasPendingEdit, isTrue);
+        expect(drafts.shown.plainText, 'Erin wrote in Lounge:\n*hello*\n');
+        expect(backend.edit(roomId, null), _edit('fixed', r'$mine'));
+
+        final send = drafts.beginSend();
+        expect(send.draft.slot, ComposerDraftSlot.message);
+        send.succeeded();
+        await drafts.flush();
+        expect(drafts.hasPendingEdit, isTrue);
+        drafts.resumeEdit();
+        expect(drafts.shown, _edit('fixed', r'$mine'));
+        await attachment.detach();
+
+        final reopened = registry.attach(roomId, null);
+        await reopened.controller.loaded;
+        expect(reopened.controller.isEditing, isTrue);
+        await reopened.detach();
+      });
+
+      test(
+        'leaves an open composer that shows an edit for the message',
+        () async {
+          final backend = _MemoryBackend();
+          final registry = ComposerDraftRegistry(backend);
+          final attachment = registry.attach(roomId, null);
+          final drafts = attachment.controller;
+          await drafts.loaded;
+          drafts.startEdit(_edit('fixed', r'$mine'));
+
+          await registry.appendToMessage(
+            roomId,
+            null,
+            quoteOf(source),
+            quotedEvent: source,
+          );
+
+          expect(drafts.isEditing, isFalse);
+          expect(drafts.hasPendingEdit, isTrue);
+          expect(drafts.shown.plainText, 'Erin wrote in Lounge:\n*hello*\n');
+          await attachment.detach();
+        },
+      );
+    });
   });
 }

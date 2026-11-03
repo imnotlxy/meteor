@@ -4965,6 +4965,36 @@ abstract class AppLocalizations {
   /// **'Reply in thread'**
   String get messageActionReplyInThread;
 
+  /// Context menu action in a group chat that opens the direct chat with the sender and quotes the message there.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply privately'**
+  String get messageActionReplyPrivately;
+
+  /// First line of the quote a private reply starts with; links to the quoted message.
+  ///
+  /// In en, this message translates to:
+  /// **'{sender} wrote in {room}:'**
+  String messagePrivateReplyQuoteHeader(String sender, String room);
+
+  /// Context menu action that saves an image message's picture.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get messageActionSaveImage;
+
+  /// No description provided for @messageActionCopyImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy image'**
+  String get messageActionCopyImage;
+
+  /// No description provided for @messageImageCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not copy the image'**
+  String get messageImageCopyFailed;
+
   /// No description provided for @messageActionCopy.
   ///
   /// In en, this message translates to:

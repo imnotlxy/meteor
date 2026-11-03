@@ -74,6 +74,7 @@ import 'package:meteor/services/formatting/html_entities.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
 import 'package:meteor/services/formatting/message_html.dart';
+import 'package:meteor/services/formatting/message_quote.dart';
 import 'package:meteor/services/formatting/shortcodes.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/keyed_listeners.dart';
@@ -379,6 +380,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   /// one this page was opened with.
   String? _syncedRoomName;
 
+  @override
   String get _roomName => _syncedRoomName ?? widget.roomName;
 
   /// The room's latest summary from sync, once one arrived.
@@ -857,6 +859,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
             roomName: _roomName,
             threadRootEventId: rootEventId,
             initialJumpEventId: jumpToEventId,
+            directUserId: widget.directUserId,
             successor: _successor,
             timelineFactory: widget.timelineFactory,
             focusComposerOnOpen: focusComposer,
@@ -930,6 +933,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       roomName: _roomName,
       threadRootEventId: threadRootEventId,
       initialJumpEventId: _sidePaneThreadJumpEventId,
+      directUserId: widget.directUserId,
       successor: _successor,
       timelineFactory: widget.timelineFactory,
       focusComposerOnOpen: _focusSidePaneThreadComposer,

@@ -7,6 +7,8 @@
 /// their block structure around the Markdown. The plain `body` keeps the
 /// Markdown source, like other Matrix clients do, except for `||spoilers||`,
 /// which are replaced by their fallback so the body doesn't reveal them.
+/// Quotes of other messages ([FormatSpan.isLiteral]) are taken literally as
+/// well, since their text was never written as Markdown.
 library;
 
 import 'package:markdown/markdown.dart' as md;
@@ -37,6 +39,7 @@ ComposedMessage composeMessage(
   Iterable<MentionTarget> mentions = const [],
   Map<String, String> emoticonUrlsByShortcode = const {},
   bool markdown = false,
+  bool marksLiteralQuotes = false,
 }) {
   final document = input.trimmed();
   final codeSpans = document.spansOf(TextFormat.code).toList();
@@ -60,7 +63,11 @@ ComposedMessage composeMessage(
   if (markdown) {
     formattedBody = _renderWithMarkdown(document, tokens);
   } else if (document.hasFormatting || tokens.isNotEmpty) {
-    formattedBody = renderHtml(document, tokens);
+    formattedBody = renderHtml(
+      document,
+      tokens,
+      marksLiteralQuotes: marksLiteralQuotes,
+    );
   } else {
     formattedBody = null;
   }
@@ -301,7 +308,7 @@ class _MarkdownSourceWriter {
     this.placeholderRanges,
   }) : _covered = List<bool>.filled(document.text.length, false) {
     for (final span in document.spans) {
-      if (span.format == TextFormat.quote) continue;
+      if (span.format == TextFormat.quote && !span.isLiteral) continue;
       _covered.fillRange(span.start, span.end, true);
     }
     for (final token in tokens) {

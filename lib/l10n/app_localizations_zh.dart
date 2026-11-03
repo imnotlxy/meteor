@@ -3000,6 +3000,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageActionReplyInThread => 'Reply in thread';
 
   @override
+  String get messageActionReplyPrivately => 'Reply privately';
+
+  @override
+  String messagePrivateReplyQuoteHeader(String sender, String room) {
+    return '$sender wrote in $room:';
+  }
+
+  @override
+  String get messageActionSaveImage => 'Save';
+
+  @override
+  String get messageActionCopyImage => 'Copy image';
+
+  @override
+  String get messageImageCopyFailed => 'Could not copy the image';
+
+  @override
   String get messageActionCopy => 'Copy';
 
   @override
@@ -8226,6 +8243,23 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageActionReplyInThread => '在讨论串中回复';
+
+  @override
+  String get messageActionReplyPrivately => '私聊回复';
+
+  @override
+  String messagePrivateReplyQuoteHeader(String sender, String room) {
+    return '$sender 在「$room」中说：';
+  }
+
+  @override
+  String get messageActionSaveImage => '保存';
+
+  @override
+  String get messageActionCopyImage => '复制图片';
+
+  @override
+  String get messageImageCopyFailed => '无法复制图片';
 
   @override
   String get messageActionCopy => '复制';

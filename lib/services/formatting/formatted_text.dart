@@ -26,8 +26,14 @@ enum TextFormat {
 
 @immutable
 class FormatSpan {
-  const FormatSpan(this.format, this.start, this.end, {this.url, this.reason})
-    : assert(start <= end);
+  const FormatSpan(
+    this.format,
+    this.start,
+    this.end, {
+    this.url,
+    this.reason,
+    this.isLiteral = false,
+  }) : assert(start <= end);
 
   final TextFormat format;
   final int start;
@@ -39,10 +45,17 @@ class FormatSpan {
   /// Optional spoiler reason, only set for [TextFormat.spoiler].
   final String? reason;
 
+  /// Only set for a [TextFormat.quote] of another message: its text is that
+  /// message's and is taken as is, not read as Markdown.
+  final bool isLiteral;
+
   bool get isEmpty => start >= end;
 
   bool hasSameStyle(FormatSpan other) =>
-      format == other.format && url == other.url && reason == other.reason;
+      format == other.format &&
+      url == other.url &&
+      reason == other.reason &&
+      isLiteral == other.isLiteral;
 
   FormatSpan copyWith({int? start, int? end}) => FormatSpan(
     format,
@@ -50,6 +63,7 @@ class FormatSpan {
     end ?? this.end,
     url: url,
     reason: reason,
+    isLiteral: isLiteral,
   );
 
   @override
@@ -59,15 +73,17 @@ class FormatSpan {
       other.start == start &&
       other.end == end &&
       other.url == url &&
-      other.reason == reason;
+      other.reason == reason &&
+      other.isLiteral == isLiteral;
 
   @override
-  int get hashCode => Object.hash(format, start, end, url, reason);
+  int get hashCode => Object.hash(format, start, end, url, reason, isLiteral);
 
   @override
   String toString() =>
       'FormatSpan(${format.name}, $start, $end'
-      '${url == null ? '' : ', $url'}${reason == null ? '' : ', $reason'})';
+      '${url == null ? '' : ', $url'}${reason == null ? '' : ', $reason'}'
+      '${isLiteral ? ', literal' : ''})';
 }
 
 /// An immutable piece of text with its formatting spans.
@@ -284,6 +300,35 @@ class FormattedText {
         ));
       } else {
         blocks.add(lines);
+      }
+    }
+    return blocks;
+  }
+
+  /// Like [quoteBlocks], but a quote of another message stays apart from an
+  /// own quote on the lines next to it; quotes sharing a line are merged and
+  /// only literal when all of them are.
+  List<({int start, int end, bool isLiteral})> quoteBlocksByOrigin() {
+    final blocks = <({int start, int end, bool isLiteral})>[];
+    for (final span in spansOf(TextFormat.quote)) {
+      final lines = lineRangeOf(span.start, span.end);
+      final last = blocks.lastOrNull;
+      if (last != null &&
+          (lines.start <= last.end ||
+              (lines.start == last.end + 1 &&
+                  span.isLiteral == last.isLiteral))) {
+        blocks.removeLast();
+        blocks.add((
+          start: last.start,
+          end: lines.end > last.end ? lines.end : last.end,
+          isLiteral: last.isLiteral && span.isLiteral,
+        ));
+      } else {
+        blocks.add((
+          start: lines.start,
+          end: lines.end,
+          isLiteral: span.isLiteral,
+        ));
       }
     }
     return blocks;

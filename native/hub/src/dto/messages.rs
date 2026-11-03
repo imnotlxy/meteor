@@ -141,6 +141,10 @@ pub struct ChatMessageData {
     pub image_blurhash: Option<String>,
     pub image_width: Option<u32>,
     pub image_height: Option<u32>,
+    /// What saving the image names the file; `None` for stickers.
+    pub image_file_name: Option<String>,
+    pub image_mime_type: Option<String>,
+    pub image_size: Option<u64>,
     /// `m.sticker` events reuse the image fields but render without a bubble.
     pub is_sticker: bool,
     /// MSC4193: the image or video must stay hidden until the user reveals it.
@@ -405,6 +409,9 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         image_blurhash: None,
         image_width: None,
         image_height: None,
+        image_file_name: None,
+        image_mime_type: None,
+        image_size: None,
         is_sticker: false,
         is_spoiler: false,
         spoiler_reason: None,

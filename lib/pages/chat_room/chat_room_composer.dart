@@ -899,7 +899,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _inputFocusNode.requestFocus();
   }
 
-  void _replyToMessage(ChatMessage message) {
+  /// Replies to [message]; with [quotedText], the part of it the user
+  /// selected, the composer starts with a quote of that part.
+  void _replyToMessage(ChatMessage message, {String? quotedText}) {
     if (message.eventId == null) {
       return;
     }
@@ -909,6 +911,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       _replyingToMessage = message;
       _unresolvedDraftTargetEventId = null;
     });
+    if (quotedText != null && quotedText.trim().isNotEmpty) {
+      _textController.formattedText = quoteInFront(
+        FormattedText(quotedText),
+        _textController.formattedText,
+      );
+    }
     _reportComposerChange();
     _inputFocusNode.requestFocus();
   }

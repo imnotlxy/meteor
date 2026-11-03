@@ -16,6 +16,7 @@ import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
 import 'package:meteor/services/formatting/message_html.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
 
 /// Captures the composer as a draft. Formatting, mentions and emoticons are
 /// kept as the HTML a sent message would carry, without interpreting
@@ -36,6 +37,7 @@ ComposerDraft composerDraftOf(
     text,
     mentions: mentions,
     emoticonUrlsByShortcode: emoticonUrlsByShortcode,
+    marksLiteralQuotes: true,
   );
   return ComposerDraft(
     plainText: text.text,
@@ -47,8 +49,30 @@ ComposerDraft composerDraftOf(
 /// The editable content of [draft]; falls back to the plain text when its
 /// HTML cannot be imported.
 ImportedMessage composerContentOf(ComposerDraft draft) {
-  return importFormattedBody(draft.htmlText) ??
-      ImportedMessage(text: FormattedText(draft.plainText), mentions: const []);
+  final imported = importFormattedBody(draft.htmlText);
+  if (imported == null) {
+    return ImportedMessage(
+      text: FormattedText(draft.plainText),
+      mentions: const [],
+    );
+  }
+  // HTML has no trailing line breaks, but the empty line below a quote is
+  // where the answer goes; without it typing would continue the quote.
+  final plain = draft.plainText;
+  final trailingBreaks = plain.length - plain.trimRight().length;
+  final lineBreaks = plain
+      .substring(plain.length - trailingBreaks)
+      .replaceAll(RegExp('[^\n]'), '');
+  if (lineBreaks.isEmpty || imported.text.text.endsWith('\n')) {
+    return imported;
+  }
+  return ImportedMessage(
+    text: FormattedText(
+      '${imported.text.text}$lineBreaks',
+      imported.text.spans,
+    ),
+    mentions: imported.mentions,
+  );
 }
 
 /// Where drafts are actually read and written; replaced in tests.
@@ -142,6 +166,10 @@ class ComposerDraftRegistry {
   final Duration debounce;
   final Map<_DraftLocation, ComposerDraftController> _controllers = {};
 
+  /// Where something was just added to the message, so that the next
+  /// composer shows it rather than a stored edit.
+  final Set<_DraftLocation> _showMessageNext = {};
+
   /// Shows the drafts of a room or thread in a composer until
   /// [ComposerDraftAttachment.detach]; they start loading on first use. [isComposerBusy] tells whether the
   /// composer is in use beyond its text, e.g. by a voice recording, so that a
@@ -151,13 +179,41 @@ class ComposerDraftRegistry {
     String? threadRootEventId, {
     bool Function()? isComposerBusy,
   }) {
-    final controller = _controllers.putIfAbsent((
-      roomId,
-      threadRootEventId,
-    ), () => ComposerDraftController._(this, roomId, threadRootEventId));
+    final location = (roomId, threadRootEventId);
+    final showsMessageFirst = _showMessageNext.remove(location);
+    final controller = _controllers.putIfAbsent(
+      location,
+      () => ComposerDraftController._(
+        this,
+        roomId,
+        threadRootEventId,
+        showsMessageFirst: showsMessageFirst,
+      ),
+    );
     final attachment = ComposerDraftAttachment._(controller, isComposerBusy);
     controller._attachments.add(attachment);
     return attachment;
+  }
+
+  /// Adds [addition] on a new line after the message being written in a room
+  /// or thread, whether or not a composer shows it, e.g. a quote to answer
+  /// there; resolves once it is stored. See
+  /// [ComposerDraftController.appendToMessage] for [quotedEvent]. The next
+  /// composer opened there shows the message, even over a stored edit.
+  Future<void> appendToMessage(
+    String roomId,
+    String? threadRootEventId,
+    ComposerDraft addition, {
+    MatrixRoomLink? quotedEvent,
+  }) async {
+    final attachment = attach(roomId, threadRootEventId);
+    try {
+      await attachment.controller.loaded;
+      attachment.controller.appendToMessage(addition, quotedEvent: quotedEvent);
+      _showMessageNext.add((roomId, threadRootEventId));
+    } finally {
+      await attachment.detach();
+    }
   }
 
   /// Writes every pending change; resolves once all of them are stored.
@@ -216,10 +272,14 @@ class ComposerDraftController extends ChangeNotifier {
   ComposerDraftController._(
     this._registry,
     this.roomId,
-    this.threadRootEventId,
-  ) {
+    this.threadRootEventId, {
+    this._showsMessageFirst = false,
+  }) {
     _tail = _load();
   }
+
+  /// Whether a stored edit waits behind the message instead of being shown.
+  final bool _showsMessageFirst;
 
   final ComposerDraftRegistry _registry;
   final String roomId;
@@ -291,6 +351,46 @@ class ComposerDraftController extends ChangeNotifier {
       _message = draft;
     }
     _changed(_isEditing ? ComposerDraftSlot.edit : ComposerDraftSlot.message);
+  }
+
+  /// Adds [addition] on a new line after the message being written, which
+  /// keeps the message it replies to, and shows that message; an edit shown
+  /// so far waits as pending. With [quotedEvent], [addition] quotes that
+  /// event and is left out when the message already quotes it.
+  void appendToMessage(ComposerDraft addition, {MatrixRoomLink? quotedEvent}) {
+    assert(addition.target == null);
+    final quotesAlready =
+        quotedEvent != null && _quotesEvent(_message, quotedEvent);
+    if (!addition.isEmpty && !quotesAlready) {
+      final merged = mergeComposerDrafts(_message, addition);
+      _message = ComposerDraft(
+        plainText: merged.plainText,
+        htmlText: merged.htmlText,
+        target: _message.target,
+      );
+    } else if (!_isEditing) {
+      return;
+    }
+    _isEditing = false;
+    _changed(ComposerDraftSlot.message, writeNow: true);
+  }
+
+  static bool _quotesEvent(ComposerDraft draft, MatrixRoomLink event) {
+    final text = importFormattedBody(draft.htmlText)?.text;
+    if (text == null) return false;
+    final literalQuotes = text
+        .spansOf(TextFormat.quote)
+        .where((quote) => quote.isLiteral)
+        .toList();
+    return text.spansOf(TextFormat.link).any((link) {
+      final target = MatrixLink.tryParse(link.url ?? '');
+      return target is MatrixRoomLink &&
+          target.roomIdOrAlias == event.roomIdOrAlias &&
+          target.eventId == event.eventId &&
+          literalQuotes.any(
+            (quote) => quote.start <= link.start && link.end <= quote.end,
+          );
+    });
   }
 
   /// Shows [edit] in place of the message being written. An uncommitted edit
@@ -415,7 +515,9 @@ class ComposerDraftController extends ChangeNotifier {
         if (!_touched.contains(ComposerDraftSlot.edit)) {
           _edit = stored;
           _isEditing =
-              !_touched.contains(ComposerDraftSlot.message) && !_isComposerBusy;
+              !_showsMessageFirst &&
+              !_touched.contains(ComposerDraftSlot.message) &&
+              !_isComposerBusy;
         } else if (_edit.target == stored.target && _edit != stored) {
           if (_isEditing && _edit == picked) {
             _edit = stored;

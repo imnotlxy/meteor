@@ -33,6 +33,11 @@ final RegExp _matrixToPattern = RegExp(
   caseSensitive: false,
 );
 
+final RegExp _literalQuotePattern = RegExp(
+  '\\s$literalQuoteAttribute(?:[\\s=/]|\$)',
+  caseSensitive: false,
+);
+
 class _OpenElement {
   _OpenElement(
     this.tag,
@@ -40,6 +45,7 @@ class _OpenElement {
     this.format,
     this.url,
     this.reason,
+    this.isLiteral = false,
     this.mentionUserId,
   });
 
@@ -48,6 +54,7 @@ class _OpenElement {
   final TextFormat? format;
   final String? url;
   final String? reason;
+  final bool isLiteral;
   final String? mentionUserId;
 }
 
@@ -134,7 +141,14 @@ class _HtmlImporter {
       case 'blockquote':
         _ensureTrailingNewlines(_pendingNewlines > 1 ? _pendingNewlines : 1);
         _atBlockStart = true;
-        _stack.add(_OpenElement(name, _text.length, format: TextFormat.quote));
+        _stack.add(
+          _OpenElement(
+            name,
+            _text.length,
+            format: TextFormat.quote,
+            isLiteral: _literalQuotePattern.hasMatch(body),
+          ),
+        );
       case 'pre':
         _ensureTrailingNewlines(_pendingNewlines > 1 ? _pendingNewlines : 1);
         _atBlockStart = true;
@@ -250,6 +264,7 @@ class _HtmlImporter {
           end,
           url: element.url,
           reason: element.reason,
+          isLiteral: element.isLiteral,
         ),
       );
     }

@@ -57,6 +57,7 @@ class _FileMessageContent extends StatelessWidget {
             trailingInset: bodyTrailingInset,
             spoilerScope: _textSpoilerScope(message),
             detailsScope: _MessageDetailsScope.of(roomId, message),
+            quotableMessageId: message.id,
           ),
         ],
       ],

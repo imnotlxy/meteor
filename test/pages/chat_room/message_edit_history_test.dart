@@ -189,6 +189,8 @@ void main() {
           message,
           canReplyInThread: false,
           canTranscribe: false,
+          canReplyPrivately: false,
+          canCopyImages: false,
         );
 
     expect(
@@ -225,6 +227,8 @@ void main() {
       poll,
       canReplyInThread: false,
       canTranscribe: false,
+      canReplyPrivately: false,
+      canCopyImages: false,
     );
 
     expect(poll.hasEditHistory, isFalse);
