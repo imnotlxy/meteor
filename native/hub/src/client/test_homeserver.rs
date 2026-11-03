@@ -267,6 +267,37 @@ pub(super) async fn recorded_client(device_id: &str) -> (Client, Requests) {
     (client, requests)
 }
 
+/// The room of [`focused_room_client`].
+pub(crate) const FOCUSED_ROOM_ID: &str = "!focused:localhost";
+/// The event `/context` loads the room of [`focused_room_client`] around.
+pub(crate) const FOCUSED_EVENT_ID: &str = "$focused";
+
+/// A synced client whose homeserver answers `/context` around
+/// [`FOCUSED_EVENT_ID`] in [`FOCUSED_ROOM_ID`] with a few messages on each
+/// side, as when a room opens on unread messages the live timeline has not
+/// loaded.
+pub(crate) async fn focused_room_client() -> Client {
+    let (client, _) = routed_client(FOCUSED_ROOM_ID, |line| {
+        line.contains("/context/").then(|| {
+            let around = |range: std::ops::Range<u64>| {
+                range
+                    .map(|index| text_event(&format!("$around{index}"), "Around", index))
+                    .collect::<Vec<_>>()
+            };
+            Route::ok(json!({
+                "event": text_event(FOCUSED_EVENT_ID, "Focused", 10),
+                "events_before": around(0..5),
+                "events_after": around(11..16),
+                "start": "before",
+                "end": "after",
+                "state": [],
+            }))
+        })
+    })
+    .await;
+    client
+}
+
 /// A synced client with an empty `room_id` whose homeserver lets `routes`
 /// answer what it does not handle itself, and records every request.
 pub(super) async fn routed_client(

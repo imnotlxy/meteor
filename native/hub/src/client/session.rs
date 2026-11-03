@@ -1399,12 +1399,12 @@ pub(super) fn replace_session_for_tests() {
 
 /// Tests that install a main session share the global `CLIENT`.
 #[cfg(test)]
-pub(super) static MAIN_SESSION_TESTS: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+pub(crate) static MAIN_SESSION_TESTS: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 /// Installs `client` as the main client like a login or logout does, without
 /// touching any store. Hold [`MAIN_SESSION_TESTS`] while it is installed.
 #[cfg(test)]
-pub(super) async fn replace_client_for_tests(client: Option<Arc<Client>>) {
+pub(crate) async fn replace_client_for_tests(client: Option<Arc<Client>>) {
     replace_client(&mut *CLIENT.write().await, client);
 }
 

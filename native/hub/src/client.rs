@@ -67,6 +67,10 @@ mod stale_session_tests;
 mod sync;
 #[cfg(test)]
 mod test_homeserver;
+#[cfg(test)]
+pub(crate) use session::{MAIN_SESSION_TESTS, replace_client_for_tests};
+#[cfg(test)]
+pub(crate) use test_homeserver::{FOCUSED_EVENT_ID, FOCUSED_ROOM_ID, focused_room_client};
 mod threads;
 mod timeline;
 mod timeline_projection;

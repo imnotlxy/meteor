@@ -14,21 +14,29 @@ use crate::dto::{
     SpaceJoinActionData,
 };
 use crate::error::{ErrorCode, HubError};
+use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 type CommandResult = Result<CommandOutput, HubError>;
 
-pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> CommandResult {
+/// Each command runs as its own boxed future. In one `async` match, the
+/// locals of every command would share a single poll frame, about 1 MiB in
+/// debug builds, which then sits under the deepest SDK call of each command.
+pub(super) fn dispatch<'a>(
+    name: &'a str,
+    args: &'a str,
+    payload: Vec<u8>,
+) -> BoxFuture<'a, CommandResult> {
     match name {
-        "configure_storage" => {
+        "configure_storage" => Box::pin(async move {
             let a: StorageArgs = parse(args)?;
             // Before the session is restored, so the first timelines and
             // previews already follow it.
             client::set_hide_unknown_events(a.hide_unknown_events).await;
             client::configure_app_data_dir(a.data_dir).await;
             unit()
-        }
-        "probe_login_types" => {
+        }),
+        "probe_login_types" => Box::pin(async move {
             let a: ServerArgs = parse(args)?;
             let response = client::probe_login_types(a.server_name_or_url).await;
             if response.success {
@@ -38,17 +46,17 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                     .error
                     .unwrap_or_else(|| HubError::new(ErrorCode::Unknown, "Failed to probe server")))
             }
-        }
-        "login" => {
+        }),
+        "login" => Box::pin(async move {
             let a: LoginArgs = parse(args)?;
             let response = client::login(a.homeserver_url, a.username, a.password).await;
             flag(response.success, response.error, "Login failed")
-        }
-        "logout" => {
+        }),
+        "logout" => Box::pin(async move {
             client::logout().await;
             unit()
-        }
-        "oauth_login" => {
+        }),
+        "oauth_login" => Box::pin(async move {
             let a: ServerArgs = parse(args)?;
             let response = client::oauth_login(a.server_name_or_url).await;
             if response.success {
@@ -61,71 +69,73 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                     .error
                     .unwrap_or_else(|| HubError::new(ErrorCode::Unknown, "OAuth login failed")))
             }
-        }
-        "oauth_abort_login" => {
+        }),
+        "oauth_abort_login" => Box::pin(async move {
             client::oauth_abort_login().await;
             unit()
-        }
-        "oauth_redirect" => {
+        }),
+        "oauth_redirect" => Box::pin(async move {
             let a: OAuthRedirectArgs = parse(args)?;
             client::oauth_complete_from_redirect(a.redirect_url).await;
             unit()
-        }
+        }),
 
-        "room_list" => CommandOutput::json(&client::current_room_list().await),
-        "room_avatar" => {
+        "room_list" => {
+            Box::pin(async move { CommandOutput::json(&client::current_room_list().await) })
+        }
+        "room_avatar" => Box::pin(async move {
             let a: RoomAvatarArgs = parse(args)?;
             client::get_room_avatar(&a.room_id, &a.avatar_url, a.width, a.height)
                 .await
                 .optional_bytes()
-        }
-        "account_avatar" => {
+        }),
+        "account_avatar" => Box::pin(async move {
             let a: AccountAvatarArgs = parse(args)?;
             client::get_account_avatar(&a.avatar_url, a.width, a.height)
                 .await
                 .optional_bytes()
-        }
-        "accept_room_invite" => {
+        }),
+        "accept_room_invite" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::accept_room_invite(&a.room_id).await.unit()
-        }
-        "reject_room_invite" => {
+        }),
+        "reject_room_invite" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::reject_room_invite(&a.room_id).await.unit()
-        }
-        "leave_room" => {
+        }),
+        "leave_room" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::leave_joined_room(&a.room_id).await.unit()
-        }
-        "report_room" => {
+        }),
+        "report_room" => Box::pin(async move {
             let a: ReportRoomArgs = parse(args)?;
             client::report_room(&a.room_id, &a.reason).await.unit()
-        }
-        "set_room_pinned" => {
+        }),
+        "set_room_pinned" => Box::pin(async move {
             let a: SetRoomPinnedArgs = parse(args)?;
             client::set_room_pinned(&a.room_id, a.is_pinned)
                 .await
                 .unit()
-        }
-        "set_room_notification_mode" => {
+        }),
+        "set_room_notification_mode" => Box::pin(async move {
             let a: SetRoomNotificationModeArgs = parse(args)?;
             client::set_room_notification_mode(&a.room_id, a.mode)
                 .await
                 .unit()
-        }
-        "set_room_marked_unread" => {
+        }),
+        "set_room_marked_unread" => Box::pin(async move {
             let a: SetRoomMarkedUnreadArgs = parse(args)?;
             client::set_room_marked_unread(&a.room_id, a.unread)
                 .await
                 .unit()
-        }
-        "set_room_direct" => {
+        }),
+        "set_room_direct" => Box::pin(async move {
             let a: SetRoomDirectArgs = parse(args)?;
             client::set_room_direct(&a.room_id, a.is_direct)
                 .await
                 .unit()
-        }
-        "create_room" => {
+        }),
+        "create_room" => Box::pin(async move {
             let a: CreateRoomArgs = parse(args)?;
             let room_id = client::create_group_room(
                 a.name,
@@ -138,196 +148,192 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await?;
             CommandOutput::json(&room_id)
-        }
-        "create_direct_chat" => {
+        }),
+        "create_direct_chat" => Box::pin(async move {
             let a: UserArgs = parse(args)?;
             let room_id = client::create_direct_chat(a.user_id).await?;
             CommandOutput::json(&room_id)
-        }
-        "invite_user_to_room" => {
+        }),
+        "invite_user_to_room" => Box::pin(async move {
             let a: RoomUserArgs = parse(args)?;
             client::invite_user_to_room(&a.room_id, &a.user_id)
                 .await
                 .unit()
-        }
-        "kick_room_member" => {
+        }),
+        "kick_room_member" => Box::pin(async move {
             let a: RoomMemberModerationArgs = parse(args)?;
             client::kick_room_member(&a.room_id, &a.user_id, a.reason)
                 .await
                 .unit()
-        }
-        "ban_room_member" => {
+        }),
+        "ban_room_member" => Box::pin(async move {
             let a: RoomMemberModerationArgs = parse(args)?;
             client::ban_room_member(&a.room_id, &a.user_id, a.reason)
                 .await
                 .unit()
-        }
-        "knock_requests" => {
+        }),
+        "knock_requests" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_knock_requests(&a.room_id))
-        }
-        "accept_knock_request" => {
+        }),
+        "accept_knock_request" => Box::pin(async move {
             let a: KnockRequestArgs = parse(args)?;
             client::accept_knock_request(&a.room_id, &a.user_id)
                 .await
                 .unit()
-        }
-        "decline_knock_request" => {
+        }),
+        "decline_knock_request" => Box::pin(async move {
             let a: DeclineKnockRequestArgs = parse(args)?;
             client::decline_knock_request(&a.room_id, &a.user_id, a.reason, a.ban)
                 .await
                 .unit()
-        }
-        "mark_knock_requests_seen" => {
+        }),
+        "mark_knock_requests_seen" => Box::pin(async move {
             let a: MarkKnockRequestsSeenArgs = parse(args)?;
             client::mark_knock_requests_seen(&a.room_id, a.user_ids)
                 .await
                 .unit()
-        }
-        "unban_room_member" => {
+        }),
+        "unban_room_member" => Box::pin(async move {
             let a: RoomUserArgs = parse(args)?;
             client::unban_room_member(&a.room_id, &a.user_id)
                 .await
                 .unit()
-        }
-        "set_room_member_power_level" => {
+        }),
+        "set_room_member_power_level" => Box::pin(async move {
             let a: SetRoomMemberPowerLevelArgs = parse(args)?;
             client::set_room_member_power_level(&a.room_id, &a.user_id, a.power_level)
                 .await
                 .unit()
-        }
-        "room_power_level_settings" => {
+        }),
+        "room_power_level_settings" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_power_level_settings(&a.room_id).await?)
-        }
-        "set_room_power_level_threshold" => {
+        }),
+        "set_room_power_level_threshold" => Box::pin(async move {
             let a: SetRoomPowerLevelThresholdArgs = parse(args)?;
             client::set_room_power_level_threshold(&a.room_id, a.action, a.power_level)
                 .await
                 .unit()
-        }
-        "room_members" => {
+        }),
+        "room_members" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             let members = client::get_room_members(&a.room_id).await?;
             CommandOutput::json(&members)
-        }
-        "room_member_profiles" => {
+        }),
+        "room_member_profiles" => Box::pin(async move {
             let a: RoomMemberProfilesArgs = parse(args)?;
             CommandOutput::json(&client::get_room_member_profiles(&a.room_id, &a.user_ids).await?)
-        }
-        "room_details" => {
+        }),
+        "room_details" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             let details = client::get_room_details(&a.room_id).await?;
             CommandOutput::json(&details)
-        }
-        "set_my_room_nickname" => {
+        }),
+        "set_my_room_nickname" => Box::pin(async move {
             let a: SetMyRoomNicknameArgs = parse(args)?;
             client::set_my_room_nickname(&a.room_id, a.nickname)
                 .await
                 .unit()
-        }
-        "set_room_name" => {
+        }),
+        "set_room_name" => Box::pin(async move {
             let a: SetRoomNameArgs = parse(args)?;
             client::set_room_name(&a.room_id, a.name).await.unit()
-        }
-        "set_room_topic" => {
+        }),
+        "set_room_topic" => Box::pin(async move {
             let a: SetRoomTopicArgs = parse(args)?;
             client::set_room_topic(&a.room_id, a.topic).await.unit()
-        }
-        "set_room_avatar" => {
+        }),
+        "set_room_avatar" => Box::pin(async move {
             let a: SetRoomAvatarArgs = parse(args)?;
             client::set_room_avatar(&a.room_id, a.content_type, payload)
                 .await
                 .unit()
-        }
-        "remove_room_avatar" => {
+        }),
+        "remove_room_avatar" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::remove_room_avatar(&a.room_id).await.unit()
-        }
-        "room_security_settings" => {
+        }),
+        "room_security_settings" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_security_settings(&a.room_id).await?)
-        }
-        "set_room_join_rule" => {
+        }),
+        "set_room_join_rule" => Box::pin(async move {
             let a: SetRoomJoinRuleArgs = parse(args)?;
             client::set_room_join_rule(&a.room_id, a.join_rule, a.allowed_space_ids)
                 .await
                 .unit()
-        }
-        "set_room_history_visibility" => {
+        }),
+        "set_room_history_visibility" => Box::pin(async move {
             let a: SetRoomHistoryVisibilityArgs = parse(args)?;
             client::set_room_history_visibility(&a.room_id, a.history_visibility)
                 .await
                 .unit()
-        }
-        "enable_room_encryption" => {
+        }),
+        "enable_room_encryption" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::enable_room_encryption(&a.room_id).await.unit()
-        }
-        "set_room_directory_visibility" => {
+        }),
+        "set_room_directory_visibility" => Box::pin(async move {
             let a: SetRoomDirectoryVisibilityArgs = parse(args)?;
             client::set_room_directory_visibility(&a.room_id, a.published)
                 .await
                 .unit()
-        }
-        "add_room_alias" => {
+        }),
+        "add_room_alias" => Box::pin(async move {
             let a: AddRoomAliasArgs = parse(args)?;
             CommandOutput::json(&client::add_room_alias(&a.room_id, &a.localpart).await?)
-        }
-        "remove_room_alias" => {
+        }),
+        "remove_room_alias" => Box::pin(async move {
             let a: RoomAliasArgs = parse(args)?;
             client::remove_room_alias(&a.room_id, &a.alias).await.unit()
-        }
-        "set_room_canonical_alias" => {
+        }),
+        "set_room_canonical_alias" => Box::pin(async move {
             let a: SetRoomCanonicalAliasArgs = parse(args)?;
             client::set_room_canonical_alias(&a.room_id, a.alias)
                 .await
                 .unit()
-        }
-        "mark_room_as_read" => {
+        }),
+        "mark_room_as_read" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::mark_room_as_read(&a.room_id).await.unit()
-        }
-        "mark_room_read_up_to" => {
+        }),
+        "mark_room_read_up_to" => Box::pin(async move {
             let a: MarkRoomReadUpToArgs = parse(args)?;
             client::mark_room_read_up_to(&a.room_id, &a.event_id, a.reached_latest)
                 .await
                 .unit()
-        }
-        "room_unread_mentions" => {
+        }),
+        "room_unread_mentions" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
-            // Boxed like `room_event_at`.
-            CommandOutput::json(&Box::pin(client::room_unread_mentions(&a.room_id)).await?)
-        }
-        "jump_to_date_supported" => {
-            CommandOutput::json(&Box::pin(client::jump_to_date_supported()).await?)
-        }
-        "room_event_at" => {
+            CommandOutput::json(&client::room_unread_mentions(&a.room_id).await?)
+        }),
+        "jump_to_date_supported" => Box::pin(async move {
+            CommandOutput::json(&client::jump_to_date_supported().await?)
+        }),
+        "room_event_at" => Box::pin(async move {
             let a: RoomEventAtArgs = parse(args)?;
-            // Boxed: its requests make a large future, which inline would
-            // enlarge every command's poll frame on the hub thread's stack.
-            let event_id = Box::pin(client::room_event_at(&a.room_id, a.timestamp_ms)).await?;
-            CommandOutput::json(&event_id)
-        }
-        "timeline_unloaded_oldest_unread_event" => {
+            CommandOutput::json(&client::room_event_at(&a.room_id, a.timestamp_ms).await?)
+        }),
+        "timeline_unloaded_oldest_unread_event" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::unloaded_oldest_unread_event(&a.room_id).await?)
-        }
+        }),
 
-        "timeline_open" => {
+        "timeline_open" => Box::pin(async move {
             let a: TimelineArgs = parse(args)?;
             // Dart sends the read receipt itself once it has the first
             // snapshot; doing it here as well would race that request and
             // turn its error into the SDK's opaque "concurrent request failed".
             client::open_room_timeline(a.target()).await?;
             unit()
-        }
-        "timeline_close" => {
+        }),
+        "timeline_close" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::close_timeline(client::TimelineTarget::room(&a.room_id)).await;
             unit()
-        }
-        "thread_timeline_close" => {
+        }),
+        "thread_timeline_close" => Box::pin(async move {
             let a: ThreadArgs = parse(args)?;
             client::close_timeline(client::TimelineTarget::thread(
                 &a.room_id,
@@ -335,34 +341,34 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             ))
             .await;
             unit()
-        }
-        "focused_timeline_open" => {
+        }),
+        "focused_timeline_open" => Box::pin(async move {
             let a: FocusedTimelineArgs = parse(args)?;
             CommandOutput::json(&client::open_focused_timeline(a.target()).await?)
-        }
-        "focused_timeline_close" => {
+        }),
+        "focused_timeline_close" => Box::pin(async move {
             let a: FocusedTimelineArgs = parse(args)?;
             client::close_timeline(a.target()).await;
             unit()
-        }
-        "room_threads" => {
+        }),
+        "room_threads" => Box::pin(async move {
             let a: RoomThreadsArgs = parse(args)?;
             CommandOutput::json(&client::room_threads(&a.room_id, a.load_more).await?)
-        }
-        "thread_latest_reply" => {
+        }),
+        "thread_latest_reply" => Box::pin(async move {
             let a: ThreadArgs = parse(args)?;
             CommandOutput::json(
                 &client::thread_latest_reply(&a.room_id, &a.thread_root_event_id).await?,
             )
-        }
-        "load_composer_draft" => {
+        }),
+        "load_composer_draft" => Box::pin(async move {
             let a: DraftArgs = parse(args)?;
             CommandOutput::json(
                 &client::load_composer_draft(&a.room_id, a.thread_root_event_id.as_deref(), a.slot)
                     .await?,
             )
-        }
-        "save_composer_draft" => {
+        }),
+        "save_composer_draft" => Box::pin(async move {
             let a: SaveDraftArgs = parse(args)?;
             client::save_composer_draft(
                 &a.location.room_id,
@@ -372,32 +378,32 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "room_event_preview" => {
+        }),
+        "room_event_preview" => Box::pin(async move {
             let a: RoomEventPreviewArgs = parse(args)?;
             CommandOutput::json(&client::room_event_preview(&a.room_id, &a.event_id).await?)
-        }
-        "retry_room_decryption" => {
+        }),
+        "retry_room_decryption" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::retry_room_decryption(&a.room_id).await.unit()
-        }
-        "timeline_load_previous" => {
+        }),
+        "timeline_load_previous" => Box::pin(async move {
             let a: TimelinePageArgs = parse(args)?;
             let reached_start =
                 client::load_previous_room_messages(a.timeline.target(), a.limit).await?;
             CommandOutput::json(&reached_start)
-        }
-        "timeline_fetch_reply_details" => {
+        }),
+        "timeline_fetch_reply_details" => Box::pin(async move {
             let a: RoomEventArgs = parse(args)?;
             let held = client::fetch_reply_details(a.timeline.target(), &a.event_id).await?;
             CommandOutput::json(&held)
-        }
-        "timeline_load_next" => {
+        }),
+        "timeline_load_next" => Box::pin(async move {
             let a: TimelinePageArgs = parse(args)?;
             let reached_end = client::load_next_room_messages(a.timeline.target(), a.limit).await?;
             CommandOutput::json(&reached_end)
-        }
-        "message_search" => {
+        }),
+        "message_search" => Box::pin(async move {
             let a: MessageSearchArgs = parse(args)?;
             let (messages, reached_start) = client::search_room_messages(
                 &a.room_id,
@@ -412,13 +418,13 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 messages,
                 reached_start,
             })
-        }
-        "message_search_cancel" => {
+        }),
+        "message_search_cancel" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::cancel_message_search(&a.room_id);
             unit()
-        }
-        "room_media_page" => {
+        }),
+        "room_media_page" => Box::pin(async move {
             let a: RoomMediaPageArgs = parse(args)?;
             let page = client::load_room_media_page(
                 &a.room_id,
@@ -431,15 +437,15 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 items: page.items,
                 reached_boundary: page.reached_boundary,
             })
-        }
-        "room_media_history" => {
+        }),
+        "room_media_history" => Box::pin(async move {
             let a: RoomMediaHistoryArgs = parse(args)?;
             let page =
                 client::load_room_media_history(&a.room_id, a.from.as_deref(), a.limit).await?;
             CommandOutput::json(&page)
-        }
+        }),
 
-        "message_image" => {
+        "message_image" => Box::pin(async move {
             let a: MessageImageArgs = parse(args)?;
             client::get_message_image(
                 &a.room_id,
@@ -452,14 +458,14 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .optional_bytes()
-        }
-        "mxc_image" => {
+        }),
+        "mxc_image" => Box::pin(async move {
             let a: MxcImageArgs = parse(args)?;
             client::get_mxc_image(&a.url, a.width, a.height, a.original, a.refetch)
                 .await
                 .optional_bytes()
-        }
-        "message_media_file" => {
+        }),
+        "message_media_file" => Box::pin(async move {
             let a: MessageMediaFileArgs = parse(args)?;
             let file = client::media_file(
                 &a.room_id,
@@ -470,13 +476,13 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await?;
             CommandOutput::json(&file)
-        }
-        "message_media_file_release" => {
+        }),
+        "message_media_file_release" => Box::pin(async move {
             let a: MessageMediaFileReleaseArgs = parse(args)?;
             client::release_media_file(a.lease);
             Ok(CommandOutput::default())
-        }
-        "message_file_download" => {
+        }),
+        "message_file_download" => Box::pin(async move {
             let a: MessageFileDownloadArgs = parse(args)?;
             let id = client::start_file_download(
                 &a.room_id,
@@ -487,22 +493,22 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await?;
             CommandOutput::json(&id)
-        }
-        "transfer_list" => CommandOutput::json(&client::list_transfers()?),
-        "transfer_cancel" => {
+        }),
+        "transfer_list" => Box::pin(async move { CommandOutput::json(&client::list_transfers()?) }),
+        "transfer_cancel" => Box::pin(async move {
             let a: TransferArgs = parse(args)?;
             CommandOutput::json(&client::cancel_transfer(&a.transfer_id).await?)
-        }
-        "transfer_retry" => {
+        }),
+        "transfer_retry" => Box::pin(async move {
             let a: TransferArgs = parse(args)?;
             client::retry_transfer(&a.transfer_id).await.unit()
-        }
-        "transfer_dismiss" => {
+        }),
+        "transfer_dismiss" => Box::pin(async move {
             let a: TransferArgs = parse(args)?;
             client::dismiss_transfer(&a.transfer_id).unit()
-        }
+        }),
 
-        "send_message" => {
+        "send_message" => Box::pin(async move {
             let a: SendMessageArgs = parse(args)?;
             client::send_room_message(
                 a.timeline.target(),
@@ -516,8 +522,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "send_image" => {
+        }),
+        "send_image" => Box::pin(async move {
             let a: SendImageArgs = parse(args)?;
             let caption = non_blank(a.caption);
             let source = match a.source_path {
@@ -558,8 +564,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "send_audio" => {
+        }),
+        "send_audio" => Box::pin(async move {
             let a: SendAudioArgs = parse(args)?;
             client::send_room_audio(
                 a.timeline.target(),
@@ -571,8 +577,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "send_file" => {
+        }),
+        "send_file" => Box::pin(async move {
             let a: SendFileArgs = parse(args)?;
             client::send_room_file(
                 a.timeline.target(),
@@ -585,8 +591,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "send_video" => {
+        }),
+        "send_video" => Box::pin(async move {
             let a: SendVideoArgs = parse(args)?;
             client::send_room_video(
                 a.timeline.target(),
@@ -610,8 +616,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "edit_message" => {
+        }),
+        "edit_message" => Box::pin(async move {
             let a: EditMessageArgs = parse(args)?;
             client::edit_room_message(
                 a.timeline.target(),
@@ -622,32 +628,32 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "delete_message" => {
+        }),
+        "delete_message" => Box::pin(async move {
             let a: RoomEventArgs = parse(args)?;
             client::delete_room_message(a.timeline.target(), &a.event_id)
                 .await
                 .unit()
-        }
-        "retry_message" => {
+        }),
+        "retry_message" => Box::pin(async move {
             let a: RoomTransactionArgs = parse(args)?;
             client::retry_room_message(a.timeline.target(), &a.transaction_id)
                 .await
                 .unit()
-        }
-        "discard_unsent_message" => {
+        }),
+        "discard_unsent_message" => Box::pin(async move {
             let a: RoomTransactionArgs = parse(args)?;
             client::discard_unsent_room_message(a.timeline.target(), &a.transaction_id)
                 .await
                 .unit()
-        }
-        "report_message" => {
+        }),
+        "report_message" => Box::pin(async move {
             let a: ReportMessageArgs = parse(args)?;
             client::report_room_message(&a.room_id, &a.event_id, a.reason)
                 .await
                 .unit()
-        }
-        "forward_messages" => {
+        }),
+        "forward_messages" => Box::pin(async move {
             let a: ForwardMessagesArgs = parse(args)?;
             let result = client::forward_room_messages(
                 client::TimelineTarget {
@@ -660,20 +666,20 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await?;
             CommandOutput::json(&result)
-        }
-        "pin_message" => {
+        }),
+        "pin_message" => Box::pin(async move {
             let a: RoomEventArgs = parse(args)?;
             client::pin_room_message(&a.timeline.room_id, &a.event_id)
                 .await
                 .unit()
-        }
-        "unpin_message" => {
+        }),
+        "unpin_message" => Box::pin(async move {
             let a: RoomEventArgs = parse(args)?;
             client::unpin_room_message(&a.timeline.room_id, &a.event_id)
                 .await
                 .unit()
-        }
-        "message_edit_history" => {
+        }),
+        "message_edit_history" => Box::pin(async move {
             let a: MessageEditHistoryArgs = parse(args)?;
             CommandOutput::json(
                 &client::message_edit_history(
@@ -683,23 +689,25 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 )
                 .await?,
             )
-        }
-        "pinned_messages" => {
+        }),
+        "pinned_messages" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_pinned_messages(&a.room_id).await?)
-        }
-        "typing_users" => {
+        }),
+        "typing_users" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_typing_users(&a.room_id))
+        }),
+        "all_typing_users" => {
+            Box::pin(async move { CommandOutput::json(&client::all_typing_users()) })
         }
-        "all_typing_users" => CommandOutput::json(&client::all_typing_users()),
-        "send_typing_notice" => {
+        "send_typing_notice" => Box::pin(async move {
             let a: SendTypingNoticeArgs = parse(args)?;
             client::send_typing_notice(&a.room_id, a.typing)
                 .await
                 .unit()
-        }
-        "toggle_reaction" => {
+        }),
+        "toggle_reaction" => Box::pin(async move {
             let a: ToggleReactionArgs = parse(args)?;
             let added = client::toggle_room_message_reaction(
                 a.timeline.target(),
@@ -709,40 +717,42 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await?;
             CommandOutput::json(&added)
+        }),
+        "recent_emoji" => {
+            Box::pin(async move { CommandOutput::json(&client::recent_emoji().await?) })
         }
-        "recent_emoji" => CommandOutput::json(&client::recent_emoji().await?),
-        "record_recent_emoji" => {
+        "record_recent_emoji" => Box::pin(async move {
             let a: EmojiListArgs = parse(args)?;
             client::record_recent_emoji(a.emoji).unit()
-        }
-        "image_packs" => {
+        }),
+        "image_packs" => Box::pin(async move {
             let a: OptionalRoomArgs = parse(args)?;
             CommandOutput::json(&client::image_packs(a.room_id.as_deref()).await?)
-        }
-        "send_sticker" => {
+        }),
+        "send_sticker" => Box::pin(async move {
             let a: SendStickerArgs = parse(args)?;
             client::send_sticker(a.timeline.target(), a.image, a.reply_to_event_id)
                 .await
                 .unit()
-        }
-        "add_image_to_user_pack" => {
+        }),
+        "add_image_to_user_pack" => Box::pin(async move {
             let a: AddImageToUserPackArgs = parse(args)?;
             let packs = client::add_image_to_user_pack(a.image, a.room_id.as_deref()).await?;
             CommandOutput::json(&packs)
-        }
-        "upload_image_to_user_pack" => {
+        }),
+        "upload_image_to_user_pack" => Box::pin(async move {
             let a: AddImageToUserPackArgs = parse(args)?;
             let packs =
                 client::upload_image_to_user_pack(a.image, payload, a.room_id.as_deref()).await?;
             CommandOutput::json(&packs)
-        }
-        "remove_image_from_user_pack" => {
+        }),
+        "remove_image_from_user_pack" => Box::pin(async move {
             let a: RemoveImageFromUserPackArgs = parse(args)?;
             let packs =
                 client::remove_image_from_user_pack(&a.shortcode, a.room_id.as_deref()).await?;
             CommandOutput::json(&packs)
-        }
-        "set_image_pack_enabled_globally" => {
+        }),
+        "set_image_pack_enabled_globally" => Box::pin(async move {
             let a: SetImagePackEnabledGloballyArgs = parse(args)?;
             let packs = client::set_image_pack_enabled_globally(
                 &a.pack_room_id,
@@ -752,8 +762,8 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await?;
             CommandOutput::json(&packs)
-        }
-        "send_poll" => {
+        }),
+        "send_poll" => Box::pin(async move {
             let a: SendPollArgs = parse(args)?;
             client::send_room_poll(
                 a.timeline.target(),
@@ -763,31 +773,31 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await
             .unit()
-        }
-        "end_poll" => {
+        }),
+        "end_poll" => Box::pin(async move {
             let a: PollArgs = parse(args)?;
             client::end_room_poll(a.timeline.target(), &a.poll_event_id)
                 .await
                 .unit()
-        }
-        "send_poll_vote" => {
+        }),
+        "send_poll_vote" => Box::pin(async move {
             let a: PollVoteArgs = parse(args)?;
             client::send_room_poll_vote(a.timeline.target(), &a.poll_event_id, a.answer_id)
                 .await
                 .unit()
-        }
+        }),
 
-        "discover_rooms" => {
+        "discover_rooms" => Box::pin(async move {
             let a: DiscoverRoomsArgs = parse(args)?;
             CommandOutput::json(
                 &client::discover_public_rooms(&a.homeserver, &a.query, a.spaces_only).await?,
             )
-        }
-        "lookup_room_address" => {
+        }),
+        "lookup_room_address" => Box::pin(async move {
             let a: LookupRoomAddressArgs = parse(args)?;
             CommandOutput::json(&client::lookup_room_address(&a.query, &a.via).await?)
-        }
-        "knock_discovered_room" => {
+        }),
+        "knock_discovered_room" => Box::pin(async move {
             let a: KnockRoomArgs = parse(args)?;
             CommandOutput::json(
                 &client::knock_discovered_room(
@@ -798,65 +808,67 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 )
                 .await?,
             )
-        }
-        "own_membership" => {
+        }),
+        "own_membership" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::own_membership(&a.room_id).await?)
-        }
-        "retract_knock" => {
+        }),
+        "retract_knock" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             client::retract_knock(&a.room_id).await.unit()
-        }
-        "join_discovered_room" => {
+        }),
+        "join_discovered_room" => Box::pin(async move {
             let a: JoinRoomArgs = parse(args)?;
             let room_id = client::join_discovered_room(&a.room_id_or_alias, &a.via).await?;
             CommandOutput::json(&room_id)
-        }
-        "upgrade_room" => {
+        }),
+        "upgrade_room" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::upgrade_room(&a.room_id).await?)
-        }
-        "join_successor_room" => {
+        }),
+        "join_successor_room" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::join_successor_room(&a.room_id).await?)
-        }
-        "room_permalink" => {
+        }),
+        "room_permalink" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_permalink(&a.room_id).await?)
-        }
-        "search_direct_chat_users" => {
+        }),
+        "search_direct_chat_users" => Box::pin(async move {
             let a: QueryArgs = parse(args)?;
             CommandOutput::json(&client::search_direct_chat_users(&a.query).await?)
-        }
-        "lookup_direct_chat_user" => {
+        }),
+        "lookup_direct_chat_user" => Box::pin(async move {
             let a: QueryArgs = parse(args)?;
             CommandOutput::json(&client::lookup_direct_chat_user(&a.query).await?)
-        }
+        }),
 
-        "space_list" => CommandOutput::json(&client::current_space_list().await?),
-        "open_space_room_list" => {
+        "space_list" => {
+            Box::pin(async move { CommandOutput::json(&client::current_space_list().await?) })
+        }
+        "open_space_room_list" => Box::pin(async move {
             let a: SpaceArgs = parse(args)?;
             CommandOutput::json(&client::open_space_room_list(&a.space_id).await?)
-        }
-        "paginate_space_room_list" => {
+        }),
+        "paginate_space_room_list" => Box::pin(async move {
             let a: SpaceArgs = parse(args)?;
             client::paginate_space_room_list(&a.space_id).await.unit()
-        }
-        "reload_space_room_list" => {
+        }),
+        "reload_space_room_list" => Box::pin(async move {
             let a: SpaceArgs = parse(args)?;
             client::reload_space_room_list(&a.space_id).await.unit()
-        }
-        "close_space_room_list" => {
+        }),
+        "close_space_room_list" => Box::pin(async move {
             let a: SpaceArgs = parse(args)?;
             client::close_space_room_list(&a.space_id);
             unit()
-        }
-        "join_space_room" => {
+        }),
+        "join_space_room" => Box::pin(async move {
             let a: JoinSpaceRoomArgs = parse(args)?;
             let outcome = client::join_space_room(&a.room_id, a.via, a.join_action).await?;
             CommandOutput::json(&outcome)
-        }
-        "create_space" => {
+        }),
+        "create_space" => Box::pin(async move {
             let a: CreateSpaceArgs = parse(args)?;
             let space_id = client::create_space(
                 a.name,
@@ -868,50 +880,56 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             )
             .await?;
             CommandOutput::json(&space_id)
-        }
-        "add_rooms_to_space" => {
+        }),
+        "add_rooms_to_space" => Box::pin(async move {
             let a: AddRoomsToSpaceArgs = parse(args)?;
             CommandOutput::json(&client::add_rooms_to_space(&a.space_id, a.room_ids).await?)
-        }
-        "leave_space_preview" => {
+        }),
+        "leave_space_preview" => Box::pin(async move {
             let a: SpaceArgs = parse(args)?;
             CommandOutput::json(&client::leave_space_preview(&a.space_id).await?)
-        }
-        "leave_space" => {
+        }),
+        "leave_space" => Box::pin(async move {
             let a: LeaveSpaceArgs = parse(args)?;
             client::leave_space(&a.space_id, a.room_ids).await.unit()
-        }
+        }),
 
-        "account_info" => CommandOutput::json(&client::current_account_info().await),
-        "cached_account_info" => CommandOutput::json(&client::cached_account_info().await),
-        "sync_state" => CommandOutput::json(&client::current_sync_state()),
-        "retry_sync_now" => {
+        "account_info" => {
+            Box::pin(async move { CommandOutput::json(&client::current_account_info().await) })
+        }
+        "cached_account_info" => {
+            Box::pin(async move { CommandOutput::json(&client::cached_account_info().await) })
+        }
+        "sync_state" => Box::pin(async move { CommandOutput::json(&client::current_sync_state()) }),
+        "retry_sync_now" => Box::pin(async move {
             client::retry_sync_now();
             unit()
+        }),
+        "ignored_users" => {
+            Box::pin(async move { CommandOutput::json(&client::ignored_users().await?) })
         }
-        "ignored_users" => CommandOutput::json(&client::ignored_users().await?),
-        "user_presence" => {
+        "user_presence" => Box::pin(async move {
             let a: UserArgs = parse(args)?;
             CommandOutput::json(&client::user_presence(a.user_id).await?)
-        }
-        "user_presences" => {
+        }),
+        "user_presences" => Box::pin(async move {
             let a: UserPresencesArgs = parse(args)?;
             CommandOutput::json(&client::user_presences(a.user_ids).await?)
-        }
-        "set_hide_unknown_events" => {
+        }),
+        "set_hide_unknown_events" => Box::pin(async move {
             let a: HideUnknownEventsArgs = parse(args)?;
             client::set_hide_unknown_events(a.hide).await;
             unit()
-        }
-        "set_own_presence" => {
+        }),
+        "set_own_presence" => Box::pin(async move {
             let a: SetOwnPresenceArgs = parse(args)?;
             client::set_own_presence(a.presence).await.unit()
-        }
-        "set_user_ignored" => {
+        }),
+        "set_user_ignored" => Box::pin(async move {
             let a: SetUserIgnoredArgs = parse(args)?;
             client::set_user_ignored(&a.user_id, a.ignored).await.unit()
-        }
-        "update_account_profile" => {
+        }),
+        "update_account_profile" => Box::pin(async move {
             let a: UpdateAccountProfileArgs = parse(args)?;
             let avatar = match a.avatar {
                 AvatarChangeArgs::Keep => client::AvatarChange::Keep,
@@ -923,19 +941,19 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             };
             let profile = client::update_account_profile(a.display_name, avatar).await?;
             CommandOutput::json(&profile)
-        }
-        "change_password" => {
+        }),
+        "change_password" => Box::pin(async move {
             let a: ChangePasswordArgs = parse(args)?;
             client::change_password(a.current_password, a.new_password)
                 .await
                 .unit()
-        }
-        "deactivate_account" => {
+        }),
+        "deactivate_account" => Box::pin(async move {
             let a: DeactivateAccountArgs = parse(args)?;
             client::deactivate_account(a.password).await.unit()
-        }
+        }),
 
-        "set_pusher" => {
+        "set_pusher" => Box::pin(async move {
             let a: SetPusherArgs = parse(args)?;
             client::set_pusher(client::SetPusherRequest {
                 pushkey: a.pushkey,
@@ -947,103 +965,119 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             })
             .await
             .unit()
-        }
-        "delete_pusher" => {
+        }),
+        "delete_pusher" => Box::pin(async move {
             let a: DeletePusherArgs = parse(args)?;
             client::delete_pusher(a.pushkey, a.app_id).await.unit()
-        }
+        }),
 
-        "list_devices" => CommandOutput::json(&client::list_devices().await?),
-        "rename_device" => {
+        "list_devices" => {
+            Box::pin(async move { CommandOutput::json(&client::list_devices().await?) })
+        }
+        "rename_device" => Box::pin(async move {
             let a: RenameDeviceArgs = parse(args)?;
             client::rename_device(&a.device_id, &a.display_name)
                 .await
                 .unit()
-        }
-        "delete_device" => {
+        }),
+        "delete_device" => Box::pin(async move {
             let a: DeleteDeviceArgs = parse(args)?;
             CommandOutput::json(&client::delete_device(&a.device_id, a.password).await?)
-        }
+        }),
 
-        "verification_status" => CommandOutput::json(&client::current_verification_status().await),
-        "user_verification_status" => {
+        "verification_status" => {
+            Box::pin(
+                async move { CommandOutput::json(&client::current_verification_status().await) },
+            )
+        }
+        "user_verification_status" => Box::pin(async move {
             let a: UserArgs = parse(args)?;
             CommandOutput::json(&client::user_verification_status(a.user_id).await)
-        }
-        "room_identity_warnings" => {
+        }),
+        "room_identity_warnings" => Box::pin(async move {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_identity_warnings(&a.room_id)?)
-        }
-        "acknowledge_identity_change" => {
+        }),
+        "acknowledge_identity_change" => Box::pin(async move {
             let a: UserArgs = parse(args)?;
             client::acknowledge_identity_change(&a.user_id).await.unit()
-        }
-        "recover_with_key" => {
+        }),
+        "recover_with_key" => Box::pin(async move {
             let a: RecoverWithKeyArgs = parse(args)?;
             client::recover_with_key(a.recovery_key).await.unit()
+        }),
+        "enable_backup" => {
+            Box::pin(async move { CommandOutput::json(&client::enable_backup().await?) })
         }
-        "enable_backup" => CommandOutput::json(&client::enable_backup().await?),
-        "reset_backup" => CommandOutput::json(&client::reset_backup().await?),
-        "start_identity_reset" => CommandOutput::json(&client::start_identity_reset().await?),
-        "submit_identity_reset_password" => {
+        "reset_backup" => {
+            Box::pin(async move { CommandOutput::json(&client::reset_backup().await?) })
+        }
+        "start_identity_reset" => {
+            Box::pin(async move { CommandOutput::json(&client::start_identity_reset().await?) })
+        }
+        "submit_identity_reset_password" => Box::pin(async move {
             let a: IdentityResetPasswordArgs = parse(args)?;
             CommandOutput::json(&client::submit_identity_reset_password(a.password).await?)
-        }
+        }),
         "await_identity_reset_approval" => {
-            CommandOutput::json(&client::await_identity_reset_approval().await?)
+            Box::pin(
+                async move { CommandOutput::json(&client::await_identity_reset_approval().await?) },
+            )
         }
-        "retry_identity_reset_approval" => {
+        "retry_identity_reset_approval" => Box::pin(async move {
             client::retry_identity_reset_approval();
             unit()
-        }
-        "cancel_identity_reset" => {
+        }),
+        "cancel_identity_reset" => Box::pin(async move {
             client::cancel_identity_reset().await;
             unit()
-        }
-        "start_sas_verification" => {
+        }),
+        "start_sas_verification" => Box::pin(async move {
             let a: DeviceArgs = parse(args)?;
             CommandOutput::json(&client::start_sas_verification(a.device_id).await?)
-        }
-        "start_user_verification" => {
+        }),
+        "start_user_verification" => Box::pin(async move {
             let a: UserArgs = parse(args)?;
             CommandOutput::json(&client::start_user_verification(a.user_id).await?)
-        }
-        "accept_sas_verification" => {
+        }),
+        "accept_sas_verification" => Box::pin(async move {
             let a: VerificationFlowArgs = parse(args)?;
             client::accept_sas_verification(a.user_id, a.flow_id)
                 .await
                 .unit()
-        }
-        "start_sas_comparison" => {
+        }),
+        "start_sas_comparison" => Box::pin(async move {
             let a: VerificationFlowArgs = parse(args)?;
             client::start_sas_comparison(a.user_id, a.flow_id)
                 .await
                 .unit()
-        }
-        "confirm_sas_verification" => {
+        }),
+        "confirm_sas_verification" => Box::pin(async move {
             let a: VerificationFlowArgs = parse(args)?;
             client::confirm_sas_verification(a.user_id, a.flow_id)
                 .await
                 .unit()
-        }
-        "mismatch_sas_verification" => {
+        }),
+        "mismatch_sas_verification" => Box::pin(async move {
             let a: VerificationFlowArgs = parse(args)?;
             client::mismatch_sas_verification(a.user_id, a.flow_id)
                 .await
                 .unit()
-        }
-        "cancel_sas_verification" => {
+        }),
+        "cancel_sas_verification" => Box::pin(async move {
             let a: VerificationFlowArgs = parse(args)?;
             client::cancel_sas_verification(a.user_id, a.flow_id).await;
             unit()
-        }
-        "dismiss_sas_verification" => {
+        }),
+        "dismiss_sas_verification" => Box::pin(async move {
             let a: VerificationFlowArgs = parse(args)?;
             client::dismiss_sas_verification(a.user_id, a.flow_id).await;
             unit()
-        }
+        }),
 
-        other => Err(HubError::invalid(format!("Unknown command: {other}"))),
+        other => {
+            Box::pin(async move { Err(HubError::invalid(format!("Unknown command: {other}"))) })
+        }
     }
 }
 

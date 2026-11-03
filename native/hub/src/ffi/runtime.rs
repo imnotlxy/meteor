@@ -96,9 +96,14 @@ pub(crate) fn issuing_port_generation() -> Option<u32> {
 
 fn ensure_runtime() {
     let mut runtime = lock_ignoring_poison(&RUNTIME);
-    if runtime.is_some() {
-        return;
+    if runtime.is_none() {
+        *runtime = start_hub_runtime();
     }
+}
+
+/// Starts a current-thread runtime on its own hub thread, running until the
+/// process ends.
+pub(super) fn start_hub_runtime() -> Option<Handle> {
     let (handle_tx, handle_rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("meteor-hub".to_owned())
@@ -110,9 +115,7 @@ fn ensure_runtime() {
             rt.block_on(std::future::pending::<()>());
         })
         .ok();
-    if let Ok(handle) = handle_rx.recv() {
-        runtime.replace(handle);
-    }
+    handle_rx.recv().ok()
 }
 
 /// Handle of the hub runtime, if it has been started by `meteor_init`.

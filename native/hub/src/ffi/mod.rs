@@ -12,6 +12,8 @@
 mod commands;
 pub mod events;
 pub(crate) mod runtime;
+#[cfg(test)]
+mod stack_tests;
 
 use crate::client::timeline_snapshot::{self, TimelineSnapshot};
 use allo_isolate::ffi::DartPostCObjectFnType;
@@ -75,18 +77,26 @@ pub unsafe extern "C" fn meteor_command(
         return;
     };
     let payload = unsafe { bytes_arg(payload, payload_len) };
+    let command = issued_command(name, args, payload);
+    runtime::spawn_command(request_id, async move {
+        runtime::post_command_result(request_id, command.await);
+    });
+}
+
+/// Runs a command as issued now, by the current session and isolate.
+fn issued_command(
+    name: String,
+    args: String,
+    payload: Vec<u8>,
+) -> impl Future<Output = Result<runtime::CommandOutput, crate::error::HubError>> + Send {
     let session = crate::client::current_session();
     let port = runtime::port_generation();
-    runtime::spawn_command(
-        request_id,
-        runtime::run_in_port_generation(
-            port,
-            crate::client::run_in_session(session, async move {
-                let result = commands::dispatch(&name, &args, payload).await;
-                runtime::post_command_result(request_id, result);
-            }),
-        ),
-    );
+    runtime::run_in_port_generation(
+        port,
+        crate::client::run_in_session(session, async move {
+            commands::dispatch(&name, &args, payload).await
+        }),
+    )
 }
 
 /// Acquires the current snapshot for a room, or null if none is published.
