@@ -6,7 +6,7 @@
 //! tests hold for any way of rebuilding it.
 
 use crate::client::{
-    messages::send_room_message,
+    messages::{OutgoingText, send_room_message},
     session::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests, run_in_session},
     slow_event_store::SlowEventLookup,
     sync::announce_sync_recovery_for_tests,
@@ -508,9 +508,7 @@ async fn sending_while_the_history_loads_back_shows_the_echo_at_once() {
         Duration::from_secs(5),
         send_room_message(
             TimelineTarget::room(ROOM),
-            "Sent while catching up".to_owned(),
-            None,
-            Vec::new(),
+            OutgoingText::plain("Sent while catching up"),
             None,
         ),
     )

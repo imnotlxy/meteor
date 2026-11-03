@@ -311,6 +311,37 @@ void main() {
     expect(native.draftIn('message')?['plainText'], 'first\nsecond');
   });
 
+  testWidgets('/me sends the rest as an emote, also as a reply', (
+    tester,
+  ) async {
+    final native = _FakeNative();
+    await _openRoom(tester, native);
+
+    await tester.longPress(find.textContaining('hello').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reply'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_composer, '/me waves');
+    await tester.pump();
+    await _submit(tester);
+
+    final args = native.lastArgs['send_message'];
+    expect(args?['body'], 'waves');
+    expect(args?['isEmote'], isTrue);
+    expect(args?['replyToEventId'], isNotNull);
+
+    await tester.enterText(_composer, '/me');
+    await tester.pump();
+    await _submit(tester);
+    expect(native.lastArgs['send_message']?['body'], '/me');
+    expect(native.lastArgs['send_message']?['isEmote'], isFalse);
+
+    for (final call in native.sendCalls) {
+      call.complete();
+    }
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('starting and cancelling an edit brings the half-written '
       'message back', (tester) async {
     final native = _FakeNative();

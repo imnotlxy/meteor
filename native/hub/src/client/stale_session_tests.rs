@@ -3,7 +3,7 @@
 
 use super::{
     account::deactivate_account,
-    messages::send_room_message,
+    messages::{OutgoingText, send_room_message},
     rooms::leave_joined_room,
     session::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests, run_in_session},
     test_homeserver::{RECORDED_ROOM_ID, Requests, recorded_client},
@@ -70,9 +70,7 @@ async fn a_message_of_a_replaced_session_is_not_sent_through_the_next_accounts_t
         issued,
         send_room_message(
             TimelineTarget::room(RECORDED_ROOM_ID),
-            "meant for the previous account".to_owned(),
-            None,
-            Vec::new(),
+            OutgoingText::plain("meant for the previous account"),
             None,
         ),
     )

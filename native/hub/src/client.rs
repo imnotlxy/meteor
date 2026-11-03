@@ -107,9 +107,9 @@ pub use media::{get_account_avatar, get_message_image, get_mxc_image, get_room_a
 pub use media_cache::{media_file, release_media_file, void_media_leases_of_earlier_isolates};
 pub use media_download::start_file_download;
 pub use messages::{
-    AttachmentBytes, ImageAttachment, SpoilerImage, VideoAttachment, VideoThumbnailFile,
-    delete_room_message, discard_unsent_room_message, edit_room_message, end_room_poll,
-    forward_room_messages, report_room_message, retry_room_message, send_room_audio,
+    AttachmentBytes, ImageAttachment, OutgoingText, SpoilerImage, VideoAttachment,
+    VideoThumbnailFile, delete_room_message, discard_unsent_room_message, edit_room_message,
+    end_room_poll, forward_room_messages, report_room_message, retry_room_message, send_room_audio,
     send_room_file, send_room_image, send_room_message, send_room_poll, send_room_poll_vote,
     send_room_spoiler_image, send_room_video, toggle_room_message_reaction,
 };

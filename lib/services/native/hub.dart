@@ -760,6 +760,7 @@ abstract final class Hub {
 
   // Messages
 
+  /// Sends an `m.text`, or an `m.emote` when [isEmote].
   static Future<void> sendMessage({
     required String roomId,
     String? threadRootEventId,
@@ -767,6 +768,7 @@ abstract final class Hub {
     String? formattedBody,
     List<String> mentions = const [],
     String? replyToEventId,
+    bool isEmote = false,
   }) => _call('send_message', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
@@ -774,6 +776,7 @@ abstract final class Hub {
     'formattedBody': formattedBody,
     'mentions': mentions,
     'replyToEventId': replyToEventId,
+    'isEmote': isEmote,
   });
 
   /// Sends the image at [sourcePath], which Rust reads itself, or [bytes] for

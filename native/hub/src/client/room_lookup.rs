@@ -56,7 +56,7 @@ mod tests {
     use crate::{
         client::{
             media::get_room_avatar,
-            messages::send_room_message,
+            messages::{OutgoingText, send_room_message},
             rooms::{set_room_direct, set_room_pinned},
             session::{MAIN_SESSION_TESTS, replace_client_for_tests},
             test_homeserver::routed_client,
@@ -104,9 +104,7 @@ mod tests {
         let avatar = get_room_avatar(MISSING, "mxc://localhost/avatar", 32, 32).await;
         let sent = send_room_message(
             TimelineTarget::room(MISSING),
-            "hello".to_owned(),
-            None,
-            Vec::new(),
+            OutgoingText::plain("hello"),
             None,
         )
         .await;

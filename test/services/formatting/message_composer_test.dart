@@ -6,6 +6,31 @@ import 'package:meteor/services/formatting/message_html.dart';
 const bob = MentionTarget(userId: '@bob:localhost', displayName: 'Bob');
 
 void main() {
+  group('/me', () {
+    test('keeps the action with its formatting and mentions', () {
+      final input = FormattedText('/me  waves at @Bob **hard**', [
+        const FormatSpan(TextFormat.italic, 5, 10),
+      ]);
+      final action = emoteCommandText(input);
+      expect(action?.text, 'waves at @Bob **hard**');
+      expect(action?.spans, [const FormatSpan(TextFormat.italic, 0, 5)]);
+
+      final message = composeMessage(action!, mentions: [bob], markdown: true);
+      expect(message.body, 'waves at Bob **hard**');
+      expect(message.formattedBody, contains('<em>waves</em>'));
+      expect(message.formattedBody, contains('<strong>hard</strong>'));
+      expect(message.mentionUserIds, ['@bob:localhost']);
+    });
+
+    test('only a leading /me followed by text is a command', () {
+      expect(emoteCommandText(FormattedText('/me')), isNull);
+      expect(emoteCommandText(FormattedText('/me   ')), isNull);
+      expect(emoteCommandText(FormattedText('/meow')), isNull);
+      expect(emoteCommandText(FormattedText('say /me hi')), isNull);
+      expect(emoteCommandText(FormattedText('/me\nwaves'))?.text, 'waves');
+    });
+  });
+
   group('rich text', () {
     test('unformatted text is sent as plain text only', () {
       final message = composeMessage(FormattedText('  just text \n'));

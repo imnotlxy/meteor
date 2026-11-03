@@ -82,6 +82,17 @@ ComposedMessage composeMessage(
   );
 }
 
+final RegExp _emoteCommand = RegExp(r'^\s*/me\s+');
+
+/// The text after a leading `/me`, which goes out as an `m.emote`, or null
+/// when [input] is no such command. A bare `/me` is sent as typed.
+FormattedText? emoteCommandText(FormattedText input) {
+  final command = _emoteCommand.firstMatch(input.text);
+  if (command == null) return null;
+  final action = input.replaceRange(0, command.end, '').trimmed();
+  return action.text.isEmpty ? null : action;
+}
+
 /// Converts Markdown [source] to Matrix HTML, or null when it contains no
 /// Markdown and should go out as plain text.
 String? markdownToHtml(String source) {

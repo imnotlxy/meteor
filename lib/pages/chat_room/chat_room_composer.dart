@@ -462,9 +462,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
   }
 
-  ComposedMessage _composeMessage() {
+  ComposedMessage _composeMessage([FormattedText? text]) {
     return composeMessage(
-      _textController.formattedText,
+      text ?? _textController.formattedText,
       mentions: _mentionEntries,
       emoticonUrlsByShortcode: _emoticonUrlsByShortcode(),
       markdown: AppSettingsScope.of(context).treatMessagesAsMarkdown,
@@ -492,7 +492,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
 
     _returnToLive();
-    final processed = _composeMessage();
+    final emote = emoteCommandText(_textController.formattedText);
+    final processed = _composeMessage(emote);
     final replyToEventId = _replyingToMessage?.eventId;
     unawaited(
       _sendComposerContent(() async {
@@ -503,6 +504,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
           formattedBody: processed.formattedBody,
           mentions: processed.mentionUserIds,
           replyToEventId: replyToEventId,
+          isEmote: emote != null,
         );
         EmojiPreferences.instance.recordMessage(rawText);
       }, context.l10n.chatRoomSendMessageFailed),

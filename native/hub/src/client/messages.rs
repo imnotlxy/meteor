@@ -60,16 +60,34 @@ use std::{
     time::Duration,
 };
 
+/// A message the composer sends.
+pub struct OutgoingText {
+    pub body: String,
+    pub formatted_body: Option<String>,
+    pub mentions: Vec<String>,
+    pub is_emote: bool,
+}
+
+#[cfg(test)]
+impl OutgoingText {
+    pub(crate) fn plain(body: impl Into<String>) -> Self {
+        Self {
+            body: body.into(),
+            formatted_body: None,
+            mentions: Vec::new(),
+            is_emote: false,
+        }
+    }
+}
+
 pub async fn send_room_message(
     target: TimelineTarget<'_>,
-    body: String,
-    formatted_body: Option<String>,
-    mentions: Vec<String>,
+    text: OutgoingText,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let reply_to_event_id = parse_optional_reply_to_event_id(reply_to_event_id)?;
     let room_timeline = ensure_timeline(target).await?;
-    let content = build_message_content(&body, formatted_body, &mentions);
+    let content = build_message_content(text);
     let sent = match reply_to_event_id {
         Some(reply_to_event_id) => {
             let content: RoomMessageEventContentWithoutRelation = content.into();
@@ -87,14 +105,18 @@ pub async fn send_room_message(
     sent.map_err(|error| HubError::sdk("Failed to send message", &error))
 }
 
-fn build_message_content(
-    body: &str,
-    formatted_body: Option<String>,
-    mentions: &[String],
-) -> RoomMessageEventContent {
-    let mut content = match formatted_body {
-        Some(html) => RoomMessageEventContent::text_html(body, html),
-        None => RoomMessageEventContent::text_plain(body),
+fn build_message_content(text: OutgoingText) -> RoomMessageEventContent {
+    let OutgoingText {
+        body,
+        formatted_body,
+        mentions,
+        is_emote,
+    } = text;
+    let mut content = match (formatted_body, is_emote) {
+        (Some(html), false) => RoomMessageEventContent::text_html(body, html),
+        (None, false) => RoomMessageEventContent::text_plain(body),
+        (Some(html), true) => RoomMessageEventContent::emote_html(body, html),
+        (None, true) => RoomMessageEventContent::emote_plain(body),
     };
     if !mentions.is_empty() {
         let user_ids = mentions
@@ -1524,6 +1546,43 @@ mod tests {
     }
 
     #[test]
+    fn emotes_go_out_as_m_emote_with_their_html_and_mentions() {
+        let content = build_message_content(OutgoingText {
+            body: "waves at Bob".to_owned(),
+            formatted_body: Some(
+                "waves at <a href=\"https://matrix.to/#/@bob:localhost\">Bob</a>".to_owned(),
+            ),
+            mentions: vec!["@bob:localhost".to_owned()],
+            is_emote: true,
+        });
+        let MessageType::Emote(emote) = &content.msgtype else {
+            panic!("expected an emote: {:?}", content.msgtype);
+        };
+        assert_eq!(emote.body, "waves at Bob");
+        assert!(
+            emote
+                .formatted
+                .as_ref()
+                .is_some_and(|formatted| formatted.body.contains("matrix.to"))
+        );
+        assert!(
+            content
+                .mentions
+                .is_some_and(|mentions| mentions.user_ids.len() == 1)
+        );
+
+        let plain = build_message_content(OutgoingText {
+            is_emote: true,
+            ..OutgoingText::plain("shrugs")
+        });
+        assert!(matches!(plain.msgtype, MessageType::Emote(emote) if emote.formatted.is_none()));
+        assert!(matches!(
+            build_message_content(OutgoingText::plain("hi")).msgtype,
+            MessageType::Text(_)
+        ));
+    }
+
+    #[test]
     fn attachments_reply_like_the_timeline_would() {
         let root = matrix_sdk::ruma::owned_event_id!("$root:example.org");
         let reply = matrix_sdk::ruma::owned_event_id!("$reply:example.org");
@@ -1593,7 +1652,7 @@ mod tests {
         let invalid_reply = || Some("not an event id".to_owned());
 
         let message =
-            send_room_message(main_timeline(), "hi".into(), None, vec![], invalid_reply()).await;
+            send_room_message(main_timeline(), OutgoingText::plain("hi"), invalid_reply()).await;
         let image = send_room_image(
             main_timeline(),
             test_image(),

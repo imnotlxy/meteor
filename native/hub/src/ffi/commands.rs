@@ -484,9 +484,12 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: SendMessageArgs = parse(args)?;
             client::send_room_message(
                 a.timeline.target(),
-                a.body,
-                a.formatted_body,
-                a.mentions,
+                client::OutgoingText {
+                    body: a.body,
+                    formatted_body: a.formatted_body,
+                    mentions: a.mentions,
+                    is_emote: a.is_emote,
+                },
                 a.reply_to_event_id,
             )
             .await
@@ -1663,6 +1666,9 @@ struct SendMessageArgs {
     formatted_body: Option<String>,
     mentions: Vec<String>,
     reply_to_event_id: Option<String>,
+    /// Sends an `m.emote`, which the composer's `/me` asks for.
+    #[serde(default)]
+    is_emote: bool,
 }
 
 #[derive(Deserialize)]
