@@ -289,6 +289,11 @@ pub(super) async fn track_timeline(
                     if pause_change.is_err() {
                         break;
                     }
+                    // Every room's queue reports here; only this room's
+                    // pause changes what this timeline shows.
+                    if is_send_queue_paused(&stream_room) == send_queue_paused {
+                        continue;
+                    }
                     Vec::new()
                 }
                 () = poll_watch.changed() => Vec::new(),
