@@ -16,6 +16,10 @@ void main() {
         'count': 2,
         'isMe': true,
         'isHighlighted': false,
+        'senders': [
+          {'userId': '@me:localhost', 'timestamp': 2000, 'isMe': true},
+          {'userId': '@other:localhost', 'timestamp': 1000, 'isMe': false},
+        ],
       });
 
       expect(reaction.isImage, isTrue);
@@ -23,6 +27,19 @@ void main() {
       expect(reaction.label(l10n), ':party:');
       expect(reaction.count, 2);
       expect(reaction.isMe, isTrue);
+      expect(
+        [
+          for (final sender in reaction.senders)
+            (sender.userId, sender.timestamp.millisecondsSinceEpoch),
+        ],
+        [('@me:localhost', 2000), ('@other:localhost', 1000)],
+        reason: 'keeps the own-first order Rust sends',
+      );
+      expect(
+        identical(reaction.senders, reaction.senders),
+        isTrue,
+        reason: 'reading the senders copies nothing',
+      );
     });
 
     test('treats a missing shortcode as absent', () {
@@ -31,6 +48,7 @@ void main() {
         'count': 1,
         'isMe': false,
         'isHighlighted': false,
+        'senders': [],
       });
 
       expect(reaction.shortcode, isNull);

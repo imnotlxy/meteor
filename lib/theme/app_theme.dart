@@ -150,7 +150,13 @@ ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
         color: colorScheme.inverseSurface,
         borderRadius: const BorderRadius.all(Radius.circular(8)),
       ),
-      textStyle: TextStyle(color: colorScheme.onInverseSurface),
+      // A theme text style replaces the tooltip's default one, which would
+      // otherwise carry the theme's fonts, e.g. the emoji fallback on Linux.
+      textStyle: TextStyle(
+        color: colorScheme.onInverseSurface,
+        fontFamily: appFonts.text,
+        fontFamilyFallback: appFonts.fontFamilyFallback,
+      ),
     ),
   );
 }

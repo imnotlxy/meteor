@@ -112,7 +112,11 @@ mod tests {
             "content": { "msgtype": "org.example.weather", "body": "Sunny" },
         });
         let client = synced_client(
-            vec![text_event("$before", "Before", 1), weather, text_event("$after", "After", 3)],
+            vec![
+                text_event("$before", "Before", 1),
+                weather,
+                text_event("$after", "After", 3),
+            ],
             || json!({ "chunk": [], "start": "p0" }),
         )
         .await;

@@ -1398,5 +1398,12 @@
   "roomUpgradeVersions": "房间版本 {current} → {target}",
   "roomUpgradeDescription": "将创建一个新房间，并沿用此房间的名称、主题、头像、别名和权限设置；此房间随即关闭，任何人都不能再在这里发消息。成员不会被自动迁移：每个人都需要自己加入新房间，此房间会引导他们前往。历史消息留在此房间，仍可从新房间打开查看。此操作无法撤销。",
   "roomUpgradeConfirm": "升级",
-  "roomUpgradeFailed": "无法升级房间"
+  "roomUpgradeFailed": "无法升级房间",
+  "messageReactionNameSeparator": "、",
+  "messageReactionNamesAndMore": "{names}和另外 {count} 人",
+  "messageReactionSendersTooltip": "{names}用 {reaction} 回应了",
+  "messageReactionChipLabel": "{reaction}，{count} 个回应：{names}",
+  "messageReactionShowSenders": "显示回应的人",
+  "messageReactions": "表情回应",
+  "messageReactionTab": "{reaction}，{count}"
 }

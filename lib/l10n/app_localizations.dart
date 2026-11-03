@@ -8540,6 +8540,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not upgrade the room'**
   String get roomUpgradeFailed;
+
+  /// Separator between the names of people who reacted to a message.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get messageReactionNameSeparator;
+
+  /// A shortened list of people who reacted, followed by how many are left out.
+  ///
+  /// In en, this message translates to:
+  /// **'{names} and {count} more'**
+  String messageReactionNamesAndMore(String names, int count);
+
+  /// Shown when hovering a reaction under a message.
+  ///
+  /// In en, this message translates to:
+  /// **'{names} reacted with {reaction}'**
+  String messageReactionSendersTooltip(String names, String reaction);
+
+  /// Accessibility label of a reaction under a message.
+  ///
+  /// In en, this message translates to:
+  /// **'{reaction}, {count, plural, =1{1 reaction} other{{count} reactions}}: {names}'**
+  String messageReactionChipLabel(String reaction, int count, String names);
+
+  /// Accessibility hint for long-pressing a reaction under a message.
+  ///
+  /// In en, this message translates to:
+  /// **'Show who reacted'**
+  String get messageReactionShowSenders;
+
+  /// Title of the sheet listing who reacted to a message.
+  ///
+  /// In en, this message translates to:
+  /// **'Reactions'**
+  String get messageReactions;
+
+  /// Accessibility label of a tab of one reaction in the reactions sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'{reaction}, {count}'**
+  String messageReactionTab(String reaction, int count);
 }
 
 class _AppLocalizationsDelegate

@@ -3606,5 +3606,68 @@
   "@roomUpgradeVersions": {"placeholders": {"current": {"type": "String"}, "target": {"type": "String"}}},
   "roomUpgradeDescription": "A new room is created with the same name, topic, avatar, aliases and permissions, and this room is closed: no one can send messages here any more. Members are not moved: each of them has to join the new room, which this room points them to. Its history stays here and can still be opened from the new room. This cannot be undone.",
   "roomUpgradeConfirm": "Upgrade",
-  "roomUpgradeFailed": "Could not upgrade the room"
+  "roomUpgradeFailed": "Could not upgrade the room",
+  "messageReactionNameSeparator": ", ",
+  "@messageReactionNameSeparator": {
+    "description": "Separator between the names of people who reacted to a message."
+  },
+  "messageReactionNamesAndMore": "{names} and {count} more",
+  "@messageReactionNamesAndMore": {
+    "description": "A shortened list of people who reacted, followed by how many are left out.",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "messageReactionSendersTooltip": "{names} reacted with {reaction}",
+  "@messageReactionSendersTooltip": {
+    "description": "Shown when hovering a reaction under a message.",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      },
+      "reaction": {
+        "type": "String"
+      }
+    }
+  },
+  "messageReactionChipLabel": "{reaction}, {count, plural, =1{1 reaction} other{{count} reactions}}: {names}",
+  "@messageReactionChipLabel": {
+    "description": "Accessibility label of a reaction under a message.",
+    "placeholders": {
+      "reaction": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "messageReactionShowSenders": "Show who reacted",
+  "@messageReactionShowSenders": {
+    "description": "Accessibility hint for long-pressing a reaction under a message."
+  },
+  "messageReactions": "Reactions",
+  "@messageReactions": {
+    "description": "Title of the sheet listing who reacted to a message."
+  },
+  "messageReactionTab": "{reaction}, {count}",
+  "@messageReactionTab": {
+    "description": "Accessibility label of a tab of one reaction in the reactions sheet.",
+    "placeholders": {
+      "reaction": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

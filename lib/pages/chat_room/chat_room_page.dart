@@ -81,6 +81,7 @@ import 'package:meteor/services/own_membership.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/playback_problem.dart';
+import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/typing_notice_sender.dart';
@@ -120,6 +121,7 @@ part 'history_extent_estimator.dart';
 part 'message_bubble.dart';
 part 'message_large_emoji.dart';
 part 'message_reactions.dart';
+part 'message_reaction_senders.dart';
 part 'message_bubble_footer.dart';
 part 'message_edit_history.dart';
 part 'message_read_receipts.dart';
@@ -436,6 +438,15 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   List<RoomMember> _roomMembers = [];
   Future<void>? _roomMembersLoad;
+
+  /// Who reacted is named from these, not [_roomMembers], whose full load
+  /// is slow in big rooms.
+  late final RoomMemberProfileStore _memberProfiles =
+      RoomMemberProfileStore.acquire(widget.roomId);
+
+  /// Bumped after every snapshot that changed [_messages], for what follows
+  /// one message outside the list, like the open list of who reacted.
+  final ValueNotifier<int> _timelineChanges = ValueNotifier(0);
   @override
   bool _roomMembersLoaded = false;
 
@@ -565,6 +576,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
+    _memberProfiles.release();
+    _timelineChanges.dispose();
     _MessageAudioPlaybackController.instance.stopForRoom(widget.roomId);
     _detachDrafts();
     _detachTimeline();
@@ -615,6 +628,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   @override
+  void _onMessagesApplied() {
+    _requestRoomMembersForReadReceipts();
+    _timelineChanges.value++;
+  }
+
   void _requestRoomMembersForReadReceipts() {
     if (_roomMembersLoaded ||
         _roomMembersLoad != null ||
@@ -643,6 +661,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _roomMembersLoaded = true;
         _roomMembersRevision++;
       });
+      _memberProfiles.addMembers(members);
     } on HubException {
       // Read receipts and mentions degrade gracefully without members; the
       // next request for them tries again.
@@ -1043,46 +1062,51 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                             maintainSize: true,
                             child: NotificationListener<ScrollNotification>(
                               onNotification: _handleReadingScroll,
-                              child: _MessageList(
-                                key: _messageListKey,
-                                unreadDividerMessageId: _unreadDividerMessageId,
-                                messages: _messages,
-                                replyTargets: _timelineMessages,
-                                extentRevision: _messageExtentRevision,
-                                messageRevision: _messageDataRevision,
-                                readReceiptsByMessageId:
-                                    _readReceiptsByMessageId(),
-                                typingUsers: _typingUsers,
-                                scrollController: _scrollController,
-                                history: (
-                                  isLoading:
-                                      _pagination.isLoadingPreviousMessages,
-                                  hasMore: _pagination.hasMorePreviousMessages,
-                                  hasFailed:
-                                      _pagination.hasPreviousMessagesLoadFailed,
-                                  onRetry: _pagination.retryPreviousMessages,
-                                  onOpenPredecessor: switch (_predecessor) {
-                                    final predecessor? when !_isThread =>
-                                      () => _openPredecessor(predecessor),
-                                    _ => null,
-                                  },
+                              child: _MemberProfilesScope(
+                                notifier: _memberProfiles,
+                                child: _MessageList(
+                                  key: _messageListKey,
+                                  unreadDividerMessageId:
+                                      _unreadDividerMessageId,
+                                  messages: _messages,
+                                  replyTargets: _timelineMessages,
+                                  extentRevision: _messageExtentRevision,
+                                  messageRevision: _messageDataRevision,
+                                  readReceiptsByMessageId:
+                                      _readReceiptsByMessageId(),
+                                  typingUsers: _typingUsers,
+                                  scrollController: _scrollController,
+                                  history: (
+                                    isLoading:
+                                        _pagination.isLoadingPreviousMessages,
+                                    hasMore:
+                                        _pagination.hasMorePreviousMessages,
+                                    hasFailed: _pagination
+                                        .hasPreviousMessagesLoadFailed,
+                                    onRetry: _pagination.retryPreviousMessages,
+                                    onOpenPredecessor: switch (_predecessor) {
+                                      final predecessor? when !_isThread =>
+                                        () => _openPredecessor(predecessor),
+                                      _ => null,
+                                    },
+                                  ),
+                                  rowInputs: (
+                                    roomId: widget.roomId,
+                                    threadRootEventId: widget.threadRootEventId,
+                                    focusedEventId:
+                                        _focusedTimeline?.focusedEventId,
+                                    chatFontScale: chatFontScale,
+                                    timelineGeneration: _timelineGeneration,
+                                    interactionRevision:
+                                        _messageInteractionRevision,
+                                    selection: _selection,
+                                    dissolveCaptures: _animateMessageDeletion
+                                        ? _dissolveCaptures
+                                        : null,
+                                    actions: _messageRowActions,
+                                  ),
+                                  dissolvingMessages: _dissolvingMessages,
                                 ),
-                                rowInputs: (
-                                  roomId: widget.roomId,
-                                  threadRootEventId: widget.threadRootEventId,
-                                  focusedEventId:
-                                      _focusedTimeline?.focusedEventId,
-                                  chatFontScale: chatFontScale,
-                                  timelineGeneration: _timelineGeneration,
-                                  interactionRevision:
-                                      _messageInteractionRevision,
-                                  selection: _selection,
-                                  dissolveCaptures: _animateMessageDeletion
-                                      ? _dissolveCaptures
-                                      : null,
-                                  actions: _messageRowActions,
-                                ),
-                                dissolvingMessages: _dissolvingMessages,
                               ),
                             ),
                           ),

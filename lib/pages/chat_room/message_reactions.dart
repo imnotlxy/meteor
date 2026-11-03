@@ -122,22 +122,32 @@ class _EmojiPickerMenu extends StatelessWidget {
 }
 
 class _MessageReactionChips extends StatelessWidget {
+  final String roomId;
   final List<ChatMessageReaction> reactions;
   final double chatFontScale;
   final WrapAlignment alignment;
   final bool Function(String emoji) isReactionPending;
   final void Function(String key, {String? shortcode}) onReact;
+  final ValueChanged<String> onOpenProfile;
+
+  /// The message's reactions as they change, for the list of who reacted
+  /// to follow while open.
+  final ValueListenable<List<ChatMessageReaction>?> Function() watchReactions;
 
   const _MessageReactionChips({
+    required this.roomId,
     required this.reactions,
     required this.chatFontScale,
     required this.alignment,
     required this.isReactionPending,
     required this.onReact,
+    required this.onOpenProfile,
+    required this.watchReactions,
   });
 
   @override
   Widget build(BuildContext context) {
+    final profiles = _MemberProfilesScope.of(context);
     return Wrap(
       spacing: 4,
       runSpacing: 4,
@@ -146,17 +156,31 @@ class _MessageReactionChips extends StatelessWidget {
         for (final reaction in reactions)
           _MessageReactionChip(
             reaction: reaction,
+            sendersSummary: _reactionSendersSummary(
+              context.l10n,
+              reaction,
+              profiles,
+            ),
             chatFontScale: chatFontScale,
             isPending: isReactionPending(reaction.key),
             onReact: onReact,
+            onSummaryShown: () => _requestSummaryProfiles(reaction, profiles),
+            onShowSenders: () => _showReactionSenders(
+              context,
+              roomId: roomId,
+              reactions: watchReactions(),
+              initialKey: reaction.key,
+              onOpenProfile: onOpenProfile,
+            ),
           ),
       ],
     );
   }
 }
 
-/// A reaction and its count; emoji reactions can be kept in "My emoji"
-/// from a long press or right click, e.g. to react with a flag later.
+/// A reaction and its count. Tapping toggles the own reaction; hovering
+/// names who reacted, and a long press, right click or the context menu key
+/// lists them.
 class _MessageReactionChip extends StatelessWidget {
   static const double _maxReactionKeyWidth = 96;
 
@@ -164,19 +188,29 @@ class _MessageReactionChip extends StatelessWidget {
   static const double _imageReactionHeight = 18;
 
   final ChatMessageReaction reaction;
+  final String sendersSummary;
   final double chatFontScale;
   final bool isPending;
   final void Function(String key, {String? shortcode}) onReact;
+  final VoidCallback onShowSenders;
+
+  /// Called when the summary is about to be shown, by hover or to a screen
+  /// reader, to look up the names it shows.
+  final VoidCallback onSummaryShown;
 
   const _MessageReactionChip({
     required this.reaction,
+    required this.sendersSummary,
     required this.chatFontScale,
     required this.isPending,
     required this.onReact,
+    required this.onShowSenders,
+    required this.onSummaryShown,
   });
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final colorScheme = Theme.of(context).colorScheme;
     final backgroundColor = reaction.isMe
         ? colorScheme.primaryContainer
@@ -188,110 +222,111 @@ class _MessageReactionChip extends StatelessWidget {
       const TextStyle(fontSize: 14),
       chatFontScale,
     );
-    final emoji = reaction.isImage ? null : EmojiCatalog.qualify(reaction.key);
-    final customEmoji = emoji == null
-        ? null
-        : AppSettingsScope.maybeRead(context)?.customEmoji;
+    final label = reaction.label(l10n);
 
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 140),
-      opacity: isPending ? 0.62 : 1,
-      child: Material(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(999),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: isPending
-              ? null
-              : () => onReact(reaction.key, shortcode: reaction.shortcode),
-          onLongPress: customEmoji == null
-              ? null
-              : () => _showMenu(context, customEmoji, null),
-          onSecondaryTapUp: customEmoji == null
-              ? null
-              : (details) =>
-                    _showMenu(context, customEmoji, details.globalPosition),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _maxReactionKeyWidth,
-                  ),
-                  child: reaction.isImage
-                      ? _ImageReactionKey(
-                          reaction: reaction,
-                          height: _imageReactionHeight * chatFontScale,
-                          fallbackStyle: keyStyle,
-                        )
-                      : EmojiText(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.contextMenu): onShowSenders,
+        const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+            onShowSenders,
+      },
+      child: MouseRegion(
+        onEnter: (_) => onSummaryShown(),
+        child: Tooltip(
+          richMessage: withEmojiFont(
+            TextSpan(
+              text: sendersSummary.isEmpty
+                  ? label
+                  : l10n.messageReactionSendersTooltip(sendersSummary, label),
+            ),
+            AppFonts.of(context).emoji,
+          ),
+          triggerMode: TooltipTriggerMode.manual,
+          constraints: const BoxConstraints(maxWidth: 320),
+          excludeFromSemantics: true,
+          child: Semantics(
+            label: l10n.messageReactionChipLabel(
+              label,
+              reaction.count,
+              sendersSummary,
+            ),
+            button: true,
+            selected: reaction.isMe,
+            onLongPressHint: l10n.messageReactionShowSenders,
+            onDidGainAccessibilityFocus: onSummaryShown,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 140),
+              opacity: isPending ? 0.62 : 1,
+              child: Material(
+                color: backgroundColor,
+                borderRadius: BorderRadius.circular(999),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: isPending
+                      ? null
+                      : () => onReact(
                           reaction.key,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: keyStyle,
+                          shortcode: reaction.shortcode,
                         ),
-                ),
-                if (reaction.count > 1) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    reaction.count.toString(),
-                    style: _scaledChatTextStyleOrNull(
-                      Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: foregroundColor,
-                        fontWeight: FontWeight.w700,
+                  onLongPress: onShowSenders,
+                  onSecondaryTap: onShowSenders,
+                  child: ExcludeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
                       ),
-                      chatFontScale,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: _maxReactionKeyWidth,
+                            ),
+                            child: reaction.isImage
+                                ? _ImageReactionKey(
+                                    reaction: reaction,
+                                    height:
+                                        _imageReactionHeight * chatFontScale,
+                                    fallbackStyle: keyStyle,
+                                  )
+                                : EmojiText(
+                                    reaction.key,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: keyStyle,
+                                  ),
+                          ),
+                          if (reaction.count > 1) ...[
+                            const SizedBox(width: 4),
+                            Text(
+                              reaction.count.toString(),
+                              style: _scaledChatTextStyleOrNull(
+                                Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: foregroundColor,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                chatFontScale,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
   }
-
-  Future<void> _showMenu(
-    BuildContext context,
-    CustomEmojiController customEmoji,
-    Offset? pointer,
-  ) async {
-    final l10n = context.l10n;
-    final emoji = EmojiCatalog.qualify(reaction.key)!;
-    final box = context.findRenderObject()! as RenderBox;
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final anchor = pointer != null
-        ? pointer & Size.zero
-        : box.localToGlobal(Offset.zero) & box.size;
-    final isAdded = customEmoji.contains(emoji);
-    final add = await showPopDialogMenu<bool>(
-      context: context,
-      position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
-      items: [
-        PopDialogMenuItem(
-          value: true,
-          icon: isAdded ? Icons.star : Icons.star_outline,
-          label: isAdded
-              ? l10n.customEmojiAlreadyMine
-              : customEmoji.isFull
-              ? l10n.customEmojiFull(CustomEmojiController.maxCount)
-              : l10n.customEmojiAddToMine,
-          enabled: !isAdded && !customEmoji.isFull,
-        ),
-      ],
-    );
-    if (add ?? false) {
-      customEmoji.add([CustomEmoji(emoji)]);
-    }
-  }
 }
 
-/// A custom image reaction (MSC4027), named by its shortcode in the tooltip
-/// and shown as that text until the image is available.
+/// A custom image reaction (MSC4027), shown as its shortcode until the image
+/// is available.
 class _ImageReactionKey extends StatelessWidget {
   final ChatMessageReaction reaction;
   final double height;
@@ -306,40 +341,59 @@ class _ImageReactionKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = reaction.label(context.l10n);
-    return Tooltip(
-      message: label,
-      excludeFromSemantics: true,
-      child: MxcImage(
-        url: reaction.key,
-        height: height,
-        original: true,
-        semanticLabel: label,
-        fallback: reaction.shortcode == null
-            ? null
-            : Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: fallbackStyle,
-              ),
-      ),
+    return MxcImage(
+      url: reaction.key,
+      height: height,
+      original: true,
+      semanticLabel: label,
+      fallback: reaction.shortcode == null
+          ? null
+          : Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: fallbackStyle,
+            ),
     );
   }
 }
 
+/// [liveReactions] stands in for the timeline the list of who reacted
+/// follows; it defaults to a fixed [reactions].
 @visibleForTesting
 Widget messageReactionChipsForTesting({
   required List<ChatMessageReaction> reactions,
   required void Function(String key, {String? shortcode}) onReact,
+  ValueChanged<String>? onOpenProfile,
+  List<RoomMember> members = const [],
+  RoomMemberProfileStore? profiles,
+  ValueListenable<List<ChatMessageReaction>?>? liveReactions,
 }) {
-  return _MessageReactionChips(
-    reactions: reactions,
-    chatFontScale: 1,
-    alignment: WrapAlignment.start,
-    isReactionPending: (_) => false,
-    onReact: onReact,
+  final store =
+      profiles ??
+      (RoomMemberProfileStore.detached('!room:localhost')..addMembers(members));
+  return _MemberProfilesScope(
+    notifier: store,
+    child: _MessageReactionChips(
+      roomId: '!room:localhost',
+      reactions: reactions,
+      chatFontScale: 1,
+      alignment: WrapAlignment.start,
+      isReactionPending: (_) => false,
+      onReact: onReact,
+      onOpenProfile: onOpenProfile ?? (_) {},
+      watchReactions: () =>
+          liveReactions ?? ValueNotifier<List<ChatMessageReaction>?>(reactions),
+    ),
   );
 }
+
+/// The hover summary of [reaction]; see [_reactionSendersSummary].
+@visibleForTesting
+String reactionSendersSummaryForTesting(
+  AppLocalizations l10n,
+  ChatMessageReaction reaction,
+) => _reactionSendersSummary(l10n, reaction, null);
 
 @visibleForTesting
 Widget quickReactionMenuRowForTesting({required EmojiSkinTone skinTone}) =>

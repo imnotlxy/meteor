@@ -20,6 +20,7 @@ import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/models/room_power_levels.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -219,6 +220,17 @@ abstract final class Hub {
 
   static Future<RoomMembers> roomMembers(String roomId) =>
       _decode('room_members', {'roomId': roomId}, RoomMembers.fromJson);
+
+  /// The profiles of just [userIds], from the local member store or, for
+  /// those it lacks, their member events; far cheaper than [roomMembers]
+  /// in a big room.
+  static Future<RoomMemberProfiles> roomMemberProfiles(
+    String roomId,
+    List<String> userIds,
+  ) => _decode('room_member_profiles', {
+    'roomId': roomId,
+    'userIds': userIds,
+  }, RoomMemberProfiles.fromJson);
 
   /// Each moderation command throws a [HubErrorCode.forbidden] error when
   /// the caller's power level does not allow it, checked against the latest

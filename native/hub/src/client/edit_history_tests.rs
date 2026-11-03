@@ -9,9 +9,9 @@ use matrix_sdk::{
     },
     ruma::{EventId, OwnedEventId, RoomId, serde::Raw},
 };
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use serde_json::{Value, json};
 
 const ORIGINAL_ID: &str = "$original";
 const MALLORY: &str = "@mallory:localhost";
@@ -379,7 +379,11 @@ async fn edits_of_another_type_or_target_are_ignored() -> HubResult<()> {
     elsewhere["content"]["m.relates_to"]["event_id"] = json!("$other");
     let (room, _) = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
-        vec![vec![sticker, elsewhere, edit("$edit1", OWN_USER_ID, "mine", 2_000)]],
+        vec![vec![
+            sticker,
+            elsewhere,
+            edit("$edit1", OWN_USER_ID, "mine", 2_000),
+        ]],
     )
     .await;
 

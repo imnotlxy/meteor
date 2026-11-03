@@ -211,6 +211,10 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let members = client::get_room_members(&a.room_id).await?;
             CommandOutput::json(&members)
         }
+        "room_member_profiles" => {
+            let a: RoomMemberProfilesArgs = parse(args)?;
+            CommandOutput::json(&client::get_room_member_profiles(&a.room_id, &a.user_ids).await?)
+        }
         "room_details" => {
             let a: RoomArgs = parse(args)?;
             let details = client::get_room_details(&a.room_id).await?;
@@ -656,12 +660,14 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
         }
         "message_edit_history" => {
             let a: MessageEditHistoryArgs = parse(args)?;
-            CommandOutput::json(&client::message_edit_history(
-                &a.room_id,
-                &a.event_id,
-                a.shown_edit_event_id.as_deref(),
+            CommandOutput::json(
+                &client::message_edit_history(
+                    &a.room_id,
+                    &a.event_id,
+                    a.shown_edit_event_id.as_deref(),
+                )
+                .await?,
             )
-            .await?)
         }
         "pinned_messages" => {
             let a: RoomArgs = parse(args)?;
@@ -1118,6 +1124,13 @@ struct OAuthRedirectArgs {
 #[serde(rename_all = "camelCase")]
 struct RoomArgs {
     room_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomMemberProfilesArgs {
+    room_id: String,
+    user_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]

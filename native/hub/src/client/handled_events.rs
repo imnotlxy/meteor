@@ -14,6 +14,7 @@
 //! timeline keeps the setting it was built with and is rebuilt when it
 //! changes.
 
+use super::unknown_msgtypes;
 use matrix_sdk::{
     deserialized_responses::TimelineEvent,
     ruma::{
@@ -25,7 +26,6 @@ use matrix_sdk::{
         room_version_rules::RoomVersionRules,
     },
 };
-use super::unknown_msgtypes;
 use matrix_sdk_ui::timeline::default_event_filter;
 use std::{
     collections::HashSet,

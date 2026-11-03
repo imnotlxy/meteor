@@ -329,6 +329,15 @@ class _PageMessageRowActions implements _MessageRowActions {
   }
 
   @override
+  ValueListenable<List<ChatMessageReaction>?> watchReactions(
+    ChatMessage message,
+  ) => _LiveMessageReactions(
+    _page._timelineChanges,
+    () => _page._messages,
+    message,
+  );
+
+  @override
   void votePoll(String pollEventId, String answerId) {
     if (_live) _page._votePoll(pollEventId, answerId);
   }

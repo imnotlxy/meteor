@@ -128,6 +128,26 @@ pub struct RoomMemberData {
     pub verification: UserVerificationStatusData,
 }
 
+/// How a room shows one member: their room display name, or the localpart of
+/// their user id when they set none, and their avatar.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMemberProfileData {
+    pub user_id: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+}
+
+/// The profiles found of the users asked for. A user in neither list has no
+/// member event in the room; looking up those in `failed_user_ids` failed
+/// and may be retried.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMemberProfilesData {
+    pub profiles: Vec<RoomMemberProfileData>,
+    pub failed_user_ids: Vec<String>,
+}
+
 /// A room's member list together with the room-wide limits on changing
 /// members' power levels.
 #[derive(Serialize)]

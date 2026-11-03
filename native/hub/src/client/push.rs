@@ -630,10 +630,8 @@ fn describe_timeline_event(
     let preview = match event {
         AnySyncTimelineEvent::MessageLike(message_like) => match message_like {
             AnySyncMessageLikeEvent::RoomMessage(SyncRoomMessageEvent::Original(message)) => {
-                if unknown_msgtypes::hides_msgtype(
-                    &message.content.msgtype,
-                    hides_unknown_msgtypes,
-                ) {
+                if unknown_msgtypes::hides_msgtype(&message.content.msgtype, hides_unknown_msgtypes)
+                {
                     return None;
                 }
                 room_preview_from_msgtype(

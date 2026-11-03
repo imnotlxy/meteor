@@ -24,6 +24,7 @@ mod knock_requests;
 mod media;
 mod media_cache;
 mod media_download;
+mod member_profiles;
 mod message_content;
 mod message_html;
 mod messages;
@@ -107,6 +108,7 @@ pub use knock_requests::{
 pub use media::{get_account_avatar, get_message_image, get_mxc_image, get_room_avatar};
 pub use media_cache::{media_file, release_media_file, void_media_leases_of_earlier_isolates};
 pub use media_download::start_file_download;
+pub use member_profiles::get_room_member_profiles;
 pub use messages::{
     AttachmentBytes, ImageAttachment, OutgoingText, SpoilerImage, VideoAttachment,
     VideoThumbnailFile, delete_room_message, discard_unsent_room_message, edit_room_message,

@@ -253,6 +253,18 @@ pub struct ChatMessageReactionData {
     pub shortcode: Option<String>,
     pub count: u32,
     pub is_me: bool,
+    /// Who reacted with this key: the current user first, then earliest
+    /// first.
+    pub senders: Vec<ChatMessageReactionSenderData>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageReactionSenderData {
+    pub user_id: String,
+    /// Milliseconds since the Unix epoch; local time for a local echo.
+    pub timestamp: u64,
+    pub is_me: bool,
 }
 
 /// The replied-to message of a reply, mirroring the SDK's `TimelineDetails`.

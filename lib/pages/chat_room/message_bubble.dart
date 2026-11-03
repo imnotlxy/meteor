@@ -503,6 +503,7 @@ class _MessageBubble extends StatelessWidget {
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: maxBubbleWidth),
                       child: _MessageReactionChips(
+                        roomId: roomId,
                         reactions: message.reactions,
                         chatFontScale: chatFontScale,
                         alignment: isMe
@@ -510,6 +511,8 @@ class _MessageBubble extends StatelessWidget {
                             : WrapAlignment.start,
                         isReactionPending: _isReactionPending,
                         onReact: _toggleReaction,
+                        onOpenProfile: actions.openUserProfileByUserId,
+                        watchReactions: () => actions.watchReactions(message),
                       ),
                     ),
                   ),

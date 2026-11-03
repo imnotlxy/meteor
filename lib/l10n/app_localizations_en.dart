@@ -5312,4 +5312,39 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get roomUpgradeFailed => 'Could not upgrade the room';
+
+  @override
+  String get messageReactionNameSeparator => ', ';
+
+  @override
+  String messageReactionNamesAndMore(String names, int count) {
+    return '$names and $count more';
+  }
+
+  @override
+  String messageReactionSendersTooltip(String names, String reaction) {
+    return '$names reacted with $reaction';
+  }
+
+  @override
+  String messageReactionChipLabel(String reaction, int count, String names) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reactions',
+      one: '1 reaction',
+    );
+    return '$reaction, $_temp0: $names';
+  }
+
+  @override
+  String get messageReactionShowSenders => 'Show who reacted';
+
+  @override
+  String get messageReactions => 'Reactions';
+
+  @override
+  String messageReactionTab(String reaction, int count) {
+    return '$reaction, $count';
+  }
 }

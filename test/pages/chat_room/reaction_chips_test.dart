@@ -1,16 +1,23 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
+import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
@@ -24,27 +31,108 @@ final Uint8List _transparentPng = Uint8List.fromList(const [
 
 // `find.byTooltip` only knows the Flutter SDK's own `Tooltip`.
 Finder _tooltip(String message) => find.byWidgetPredicate(
-  (widget) => widget is Tooltip && widget.message == message,
+  (widget) =>
+      widget is Tooltip &&
+      (widget.message ?? widget.richMessage?.toPlainText()) == message,
 );
+
+ChatMessageReactionSender _sender(String userId, int at, {bool isMe = false}) =>
+    ChatMessageReactionSender(
+      userId: userId,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(at),
+      isMe: isMe,
+    );
+
+RoomMember _member(
+  String userId,
+  String displayName, {
+  bool isCurrentUser = false,
+}) => RoomMember(
+  userId: userId,
+  displayName: displayName,
+  membership: RoomMemberMembership.joined,
+  role: RoomMemberRole.user,
+  isCurrentUser: isCurrentUser,
+);
+
+/// Counts the elements read, to tell a pass over the first few apart from
+/// one over everyone.
+class _CountingList<E> extends ListBase<E> {
+  final List<E> _elements;
+  int visited = 0;
+
+  _CountingList(this._elements);
+
+  @override
+  int get length => _elements.length;
+
+  @override
+  set length(int newLength) => throw UnsupportedError('fixed');
+
+  @override
+  E operator [](int index) {
+    visited++;
+    return _elements[index];
+  }
+
+  @override
+  void operator []=(int index, E value) => throw UnsupportedError('fixed');
+}
+
+/// Knows no profiles beyond the members a test hands the chips.
+class _NoProfilesNative extends MeteorNative {
+  _NoProfilesNative() : super.forTesting();
+
+  final List<List<String>> lookups = [];
+
+  @override
+  Stream<NativeEvent> get events => const Stream.empty();
+
+  @override
+  Future<NativeCommandResult> command(
+    String name, [
+    Map<String, Object?> args = const {},
+    Uint8List? payload,
+  ]) async {
+    lookups.add((args['userIds']! as List).cast<String>());
+    return NativeCommandResult(
+      ok: true,
+      error: null,
+      json: jsonEncode({'profiles': <Object>[], 'failedUserIds': <String>[]}),
+      bytes: null,
+    );
+  }
+}
 
 void main() {
   late List<(String, String?)> reacted;
   late MxcImageFetcher originalFetcher;
+  late _NoProfilesNative native;
 
   setUp(() {
     reacted = [];
     originalFetcher = MxcImageCache.instance.fetcher;
+    MeteorNative.instanceForTesting = native = _NoProfilesNative();
   });
 
-  tearDown(() => MxcImageCache.instance.fetcher = originalFetcher);
+  tearDown(() {
+    MxcImageCache.instance.fetcher = originalFetcher;
+    MeteorNative.instanceForTesting = null;
+  });
 
-  Widget buildChips(List<ChatMessageReaction> reactions) {
+  Widget buildChips(
+    List<ChatMessageReaction> reactions, {
+    List<RoomMember> members = const [],
+    ValueChanged<String>? onOpenProfile,
+  }) {
     return MaterialApp(
       localizationsDelegates: appLocalizationsDelegates,
       home: Scaffold(
         body: Center(
           child: messageReactionChipsForTesting(
             reactions: reactions,
+            members: members,
+            onOpenProfile: onOpenProfile,
             onReact: (key, {shortcode}) => reacted.add((key, shortcode)),
           ),
         ),
@@ -168,7 +256,7 @@ void main() {
     ]);
   });
 
-  testWidgets('keeps an emoji reaction in my emoji from its menu', (
+  testWidgets('keeps an emoji reaction in my emoji from its senders sheet', (
     tester,
   ) async {
     final dataDir = Directory.systemTemp.createTempSync('meteor_chips_test');
@@ -179,31 +267,250 @@ void main() {
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
-        child: buildChips(const [
-          ChatMessageReaction(key: '🇨🇳', count: 2),
-          ChatMessageReaction(key: 'not emoji', count: 1),
+        child: buildChips([
+          ChatMessageReaction(
+            key: '🇨🇳',
+            count: 1,
+            senders: [_sender('@a:x', 1)],
+          ),
+          ChatMessageReaction(
+            key: 'not emoji',
+            count: 1,
+            senders: [_sender('@b:x', 2)],
+          ),
         ]),
       ),
     );
 
     await tester.longPress(find.text('not emoji'));
     await tester.pumpAndSettle();
-    expect(find.text('Add to my emoji'), findsNothing);
-    reacted.clear();
-
-    await tester.longPress(find.text('🇨🇳'));
+    expect(_tooltip('Add to my emoji'), findsNothing);
+    await tester.tap(find.text('🇨🇳').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add to my emoji'));
+    await tester.tap(_tooltip('Add to my emoji'));
     await tester.pumpAndSettle();
     expect(settings.customEmoji.value, const [CustomEmoji('🇨🇳')]);
     expect(reacted, isEmpty);
+    expect(_tooltip('In my emoji'), findsOneWidget);
+  });
 
-    await tester.longPress(find.text('🇨🇳'));
-    await tester.pumpAndSettle();
-    expect(find.text('In my emoji'), findsOneWidget);
-    await tester.tap(find.text('In my emoji'));
-    await tester.pumpAndSettle();
-    expect(settings.customEmoji.value, hasLength(1));
+  group('who reacted', () {
+    setUp(
+      () => MxcImageCache.instance.fetcher = (
+        url,
+        extent, {
+        required original,
+        required refetch,
+      }) async => _transparentPng,
+    );
+
+    final members = [
+      _member('@alice:x', 'Alice'),
+      _member('@bob:x', 'Bob'),
+      _member('@me:x', 'Me Myself', isCurrentUser: true),
+    ];
+    final thumbs = ChatMessageReaction(
+      key: '👍',
+      count: 3,
+      isMe: true,
+      senders: [
+        _sender('@me:x', 2, isMe: true),
+        _sender('@bob:x', 1),
+        _sender('@stranger:x', 3),
+      ],
+    );
+    final party = ChatMessageReaction(
+      key: 'mxc://localhost/senders-party',
+      shortcode: ':party:',
+      count: 1,
+      senders: [_sender('@alice:x', 4)],
+    );
+
+    List<String> listedNames(WidgetTester tester) => [
+      for (final tile in tester.widgetList<ListTile>(
+        find.descendant(
+          of: find.byType(TabBarView),
+          matching: find.byType(ListTile),
+        ),
+      ))
+        ((tile.title! as EmojiText).data),
+    ];
+
+    testWidgets('a long press lists them with the own reaction first', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      await tester.pumpWidget(
+        buildChips(
+          [thumbs, party],
+          members: members,
+          onOpenProfile: opened.add,
+        ),
+      );
+
+      await tester.longPress(find.text('👍'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.text('Reactions'), findsOneWidget);
+      expect(listedNames(tester), ['Me Myself', 'Bob', '@stranger:x']);
+      expect(find.text('You'), findsOneWidget);
+      expect(find.text('@bob:x'), findsOneWidget);
+      expect(reacted, isEmpty);
+
+      await tester.tap(find.text('Bob'));
+      await tester.pumpAndSettle();
+      expect(opened, ['@bob:x']);
+      expect(find.byType(BottomSheet), findsNothing);
+    });
+
+    testWidgets('has a tab for every reaction, image ones with their image', (
+      tester,
+    ) async {
+      await tester.pumpWidget(buildChips([thumbs, party], members: members));
+      await tester.pump();
+
+      await tester.longPress(find.byType(Image));
+      await tester.pumpAndSettle();
+      expect(listedNames(tester), ['Alice']);
+      final tabImages = tester.widgetList<Image>(
+        find.descendant(of: find.byType(TabBar), matching: find.byType(Image)),
+      );
+      expect(tabImages.single.semanticLabel, ':party:');
+
+      await tester.tap(
+        find.descendant(of: find.byType(TabBar), matching: find.text('👍')),
+      );
+      await tester.pumpAndSettle();
+      expect(listedNames(tester), ['Me Myself', 'Bob', '@stranger:x']);
+    });
+
+    testWidgets('a tap still toggles the reaction', (tester) async {
+      await tester.pumpWidget(buildChips([thumbs], members: members));
+
+      await tester.tap(find.text('👍'));
+      await tester.pumpAndSettle();
+
+      expect(reacted, [('👍', null)]);
+      expect(find.byType(BottomSheet), findsNothing);
+    });
+
+    testWidgets('hovering names them, shortened for busy reactions', (
+      tester,
+    ) async {
+      final crowd = ChatMessageReaction(
+        key: '🎉',
+        count: 13,
+        senders: [for (var i = 0; i < 13; i++) _sender('@u$i:x', i)],
+      );
+      await tester.pumpWidget(buildChips([thumbs, crowd], members: members));
+
+      expect(_tooltip('You, Bob, @stranger:x reacted with 👍'), findsOneWidget);
+      final names = [for (var i = 0; i < 10; i++) '@u$i:x'].join(', ');
+      expect(_tooltip('$names and 3 more reacted with 🎉'), findsOneWidget);
+
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(gesture.removePointer);
+      await gesture.addPointer(location: Offset.zero);
+      await gesture.moveTo(tester.getCenter(find.text('👍')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('You, Bob, @stranger:x reacted with 👍'),
+        findsOneWidget,
+      );
+    });
+
+    test('the hover summary only visits the senders it names', () {
+      final senders = _CountingList([
+        for (var i = 0; i < 5000; i++) _sender('@u$i:x', i),
+      ]);
+      final busy = ChatMessageReaction(
+        key: '🎉',
+        count: senders.length,
+        senders: senders,
+      );
+
+      final summary = reactionSendersSummaryForTesting(
+        lookupAppLocalizations(const Locale('en')),
+        busy,
+      );
+
+      expect(summary, endsWith('@u9:x and 4990 more'));
+      expect(senders.visited, lessThanOrEqualTo(10));
+    });
+
+    testWidgets('the chip tells screen readers the count and who reacted', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(buildChips([thumbs], members: members));
+
+      expect(
+        tester.getSemantics(find.byType(InkWell)),
+        matchesSemantics(
+          label: '👍, 3 reactions: You, Bob, @stranger:x',
+          isButton: true,
+          isFocusable: true,
+          hasSelectedState: true,
+          isSelected: true,
+          hasTapAction: true,
+          hasLongPressAction: true,
+          hasFocusAction: true,
+          hasDidGainAccessibilityFocusAction: true,
+          onLongPressHint: 'Show who reacted',
+        ),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('screen readers look up only the names the label shows', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final crowd = ChatMessageReaction(
+        key: '🎉',
+        count: 1000,
+        isMe: false,
+        senders: [
+          for (var index = 0; index < 1000; index++)
+            _sender('@u$index:x', index),
+        ],
+      );
+      await tester.pumpWidget(buildChips([crowd]));
+      await tester.pumpAndSettle();
+      expect(native.lookups, isEmpty);
+
+      tester.semantics.performAction(
+        find.semantics.byLabel(RegExp('^🎉')),
+        SemanticsAction.didGainAccessibilityFocus,
+      );
+      await tester.pumpAndSettle();
+
+      expect(native.lookups, [
+        [for (var index = 0; index < 10; index++) '@u$index:x'],
+      ]);
+      semantics.dispose();
+    });
+
+    testWidgets('the context menu key opens a dialog on wide layouts', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(buildChips([thumbs], members: members));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(listedNames(tester), ['Me Myself', 'Bob', '@stranger:x']);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+    });
   });
 
   group('quick reactions', () {

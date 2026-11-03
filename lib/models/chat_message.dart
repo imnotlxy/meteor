@@ -5,6 +5,29 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 
+/// Someone who reacted to a message with a given key.
+class ChatMessageReactionSender {
+  final String userId;
+
+  /// When the reaction was sent; local time for a local echo.
+  final DateTime timestamp;
+  final bool isMe;
+
+  const ChatMessageReactionSender({
+    required this.userId,
+    required this.timestamp,
+    this.isMe = false,
+  });
+
+  factory ChatMessageReactionSender.fromJson(JsonMap json) {
+    return ChatMessageReactionSender(
+      userId: json.string('userId'),
+      timestamp: DateTime.fromMillisecondsSinceEpoch(json.integer('timestamp')),
+      isMe: json.boolean('isMe'),
+    );
+  }
+}
+
 /// A grouped emoji reaction attached to a chat message.
 class ChatMessageReaction {
   final String key;
@@ -14,11 +37,16 @@ class ChatMessageReaction {
   final int count;
   final bool isMe;
 
+  /// The current user first, then the others earliest first, as Rust
+  /// orders them, so the first few names need no pass over everyone.
+  final List<ChatMessageReactionSender> senders;
+
   const ChatMessageReaction({
     required this.key,
     this.shortcode,
     required this.count,
     this.isMe = false,
+    this.senders = const [],
   });
 
   /// Whether [key] is an mxc URI of a custom image rather than an emoji.
@@ -40,6 +68,7 @@ class ChatMessageReaction {
       shortcode: json.stringOrNull('shortcode'),
       count: json.integer('count'),
       isMe: json.boolean('isMe'),
+      senders: json.list('senders', ChatMessageReactionSender.fromJson),
     );
   }
 }

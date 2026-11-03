@@ -74,7 +74,11 @@ mod tests {
 
     #[test]
     fn only_unknown_msgtypes_are_hidden_and_only_while_the_setting_is_on() {
-        let custom = MessageType::new("org.example.weather", "Sunny".to_owned(), Default::default());
+        let custom = MessageType::new(
+            "org.example.weather",
+            "Sunny".to_owned(),
+            Default::default(),
+        );
         let Ok(custom) = custom else {
             panic!("a custom msgtype builds");
         };
@@ -86,10 +90,8 @@ mod tests {
 
     #[test]
     fn the_settings_file_is_read_leniently() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!(
-            "meteor-unknown-msgtypes-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("meteor-unknown-msgtypes-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let file = dir.join("settings.json");
         let _ = std::fs::remove_file(&file);

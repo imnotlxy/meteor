@@ -5312,6 +5312,41 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get roomUpgradeFailed => 'Could not upgrade the room';
+
+  @override
+  String get messageReactionNameSeparator => ', ';
+
+  @override
+  String messageReactionNamesAndMore(String names, int count) {
+    return '$names and $count more';
+  }
+
+  @override
+  String messageReactionSendersTooltip(String names, String reaction) {
+    return '$names reacted with $reaction';
+  }
+
+  @override
+  String messageReactionChipLabel(String reaction, int count, String names) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reactions',
+      one: '1 reaction',
+    );
+    return '$reaction, $_temp0: $names';
+  }
+
+  @override
+  String get messageReactionShowSenders => 'Show who reacted';
+
+  @override
+  String get messageReactions => 'Reactions';
+
+  @override
+  String messageReactionTab(String reaction, int count) {
+    return '$reaction, $count';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -10391,4 +10426,33 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomUpgradeFailed => '无法升级房间';
+
+  @override
+  String get messageReactionNameSeparator => '、';
+
+  @override
+  String messageReactionNamesAndMore(String names, int count) {
+    return '$names和另外 $count 人';
+  }
+
+  @override
+  String messageReactionSendersTooltip(String names, String reaction) {
+    return '$names用 $reaction 回应了';
+  }
+
+  @override
+  String messageReactionChipLabel(String reaction, int count, String names) {
+    return '$reaction，$count 个回应：$names';
+  }
+
+  @override
+  String get messageReactionShowSenders => '显示回应的人';
+
+  @override
+  String get messageReactions => '表情回应';
+
+  @override
+  String messageReactionTab(String reaction, int count) {
+    return '$reaction，$count';
+  }
 }

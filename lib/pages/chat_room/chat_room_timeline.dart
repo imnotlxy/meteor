@@ -96,9 +96,11 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   bool get _isThread;
   void focusComposer();
   void _openThread(String rootEventId, {String? jumpToEventId});
-  void _requestRoomMembersForReadReceipts();
   void _continueReplyMoveWith(List<ChatMessage> messages);
   void _continueReplyMoveWithPagination();
+
+  /// After a timeline snapshot changed the shown messages.
+  void _onMessagesApplied();
 
   /// Where the snapshot just applied opens the room, if not at the newest
   /// message; see [_ChatRoomReadingPosition].
@@ -624,7 +626,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     _selection.syncWith(messages);
     _continueReplyMoveWith(messages);
     _resolveDraftTargetFromTimeline();
-    _requestRoomMembersForReadReceipts();
+    _onMessagesApplied();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;

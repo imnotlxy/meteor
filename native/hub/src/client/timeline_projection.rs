@@ -19,14 +19,15 @@ use super::{
     unknown_msgtypes,
 };
 use crate::dto::{
-    ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
-    ChatPollData, ChatReplyDetailsData, ChatTextKind, ChatThreadSummaryData, ChatVideoData,
-    MessageContentKind, MessagePreviewData, RoomEventData, RoomMediaKind, ThreadEventPreviewData,
+    ChatMessageData, ChatMessageReactionData, ChatMessageReactionSenderData, ChatMessageSendState,
+    ChatPollAnswerData, ChatPollData, ChatReplyDetailsData, ChatTextKind, ChatThreadSummaryData,
+    ChatVideoData, MessageContentKind, MessagePreviewData, RoomEventData, RoomMediaKind,
+    ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
     ruma::{
-        EventId, UserId,
+        EventId, OwnedUserId, UserId,
         events::{
             MessageLikeEventType, StateEventType,
             poll::start::PollKind,
@@ -39,8 +40,8 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    EmbeddedEvent, EventSendState, Message, PollResult, Profile, ThreadSummary, TimelineDetails,
-    TimelineEventItemId, TimelineItem, TimelineItemContent,
+    EmbeddedEvent, EventSendState, Message, PollResult, Profile, ReactionInfo, ThreadSummary,
+    TimelineDetails, TimelineEventItemId, TimelineItem, TimelineItemContent,
 };
 use std::collections::{BTreeSet, HashSet};
 
@@ -196,6 +197,7 @@ pub(super) fn timeline_item_to_chat_message(
                     shortcode: reaction_group_shortcode(key, by_sender.values()),
                     count: by_sender.len() as u32,
                     is_me: by_sender.contains_key(own_user_id),
+                    senders: reaction_senders(by_sender, own_user_id),
                 })
                 .collect::<Vec<_>>()
         })
@@ -348,6 +350,26 @@ pub(super) fn timeline_item_to_chat_message(
         transaction_id: event.transaction_id().map(ToString::to_string),
         preview,
     })
+}
+
+/// The own reaction first, then the others in the order they were sent, so
+/// Dart can show the first few names without reordering every sender. The
+/// SDK keeps senders in the order their reactions arrived, which for
+/// back-paginated events need not be the order they were sent in.
+fn reaction_senders<'a>(
+    by_sender: impl IntoIterator<Item = (&'a OwnedUserId, &'a ReactionInfo)>,
+    own_user_id: &UserId,
+) -> Vec<ChatMessageReactionSenderData> {
+    let mut senders = by_sender
+        .into_iter()
+        .map(|(user_id, info)| ChatMessageReactionSenderData {
+            user_id: user_id.to_string(),
+            timestamp: info.timestamp.get().into(),
+            is_me: user_id == own_user_id,
+        })
+        .collect::<Vec<_>>();
+    senders.sort_by_key(|sender| (!sender.is_me, sender.timestamp));
+    senders
 }
 
 fn message_content_kind(msgtype: &MessageType) -> Option<MessageContentKind> {
@@ -836,7 +858,7 @@ fn timeline_room_event(content: &TimelineItemContent) -> Option<RoomEventDraft> 
 #[cfg(test)]
 mod tests {
     use super::{
-        chat_message_send_state, media_blurhash, message_content_kind,
+        chat_message_send_state, media_blurhash, message_content_kind, reaction_senders,
         reply_to_event_id_from_event_json, video_data, visual_media,
     };
     use crate::client::test_homeserver::{OWN_USER_ID, ROOM_ID, synced_client};
@@ -850,6 +872,45 @@ mod tests {
     use std::sync::Arc;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn reaction_senders_put_the_own_user_first_then_order_by_time() -> TestResult {
+        use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedUserId, UInt, UserId};
+        use matrix_sdk_ui::timeline::{ReactionInfo, ReactionStatus};
+
+        let reaction = |millis: u32| -> Result<ReactionInfo, matrix_sdk::ruma::IdParseError> {
+            Ok(ReactionInfo {
+                timestamp: MilliSecondsSinceUnixEpoch(UInt::from(millis)),
+                status: ReactionStatus::RemoteToRemote(OwnedEventId::try_from(format!(
+                    "$r{millis}"
+                ))?),
+            })
+        };
+        let own: OwnedUserId = UserId::parse(OWN_USER_ID)?;
+        let late: OwnedUserId = UserId::parse("@late:localhost")?;
+        let early: OwnedUserId = UserId::parse("@early:localhost")?;
+        let by_sender = [
+            (late, reaction(30)?),
+            (own.clone(), reaction(20)?),
+            (early, reaction(10)?),
+        ];
+
+        let senders = reaction_senders(by_sender.iter().map(|(user, info)| (user, info)), &own);
+
+        let order = senders
+            .iter()
+            .map(|sender| (sender.user_id.as_str(), sender.timestamp, sender.is_me))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            [
+                (OWN_USER_ID, 20, true),
+                ("@early:localhost", 10, false),
+                ("@late:localhost", 30, false)
+            ]
+        );
+        Ok(())
+    }
 
     #[test]
     fn plain_reply_is_kept() {
