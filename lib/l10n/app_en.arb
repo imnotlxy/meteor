@@ -2005,6 +2005,18 @@
   },
   "messagePinned": "Pinned",
   "messageEdited": "Edited",
+  "messageEditedShowHistory": "Edited. Show edit history",
+  "messageEditHistory": "Edit history",
+  "messageEditHistoryLoadFailed": "Could not load the edit history",
+  "messageVersionOriginal": "Original",
+  "messageVersionNoText": "No text",
+  "@messageVersionNoText": {
+    "description": "Stands in for a version of a media message that had no caption."
+  },
+  "messageVersionCurrent": "Current",
+  "@messageVersionCurrent": {
+    "description": "Marks the newest version of a message in its edit history, the one the chat shows."
+  },
   "messageOriginal": "Original message",
   "@messageOriginal": {
     "description": "Shown in a reply preview when the replied-to sender is unknown."

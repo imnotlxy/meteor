@@ -5211,6 +5211,42 @@ abstract class AppLocalizations {
   /// **'Edited'**
   String get messageEdited;
 
+  /// No description provided for @messageEditedShowHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Edited. Show edit history'**
+  String get messageEditedShowHistory;
+
+  /// No description provided for @messageEditHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit history'**
+  String get messageEditHistory;
+
+  /// No description provided for @messageEditHistoryLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the edit history'**
+  String get messageEditHistoryLoadFailed;
+
+  /// No description provided for @messageVersionOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get messageVersionOriginal;
+
+  /// Stands in for a version of a media message that had no caption.
+  ///
+  /// In en, this message translates to:
+  /// **'No text'**
+  String get messageVersionNoText;
+
+  /// Marks the newest version of a message in its edit history, the one the chat shows.
+  ///
+  /// In en, this message translates to:
+  /// **'Current'**
+  String get messageVersionCurrent;
+
   /// Shown in a reply preview when the replied-to sender is unknown.
   ///
   /// In en, this message translates to:

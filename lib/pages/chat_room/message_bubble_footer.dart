@@ -16,11 +16,15 @@ class _MessageBubbleFooter extends StatelessWidget {
   final TextStyle style;
   final bool overlaysImage;
 
+  /// Opens the edit history from the edited marker.
+  final VoidCallback? onShowEditHistory;
+
   const _MessageBubbleFooter({
     required this.message,
     required this.isMe,
     required this.style,
     required this.overlaysImage,
+    this.onShowEditHistory,
   });
 
   /// Whether the bubble ends with a body paragraph the footer can share a
@@ -75,9 +79,9 @@ class _MessageBubbleFooter extends StatelessWidget {
           const SizedBox(width: _iconGap),
         ],
         if (message.isEdited) ...[
-          Tooltip(
-            message: context.l10n.messageEdited,
-            child: Icon(Icons.edit_rounded, size: iconSize, color: foreground),
+          _EditedMarker(
+            icon: Icon(Icons.edit_rounded, size: iconSize, color: foreground),
+            onTap: onShowEditHistory,
           ),
           const SizedBox(width: _iconGap),
         ],
@@ -100,6 +104,37 @@ class _MessageBubbleFooter extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         child: content,
+      ),
+    );
+  }
+}
+
+/// The footer's edited icon, which opens the edit history when tapped.
+class _EditedMarker extends StatelessWidget {
+  final Widget icon;
+  final VoidCallback? onTap;
+
+  const _EditedMarker({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final onTap = this.onTap;
+    if (onTap == null) {
+      return Tooltip(message: l10n.messageEdited, child: icon);
+    }
+    return Tooltip(
+      message: l10n.messageEditedShowHistory,
+      child: Semantics(
+        button: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: icon,
+          ),
+        ),
       ),
     );
   }

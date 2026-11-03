@@ -3144,6 +3144,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageEdited => 'Edited';
 
   @override
+  String get messageEditedShowHistory => 'Edited. Show edit history';
+
+  @override
+  String get messageEditHistory => 'Edit history';
+
+  @override
+  String get messageEditHistoryLoadFailed => 'Could not load the edit history';
+
+  @override
+  String get messageVersionOriginal => 'Original';
+
+  @override
+  String get messageVersionNoText => 'No text';
+
+  @override
+  String get messageVersionCurrent => 'Current';
+
+  @override
   String get messageOriginal => 'Original message';
 
   @override
@@ -8255,6 +8273,24 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageEdited => '已编辑';
+
+  @override
+  String get messageEditedShowHistory => '已编辑，查看编辑记录';
+
+  @override
+  String get messageEditHistory => '编辑记录';
+
+  @override
+  String get messageEditHistoryLoadFailed => '无法加载编辑记录';
+
+  @override
+  String get messageVersionOriginal => '原始版本';
+
+  @override
+  String get messageVersionNoText => '没有文字';
+
+  @override
+  String get messageVersionCurrent => '当前版本';
 
   @override
   String get messageOriginal => '原消息';

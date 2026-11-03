@@ -327,6 +327,9 @@ pub(super) fn timeline_item_to_chat_message(
         is_pinned,
         can_pin,
         is_edited,
+        latest_edit_event_id: event
+            .latest_edit_json()
+            .and_then(|edit| edit.get_field::<String>("event_id").ok().flatten()),
         reactions,
         read_receipt_user_ids,
         reply_details: reply_to_event_id
@@ -693,7 +696,7 @@ fn message_body_and_media_previews(
     }
 }
 
-fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {
+pub(super) fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {
     if formatted.format.as_str() == "org.matrix.custom.html" {
         Some(formatted.body.clone())
     } else {

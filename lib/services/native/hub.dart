@@ -14,6 +14,7 @@ import 'package:meteor/models/json.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/models/media_file.dart';
+import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_details.dart';
@@ -911,6 +912,21 @@ abstract final class Hub {
 
   static Future<void> unpinMessage(String roomId, String eventId) =>
       _call('unpin_message', {'roomId': roomId, 'eventId': eventId});
+
+  /// Fetched from the homeserver on every call, since edits of a message
+  /// the timeline has not loaded are not known locally.
+  ///
+  /// [shownEditEventId] is the edit the timeline item shows, which the
+  /// history marks as current.
+  static Future<MessageEditHistory> messageEditHistory(
+    String roomId,
+    String eventId, {
+    String? shownEditEventId,
+  }) => _decode('message_edit_history', {
+    'roomId': roomId,
+    'eventId': eventId,
+    'shownEditEventId': ?shownEditEventId,
+  }, MessageEditHistory.fromJson);
 
   /// Updates arrive through [HubEvents.pinnedMessages] while the room's
   /// timeline is open.

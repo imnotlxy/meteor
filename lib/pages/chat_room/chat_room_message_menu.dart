@@ -6,6 +6,7 @@ part of 'chat_room_page.dart';
 /// the outcome is still reported.
 mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
   ChatTimelineSource? get _focusedTimeline;
+  void _openUserProfileByUserId(String userId);
 
   Future<void> _resolveUnsentMessage(
     ChatMessage message,
@@ -180,6 +181,26 @@ mixin _ChatRoomMessageMenu on State<ChatRoomPage> {
         .showSnackBar(SnackBar(content: Text(context.l10n.messageReported)));
   }
 
+  Future<void> _showEditHistory(ChatMessage message) async {
+    final eventId = message.eventId;
+    if (eventId == null) {
+      return;
+    }
+    await _showMessageEditHistory(
+      context,
+      pendingEdit: message.hasPendingEdit ? message : null,
+      load: () => Hub.messageEditHistory(
+        widget.roomId,
+        eventId,
+        shownEditEventId: message.latestEditEventId,
+      ),
+      onMentionTap: (userId) {
+        Navigator.of(context).pop();
+        _openUserProfileByUserId(userId);
+      },
+    );
+  }
+
   Future<void> _showTextSelectionSheet(ChatMessage message) {
     final colorScheme = Theme.of(context).colorScheme;
     return showModalBottomSheet<void>(
@@ -341,6 +362,8 @@ class _PageMessageRowActions implements _MessageRowActions {
         await _page._copyMessageBody(message);
       case MessageMenuAction.copyLink:
         await _page._copyMessageLink(message);
+      case MessageMenuAction.viewEditHistory:
+        await _page._showEditHistory(message);
       case MessageMenuAction.forward:
         await _page._forwardMessage(message);
       case MessageMenuAction.select:

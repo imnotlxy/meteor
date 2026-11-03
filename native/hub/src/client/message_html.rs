@@ -73,6 +73,12 @@ fn without_content_free_elements(raw: &str, sanitized: &str) -> Option<String> {
         .find(|&reply_fallback| {
             sanitize_html(raw, SDK_SANITIZER_MODE, reply_fallback) == sanitized
         })?;
+    Some(sanitized_message_html(raw, reply_fallback))
+}
+
+/// [raw] sanitized like the SDK's timeline does, but with content-free
+/// elements removed along with their content.
+pub(super) fn sanitized_message_html(raw: &str, reply_fallback: RemoveReplyFallback) -> String {
     let mut config =
         SanitizerConfig::with_mode(SDK_SANITIZER_MODE).remove_elements(CONTENT_FREE_ELEMENTS);
     if reply_fallback == RemoveReplyFallback::Yes {
@@ -80,7 +86,7 @@ fn without_content_free_elements(raw: &str, sanitized: &str) -> Option<String> {
     }
     let html = Html::parse(raw);
     html.sanitize_with(&config);
-    Some(html.to_string())
+    html.to_string()
 }
 
 fn contains_start_tag(html: &str, name: &str) -> bool {

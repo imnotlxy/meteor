@@ -3144,6 +3144,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageEdited => 'Edited';
 
   @override
+  String get messageEditedShowHistory => 'Edited. Show edit history';
+
+  @override
+  String get messageEditHistory => 'Edit history';
+
+  @override
+  String get messageEditHistoryLoadFailed => 'Could not load the edit history';
+
+  @override
+  String get messageVersionOriginal => 'Original';
+
+  @override
+  String get messageVersionNoText => 'No text';
+
+  @override
+  String get messageVersionCurrent => 'Current';
+
+  @override
   String get messageOriginal => 'Original message';
 
   @override

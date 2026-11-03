@@ -8,6 +8,7 @@ enum MessageMenuAction {
   edit,
   copy,
   copyLink,
+  viewEditHistory,
   forward,
   addToMyStickers,
   transcribeAudio,
@@ -53,6 +54,7 @@ class MessageMenuActions {
       more: [
         if (hasCopyableText) MessageMenuAction.selectText,
         if (hasEvent && message.sendState == null) MessageMenuAction.copyLink,
+        if (message.hasEditHistory) MessageMenuAction.viewEditHistory,
         if (MessageSelectionController.isSelectable(message))
           MessageMenuAction.select,
         if (message.canPin && hasEvent)

@@ -7,6 +7,9 @@ mod blurhash;
 mod devices;
 mod discovery;
 mod drafts;
+mod edit_history;
+#[cfg(test)]
+mod edit_history_tests;
 mod emoji_preferences;
 #[cfg(test)]
 mod emoji_preferences_tests;
@@ -85,6 +88,7 @@ pub use discovery::{
     lookup_room_address, own_membership, retract_knock, search_direct_chat_users,
 };
 pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
+pub use edit_history::message_edit_history;
 pub use emoji_preferences::{recent_emoji, record_recent_emoji};
 pub use identity_reset::{
     await_identity_reset_approval, cancel_identity_reset, retry_identity_reset_approval,

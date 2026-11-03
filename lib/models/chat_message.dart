@@ -303,6 +303,10 @@ class ChatMessage {
   /// The user may change the pins and this event can be pinned.
   final bool canPin;
   final bool isEdited;
+
+  /// The edit the bubble shows; null while [isEdited] if that edit is still
+  /// a local echo.
+  final String? latestEditEventId;
   final List<ChatMessageReaction> reactions;
   final List<String> readReceiptUserIds;
   final String? replyToEventId;
@@ -338,6 +342,13 @@ class ChatMessage {
   bool get hasFile => fileSource != null;
 
   bool get hasPoll => poll != null;
+
+  /// Poll edits are not listed, as the edit history only reads message
+  /// versions.
+  bool get hasEditHistory => isEdited && eventId != null && !hasPoll;
+
+  /// The bubble shows an edit that has not reached the homeserver yet.
+  bool get hasPendingEdit => isEdited && latestEditEventId == null;
 
   /// The mxc URI of an unencrypted image, which other events can reuse.
   String? get plainImageUrl {
@@ -461,6 +472,7 @@ class ChatMessage {
     this.isPinned = false,
     this.canPin = false,
     this.isEdited = false,
+    this.latestEditEventId,
     this.reactions = const [],
     this.readReceiptUserIds = const [],
     this.replyToEventId,
@@ -521,6 +533,7 @@ class ChatMessage {
       isPinned: json.boolean('isPinned'),
       canPin: json.boolean('canPin'),
       isEdited: json.boolean('isEdited'),
+      latestEditEventId: json.stringOrNull('latestEditEventId'),
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
       readReceiptUserIds: json.stringList('readReceiptUserIds'),
       replyToEventId: json.stringOrNull('replyToEventId'),

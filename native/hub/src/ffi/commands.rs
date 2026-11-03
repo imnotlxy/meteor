@@ -648,6 +648,15 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .unit()
         }
+        "message_edit_history" => {
+            let a: MessageEditHistoryArgs = parse(args)?;
+            CommandOutput::json(&client::message_edit_history(
+                &a.room_id,
+                &a.event_id,
+                a.shown_edit_event_id.as_deref(),
+            )
+            .await?)
+        }
         "pinned_messages" => {
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_pinned_messages(&a.room_id).await?)
@@ -1395,6 +1404,14 @@ struct SaveDraftArgs {
 struct RoomEventPreviewArgs {
     room_id: String,
     event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessageEditHistoryArgs {
+    room_id: String,
+    event_id: String,
+    shown_edit_event_id: Option<String>,
 }
 
 #[derive(Deserialize)]

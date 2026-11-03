@@ -306,6 +306,12 @@ class _MessageBubble extends StatelessWidget {
       isMe: isMe,
       style: textStyles.timestampStyle,
       overlaysImage: isImageOnly,
+      onShowEditHistory: message.hasEditHistory
+          ? () => actions.runMenuAction(
+              message,
+              MessageMenuAction.viewEditHistory,
+            )
+          : null,
     );
     final bubbleContent = isImageOnly
         ? Stack(
@@ -648,6 +654,10 @@ class _MessageBubble extends StatelessWidget {
         MessageMenuAction.copyLink => (
           Icons.link_rounded,
           l10n.messageActionCopyLink,
+        ),
+        MessageMenuAction.viewEditHistory => (
+          Icons.history_rounded,
+          l10n.messageEditHistory,
         ),
         MessageMenuAction.forward => (
           Icons.forward_outlined,

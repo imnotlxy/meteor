@@ -157,6 +157,9 @@ pub struct ChatMessageData {
     /// event itself can be pinned (a remote, non-state, unredacted event).
     pub can_pin: bool,
     pub is_edited: bool,
+    /// The edit event the bubble shows; `None` while that edit is a local
+    /// echo, so the edit history never labels an older version as current.
+    pub latest_edit_event_id: Option<String>,
     pub reactions: Vec<ChatMessageReactionData>,
     pub read_receipt_user_ids: Vec<String>,
     pub reply_to_event_id: Option<String>,
@@ -398,6 +401,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         is_pinned: false,
         can_pin: true,
         is_edited: false,
+        latest_edit_event_id: None,
         reactions: Vec::new(),
         read_receipt_user_ids: Vec::new(),
         reply_to_event_id: None,
