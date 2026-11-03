@@ -4,6 +4,7 @@
 use super::room_lookup::joined_room;
 use super::room_profile::{current_state_event_id, ensure_can_send_state, wait_for_replaced_state};
 use super::session::current_client;
+use crate::client::session::own_user_id;
 use crate::dto::{
     AddedRoomAliasData, HistoryVisibilityData, JoinRuleData, RoomSecurityPermissionsData,
     RoomSecuritySettingsData, SpaceChoiceData,
@@ -38,10 +39,7 @@ pub(super) async fn security_settings(
     client: &Client,
     room: &Room,
 ) -> HubResult<RoomSecuritySettingsData> {
-    let own_user_id = client
-        .user_id()
-        .ok_or_else(|| "Not logged in".to_string())?
-        .to_owned();
+    let own_user_id = own_user_id(client)?.to_owned();
     let (is_published_in_directory, local_aliases, is_encrypted) = tokio::join!(
         directory_visibility(room),
         local_aliases(client, room),
@@ -350,10 +348,7 @@ pub(super) async fn add_alias(
             "A room address may not be empty or contain spaces or colons",
         ));
     }
-    let server_name = client
-        .user_id()
-        .ok_or_else(|| "Not logged in".to_string())?
-        .server_name();
+    let server_name = own_user_id(client)?.server_name();
     let alias = parse_alias(&format!("#{localpart}:{server_name}"))?;
     let added = publish_alias(client, room, &alias)
         .await

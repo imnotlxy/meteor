@@ -24,6 +24,7 @@
 //! account nor its client outlives the session. Finished flows stay in the
 //! snapshot until the UI dismisses them, so their outcome cannot be missed.
 
+use crate::client::session::own_user_id;
 use std::sync::{
     Mutex, MutexGuard,
     atomic::{AtomicU64, Ordering},
@@ -335,8 +336,11 @@ async fn drive_flow(id: u64, request: VerificationRequest) {
                 }
             }
             (VerificationRequestState::Transitioned { .. }, None) => {
-                let error = "The other device chose an unsupported verification method";
-                fail_flow(id, &request, error.into()).await;
+                let error = HubError::new(
+                    ErrorCode::Unsupported,
+                    "The other device chose an unsupported verification method",
+                );
+                fail_flow(id, &request, error).await;
             }
             (VerificationRequestState::Done, _) => finish_flow(id, FlowOutcome::Done),
             (VerificationRequestState::Cancelled(info), _) => {
@@ -515,7 +519,10 @@ async fn start_sas_if_ready(request: &VerificationRequest) -> HubResult<()> {
         return Ok(());
     };
     if !their_methods.contains(&VerificationMethod::SasV1) {
-        return Err("The other device does not support emoji verification".into());
+        return Err(HubError::new(
+            ErrorCode::Unsupported,
+            "The other device does not support emoji verification",
+        ));
     }
     request
         .start_sas()
@@ -537,10 +544,7 @@ async fn accept_sas_if_started(sas: &SasVerification) -> HubResult<()> {
 pub async fn start_sas_verification(device_id: String) -> HubResult<String> {
     let session = command_session();
     let client = current_client().await?;
-    let user_id = client
-        .user_id()
-        .ok_or_else(|| "Missing user id".to_string())?
-        .to_owned();
+    let user_id = own_user_id(&client)?.to_owned();
     let parsed_device_id: &DeviceId = device_id.as_str().into();
     let Some(device) = client
         .encryption()
@@ -548,7 +552,7 @@ pub async fn start_sas_verification(device_id: String) -> HubResult<String> {
         .await
         .map_err(|e| HubError::sdk("Failed to load device", &e))?
     else {
-        return Err("Device not found".into());
+        return Err(HubError::not_found("Device not found"));
     };
 
     let request = device
@@ -571,7 +575,9 @@ pub async fn start_user_verification(user_id: String) -> HubResult<String> {
         .await
         .map_err(|e| HubError::sdk("Failed to load user identity", &e))?
     else {
-        return Err("This user does not have an encryption identity".into());
+        return Err(HubError::not_found(
+            "This user does not have an encryption identity",
+        ));
     };
 
     let request = identity
@@ -587,7 +593,7 @@ fn flow_of_issuing_session(user_id: &str, flow_id: &str) -> HubResult<Flow> {
     let flow = find_flow(user_id, flow_id);
     // A flow of another account was never shown for this command to act on.
     check_issuing_session()?;
-    flow.ok_or_else(|| "The verification is no longer active".into())
+    flow.ok_or_else(|| HubError::not_found("The verification is no longer active"))
 }
 
 /// Accepts an incoming request and waits for the other side to start SAS
@@ -632,7 +638,7 @@ pub async fn cancel_sas_verification(user_id: String, flow_id: String) {
 fn sas_of_issuing_session(user_id: &str, flow_id: &str) -> HubResult<SasVerification> {
     flow_of_issuing_session(user_id, flow_id)?
         .sas
-        .ok_or_else(|| "No active emoji verification".into())
+        .ok_or_else(|| HubError::not_found("No active emoji verification"))
 }
 
 pub async fn confirm_sas_verification(user_id: String, flow_id: String) -> HubResult<()> {
@@ -644,7 +650,9 @@ pub async fn confirm_sas_verification(user_id: String, flow_id: String) -> HubRe
 
 pub async fn mismatch_sas_verification(user_id: String, flow_id: String) -> HubResult<()> {
     let flow = flow_of_issuing_session(&user_id, &flow_id)?;
-    let sas = flow.sas.ok_or("No active emoji verification")?;
+    let sas = flow
+        .sas
+        .ok_or_else(|| HubError::not_found("No active emoji verification"))?;
     // Marked before sending: the flow task may see the cancel before this
     // call returns.
     update_flow(flow.id, |flow| flow.reported_mismatch = true);

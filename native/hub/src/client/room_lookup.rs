@@ -57,7 +57,7 @@ mod tests {
         client::{
             media::get_room_avatar,
             messages::send_room_message,
-            rooms::set_room_pinned,
+            rooms::{set_room_direct, set_room_pinned},
             session::{MAIN_SESSION_TESTS, replace_client_for_tests},
             test_homeserver::routed_client,
             timeline::TimelineTarget,
@@ -115,5 +115,19 @@ mod tests {
         assert_eq!(code(pinned), ErrorCode::NotFound);
         assert_eq!(code(avatar), ErrorCode::NotFound);
         assert_eq!(code(sent), ErrorCode::NotFound);
+    }
+
+    /// Plain messages used to turn into `Unknown` errors on their own.
+    #[tokio::test]
+    async fn rejected_input_and_a_signed_out_session_keep_their_codes() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let (client, _) = routed_client(ROOM, |_| None).await;
+        replace_client_for_tests(Some(Arc::new(client))).await;
+        let alone_as_direct = set_room_direct(ROOM, true).await;
+        replace_client_for_tests(None).await;
+        let signed_out = set_room_pinned(ROOM, true).await;
+
+        assert_eq!(code(alone_as_direct), ErrorCode::Invalid);
+        assert_eq!(code(signed_out), ErrorCode::SessionEnded);
     }
 }

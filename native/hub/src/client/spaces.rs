@@ -17,7 +17,7 @@ use crate::dto::{
     AddRoomsToSpaceData, JoinSpaceRoomOutcomeData, LeaveSpaceRoomData, SpaceJoinActionData,
     SpaceJoinRuleData, SpaceRoomData, SpaceRoomListData, SpaceRoomMembershipData,
 };
-use crate::error::{HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult};
 use futures_util::StreamExt;
 use matrix_sdk::{
     Client, Room, RoomState,
@@ -186,7 +186,7 @@ fn open_list(space_id: &str) -> HubResult<Arc<SpaceRoomList>> {
     open_lists
         .get(space_id)
         .map(|open_list| open_list.list.clone())
-        .ok_or_else(|| "Space room list is not open".into())
+        .ok_or_else(|| HubError::not_found("Space room list is not open"))
 }
 
 pub fn close_space_room_list(space_id: &str) {
@@ -490,7 +490,7 @@ fn own_server(client: &Client) -> HubResult<Vec<OwnedServerName>> {
     client
         .user_id()
         .map(|user_id| vec![user_id.server_name().to_owned()])
-        .ok_or_else(|| "Not logged in".into())
+        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
 }
 
 /// `/hierarchy` is not part of sync, so an open space reloads to show its new
@@ -557,7 +557,10 @@ async fn join_space_room_with(
                 .map_err(|error| HubError::sdk("Failed to request to join", &error))?,
         },
         SpaceJoinActionData::Unavailable => {
-            return Err("You need an invite to join this room".into());
+            return Err(HubError::new(
+                ErrorCode::Forbidden,
+                "You need an invite to join this room",
+            ));
         }
     };
     Ok(outcome)

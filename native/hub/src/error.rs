@@ -116,18 +116,6 @@ impl fmt::Display for HubError {
     }
 }
 
-impl From<String> for HubError {
-    fn from(message: String) -> Self {
-        Self::new(ErrorCode::Unknown, message)
-    }
-}
-
-impl From<&str> for HubError {
-    fn from(message: &str) -> Self {
-        Self::new(ErrorCode::Unknown, message)
-    }
-}
-
 /// Finds the most specific category by downcasting the error and every error
 /// behind it to known types. Anything unrecognized is `Unknown`.
 pub fn categorize(error: &(dyn StdError + 'static)) -> ErrorCode {
@@ -723,11 +711,6 @@ mod tests {
             HubError::sdk("Failed", &RoomSendQueueError::RoomDisappeared).code,
             ErrorCode::NotFound
         );
-    }
-
-    #[test]
-    fn plain_strings_are_unknown() {
-        assert_eq!(HubError::from("Room not found").code, ErrorCode::Unknown);
     }
 
     /// The names `HubErrorCode` in `lib/services/native/hub.dart` parses.

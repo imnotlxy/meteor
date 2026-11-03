@@ -209,7 +209,9 @@ mod tests {
     async fn a_failed_mark_still_counts_as_possibly_on_the_server() {
         let writes = UnreadMarkWrites::default();
         let failed = writes
-            .run(true, |_, _| async { Err(HubError::from("timed out")) })
+            .run(true, |_, _| async {
+                Err(HubError::new(crate::error::ErrorCode::Timeout, "timed out"))
+            })
             .await;
         assert!(failed.is_err());
         assert!(*writes.may_be_marked.lock().await);

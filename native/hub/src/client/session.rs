@@ -671,7 +671,7 @@ pub(super) async fn login_as_device(
         Err(e) => {
             return LoginResponse {
                 success: false,
-                error: Some(e.into()),
+                error: Some(HubError::new(ErrorCode::Unknown, e)),
             };
         }
     };
@@ -714,15 +714,15 @@ pub(super) async fn login_as_device(
     if let Err(e) = persist_client_session(&client) {
         return LoginResponse {
             success: false,
-            error: Some(format!("Failed to persist session: {e}").into()),
+            error: Some(not_persisted(e)),
         };
     }
 
-    if let Err(e) = start_sync(client.clone()).await {
+    if let Err(error) = start_sync(client.clone()).await {
         teardown_local_session_at(app_data_dir()).await;
         return LoginResponse {
             success: false,
-            error: Some(format!("Failed to start sync: {e}").into()),
+            error: Some(error),
         };
     }
 
@@ -856,7 +856,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                 success: false,
                 auth_url: None,
                 redirect_uri: None,
-                error: Some(e.into()),
+                error: Some(HubError::new(ErrorCode::Unknown, e)),
             };
         }
     };
@@ -1076,7 +1076,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                     let _ = stream
                         .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
                         .await;
-                    complete_oauth_login_failed("Invalid redirect from browser").await;
+                    complete_oauth_login_failed(invalid_redirect()).await;
                     return;
                 }
             };
@@ -1091,7 +1091,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
                 let _ = stream
                     .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
                     .await;
-                complete_oauth_login_failed("Invalid redirect from browser").await;
+                complete_oauth_login_failed(invalid_redirect()).await;
                 return;
             };
 
@@ -1104,8 +1104,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
             let parsed_url = match url::Url::parse(&full_url) {
                 Ok(u) => u,
                 Err(e) => {
-                    complete_oauth_login_failed(format!("Failed to parse redirect URL: {}", e))
-                        .await;
+                    complete_oauth_login_failed(unparsable_redirect(&e)).await;
                     return;
                 }
             };
@@ -1131,7 +1130,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
 async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     let _switch = SESSION_SWITCH.lock().await;
     if let Err(e) = client.oauth().finish_login(url.into()).await {
-        complete_oauth_login_failed(format!("OAuth login failed: {}", e)).await;
+        complete_oauth_login_failed(HubError::sdk("OAuth login failed", &e)).await;
         return;
     }
 
@@ -1147,17 +1146,17 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     }
 
     if let Err(e) = persist_client_session(&client) {
-        complete_oauth_login_failed(format!("Failed to persist session: {}", e)).await;
+        complete_oauth_login_failed(not_persisted(e)).await;
         return;
     }
 
     clear_pending_oauth_state().await;
 
-    if let Err(e) = start_sync(client).await {
+    if let Err(error) = start_sync(client).await {
         teardown_local_session_at(app_data_dir()).await;
         events::login_completed(&LoginResponse {
             success: false,
-            error: Some(format!("Failed to start sync: {e}").into()),
+            error: Some(error),
         });
         return;
     }
@@ -1168,12 +1167,28 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     });
 }
 
-async fn complete_oauth_login_failed(error: impl Into<HubError>) {
+async fn complete_oauth_login_failed(error: HubError) {
     clear_pending_oauth_state().await;
     events::login_completed(&LoginResponse {
         success: false,
-        error: Some(error.into()),
+        error: Some(error),
     });
+}
+
+fn invalid_redirect() -> HubError {
+    HubError::invalid("Invalid redirect from browser")
+}
+
+fn unparsable_redirect(error: &url::ParseError) -> HubError {
+    HubError::invalid(format!("Failed to parse redirect URL: {error}"))
+}
+
+/// Writing the session file failed, which only the local disk can cause.
+fn not_persisted(error: String) -> HubError {
+    HubError::new(
+        ErrorCode::Unknown,
+        format!("Failed to persist session: {error}"),
+    )
 }
 
 pub async fn oauth_complete_from_redirect(redirect_url: String) {
@@ -1183,14 +1198,14 @@ pub async fn oauth_complete_from_redirect(redirect_url: String) {
     };
 
     let Some(client) = client else {
-        complete_oauth_login_failed("No pending OAuth login to complete").await;
+        complete_oauth_login_failed(HubError::invalid("No pending OAuth login to complete")).await;
         return;
     };
 
     let parsed_url = match url::Url::parse(&redirect_url) {
         Ok(u) => u,
         Err(e) => {
-            complete_oauth_login_failed(format!("Failed to parse redirect URL: {}", e)).await;
+            complete_oauth_login_failed(unparsable_redirect(&e)).await;
             return;
         }
     };
@@ -1235,7 +1250,7 @@ async fn clear_pending_oauth_state() {
     }
 }
 
-async fn start_sync(client: Arc<Client>) -> Result<(), String> {
+async fn start_sync(client: Arc<Client>) -> HubResult<()> {
     let (session, tasks) = install_client(&client).await;
     run_session(client, session, &tasks).await
 }
@@ -1252,11 +1267,7 @@ async fn install_client(client: &Arc<Client>) -> (u64, SessionTasks) {
 
 /// Starts sync and every background worker of `client`, installed as
 /// `session` with `tasks`.
-async fn run_session(
-    client: Arc<Client>,
-    session: u64,
-    tasks: &SessionTasks,
-) -> Result<(), String> {
+async fn run_session(client: Arc<Client>, session: u64, tasks: &SessionTasks) -> HubResult<()> {
     let _ = client.event_cache().subscribe();
     register_verification_handlers(&client);
     start_notification_settings(&client, tasks).await;
@@ -1408,13 +1419,23 @@ enum ClientUnavailable {
 impl From<ClientUnavailable> for HubError {
     fn from(unavailable: ClientUnavailable) -> Self {
         match unavailable {
-            ClientUnavailable::NotLoggedIn => HubError::from("Not logged in"),
+            ClientUnavailable::NotLoggedIn => {
+                HubError::new(ErrorCode::SessionEnded, "Not logged in")
+            }
             ClientUnavailable::SessionReplaced => HubError::new(
                 ErrorCode::SessionEnded,
                 "The session the command was issued in has ended",
             ),
         }
     }
+}
+
+/// The signed-in user of `client`, which only a client that was never
+/// logged in lacks.
+pub(super) fn own_user_id(client: &Client) -> HubResult<&matrix_sdk::ruma::UserId> {
+    client
+        .user_id()
+        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
 }
 
 /// The session the running command was issued in, `None` outside commands.

@@ -217,10 +217,7 @@ pub(super) async fn stop_running_sync() {
 }
 
 /// Starts syncing as one of `tasks`, the ones [`start_running_sync`] returned.
-pub(super) async fn start_sync_service(
-    client: Arc<Client>,
-    tasks: &SessionTasks,
-) -> Result<(), String> {
+pub(super) async fn start_sync_service(client: Arc<Client>, tasks: &SessionTasks) -> HubResult<()> {
     set_sync_state(SyncState::Updating);
 
     let service = SyncService::builder((*client).clone())
@@ -228,7 +225,7 @@ pub(super) async fn start_sync_service(
         .build()
         .await
         .map(Arc::new)
-        .map_err(|error| describe_error(&error))?;
+        .map_err(|error| HubError::sdk("Failed to start sync", &error))?;
     let subscriptions = Arc::new(RoomSubscriptions::new(service.clone()));
     let verification = VerificationSync::start(
         (*client).clone(),

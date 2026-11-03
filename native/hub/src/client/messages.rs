@@ -574,7 +574,8 @@ pub async fn send_room_spoiler_image(
             .await
             .map_err(|error| HubError::sdk("Upload failed", &error))?;
         let uri = file.url.to_string();
-        let value = serde_json::to_value(&file).map_err(|error| error.to_string())?;
+        let value = serde_json::to_value(&file)
+            .map_err(|error| HubError::sdk("Failed to describe the upload", &error))?;
         ("file", value, uri)
     } else {
         let response = client
@@ -611,7 +612,7 @@ pub async fn send_room_spoiler_image(
     );
     let raw = serde_json::value::to_raw_value(&content)
         .map(Raw::from_json)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| HubError::sdk("Failed to build the message", &error))?;
     let spoiler = remember_pending_media_spoiler(
         session,
         room.room_id().to_owned(),
@@ -923,7 +924,7 @@ pub async fn edit_room_message(
         .content()
         .as_message()
         .map(|message| message.msgtype())
-        .ok_or_else(|| "Only messages can be edited".to_string())?;
+        .ok_or_else(|| HubError::invalid("Only messages can be edited"))?;
     let edited_content =
         edited_content_for_message_type(msgtype, body.trim(), formatted_body, &mentions)?;
 
@@ -968,7 +969,7 @@ fn message_type_of(event: &Raw<AnySyncTimelineEvent>) -> HubResult<MessageType> 
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
             SyncMessageLikeEvent::Original(message),
         ))) => Ok(message.content.msgtype),
-        Ok(_) => Err("Only messages can be edited".into()),
+        Ok(_) => Err(HubError::invalid("Only messages can be edited")),
         Err(error) => Err(HubError::invalid(format!("Invalid message: {error}"))),
     }
 }
@@ -1001,7 +1002,7 @@ fn edited_content_for_message_type(
     mentions: &[String],
 ) -> HubResult<EditedContent> {
     if !message_type_supports_edit(msgtype) {
-        return Err("This message type cannot be edited".into());
+        return Err(HubError::invalid("This message type cannot be edited"));
     }
 
     let mentions = mentions_from_user_ids(mentions);
@@ -1035,7 +1036,7 @@ fn edited_content_for_message_type(
     };
 
     if body.is_empty() {
-        return Err("Edited message cannot be empty".into());
+        return Err(HubError::invalid("Edited message cannot be empty"));
     }
     Ok(EditedContent::RoomMessage(match mentions {
         Some(mentions) => content.add_mentions(mentions),
@@ -1154,7 +1155,7 @@ pub async fn send_room_poll(
 ) -> HubResult<()> {
     let question = question.trim();
     if question.is_empty() {
-        return Err("Poll question cannot be empty".into());
+        return Err(HubError::invalid("Poll question cannot be empty"));
     }
 
     let answers = answers
@@ -1166,13 +1167,13 @@ pub async fn send_room_poll(
         .map(|(index, answer)| UnstablePollAnswer::new(format!("meteor-answer-{index}"), answer))
         .collect::<Vec<_>>();
     if answers.len() < 2 {
-        return Err("A poll needs at least two answers".into());
+        return Err(HubError::invalid("A poll needs at least two answers"));
     }
 
     let room_timeline = ensure_timeline(target).await?;
     let fallback = poll_fallback_text(question, &answers);
     let answers = UnstablePollAnswers::try_from(answers)
-        .map_err(|_| "A poll can contain between 1 and 20 answers".to_string())?;
+        .map_err(|_| HubError::invalid("A poll can contain between 1 and 20 answers"))?;
     let mut poll = UnstablePollStartContentBlock::new(question, answers);
     poll.kind = if hide_results_until_closed {
         PollKind::Undisclosed
@@ -1220,7 +1221,7 @@ pub async fn send_room_poll_vote(
 ) -> HubResult<()> {
     let answer_id = answer_id.trim();
     if answer_id.is_empty() {
-        return Err("Poll answer cannot be empty".into());
+        return Err(HubError::invalid("Poll answer cannot be empty"));
     }
 
     let room_timeline = ensure_timeline(target).await?;
@@ -1262,7 +1263,9 @@ pub async fn forward_room_messages(
         }
     }
     if forwardable.is_empty() {
-        return Err("None of the selected messages can be forwarded".into());
+        return Err(HubError::invalid(
+            "None of the selected messages can be forwarded",
+        ));
     }
     let contents = in_chronological_order(forwardable);
 
@@ -1419,7 +1422,7 @@ pub async fn toggle_room_message_reaction(
 ) -> HubResult<bool> {
     let reaction_key = reaction_key.trim();
     if reaction_key.is_empty() {
-        return Err("Reaction cannot be empty".into());
+        return Err(HubError::invalid("Reaction cannot be empty"));
     }
 
     let room_timeline = ensure_timeline(target).await?;

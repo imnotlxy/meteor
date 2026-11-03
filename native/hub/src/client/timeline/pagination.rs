@@ -67,7 +67,7 @@ pub async fn load_previous_room_messages(
                 )
                 .await
                 .unwrap_or(Ok(false))
-                .map_err(|error| format!("Failed to load previous messages: {error}").into())
+                .map_err(|error| HubError::sdk("Failed to load previous messages", &error))
         };
         // What Dart learns must hold for the timeline it shows, not for one a
         // rebuild replaced meanwhile. A closed timeline stays closed.

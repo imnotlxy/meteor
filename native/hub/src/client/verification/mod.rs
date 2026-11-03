@@ -3,6 +3,7 @@
 
 mod sas;
 
+use crate::client::session::own_user_id;
 use std::sync::Arc;
 
 use crate::client::session_tasks::SessionTasks;
@@ -147,9 +148,7 @@ async fn build_verification_status() -> HubResult<VerificationStatusResponse> {
         _ => RecoveryStateData::Unknown,
     };
 
-    let user_id = client
-        .user_id()
-        .ok_or_else(|| "Missing user id".to_string())?;
+    let user_id = own_user_id(&client)?;
     let current_device_id = client.device_id().map(|id| id.to_string());
     let user_devices = client
         .encryption()

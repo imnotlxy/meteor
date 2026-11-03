@@ -49,7 +49,7 @@ pub async fn set_user_ignored(user_id: &str, ignored: bool) -> HubResult<()> {
         .user_id()
         .is_some_and(|own_user_id| own_user_id == user_id)
     {
-        return Err("You cannot ignore your own account".into());
+        return Err(HubError::invalid("You cannot ignore your own account"));
     }
 
     let account = client.account();
@@ -113,7 +113,7 @@ pub async fn update_account_profile(
 
         current_account_info_for_client(&client)
             .await
-            .ok_or_else(|| "Profile is unavailable after update".into())
+            .ok_or_else(|| HubError::new(ErrorCode::Unknown, "Profile is unavailable after update"))
     }
     .await
 }
@@ -154,11 +154,13 @@ where
     Fut: Future<Output = matrix_sdk::Result<T>>,
 {
     if matches!(client.session(), Some(AuthSession::OAuth(_))) {
-        return Err(format!(
-            "Your account is managed by your homeserver's identity provider; \
-             use its account page to {action}"
-        )
-        .into());
+        return Err(HubError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "Your account is managed by your homeserver's identity provider; \
+                 use its account page to {action}"
+            ),
+        ));
     }
 
     let uiaa_info = match send(None).await {
@@ -169,10 +171,12 @@ where
         },
     };
     if !supports_password_auth(&uiaa_info) {
-        return Err(format!(
-            "Your homeserver requires an authentication method Meteor does not support to {action}"
-        )
-        .into());
+        return Err(HubError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "Your homeserver requires an authentication method Meteor does not support to {action}"
+            ),
+        ));
     }
 
     let auth = password_auth(client, &uiaa_info, password)?;

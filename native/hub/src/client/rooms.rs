@@ -1,6 +1,6 @@
 //! Room summaries, membership, creation, and room-list refreshes.
 
-use super::room_lookup::{joined_room, parse_room_id, room_in_state};
+use super::room_lookup::{joined_room, not_joined, parse_room_id, room_in_state};
 use super::session_tasks::SessionTasks;
 use super::{
     drafts::room_draft_preview,
@@ -18,6 +18,7 @@ use super::{
     timeline::{TimelineTarget, cached_latest_event_id, ensure_timeline, remove_room_timeline},
     unread_marks::{forget_unread_mark_writes, write_unread_mark},
 };
+use crate::client::session::own_user_id;
 use crate::dto::{
     CreatedRoomData, InviterData, JoinRuleData, NewRoomAccessData, RoomDetailsData,
     RoomSummaryData, RoomUpgradeOfferData,
@@ -458,7 +459,9 @@ pub async fn set_room_direct(room_id: &str, is_direct: bool) -> HubResult<()> {
     let room = joined_room(&client, room_id)?;
 
     if is_direct && room.active_members_count() != 2 {
-        return Err("Only rooms with exactly two members can be marked as direct".into());
+        return Err(HubError::invalid(
+            "Only rooms with exactly two members can be marked as direct",
+        ));
     }
 
     room.set_is_direct(is_direct)
@@ -473,7 +476,9 @@ pub async fn create_direct_chat(user_id: String) -> HubResult<String> {
     let client = current_client().await?;
 
     if client.user_id() == Some(user_id.as_ref()) {
-        return Err("Cannot create a direct chat with yourself".into());
+        return Err(HubError::invalid(
+            "Cannot create a direct chat with yourself",
+        ));
     }
 
     if let Some(room) = client.get_dm_room(user_id.as_ref()) {
@@ -513,7 +518,7 @@ pub async fn create_group_room(
     };
     let name = name.trim();
     if name.is_empty() {
-        return Err("Room name cannot be empty".into());
+        return Err(HubError::invalid("Room name cannot be empty"));
     }
     let parent_space_id = parent_space_id
         .map(|space_id| {
@@ -663,10 +668,7 @@ pub async fn get_room_details(room_id: &str) -> HubResult<RoomDetailsData> {
 pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> HubResult<()> {
     let client = current_client().await?;
     let room = joined_room(&client, room_id)?;
-    let user_id = client
-        .user_id()
-        .ok_or_else(|| "Not logged in".to_string())?
-        .to_owned();
+    let user_id = own_user_id(&client)?.to_owned();
 
     let nickname = match non_empty_string(nickname) {
         Some(nickname) => Some(nickname),
@@ -685,7 +687,7 @@ pub async fn set_my_room_nickname(room_id: &str, nickname: Option<String>) -> Hu
         })
         .unwrap_or_else(|| RoomMemberEventContent::new(MembershipState::Join));
     if content.membership != MembershipState::Join {
-        return Err("You must be joined to the room to change your nickname".into());
+        return Err(not_joined(&room));
     }
     content.displayname = nickname;
 

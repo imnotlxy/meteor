@@ -66,7 +66,10 @@ impl Leases {
     fn take(&mut self, path: &Path, session: Option<u64>, port: Option<u32>) -> HubResult<u64> {
         check_session(session)?;
         if port.is_some_and(|port| port < self.port_generation) {
-            return Err(HubError::from("The isolate that asked has been replaced"));
+            return Err(HubError::new(
+                ErrorCode::SessionEnded,
+                "The isolate that asked has been replaced",
+            ));
         }
         self.next_id += 1;
         self.held.insert(
@@ -266,7 +269,7 @@ async fn fetch_unless_cached(
 fn device_folder(client: &Client) -> HubResult<String> {
     let meta = client
         .session_meta()
-        .ok_or_else(|| HubError::from("Not logged in"))?;
+        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))?;
     let digest = Sha256::new()
         .chain_update(meta.user_id.as_bytes())
         .chain_update([0])

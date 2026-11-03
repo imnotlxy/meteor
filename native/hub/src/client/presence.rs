@@ -405,7 +405,7 @@ pub async fn set_own_presence(presence: String) -> HubResult<()> {
         state,
         PresenceState::Online | PresenceState::Unavailable | PresenceState::Offline
     ) {
-        return Err(format!("Unsupported presence: {state}").into());
+        return Err(HubError::invalid(format!("Unsupported presence: {state}")));
     }
     remember_own_presence(
         issuing_session().unwrap_or_else(current_session),

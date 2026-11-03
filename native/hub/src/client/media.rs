@@ -2,7 +2,7 @@
 
 use super::room_lookup::known_room;
 use super::session::current_client;
-use crate::error::{HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult, categorize};
 use matrix_sdk::{
     Client,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
@@ -64,8 +64,8 @@ pub async fn get_mxc_image(
     .await
     {
         Ok(Ok(bytes)) => Ok(Some(bytes)),
-        Ok(Err(error)) => Err(format!("Failed to load image: {error}").into()),
-        Err(_) => Err("Failed to load image: timed out".into()),
+        Ok(Err(error)) => Err(HubError::sdk("Failed to load image", &error)),
+        Err(error) => Err(HubError::sdk("Failed to load image", &error)),
     }
 }
 
@@ -159,6 +159,7 @@ pub async fn get_message_image(
         )),
     ];
     let mut errors = Vec::new();
+    let mut code = ErrorCode::Unknown;
 
     for (label, request) in requests.into_iter().flatten() {
         let download_timeout = if original {
@@ -168,10 +169,20 @@ pub async fn get_message_image(
         };
         match timeout(download_timeout, media.get_media_content(&request, true)).await {
             Ok(Ok(bytes)) => return Ok(Some(bytes)),
-            Ok(Err(error)) => errors.push(format!("{label}: {error}")),
-            Err(_) => errors.push(format!("{label}: timed out")),
+            Ok(Err(error)) => {
+                code = categorize(&error);
+                errors.push(format!("{label}: {error}"));
+            }
+            Err(_) => {
+                code = ErrorCode::Timeout;
+                errors.push(format!("{label}: timed out"));
+            }
         }
     }
 
-    Err(format!("Failed to load image: {}", errors.join("; ")).into())
+    // The original image was the last attempt, so its failure says most.
+    Err(HubError::new(
+        code,
+        format!("Failed to load image: {}", errors.join("; ")),
+    ))
 }

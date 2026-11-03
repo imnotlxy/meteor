@@ -14,7 +14,7 @@ use super::{
     timeline_projection::{room_message_permissions, timeline_item_to_chat_message},
 };
 use crate::dto::{ChatMessageData, PinnedMessageData, PinnedMessagesData};
-use crate::error::{HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult};
 use futures_util::StreamExt;
 use matrix_sdk::{Room, ruma::EventId};
 use matrix_sdk_ui::timeline::{RoomExt, TimelineFocus, TimelineItem};
@@ -76,7 +76,10 @@ async fn pinnable_room_event(
     let event_id = EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
     if !room_message_permissions(&room).await.can_pin {
-        return Err("You don't have permission to pin messages in this room".into());
+        return Err(HubError::new(
+            ErrorCode::Forbidden,
+            "You don't have permission to pin messages in this room",
+        ));
     }
     Ok((room, event_id))
 }

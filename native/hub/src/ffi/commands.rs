@@ -13,7 +13,7 @@ use crate::dto::{
     PowerLevelActionData, RoomMediaItemData, RoomMediaPageDirection, RoomNotificationModeData,
     SpaceJoinActionData,
 };
-use crate::error::HubError;
+use crate::error::{ErrorCode, HubError};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 type CommandResult = Result<CommandOutput, HubError>;
@@ -33,7 +33,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             } else {
                 Err(response
                     .error
-                    .unwrap_or_else(|| "Failed to probe server".into()))
+                    .unwrap_or_else(|| HubError::new(ErrorCode::Unknown, "Failed to probe server")))
             }
         }
         "login" => {
@@ -56,7 +56,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             } else {
                 Err(response
                     .error
-                    .unwrap_or_else(|| "OAuth login failed".into()))
+                    .unwrap_or_else(|| HubError::new(ErrorCode::Unknown, "OAuth login failed")))
             }
         }
         "oauth_abort_login" => {
@@ -1003,19 +1003,18 @@ fn flag(success: bool, error: Option<HubError>, fallback: &str) -> CommandResult
     if success {
         unit()
     } else {
-        Err(error.unwrap_or_else(|| fallback.into()))
+        Err(error.unwrap_or_else(|| HubError::new(ErrorCode::Unknown, fallback)))
     }
 }
 
-/// Adapts client results, whose error is either a categorized [`HubError`] or
-/// a plain message, to a [`CommandResult`].
+/// Adapts client results to a [`CommandResult`].
 trait ClientResultExt {
     fn unit(self) -> CommandResult;
 }
 
-impl<E: Into<HubError>> ClientResultExt for Result<(), E> {
+impl ClientResultExt for Result<(), HubError> {
     fn unit(self) -> CommandResult {
-        self.map_err(Into::into).and_then(|()| unit())
+        self.and_then(|()| unit())
     }
 }
 
@@ -1023,9 +1022,9 @@ trait ClientBytesExt {
     fn optional_bytes(self) -> CommandResult;
 }
 
-impl<E: Into<HubError>> ClientBytesExt for Result<Option<Vec<u8>>, E> {
+impl ClientBytesExt for Result<Option<Vec<u8>>, HubError> {
     fn optional_bytes(self) -> CommandResult {
-        self.map(optional_bytes).map_err(Into::into)
+        self.map(optional_bytes)
     }
 }
 

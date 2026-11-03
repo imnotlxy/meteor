@@ -54,7 +54,7 @@ pub async fn send_sticker(
 ) -> HubResult<()> {
     let url = OwnedMxcUri::from(image.url.clone());
     if !url.is_valid() {
-        return Err("Invalid sticker URL".into());
+        return Err(HubError::invalid("Invalid sticker URL"));
     }
     let parse_event_id = |event_id: &str| {
         EventId::parse(event_id)
@@ -103,7 +103,7 @@ pub async fn add_image_to_user_pack(
 ) -> HubResult<Vec<ImagePackData>> {
     let client = current_client().await?;
     if !OwnedMxcUri::from(image.url.clone()).is_valid() {
-        return Err("Invalid image URL".into());
+        return Err(HubError::invalid("Invalid image URL"));
     }
     edit_user_pack(&client, room_id, |pack| insert_image(pack, &image)).await
 }
@@ -513,7 +513,7 @@ fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> HubResult<()> {
         .values()
         .any(|existing| existing.get("url").and_then(Value::as_str) == Some(image.url.as_str()))
     {
-        return Err("This image is already in your pack".into());
+        return Err(HubError::invalid("This image is already in your pack"));
     }
     let shortcode = unique_shortcode(images, &shortcode);
 
