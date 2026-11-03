@@ -1480,10 +1480,26 @@ abstract final class Hub {
 /// Rust-initiated notifications, decoded into models. Names match
 /// `native/hub/src/ffi/events.rs`.
 abstract final class HubEvents {
+  /// Each event's model, decoded by its first subscriber and shared with the
+  /// others: the room list alone has several at once, which would otherwise
+  /// each decode every room again.
+  static final _decodedByName = <String, Expando<Object>>{};
+
   static Stream<T> _on<T>(String name, T Function(Object? payload) decode) {
+    final decoded = _decodedByName[name] ??= Expando<Object>(name);
     return MeteorNative.instance.events
         .where((event) => event.name == name)
-        .map((event) => decode(event.payload));
+        .map((event) {
+          final cached = decoded[event];
+          if (cached != null) {
+            return cached as T;
+          }
+          final value = decode(event.payload);
+          if (value != null) {
+            decoded[event] = value;
+          }
+          return value;
+        });
   }
 
   static Stream<bool> get sessionRestored =>
@@ -1524,9 +1540,11 @@ abstract final class HubEvents {
 
   static Stream<List<RoomSummary>> get roomList => _on(
     'room_list',
-    (payload) => (payload as List<Object?>)
-        .map((item) => RoomSummary.fromJson(item as JsonMap))
-        .toList(),
+    (payload) => List.unmodifiable(
+      (payload as List<Object?>).map(
+        (item) => RoomSummary.fromJson(item as JsonMap),
+      ),
+    ),
   );
 
   static Stream<RoomSummary> get roomSummary => _on(
@@ -1580,8 +1598,10 @@ abstract final class HubEvents {
         .toList(),
   );
 
-  static Stream<List<String>> get ignoredUsers =>
-      _on('ignored_users', (payload) => (payload as List<Object?>).cast());
+  static Stream<List<String>> get ignoredUsers => _on(
+    'ignored_users',
+    (payload) => List.unmodifiable((payload as List<Object?>).cast<String>()),
+  );
 
   static Stream<VerificationStatus> get verificationStatus => _on(
     'verification_status',
