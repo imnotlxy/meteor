@@ -4336,6 +4336,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not save skin tone setting';
 
   @override
+  String get recentEmojiTab => 'Recently used';
+
+  @override
   String get settingsSendMessageShortcut => 'Send messages';
 
   @override

@@ -21,6 +21,7 @@ import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/services/transfers.dart';
@@ -145,6 +146,7 @@ class _MainAppState extends State<MainApp> {
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     PresenceStore.instance.start();
     TypingStore.instance.start();
+    EmojiPreferences.instance.start();
     TransferStore.instance.start();
     MediaByteCache.instance.start();
     _themeMode = _settings.themeMode;
@@ -361,6 +363,7 @@ class _MainAppState extends State<MainApp> {
     _ownPresenceReporter.sessionStarted();
     PresenceStore.instance.reload();
     unawaited(TypingStore.instance.reload());
+    unawaited(EmojiPreferences.instance.reload());
   }
 
   void _handleSessionRestore(bool restored) {

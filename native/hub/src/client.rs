@@ -1,11 +1,15 @@
 //! Matrix client facade grouped by domain-specific modules.
 
 mod account;
+mod account_data;
 mod backwards_pagination;
 mod blurhash;
 mod devices;
 mod discovery;
 mod drafts;
+mod emoji_preferences;
+#[cfg(test)]
+mod emoji_preferences_tests;
 mod handled_events;
 mod identity_reset;
 mod identity_warnings;
@@ -81,6 +85,7 @@ pub use discovery::{
     lookup_room_address, own_membership, retract_knock, search_direct_chat_users,
 };
 pub use drafts::{load_composer_draft, room_event_preview, save_composer_draft};
+pub use emoji_preferences::{recent_emoji, record_recent_emoji};
 pub use identity_reset::{
     await_identity_reset_approval, cancel_identity_reset, retry_identity_reset_approval,
     start_identity_reset, submit_identity_reset_password,

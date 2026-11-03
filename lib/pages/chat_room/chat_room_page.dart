@@ -65,6 +65,7 @@ import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/cancellation.dart';
 import 'package:meteor/services/composer_drafts.dart';
+import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/services/formatting/html_entities.dart';

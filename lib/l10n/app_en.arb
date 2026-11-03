@@ -3059,6 +3059,8 @@
   },
   "settingsEmojiSkinToneDescription": "Long-press or right-click an emoji in the picker for other tones",
   "settingsEmojiSkinToneSaveFailed": "Could not save skin tone setting",
+  "recentEmojiTab": "Recently used",
+  "@recentEmojiTab": {"description": "Picker tab of the account's recently used emoji; short."},
   "settingsSendMessageShortcut": "Send messages",
   "settingsSendMessageShortcutOption": "{send} to send, {newLine} for a new line",
   "@settingsSendMessageShortcutOption": {

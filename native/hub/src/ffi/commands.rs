@@ -674,6 +674,11 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             .await?;
             CommandOutput::json(&added)
         }
+        "recent_emoji" => CommandOutput::json(&client::recent_emoji().await?),
+        "record_recent_emoji" => {
+            let a: EmojiListArgs = parse(args)?;
+            client::record_recent_emoji(a.emoji).unit()
+        }
         "image_packs" => {
             let a: OptionalRoomArgs = parse(args)?;
             CommandOutput::json(&client::image_packs(a.room_id.as_deref()).await?)
@@ -1752,6 +1757,11 @@ struct ToggleReactionArgs {
     /// Sent along when adding an image reaction (MSC4027).
     #[serde(default)]
     shortcode: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EmojiListArgs {
+    emoji: Vec<String>,
 }
 
 #[derive(Deserialize)]

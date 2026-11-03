@@ -6915,6 +6915,12 @@ abstract class AppLocalizations {
   /// **'Could not save skin tone setting'**
   String get settingsEmojiSkinToneSaveFailed;
 
+  /// Picker tab of the account's recently used emoji; short.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently used'**
+  String get recentEmojiTab;
+
   /// No description provided for @settingsSendMessageShortcut.
   ///
   /// In en, this message translates to:

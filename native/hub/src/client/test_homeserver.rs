@@ -162,6 +162,32 @@ pub(super) async fn routed_client_with_room(
     (client, requests)
 }
 
+/// Like [`routed_client`] with an empty [`ROOM_ID`], with the global
+/// `account_data` in every sync response.
+pub(super) async fn routed_client_with_account_data(
+    account_data: Vec<Value>,
+    routes: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> (Client, Requests) {
+    let requests = Requests::default();
+    let client = start(Server {
+        room_id: ROOM_ID,
+        state: Vec::new(),
+        timeline: Vec::new(),
+        ephemeral: Vec::new(),
+        messages: Arc::new(|| json!({})),
+        device_id: "DEVICE",
+        refresh_token: None,
+        requests: requests.clone(),
+        state_writes: StateWrites::Accept,
+        routes: Some(Arc::new(move |line: &str, _: Option<&str>| routes(line))),
+        event_cache_store: None,
+        room_account_data: Vec::new(),
+        account_data,
+    })
+    .await;
+    (client, requests)
+}
+
 /// The request lines and bodies a test homeserver received.
 #[derive(Clone, Default)]
 pub(super) struct Requests(Arc<Mutex<Vec<RecordedRequest>>>);

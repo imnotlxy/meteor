@@ -1,5 +1,6 @@
 //! Session persistence, authentication, and Matrix sync lifecycle.
 
+use super::emoji_preferences::spawn_emoji_preferences_listener;
 use super::{
     identity_warnings::spawn_identity_changes_listener,
     notification_modes::{clear_notification_settings, start_notification_settings},
@@ -1290,7 +1291,8 @@ async fn run_session(client: Arc<Client>, session: u64, tasks: &SessionTasks) ->
 
     spawn_recovery_state_listener(client.clone(), tasks);
     spawn_identity_changes_listener(client.clone(), tasks);
-    spawn_ignored_users_listener(client, tasks);
+    spawn_ignored_users_listener(client.clone(), tasks);
+    spawn_emoji_preferences_listener(client, tasks);
 
     Ok(())
 }

@@ -11,6 +11,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/services/transfers.dart';
@@ -107,6 +108,7 @@ void resetAccountScopedCaches() {
   AccountInfoStore.instance.clear();
   PresenceStore.instance.clear();
   TypingStore.instance.clear();
+  EmojiPreferences.instance.clear();
   MediaByteCache.instance.clear();
   clearChatRoomCaches();
   NativeTimeline.clearDecodedMessages();

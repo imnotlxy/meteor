@@ -1011,6 +1011,24 @@ abstract final class Hub {
   static Future<List<ImagePack>> imagePacks({String? roomId}) =>
       _decodeList('image_packs', {'roomId': roomId}, ImagePack.fromJson);
 
+  // Recent emoji (account data)
+
+  /// The account's recently used emoji, most used first.
+  static Future<List<String>> recentEmoji() => _stringList('recent_emoji');
+
+  /// Counts one use of each of [emoji]; Rust writes them in the background
+  /// and reports the new list through [HubEvents.recentEmoji].
+  static Future<void> recordRecentEmoji(Iterable<String> emoji) =>
+      _call('record_recent_emoji', {'emoji': emoji.toList()});
+
+  static Future<List<String>> _stringList(
+    String command, [
+    Map<String, Object?> args = const {},
+  ]) async {
+    final result = await _run(command, args);
+    return List.unmodifiable((result.value as List<Object?>).cast<String>());
+  }
+
   static Future<void> sendSticker({
     required String roomId,
     String? threadRootEventId,
@@ -1643,6 +1661,11 @@ abstract final class HubEvents {
 
   static Stream<List<String>> get ignoredUsers => _on(
     'ignored_users',
+    (payload) => List.unmodifiable((payload as List<Object?>).cast<String>()),
+  );
+
+  static Stream<List<String>> get recentEmoji => _on(
+    'recent_emoji',
     (payload) => List.unmodifiable((payload as List<Object?>).cast<String>()),
   );
 

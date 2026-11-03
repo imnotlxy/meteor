@@ -495,17 +495,17 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final processed = _composeMessage();
     final replyToEventId = _replyingToMessage?.eventId;
     unawaited(
-      _sendComposerContent(
-        () => Hub.sendMessage(
+      _sendComposerContent(() async {
+        await Hub.sendMessage(
           roomId: widget.roomId,
           threadRootEventId: widget.threadRootEventId,
           body: processed.body,
           formattedBody: processed.formattedBody,
           mentions: processed.mentionUserIds,
           replyToEventId: replyToEventId,
-        ),
-        context.l10n.chatRoomSendMessageFailed,
-      ),
+        );
+        EmojiPreferences.instance.recordMessage(rawText);
+      }, context.l10n.chatRoomSendMessageFailed),
     );
     _inputFocusNode.requestFocus();
   }

@@ -86,6 +86,11 @@ pub fn ignored_users(user_ids: &[String]) {
     emit("ignored_users", &user_ids);
 }
 
+/// The account's recently used emoji, most used first.
+pub fn recent_emoji(emoji: &[String]) {
+    emit("recent_emoji", &emoji);
+}
+
 pub fn verification_status(status: &VerificationStatusResponse) {
     emit("verification_status", status);
 }

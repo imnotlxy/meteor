@@ -62,7 +62,7 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
   ) async {
     HubException? error;
     try {
-      await Hub.toggleReaction(
+      final added = await Hub.toggleReaction(
         roomId: widget.roomId,
         threadRootEventId: widget.threadRootEventId,
         focusedEventId: _focusedTimeline?.focusedEventId,
@@ -70,6 +70,9 @@ mixin _ChatRoomMessageActions on State<ChatRoomPage> {
         key: reactionKey,
         shortcode: shortcode,
       );
+      if (added) {
+        EmojiPreferences.instance.recordReaction(reactionKey);
+      }
     } on HubException catch (exception) {
       error = exception;
     }

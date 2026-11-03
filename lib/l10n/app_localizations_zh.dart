@@ -4336,6 +4336,9 @@ class AppLocalizationsZh extends AppLocalizations {
       'Could not save skin tone setting';
 
   @override
+  String get recentEmojiTab => 'Recently used';
+
+  @override
   String get settingsSendMessageShortcut => 'Send messages';
 
   @override
@@ -9411,6 +9414,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsEmojiSkinToneSaveFailed => '无法保存肤色设置';
+
+  @override
+  String get recentEmojiTab => '最近使用';
 
   @override
   String get settingsSendMessageShortcut => '发送消息';

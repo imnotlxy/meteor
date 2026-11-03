@@ -1,8 +1,7 @@
 part of 'chat_room_page.dart';
 
-const List<String> _quickReactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
-
-/// The quick reaction pill of the message context menu. Pops the picked
+/// The quick reaction pill of the message context menu: the most used
+/// emoji, filled up with the defaults. Pops the picked
 /// emoji as a [MessageMenuReaction], or [MessageMenuMoreReactions] to open
 /// the full picker.
 class _QuickReactionMenuRow extends StatelessWidget {
@@ -18,13 +17,20 @@ class _QuickReactionMenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final preferences = EmojiPreferences.instance;
+    return ValueListenableBuilder(
+      valueListenable: preferences.recentEmoji,
+      builder: (context, _, _) =>
+          _buildRow(context, preferences.quickReactions(skinTone: skinTone)),
+    );
+  }
+
+  Widget _buildRow(BuildContext context, List<String> reactions) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
       children: [
-        for (final emoji in _quickReactionEmojis.map(
-          (emoji) => EmojiCatalog.entry(emoji)?.withSkinTone(skinTone) ?? emoji,
-        ))
+        for (final emoji in reactions)
           EmojiButton(
             emoji: emoji,
             size: _buttonSize,
@@ -94,6 +100,7 @@ class _EmojiPickerMenu extends StatelessWidget {
           Expanded(
             child: EmojiPicker(
               customEmoji: settings?.customEmoji,
+              recentEmoji: EmojiPreferences.instance.recentEmoji,
               skinTone: settings?.emojiSkinTone ?? EmojiSkinTone.none,
               isEnabled: (emoji) => !isReactionPending(emoji),
               onSelected: (emoji) =>

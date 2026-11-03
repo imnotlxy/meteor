@@ -3,6 +3,9 @@
 //! Packs are read as raw JSON rather than through ruma's unstable types so
 //! that unknown fields written by other clients survive our edits.
 
+use super::account_data::{
+    ACCOUNT_DATA_EDIT, fetched_account_data, save_account_data, stored_account_data,
+};
 use super::room_lookup::{known_room, parse_room_id};
 use super::{
     session::current_client,
@@ -16,18 +19,14 @@ use matrix_sdk::{
     ruma::{
         EventId, OwnedEventId, OwnedMxcUri, RoomId, UInt,
         events::{
-            AnyGlobalAccountDataEventContent, AnyMessageLikeEventContent,
-            GlobalAccountDataEventType, StateEventType,
+            AnyMessageLikeEventContent, StateEventType,
             relation::{InReplyTo, Reply, Thread},
             room::{ImageInfo, message::Relation},
             sticker::{StickerEventContent, StickerEventContentWithoutRelation},
         },
-        serde::Raw,
     },
 };
-use once_cell::sync::Lazy;
 use serde_json::{Map, Value, json};
-use tokio::sync::Mutex;
 
 const USER_EMOTES: &str = "im.ponies.user_emotes";
 const ROOM_EMOTES: &str = "im.ponies.room_emotes";
@@ -35,10 +34,6 @@ const EMOTE_ROOMS: &str = "im.ponies.emote_rooms";
 const USER_PACK_ID: &str = "user";
 const USAGE_STICKER: &str = "sticker";
 const USAGE_EMOTICON: &str = "emoticon";
-
-/// Account data edits are read-modify-write; two quick edits from this device
-/// must not overwrite each other.
-static ACCOUNT_DATA_EDIT: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 pub async fn image_packs(room_id: Option<&str>) -> HubResult<Vec<ImagePackData>> {
     let client = current_client().await?;
@@ -317,44 +312,6 @@ fn raw_state_key_and_content(state: &RawAnySyncOrStrippedState) -> Option<(Strin
     let mut event: Value = serde_json::from_str(json).ok()?;
     let state_key = event.get("state_key")?.as_str()?.to_string();
     Some((state_key, event.get_mut("content")?.take()))
-}
-
-async fn stored_account_data(client: &Client, event_type: &str) -> Value {
-    client
-        .account()
-        .account_data_raw(GlobalAccountDataEventType::from(event_type))
-        .await
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str(raw.json().get()).ok())
-        .unwrap_or_else(|| json!({}))
-}
-
-/// Edits start from the server copy: the store lags behind until the next
-/// sync, and editing a stale copy would drop changes made elsewhere.
-async fn fetched_account_data(client: &Client, event_type: &str) -> HubResult<Value> {
-    let raw = client
-        .account()
-        .fetch_account_data(GlobalAccountDataEventType::from(event_type))
-        .await
-        .map_err(|error| HubError::sdk(&format!("Failed to load {event_type}"), &error))?;
-    let value = raw
-        .and_then(|raw| serde_json::from_str::<Value>(raw.json().get()).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
-    Ok(value)
-}
-
-async fn save_account_data(client: &Client, event_type: &str, content: &Value) -> HubResult<()> {
-    let raw = Raw::new(content)
-        .map_err(|error| HubError::sdk(&format!("Failed to encode {event_type}"), &error))?
-        .cast_unchecked::<AnyGlobalAccountDataEventContent>();
-    client
-        .account()
-        .set_account_data_raw(GlobalAccountDataEventType::from(event_type), raw)
-        .await
-        .map(|_| ())
-        .map_err(|error| HubError::sdk(&format!("Failed to save {event_type}"), &error))
 }
 
 fn parse_pack(content: &Value, origin: PackOrigin) -> ImagePackData {

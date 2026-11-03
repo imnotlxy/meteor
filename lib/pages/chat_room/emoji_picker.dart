@@ -1,11 +1,13 @@
-/// The emoji picker of reactions: the user's own emoji, an optional tab of
-/// image pack emoticons, and the Unicode emoji groups, searchable by English
-/// and Chinese names and keywords.
+/// The emoji picker of reactions: the account's recently used emoji, the
+/// user's own emoji, an optional tab of image pack emoticons, and the Unicode
+/// emoji groups, searchable by English and Chinese names and keywords.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/custom_emoji.dart';
+import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
@@ -82,13 +84,15 @@ class EmojiPickerTab {
 /// Picks an emoji: [onSelected] gets the picked emoji in [skinTone], or in
 /// the skin tone chosen from the variants of a long press or right click.
 ///
-/// Without [customEmoji] there is no "My emoji" tab. [isEnabled] dims emoji
-/// that cannot be picked right now, such as reactions still being sent.
+/// Without [customEmoji] there is no "My emoji" tab, and without any
+/// [recentEmoji] when it opens no "Recently used" tab. [isEnabled] dims
+/// emoji that cannot be picked right now, such as reactions still being sent.
 class EmojiPicker extends StatefulWidget {
   const EmojiPicker({
     super.key,
     required this.onSelected,
     this.customEmoji,
+    this.recentEmoji,
     this.extraTab,
     this.isEnabled,
     this.skinTone = EmojiSkinTone.none,
@@ -96,6 +100,9 @@ class EmojiPicker extends StatefulWidget {
 
   final ValueChanged<String> onSelected;
   final CustomEmojiController? customEmoji;
+
+  /// Most used first.
+  final ValueListenable<List<String>>? recentEmoji;
   final EmojiPickerTab? extraTab;
   final bool Function(String emoji)? isEnabled;
   final EmojiSkinTone skinTone;
@@ -109,8 +116,13 @@ class _EmojiPickerState extends State<EmojiPicker>
   final _searchController = TextEditingController();
   late final TabController _tabController;
 
+  /// Decided once, as tabs cannot come and go while the picker is open.
+  late final bool _hasRecentTab = widget.recentEmoji?.value.isNotEmpty ?? false;
+
   int get _leadingTabCount =>
-      (widget.customEmoji == null ? 0 : 1) + (widget.extraTab == null ? 0 : 1);
+      (_hasRecentTab ? 1 : 0) +
+      (widget.customEmoji == null ? 0 : 1) +
+      (widget.extraTab == null ? 0 : 1);
 
   @override
   void initState() {
@@ -118,9 +130,10 @@ class _EmojiPickerState extends State<EmojiPicker>
     final hasCustomEmoji = widget.customEmoji?.value.isNotEmpty ?? false;
     _tabController = TabController(
       length: _leadingTabCount + EmojiGroup.values.length,
-      // Opens on the user's own emoji once there are any, and on the first
-      // emoji group before that rather than on an empty tab.
-      initialIndex: hasCustomEmoji ? 0 : _leadingTabCount,
+      // Opens on the recently used or the user's own emoji once there are
+      // any, and on the first emoji group before that rather than on an
+      // empty tab.
+      initialIndex: _hasRecentTab || hasCustomEmoji ? 0 : _leadingTabCount,
       vsync: this,
     );
     _searchController.addListener(() => setState(() {}));
@@ -184,6 +197,8 @@ class _EmojiPickerState extends State<EmojiPicker>
             indicatorColor: colorScheme.primary,
             labelPadding: EdgeInsets.zero,
             tabs: [
+              if (_hasRecentTab)
+                _IconTab(icon: Icons.history, label: l10n.recentEmojiTab),
               if (customEmoji != null)
                 _IconTab(icon: Icons.star_outline, label: l10n.customEmojiTab),
               if (extraTab != null)
@@ -196,6 +211,13 @@ class _EmojiPickerState extends State<EmojiPicker>
             child: TabBarView(
               controller: _tabController,
               children: [
+                if (widget.recentEmoji case final recentEmoji?
+                    when _hasRecentTab)
+                  _RecentEmojiGrid(
+                    recentEmoji: recentEmoji,
+                    isEnabled: _isEnabled,
+                    onSelected: widget.onSelected,
+                  ),
                 if (customEmoji != null)
                   CustomEmojiSection(
                     controller: customEmoji,
@@ -264,6 +286,48 @@ class _EmojiGrid extends StatelessWidget {
         isEnabled: isEnabled,
         onSelected: onSelected,
       ),
+    );
+  }
+}
+
+/// The recently used emoji as they were used, skin tones included.
+class _RecentEmojiGrid extends StatelessWidget {
+  const _RecentEmojiGrid({
+    required this.recentEmoji,
+    required this.isEnabled,
+    required this.onSelected,
+  });
+
+  final ValueListenable<List<String>> recentEmoji;
+  final bool Function(String emoji) isEnabled;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder(
+      valueListenable: recentEmoji,
+      builder: (context, recentEmoji, _) {
+        final shown = recentEmoji
+            .take(EmojiPreferences.recentEmojiShown)
+            .toList();
+        return GridView.builder(
+          padding: _gridPadding,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: _gridColumns,
+            mainAxisSpacing: _gridSpacing,
+            crossAxisSpacing: _gridSpacing,
+          ),
+          itemCount: shown.length,
+          itemBuilder: (context, index) {
+            final emoji = shown[index];
+            return EmojiButton(
+              emoji: emoji,
+              enabled: isEnabled(emoji),
+              onPressed: () => onSelected(emoji),
+            );
+          },
+        );
+      },
     );
   }
 }
