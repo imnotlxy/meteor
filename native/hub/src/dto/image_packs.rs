@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Where an MSC2545 image pack lives, which decides who can edit it.
-#[derive(Clone, Copy, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImagePackSource {
     /// The account's personal pack (`im.ponies.user_emotes` account data).
@@ -12,7 +12,7 @@ pub enum ImagePackSource {
     Global,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePackData {
     pub id: String,
@@ -26,7 +26,7 @@ pub struct ImagePackData {
     pub images: Vec<ImagePackImageData>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePackImageData {
     pub shortcode: String,

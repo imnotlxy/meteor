@@ -60,6 +60,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// them goes out as plain text.
   List<ImagePack> _imagePacks = const [];
   Future<List<ImagePack>>? _imagePacksLoad;
+  late final StreamSubscription<String?> _imagePackChanges;
 
   /// The text before the latest change, to tell a typed closing colon from
   /// pasted or restored text.
@@ -621,6 +622,14 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
     _imagePacks = _ImagePackStore.instance.cached(widget.roomId) ?? const [];
     _imagePacksLoad = _loadImagePacks();
+  }
+
+  /// Sync changed some room's packs; only packs already loaded are kept up
+  /// to date, the others load when a shortcode is first typed.
+  void _reloadImagePacks() {
+    if (_imagePacksLoad != null) {
+      _imagePacksLoad = _loadImagePacks();
+    }
   }
 
   Future<List<ImagePack>> _loadImagePacks() async {

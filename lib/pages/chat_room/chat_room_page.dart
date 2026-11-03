@@ -574,6 +574,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       }
     });
     _syncStatusSubscription = HubEvents.syncState.listen(_onSyncStatus);
+    _imagePackChanges = HubEvents.imagePacksChanged.listen(
+      (_) => _reloadImagePacks(),
+    );
     _typingUsersSubscription = HubEvents.typingUsers.listen((typing) {
       if (mounted && !_isThread && typing.roomId == widget.roomId) {
         _hasTypingUsersUpdate = true;
@@ -685,6 +688,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _keyDownloadSubscription.cancel();
     _pinnedMessagesSubscription.cancel();
     _syncStatusSubscription.cancel();
+    unawaited(_imagePackChanges.cancel());
     _typingUsersSubscription.cancel();
     unawaited(_roomUpdatesSubscription.cancel());
     _ownMembership.dispose();

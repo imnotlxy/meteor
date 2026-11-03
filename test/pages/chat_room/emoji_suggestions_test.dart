@@ -328,6 +328,59 @@ void main() {
     );
   }, variant: _desktop);
 
+  testWidgets('a room pack edited while the room is open updates the '
+      'suggestions', (tester) async {
+    final native = await _openRoom(tester);
+    await _type(tester, ':blo');
+    expect(find.text(':blobfox:'), findsOneWidget);
+    expect(find.text(':blobowl:'), findsNothing);
+
+    native.responses['image_packs'] = [
+      _packJson('user', 'My pack', ['blobcat']),
+      _packJson('room', 'Room pack', ['blobfox', 'blobowl']),
+    ];
+    native.emit('image_packs_changed', _roomId);
+    await tester.pumpAndSettle();
+
+    expect(native.imagePackRequests, 2);
+    expect(find.text(':blobowl:'), findsOneWidget);
+  }, variant: _desktop);
+
+  testWidgets('a pack change before any shortcode was typed loads no packs', (
+    tester,
+  ) async {
+    final native = await _openRoom(tester);
+
+    native.emit('image_packs_changed', _roomId);
+    native.emit('image_packs_changed');
+    await tester.pumpAndSettle();
+
+    expect(native.imagePackRequests, 0);
+  }, variant: _desktop);
+
+  testWidgets('the picker offers room packs and follows their edits', (
+    tester,
+  ) async {
+    final native = await _openRoom(tester);
+    await tester.tap(find.byTooltip('Stickers and emoji'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Emoji'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Room pack'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(':blobfox:'), findsOneWidget);
+    expect(find.byTooltip(':blobowl:'), findsNothing);
+
+    native.responses['image_packs'] = [
+      _packJson('user', 'My pack', ['blobcat']),
+      _packJson('room', 'Room pack', ['blobfox', 'blobowl']),
+    ];
+    native.emit('image_packs_changed', _roomId);
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(':blobowl:'), findsOneWidget);
+  }, variant: _desktop);
+
   testWidgets('sending waits for image packs still loading, in order', (
     tester,
   ) async {

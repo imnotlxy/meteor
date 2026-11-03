@@ -66,6 +66,12 @@ pub fn room_details_changed(room_id: &str) {
     emit("room_details_changed", &room_id);
 }
 
+/// The image packs offered in `room_id`, or in every room for `None`, may
+/// have changed.
+pub fn image_packs_changed(room_id: Option<&str>) {
+    emit("image_packs_changed", &room_id);
+}
+
 /// The joined top-level spaces, re-sent with every room list refresh.
 pub fn space_list(spaces: &[SpaceRoomData]) {
     emit("space_list", &spaces);

@@ -77,6 +77,7 @@ class _ImagePackPickerSheet extends StatefulWidget {
 }
 
 class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
+  late final StreamSubscription<String?> _packChanges;
   List<ImagePack>? _packs;
   late _ImagePackPickerTab _tab;
   String? _selectedPackId;
@@ -90,7 +91,16 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
         ? _ImagePackPickerTab.stickers
         : _ImagePackPickerTab.emoticons;
     _packs = _ImagePackStore.instance.cached(widget.roomId);
+    _packChanges = HubEvents.imagePacksChanged.listen(
+      (_) => unawaited(_refresh()),
+    );
     unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_packChanges.cancel());
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -884,6 +894,7 @@ class _ReactionEmoticonPicker extends StatefulWidget {
 
 class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
   final TextEditingController _searchController = TextEditingController();
+  late final StreamSubscription<String?> _packChanges;
   List<ImagePack>? _packs;
   String? _error;
 
@@ -891,11 +902,15 @@ class _ReactionEmoticonPickerState extends State<_ReactionEmoticonPicker> {
   void initState() {
     super.initState();
     _packs = _ImagePackStore.instance.cached(widget.roomId);
+    _packChanges = HubEvents.imagePacksChanged.listen(
+      (_) => unawaited(_refresh()),
+    );
     unawaited(_refresh());
   }
 
   @override
   void dispose() {
+    unawaited(_packChanges.cancel());
     _searchController.dispose();
     super.dispose();
   }

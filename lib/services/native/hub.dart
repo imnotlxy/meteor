@@ -1755,6 +1755,11 @@ abstract final class HubEvents {
     return controller.stream;
   }
 
+  /// The id of a room whose image packs sync changed, or `null` when the
+  /// packs offered in every room may have changed.
+  static Stream<String?> get imagePacksChanged =>
+      _on('image_packs_changed', (payload) => payload as String?);
+
   /// The id of a room whose state sync changed, so its details may be stale.
   static Stream<String> get roomDetailsChanged =>
       _on('room_details_changed', (payload) => payload as String);
