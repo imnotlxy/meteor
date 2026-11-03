@@ -3,6 +3,7 @@
 //! server outage, busy disk) after which the session must be kept so the next
 //! attempt can succeed. Only typed matches are used, never error messages.
 
+use crate::error::find_in_chain;
 use matrix_sdk::{
     ClientBuildError, HttpError, RefreshTokenError, StoreError,
     authentication::oauth::{
@@ -110,10 +111,10 @@ fn classify_crypto_store_error(error: &CryptoStoreError) -> SessionValidity {
 /// ends in the typed `libsqlite3_sys::Error`. Corruption is permanent, while
 /// a busy, full or read-only database may recover.
 fn classify_by_sqlite_cause(error: &(dyn Error + 'static)) -> SessionValidity {
-    let corrupt = std::iter::successors(Some(error), |&error| error.source()).any(|cause| {
+    let corrupt = find_in_chain(error, |cause| {
         cause
             .downcast_ref::<libsqlite3_sys::Error>()
-            .is_some_and(|sqlite| {
+            .filter(|sqlite| {
                 matches!(
                     sqlite.code,
                     libsqlite3_sys::ErrorCode::DatabaseCorrupt
@@ -121,7 +122,7 @@ fn classify_by_sqlite_cause(error: &(dyn Error + 'static)) -> SessionValidity {
                 )
             })
     });
-    if corrupt { Invalid } else { Kept }
+    if corrupt.is_some() { Invalid } else { Kept }
 }
 
 #[cfg(test)]

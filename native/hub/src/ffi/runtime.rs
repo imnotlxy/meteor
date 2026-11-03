@@ -153,7 +153,7 @@ pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput,
         Err(error) => (false, Some(error), CommandOutput::default()),
     };
     let (error, error_code) = error.map_or((None, None), |error| {
-        (Some(error.message), Some(error.code.as_str()))
+        (Some(error.message), Some(error.code.wire_name()))
     });
     post(vec![
         TAG_COMMAND_RESULT.into_dart(),

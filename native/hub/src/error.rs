@@ -67,19 +67,11 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Network => "network",
-            Self::Timeout => "timeout",
-            Self::RateLimited => "rateLimited",
-            Self::Forbidden => "forbidden",
-            Self::SessionEnded => "sessionEnded",
-            Self::NotFound => "notFound",
-            Self::TooLarge => "tooLarge",
-            Self::Unsupported => "unsupported",
-            Self::Server => "server",
-            Self::Invalid => "invalid",
-            Self::Unknown => "unknown",
+    /// The name Dart's `HubErrorCode` knows the code by.
+    pub fn wire_name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            other => unreachable!("a unit variant serializes to its name, not {other:?}"),
         }
     }
 }
@@ -136,100 +128,242 @@ impl From<&str> for HubError {
     }
 }
 
-/// Finds the most specific category by downcasting the error and its
-/// `source()` chain to known types. Anything unrecognized is `Unknown`.
+/// Finds the most specific category by downcasting the error and every error
+/// behind it to known types. Anything unrecognized is `Unknown`.
 pub fn categorize(error: &(dyn StdError + 'static)) -> ErrorCode {
-    categorize_chain(error).unwrap_or(ErrorCode::Unknown)
+    find_in_chain(error, own_category).unwrap_or(ErrorCode::Unknown)
 }
 
-fn categorize_chain(error: &(dyn StdError + 'static)) -> Option<ErrorCode> {
-    let mut current = Some(error);
-    while let Some(error) = current {
-        if let Some(code) = categorize_typed(error) {
-            return Some(code);
-        }
-        current = error.source();
-    }
-    None
-}
-
+/// Calls `visit` on `error` and then on each error behind it, outermost
+/// first, until it returns `Some`.
+///
 /// `#[error(transparent)]` variants forward `source()` to the wrapped error's
 /// own source, and some variants hold an error without exposing it as a
-/// source at all, so wrapper enums are matched here and their inner errors
-/// categorized explicitly.
-fn categorize_typed(error: &(dyn StdError + 'static)) -> Option<ErrorCode> {
-    macro_rules! dispatch {
-        ($($error_type:ty => $categorize:expr),+ $(,)?) => {
-            $(
-                if let Some(error) = error.downcast_ref::<$error_type>() {
-                    return $categorize(error);
-                }
-            )+
-        };
-    }
-    dispatch! {
-        matrix_sdk::Error => categorize_sdk,
-        Arc<matrix_sdk::Error> => |error: &Arc<matrix_sdk::Error>| categorize_sdk(error),
-        HttpError => categorize_http,
-        Arc<HttpError> => |error: &Arc<HttpError>| categorize_http(error),
-        FromHttpResponseError<UiaaResponse> => |error| Some(categorize_response(error)),
-        matrix_sdk::reqwest::Error => |error| Some(categorize_reqwest(error)),
-        Box<matrix_sdk::reqwest::Error> => |error: &Box<_>| Some(categorize_reqwest(error)),
-        ApiError => |error| Some(categorize_api(error)),
-        std::io::Error => categorize_io,
-        tokio::time::error::Elapsed => |_| Some(ErrorCode::Timeout),
-        IdParseError => |_| Some(ErrorCode::Invalid),
-        ClientBuildError => categorize_client_build,
-        RefreshTokenError => categorize_refresh_token,
-        OAuthError => categorize_oauth,
-        OAuthDiscoveryError => categorize_oauth_discovery,
-        OAuthClientRegistrationError => categorize_oauth_registration,
-        OAuthAuthorizationCodeError => categorize_oauth_authorization,
-        OAuthTokenRevocationError => categorize_oauth_revocation,
-        RecoveryError => categorize_recovery,
-        SecretStorageError => categorize_secret_storage,
-        CryptoStoreError => categorize_crypto_store,
-        RequestVerificationError => categorize_request_verification,
-        EventCacheError => categorize_event_cache,
-        PaginatorError => categorize_paginator,
-        MediaError => categorize_media,
-        ReplyError => categorize_reply,
-        RoomEditError => categorize_room_edit,
-        RoomSendQueueError => categorize_room_send_queue,
-        TimelineError => categorize_timeline,
-        TimelineEditError => categorize_timeline_edit,
-        TimelineRedactError => categorize_timeline_redact,
-        TimelinePaginationError => categorize_timeline_pagination,
-        SpacesError => categorize_spaces,
-        ThreadListServiceError => categorize_thread_list,
+/// source at all, so the errors that wrapper enums hold are followed
+/// explicitly, and `source()` only for the others.
+pub fn find_in_chain<'a, T>(
+    error: &'a (dyn StdError + 'static),
+    mut visit: impl FnMut(&'a (dyn StdError + 'static)) -> Option<T>,
+) -> Option<T> {
+    let mut current = Some(error);
+    while let Some(error) = current {
+        if let Some(found) = visit(error) {
+            return Some(found);
+        }
+        current = held_error(error).or_else(|| error.source());
     }
     None
 }
 
-fn categorize_sdk(error: &matrix_sdk::Error) -> Option<ErrorCode> {
+/// Hands `$error`, downcast to the first matching type, to that type's arm
+/// and returns what the arm evaluates to.
+macro_rules! dispatch {
+    ($error:expr, $($error_type:ty => |$typed:ident| $handle:expr),+ $(,)?) => {
+        $(
+            if let Some($typed) = $error.downcast_ref::<$error_type>() {
+                return $handle;
+            }
+        )+
+    };
+}
+
+/// The category `error` itself stands for, regardless of what it wraps.
+fn own_category(error: &(dyn StdError + 'static)) -> Option<ErrorCode> {
+    dispatch! {
+        error,
+        matrix_sdk::Error => |error| match error {
+            matrix_sdk::Error::Timeout => Some(ErrorCode::Timeout),
+            matrix_sdk::Error::AuthenticationRequired => Some(ErrorCode::Forbidden),
+            _ => None,
+        },
+        FromHttpResponseError<UiaaResponse> => |error| Some(categorize_response(error)),
+        matrix_sdk::reqwest::Error => |error| Some(categorize_reqwest(error)),
+        Box<matrix_sdk::reqwest::Error> => |error| Some(categorize_reqwest(error)),
+        ApiError => |error| Some(categorize_api(error)),
+        std::io::Error => |error| categorize_io(error),
+        tokio::time::error::Elapsed => |_elapsed| Some(ErrorCode::Timeout),
+        IdParseError => |_parse| Some(ErrorCode::Invalid),
+        ClientBuildError => |error| match error {
+            ClientBuildError::InvalidServerName => Some(ErrorCode::Invalid),
+            _ => None,
+        },
+        RefreshTokenError => |error| match error {
+            RefreshTokenError::MatrixAuth(_) | RefreshTokenError::OAuth(_) => None,
+            _ => Some(ErrorCode::Forbidden),
+        },
+        OAuthDiscoveryError => |error| match error {
+            OAuthDiscoveryError::NotSupported => Some(ErrorCode::Unsupported),
+            _ => None,
+        },
+        OAuthClientRegistrationError => |error| match error {
+            OAuthClientRegistrationError::NotSupported => Some(ErrorCode::Unsupported),
+            _ => None,
+        },
+        MediaError => |error| match error {
+            MediaError::MediaTooLargeToUpload { .. } => Some(ErrorCode::TooLarge),
+            _ => None,
+        },
+        TimelineError => |error| match error {
+            TimelineError::EventNotInTimeline(_) => Some(ErrorCode::NotFound),
+            TimelineError::UnsupportedEvent => Some(ErrorCode::Unsupported),
+            TimelineError::InvalidAttachmentData | TimelineError::InvalidAttachmentFileName => {
+                Some(ErrorCode::Invalid)
+            }
+            _ => None,
+        },
+        TimelineRedactError => |error| match error {
+            TimelineRedactError::ItemNotFound(_) => Some(ErrorCode::NotFound),
+            _ => None,
+        },
+        RoomSendQueueError => |error| match error {
+            RoomSendQueueError::RoomNotJoined => Some(ErrorCode::Forbidden),
+            RoomSendQueueError::RoomDisappeared => Some(ErrorCode::NotFound),
+            _ => None,
+        },
+    }
+    None
+}
+
+type Held<'a> = Option<&'a (dyn StdError + 'static)>;
+
+/// The error a wrapper enum's variant holds, which its `source()` may skip.
+fn held_error<'a>(error: &'a (dyn StdError + 'static)) -> Held<'a> {
+    dispatch! {
+        error,
+        matrix_sdk::Error => |error| held_by_sdk(error),
+        Arc<matrix_sdk::Error> => |error| Some(error.as_ref() as &(dyn StdError + 'static)),
+        HttpError => |error| held_by_http(error),
+        Arc<HttpError> => |error| Some(error.as_ref() as &(dyn StdError + 'static)),
+        ClientBuildError => |error| match error {
+            ClientBuildError::AutoDiscovery(error) => Some(error as &(dyn StdError + 'static)),
+            ClientBuildError::Http(error) => Some(error),
+            _ => None,
+        },
+        RefreshTokenError => |error| match error {
+            RefreshTokenError::MatrixAuth(error) => Some(&**error as &(dyn StdError + 'static)),
+            RefreshTokenError::OAuth(error) => Some(&**error),
+            _ => None,
+        },
+        OAuthError => |error| match error {
+            OAuthError::Discovery(error) => Some(error as &(dyn StdError + 'static)),
+            OAuthError::ClientRegistration(error) => Some(error),
+            OAuthError::AuthorizationCode(error) => Some(error),
+            OAuthError::RefreshToken(error) => Some(error),
+            OAuthError::Logout(error) => Some(error),
+            _ => None,
+        },
+        OAuthDiscoveryError => |error| match error {
+            OAuthDiscoveryError::Http(error) => Some(error as &(dyn StdError + 'static)),
+            OAuthDiscoveryError::Oidc(error) => Some(error),
+            _ => None,
+        },
+        OAuthClientRegistrationError => |error| match error {
+            OAuthClientRegistrationError::OAuth(error) => Some(error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        OAuthAuthorizationCodeError => |error| match error {
+            OAuthAuthorizationCodeError::RequestToken(error) => {
+                Some(error as &(dyn StdError + 'static))
+            }
+            _ => None,
+        },
+        OAuthTokenRevocationError => |error| match error {
+            OAuthTokenRevocationError::Revoke(error) => Some(error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        RecoveryError => |error| match error {
+            RecoveryError::Sdk(error) => Some(error as &(dyn StdError + 'static)),
+            RecoveryError::SecretStorage(error) => Some(error),
+            _ => None,
+        },
+        SecretStorageError => |error| match error {
+            SecretStorageError::Sdk(error) => Some(error as &(dyn StdError + 'static)),
+            SecretStorageError::Storage(error) => Some(error),
+            _ => None,
+        },
+        CryptoStoreError => |error| match error {
+            CryptoStoreError::Io(error) => Some(error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        RequestVerificationError => |error| match error {
+            RequestVerificationError::Sdk(error) => Some(error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        EventCacheError => |error| match error {
+            EventCacheError::PaginationError(error) => Some(&**error as &(dyn StdError + 'static)),
+            EventCacheError::InitialPaginationError(error) => Some(error),
+            _ => None,
+        },
+        PaginatorError => |error| match error {
+            PaginatorError::SdkError(error) => Some(&**error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        ReplyError => |error| match error {
+            ReplyError::Fetch(error) => Some(&**error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        RoomEditError => |error| match error {
+            RoomEditError::Fetch(error) => Some(&**error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        TimelineError => |error| match error {
+            TimelineError::EventCacheError(error) => Some(error as &(dyn StdError + 'static)),
+            TimelineError::PaginationError(error) => Some(error),
+            TimelineError::EditError(error) => Some(error),
+            TimelineError::ReplyError(error) => Some(error),
+            TimelineError::RedactError(error) => Some(error),
+            TimelineError::SendQueueError(error) => Some(error),
+            _ => None,
+        },
+        TimelineEditError => |error| match error {
+            TimelineEditError::RoomError(error) => Some(error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        TimelineRedactError => |error| match error {
+            TimelineRedactError::HttpError(error) => Some(error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        TimelinePaginationError => |error| match error {
+            TimelinePaginationError::Pagination(error) => Some(error as &(dyn StdError + 'static)),
+            TimelinePaginationError::EventCache(error) => Some(error),
+            _ => None,
+        },
+        SpacesError => |error| match error {
+            SpacesError::UpdateRelationship(error)
+            | SpacesError::UpdateInverseRelationship(error)
+            | SpacesError::LeaveSpace(error)
+            | SpacesError::LoadRoomMembers(error) => Some(error as &(dyn StdError + 'static)),
+            _ => None,
+        },
+        ThreadListServiceError => |error| match error {
+            ThreadListServiceError::Sdk(error) => Some(error as &(dyn StdError + 'static)),
+        },
+    }
+    None
+}
+
+fn held_by_sdk(error: &matrix_sdk::Error) -> Held<'_> {
     use matrix_sdk::Error as Sdk;
     match error {
-        Sdk::Http(error) => categorize_http(error),
-        Sdk::Timeout => Some(ErrorCode::Timeout),
-        Sdk::AuthenticationRequired => Some(ErrorCode::Forbidden),
-        Sdk::Io(error) => categorize_io(error),
-        Sdk::Identifier(_) => Some(ErrorCode::Invalid),
-        Sdk::CryptoStoreError(error) => categorize_crypto_store(error),
-        Sdk::OAuth(error) => categorize_oauth(error),
-        Sdk::EventCache(error) => categorize_event_cache(error),
-        Sdk::Media(error) => categorize_media(error),
-        Sdk::ReplyError(error) => categorize_reply(error),
-        Sdk::UnknownError(error) => categorize_chain(error.as_ref()),
+        Sdk::Http(error) => Some(&**error),
+        Sdk::Io(error) => Some(error),
+        Sdk::Identifier(error) => Some(error),
+        Sdk::CryptoStoreError(error) => Some(&**error),
+        Sdk::OAuth(error) => Some(&**error),
+        Sdk::EventCache(error) => Some(&**error),
+        Sdk::Media(error) => Some(error),
+        Sdk::ReplyError(error) => Some(error),
+        Sdk::UnknownError(error) => Some(&**error),
         _ => None,
     }
 }
 
-fn categorize_http(error: &HttpError) -> Option<ErrorCode> {
+fn held_by_http(error: &HttpError) -> Held<'_> {
     match error {
-        HttpError::Reqwest(error) => Some(categorize_reqwest(error)),
-        HttpError::Api(error) => Some(categorize_response(error)),
-        HttpError::RefreshToken(error) => categorize_refresh_token(error),
-        HttpError::Cached(error) => categorize_http(error),
+        HttpError::Reqwest(error) => Some(error),
+        HttpError::Api(error) => Some(&**error),
+        HttpError::RefreshToken(error) => Some(error),
+        HttpError::Cached(error) => Some(&**error),
         _ => None,
     }
 }
@@ -292,188 +426,6 @@ fn categorize_io(error: &std::io::Error) -> Option<ErrorCode> {
         | Io::NetworkDown
         | Io::BrokenPipe => Some(ErrorCode::Network),
         _ => None,
-    }
-}
-
-fn categorize_client_build(error: &ClientBuildError) -> Option<ErrorCode> {
-    match error {
-        ClientBuildError::InvalidServerName => Some(ErrorCode::Invalid),
-        ClientBuildError::AutoDiscovery(error) => Some(categorize_response(error)),
-        ClientBuildError::Http(error) => categorize_http(error),
-        _ => None,
-    }
-}
-
-fn categorize_refresh_token(error: &RefreshTokenError) -> Option<ErrorCode> {
-    match error {
-        RefreshTokenError::MatrixAuth(error) => categorize_http(error),
-        RefreshTokenError::OAuth(error) => categorize_oauth(error),
-        _ => Some(ErrorCode::Forbidden),
-    }
-}
-
-fn categorize_oauth(error: &OAuthError) -> Option<ErrorCode> {
-    match error {
-        OAuthError::Discovery(error) => categorize_oauth_discovery(error),
-        OAuthError::ClientRegistration(error) => categorize_oauth_registration(error),
-        OAuthError::AuthorizationCode(error) => categorize_oauth_authorization(error),
-        OAuthError::RefreshToken(error) => categorize_chain(error),
-        OAuthError::Logout(error) => categorize_oauth_revocation(error),
-        _ => None,
-    }
-}
-
-fn categorize_oauth_discovery(error: &OAuthDiscoveryError) -> Option<ErrorCode> {
-    match error {
-        OAuthDiscoveryError::NotSupported => Some(ErrorCode::Unsupported),
-        OAuthDiscoveryError::Http(error) => categorize_http(error),
-        OAuthDiscoveryError::Oidc(error) => categorize_chain(error),
-        _ => None,
-    }
-}
-
-fn categorize_oauth_registration(error: &OAuthClientRegistrationError) -> Option<ErrorCode> {
-    match error {
-        OAuthClientRegistrationError::NotSupported => Some(ErrorCode::Unsupported),
-        OAuthClientRegistrationError::OAuth(error) => categorize_chain(error),
-        _ => None,
-    }
-}
-
-fn categorize_oauth_authorization(error: &OAuthAuthorizationCodeError) -> Option<ErrorCode> {
-    match error {
-        OAuthAuthorizationCodeError::RequestToken(error) => categorize_chain(error),
-        _ => None,
-    }
-}
-
-fn categorize_oauth_revocation(error: &OAuthTokenRevocationError) -> Option<ErrorCode> {
-    match error {
-        OAuthTokenRevocationError::Revoke(error) => categorize_chain(error),
-        _ => None,
-    }
-}
-
-fn categorize_recovery(error: &RecoveryError) -> Option<ErrorCode> {
-    match error {
-        RecoveryError::Sdk(error) => categorize_sdk(error),
-        RecoveryError::SecretStorage(error) => categorize_secret_storage(error),
-        _ => None,
-    }
-}
-
-fn categorize_secret_storage(error: &SecretStorageError) -> Option<ErrorCode> {
-    match error {
-        SecretStorageError::Sdk(error) => categorize_sdk(error),
-        SecretStorageError::Storage(error) => categorize_crypto_store(error),
-        _ => None,
-    }
-}
-
-fn categorize_crypto_store(error: &CryptoStoreError) -> Option<ErrorCode> {
-    match error {
-        CryptoStoreError::Io(error) => categorize_io(error),
-        _ => None,
-    }
-}
-
-fn categorize_request_verification(error: &RequestVerificationError) -> Option<ErrorCode> {
-    match error {
-        RequestVerificationError::Sdk(error) => categorize_sdk(error),
-        _ => None,
-    }
-}
-
-fn categorize_event_cache(error: &EventCacheError) -> Option<ErrorCode> {
-    match error {
-        EventCacheError::PaginationError(error) => categorize_sdk(error),
-        EventCacheError::InitialPaginationError(error) => categorize_paginator(error),
-        _ => None,
-    }
-}
-
-fn categorize_paginator(error: &PaginatorError) -> Option<ErrorCode> {
-    match error {
-        PaginatorError::SdkError(error) => categorize_sdk(error),
-        _ => None,
-    }
-}
-
-fn categorize_media(error: &MediaError) -> Option<ErrorCode> {
-    match error {
-        MediaError::MediaTooLargeToUpload { .. } => Some(ErrorCode::TooLarge),
-        _ => None,
-    }
-}
-
-fn categorize_reply(error: &ReplyError) -> Option<ErrorCode> {
-    match error {
-        ReplyError::Fetch(error) => categorize_sdk(error),
-        _ => None,
-    }
-}
-
-fn categorize_room_edit(error: &RoomEditError) -> Option<ErrorCode> {
-    match error {
-        RoomEditError::Fetch(error) => categorize_sdk(error),
-        _ => None,
-    }
-}
-
-fn categorize_room_send_queue(error: &RoomSendQueueError) -> Option<ErrorCode> {
-    match error {
-        RoomSendQueueError::RoomNotJoined => Some(ErrorCode::Forbidden),
-        RoomSendQueueError::RoomDisappeared => Some(ErrorCode::NotFound),
-        _ => None,
-    }
-}
-
-fn categorize_timeline(error: &TimelineError) -> Option<ErrorCode> {
-    match error {
-        TimelineError::EventCacheError(error) => categorize_event_cache(error),
-        TimelineError::PaginationError(error) => categorize_timeline_pagination(error),
-        TimelineError::EditError(error) => categorize_timeline_edit(error),
-        TimelineError::ReplyError(error) => categorize_reply(error),
-        TimelineError::RedactError(error) => categorize_timeline_redact(error),
-        _ => None,
-    }
-}
-
-fn categorize_timeline_edit(error: &TimelineEditError) -> Option<ErrorCode> {
-    match error {
-        TimelineEditError::RoomError(error) => categorize_room_edit(error),
-        _ => None,
-    }
-}
-
-fn categorize_timeline_redact(error: &TimelineRedactError) -> Option<ErrorCode> {
-    match error {
-        TimelineRedactError::HttpError(error) => categorize_http(error),
-        _ => None,
-    }
-}
-
-fn categorize_timeline_pagination(error: &TimelinePaginationError) -> Option<ErrorCode> {
-    match error {
-        TimelinePaginationError::Pagination(error) => categorize_paginator(error),
-        TimelinePaginationError::EventCache(error) => categorize_event_cache(error),
-        _ => None,
-    }
-}
-
-fn categorize_spaces(error: &SpacesError) -> Option<ErrorCode> {
-    match error {
-        SpacesError::UpdateRelationship(error)
-        | SpacesError::UpdateInverseRelationship(error)
-        | SpacesError::LeaveSpace(error)
-        | SpacesError::LoadRoomMembers(error) => categorize_sdk(error),
-        _ => None,
-    }
-}
-
-fn categorize_thread_list(error: &ThreadListServiceError) -> Option<ErrorCode> {
-    match error {
-        ThreadListServiceError::Sdk(error) => categorize_sdk(error),
     }
 }
 
@@ -688,7 +640,24 @@ mod tests {
 
         assert_eq!(
             categorize(&TimelineError::UnsupportedEvent),
-            ErrorCode::Unknown
+            ErrorCode::Unsupported
+        );
+
+        let gone = TimelineError::RedactError(TimelineRedactError::ItemNotFound(
+            matrix_sdk_ui::timeline::TimelineEventItemId::TransactionId("txn".into()),
+        ));
+        assert_eq!(categorize(&gone), ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn categorizes_sdk_errors_shared_behind_an_arc() {
+        assert_eq!(
+            categorize(&Arc::new(matrix_sdk::Error::Timeout)),
+            ErrorCode::Timeout
+        );
+        assert_eq!(
+            categorize(&Arc::new(matrix_sdk::Error::AuthenticationRequired)),
+            ErrorCode::Forbidden
         );
     }
 
@@ -759,5 +728,50 @@ mod tests {
     #[test]
     fn plain_strings_are_unknown() {
         assert_eq!(HubError::from("Room not found").code, ErrorCode::Unknown);
+    }
+
+    /// The names `HubErrorCode` in `lib/services/native/hub.dart` parses.
+    #[test]
+    fn wire_names_match_dart() {
+        let names = [
+            ErrorCode::Network,
+            ErrorCode::Timeout,
+            ErrorCode::RateLimited,
+            ErrorCode::Forbidden,
+            ErrorCode::SessionEnded,
+            ErrorCode::NotFound,
+            ErrorCode::TooLarge,
+            ErrorCode::Unsupported,
+            ErrorCode::Server,
+            ErrorCode::Invalid,
+            ErrorCode::Unknown,
+        ]
+        .map(ErrorCode::wire_name);
+        assert_eq!(
+            names,
+            [
+                "network",
+                "timeout",
+                "rateLimited",
+                "forbidden",
+                "sessionEnded",
+                "notFound",
+                "tooLarge",
+                "unsupported",
+                "server",
+                "invalid",
+                "unknown",
+            ]
+        );
+    }
+
+    #[test]
+    fn follows_errors_that_wrappers_hold_outside_their_source() {
+        let error = TimelineError::RedactError(TimelineRedactError::HttpError(http_error(
+            StatusCode::NOT_FOUND,
+            ErrorKind::NotFound,
+        )));
+        let found = super::find_in_chain(&error, |cause| cause.downcast_ref::<HttpError>());
+        assert!(found.is_some(), "{error:?}");
     }
 }

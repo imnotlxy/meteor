@@ -11,11 +11,7 @@ use std::{
 
 use futures_util::StreamExt;
 use matrix_sdk::{
-    Client, HttpError, RefreshTokenError,
-    authentication::oauth::{
-        OAuthError,
-        error::{HttpClientError, OAuthDiscoveryError, RequestTokenError},
-    },
+    Client, HttpError,
     encryption::{
         CrossSigningResetAuthType,
         recovery::{IdentityResetHandle, RecoveryError},
@@ -34,7 +30,7 @@ use super::{
     verification::current_verification_status,
 };
 use crate::dto::IdentityResetStep;
-use crate::error::{ErrorCode, HubError, HubResult};
+use crate::error::{ErrorCode, HubError, HubResult, categorize};
 
 struct PendingIdentityReset {
     /// The session the reset was started in; no other account may finish it.
@@ -401,23 +397,11 @@ fn attempt_outcome(error: &RecoveryError) -> AttemptOutcome {
     }
 }
 
-/// Also looks into the token refresh the SDK runs before retrying a request
-/// whose access token expired, which needs the network as much; a refresh
-/// the authorization server turned down is final.
+/// Covers the token refresh the SDK runs before retrying a request whose
+/// access token expired too, which needs the network as much; a refresh the
+/// authorization server turned down is final.
 fn connection_failed(error: &HttpError) -> bool {
-    match error {
-        HttpError::Reqwest(_) => true,
-        HttpError::Cached(error) => connection_failed(error),
-        HttpError::RefreshToken(RefreshTokenError::MatrixAuth(error)) => connection_failed(error),
-        HttpError::RefreshToken(RefreshTokenError::OAuth(error)) => match &**error {
-            OAuthError::RefreshToken(RequestTokenError::Request(
-                HttpClientError::Reqwest(_) | HttpClientError::Io(_),
-            )) => true,
-            OAuthError::Discovery(OAuthDiscoveryError::Http(error)) => connection_failed(error),
-            _ => false,
-        },
-        _ => false,
-    }
+    matches!(categorize(error), ErrorCode::Network | ErrorCode::Timeout)
 }
 
 /// The homeserver's new challenge when it turned the password down.
@@ -442,7 +426,16 @@ mod tests {
         },
         test_homeserver::{OWN_USER_ID, Requests, Route, routed_client},
     };
-    use matrix_sdk::authentication::oauth::error::{BasicErrorResponseType, StandardErrorResponse};
+    use matrix_sdk::{
+        RefreshTokenError,
+        authentication::oauth::{
+            OAuthError,
+            error::{
+                BasicErrorResponseType, HttpClientError, OAuthDiscoveryError, RequestTokenError,
+                StandardErrorResponse,
+            },
+        },
+    };
     use serde_json::{Value, json};
     use std::sync::{
         OnceLock,
