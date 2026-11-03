@@ -1428,11 +1428,26 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Future<void> _openNewChatActions() async {
-    final action = await showModalBottomSheet<_NewChatAction>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => const _NewChatActionsSheet(),
-    );
+    // A bottom sheet spreads across a wide window and runs out of height in
+    // a short one, so wide layouts ask in a dialog.
+    final action = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint
+        ? await showDialog<_NewChatAction>(
+            context: context,
+            builder: (context) => Dialog(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: const SingleChildScrollView(
+                  padding: EdgeInsets.only(top: 16),
+                  child: _NewChatActionsSheet(),
+                ),
+              ),
+            ),
+          )
+        : await showModalBottomSheet<_NewChatAction>(
+            context: context,
+            showDragHandle: true,
+            builder: (context) => const _NewChatActionsSheet(),
+          );
 
     if (!mounted || action == null) {
       return;
@@ -1879,7 +1894,8 @@ class _ShortcutScope extends StatelessWidget {
   }
 }
 
-/// Bottom sheet offering the ways to start a new conversation.
+/// The ways to start a new conversation, offered in a bottom sheet or, on
+/// wide layouts, a dialog.
 class _NewChatActionsSheet extends StatelessWidget {
   const _NewChatActionsSheet();
 
