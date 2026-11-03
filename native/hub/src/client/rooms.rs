@@ -506,7 +506,7 @@ pub async fn create_direct_chat(user_id: String) -> HubResult<String> {
         ));
     }
 
-    if let Some(room) = client.get_dm_room(user_id.as_ref()) {
+    if let Some(room) = live_direct_chat(&client, &user_id).await? {
         push_room_list_update_for_client(&client).await;
         return Ok(room.room_id().to_string());
     }
@@ -517,6 +517,39 @@ pub async fn create_direct_chat(user_id: String) -> HubResult<String> {
         .map_err(|error| HubError::sdk("Failed to create direct chat", &error))?;
     push_room_list_update_for_client(&client).await;
     Ok(room.room_id().to_string())
+}
+
+/// The direct chat with `user_id` that was active most recently among those
+/// they are still in or invited to. `m.direct` keeps listing a chat they
+/// left, where nobody would read the message any more.
+///
+/// Recent activity is judged like in the room list: by the latest event,
+/// then by the server's recency stamp for rooms without one.
+async fn live_direct_chat(client: &Client, user_id: &UserId) -> HubResult<Option<Room>> {
+    let mut candidates: Vec<Room> = client.get_dm_rooms(user_id).collect();
+    candidates.sort_by_key(|room| {
+        let latest_event_millis: Option<u64> = room
+            .latest_event_timestamp()
+            .map(|timestamp| timestamp.get().into());
+        let recency_stamp: Option<u64> = room.recency_stamp().map(Into::into);
+        std::cmp::Reverse((latest_event_millis, recency_stamp))
+    });
+    for room in candidates {
+        let member = room
+            .get_member(user_id)
+            .await
+            .map_err(|error| HubError::sdk("Failed to load direct chat members", &error))?;
+        let is_present = member.is_some_and(|member| {
+            matches!(
+                member.membership(),
+                MembershipState::Join | MembershipState::Invite
+            )
+        });
+        if is_present {
+            return Ok(Some(room));
+        }
+    }
+    Ok(None)
 }
 
 pub async fn create_group_room(
@@ -750,8 +783,84 @@ fn non_empty_string(value: Option<String>) -> Option<String> {
 mod tests {
     use super::*;
     use crate::client::session::{current_session, replace_session_for_tests, run_in_session};
-    use crate::client::test_homeserver::direct_chat_client;
-    use matrix_sdk::ruma::room_id;
+    use crate::client::test_homeserver::{direct_chat_client, direct_chats_client};
+    use matrix_sdk::ruma::{room_id, user_id};
+    use matrix_sdk_base::{RoomInfoNotableUpdateReasons, RoomRecencyStamp};
+
+    async fn set_recency_stamp(client: &Client, room_id: &str, stamp: u64) {
+        let Some(room) = client.get_room(&parse(room_id)) else {
+            panic!("{room_id} is missing");
+        };
+        room.update_room_info(|mut info| {
+            info.update_recency_stamp(RoomRecencyStamp::from(stamp));
+            (info, RoomInfoNotableUpdateReasons::RECENCY_STAMP)
+        })
+        .await;
+    }
+
+    fn parse(room_id: &str) -> matrix_sdk::ruma::OwnedRoomId {
+        match matrix_sdk::ruma::RoomId::parse(room_id) {
+            Ok(room_id) => room_id,
+            Err(error) => panic!("invalid room id {room_id}: {error}"),
+        }
+    }
+
+    async fn chosen_direct_chat(client: &Client) -> Option<String> {
+        match live_direct_chat(client, user_id!("@bob:localhost")).await {
+            Ok(room) => room.map(|room| room.room_id().to_string()),
+            Err(error) => panic!("choosing a direct chat failed: {error:?}"),
+        }
+    }
+
+    /// `m.direct` still lists a chat the other person left; a message there
+    /// would reach nobody, even when it was active more recently.
+    #[tokio::test]
+    async fn a_direct_chat_the_other_person_left_is_not_reused() {
+        let client = direct_chats_client(
+            "@bob:localhost",
+            &[("!left:localhost", "leave"), ("!joined:localhost", "join")],
+        )
+        .await;
+        set_recency_stamp(&client, "!left:localhost", 20).await;
+        set_recency_stamp(&client, "!joined:localhost", 10).await;
+
+        assert_eq!(
+            chosen_direct_chat(&client).await.as_deref(),
+            Some("!joined:localhost")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_most_recently_active_live_direct_chat_is_reused() {
+        let client = direct_chats_client(
+            "@bob:localhost",
+            &[
+                ("!older:localhost", "join"),
+                ("!invited:localhost", "invite"),
+                ("!banned:localhost", "ban"),
+            ],
+        )
+        .await;
+        set_recency_stamp(&client, "!older:localhost", 10).await;
+        set_recency_stamp(&client, "!invited:localhost", 20).await;
+        set_recency_stamp(&client, "!banned:localhost", 30).await;
+
+        assert_eq!(
+            chosen_direct_chat(&client).await.as_deref(),
+            Some("!invited:localhost")
+        );
+    }
+
+    #[tokio::test]
+    async fn no_direct_chat_is_reused_when_the_other_person_left_them_all() {
+        let client = direct_chats_client(
+            "@bob:localhost",
+            &[("!left:localhost", "leave"), ("!kicked:localhost", "leave")],
+        )
+        .await;
+
+        assert_eq!(chosen_direct_chat(&client).await, None);
+    }
 
     /// Sliding sync loads no members until a room is opened, so a fresh
     /// session still has to know whom a direct chat is with.

@@ -518,6 +518,80 @@ pub(super) async fn direct_chat_client(
     .await
 }
 
+/// A synced client with one direct chat with `other_user_id` per entry of
+/// `chats`: its room id and the other user's membership there. Every chat is
+/// listed in `m.direct`, and `/members` lists both members of each.
+pub(super) async fn direct_chats_client(other_user_id: &str, chats: &[(&str, &str)]) -> Client {
+    let member_of = |membership: &str| {
+        json!({
+            "type": "m.room.member",
+            "state_key": other_user_id,
+            "sender": other_user_id,
+            "event_id": format!("$member-{membership}"),
+            "origin_server_ts": 3,
+            "content": { "membership": membership },
+        })
+    };
+    let members_by_room: Vec<(String, Value)> = chats
+        .iter()
+        .map(|(room_id, membership)| {
+            let members = json!({ "chunk": [own_member_event(), member_of(membership)] });
+            ((*room_id).to_owned(), members)
+        })
+        .collect();
+    let room_ids: Vec<&str> = chats.iter().map(|(room_id, _)| *room_id).collect();
+    let extra_rooms: Vec<(String, Value)> = chats
+        .iter()
+        .skip(1)
+        .map(|(room_id, membership)| {
+            let sync = sync_response(room_id, vec![member_of(membership)], Vec::new(), Vec::new());
+            (
+                (*room_id).to_owned(),
+                sync["rooms"]["join"][*room_id].clone(),
+            )
+        })
+        .collect();
+    let Some((first_room_id, first_membership)) = chats.first() else {
+        panic!("a direct chat is needed");
+    };
+    start_with_sync(
+        Server {
+            room_id: first_room_id,
+            state: vec![member_of(first_membership)],
+            timeline: Vec::new(),
+            ephemeral: Vec::new(),
+            messages: Arc::new(|| json!({})),
+            device_id: "DIRECTS",
+            refresh_token: None,
+            requests: Requests::default(),
+            state_writes: StateWrites::Accept,
+            routes: Some(Arc::new(move |line: &str, _: Option<&str>| {
+                members_by_room
+                    .iter()
+                    .find(|(room_id, _)| {
+                        let encoded = room_id.replace('!', "%21").replace(':', "%3A");
+                        line.starts_with("GET")
+                            && line.contains("/members")
+                            && (line.contains(room_id.as_str()) || line.contains(&encoded))
+                    })
+                    .map(|(_, members)| Route::ok(members.clone()))
+            })),
+            event_cache_store: None,
+            room_account_data: Vec::new(),
+            account_data: vec![json!({
+                "type": "m.direct",
+                "content": { other_user_id: room_ids },
+            })],
+        },
+        |sync| {
+            for (room_id, room) in extra_rooms {
+                sync["rooms"]["join"][room_id] = room;
+            }
+        },
+    )
+    .await
+}
+
 struct Server<'a> {
     room_id: &'a str,
     state: Vec<Value>,
