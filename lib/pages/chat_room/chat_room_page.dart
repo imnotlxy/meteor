@@ -41,6 +41,7 @@ import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
+import 'package:meteor/pages/chat_room/composer_completion.dart';
 import 'package:meteor/pages/chat_room/emoji_completion.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
@@ -76,6 +77,7 @@ import 'package:meteor/services/formatting/message_composer.dart';
 import 'package:meteor/services/formatting/message_html.dart';
 import 'package:meteor/services/formatting/message_quote.dart';
 import 'package:meteor/services/formatting/shortcodes.dart';
+import 'package:meteor/services/formatting/slash_commands.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/message_image_repository.dart';
@@ -673,6 +675,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _roomMembersLoaded = true;
         _roomMembersRevision++;
       });
+      _refreshMentionSuggestions();
       _memberProfiles.addMembers(members);
     } on HubException {
       // Read receipts and mentions degrade gracefully without members; the
@@ -1202,12 +1205,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   onResumePendingEdit: _isShowingPendingEdit
                       ? _resumePendingEdit
                       : null,
-                  mentionSuggestions: _filteredMentionSuggestions,
-                  highlightedMentionIndex: _highlightedMentionIndex,
+                  mentions: _mentions,
                   onSelectMention: _selectMention,
-                  emojiSuggestions: _emojiSuggestions,
-                  highlightedEmojiIndex: _highlightedEmojiIndex,
+                  emoji: _emoji,
                   onSelectEmoji: _selectEmoji,
+                  commands: _commands,
+                  onSelectCommand: _selectCommand,
                   onFormatAction: _applyFormatAction,
                 ),
               ),

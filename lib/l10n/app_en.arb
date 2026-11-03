@@ -663,8 +663,23 @@
   "composeAttach": "Attach",
   "composeSuggestionCount": "{count, plural, =1{1 suggestion} other{{count} suggestions}}",
   "@composeSuggestionCount": {
-    "description": "Announced by screen readers when the suggestion list above the composer (@mentions, :shortcode: emoji) opens or changes.",
+    "description": "Announced by screen readers when the suggestion list above the composer (@mentions, :shortcode: emoji, slash commands) opens or changes.",
     "placeholders": {"count": {"type": "int"}}
+  },
+  "composeCommandMe": "Send an action, like “/me waves”",
+  "@composeCommandMe": {"description": "Description of the /me slash command in the composer's command list; sends the rest of the message as an action (m.emote)."},
+  "composeCommandShrug": "Put ¯\\_(ツ)_/¯ in front of the message",
+  "@composeCommandShrug": {"description": "Description of the /shrug slash command."},
+  "composeCommandSpoiler": "Send the message as a spoiler",
+  "@composeCommandSpoiler": {"description": "Description of the /spoiler slash command."},
+  "composeCommandMarkdown": "Send this message with Markdown",
+  "@composeCommandMarkdown": {"description": "Description of the /md slash command, which formats this one message as Markdown whatever the setting says."},
+  "composeCommandPlain": "Send this message without Markdown",
+  "@composeCommandPlain": {"description": "Description of the /plain slash command, which sends this one message without Markdown formatting whatever the setting says."},
+  "composeCommandSemanticLabel": "Command {command}: {description}",
+  "@composeCommandSemanticLabel": {
+    "description": "Screen reader label of an entry in the slash command list above the composer.",
+    "placeholders": {"command": {"type": "String", "example": "/shrug"}, "description": {"type": "String"}}
   },
   "composeStickersAndEmoji": "Stickers and emoji",
   "composeEditMessageHint": "Edit message",

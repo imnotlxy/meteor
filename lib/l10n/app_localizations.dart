@@ -1407,11 +1407,47 @@ abstract class AppLocalizations {
   /// **'Attach'**
   String get composeAttach;
 
-  /// Announced by screen readers when the suggestion list above the composer (@mentions, :shortcode: emoji) opens or changes.
+  /// Announced by screen readers when the suggestion list above the composer (@mentions, :shortcode: emoji, slash commands) opens or changes.
   ///
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 suggestion} other{{count} suggestions}}'**
   String composeSuggestionCount(int count);
+
+  /// Description of the /me slash command in the composer's command list; sends the rest of the message as an action (m.emote).
+  ///
+  /// In en, this message translates to:
+  /// **'Send an action, like “/me waves”'**
+  String get composeCommandMe;
+
+  /// Description of the /shrug slash command.
+  ///
+  /// In en, this message translates to:
+  /// **'Put ¯\\_(ツ)_/¯ in front of the message'**
+  String get composeCommandShrug;
+
+  /// Description of the /spoiler slash command.
+  ///
+  /// In en, this message translates to:
+  /// **'Send the message as a spoiler'**
+  String get composeCommandSpoiler;
+
+  /// Description of the /md slash command, which formats this one message as Markdown whatever the setting says.
+  ///
+  /// In en, this message translates to:
+  /// **'Send this message with Markdown'**
+  String get composeCommandMarkdown;
+
+  /// Description of the /plain slash command, which sends this one message without Markdown formatting whatever the setting says.
+  ///
+  /// In en, this message translates to:
+  /// **'Send this message without Markdown'**
+  String get composeCommandPlain;
+
+  /// Screen reader label of an entry in the slash command list above the composer.
+  ///
+  /// In en, this message translates to:
+  /// **'Command {command}: {description}'**
+  String composeCommandSemanticLabel(String command, String description);
 
   /// No description provided for @composeStickersAndEmoji.
   ///

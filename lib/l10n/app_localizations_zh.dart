@@ -867,6 +867,26 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get composeCommandMe => 'Send an action, like “/me waves”';
+
+  @override
+  String get composeCommandShrug => 'Put ¯\\_(ツ)_/¯ in front of the message';
+
+  @override
+  String get composeCommandSpoiler => 'Send the message as a spoiler';
+
+  @override
+  String get composeCommandMarkdown => 'Send this message with Markdown';
+
+  @override
+  String get composeCommandPlain => 'Send this message without Markdown';
+
+  @override
+  String composeCommandSemanticLabel(String command, String description) {
+    return 'Command $command: $description';
+  }
+
+  @override
   String get composeStickersAndEmoji => 'Stickers and emoji';
 
   @override
@@ -6202,6 +6222,26 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   @override
   String composeSuggestionCount(int count) {
     return '$count 个建议';
+  }
+
+  @override
+  String get composeCommandMe => '发送动作，例如“/me 挥手”';
+
+  @override
+  String get composeCommandShrug => '在消息前加上 ¯\\_(ツ)_/¯';
+
+  @override
+  String get composeCommandSpoiler => '将消息作为剧透发送';
+
+  @override
+  String get composeCommandMarkdown => '本条消息按 Markdown 格式发送';
+
+  @override
+  String get composeCommandPlain => '本条消息不按 Markdown 格式发送';
+
+  @override
+  String composeCommandSemanticLabel(String command, String description) {
+    return '命令 $command：$description';
   }
 
   @override

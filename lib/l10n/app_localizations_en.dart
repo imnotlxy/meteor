@@ -867,6 +867,26 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get composeCommandMe => 'Send an action, like “/me waves”';
+
+  @override
+  String get composeCommandShrug => 'Put ¯\\_(ツ)_/¯ in front of the message';
+
+  @override
+  String get composeCommandSpoiler => 'Send the message as a spoiler';
+
+  @override
+  String get composeCommandMarkdown => 'Send this message with Markdown';
+
+  @override
+  String get composeCommandPlain => 'Send this message without Markdown';
+
+  @override
+  String composeCommandSemanticLabel(String command, String description) {
+    return 'Command $command: $description';
+  }
+
+  @override
   String get composeStickersAndEmoji => 'Stickers and emoji';
 
   @override

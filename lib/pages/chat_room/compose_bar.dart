@@ -13,12 +13,12 @@ class _ComposeBar extends StatelessWidget {
   final ChatMessage? editingMessage;
   final String hintText;
   final double chatFontScale;
-  final List<RoomMember> mentionSuggestions;
-  final int highlightedMentionIndex;
+  final ComposerCompletion<Object, RoomMember> mentions;
   final ValueChanged<RoomMember> onSelectMention;
-  final List<EmojiSuggestion> emojiSuggestions;
-  final int highlightedEmojiIndex;
+  final ComposerCompletion<Object, EmojiSuggestion> emoji;
   final ValueChanged<EmojiSuggestion> onSelectEmoji;
+  final ComposerCompletion<Object, SlashCommand> commands;
+  final ValueChanged<SlashCommand> onSelectCommand;
   final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
   final Future<void> Function() onPickMedia;
@@ -51,12 +51,12 @@ class _ComposeBar extends StatelessWidget {
     required this.editingMessage,
     required this.hintText,
     required this.chatFontScale,
-    required this.mentionSuggestions,
-    required this.highlightedMentionIndex,
+    required this.mentions,
     required this.onSelectMention,
-    required this.emojiSuggestions,
-    required this.highlightedEmojiIndex,
+    required this.emoji,
     required this.onSelectEmoji,
+    required this.commands,
+    required this.onSelectCommand,
     required this.onFormatAction,
     required this.onSend,
     required this.onPickMedia,
@@ -88,27 +88,36 @@ class _ComposeBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (emojiSuggestions.isNotEmpty) ...[
+              if (commands.isShown) ...[
                 _ComposerSuggestionList(
-                  itemCount: emojiSuggestions.length,
-                  highlightedIndex: highlightedEmojiIndex,
-                  itemBuilder: (context, index, isHighlighted) =>
-                      _EmojiSuggestionItem(
-                        suggestion: emojiSuggestions[index],
+                  completion: commands,
+                  itemBuilder: (context, command, isHighlighted) =>
+                      _CommandSuggestionItem(
+                        command: command,
                         isHighlighted: isHighlighted,
-                        onTap: () => onSelectEmoji(emojiSuggestions[index]),
+                        onTap: () => onSelectCommand(command),
                       ),
                 ),
                 const SizedBox(height: 8),
-              ] else if (mentionSuggestions.isNotEmpty) ...[
+              ] else if (emoji.isShown) ...[
                 _ComposerSuggestionList(
-                  itemCount: mentionSuggestions.length,
-                  highlightedIndex: highlightedMentionIndex,
-                  itemBuilder: (context, index, isHighlighted) =>
-                      _MentionSuggestionItem(
-                        member: mentionSuggestions[index],
+                  completion: emoji,
+                  itemBuilder: (context, suggestion, isHighlighted) =>
+                      _EmojiSuggestionItem(
+                        suggestion: suggestion,
                         isHighlighted: isHighlighted,
-                        onTap: () => onSelectMention(mentionSuggestions[index]),
+                        onTap: () => onSelectEmoji(suggestion),
+                      ),
+                ),
+                const SizedBox(height: 8),
+              ] else if (mentions.isShown) ...[
+                _ComposerSuggestionList(
+                  completion: mentions,
+                  itemBuilder: (context, member, isHighlighted) =>
+                      _MentionSuggestionItem(
+                        member: member,
+                        isHighlighted: isHighlighted,
+                        onTap: () => onSelectMention(member),
                       ),
                 ),
                 const SizedBox(height: 8),
@@ -1328,41 +1337,47 @@ class _SendMessageButton extends StatelessWidget {
 
 enum _AttachmentAction { media, camera, takePhoto, recordVideo, file, poll }
 
-/// The suggestions for what is being typed at the cursor, such as the room
-/// members of an @mention or the emoji of a `:shortcode`. The highlighted
-/// one is what Enter or Tab picks; it is only marked while the keyboard is
-/// in use, so touch input looks as it always did.
-class _ComposerSuggestionList extends StatefulWidget {
-  final int itemCount;
-  final int highlightedIndex;
-  final Widget Function(BuildContext context, int index, bool isHighlighted)
+/// The suggestions of a [ComposerCompletion] for what is being typed at the
+/// cursor, such as the room members of an @mention, the emoji of a
+/// `:shortcode` or the slash commands. The highlighted one is what Enter or
+/// Tab picks; it is only marked while the keyboard is in use, so touch input
+/// looks as it always did.
+class _ComposerSuggestionList<S> extends StatefulWidget {
+  final ComposerCompletion<Object, S> completion;
+  final Widget Function(BuildContext context, S suggestion, bool isHighlighted)
   itemBuilder;
 
   const _ComposerSuggestionList({
-    required this.itemCount,
-    required this.highlightedIndex,
+    required this.completion,
     required this.itemBuilder,
   });
 
   @override
-  State<_ComposerSuggestionList> createState() =>
-      _ComposerSuggestionListState();
+  State<_ComposerSuggestionList<S>> createState() =>
+      _ComposerSuggestionListState<S>();
 }
 
-class _ComposerSuggestionListState extends State<_ComposerSuggestionList> {
+class _ComposerSuggestionListState<S>
+    extends State<_ComposerSuggestionList<S>> {
   final GlobalKey _highlightedItemKey = GlobalKey();
+
+  /// The completion is changed in place, so the highlight it had at the
+  /// previous build is remembered here.
+  late int _shownHighlight;
 
   @override
   void initState() {
     super.initState();
+    _shownHighlight = widget.completion.highlightedIndex;
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
   }
 
   @override
-  void didUpdateWidget(_ComposerSuggestionList oldWidget) {
+  void didUpdateWidget(_ComposerSuggestionList<S> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final previous = oldWidget.highlightedIndex;
-    final current = widget.highlightedIndex;
+    final previous = _shownHighlight;
+    final current = widget.completion.highlightedIndex;
+    _shownHighlight = current;
     if (current != previous) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _revealHighlightedItem(movedDown: current > previous),
@@ -1396,10 +1411,12 @@ class _ComposerSuggestionListState extends State<_ComposerSuggestionList> {
     final colorScheme = Theme.of(context).colorScheme;
     final showsHighlight =
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    final suggestions = widget.completion.suggestions;
+    final highlightedIndex = widget.completion.highlightedIndex;
     return Semantics(
       container: true,
       liveRegion: true,
-      label: context.l10n.composeSuggestionCount(widget.itemCount),
+      label: context.l10n.composeSuggestionCount(suggestions.length),
       child: Container(
         constraints: const BoxConstraints(maxHeight: 240),
         clipBehavior: Clip.antiAlias,
@@ -1410,14 +1427,14 @@ class _ComposerSuggestionListState extends State<_ComposerSuggestionList> {
         child: ListView.builder(
           shrinkWrap: true,
           padding: EdgeInsets.zero,
-          itemCount: widget.itemCount,
+          itemCount: suggestions.length,
           itemBuilder: (context, index) {
-            final isHighlighted = index == widget.highlightedIndex;
+            final isHighlighted = index == highlightedIndex;
             return KeyedSubtree(
               key: isHighlighted ? _highlightedItemKey : null,
               child: widget.itemBuilder(
                 context,
-                index,
+                suggestions[index],
                 isHighlighted && showsHighlight,
               ),
             );
@@ -1436,12 +1453,16 @@ class _ComposerSuggestionItem extends StatelessWidget {
   final bool isHighlighted;
   final VoidCallback onTap;
 
+  /// Read instead of [title] and [subtitle], when those don't say enough.
+  final String? semanticLabel;
+
   const _ComposerSuggestionItem({
     required this.leading,
     required this.title,
     required this.subtitle,
     required this.isHighlighted,
     required this.onTap,
+    this.semanticLabel,
   });
 
   @override
@@ -1451,7 +1472,10 @@ class _ComposerSuggestionItem extends StatelessWidget {
     return MergeSemantics(
       child: Semantics(
         button: true,
+        onTap: onTap,
         selected: isHighlighted,
+        label: semanticLabel,
+        excludeSemantics: semanticLabel != null,
         child: Material(
           type: isHighlighted ? MaterialType.canvas : MaterialType.transparency,
           color: isHighlighted ? colorScheme.secondaryContainer : null,
@@ -1580,6 +1604,57 @@ class _EmojiSuggestionItem extends StatelessWidget {
       ),
       title: ':${suggestion.shortcode}:',
       subtitle: subtitle,
+      isHighlighted: isHighlighted,
+      onTap: onTap,
+    );
+  }
+}
+
+/// A slash command with what it does.
+class _CommandSuggestionItem extends StatelessWidget {
+  final SlashCommand command;
+  final bool isHighlighted;
+  final VoidCallback onTap;
+
+  const _CommandSuggestionItem({
+    required this.command,
+    required this.isHighlighted,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final (icon, description) = switch (command) {
+      SlashCommand.me => (Icons.directions_run, l10n.composeCommandMe),
+      SlashCommand.shrug => (
+        Icons.sentiment_neutral_outlined,
+        l10n.composeCommandShrug,
+      ),
+      SlashCommand.spoiler => (
+        Icons.visibility_off_outlined,
+        l10n.composeCommandSpoiler,
+      ),
+      SlashCommand.md => (Icons.code, l10n.composeCommandMarkdown),
+      SlashCommand.plain => (Icons.notes, l10n.composeCommandPlain),
+    };
+    return _ComposerSuggestionItem(
+      leading: SizedBox.square(
+        dimension: 32,
+        child: Icon(
+          icon,
+          size: 20,
+          color: isHighlighted
+              ? Theme.of(context).colorScheme.onSecondaryContainer
+              : Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+      title: command.trigger,
+      subtitle: description,
+      semanticLabel: l10n.composeCommandSemanticLabel(
+        command.trigger,
+        description,
+      ),
       isHighlighted: isHighlighted,
       onTap: onTap,
     );

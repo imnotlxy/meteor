@@ -41,24 +41,19 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   final List<MentionTarget> _mentionEntries = [];
   final Map<String, ImagePackImage> _emoticonsByShortcode = {};
 
-  String? _mentionQuery;
-
-  /// Where the `@` of [_mentionQuery] sits in the text.
-  int _mentionStart = -1;
-  int _highlightedMentionIndex = 0;
-
-  /// The mention that Esc closed the suggestions for; they stay closed until
-  /// the query or its position changes.
-  ({int start, String query})? _dismissedMention;
+  /// The `@` being typed, at `start`, and the members it suggests.
+  late final ComposerCompletion<({int start, String query}), RoomMember>
+  _mentions = ComposerCompletion(_suggestMembers);
 
   /// The `:shortcode` being typed and the emoji it suggests, computed as the
   /// text changes rather than while building.
-  ShortcodeQuery? _emojiQuery;
-  List<EmojiSuggestion> _emojiSuggestions = const [];
-  int _highlightedEmojiIndex = 0;
+  late final ComposerCompletion<ShortcodeQuery, EmojiSuggestion> _emoji =
+      ComposerCompletion(_suggestEmoji);
 
-  /// The shortcode that Esc closed the suggestions for.
-  ShortcodeQuery? _dismissedEmojiQuery;
+  /// The command name being typed after a slash that starts the message.
+  final ComposerCompletion<String, SlashCommand> _commands = ComposerCompletion(
+    slashCommandSuggestions,
+  );
 
   /// The image packs of this room, loaded once the text may hold a
   /// shortcode; sending waits for [_imagePacksLoad] so that no emoticon of
@@ -119,6 +114,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
     _updateMentionQuery();
     _updateEmojiQuery();
+    _updateCommandQuery();
     if (_isShowingDraft) {
       _typingNotices.reset(_textController.text);
     } else {
@@ -209,9 +205,9 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         : _draftTargetMessage(target.eventId);
     final isEditing = target?.kind == ComposerDraftTargetKind.edit;
     setState(() {
-      _mentionQuery = null;
-      _emojiQuery = null;
-      _emojiSuggestions = const [];
+      _mentions.update(null);
+      _emoji.update(null);
+      _commands.update(null);
       _replyingToMessage = isEditing ? null : resolvedTarget;
       _editingMessage = isEditing ? resolvedTarget : null;
       _editingOriginalText = isEditing && _unresolvedDraftTargetEventId == null
@@ -354,11 +350,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       _setMentionQuery(null);
       return;
     }
-    if (_dismissedMention == (start: atIndex, query: query)) {
-      return;
-    }
     _requestRoomMembers();
-    _setMentionQuery(query, start: atIndex);
+    _setMentionQuery((start: atIndex, query: query));
   }
 
   /// Sends what the composer shows and clears it. The draft controller keeps
@@ -382,54 +375,24 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     send.succeeded();
   }
 
-  void _setMentionQuery(String? query, {int start = -1}) {
-    _dismissedMention = null;
-    if (query == _mentionQuery && start == _mentionStart) {
-      return;
+  void _setMentionQuery(({int start, String query})? query) =>
+      _updateCompletion(_mentions, query);
+
+  /// Applies [query] to [completion], rebuilding when its list changed.
+  void _updateCompletion<Q extends Object>(
+    ComposerCompletion<Q, Object?> completion,
+    Q? query,
+  ) {
+    if (completion.update(query)) {
+      setState(() {});
     }
-    setState(() {
-      _mentionQuery = query;
-      _mentionStart = start;
-      _highlightedMentionIndex = 0;
-    });
   }
 
-  void _moveMentionHighlight(int delta) {
-    final count = _filteredMentionSuggestions.length;
-    if (count == 0) {
-      return;
-    }
-    setState(() {
-      _highlightedMentionIndex = (_highlightedMentionIndex + delta) % count;
-    });
-  }
-
-  void _selectHighlightedMention() {
-    final suggestions = _filteredMentionSuggestions;
-    if (suggestions.isEmpty) {
-      return;
-    }
-    _selectMention(
-      suggestions[_highlightedMentionIndex.clamp(0, suggestions.length - 1)],
-    );
-  }
-
-  void _dismissMentionSuggestions() {
-    final query = _mentionQuery;
-    if (query == null) {
-      return;
-    }
-    final dismissed = (start: _mentionStart, query: query);
-    _setMentionQuery(null);
-    _dismissedMention = dismissed;
-  }
-
-  List<RoomMember> get _filteredMentionSuggestions {
-    final query = _mentionQuery;
-    if (query == null || !_roomMembersLoaded) {
+  List<RoomMember> _suggestMembers(({int start, String query}) mention) {
+    if (!_roomMembersLoaded) {
       return const [];
     }
-    final lowerQuery = query.toLowerCase();
+    final lowerQuery = mention.query.toLowerCase();
     return _roomMembers
         .where((member) {
           if (member.isCurrentUser) return false;
@@ -438,6 +401,13 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         })
         .take(5)
         .toList();
+  }
+
+  /// The room members were loaded under an open @mention.
+  void _refreshMentionSuggestions() {
+    if (_mentions.refresh()) {
+      setState(() {});
+    }
   }
 
   void _selectMention(RoomMember member) {
@@ -503,20 +473,82 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _reportComposerChange();
   }
 
-  bool get _showsComposerSuggestions =>
-      _emojiSuggestions.isNotEmpty || _filteredMentionSuggestions.isNotEmpty;
+  /// The list shown above the composer; at most one is, the first of
+  /// these with suggestions.
+  ComposerCompletion<Object, Object?>? get _shownCompletion =>
+      [_commands, _emoji, _mentions].where((c) => c.isShown).firstOrNull;
 
-  void _moveSuggestionHighlight(int delta) => _emojiSuggestions.isNotEmpty
-      ? _moveEmojiHighlight(delta)
-      : _moveMentionHighlight(delta);
+  bool get _showsComposerSuggestions => _shownCompletion != null;
 
-  void _pickHighlightedSuggestion() => _emojiSuggestions.isNotEmpty
-      ? _selectHighlightedEmoji()
-      : _selectHighlightedMention();
+  void _moveSuggestionHighlight(int delta) {
+    if (_shownCompletion?.moveHighlight(delta) ?? false) {
+      setState(() {});
+    }
+  }
 
-  void _dismissComposerSuggestions() => _emojiSuggestions.isNotEmpty
-      ? _dismissEmojiSuggestions()
-      : _dismissMentionSuggestions();
+  void _pickHighlightedSuggestion() {
+    switch (_shownCompletion?.highlighted) {
+      case final SlashCommand command:
+        _selectCommand(command);
+      case final EmojiSuggestion emoji:
+        _selectEmoji(emoji);
+      case final RoomMember member:
+        _selectMention(member);
+    }
+  }
+
+  void _dismissComposerSuggestions() {
+    if (_shownCompletion?.dismiss() ?? false) {
+      setState(() {});
+    }
+  }
+
+  /// Commands are offered only for a new message, while the slash that
+  /// starts it is followed by the name being typed.
+  void _updateCommandQuery() {
+    // The IME may still turn the name into something else, so the list
+    // waits for the commit; an Esc stays in effect.
+    if (_textController.value.isImeComposing) {
+      if (_commands.hide()) {
+        setState(() {});
+      }
+      return;
+    }
+    final selection = _textController.selection;
+    if (_editingMessage != null ||
+        !selection.isValid ||
+        !selection.isCollapsed) {
+      _updateCompletion(_commands, null);
+      return;
+    }
+    _updateCompletion(
+      _commands,
+      slashCommandQueryAt(_textController.text, selection.baseOffset),
+    );
+  }
+
+  void _selectCommand(SlashCommand command) {
+    final query = _commands.query;
+    final selection = _textController.selection;
+    final text = _textController.text;
+    if (query == null ||
+        _textController.value.isImeComposing ||
+        !selection.isValid ||
+        !selection.isCollapsed ||
+        selection.baseOffset != query.length + 1) {
+      return;
+    }
+    final rest = text.substring(selection.baseOffset);
+    // The name ends the slash command query, so the rest is empty or starts
+    // with whitespace; the cursor goes past the space the argument follows.
+    final insertion = rest.isEmpty ? '${command.trigger} ' : command.trigger;
+    _updateCompletion(_commands, null);
+    _textController.value = TextEditingValue(
+      text: insertion + rest,
+      selection: TextSelection.collapsed(offset: command.trigger.length + 1),
+    );
+    _inputFocusNode.requestFocus();
+  }
 
   void _prepareEmojiCompletion() {
     if (_inputFocusNode.hasFocus) {
@@ -547,16 +579,13 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
     // Whichever trigger is closer to the cursor is the one being typed, as in
     // `@bob:lo`, which is part of a user ID.
-    if (query == null ||
-        (_mentionQuery != null && query.start < _mentionStart)) {
+    final mention = _mentions.query;
+    if (query == null || (mention != null && query.start < mention.start)) {
       _setEmojiQuery(null);
       return;
     }
-    if (_mentionQuery != null) {
+    if (mention != null) {
       _setMentionQuery(null);
-    }
-    if (query == _dismissedEmojiQuery) {
-      return;
     }
     _setEmojiQuery(query);
   }
@@ -564,50 +593,25 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// The IME may still turn `:thu` into something else, so the list waits
   /// for the commit, which updates the query again; an Esc stays in effect.
   void _hideEmojiSuggestionsWhileComposing() {
-    if (_emojiQuery == null) {
-      return;
+    if (_emoji.hide()) {
+      setState(() {});
     }
-    setState(() {
-      _emojiQuery = null;
-      _emojiSuggestions = const [];
-      _highlightedEmojiIndex = 0;
-    });
   }
 
-  void _setEmojiQuery(ShortcodeQuery? query) {
-    _dismissedEmojiQuery = null;
-    if (query == _emojiQuery) {
-      return;
-    }
-    setState(() {
-      _emojiQuery = query;
-      _emojiSuggestions = _suggestEmoji(query);
-      _highlightedEmojiIndex = 0;
-    });
-  }
+  void _setEmojiQuery(ShortcodeQuery? query) =>
+      _updateCompletion(_emoji, query);
 
-  List<EmojiSuggestion> _suggestEmoji(ShortcodeQuery? query) => query == null
-      ? const []
-      : emojiSuggestions(
-          query.query,
-          recent: EmojiPreferences.instance.recentEmoji.value,
-          packs: _imagePacks,
-        );
+  List<EmojiSuggestion> _suggestEmoji(ShortcodeQuery query) => emojiSuggestions(
+    query.query,
+    recent: EmojiPreferences.instance.recentEmoji.value,
+    packs: _imagePacks,
+  );
 
   /// Packs or recent emoji changed under an open list.
   void _refreshEmojiSuggestions() {
-    final query = _emojiQuery;
-    if (!mounted || query == null) {
-      return;
+    if (mounted && _emoji.refresh()) {
+      setState(() {});
     }
-    final suggestions = _suggestEmoji(query);
-    if (listEquals(suggestions, _emojiSuggestions)) {
-      return;
-    }
-    setState(() {
-      _emojiSuggestions = suggestions;
-      _highlightedEmojiIndex = 0;
-    });
   }
 
   /// Loads the packs once [text] may hold a shortcode, typed or pasted.
@@ -648,37 +652,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     for (final emoticon in picked.values) emoticon.shortcode: emoticon.url,
   };
 
-  void _moveEmojiHighlight(int delta) {
-    final count = _emojiSuggestions.length;
-    if (count == 0) {
-      return;
-    }
-    setState(() {
-      _highlightedEmojiIndex = (_highlightedEmojiIndex + delta) % count;
-    });
-  }
-
-  void _selectHighlightedEmoji() {
-    final suggestions = _emojiSuggestions;
-    if (suggestions.isEmpty) {
-      return;
-    }
-    _selectEmoji(
-      suggestions[_highlightedEmojiIndex.clamp(0, suggestions.length - 1)],
-    );
-  }
-
-  void _dismissEmojiSuggestions() {
-    final query = _emojiQuery;
-    if (query == null) {
-      return;
-    }
-    _setEmojiQuery(null);
-    _dismissedEmojiQuery = query;
-  }
-
   void _selectEmoji(EmojiSuggestion suggestion) {
-    final query = _emojiQuery;
+    final query = _emoji.query;
     final selection = _textController.selection;
     final text = _textController.text;
     if (query == null ||
@@ -804,11 +779,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// cleared. Every send waits for the same load, so they stay in order.
   Future<ComposedMessage> Function() _messageComposition([
     FormattedText? text,
+    bool? markdownOverride,
   ]) {
     text ??= _textController.formattedText;
     final mentions = List.of(_mentionEntries);
     final picked = Map.of(_emoticonsByShortcode);
-    final markdown = _treatsMessagesAsMarkdown;
+    final markdown = markdownOverride ?? _treatsMessagesAsMarkdown;
     _requestImagePacksFor(text.text);
     final packsLoad = _imagePacksLoad;
     final packs = _imagePacks;
@@ -845,12 +821,12 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
 
     _returnToLive();
-    final emote = emoteCommandText(_textController.formattedText);
-    final composition = _messageComposition(emote);
+    final command = parseSlashCommand(_textController.formattedText);
+    final composition = _messageComposition(command.text, command.markdown);
     final replyToEventId = _replyingToMessage?.eventId;
     unawaited(
       _sendComposerContent(() async {
-        final processed = await composition();
+        final processed = applySlashCommand(command, await composition());
         await Hub.sendMessage(
           roomId: widget.roomId,
           threadRootEventId: widget.threadRootEventId,
@@ -858,7 +834,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
           formattedBody: processed.formattedBody,
           mentions: processed.mentionUserIds,
           replyToEventId: replyToEventId,
-          isEmote: emote != null,
+          isEmote: command.isEmote,
         );
         EmojiPreferences.instance.recordMessage(rawText);
       }, context.l10n.chatRoomSendMessageFailed),
