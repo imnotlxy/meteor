@@ -17,6 +17,10 @@ class DiscoverRoomEntry {
   final SpaceJoinRule joinRule;
   final SpaceJoinAction joinAction;
 
+  /// Servers to join through besides the one in the ID or address, such as
+  /// the other server whose directory listed the room.
+  final List<String> via;
+
   const DiscoverRoomEntry({
     required this.roomId,
     required this.name,
@@ -26,6 +30,7 @@ class DiscoverRoomEntry {
     this.membership = SpaceRoomMembership.none,
     this.joinRule = SpaceJoinRule.unknown,
     this.joinAction = SpaceJoinAction.join,
+    this.via = const [],
   });
 
   bool get isJoined => membership == SpaceRoomMembership.joined;
@@ -51,6 +56,7 @@ class DiscoverRoomEntry {
         SpaceJoinAction.values,
         json.string('joinAction'),
       ),
+      via: json.stringList('via'),
     );
   }
 }

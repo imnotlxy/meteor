@@ -13,6 +13,7 @@ void main() {
       'membership': 'knocked',
       'joinRule': 'knock',
       'joinAction': 'knock',
+      'via': ['remote.example'],
     });
 
     expect(entry.isSpace, isTrue);
@@ -20,5 +21,6 @@ void main() {
     expect(entry.membership, SpaceRoomMembership.knocked);
     expect(entry.asksToJoin, isTrue);
     expect(entry.alias, '#club:localhost');
+    expect(entry.via, ['remote.example']);
   });
 }

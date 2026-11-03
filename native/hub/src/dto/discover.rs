@@ -16,6 +16,10 @@ pub struct DiscoverRoomData {
     /// `Unknown` for an address that could not be previewed.
     pub join_rule: SpaceJoinRuleData,
     pub join_action: SpaceJoinActionData,
+    /// Servers to join through besides the one in the room ID or alias: the
+    /// directory that listed the room, or those a link named. A room ID
+    /// without a server, or one whose server left the room, needs them.
+    pub via: Vec<String>,
 }
 
 /// What a link to a room or one of its events is built from: the alias to

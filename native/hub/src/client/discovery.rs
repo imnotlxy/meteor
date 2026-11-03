@@ -89,7 +89,8 @@ async fn discover_rooms_with(
     deadline: Duration,
 ) -> HubResult<Vec<DiscoverRoomData>> {
     let mut request = PublicRoomsRequest::new();
-    request.server = parse_directory_server(homeserver);
+    let directory_server = parse_directory_server(homeserver);
+    request.server = directory_server.clone();
     request.limit = Some(UInt::from(DIRECTORY_PAGE_SIZE));
     request.filter = directory_filter(query, spaces_only);
     let context = "Failed to search the room directory";
@@ -106,7 +107,7 @@ async fn discover_rooms_with(
     let mut rooms: Vec<_> = response
         .chunk
         .iter()
-        .map(public_room_data)
+        .map(|room| public_room_data(room, directory_server.as_deref()))
         .filter(|room| room.is_space || !spaces_only)
         .collect();
     mark_memberships(client, &mut rooms);
@@ -146,13 +147,13 @@ async fn lookup_room_address_with(
         .flatten();
     // Joining needs only the address, so it stays offered even when the room
     // cannot be previewed (offline, private, or another server's failure).
-    let mut room = [preview.unwrap_or_else(|| bare_address_room(address))];
+    let mut room = [preview.unwrap_or_else(|| bare_address_room(address, via))];
     mark_memberships(client, &mut room);
     let [room] = room;
     room
 }
 
-fn bare_address_room(address: &RoomOrAliasId) -> DiscoverRoomData {
+fn bare_address_room(address: &RoomOrAliasId, via: &[String]) -> DiscoverRoomData {
     DiscoverRoomData {
         room_id: if address.is_room_id() {
             address.to_string()
@@ -166,6 +167,7 @@ fn bare_address_room(address: &RoomOrAliasId) -> DiscoverRoomData {
         membership: SpaceRoomMembershipData::None,
         join_rule: SpaceJoinRuleData::Unknown,
         join_action: SpaceJoinActionData::Join,
+        via: via.to_vec(),
     }
 }
 
@@ -488,8 +490,8 @@ async fn preview_room_address(
     room_or_alias: &RoomOrAliasId,
     via: &[String],
 ) -> Option<DiscoverRoomData> {
-    let via = routing_servers(room_or_alias, via);
-    let preview = client.get_room_preview(room_or_alias, via).await.ok()?;
+    let servers = routing_servers(room_or_alias, via);
+    let preview = client.get_room_preview(room_or_alias, servers).await.ok()?;
 
     let alias = preview
         .canonical_alias
@@ -512,10 +514,16 @@ async fn preview_room_address(
         membership: membership_data(preview.state),
         join_rule,
         join_action: join_action(join_rule),
+        via: via.to_vec(),
     })
 }
 
-fn public_room_data(room: &PublicRoomsChunk) -> DiscoverRoomData {
+/// `directory_server` is the other server whose directory listed `room`, if
+/// any; the user's own server needs no naming.
+fn public_room_data(
+    room: &PublicRoomsChunk,
+    directory_server: Option<&ServerName>,
+) -> DiscoverRoomData {
     let alias = room
         .canonical_alias
         .as_ref()
@@ -535,6 +543,10 @@ fn public_room_data(room: &PublicRoomsChunk) -> DiscoverRoomData {
         membership: SpaceRoomMembershipData::None,
         join_rule,
         join_action: join_action(join_rule),
+        via: directory_server
+            .map(ToString::to_string)
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -556,7 +568,7 @@ mod tests {
         INTERACTIVE_DEADLINE, directory_filter, discover_rooms_with, lookup_room_address_with,
         lookup_user_with, search_users_with,
     };
-    use crate::client::test_homeserver::{Requests, routed_client_with_state};
+    use crate::client::test_homeserver::{Requests, Route, routed_client_with_state};
     use crate::dto::SpaceRoomMembershipData;
     use crate::error::ErrorCode;
     use matrix_sdk::{
@@ -831,6 +843,50 @@ mod tests {
             .err();
         assert_eq!(error.map(|error| error.code), Some(ErrorCode::Server));
         assert_eq!(requests.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn rooms_from_another_directory_are_joined_through_its_server() {
+        let client = routed_client_with_state(
+            "!joined:localhost",
+            Vec::new(),
+            Requests::default(),
+            |line| {
+                line.contains("/publicRooms").then(|| {
+                    Route::ok(serde_json::json!({
+                        "chunk": [{
+                            "room_id": "!serverless",
+                            "name": "Club",
+                            "num_joined_members": 3,
+                            "world_readable": false,
+                            "guest_can_join": false,
+                        }],
+                    }))
+                })
+            },
+        )
+        .await;
+
+        let rooms = match discover_rooms_with(
+            &client,
+            "https://example.org/",
+            "",
+            false,
+            INTERACTIVE_DEADLINE,
+        )
+        .await
+        {
+            Ok(rooms) => rooms,
+            Err(error) => panic!("searching the directory failed: {error:?}"),
+        };
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].via, vec!["example.org".to_owned()]);
+
+        let rooms = match discover_rooms_with(&client, "", "", false, INTERACTIVE_DEADLINE).await {
+            Ok(rooms) => rooms,
+            Err(error) => panic!("searching the directory failed: {error:?}"),
+        };
+        assert!(rooms[0].via.is_empty());
     }
 }
 
