@@ -1,7 +1,7 @@
 //! The registry of open timelines: creating, handing out, and closing them.
 
 use super::{
-    RoomTimelineState, TimelineTarget, is_room_timeline_key,
+    FOCUS_KEY_SEPARATOR, RoomTimelineState, TimelineTarget, is_room_timeline_key,
     retention::{MainTimelineRetention, evict_stale_main_timelines},
     tracking::{Tracking, build_timeline, rehome_timeline, track_timeline},
 };
@@ -120,6 +120,19 @@ pub(in crate::client) async fn cached_latest_event_id(room_id: &str) -> Option<O
         }
     }?;
     timeline.timeline.latest_event_id().await
+}
+
+/// The events the room's open focused timelines of its main view are loaded
+/// around.
+pub(in crate::client) async fn open_focused_event_ids(room_id: &str) -> Vec<OwnedEventId> {
+    let prefix = format!("{room_id}{FOCUS_KEY_SEPARATOR}");
+    ROOM_TIMELINES
+        .read()
+        .await
+        .keys()
+        .filter_map(|key| key.strip_prefix(&prefix))
+        .filter_map(|event_id| OwnedEventId::try_from(event_id).ok())
+        .collect()
 }
 
 pub(in crate::client) async fn clear_room_timelines() {

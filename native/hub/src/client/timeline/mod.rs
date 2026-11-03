@@ -27,7 +27,7 @@ pub(super) use decryption::{
 pub(super) use pagination::paginate_backwards_once;
 pub(super) use registry::{
     cached_last_message, cached_latest_event_id, clear_room_timelines, ensure_room_timeline,
-    ensure_timeline, remove_room_timeline,
+    ensure_timeline, open_focused_event_ids, remove_room_timeline,
 };
 #[cfg(test)]
 pub(super) use tracking::track_live_timeline_for_test;

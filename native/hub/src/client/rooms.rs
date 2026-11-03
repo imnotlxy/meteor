@@ -356,15 +356,25 @@ pub async fn mark_room_as_read(room_id: &str) -> HubResult<()> {
         remember_failed_read_receipt(room_id, || room.state() == RoomState::Joined);
         return Err(HubError::sdk("Failed to send read receipt", &error));
     }
-    // Receipts of the main timeline target the main thread, which the SDK
-    // does not count as reading the room, so it leaves the flag set.
-    if let Err(error) = write_unread_mark(room, false).await {
+    if let Err(error) = settle_room_read(room, room_id, latest_event_id).await {
         remember_failed_read_receipt(room_id, || room.state() == RoomState::Joined);
         return Err(error);
     }
-
     forget_failed_read_receipt(room_id);
-    if let Some(event_id) = latest_event_id {
+    Ok(())
+}
+
+/// Lets the room count as read up to `read_event_id`, whose read receipt
+/// the server has just accepted, until sync echoes that receipt back.
+pub(super) async fn settle_room_read(
+    room: &Room,
+    room_id: &str,
+    read_event_id: Option<OwnedEventId>,
+) -> HubResult<()> {
+    // Receipts of the main timeline target the main thread, which the SDK
+    // does not count as reading the room, so it leaves the flag set.
+    write_unread_mark(room, false).await?;
+    if let Some(event_id) = read_event_id {
         LOCALLY_READ_EVENTS
             .write()
             .await

@@ -2,6 +2,7 @@
 
 use super::reconnect::InheritedMessageIds;
 use crate::client::{
+    read_markers::ReadBoundary,
     timeline_projection::{
         RoomMessagePermissions, timeline_item_is_visible_message, timeline_item_to_chat_message,
     },
@@ -9,7 +10,7 @@ use crate::client::{
 };
 use crate::dto::ChatMessageData;
 use eyeball_im::VectorDiff;
-use matrix_sdk::ruma::{EventId, UserId};
+use matrix_sdk::ruma::UserId;
 use matrix_sdk_ui::timeline::TimelineItem;
 use std::{collections::HashSet, sync::Arc};
 
@@ -211,8 +212,8 @@ pub(super) fn timeline_items_to_chat_messages(
 }
 
 /// The index among the shown `items`' messages of the oldest unread one: the
-/// first after the `fully_read` event that someone else sent. `None` when
-/// that event is not loaded or nothing unread follows it.
+/// first from `boundary` on that someone else sent. `None` when nothing
+/// unread follows it.
 ///
 /// The SDK's own read marker item is not used: when a backwards pagination
 /// loads the `fully_read` event behind messages the timeline already held,
@@ -220,21 +221,29 @@ pub(super) fn timeline_items_to_chat_messages(
 /// never moves it back.
 pub(super) fn read_marker_message_index(
     items: &[Arc<TimelineItem>],
-    fully_read: &EventId,
+    boundary: &ReadBoundary,
     own_user_id: &UserId,
 ) -> Option<usize> {
     let mut messages_before = 0;
-    let mut passed_fully_read = false;
+    let mut passed_boundary = false;
     for item in items {
         let event = item.as_event();
+        let event_id = event.and_then(|event| event.event_id());
+        if let ReadBoundary::From(first) = boundary
+            && event_id == Some(first)
+        {
+            passed_boundary = true;
+        }
         if timeline_item_is_visible_message(item) {
-            if passed_fully_read && event.is_some_and(|event| event.sender() != own_user_id) {
+            if passed_boundary && event.is_some_and(|event| event.sender() != own_user_id) {
                 return Some(messages_before);
             }
             messages_before += 1;
         }
-        if event.and_then(|event| event.event_id()) == Some(fully_read) {
-            passed_fully_read = true;
+        if let ReadBoundary::After(fully_read) = boundary
+            && event_id == Some(fully_read)
+        {
+            passed_boundary = true;
         }
     }
     None
@@ -292,6 +301,7 @@ mod tests {
     };
     use crate::client::{
         pinned_messages::pinned_event_id_set,
+        read_markers::ReadBoundary::After,
         test_homeserver::{
             ROOM_ID, synced_client, synced_client_with_room_account_data, text_event,
         },
@@ -402,16 +412,19 @@ mod tests {
         let me = room.own_user_id();
 
         assert_eq!(
-            read_marker_message_index(&items, event_id!("$2"), me),
+            read_marker_message_index(&items, &After(event_id!("$2").to_owned()), me),
             Some(4)
         );
         assert_eq!(
-            read_marker_message_index(&items, event_id!("$0"), me),
+            read_marker_message_index(&items, &After(event_id!("$0").to_owned()), me),
             Some(1)
         );
-        assert_eq!(read_marker_message_index(&items, event_id!("$5"), me), None);
         assert_eq!(
-            read_marker_message_index(&items, event_id!("$unloaded"), me),
+            read_marker_message_index(&items, &After(event_id!("$5").to_owned()), me),
+            None
+        );
+        assert_eq!(
+            read_marker_message_index(&items, &After(event_id!("$unloaded").to_owned()), me),
             None
         );
     }

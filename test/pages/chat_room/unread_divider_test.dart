@@ -17,12 +17,12 @@ import '../../support/test_settings.dart';
 const _roomId = '!room:localhost';
 
 /// Answers every hub command with an empty success, except that
-/// `timeline_unloaded_fully_read_event` names [unloadedFullyReadEvent].
+/// `timeline_unloaded_oldest_unread_event` names [unloadedOldestUnreadEvent].
 class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
 
   final List<({String name, Map<String, Object?> args})> commands = [];
-  String? unloadedFullyReadEvent;
+  String? unloadedOldestUnreadEvent;
   final StreamController<NativeEvent> _events = StreamController.broadcast();
 
   @override
@@ -59,8 +59,8 @@ class _FakeNative extends MeteorNative {
           'warnings': <Object>[],
         }),
         'typing_users' => jsonEncode({'roomId': _roomId, 'users': <Object>[]}),
-        'timeline_unloaded_fully_read_event' => jsonEncode(
-          unloadedFullyReadEvent,
+        'timeline_unloaded_oldest_unread_event' => jsonEncode(
+          unloadedOldestUnreadEvent,
         ),
         _ => null,
       },
@@ -312,7 +312,7 @@ void main() {
 
   testWidgets('unread messages older than the loaded ones open in a focused '
       'timeline', (tester) async {
-    native.unloadedFullyReadEvent = r'$old10';
+    native.unloadedOldestUnreadEvent = r'$old10';
     final live = FakeTimeline(
       messages: [for (var i = 0; i < 60; i++) _message(i)],
     );

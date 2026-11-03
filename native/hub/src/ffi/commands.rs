@@ -287,9 +287,9 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
                 .await
                 .unit()
         }
-        "timeline_unloaded_fully_read_event" => {
+        "timeline_unloaded_oldest_unread_event" => {
             let a: RoomArgs = parse(args)?;
-            CommandOutput::json(&client::unloaded_fully_read_event(&a.room_id).await?)
+            CommandOutput::json(&client::unloaded_oldest_unread_event(&a.room_id).await?)
         }
 
         "timeline_open" => {

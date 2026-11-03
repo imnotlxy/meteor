@@ -411,10 +411,13 @@ abstract final class Hub {
     'reachedLatest': reachedLatest,
   });
 
-  /// The event `m.fully_read` names when unread messages follow it but the
-  /// live timeline has not loaded it, so its snapshot has no read marker.
-  static Future<String?> timelineUnloadedFullyReadEvent(String roomId) async {
-    final result = await _run('timeline_unloaded_fully_read_event', {
+  /// The event to load a focused timeline around to show where the room's
+  /// unread messages start, when the live timeline has not loaded that far
+  /// back; `null` when it has, or nothing is unread.
+  static Future<String?> timelineUnloadedOldestUnreadEvent(
+    String roomId,
+  ) async {
+    final result = await _run('timeline_unloaded_oldest_unread_event', {
       'roomId': roomId,
     });
     return result.value as String?;

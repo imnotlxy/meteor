@@ -7,13 +7,14 @@
 
 use super::session_tasks::SessionTasks;
 use super::{
+    read_markers::{clear_read_progress, forget_read_progress, resend_read_progress},
     rooms::mark_room_as_read,
     session::{check_issuing_session, run_in_session},
 };
 use matrix_sdk::ruma::RoomId;
 use once_cell::sync::Lazy;
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     future::Future,
     sync::{
         Mutex, MutexGuard,
@@ -26,15 +27,24 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-static FAILED_READ_RECEIPTS: Lazy<Mutex<HashSet<String>>> =
-    Lazy::new(|| Mutex::new(HashSet::new()));
+static FAILED_READ_RECEIPTS: Lazy<Mutex<HashMap<String, FailedReads>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
 static READ_RECEIPT_RETRIES: Lazy<RetryRequests> = Lazy::new(RetryRequests::default);
 
 /// Sync responses arrive every few seconds while anything happens; retrying
 /// on each would send the same failing requests that often.
 const READ_RECEIPT_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 
-fn failed() -> MutexGuard<'static, HashSet<String>> {
+/// What failed to reach the server for a room.
+#[derive(Clone, Copy, Default)]
+struct FailedReads {
+    /// [`mark_room_as_read`].
+    whole_room: bool,
+    /// What [`resend_read_progress`] sends.
+    progress: bool,
+}
+
+fn failed() -> MutexGuard<'static, HashMap<String, FailedReads>> {
     FAILED_READ_RECEIPTS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -46,15 +56,43 @@ fn failed() -> MutexGuard<'static, HashSet<String>> {
 /// the room is known to be left and once the session was replaced, so a
 /// request that fails after either cannot bring the room back.
 pub(super) fn remember_failed_read_receipt(room_id: &str, still_joined: impl FnOnce() -> bool) {
+    remember(room_id, still_joined, |reads| reads.whole_room = true);
+}
+
+pub(super) fn forget_failed_read_receipt(room_id: &str) {
+    forget(room_id, |reads| reads.whole_room = false);
+}
+
+/// Like [`remember_failed_read_receipt`], for the read progress the room
+/// still has to send, see [`resend_read_progress`].
+pub(super) fn remember_failed_read_progress(room_id: &str, still_joined: impl FnOnce() -> bool) {
+    remember(room_id, still_joined, |reads| reads.progress = true);
+}
+
+pub(super) fn forget_failed_read_progress(room_id: &str) {
+    forget(room_id, |reads| reads.progress = false);
+}
+
+fn remember(
+    room_id: &str,
+    still_joined: impl FnOnce() -> bool,
+    mark: impl FnOnce(&mut FailedReads),
+) {
     let mut failed = failed();
     if check_issuing_session().is_err() || !still_joined() {
         return;
     }
-    failed.insert(room_id.to_owned());
+    mark(failed.entry(room_id.to_owned()).or_default());
 }
 
-pub(super) fn forget_failed_read_receipt(room_id: &str) {
-    failed().remove(room_id);
+fn forget(room_id: &str, unmark: impl FnOnce(&mut FailedReads)) {
+    let mut failed = failed();
+    if let Some(reads) = failed.get_mut(room_id) {
+        unmark(reads);
+        if !reads.whole_room && !reads.progress {
+            failed.remove(room_id);
+        }
+    }
 }
 
 /// Rooms the user left need no receipt, and one sent there would only fail
@@ -65,6 +103,7 @@ pub(super) fn forget_failed_read_receipts_of_left_rooms<'a>(
     let mut failed = failed();
     for room_id in room_ids {
         failed.remove(room_id.as_str());
+        forget_read_progress(room_id.as_str());
     }
 }
 
@@ -72,10 +111,19 @@ pub(super) fn forget_failed_read_receipts_of_left_rooms<'a>(
 /// [`remember_failed_read_receipt`].
 pub(super) fn clear_failed_read_receipts() {
     failed().clear();
+    clear_read_progress();
 }
 
-fn failed_read_receipts() -> Vec<String> {
-    failed().iter().cloned().collect()
+#[cfg(test)]
+pub(super) fn has_failed_read_progress(room_id: &str) -> bool {
+    failed().get(room_id).is_some_and(|reads| reads.progress)
+}
+
+fn failed_read_receipts() -> Vec<(String, FailedReads)> {
+    failed()
+        .iter()
+        .map(|(room_id, reads)| (room_id.clone(), *reads))
+        .collect()
 }
 
 /// Asks the worker to resend failed read receipts, at most every
@@ -93,9 +141,14 @@ pub(super) fn spawn_read_receipt_retry_worker(session: u64, tasks: &SessionTasks
         || async { failed_read_receipts() },
         move |room_ids| {
             run_in_session(session, async move {
-                for room_id in room_ids {
-                    // A room that fails again is remembered for the next retry.
-                    let _ = mark_room_as_read(&room_id).await;
+                // A room that fails again is remembered for the next retry.
+                for (room_id, reads) in room_ids {
+                    if reads.progress {
+                        let _ = resend_read_progress(&room_id).await;
+                    }
+                    if reads.whole_room {
+                        let _ = mark_room_as_read(&room_id).await;
+                    }
                 }
             })
         },
@@ -121,7 +174,7 @@ impl RetryRequests {
     /// Serves each request once at most `interval` after the previous retry
     /// started, or at once if sync recovered meanwhile; requests coming in
     /// before then share that one retry.
-    async fn serve<Pending, PendingFuture, Retry, RetryFuture>(
+    async fn serve<Room, Pending, PendingFuture, Retry, RetryFuture>(
         &self,
         cancel: CancellationToken,
         interval: Duration,
@@ -129,8 +182,8 @@ impl RetryRequests {
         mut retry: Retry,
     ) where
         Pending: FnMut() -> PendingFuture,
-        PendingFuture: Future<Output = Vec<String>>,
-        Retry: FnMut(Vec<String>) -> RetryFuture,
+        PendingFuture: Future<Output = Vec<Room>>,
+        Retry: FnMut(Vec<Room>) -> RetryFuture,
         RetryFuture: Future<Output = ()>,
     {
         let mut last_retry: Option<Instant> = None;
@@ -197,8 +250,8 @@ mod tests {
         forget_failed_read_receipts_of_left_rooms(updates.left.keys().map(AsRef::as_ref));
 
         let failed = failed();
-        assert!(!failed.contains("!left:localhost"));
-        assert!(failed.contains("!stayed:localhost"));
+        assert!(!failed.contains_key("!left:localhost"));
+        assert!(failed.contains_key("!stayed:localhost"));
     }
 
     /// The order of a receipt request that was still waiting when sync
@@ -213,7 +266,7 @@ mod tests {
 
         remember_failed_read_receipt("!gone:localhost", || false);
 
-        assert!(!failed().contains("!gone:localhost"));
+        assert!(!failed().contains_key("!gone:localhost"));
     }
 
     #[tokio::test]
@@ -226,7 +279,7 @@ mod tests {
         })
         .await;
 
-        assert!(!failed().contains("!ended:localhost"));
+        assert!(!failed().contains_key("!ended:localhost"));
     }
 
     /// The retry under test blocks until the test lets it finish, recording

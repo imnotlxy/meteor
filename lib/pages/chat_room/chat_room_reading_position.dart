@@ -86,7 +86,7 @@ mixin _ChatRoomReadingPosition
     final roomId = widget.roomId;
     final String? eventId;
     try {
-      eventId = await Hub.timelineUnloadedFullyReadEvent(roomId);
+      eventId = await Hub.timelineUnloadedOldestUnreadEvent(roomId);
     } on HubException {
       if (mounted && _readingStart == _ReadingStart.checkingUnloaded) {
         _settleReadingStart();
