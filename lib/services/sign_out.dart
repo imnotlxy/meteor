@@ -12,6 +12,7 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/presence_store.dart';
+import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/services/transfers.dart';
 
 /// The one sign-out flow every "log out" action in the app goes through, and
@@ -105,6 +106,7 @@ void resetAccountScopedCaches() {
   AccountSession.end();
   AccountInfoStore.instance.clear();
   PresenceStore.instance.clear();
+  TypingStore.instance.clear();
   MediaByteCache.instance.clear();
   clearChatRoomCaches();
   NativeTimeline.clearDecodedMessages();

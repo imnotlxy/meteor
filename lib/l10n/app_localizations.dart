@@ -6537,6 +6537,36 @@ abstract class AppLocalizations {
   /// **'Draft: '**
   String get roomTileDraftPrefix;
 
+  /// Room list preview while the other person in a direct chat is typing; an animated ellipsis follows.
+  ///
+  /// In en, this message translates to:
+  /// **'typing'**
+  String get roomTileTypingDirect;
+
+  /// Room list preview while one person is typing; an animated ellipsis follows.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is typing'**
+  String roomTileTypingOne(String name);
+
+  /// Room list preview while two people are typing; an animated ellipsis follows.
+  ///
+  /// In en, this message translates to:
+  /// **'{first} and {second} are typing'**
+  String roomTileTypingTwo(String first, String second);
+
+  /// Room list preview while more than two people are typing; an animated ellipsis follows.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} people are typing'**
+  String roomTileTypingMany(int count);
+
+  /// Subtitle under a group chat's name with the number of joined members.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 member} other{{count} members}}'**
+  String chatHeaderMemberCount(int count);
+
   /// Banner above the composer when an edit failed to send while another message was being written.
   ///
   /// In en, this message translates to:

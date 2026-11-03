@@ -7,7 +7,10 @@ import 'package:intl/intl.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/typing_users.dart';
+import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/theme/app_fonts.dart';
+import 'package:meteor/widgets/animated_ellipsis.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
@@ -431,16 +434,97 @@ class _Content extends StatelessWidget {
         const SizedBox(height: 2),
         if (room.successor != null)
           const _ReplacedText()
-        else if (room.draftPreview case final draft?)
-          _DraftText(draft: draft)
         else
-          _LastMessageText(
-            roomId: room.id,
-            message: room.lastMessage,
-            senderLabel: room.lastMessageSenderLabel(context.l10n),
+          ValueListenableBuilder(
+            valueListenable: TypingStore.instance.watch(room.id),
+            builder: (context, typingUsers, preview) => typingUsers.isEmpty
+                ? preview!
+                : _TypingText(users: typingUsers, isDirect: room.isDirect),
+            child: switch (room.draftPreview) {
+              final draft? => _DraftText(draft: draft),
+              null => _LastMessageText(
+                roomId: room.id,
+                message: room.lastMessage,
+                senderLabel: room.lastMessageSenderLabel(context.l10n),
+              ),
+            },
           ),
       ],
     );
+  }
+}
+
+/// Who is typing, in place of the preview until they stop.
+class _TypingText extends StatelessWidget {
+  final List<TypingUser> users;
+
+  /// A direct chat names nobody when only the other person types.
+  final bool isDirect;
+
+  const _TypingText({required this.users, required this.isDirect});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final names = [for (final user in users) user.displayName];
+    final style = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: Theme.of(context).colorScheme.primary);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final text = switch (names) {
+          [_] when isDirect => l10n.roomTileTypingDirect,
+          [final name] => l10n.roomTileTypingOne(name),
+          [final first, final second]
+              when _fits(
+                context,
+                l10n.roomTileTypingTwo(first, second),
+                style,
+                constraints.maxWidth,
+              ) =>
+            l10n.roomTileTypingTwo(first, second),
+          _ => l10n.roomTileTypingMany(names.length),
+        };
+        return Row(
+          children: [
+            Flexible(
+              child: Text.rich(
+                withEmojiFont(TextSpan(text: text), AppFonts.of(context).emoji),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+            AnimatedEllipsis(style: style),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Two names cut short would run into the animated dots, so a pair that
+  /// doesn't fit together with the dots is counted instead. Measured with
+  /// the same emoji font as drawn, since emoji widths differ between fonts.
+  static bool _fits(
+    BuildContext context,
+    String text,
+    TextStyle? style,
+    double maxWidth,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(
+        style: DefaultTextStyle.of(context).style.merge(style),
+        children: [
+          withEmojiFont(TextSpan(text: text), AppFonts.of(context).emoji),
+          const TextSpan(text: '...'),
+        ],
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout(maxWidth: maxWidth);
+    final fits = !painter.didExceedMaxLines;
+    painter.dispose();
+    return fits;
   }
 }
 

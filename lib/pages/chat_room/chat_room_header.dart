@@ -3,6 +3,9 @@ part of 'chat_room_page.dart';
 class _ChatHeader extends StatelessWidget {
   final String roomName;
   final String? directUserId;
+
+  /// Shown under the name of a room that is not a direct chat.
+  final int? joinedMembersCount;
   final double chatFontScale;
   final VoidCallback? onBack;
   final VoidCallback onSearch;
@@ -15,6 +18,7 @@ class _ChatHeader extends StatelessWidget {
     super.key,
     required this.roomName,
     this.directUserId,
+    this.joinedMembersCount,
     required this.chatFontScale,
     required this.onSearch,
     required this.onOpenRoomDetails,
@@ -75,6 +79,7 @@ class _ChatHeader extends StatelessWidget {
 
   Widget _buildRoomTitle(BuildContext context) {
     final directUserId = this.directUserId;
+    final joinedMembersCount = this.joinedMembersCount;
     final title = Text(
       roomName,
       maxLines: 1,
@@ -93,16 +98,24 @@ class _ChatHeader extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Align(
           alignment: AlignmentDirectional.centerStart,
-          child: directUserId == null
-              ? title
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    title,
-                    _ChatHeaderPresence(userId: directUserId),
-                  ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              title,
+              if (directUserId != null)
+                _ChatHeaderPresence(userId: directUserId)
+              else if (joinedMembersCount != null && joinedMembersCount > 0)
+                Text(
+                  context.l10n.chatHeaderMemberCount(joinedMembersCount),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
+            ],
+          ),
         ),
       ),
     );

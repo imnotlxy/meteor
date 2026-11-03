@@ -23,6 +23,9 @@ pub struct RoomSummaryData {
     pub is_direct: bool,
     pub is_space: bool,
     pub active_members_count: u32,
+    /// Shown under a group chat's name; unlike the active count, it leaves
+    /// out invited users.
+    pub joined_members_count: u32,
     pub last_message: Option<RoomMessageBriefData>,
     pub unread_count: u32,
     pub unread_mentions_count: u32,

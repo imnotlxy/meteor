@@ -917,10 +917,14 @@ abstract final class Hub {
   static Future<PinnedMessages> pinnedMessages(String roomId) =>
       _decode('pinned_messages', {'roomId': roomId}, PinnedMessages.fromJson);
 
-  /// Updates arrive through [HubEvents.typingUsers] while the room's
-  /// timeline is open.
+  /// Updates arrive through [HubEvents.typingUsers].
   static Future<TypingUsers> typingUsers(String roomId) =>
       _decode('typing_users', {'roomId': roomId}, TypingUsers.fromJson);
+
+  /// The rooms where someone is typing now; updates arrive through
+  /// [HubEvents.typingUsers].
+  static Future<List<TypingUsers>> allTypingUsers() =>
+      _decodeList('all_typing_users', const {}, TypingUsers.fromJson);
 
   /// Each notice that the user is typing lasts a few seconds; see
   /// `TypingNoticeSender` for how they are renewed and throttled.

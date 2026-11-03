@@ -8,8 +8,11 @@ import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/message_image_repository.dart';
+import 'package:meteor/services/typing_store.dart';
+import 'package:meteor/widgets/animated_ellipsis.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
@@ -429,5 +432,92 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(reports, 1);
+  });
+
+  group('typing', () {
+    const roomId = '!typing:localhost';
+    final room = RoomSummary(
+      id: roomId,
+      name: 'Room',
+      lastMessage: RoomMessageBrief(
+        preview: const MessagePreview(
+          type: MessagePreviewType.text,
+          body: 'hello',
+        ),
+        timestamp: DateTime(2026, 10, 29),
+        senderId: '@bob:localhost',
+        senderName: 'Bob',
+      ),
+    );
+
+    TypingUser user(String name) =>
+        TypingUser(userId: '@$name:localhost', displayName: name);
+
+    void typing(List<TypingUser> users, {String id = roomId}) =>
+        TypingStore.instance.apply(TypingUsers(roomId: id, users: users));
+
+    tearDown(TypingStore.instance.clear);
+
+    testWidgets('replaces the preview while someone types', (tester) async {
+      await tester.runAsync(() => pumpTile(tester, room));
+      expect(find.textContaining('hello'), findsOneWidget);
+
+      typing([user('Alice')]);
+      await tester.pump();
+      expect(find.text('Alice is typing'), findsOneWidget);
+      expect(find.byType(AnimatedEllipsis), findsOneWidget);
+      expect(find.textContaining('hello'), findsNothing);
+
+      typing([user('Alice'), user('Carol')]);
+      await tester.pump();
+      expect(find.text('Alice and Carol are typing'), findsOneWidget);
+
+      typing([user('Alice'), user('Carol'), user('Dave')]);
+      await tester.pump();
+      expect(find.text('3 people are typing'), findsOneWidget);
+
+      typing([user('Alice')], id: '!other:localhost');
+      typing(const []);
+      await tester.pump();
+      expect(find.textContaining('typing'), findsNothing);
+      expect(find.byType(AnimatedEllipsis), findsNothing);
+      expect(find.textContaining('hello'), findsOneWidget);
+    });
+
+    testWidgets('counts two people whose names do not fit', (tester) async {
+      await tester.runAsync(() => pumpTile(tester, room));
+      typing([user('Alexandrina' * 4), user('Bartholomew' * 4)]);
+      await tester.pump();
+      expect(find.text('2 people are typing'), findsOneWidget);
+    });
+
+    testWidgets('a direct chat names nobody', (tester) async {
+      typing([user('Alice')]);
+      await tester.runAsync(
+        () => pumpTile(tester, room.copyWith(isDirect: true)),
+      );
+      expect(find.text('typing'), findsOneWidget);
+      expect(find.textContaining('Alice'), findsNothing);
+    });
+
+    testWidgets('the ellipsis stays still without animations', (tester) async {
+      typing([user('Alice')]);
+      await tester.runAsync(
+        () => tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: appSupportedLocales,
+            home: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: Scaffold(
+                body: RoomTile(room: room, onPinToggle: () {}, onTap: () {}),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('…'), findsOneWidget);
+      expect(tester.hasRunningAnimations, isFalse);
+    });
   });
 }

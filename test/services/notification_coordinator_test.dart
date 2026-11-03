@@ -156,6 +156,7 @@ Map<String, Object?> _room({
     'isDirect': isDirect,
     'isSpace': false,
     'activeMembersCount': 3,
+    'joinedMembersCount': 3,
     'lastMessage': body == null && preview == null
         ? null
         : {

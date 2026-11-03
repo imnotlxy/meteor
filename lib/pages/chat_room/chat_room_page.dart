@@ -223,6 +223,10 @@ class ChatRoomPage extends StatefulWidget {
   /// The other member of a direct chat; the header shows their presence.
   final String? directUserId;
 
+  /// Shown under a group chat's name, as known when the page opened; sync
+  /// keeps it current afterwards.
+  final int? joinedMembersCount;
+
   /// The room that replaced this one, as known when the page opened; sync
   /// keeps it current afterwards.
   final RoomSuccessor? successor;
@@ -246,6 +250,7 @@ class ChatRoomPage extends StatefulWidget {
     this.mediaPicker = const SystemMediaPicker(),
     this.readVideoMetadata = VideoMetadataReader.read,
     this.directUserId,
+    this.joinedMembersCount,
     this.successor,
     this.predecessor,
     this.onBack,
@@ -365,6 +370,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   /// The room's latest summary from sync, once one arrived.
   RoomSummary? _syncedRoom;
+
+  int? get _joinedMembersCount =>
+      _syncedRoom?.joinedMembersCount ?? widget.joinedMembersCount;
 
   RoomSuccessor? get _successor =>
       _syncedRoom == null ? widget.successor : _syncedRoom!.successor;
@@ -512,7 +520,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           }
           final versionsChanged =
               room.successor != _successor || room.predecessor != _predecessor;
-          if (room.name != _roomName || versionsChanged) {
+          if (room.name != _roomName ||
+              room.joinedMembersCount != _joinedMembersCount ||
+              versionsChanged) {
             setState(() {
               _syncedRoomName = room.name;
               _syncedRoom = room;
@@ -965,6 +975,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         key: const ValueKey('room-header'),
                         roomName: _roomName,
                         directUserId: widget.directUserId,
+                        joinedMembersCount: _joinedMembersCount,
                         chatFontScale: chatFontScale,
                         onBack: widget.onBack,
                         onSearch: () => unawaited(_openMessageSearch()),

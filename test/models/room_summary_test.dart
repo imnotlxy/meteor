@@ -18,6 +18,7 @@ void main() {
     'isDirect': false,
     'isSpace': false,
     'activeMembersCount': 2,
+    'joinedMembersCount': 2,
     'lastMessage': null,
     'unreadCount': 0,
     'unreadMentionsCount': 0,

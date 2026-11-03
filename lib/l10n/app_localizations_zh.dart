@@ -4113,6 +4113,35 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomTileDraftPrefix => 'Draft: ';
 
   @override
+  String get roomTileTypingDirect => 'typing';
+
+  @override
+  String roomTileTypingOne(String name) {
+    return '$name is typing';
+  }
+
+  @override
+  String roomTileTypingTwo(String first, String second) {
+    return '$first and $second are typing';
+  }
+
+  @override
+  String roomTileTypingMany(int count) {
+    return '$count people are typing';
+  }
+
+  @override
+  String chatHeaderMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get composePendingEdit => 'An edit is not saved yet';
 
   @override
@@ -9165,6 +9194,34 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomTileDraftPrefix => '草稿：';
+
+  @override
+  String get roomTileTypingDirect => '正在输入';
+
+  @override
+  String roomTileTypingOne(String name) {
+    return '$name 正在输入';
+  }
+
+  @override
+  String roomTileTypingTwo(String first, String second) {
+    return '$first 和 $second 正在输入';
+  }
+
+  @override
+  String roomTileTypingMany(int count) {
+    return '$count 人正在输入';
+  }
+
+  @override
+  String chatHeaderMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 位成员',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get composePendingEdit => '有一条编辑未提交';

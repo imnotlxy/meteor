@@ -2851,6 +2851,49 @@
   "@roomTileDraftPrefix": {
     "description": "Prefix before an unsent draft in the room list preview."
   },
+  "roomTileTypingDirect": "typing",
+  "@roomTileTypingDirect": {
+    "description": "Room list preview while the other person in a direct chat is typing; an animated ellipsis follows."
+  },
+  "roomTileTypingOne": "{name} is typing",
+  "@roomTileTypingOne": {
+    "description": "Room list preview while one person is typing; an animated ellipsis follows.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomTileTypingTwo": "{first} and {second} are typing",
+  "@roomTileTypingTwo": {
+    "description": "Room list preview while two people are typing; an animated ellipsis follows.",
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "roomTileTypingMany": "{count} people are typing",
+  "@roomTileTypingMany": {
+    "description": "Room list preview while more than two people are typing; an animated ellipsis follows.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatHeaderMemberCount": "{count, plural, =1{1 member} other{{count} members}}",
+  "@chatHeaderMemberCount": {
+    "description": "Subtitle under a group chat's name with the number of joined members.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "composePendingEdit": "An edit is not saved yet",
   "@composePendingEdit": {
     "description": "Banner above the composer when an edit failed to send while another message was being written."

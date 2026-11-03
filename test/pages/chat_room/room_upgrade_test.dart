@@ -105,6 +105,7 @@ Map<String, Object?> _summary({
   'isDirect': false,
   'isSpace': false,
   'activeMembersCount': 3,
+  'joinedMembersCount': 3,
   'unreadCount': 0,
   'unreadMentionsCount': 0,
   'isMarkedUnread': false,

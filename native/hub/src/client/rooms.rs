@@ -215,6 +215,7 @@ async fn build_room_summary(
 
     let is_pinned = room.is_favourite();
     let active_members_count = u32::try_from(room.active_members_count()).unwrap_or(u32::MAX);
+    let joined_members_count = u32::try_from(room.joined_members_count()).unwrap_or(u32::MAX);
 
     let last_message = build_last_message(room, &id).await;
 
@@ -253,6 +254,7 @@ async fn build_room_summary(
         is_direct,
         is_space: room.is_space(),
         active_members_count,
+        joined_members_count,
         last_message,
         unread_count,
         unread_mentions_count,
@@ -811,6 +813,7 @@ mod tests {
             is_direct: false,
             is_space: false,
             active_members_count: 2,
+            joined_members_count: 2,
             last_message: None,
             unread_count: 0,
             unread_mentions_count: 0,

@@ -28,7 +28,6 @@ use crate::client::{
     spoilers::LocalEchoLease,
     timeline_projection::room_message_permissions,
     timeline_snapshot::{MessageListDiff, SnapshotItems},
-    typing,
 };
 use crate::dto::ChatMessageData;
 use crate::error::{HubError, HubResult};
@@ -522,7 +521,6 @@ pub(super) async fn track_timeline(
             pinned_messages.clone(),
         )
     });
-    let typing_follower = is_live_main.then(|| typing::follow_room_typing(&room));
     let knock_requests_follower =
         is_live_main.then(|| knock_requests::follow_room_knock_requests(&room));
     let room_timeline = Arc::new(RoomTimelineState {
@@ -547,7 +545,6 @@ pub(super) async fn track_timeline(
         pinned_messages,
         subscription,
         pinned_messages_subscription,
-        typing_follower: std::sync::Mutex::new(typing_follower),
         knock_requests_follower: std::sync::Mutex::new(knock_requests_follower),
     });
     // The SDK also downloads missing keys from backup on its own, but only

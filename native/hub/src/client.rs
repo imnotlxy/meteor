@@ -145,7 +145,7 @@ pub use timeline::{
 };
 pub use timeline_queries::{cancel_message_search, load_room_media_page, search_room_messages};
 pub use transfers::{cancel_transfer, dismiss_transfer, list_transfers, retry_transfer};
-pub use typing::{room_typing_users, send_typing_notice};
+pub use typing::{all_typing_users, room_typing_users, send_typing_notice};
 pub use verification::{
     accept_sas_verification, cancel_sas_verification, confirm_sas_verification,
     current_verification_status, dismiss_sas_verification, enable_backup,

@@ -224,10 +224,6 @@ pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
         Some(room_id) if target.is_live_main() => live_room(room_id).await,
         _ => None,
     };
-    // Kept until the timeline holds its own, so typing that arrives with the
-    // subscription's first sync while the timeline is still being built is
-    // not missed.
-    let _typing_follower = live_main_room.as_ref().map(typing::follow_room_typing);
     if let Some(room) = &live_main_room {
         follow_identity_warnings_while_shown(target.room_id, Some(room));
     }

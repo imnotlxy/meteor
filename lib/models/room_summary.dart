@@ -20,6 +20,10 @@ class RoomSummary {
   final bool isDirect;
   final bool isSpace;
   final int activeMembersCount;
+
+  /// Shown under a group chat's name; unlike [activeMembersCount], it leaves
+  /// out invited users.
+  final int joinedMembersCount;
   final RoomMessageBrief? lastMessage;
   final int unreadCount;
   final int unreadMentionsCount;
@@ -66,6 +70,7 @@ class RoomSummary {
     this.isDirect = false,
     this.isSpace = false,
     this.activeMembersCount = 0,
+    this.joinedMembersCount = 0,
     this.lastMessage,
     this.unreadCount = 0,
     this.unreadMentionsCount = 0,
@@ -97,6 +102,7 @@ class RoomSummary {
       isDirect: json.boolean('isDirect'),
       isSpace: json.boolean('isSpace'),
       activeMembersCount: json.integer('activeMembersCount'),
+      joinedMembersCount: json.integer('joinedMembersCount'),
       lastMessage: lastMessage == null
           ? null
           : RoomMessageBrief.fromJson(lastMessage),
@@ -155,6 +161,7 @@ class RoomSummary {
     bool? isDirect,
     bool? isSpace,
     int? activeMembersCount,
+    int? joinedMembersCount,
     RoomMessageBrief? lastMessage,
     int? unreadCount,
     int? unreadMentionsCount,
@@ -179,6 +186,7 @@ class RoomSummary {
       isDirect: isDirect ?? this.isDirect,
       isSpace: isSpace ?? this.isSpace,
       activeMembersCount: activeMembersCount ?? this.activeMembersCount,
+      joinedMembersCount: joinedMembersCount ?? this.joinedMembersCount,
       lastMessage: lastMessage ?? this.lastMessage,
       unreadCount: unreadCount ?? this.unreadCount,
       unreadMentionsCount: unreadMentionsCount ?? this.unreadMentionsCount,

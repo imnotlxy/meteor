@@ -656,6 +656,7 @@ pub(super) async fn dispatch(name: &str, args: &str, payload: Vec<u8>) -> Comman
             let a: RoomArgs = parse(args)?;
             CommandOutput::json(&client::room_typing_users(&a.room_id))
         }
+        "all_typing_users" => CommandOutput::json(&client::all_typing_users()),
         "send_typing_notice" => {
             let a: SendTypingNoticeArgs = parse(args)?;
             client::send_typing_notice(&a.room_id, a.typing)

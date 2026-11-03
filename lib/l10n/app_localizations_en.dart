@@ -4113,6 +4113,35 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomTileDraftPrefix => 'Draft: ';
 
   @override
+  String get roomTileTypingDirect => 'typing';
+
+  @override
+  String roomTileTypingOne(String name) {
+    return '$name is typing';
+  }
+
+  @override
+  String roomTileTypingTwo(String first, String second) {
+    return '$first and $second are typing';
+  }
+
+  @override
+  String roomTileTypingMany(int count) {
+    return '$count people are typing';
+  }
+
+  @override
+  String chatHeaderMemberCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count members',
+      one: '1 member',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get composePendingEdit => 'An edit is not saved yet';
 
   @override

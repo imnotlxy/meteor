@@ -34,6 +34,7 @@ Map<String, Object?> _room(
   'isDirect': isDirect,
   'isSpace': false,
   'activeMembersCount': isDirect ? 2 : 3,
+  'joinedMembersCount': isDirect ? 2 : 3,
   'unreadCount': unread,
   'unreadMentionsCount': mentions,
   'isMarkedUnread': isMarkedUnread,

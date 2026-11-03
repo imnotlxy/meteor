@@ -247,6 +247,7 @@ pub(super) async fn start_sync_service(
         });
     }
 
+    super::typing::spawn_typing_listener(&client, tasks);
     spawn_room_update_listener(&client, verification, tasks);
     spawn_room_count_watcher(client.clone(), service.clone(), left_elsewhere, tasks);
     tasks.spawn_winding_down(run_sync_service(client, service, tasks.clone()));
@@ -376,6 +377,9 @@ fn spawn_room_update_listener(
                     emit_room_details_changes(&updates);
                     emit_own_membership_changes(&client, &updates);
                     forget_failed_read_receipts_of_left_rooms(
+                        updates.left.keys().map(AsRef::as_ref),
+                    );
+                    super::typing::clear_typing_users_of_left_rooms(
                         updates.left.keys().map(AsRef::as_ref),
                     );
                     request_room_list_refresh();
