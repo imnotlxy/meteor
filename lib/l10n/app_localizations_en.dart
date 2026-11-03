@@ -2748,9 +2748,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get discoverTitle => 'Discover';
 
   @override
-  String get discoverJoinedRoom => 'Joined room';
-
-  @override
   String get discoverServerHint => 'e.g. matrix.org';
 
   @override
@@ -4002,7 +3999,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get discoverOpen => 'Open';
 
   @override
-  String get discoverJoined => 'Joined';
+  String get discoverEmptyDirectory => 'No public rooms in this directory';
+
+  @override
+  String get discoverEmptySpaceDirectory =>
+      'No public spaces in this directory';
+
+  @override
+  String get discoverEmptyHint =>
+      'Search by name, enter an address such as #room:example.org, or browse another server\'s directory.';
+
+  @override
+  String get discoverBrowseOtherServer => 'Browse another server';
+
+  @override
+  String discoverNoMatches(String query) {
+    return 'No rooms match “$query”';
+  }
+
+  @override
+  String discoverNoSpaceMatches(String query) {
+    return 'No spaces match “$query”';
+  }
+
+  @override
+  String get discoverClearServer => 'Back to the current server';
 
   @override
   String get roomLinkMessageHint =>

@@ -4527,12 +4527,6 @@ abstract class AppLocalizations {
   /// **'Discover'**
   String get discoverTitle;
 
-  /// No description provided for @discoverJoinedRoom.
-  ///
-  /// In en, this message translates to:
-  /// **'Joined room'**
-  String get discoverJoinedRoom;
-
   /// Hint of the field choosing which server's room directory to browse.
   ///
   /// In en, this message translates to:
@@ -6339,11 +6333,47 @@ abstract class AppLocalizations {
   /// **'Open'**
   String get discoverOpen;
 
-  /// No description provided for @discoverJoined.
+  /// No description provided for @discoverEmptyDirectory.
   ///
   /// In en, this message translates to:
-  /// **'Joined'**
-  String get discoverJoined;
+  /// **'No public rooms in this directory'**
+  String get discoverEmptyDirectory;
+
+  /// No description provided for @discoverEmptySpaceDirectory.
+  ///
+  /// In en, this message translates to:
+  /// **'No public spaces in this directory'**
+  String get discoverEmptySpaceDirectory;
+
+  /// No description provided for @discoverEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by name, enter an address such as #room:example.org, or browse another server\'s directory.'**
+  String get discoverEmptyHint;
+
+  /// No description provided for @discoverBrowseOtherServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse another server'**
+  String get discoverBrowseOtherServer;
+
+  /// No description provided for @discoverNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No rooms match “{query}”'**
+  String discoverNoMatches(String query);
+
+  /// No description provided for @discoverNoSpaceMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No spaces match “{query}”'**
+  String discoverNoSpaceMatches(String query);
+
+  /// No description provided for @discoverClearServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to the current server'**
+  String get discoverClearServer;
 
   /// No description provided for @roomLinkMessageHint.
   ///

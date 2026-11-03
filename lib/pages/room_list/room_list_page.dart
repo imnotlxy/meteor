@@ -1440,12 +1440,18 @@ class _RoomListPageState extends State<RoomListPage>
 
     switch (action) {
       case _NewChatAction.discover:
-        final joinedSpace = await Navigator.of(context).push<SpaceRoom>(
+        final opened = await Navigator.of(context).push<Object>(
           MaterialPageRoute(builder: (context) => const DiscoverPage()),
         );
-        if (mounted && joinedSpace != null) {
-          setState(() => _section = _RoomListSection.spaces);
-          _spacesPaneKey.currentState?.showSpace(joinedSpace);
+        if (!mounted) {
+          return;
+        }
+        switch (opened) {
+          case final SpaceRoom space:
+            setState(() => _section = _RoomListSection.spaces);
+            _spacesPaneKey.currentState?.showSpace(space);
+          case final String roomId:
+            await _openJoinedRoom(roomId);
         }
       case _NewChatAction.newDirectChat:
         await _openRoomCreationPage(
@@ -1463,7 +1469,12 @@ class _RoomListPageState extends State<RoomListPage>
     if (!mounted || roomId == null) {
       return;
     }
+    await _openJoinedRoom(roomId);
+  }
 
+  /// Opens a room the user has just created or joined, which the room list
+  /// may not have heard of yet.
+  Future<void> _openJoinedRoom(String roomId) async {
     await _refreshRoomList();
     if (!mounted) {
       return;

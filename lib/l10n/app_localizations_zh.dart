@@ -2748,9 +2748,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get discoverTitle => 'Discover';
 
   @override
-  String get discoverJoinedRoom => 'Joined room';
-
-  @override
   String get discoverServerHint => 'e.g. matrix.org';
 
   @override
@@ -4002,7 +3999,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get discoverOpen => 'Open';
 
   @override
-  String get discoverJoined => 'Joined';
+  String get discoverEmptyDirectory => 'No public rooms in this directory';
+
+  @override
+  String get discoverEmptySpaceDirectory =>
+      'No public spaces in this directory';
+
+  @override
+  String get discoverEmptyHint =>
+      'Search by name, enter an address such as #room:example.org, or browse another server\'s directory.';
+
+  @override
+  String get discoverBrowseOtherServer => 'Browse another server';
+
+  @override
+  String discoverNoMatches(String query) {
+    return 'No rooms match “$query”';
+  }
+
+  @override
+  String discoverNoSpaceMatches(String query) {
+    return 'No spaces match “$query”';
+  }
+
+  @override
+  String get discoverClearServer => 'Back to the current server';
 
   @override
   String get roomLinkMessageHint =>
@@ -7823,9 +7844,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get discoverTitle => '探索';
 
   @override
-  String get discoverJoinedRoom => '已加入房间';
-
-  @override
   String get discoverServerHint => '例如 matrix.org';
 
   @override
@@ -9038,7 +9056,30 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get discoverOpen => '打开';
 
   @override
-  String get discoverJoined => '已加入';
+  String get discoverEmptyDirectory => '这个目录里没有公开房间';
+
+  @override
+  String get discoverEmptySpaceDirectory => '这个目录里没有公开空间';
+
+  @override
+  String get discoverEmptyHint =>
+      '可以按名称搜索，输入 #room:example.org 这样的地址，或者浏览其他服务器的目录。';
+
+  @override
+  String get discoverBrowseOtherServer => '浏览其他服务器';
+
+  @override
+  String discoverNoMatches(String query) {
+    return '没有与“$query”匹配的房间';
+  }
+
+  @override
+  String discoverNoSpaceMatches(String query) {
+    return '没有与“$query”匹配的空间';
+  }
+
+  @override
+  String get discoverClearServer => '回到当前服务器';
 
   @override
   String get roomLinkMessageHint => '链接指向这个房间里的一条消息。';

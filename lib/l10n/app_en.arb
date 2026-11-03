@@ -1784,7 +1784,6 @@
   "spacesEmptyTitle": "No spaces yet",
   "spacesEmptyMessage": "Spaces group rooms and people. Spaces you join or are invited to appear here.",
   "discoverTitle": "Discover",
-  "discoverJoinedRoom": "Joined room",
   "discoverServerHint": "e.g. matrix.org",
   "@discoverServerHint": {
     "description": "Hint of the field choosing which server's room directory to browse."
@@ -2784,7 +2783,27 @@
   },
   "discoverJoinSpaceFailed": "Could not join space",
   "discoverOpen": "Open",
-  "discoverJoined": "Joined",
+  "discoverEmptyDirectory": "No public rooms in this directory",
+  "discoverEmptySpaceDirectory": "No public spaces in this directory",
+  "discoverEmptyHint": "Search by name, enter an address such as #room:example.org, or browse another server's directory.",
+  "discoverBrowseOtherServer": "Browse another server",
+  "discoverNoMatches": "No rooms match “{query}”",
+  "@discoverNoMatches": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "discoverNoSpaceMatches": "No spaces match “{query}”",
+  "@discoverNoSpaceMatches": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "discoverClearServer": "Back to the current server",
   "roomLinkMessageHint": "The link points to a message in this room.",
   "newRoomInSpaceTitle": "New Room in {spaceName}",
   "@newRoomInSpaceTitle": {
