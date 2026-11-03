@@ -71,6 +71,18 @@ void main() {
     }
   });
 
+  test('a request the server does not support or accept keeps its failure', () {
+    for (final failure in [
+      TransferFailure.unsupported,
+      TransferFailure.invalid,
+    ]) {
+      final transfer = Transfer.fromJson(
+        transferJson(phase: 'failed', failure: failure.name),
+      );
+      expect(transfer.failure, failure);
+    }
+  });
+
   test('a failure this build does not know reads as unknown', () {
     final transfer = Transfer.fromJson(
       transferJson(phase: 'failed', failure: 'somethingNew'),

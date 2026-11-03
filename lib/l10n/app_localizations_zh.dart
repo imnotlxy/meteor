@@ -4453,6 +4453,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transferFailureServer => 'Server error';
 
   @override
+  String get transferFailureUnsupported => 'The server doesn\'t support this';
+
+  @override
+  String get transferFailureInvalid => 'The server did not accept the request';
+
+  @override
   String get transferFailureDecryption =>
       'The file is damaged or could not be decrypted';
 
@@ -9447,6 +9453,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get transferFailureServer => '服务器出错';
+
+  @override
+  String get transferFailureUnsupported => '服务器不支持此操作';
+
+  @override
+  String get transferFailureInvalid => '服务器未接受此请求';
 
   @override
   String get transferFailureDecryption => '文件已损坏或无法解密';

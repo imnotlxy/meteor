@@ -1166,6 +1166,8 @@
   "transferFailureNotFound": "服务器上已没有这个文件",
   "transferFailureTooLarge": "文件超过服务器的大小限制",
   "transferFailureServer": "服务器出错",
+  "transferFailureUnsupported": "服务器不支持此操作",
+  "transferFailureInvalid": "服务器未接受此请求",
   "transferFailureDecryption": "文件已损坏或无法解密",
   "transferFailureSaveDenied": "无法写入所选位置",
   "transferFailureStorageFull": "存储空间不足",

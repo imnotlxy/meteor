@@ -50,6 +50,10 @@ pub enum TransferFailure {
     NotFound,
     TooLarge,
     Server,
+    /// The server does not offer what the transfer needs.
+    Unsupported,
+    /// The server turned the request down as malformed.
+    Invalid,
     /// The download did not match the hashes of its encrypted file.
     Decryption,
     /// The chosen location refused the file, e.g. a revoked portal grant.

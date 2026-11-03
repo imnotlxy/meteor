@@ -3078,6 +3078,8 @@
   "transferFailureNotFound": "The file is no longer on the server",
   "transferFailureTooLarge": "The file is too large for the server",
   "transferFailureServer": "Server error",
+  "transferFailureUnsupported": "The server doesn't support this",
+  "transferFailureInvalid": "The server did not accept the request",
   "transferFailureDecryption": "The file is damaged or could not be decrypted",
   "transferFailureSaveDenied": "The chosen location cannot be written to",
   "transferFailureStorageFull": "Not enough storage space",

@@ -1362,7 +1362,7 @@ async fn a_refresh_failing_for_another_reason_keeps_the_session() {
 
     let fetched = fetch_to(&client, &dir.join("download")).await;
 
-    assert_eq!(failure_of(fetched), Some(TransferFailure::Unknown));
+    assert_eq!(failure_of(fetched), Some(TransferFailure::Invalid));
 }
 
 #[tokio::test]

@@ -132,6 +132,8 @@ enum TransferFailure {
   notFound,
   tooLarge,
   server,
+  unsupported,
+  invalid,
   decryption,
   saveDenied,
   storageFull,

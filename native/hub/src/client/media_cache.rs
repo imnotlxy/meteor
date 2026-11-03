@@ -14,7 +14,7 @@ use super::{
     session::{check_session, current_client, issuing_session, media_cache_dir},
     transfers::{Step, TransferError},
 };
-use crate::dto::{MediaFileLease, TransferFailure};
+use crate::dto::MediaFileLease;
 use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::{events, runtime};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
@@ -406,21 +406,7 @@ fn hub_error(error: DownloadError) -> HubError {
     match error {
         DownloadError::Stopped => HubError::new(ErrorCode::Unknown, "The download stopped"),
         DownloadError::Failed(TransferError { failure, message }) => {
-            let code = match failure {
-                TransferFailure::Network => ErrorCode::Network,
-                TransferFailure::Timeout => ErrorCode::Timeout,
-                TransferFailure::RateLimited => ErrorCode::RateLimited,
-                TransferFailure::Forbidden => ErrorCode::Forbidden,
-                TransferFailure::SignedOut => ErrorCode::SessionEnded,
-                TransferFailure::NotFound => ErrorCode::NotFound,
-                TransferFailure::TooLarge => ErrorCode::TooLarge,
-                TransferFailure::Server => ErrorCode::Server,
-                TransferFailure::Decryption
-                | TransferFailure::SaveDenied
-                | TransferFailure::StorageFull
-                | TransferFailure::Unknown => ErrorCode::Unknown,
-            };
-            HubError::new(code, message)
+            HubError::new(failure.into(), message)
         }
     }
 }

@@ -7143,6 +7143,18 @@ abstract class AppLocalizations {
   /// **'Server error'**
   String get transferFailureServer;
 
+  /// No description provided for @transferFailureUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The server doesn\'t support this'**
+  String get transferFailureUnsupported;
+
+  /// No description provided for @transferFailureInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'The server did not accept the request'**
+  String get transferFailureInvalid;
+
   /// No description provided for @transferFailureDecryption.
   ///
   /// In en, this message translates to:

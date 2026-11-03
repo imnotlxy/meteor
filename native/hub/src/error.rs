@@ -69,6 +69,22 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 12] = [
+        Self::Network,
+        Self::Timeout,
+        Self::RateLimited,
+        Self::Forbidden,
+        Self::SessionEnded,
+        Self::NotFound,
+        Self::TooLarge,
+        Self::Unsupported,
+        Self::Server,
+        Self::Invalid,
+        Self::IncorrectPassword,
+        Self::Unknown,
+    ];
+
     /// The name Dart's `HubErrorCode` knows the code by.
     pub fn wire_name(self) -> String {
         match serde_json::to_value(self) {
@@ -730,21 +746,7 @@ mod tests {
     /// The names `HubErrorCode` in `lib/services/native/hub.dart` parses.
     #[test]
     fn wire_names_match_dart() {
-        let names = [
-            ErrorCode::Network,
-            ErrorCode::Timeout,
-            ErrorCode::RateLimited,
-            ErrorCode::Forbidden,
-            ErrorCode::SessionEnded,
-            ErrorCode::NotFound,
-            ErrorCode::TooLarge,
-            ErrorCode::Unsupported,
-            ErrorCode::Server,
-            ErrorCode::Invalid,
-            ErrorCode::IncorrectPassword,
-            ErrorCode::Unknown,
-        ]
-        .map(ErrorCode::wire_name);
+        let names = ErrorCode::ALL.map(ErrorCode::wire_name);
         assert_eq!(
             names,
             [

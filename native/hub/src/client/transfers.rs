@@ -41,21 +41,44 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// Finished transfers stay listed until dismissed, but not without bound.
 const MAX_FINISHED_TRANSFERS: usize = 50;
 
+/// Every code a transfer can fail with keeps its own failure, so the code
+/// comes back unchanged through [`ErrorCode::from`]. A rejected password has
+/// no place in a transfer and only ever means the server refused it.
 impl From<ErrorCode> for TransferFailure {
     fn from(code: ErrorCode) -> Self {
         match code {
             ErrorCode::Network => Self::Network,
             ErrorCode::Timeout => Self::Timeout,
             ErrorCode::RateLimited => Self::RateLimited,
-            ErrorCode::Forbidden => Self::Forbidden,
+            ErrorCode::Forbidden | ErrorCode::IncorrectPassword => Self::Forbidden,
             ErrorCode::NotFound => Self::NotFound,
             ErrorCode::TooLarge => Self::TooLarge,
             ErrorCode::Server => Self::Server,
             ErrorCode::SessionEnded => Self::SignedOut,
-            ErrorCode::Unsupported
-            | ErrorCode::Invalid
-            | ErrorCode::IncorrectPassword
-            | ErrorCode::Unknown => Self::Unknown,
+            ErrorCode::Unsupported => Self::Unsupported,
+            ErrorCode::Invalid => Self::Invalid,
+            ErrorCode::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// The failures that only happen around a transfer take the code that tells
+/// the user most: an encrypted file that does not match its hashes is the
+/// server's answer gone wrong, and a refused location is a refusal.
+impl From<TransferFailure> for ErrorCode {
+    fn from(failure: TransferFailure) -> Self {
+        match failure {
+            TransferFailure::Network => Self::Network,
+            TransferFailure::Timeout => Self::Timeout,
+            TransferFailure::RateLimited => Self::RateLimited,
+            TransferFailure::Forbidden | TransferFailure::SaveDenied => Self::Forbidden,
+            TransferFailure::SignedOut => Self::SessionEnded,
+            TransferFailure::NotFound => Self::NotFound,
+            TransferFailure::TooLarge => Self::TooLarge,
+            TransferFailure::Server | TransferFailure::Decryption => Self::Server,
+            TransferFailure::Unsupported => Self::Unsupported,
+            TransferFailure::Invalid => Self::Invalid,
+            TransferFailure::StorageFull | TransferFailure::Unknown => Self::Unknown,
         }
     }
 }
@@ -1042,7 +1065,20 @@ pub(super) fn snapshot(id: &str) -> Option<TransferData> {
 mod tests {
     use super::{Outcome, PROGRESS_INTERVAL, Step, Throttle, TransferError, TransferMachine};
     use crate::dto::{TransferFailure, TransferPhase};
+    use crate::error::ErrorCode;
     use tokio::time::{Duration, Instant};
+
+    #[test]
+    fn a_failed_transfer_keeps_the_code_it_failed_with() {
+        for code in ErrorCode::ALL {
+            let kept = ErrorCode::from(TransferFailure::from(code));
+            let expected = match code {
+                ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
+                code => code,
+            };
+            assert_eq!(kept, expected, "{code:?}");
+        }
+    }
 
     fn progress(phase: TransferPhase, transferred: u64) -> Step {
         Step::Progress {

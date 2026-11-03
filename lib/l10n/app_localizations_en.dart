@@ -4453,6 +4453,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get transferFailureServer => 'Server error';
 
   @override
+  String get transferFailureUnsupported => 'The server doesn\'t support this';
+
+  @override
+  String get transferFailureInvalid => 'The server did not accept the request';
+
+  @override
   String get transferFailureDecryption =>
       'The file is damaged or could not be decrypted';
 
