@@ -110,14 +110,26 @@ pub async fn add_image_to_user_pack(
 }
 
 pub async fn upload_image_to_user_pack(
+    image: ImagePackImageData,
+    bytes: Vec<u8>,
+    room_id: Option<&str>,
+) -> HubResult<Vec<ImagePackData>> {
+    let client = current_client().await?;
+    upload_image_to_user_pack_with(&client, image, bytes, room_id).await
+}
+
+/// Everything that can refuse the image is checked before it is uploaded,
+/// so a refused one leaves no orphaned media on the homeserver.
+async fn upload_image_to_user_pack_with(
+    client: &Client,
     mut image: ImagePackImageData,
     bytes: Vec<u8>,
     room_id: Option<&str>,
 ) -> HubResult<Vec<ImagePackData>> {
     if bytes.is_empty() {
-        return Err("Cannot upload an empty image".into());
+        return Err(HubError::invalid("Cannot upload an empty image"));
     }
-    let client = current_client().await?;
+    pack_shortcode(&image)?;
     let mime_type = image
         .mime_type
         .as_deref()
@@ -130,7 +142,7 @@ pub async fn upload_image_to_user_pack(
         .await
         .map_err(|error| HubError::sdk("Failed to upload image", &error))?;
     image.url = response.content_uri.to_string();
-    edit_user_pack(&client, room_id, |pack| insert_image(pack, &image)).await
+    edit_user_pack(client, room_id, |pack| insert_image(pack, &image)).await
 }
 
 pub async fn remove_image_from_user_pack(
@@ -494,10 +506,14 @@ fn set_room_pack_enabled(emote_rooms: &mut Value, room_id: &str, state_key: &str
     }
 }
 
-fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> HubResult<()> {
-    let shortcode = sanitize_shortcode(&image.shortcode)
+fn pack_shortcode(image: &ImagePackImageData) -> HubResult<String> {
+    sanitize_shortcode(&image.shortcode)
         .or_else(|| image.body.as_deref().and_then(sanitize_shortcode))
-        .ok_or_else(|| "Shortcode cannot be empty".to_string())?;
+        .ok_or_else(|| HubError::invalid("Shortcode cannot be empty"))
+}
+
+fn insert_image(pack: &mut Value, image: &ImagePackImageData) -> HubResult<()> {
+    let shortcode = pack_shortcode(image)?;
     let images = object_entry(
         object_entry(pack)
             .entry("images")
@@ -836,6 +852,26 @@ mod tests {
         assert_eq!(
             result.err().map(|error| error.code),
             Some(crate::error::ErrorCode::Invalid)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_image_without_a_shortcode_is_refused_before_it_is_uploaded() {
+        let (client, requests) = crate::client::test_homeserver::recorded_client("PACK").await;
+
+        let uploaded =
+            upload_image_to_user_pack_with(&client, image("  ", ""), vec![1, 2, 3], None).await;
+
+        assert_eq!(
+            uploaded.err().map(|error| error.code),
+            Some(crate::error::ErrorCode::Invalid)
+        );
+        assert!(
+            !requests
+                .beyond_sync()
+                .iter()
+                .any(|line| line.contains("/media/v3/upload")),
+            "the refused image was uploaded"
         );
     }
 }

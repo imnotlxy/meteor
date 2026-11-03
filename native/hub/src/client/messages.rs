@@ -18,7 +18,7 @@ use super::{
 use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
-    Room, RoomState,
+    Client, Room, RoomState,
     attachment::{
         AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail,
     },
@@ -53,7 +53,11 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{
     EventTimelineItem, Timeline, TimelineEventItemId, TimelineItemContent,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 pub async fn send_room_message(
     target: TimelineTarget<'_>,
@@ -127,23 +131,76 @@ impl AttachmentBytes {
         }
     }
 
-    async fn load(self, file_name: &str) -> HubResult<Vec<u8>> {
-        let bytes = match self {
-            Self::Memory(bytes) => bytes,
-            Self::File(path) => read_attachment_file(path, file_name).await?,
-        };
-        if bytes.is_empty() {
-            return Err("Cannot send an empty file".into());
+    /// Reads the attachment once it is known to be sendable, so that one the
+    /// homeserver would refuse is never queued. A file is checked before it
+    /// is read, so a huge one is not loaded into memory just to be refused.
+    /// `expected_size` is the size the app showed for a picked file.
+    async fn load(
+        self,
+        client: &Client,
+        file_name: &str,
+        expected_size: Option<u64>,
+    ) -> HubResult<Vec<u8>> {
+        match self {
+            Self::Memory(bytes) => {
+                ensure_sendable(client, bytes.len() as u64, expected_size).await?;
+                Ok(bytes)
+            }
+            Self::File(path) => {
+                let (file, size) = open_attachment_file(&path, file_name)?;
+                ensure_sendable(client, size, expected_size).await?;
+                read_attachment_file(file, size, file_name).await
+            }
         }
-        Ok(bytes)
     }
 }
 
-async fn read_attachment_file(path: PathBuf, file_name: &str) -> HubResult<Vec<u8>> {
-    tokio::task::spawn_blocking(move || std::fs::read(path))
-        .await
-        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?
-        .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))
+async fn ensure_sendable(client: &Client, size: u64, expected_size: Option<u64>) -> HubResult<()> {
+    if size == 0 {
+        return Err(HubError::invalid("Cannot send an empty file"));
+    }
+    if expected_size.is_some_and(|expected| expected != size) {
+        return Err(file_changed());
+    }
+    ensure_within_upload_limit(client, size).await
+}
+
+fn file_changed() -> HubError {
+    HubError::invalid("The selected file changed before it could be sent")
+}
+
+/// Opens the file once so that the size checked against the upload limit and
+/// the bytes read later belong to the same file, even if the path is replaced.
+fn open_attachment_file(path: &Path, file_name: &str) -> HubResult<(std::fs::File, u64)> {
+    let access_error =
+        |error: std::io::Error| HubError::sdk(&format!("Could not access {file_name}"), &error);
+    let file = std::fs::File::open(path).map_err(access_error)?;
+    let metadata = file.metadata().map_err(access_error)?;
+    if !metadata.is_file() {
+        return Err(HubError::invalid("The selected attachment is not a file"));
+    }
+    Ok((file, metadata.len()))
+}
+
+/// Reads at most one byte past the checked size, so a file that grew after
+/// the check is refused instead of being loaded whole.
+async fn read_attachment_file(
+    file: std::fs::File,
+    size: u64,
+    file_name: &str,
+) -> HubResult<Vec<u8>> {
+    let bytes = tokio::task::spawn_blocking(move || {
+        let mut bytes = Vec::with_capacity(size as usize);
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, size + 1), &mut bytes)
+            .map(|_| bytes)
+    })
+    .await
+    .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?
+    .map_err(|error| HubError::sdk(&format!("Could not read {file_name}"), &error))?;
+    if bytes.len() as u64 != size {
+        return Err(file_changed());
+    }
+    Ok(bytes)
 }
 
 pub struct ImageAttachment {
@@ -161,12 +218,13 @@ pub async fn send_room_image(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
-    current_client().await?;
+    let client = current_client().await?;
     let path = match &source {
         AttachmentBytes::File(path) => Some(path.clone()),
         AttachmentBytes::Memory(_) => None,
     };
-    let (bytes, blurhash) = compute_image_blurhash(source.load(&image.file_name).await?).await;
+    let bytes = source.load(&client, &image.file_name, None).await?;
+    let (bytes, blurhash) = compute_image_blurhash(bytes).await;
     let retry_source = match path {
         Some(path) => AttachmentBytes::File(path).retry_source(bytes.len() as u64),
         None => RetrySource::Memory(Arc::new(bytes.clone())),
@@ -409,6 +467,9 @@ async fn send_tracked_attachment(
 /// the id of its upload transfer.
 #[cfg(test)]
 pub(super) async fn send_test_image(room: &Room, bytes: Vec<u8>) -> HubResult<Option<String>> {
+    let bytes = AttachmentBytes::Memory(bytes)
+        .load(&room.client(), "pasted.png", None)
+        .await?;
     let recipe = UploadRecipe {
         file_name: "pasted.png".to_owned(),
         mime_type: mime::IMAGE_PNG,
@@ -426,7 +487,9 @@ pub(super) async fn send_test_image(room: &Room, bytes: Vec<u8>) -> HubResult<Op
 /// returning the id of its upload transfer.
 #[cfg(test)]
 pub(super) async fn send_test_voice(room: &Room, path: PathBuf) -> HubResult<Option<String>> {
-    let bytes = AttachmentBytes::File(path).load("voice.ogg").await?;
+    let bytes = AttachmentBytes::File(path)
+        .load(&room.client(), "voice.ogg", None)
+        .await?;
     let (recipe, bytes) = voice_attachment("voice.ogg".to_owned(), "audio/ogg", bytes, 1500)
         .into_recipe(None, None, None);
     send_tracked_attachment(room, recipe, bytes, "Failed to send voice message").await
@@ -436,11 +499,9 @@ pub(super) async fn send_test_voice(room: &Room, path: PathBuf) -> HubResult<Opt
 pub(super) async fn requeue_upload(room: &Room, recipe: UploadRecipe) -> HubResult<Option<String>> {
     let bytes = match &recipe.source {
         RetrySource::File { path, size } => {
-            let bytes = read_attachment_file(path.clone(), &recipe.file_name).await?;
-            if bytes.len() as u64 != *size {
-                return Err(HubError::invalid("The file changed since it was picked"));
-            }
-            bytes
+            AttachmentBytes::File(path.clone())
+                .load(&room.client(), &recipe.file_name, Some(*size))
+                .await?
         }
         RetrySource::Memory(bytes) => bytes.as_ref().clone(),
     };
@@ -495,13 +556,12 @@ pub async fn send_room_spoiler_image(
     source: AttachmentBytes,
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
-    current_client().await?;
+    let client = current_client().await?;
     let session = issuing_session().unwrap_or_else(current_session);
-    let bytes = source.load(&image.file_name).await?;
+    let bytes = source.load(&client, &image.file_name, None).await?;
     let room_timeline = try_ensure_timeline(target).await?;
     let room = room_timeline.timeline.room();
     let mime_type = image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
-    let client = room.client();
     let is_encrypted = room
         .latest_encryption_state()
         .await
@@ -649,27 +709,11 @@ pub async fn send_room_file(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
+    let client = current_client().await?;
     let source_path = PathBuf::from(source_path);
-    let metadata = std::fs::metadata(&source_path)
-        .map_err(|error| HubError::sdk(&format!("Could not access {file_name}"), &error))?;
-    if !metadata.is_file() {
-        return Err("The selected attachment is not a file".into());
-    }
-    let file_size = metadata.len();
-    if file_size == 0 {
-        return Err("Cannot send an empty file".into());
-    }
-    if file_size != expected_file_size {
-        return Err("The selected file changed before it could be sent".into());
-    }
-
-    ensure_within_upload_limit(file_size).await?;
-
-    let source_path_for_retry = source_path.clone();
-    let bytes = read_attachment_file(source_path, &file_name).await?;
-    if bytes.len() as u64 != expected_file_size {
-        return Err("The selected file changed before it could be sent".into());
-    }
+    let bytes = AttachmentBytes::File(source_path.clone())
+        .load(&client, &file_name, Some(expected_file_size))
+        .await?;
     queue_attachment(
         target,
         QueuedAttachment {
@@ -677,12 +721,12 @@ pub async fn send_room_file(
             mime_type: mime_type.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM),
             bytes,
             info: AttachmentKind::File(BaseFileInfo {
-                size: UInt::new(file_size),
+                size: UInt::new(expected_file_size),
             }),
             caption,
             retry_source: Some(RetrySource::File {
-                path: source_path_for_retry,
-                size: file_size,
+                path: source_path,
+                size: expected_file_size,
             }),
         },
         relations,
@@ -719,15 +763,11 @@ pub async fn send_room_video(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
-    ensure_within_upload_limit(video.file_size).await?;
+    let client = current_client().await?;
     let source_path = PathBuf::from(&video.source_path);
-    let bytes = read_attachment_file(source_path.clone(), &video.file_name).await?;
-    if bytes.is_empty() {
-        return Err("Cannot send an empty file".into());
-    }
-    if bytes.len() as u64 != video.file_size {
-        return Err("The selected file changed before it could be sent".into());
-    }
+    let bytes = AttachmentBytes::File(source_path.clone())
+        .load(&client, &video.file_name, Some(video.file_size))
+        .await?;
     let (thumbnail, blurhash) = match video.thumbnail {
         Some(file) => match tokio::fs::read(&file.path).await {
             Ok(data) if !data.is_empty() => {
@@ -773,16 +813,19 @@ pub async fn send_room_video(
     .await
 }
 
-async fn ensure_within_upload_limit(file_size: u64) -> HubResult<()> {
-    let client = current_client().await?;
+/// A limit that cannot be fetched (e.g. offline) is no reason to refuse:
+/// the send queue checks it again before uploading.
+async fn ensure_within_upload_limit(client: &Client, file_size: u64) -> HubResult<()> {
     if let Ok(max_upload_size) = client.load_or_fetch_max_upload_size().await
         && file_size > u64::from(max_upload_size)
     {
-        return Err(format!(
-            "File exceeds the homeserver upload limit ({})",
-            format_file_size(u64::from(max_upload_size))
-        )
-        .into());
+        return Err(HubError::new(
+            ErrorCode::TooLarge,
+            format!(
+                "File exceeds the homeserver upload limit ({})",
+                format_file_size(u64::from(max_upload_size))
+            ),
+        ));
     }
     Ok(())
 }
@@ -811,9 +854,9 @@ pub async fn send_room_audio(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let relations = AttachmentRelations::parse(target, reply_to_event_id)?;
-    current_client().await?;
+    let client = current_client().await?;
     let bytes = AttachmentBytes::File(PathBuf::from(source_path))
-        .load(&file_name)
+        .load(&client, &file_name, None)
         .await?;
     queue_attachment(
         target,
@@ -1492,7 +1535,7 @@ fn image_reaction_content(
 mod tests {
     use super::*;
     use crate::client::session::{current_session, replace_session_for_tests, run_in_session};
-    use matrix_sdk::Client;
+    use crate::client::test_homeserver::{RECORDED_ROOM_ID, recorded_client};
 
     fn test_image() -> ImageAttachment {
         ImageAttachment {
@@ -1618,7 +1661,28 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn a_file_that_grows_after_its_size_check_is_refused() {
+        let path = std::env::temp_dir().join(format!(
+            "meteor-attachment-growth-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, b"voice")
+            .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
+        let (file, size) = open_attachment_file(&path, "a.ogg")
+            .unwrap_or_else(|error| unreachable!("opening the attachment failed: {error:?}"));
+        std::fs::write(&path, b"voice and more")
+            .unwrap_or_else(|error| unreachable!("growing the attachment failed: {error}"));
+
+        let read = read_attachment_file(file, size, "a.ogg").await;
+        let _ = std::fs::remove_file(&path);
+
+        assert!(matches!(read, Err(error) if error.code == ErrorCode::Invalid));
+    }
+
+    #[tokio::test]
     async fn attachments_are_read_from_their_file() {
+        let (client, _) = recorded_client("ATTACHMENT_FILE").await;
         let path = std::env::temp_dir().join(format!(
             "meteor-attachment-{}-{:?}",
             std::process::id(),
@@ -1627,24 +1691,90 @@ mod tests {
         std::fs::write(&path, b"voice")
             .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
 
-        let from_file = AttachmentBytes::File(path.clone()).load("a.ogg").await;
+        let from_file = AttachmentBytes::File(path.clone())
+            .load(&client, "a.ogg", None)
+            .await;
         std::fs::write(&path, b"")
             .unwrap_or_else(|error| unreachable!("truncating the attachment failed: {error}"));
-        let empty_file = AttachmentBytes::File(path.clone()).load("a.ogg").await;
+        let empty_file = AttachmentBytes::File(path.clone())
+            .load(&client, "a.ogg", None)
+            .await;
         std::fs::remove_file(&path)
             .unwrap_or_else(|error| unreachable!("removing the attachment failed: {error}"));
-        let missing_file = AttachmentBytes::File(path).load("a.ogg").await;
+        let missing_file = AttachmentBytes::File(path)
+            .load(&client, "a.ogg", None)
+            .await;
 
         assert_eq!(from_file.ok().as_deref(), Some(&b"voice"[..]));
         assert!(empty_file.is_err());
         assert!(missing_file.is_err());
         assert_eq!(
             AttachmentBytes::Memory(b"edited".to_vec())
-                .load("a.png")
+                .load(&client, "a.png", None)
                 .await
                 .ok()
                 .as_deref(),
             Some(&b"edited"[..])
+        );
+    }
+
+    /// The test homeserver accepts uploads of up to 1 MB.
+    const OVER_UPLOAD_LIMIT: usize = 1_000_001;
+
+    #[tokio::test]
+    async fn an_image_over_the_upload_limit_is_refused_before_it_is_queued() {
+        let (client, requests) = recorded_client("IMAGE_TOO_LARGE").await;
+        let Some(room) = client.get_room(
+            &matrix_sdk::ruma::RoomId::parse(RECORDED_ROOM_ID)
+                .unwrap_or_else(|error| unreachable!("the test room id is valid: {error}")),
+        ) else {
+            panic!("the test room is missing");
+        };
+
+        let sent = send_test_image(&room, vec![0; OVER_UPLOAD_LIMIT]).await;
+
+        assert_eq!(
+            sent.err().map(|error| error.code),
+            Some(ErrorCode::TooLarge)
+        );
+        assert!(
+            !requests
+                .beyond_sync()
+                .iter()
+                .any(|line| line.contains("/media/v3/upload")),
+            "the image was uploaded: {:?}",
+            requests.beyond_sync()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_is_checked_against_the_upload_limit_and_its_picked_size() {
+        let (client, _) = recorded_client("FILE_CHECKS").await;
+        let path = std::env::temp_dir().join(format!(
+            "meteor-attachment-limit-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, vec![0; OVER_UPLOAD_LIMIT])
+            .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
+
+        let too_large = AttachmentBytes::File(path.clone())
+            .load(&client, "big.bin", Some(OVER_UPLOAD_LIMIT as u64))
+            .await;
+        std::fs::write(&path, b"small")
+            .unwrap_or_else(|error| unreachable!("writing the attachment failed: {error}"));
+        let changed = AttachmentBytes::File(path.clone())
+            .load(&client, "small.bin", Some(4))
+            .await;
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(
+            too_large.err().map(|error| error.code),
+            Some(ErrorCode::TooLarge)
+        );
+        assert_eq!(
+            changed.err().map(|error| error.code),
+            Some(ErrorCode::Invalid)
         );
     }
 

@@ -231,8 +231,8 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
           height.toDouble(),
         ),
         _ => switch (data) {
-          AttachmentFile(:final path) => await _decodeImageFileSize(path),
-          AttachmentBytes(:final bytes) => await _decodeImageSize(bytes),
+          AttachmentFile(:final path) => await ImageSize.ofFile(path),
+          AttachmentBytes(:final bytes) => await ImageSize.ofBytes(bytes),
         },
       };
       await Hub.sendImage(
@@ -324,36 +324,6 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
       width: result.width,
       height: result.height,
     );
-  }
-
-  Future<Size?> _decodeImageSize(Uint8List bytes) async =>
-      _readImageSize(await ui.ImmutableBuffer.fromUint8List(bytes));
-
-  /// Reads the file into an engine buffer instead of the Dart heap, so a batch
-  /// of photos is never held in Dart memory just to learn their dimensions.
-  Future<Size?> _decodeImageFileSize(String path) async {
-    final ui.ImmutableBuffer buffer;
-    try {
-      buffer = await ui.ImmutableBuffer.fromFilePath(path);
-    } catch (_) {
-      return null;
-    }
-    return _readImageSize(buffer);
-  }
-
-  Future<Size?> _readImageSize(ui.ImmutableBuffer buffer) async {
-    try {
-      final descriptor = await ui.ImageDescriptor.encoded(buffer);
-      try {
-        return Size(descriptor.width.toDouble(), descriptor.height.toDouble());
-      } finally {
-        descriptor.dispose();
-      }
-    } catch (_) {
-      return null;
-    } finally {
-      buffer.dispose();
-    }
   }
 
   String _editedImageFileName(String fileName) {

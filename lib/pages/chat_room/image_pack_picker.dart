@@ -179,7 +179,7 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
       return;
     }
     final bytes = await file.readAsBytes();
-    final size = await _decodeImageSize(bytes);
+    final size = await ImageSize.ofBytes(bytes);
     if (!mounted) {
       return;
     }
@@ -341,22 +341,6 @@ class _ImagePackPickerSheetState extends State<_ImagePackPickerSheet> {
         ],
       ),
     );
-  }
-}
-
-Future<Size?> _decodeImageSize(Uint8List bytes) async {
-  try {
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    final size = Size(
-      descriptor.width.toDouble(),
-      descriptor.height.toDouble(),
-    );
-    descriptor.dispose();
-    buffer.dispose();
-    return size.isEmpty ? null : size;
-  } on Exception {
-    return null;
   }
 }
 

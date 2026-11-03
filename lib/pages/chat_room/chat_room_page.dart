@@ -57,6 +57,7 @@ import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
+import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/cancellation.dart';
