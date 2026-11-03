@@ -14,7 +14,7 @@ use super::room_events::{RoomEventDraft, sync_state_event};
 use super::timeline::cached_last_message;
 use crate::dto::{MessagePreviewData, RoomMessageBriefData};
 use matrix_sdk::{
-    Room,
+    Room, check_validity_of_replacement_events,
     deserialized_responses::TimelineEvent,
     latest_events::LatestEventValue,
     ruma::{
@@ -52,7 +52,8 @@ enum LatestPreview {
 /// before the event it applies to.
 #[derive(Default)]
 struct ScanState {
-    /// Newest first.
+    /// Newest first. Which of them the timeline applies is only known once
+    /// the original, and with it its sender, is reached.
     edits_by_target: HashMap<OwnedEventId, Vec<TimelineEvent>>,
     redacted_event_ids: HashSet<OwnedEventId>,
 }
@@ -70,23 +71,23 @@ pub(super) async fn build_last_message(room: &Room, room_id: &str) -> Option<Roo
         return Some(local_echo_brief(room).await);
     }
 
-    if let Some(message) = build_last_message_from_event_cache(room).await {
-        return Some(message);
+    let scan = scan_event_cache(room).await;
+    if let Some(visible) = scan.visible {
+        return Some(brief_from_visible_event(visible, room).await);
     }
 
-    match latest {
-        LatestEventValue::Remote(event) => {
-            let visible = visible_event_from_sdk_latest(&event)?;
-            Some(brief_from_visible_event(visible, room).await)
-        }
+    let from_sdk = match latest {
+        LatestEventValue::Remote(event) => visible_event_from_sdk_latest(&event),
         LatestEventValue::RemoteInvite {
             inviter, timestamp, ..
-        } => Some(invite_brief(inviter.as_deref(), timestamp.get().into())),
+        } => return Some(invite_brief(inviter.as_deref(), timestamp.get().into())),
         LatestEventValue::None
         | LatestEventValue::LocalIsSending(_)
         | LatestEventValue::LocalHasBeenSent { .. }
         | LatestEventValue::LocalCannotBeSent(_) => None,
-    }
+    };
+    let visible = from_sdk.or(scan.unresolved_edit)?;
+    Some(brief_from_visible_event(visible, room).await)
 }
 
 /// Dart words an invite from `preview` and `is_system`, so an invite whose
@@ -143,15 +144,51 @@ async fn build_last_message_from_timeline_cache(room_id: &str) -> Option<RoomMes
     })
 }
 
-async fn build_last_message_from_event_cache(room: &Room) -> Option<RoomMessageBriefData> {
-    let (event_cache, _drop_handles) = room.event_cache().await.ok()?;
+#[derive(Default)]
+struct EventCacheScan {
+    visible: Option<LatestVisibleEvent>,
+    /// Stands in when nothing cached is visible but an edit is, whose
+    /// original is not cached: until the original arrives the edit cannot be
+    /// checked, so the room shows the generic preview rather than nothing.
+    unresolved_edit: Option<LatestVisibleEvent>,
+}
+
+async fn scan_event_cache(room: &Room) -> EventCacheScan {
+    let Ok((event_cache, _drop_handles)) = room.event_cache().await else {
+        return EventCacheScan::default();
+    };
     let mut scan_state = ScanState::default();
-    let latest = event_cache
+    let visible = event_cache
         .rfind_map_event_in_memory_by(|event| latest_visible_event(event, &mut scan_state))
         .await
-        .ok()??;
+        .ok()
+        .flatten();
+    EventCacheScan {
+        unresolved_edit: visible
+            .is_none()
+            .then(|| scan_state.newest_unresolved_edit())
+            .flatten(),
+        visible,
+    }
+}
 
-    Some(brief_from_visible_event(latest, room).await)
+impl ScanState {
+    fn newest_unresolved_edit(&self) -> Option<LatestVisibleEvent> {
+        let (target, edit) = self
+            .edits_by_target
+            .iter()
+            .filter(|(target, _)| !self.redacted_event_ids.contains(*target))
+            .filter_map(|(target, edits)| Some((target, edits.first()?)))
+            .max_by_key(|(_, edit)| event_timestamp_millis(edit))?;
+        Some(LatestVisibleEvent {
+            event_id: Some(target.to_string()),
+            preview: LatestPreview::Message(MessagePreviewData::Message),
+            sender_id: edit.sender()?.to_string(),
+            timestamp_millis: event_timestamp_millis(edit),
+            is_highlighted: is_highlighted(edit),
+            is_replacement: true,
+        })
+    }
 }
 
 /// The SDK may hand back the edit event itself as the latest event; the
@@ -226,6 +263,12 @@ fn latest_visible_event(
     event: &TimelineEvent,
     scan_state: &mut ScanState,
 ) -> Option<LatestVisibleEvent> {
+    // Whatever the original turns out to be, its edits are resolved by
+    // reaching it.
+    let edits = event
+        .event_id()
+        .and_then(|event_id| scan_state.edits_by_target.remove(&event_id))
+        .unwrap_or_default();
     let sender_id = event.sender()?.to_string();
     let timestamp_millis = event_timestamp_millis(event);
 
@@ -234,7 +277,7 @@ fn latest_visible_event(
     } else {
         match event.raw().deserialize().ok()? {
             AnySyncTimelineEvent::MessageLike(message_like) => LatestPreview::Message(
-                visible_message_like_content(event, message_like, scan_state)?,
+                visible_message_like_content(event, message_like, edits, scan_state)?,
             ),
             AnySyncTimelineEvent::State(state) => {
                 LatestPreview::RoomEvent(sync_state_event(state)?)
@@ -264,11 +307,12 @@ fn is_highlighted(event: &TimelineEvent) -> bool {
 fn visible_message_like_content(
     event: &TimelineEvent,
     message_like: AnySyncMessageLikeEvent,
+    edits: Vec<TimelineEvent>,
     scan_state: &mut ScanState,
 ) -> Option<MessagePreviewData> {
     match message_like {
         AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
-            visible_room_message_content(event, message, scan_state)
+            visible_room_message_content(event, message, edits, scan_state)
         }
         AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
             (!scan_state.redacted_event_ids.contains(&sticker.event_id))
@@ -289,6 +333,7 @@ fn visible_message_like_content(
 fn visible_room_message_content(
     event: &TimelineEvent,
     message: OriginalSyncRoomMessageEvent,
+    edits: Vec<TimelineEvent>,
     scan_state: &mut ScanState,
 ) -> Option<MessagePreviewData> {
     if scan_state.redacted_event_ids.contains(&message.event_id) {
@@ -311,11 +356,14 @@ fn visible_room_message_content(
         return None;
     }
 
-    let edits = scan_state
-        .edits_by_target
-        .remove(&message.event_id)
-        .unwrap_or_default();
     let applied_edit = edits.iter().find_map(|edit| {
+        check_validity_of_replacement_events(
+            event.raw(),
+            event.kind.encryption_info().map(AsRef::as_ref),
+            edit.raw(),
+            edit.kind.encryption_info().map(AsRef::as_ref),
+        )
+        .ok()?;
         let (_, msgtype) = replacement_of(edit)?;
         Some((edit, msgtype))
     });
@@ -334,7 +382,7 @@ fn event_timestamp_millis(event: &TimelineEvent) -> i64 {
 
 async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
     let parsed_id = UserId::parse(user_id).ok()?;
-    room.get_member(&parsed_id)
+    room.get_member_no_sync(&parsed_id)
         .await
         .ok()
         .flatten()
@@ -344,10 +392,12 @@ async fn get_sender_display_name(room: &Room, user_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LatestPreview, ScanState, invite_brief, latest_visible_event, local_echo_brief,
-        visible_event_from_sdk_latest,
+        EventCacheScan, LatestPreview, ScanState, brief_from_visible_event, build_last_message,
+        invite_brief, latest_visible_event, local_echo_brief, visible_event_from_sdk_latest,
     };
-    use crate::client::test_homeserver::{OWN_USER_ID, Requests, routed_client_with_state};
+    use crate::client::test_homeserver::{
+        OWN_USER_ID, ROOM_ID, Requests, routed_client_with_state, synced_client,
+    };
     use crate::dto::{MessagePreviewData, PreviewTextSpanData, PreviewThumbnailData};
     use matrix_sdk::{
         deserialized_responses::TimelineEvent,
@@ -378,6 +428,20 @@ mod tests {
         TimelineEvent::from_plaintext(raw)
     }
 
+    fn text_edit(sender: &str, event_id: &str, body: &str) -> TimelineEvent {
+        event_by(
+            sender,
+            event_id,
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": format!("* {body}"),
+                "m.new_content": { "msgtype": "m.text", "body": body },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$original" },
+            }),
+        )
+    }
+
     /// Scans `newest_first` like the event cache scan does and returns the
     /// preview of the first visible event.
     fn scanned_preview(newest_first: &[TimelineEvent]) -> Option<MessagePreviewData> {
@@ -388,6 +452,34 @@ mod tests {
                 LatestPreview::RoomEvent(_) => None,
             }
         })
+    }
+
+    fn text_preview(body: &str) -> Option<MessagePreviewData> {
+        Some(MessagePreviewData::Text {
+            body: body.to_owned(),
+            spans: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn only_edits_by_the_original_sender_change_the_preview() {
+        let original = event_by(
+            "@bob:localhost",
+            "$original",
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "hello" }),
+        );
+        let foreign_edit = text_edit("@mallory:localhost", "$foreign", "hacked");
+        let own_edit = text_edit("@bob:localhost", "$own", "hello there");
+
+        assert_eq!(
+            scanned_preview(&[foreign_edit.clone(), original.clone()]),
+            text_preview("hello")
+        );
+        assert_eq!(
+            scanned_preview(&[foreign_edit, own_edit, original]),
+            text_preview("hello there")
+        );
     }
 
     #[test]
@@ -717,6 +809,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sender_is_named_without_asking_the_server_for_members() {
+        const ROOM: &str = "!names:localhost";
+        let state = vec![json!({
+            "type": "m.room.member",
+            "state_key": "@bob:localhost",
+            "sender": "@bob:localhost",
+            "event_id": "$bob-name",
+            "origin_server_ts": 3,
+            "content": { "membership": "join", "displayname": "Bob" },
+        })];
+        let requests = Requests::default();
+        let client = routed_client_with_state(ROOM, state, requests.clone(), |_| None).await;
+        let Some(room) = client.get_room(room_id!("!names:localhost")) else {
+            panic!("the synced room is missing");
+        };
+        let Some(visible) = latest_visible_event(&text("hello"), &mut ScanState::default()) else {
+            panic!("a text message is visible");
+        };
+
+        let brief = brief_from_visible_event(visible, &room).await;
+
+        assert_eq!(brief.sender_name, "Bob");
+        let member_requests = requests
+            .beyond_sync()
+            .into_iter()
+            .filter(|line| line.contains("/members"))
+            .collect::<Vec<_>>();
+        assert!(member_requests.is_empty(), "{member_requests:?}");
+    }
+
+    #[tokio::test]
     async fn a_local_echo_is_sent_under_the_own_display_name() {
         const ROOM: &str = "!echo:localhost";
         let state = vec![json!({
@@ -736,5 +859,106 @@ mod tests {
 
         assert_eq!(brief.sender_name, "Mina");
         assert!(brief.is_own_message);
+    }
+
+    fn scanned(newest_first: &[TimelineEvent]) -> EventCacheScan {
+        let mut scan_state = ScanState::default();
+        let visible = newest_first
+            .iter()
+            .find_map(|event| latest_visible_event(event, &mut scan_state));
+        EventCacheScan {
+            unresolved_edit: visible
+                .is_none()
+                .then(|| scan_state.newest_unresolved_edit())
+                .flatten(),
+            visible,
+        }
+    }
+
+    #[test]
+    fn an_edit_without_its_original_stands_in_without_its_content() {
+        let scan = scanned(&[text_edit("@mallory:localhost", "$foreign", "hacked")]);
+        assert!(scan.visible.is_none());
+        let Some(placeholder) = scan.unresolved_edit else {
+            panic!("the edit should stand in for the room's last message");
+        };
+        assert!(matches!(
+            placeholder.preview,
+            LatestPreview::Message(MessagePreviewData::Message)
+        ));
+        assert_eq!(placeholder.event_id.as_deref(), Some("$original"));
+        assert_eq!(placeholder.sender_id, "@mallory:localhost");
+        assert!(placeholder.is_replacement);
+    }
+
+    #[test]
+    fn an_edit_without_its_original_leaves_an_older_message_shown() {
+        let older = event_by(
+            "@bob:localhost",
+            "$older",
+            "m.room.message",
+            json!({ "msgtype": "m.text", "body": "older" }),
+        );
+        let scan = scanned(&[text_edit("@mallory:localhost", "$foreign", "hacked"), older]);
+        assert!(scan.unresolved_edit.is_none());
+        assert_eq!(
+            scan.visible.and_then(|visible| visible.event_id).as_deref(),
+            Some("$older")
+        );
+    }
+
+    #[test]
+    fn edits_of_a_hidden_or_deleted_original_do_not_stand_in() {
+        let thread_reply = event_by(
+            "@bob:localhost",
+            "$original",
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": "in a thread",
+                "m.relates_to": { "rel_type": "m.thread", "event_id": "$root" },
+            }),
+        );
+        let edit = text_edit("@bob:localhost", "$edit", "still in a thread");
+        let scan = scanned(&[edit.clone(), thread_reply]);
+        assert!(scan.visible.is_none() && scan.unresolved_edit.is_none());
+
+        let redaction = event_by(
+            "@bob:localhost",
+            "$redaction",
+            "m.room.redaction",
+            json!({ "redacts": "$original" }),
+        );
+        let scan = scanned(&[redaction, edit]);
+        assert!(scan.visible.is_none() && scan.unresolved_edit.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_room_whose_only_cached_event_is_an_unverifiable_edit_is_not_blank() {
+        let edit = json!({
+            "type": "m.room.message",
+            "sender": "@mallory:localhost",
+            "event_id": "$foreign",
+            "origin_server_ts": 20,
+            "content": {
+                "msgtype": "m.text",
+                "body": "* hacked",
+                "m.new_content": { "msgtype": "m.text", "body": "hacked" },
+                "m.relates_to": { "rel_type": "m.replace", "event_id": "$original" },
+            },
+        });
+        let client = synced_client(vec![edit], || json!({ "chunk": [], "start": "p0" })).await;
+        let Some(room) = client.get_room(room_id!("!room:localhost")) else {
+            panic!("the synced room is missing");
+        };
+
+        let Some(brief) = build_last_message(&room, ROOM_ID).await else {
+            panic!("the room should have a last message");
+        };
+
+        assert_eq!(brief.preview, MessagePreviewData::Message);
+        assert_eq!(brief.sender_id, "@mallory:localhost");
+        assert_eq!(brief.timestamp_millis, 20);
+        assert!(brief.is_replacement);
     }
 }
