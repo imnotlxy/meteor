@@ -839,6 +839,108 @@ mod tests {
         );
     }
 
+    /// An edit to `**edit**`, sent like Element and Meteor do: `body` keeps
+    /// the Markdown source. `media` goes into both contents.
+    fn markdown_edit(msgtype: &str, media: Value) -> TimelineEvent {
+        let mut content = json!({
+            "msgtype": msgtype,
+            "body": "* **edit**",
+            "format": "org.matrix.custom.html",
+            "formatted_body": "* <strong>edit</strong>",
+            "m.relates_to": { "rel_type": "m.replace", "event_id": "$original" },
+        });
+        let mut new_content = json!({
+            "msgtype": msgtype,
+            "body": "**edit**",
+            "format": "org.matrix.custom.html",
+            "formatted_body": "<strong>edit</strong>",
+        });
+        for content in [&mut content, &mut new_content] {
+            if let (Some(content), Some(media)) = (content.as_object_mut(), media.as_object()) {
+                content.extend(media.clone());
+            }
+        }
+        content["m.new_content"] = new_content;
+        event_by("@bob:localhost", "$edit", "m.room.message", content)
+    }
+
+    #[test]
+    fn edits_preview_the_text_of_their_html_not_the_markdown_source() {
+        for msgtype in ["m.text", "m.notice", "m.emote"] {
+            let original = event_by(
+                "@bob:localhost",
+                "$original",
+                "m.room.message",
+                json!({ "msgtype": msgtype, "body": "hello" }),
+            );
+            let edit = markdown_edit(msgtype, json!({}));
+
+            assert_eq!(
+                scanned_preview(&[edit.clone(), original]),
+                text_preview("edit"),
+                "{msgtype}"
+            );
+            let sdk_latest = visible_event_from_sdk_latest(&edit).map(|visible| visible.preview);
+            assert!(
+                matches!(
+                    sdk_latest,
+                    Some(LatestPreview::Message(preview)) if Some(&preview) == text_preview("edit").as_ref()
+                ),
+                "{msgtype}"
+            );
+        }
+    }
+
+    #[test]
+    fn formatted_messages_preview_the_text_of_their_html() {
+        let markdown = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": "**bold** and `code`",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<strong>bold</strong> and <code>code</code>",
+            }),
+        );
+        assert_eq!(preview(&markdown), text_preview("bold and code"));
+
+        let reply_with_fallback = event(
+            "m.room.message",
+            json!({
+                "msgtype": "m.text",
+                "body": "> <@alice:localhost> quoted\n\n_answer_",
+                "format": "org.matrix.custom.html",
+                "formatted_body": "<mx-reply><blockquote>quoted</blockquote></mx-reply><em>answer</em>",
+            }),
+        );
+        assert_eq!(preview(&reply_with_fallback), text_preview("answer"));
+    }
+
+    #[test]
+    fn edited_captions_preview_the_text_of_their_html() {
+        let original = event_by(
+            "@bob:localhost",
+            "$original",
+            "m.room.message",
+            json!({
+                "msgtype": "m.image",
+                "body": "cat",
+                "filename": "cat.png",
+                "url": "mxc://localhost/cat",
+            }),
+        );
+        let edit = markdown_edit(
+            "m.image",
+            json!({ "filename": "cat.png", "url": "mxc://localhost/cat" }),
+        );
+
+        let Some(MessagePreviewData::Image { caption, .. }) = scanned_preview(&[edit, original])
+        else {
+            panic!("expected an image preview");
+        };
+        assert_eq!(caption.as_deref(), Some("edit"));
+    }
+
     #[test]
     fn an_invite_from_an_unknown_inviter_names_no_sender() {
         let brief = invite_brief(None, 5);

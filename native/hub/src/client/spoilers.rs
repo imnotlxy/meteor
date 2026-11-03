@@ -2,7 +2,8 @@
 //!
 //! Anything shown outside a rendered message bubble (room list previews,
 //! notifications, reply previews, search) only has plain text and cannot hide
-//! a spoiler, so it goes through [`spoiler_safe_body`]. Media spoilers are not
+//! a spoiler, so it goes through [`spoiler_safe_body`], or previews read the
+//! HTML's text through [`formatted_plain_text`]. Media spoilers are not
 //! modelled by ruma, so their flags are read from the raw event JSON.
 
 use super::session::check_session;
@@ -353,6 +354,16 @@ pub(super) fn spoiler_fallback(reason: Option<&str>) -> String {
     }
 }
 
+/// The text `formatted_html` shows, without its reply fallback and with every
+/// spoiler replaced by its fallback. Previews prefer it to `body`, which
+/// clients fill with the Markdown source the HTML was rendered from.
+pub(super) fn formatted_plain_text(formatted_html: &str) -> String {
+    SpoilerSafeText::of_html(formatted_html)
+        .output
+        .trim()
+        .to_owned()
+}
+
 /// Returns `body` unless it repeats text that `formatted_html` hides in a
 /// spoiler; such non-compliant bodies are rebuilt from the HTML with every
 /// spoiler replaced by its fallback.
@@ -360,11 +371,7 @@ pub(super) fn spoiler_safe_body(body: &str, formatted_html: Option<&str>) -> Str
     let Some(html) = formatted_html.filter(|html| html.contains("data-mx-spoiler")) else {
         return body.to_owned();
     };
-    let mut text = SpoilerSafeText::default();
-    let document = Html::parse(html);
-    for child in document.children() {
-        text.visit(&child);
-    }
+    let text = SpoilerSafeText::of_html(html);
     let leaks_spoiler = text
         .spoiled_texts
         .iter()
@@ -383,6 +390,14 @@ struct SpoilerSafeText {
 }
 
 impl SpoilerSafeText {
+    fn of_html(html: &str) -> Self {
+        let mut text = Self::default();
+        for child in Html::parse(html).children() {
+            text.visit(&child);
+        }
+        text
+    }
+
     fn visit(&mut self, node: &NodeRef) {
         match node.data() {
             NodeData::Text(text) => self.output.push_str(&text.borrow()),

@@ -5,7 +5,7 @@
 
 use super::blurhash::{media_blurhash, valid_blurhash};
 use super::preview_emoticons::{emoticon_spans, spans_plain_text};
-use super::spoilers::{media_spoiler_from_event_json, spoiler_safe_body};
+use super::spoilers::{formatted_plain_text, media_spoiler_from_event_json};
 use crate::dto::{MessagePreviewData, PreviewThumbnailData, RoomMediaKind};
 use matrix_sdk::ruma::{
     UInt,
@@ -183,7 +183,7 @@ pub(super) fn room_preview_from_msgtype(
             return MessagePreviewData::Text { body, spans };
         }
     }
-    let body = spoiler_safe_body(body, html);
+    let body = preview_plain_text(body, html);
     let body = body.trim();
     if !body.is_empty() {
         return text_preview(body, is_edited);
@@ -231,7 +231,7 @@ fn media_caption(
     formatted: Option<&FormattedBody>,
     is_edited: bool,
 ) -> Option<String> {
-    let caption = spoiler_safe_body(caption?, html_body(formatted));
+    let caption = preview_plain_text(caption?, html_body(formatted));
     let caption = collapse_whitespace(room_preview_body(caption.trim(), is_edited));
     (!caption.is_empty()).then_some(caption)
 }
@@ -240,6 +240,14 @@ fn html_body(formatted: Option<&FormattedBody>) -> Option<&str> {
     formatted
         .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
         .map(|formatted| formatted.body.as_str())
+}
+
+/// The text of the HTML when there is any, so that formatting, which `body`
+/// may still spell out in Markdown, never shows.
+fn preview_plain_text(body: &str, html: Option<&str>) -> String {
+    html.map(formatted_plain_text)
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| body.to_owned())
 }
 
 fn text_preview(body: &str, is_edited: bool) -> MessagePreviewData {
