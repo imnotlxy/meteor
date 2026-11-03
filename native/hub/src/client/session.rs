@@ -106,14 +106,16 @@ struct StoredSession {
     session: StoredAuthSession,
 }
 
-fn auth_session_to_stored(session: AuthSession) -> StoredAuthSession {
+/// `None` for a kind of session added to the SDK after this was written,
+/// which Meteor would not know how to restore.
+fn auth_session_to_stored(session: AuthSession) -> Option<StoredAuthSession> {
     match session {
-        AuthSession::Matrix(matrix_session) => StoredAuthSession::Matrix(matrix_session),
-        AuthSession::OAuth(oauth_session) => StoredAuthSession::OAuth {
+        AuthSession::Matrix(matrix_session) => Some(StoredAuthSession::Matrix(matrix_session)),
+        AuthSession::OAuth(oauth_session) => Some(StoredAuthSession::OAuth {
             client_id: oauth_session.client_id.as_str().to_owned(),
             user_session: oauth_session.user,
-        },
-        _ => todo!("unsupported AuthSession variant"),
+        }),
+        _ => None,
     }
 }
 
@@ -294,9 +296,13 @@ fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> 
     let session = client
         .session()
         .ok_or_else(|| "No session to persist".to_string())?;
+    let Some(session) = auth_session_to_stored(session) else {
+        eprintln!("meteor: not persisting a session of an unsupported kind");
+        return Err("Unsupported kind of session".to_owned());
+    };
     let stored = StoredSession {
         homeserver_url: client.homeserver().to_string(),
-        session: auth_session_to_stored(session),
+        session,
     };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
@@ -324,34 +330,39 @@ fn stored_session_tokens_at(dir: &Path) -> Result<SessionTokens, String> {
 /// broadcast listener spawned later would miss refreshes triggered by the
 /// first requests after restore and could be pre-empted by app termination,
 /// leaving a revoked refresh token on disk and forcing a re-login.
-fn install_session_persistence(client: &Client) {
-    install_session_persistence_at(client, app_data_dir());
-}
-
-fn install_session_persistence_at(client: &Client, dir: PathBuf) {
-    let reload_dir = dir.clone();
-    let _ = client.set_session_callbacks(
-        Box::new(move |_client| {
-            stored_session_tokens_at(&reload_dir)
-                .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
-        }),
-        Box::new(move |client| {
-            persist_client_session_at(&dir, &client)
-                .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
-        }),
-    );
-}
-
+///
 /// The notification service extension (iOS/macOS) and the Android background
-/// isolate open the same stores as the main app. OAuth refresh tokens are
-/// single-use, so every process that may refresh must take part in the
-/// cross-process refresh lock; otherwise a refresh in one process silently
-/// logs the other one out.
-async fn enable_cross_process_refresh_lock(client: &Client, holder_name: &str) {
-    let _ = client
+/// isolate open the same stores as the main app, so every process that may
+/// refresh must also take part in the cross-process refresh lock; otherwise a
+/// refresh in one process silently logs the other one out. A client that
+/// could do neither must not be used at all.
+async fn install_session_persistence(client: &Client) -> HubResult<()> {
+    install_session_persistence_at(client, app_data_dir(), MAIN_PROCESS_LOCK_HOLDER).await
+}
+
+async fn install_session_persistence_at(
+    client: &Client,
+    dir: PathBuf,
+    holder_name: &str,
+) -> HubResult<()> {
+    let reload_dir = dir.clone();
+    client
+        .set_session_callbacks(
+            Box::new(move |_client| {
+                stored_session_tokens_at(&reload_dir)
+                    .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
+            }),
+            Box::new(move |client| {
+                persist_client_session_at(&dir, &client)
+                    .map_err(|e| Box::from(e) as Box<dyn std::error::Error + Send + Sync>)
+            }),
+        )
+        .map_err(|error| HubError::sdk("Failed to install session persistence", &error))?;
+    client
         .oauth()
         .enable_cross_process_refresh_lock(holder_name.to_owned())
-        .await;
+        .await
+        .map_err(|error| HubError::sdk("Failed to enable the token refresh lock", &error))
 }
 
 /// Builds a client for a process other than the main app, restoring the
@@ -381,8 +392,9 @@ pub(super) async fn build_standalone_client(
         .await
         .map_err(|e| format!("Failed to build client: {e}"))?;
 
-    install_session_persistence_at(&client, dir.to_path_buf());
-    enable_cross_process_refresh_lock(&client, holder_name).await;
+    install_session_persistence_at(&client, dir.to_path_buf(), holder_name)
+        .await
+        .map_err(|error| error.message)?;
 
     client
         .restore_session_with(
@@ -431,8 +443,11 @@ pub async fn try_restore_session() {
         }
     };
 
-    install_session_persistence(&client);
-    enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
+    if let Err(error) = install_session_persistence(&client).await {
+        eprintln!("meteor: {error}");
+        abandon_restore(SessionValidity::Kept).await;
+        return;
+    }
 
     let session = stored_to_auth_session(stored.session);
     if let Err(error) = client.restore_session(session).await {
@@ -682,8 +697,12 @@ pub(super) async fn login_as_device(
         };
     }
 
-    install_session_persistence(&client);
-    enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
+    if let Err(error) = install_session_persistence(&client).await {
+        return LoginResponse {
+            success: false,
+            error: Some(error),
+        };
+    }
 
     if let Err(error) = password_login(&client, &username, &password, device_id).await {
         return LoginResponse {
@@ -867,8 +886,14 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
         };
     }
 
-    install_session_persistence(&client);
-    enable_cross_process_refresh_lock(&client, MAIN_PROCESS_LOCK_HOLDER).await;
+    if let Err(error) = install_session_persistence(&client).await {
+        return OAuthLoginUrlResponse {
+            success: false,
+            auth_url: None,
+            redirect_uri: None,
+            error: Some(error),
+        };
+    }
 
     let is_mobile = cfg!(any(target_os = "android", target_os = "ios"));
 
@@ -1470,9 +1495,10 @@ mod tests {
         CLIENT, ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
         SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
         classify_restore_error, client_of_session, configure_app_data_dir, current_session,
-        install_client, login, logout, main_app_client_builder, password_login, platform_name,
-        remove_orphaned_store_at, replace_client, replace_client_for_tests, run_in_session,
-        sign_out_at, teardown_local_session_at, validate_login_username,
+        install_client, install_session_persistence_at, login, logout, main_app_client_builder,
+        password_login, platform_name, remove_orphaned_store_at, replace_client,
+        replace_client_for_tests, run_in_session, sign_out_at, teardown_local_session_at,
+        validate_login_username,
     };
     use crate::client::{
         notification_modes::{
@@ -2044,5 +2070,24 @@ mod tests {
             wrong_password.error.map(|error| error.code),
             Some(ErrorCode::Forbidden)
         );
+    }
+
+    #[tokio::test]
+    async fn persistence_that_cannot_be_installed_is_reported() {
+        let client = match Client::builder()
+            .homeserver_url(UNREACHABLE_HOMESERVER)
+            .build()
+            .await
+        {
+            Ok(client) => client,
+            Err(error) => panic!("building the client failed: {error:?}"),
+        };
+        let dir = scratch_dir("persistence-installed-twice");
+
+        let first = install_session_persistence_at(&client, dir.clone(), "test").await;
+        let second = install_session_persistence_at(&client, dir, "test").await;
+
+        assert_eq!(first, Ok(()));
+        assert!(second.is_err(), "the second install must not be ignored");
     }
 }

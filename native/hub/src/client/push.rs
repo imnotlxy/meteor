@@ -39,13 +39,16 @@ use matrix_sdk_ui::notification_client::{
     NotificationClient, NotificationEvent, NotificationItem, NotificationProcessSetup,
     NotificationStatus, RawNotificationEvent,
 };
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, sync::mpsc::RecvTimeoutError, time::Duration};
 
 const APP_DISPLAY_NAME: &str = "Meteor";
 const STANDALONE_LOCK_HOLDER: &str = "push";
 /// Notification service extensions get roughly 30 seconds; leave headroom for
 /// the caller to fall back to the generic payload.
 const STANDALONE_TIMEOUT: Duration = Duration::from_secs(20);
+/// The background push handler (FCM on Android) waits here, and the system
+/// stops a handler that runs past its time limit before it can show anything;
+/// giving up first leaves it time to show the generic notification instead.
 const IN_PROCESS_TIMEOUT: Duration = Duration::from_secs(25);
 /// The avatar is decoration; never let it eat into the event fetch budget.
 const AVATAR_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -149,23 +152,46 @@ fn fetch_in_process(
         return PushNotificationData::failed(&room_id, &event_id, "Hub runtime not running");
     };
 
-    let (tx, rx) = std::sync::mpsc::channel();
     let task_room_id = room_id.clone();
     let task_event_id = event_id.clone();
     let task_data_dir = data_dir.to_path_buf();
-    handle.spawn(async move {
+    let fetch = async move {
         let mut result = fetch_with_client(&client, &task_room_id, &task_event_id).await;
         if let Ok(data) = &mut result {
             attach_room_avatar(&client, &task_data_dir, data).await;
         }
-        let _ = tx.send(result);
-    });
+        result
+    };
 
-    match rx.recv_timeout(IN_PROCESS_TIMEOUT) {
+    match wait_on_runtime(&handle, IN_PROCESS_TIMEOUT, fetch) {
         Ok(Ok(data)) => data,
         Ok(Err(error)) => PushNotificationData::failed(&room_id, &event_id, error),
-        Err(_) => PushNotificationData::failed(&room_id, &event_id, "Timed out fetching event"),
+        Err(RecvTimeoutError::Timeout) => {
+            PushNotificationData::failed(&room_id, &event_id, "Timed out fetching event")
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            PushNotificationData::failed(&room_id, &event_id, "Fetching the event failed")
+        }
     }
+}
+
+/// Runs `task` on the hub runtime and blocks this thread until it finishes or
+/// `limit` elapses. A task given up on is aborted, so pushes that keep
+/// arriving while the homeserver is unreachable do not pile up fetches.
+fn wait_on_runtime<T: Send + 'static>(
+    handle: &tokio::runtime::Handle,
+    limit: Duration,
+    task: impl Future<Output = T> + Send + 'static,
+) -> Result<T, RecvTimeoutError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let running = handle.spawn(async move {
+        let _ = tx.send(task.await);
+    });
+    let result = rx.recv_timeout(limit);
+    if result.is_err() {
+        running.abort();
+    }
+    result
 }
 
 fn fetch_standalone(
@@ -606,7 +632,7 @@ fn describe_timeline_event(event: &AnySyncTimelineEvent, raw_json: &str) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_with_client, notification_data};
+    use super::{fetch_with_client, notification_data, wait_on_runtime};
     use crate::client::rooms::room_identity;
     use crate::client::test_homeserver::{OWN_USER_ID, direct_chat_client};
     use crate::dto::PushNotificationStatus;
@@ -618,6 +644,49 @@ mod tests {
     use serde_json::{Value, json};
 
     const DIRECT_ROOM_ID: &str = "!direct-push:localhost";
+
+    struct SignalOnDrop(std::sync::mpsc::Sender<()>);
+
+    impl Drop for SignalOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    #[test]
+    fn a_fetch_given_up_on_stops_running() {
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => panic!("starting the runtime failed: {error:?}"),
+        };
+        let handle = runtime.handle().clone();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let driver = std::thread::spawn(move || {
+            runtime.block_on(async {
+                let _ = stop_rx.await;
+            });
+        });
+        let (dropped_tx, dropped_rx) = std::sync::mpsc::channel();
+        let guard = SignalOnDrop(dropped_tx);
+        let hanging_fetch = async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        };
+
+        let result = wait_on_runtime(&handle, std::time::Duration::from_millis(10), hanging_fetch);
+
+        assert_eq!(result, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(
+            dropped_rx.recv(),
+            Ok(()),
+            "the abandoned fetch must be dropped, not left running"
+        );
+        let _ = stop_tx.send(());
+        let _ = driver.join();
+    }
     const BOB: &str = "@bob:localhost";
 
     #[tokio::test]
