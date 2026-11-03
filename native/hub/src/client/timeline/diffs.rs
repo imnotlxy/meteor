@@ -3,9 +3,7 @@
 use super::reconnect::InheritedMessageIds;
 use crate::client::{
     timeline_projection::{
-        PollResultData, RoomMessagePermissions, poll_results_from_timeline_items,
-        timeline_item_is_poll_related, timeline_item_is_visible_message,
-        timeline_item_to_chat_message,
+        RoomMessagePermissions, timeline_item_is_visible_message, timeline_item_to_chat_message,
     },
     timeline_snapshot::MessageListDiff,
 };
@@ -13,10 +11,7 @@ use crate::dto::ChatMessageData;
 use eyeball_im::VectorDiff;
 use matrix_sdk::ruma::UserId;
 use matrix_sdk_ui::timeline::TimelineItem;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashSet, sync::Arc};
 
 /// The items a diff batch adds or replaces.
 pub(super) fn timeline_diff_items(
@@ -57,20 +52,13 @@ pub(super) fn apply_timeline_diffs(
     projection: &MessageProjection<'_>,
 ) -> Vec<MessageListDiff> {
     let mut message_diffs = Vec::new();
-    let mut should_rebuild_for_poll_update = false;
-    let to_message = |item: &Arc<TimelineItem>| projection.message(item, &HashMap::new());
+    let to_message = |item: &Arc<TimelineItem>| projection.message(item);
 
     for diff in diffs {
         match diff {
             VectorDiff::Append { values } => {
                 let index = messages.len();
-                let appended = values
-                    .iter()
-                    .filter_map(|item| {
-                        should_rebuild_for_poll_update |= timeline_item_is_poll_related(item);
-                        to_message(item)
-                    })
-                    .collect::<Vec<_>>();
+                let appended = values.iter().filter_map(to_message).collect::<Vec<_>>();
                 items.extend(values);
                 if !appended.is_empty() {
                     messages.extend(appended.iter().cloned());
@@ -88,7 +76,6 @@ pub(super) fn apply_timeline_diffs(
                 messages.clear();
             }
             VectorDiff::PushFront { value } => {
-                should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
                 let message = to_message(&value);
                 items.insert(0, value);
                 if let Some(message) = message {
@@ -101,7 +88,6 @@ pub(super) fn apply_timeline_diffs(
             }
             VectorDiff::PushBack { value } => {
                 let index = messages.len();
-                should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
                 let message = to_message(&value);
                 items.push(value);
                 if let Some(message) = message {
@@ -134,7 +120,6 @@ pub(super) fn apply_timeline_diffs(
             VectorDiff::Insert { index, value } => {
                 if index <= items.len() {
                     let message_index = visible_message_count_before(items, index);
-                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
                     let message = to_message(&value);
                     items.insert(index, value);
                     if let Some(message) = message {
@@ -149,8 +134,6 @@ pub(super) fn apply_timeline_diffs(
             VectorDiff::Set { index, value } => {
                 if index < items.len() {
                     let message_index = visible_message_count_before(items, index);
-                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&items[index]);
-                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&value);
                     let previous_message = to_message(&items[index]);
                     let next_message = to_message(&value);
                     items[index] = value;
@@ -182,7 +165,6 @@ pub(super) fn apply_timeline_diffs(
             VectorDiff::Remove { index } => {
                 if index < items.len() {
                     let message_index = visible_message_count_before(items, index);
-                    should_rebuild_for_poll_update |= timeline_item_is_poll_related(&items[index]);
                     if timeline_item_is_visible_message(&items[index]) {
                         messages.remove(message_index);
                         message_diffs.push(MessageListDiff::Remove {
@@ -212,14 +194,6 @@ pub(super) fn apply_timeline_diffs(
         }
     }
 
-    if should_rebuild_for_poll_update {
-        let rebuilt_messages = timeline_items_to_chat_messages(items, projection);
-        if rebuilt_messages != *messages {
-            *messages = rebuilt_messages.clone();
-            return vec![MessageListDiff::Reset(rebuilt_messages)];
-        }
-    }
-
     message_diffs
 }
 
@@ -227,10 +201,9 @@ pub(super) fn timeline_items_to_chat_messages(
     items: &[Arc<TimelineItem>],
     projection: &MessageProjection<'_>,
 ) -> Vec<ChatMessageData> {
-    let poll_results = poll_results_from_timeline_items(items);
     items
         .iter()
-        .filter_map(|item| projection.message(item, &poll_results))
+        .filter_map(|item| projection.message(item))
         .collect()
 }
 
@@ -244,16 +217,11 @@ pub(super) struct MessageProjection<'a> {
 }
 
 impl MessageProjection<'_> {
-    fn message(
-        &self,
-        item: &TimelineItem,
-        poll_results: &HashMap<String, PollResultData>,
-    ) -> Option<ChatMessageData> {
+    fn message(&self, item: &TimelineItem) -> Option<ChatMessageData> {
         timeline_item_to_chat_message(
             item,
             self.permissions,
             self.own_user_id,
-            poll_results,
             self.pinned_event_ids,
             self.send_queue_paused,
         )

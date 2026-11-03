@@ -8,6 +8,7 @@ use super::{
     },
     message_html::displayed_formatted_body,
     messages::{is_forwardable, message_type_supports_edit},
+    poll_outcomes::poll_votes_and_closed,
     reaction_shortcodes::reaction_group_shortcode,
     redactions::chat_redaction,
     room_events::{RoomEventDraft, membership_event, other_state_event, profile_event},
@@ -24,7 +25,7 @@ use crate::dto::{
 use matrix_sdk::{
     Room,
     ruma::{
-        UserId,
+        EventId, UserId,
         events::{
             MessageLikeEventType, StateEventType,
             poll::start::PollKind,
@@ -37,13 +38,10 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::timeline::{
-    EmbeddedEvent, EventSendState, Message, Profile, ThreadSummary, TimelineDetails,
+    EmbeddedEvent, EventSendState, Message, PollResult, Profile, ThreadSummary, TimelineDetails,
     TimelineEventItemId, TimelineItem, TimelineItemContent,
 };
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct RoomMessagePermissions {
@@ -75,25 +73,6 @@ struct MessageFilePreviewData {
     name: String,
     mime_type: Option<String>,
     size: Option<u64>,
-}
-
-#[derive(Clone)]
-struct PollAnswerPreviewData {
-    id: String,
-    text: String,
-}
-
-#[derive(Clone)]
-struct PollPreviewData {
-    question: String,
-    answers: Vec<PollAnswerPreviewData>,
-    max_selections: u32,
-}
-
-#[derive(Default)]
-pub(super) struct PollResultData {
-    counts_by_answer_id: HashMap<String, u32>,
-    selections_by_sender: HashMap<String, Vec<String>>,
 }
 
 pub(super) async fn room_message_permissions(room: &Room) -> RoomMessagePermissions {
@@ -130,7 +109,6 @@ pub(super) fn timeline_item_is_visible_message(item: &TimelineItem) -> bool {
         || content.is_poll()
         || content.is_unable_to_decrypt()
         || content.is_redacted()
-        || poll_preview_from_event(event).is_some()
     {
         return true;
     }
@@ -142,21 +120,10 @@ fn timeline_message_is_visible(message: &Message) -> bool {
     !matches!(message.msgtype(), MessageType::VerificationRequest(_))
 }
 
-pub(super) fn timeline_item_is_poll_related(item: &TimelineItem) -> bool {
-    let Some(event) = item.as_event() else {
-        return false;
-    };
-    event.content().is_poll()
-        || poll_preview_from_event(event).is_some()
-        || poll_response_from_event(event).is_some()
-        || poll_end_from_event(event)
-}
-
 pub(super) fn timeline_item_to_chat_message(
     item: &TimelineItem,
     permissions: RoomMessagePermissions,
     own_user_id: &UserId,
-    poll_results: &HashMap<String, PollResultData>,
     pinned_event_ids: &HashSet<String>,
     send_queue_paused: bool,
 ) -> Option<ChatMessageData> {
@@ -166,7 +133,6 @@ pub(super) fn timeline_item_to_chat_message(
     let (sender_name, sender_avatar_url) =
         sender_name_and_avatar(&sender_id, event.sender_profile());
     let poll_state = content.as_poll();
-    let poll_preview = poll_preview_from_event(event);
     let mut room_event = None;
     let mut redaction = None;
     let (body, formatted_body, image_preview, audio_preview, file_preview, is_edited) =
@@ -194,8 +160,6 @@ pub(super) fn timeline_item_to_chat_message(
                 None,
                 poll_state.is_edit(),
             )
-        } else if let Some(poll_preview) = poll_preview.as_ref() {
-            (poll_preview.question.clone(), None, None, None, None, false)
         } else if content.is_unable_to_decrypt() {
             (String::new(), None, None, None, None, false)
         } else if content.is_redacted() {
@@ -271,16 +235,9 @@ pub(super) fn timeline_item_to_chat_message(
         .map(ToString::to_string)
         .collect();
     let reply_to_event_id = reply_to_event_id(event);
-    let is_poll = poll_state.is_some() || poll_preview.is_some();
+    let is_poll = poll_state.is_some();
     let poll = poll_state
-        .map(|poll_state| chat_poll_data_from_state(poll_state, own_user_id))
-        .or_else(|| {
-            poll_preview.and_then(|poll_preview| {
-                event_id.as_deref().map(|event_id| {
-                    chat_poll_data(event_id, poll_preview, poll_results, own_user_id)
-                })
-            })
-        });
+        .map(|poll_state| chat_poll_data(&poll_state.results(), event.event_id(), own_user_id));
     let media = content
         .as_message()
         .and_then(|message| visual_media(message.msgtype()));
@@ -557,251 +514,40 @@ fn content_preview(content: &TimelineItemContent) -> MessagePreviewData {
     }
 }
 
-fn chat_poll_data_from_state(
-    poll_state: &matrix_sdk_ui::timeline::PollState,
+/// `total_votes` counts voters, not selections, so a multiple choice voter
+/// counts once.
+fn chat_poll_data(
+    result: &PollResult,
+    poll_event_id: Option<&EventId>,
     own_user_id: &UserId,
 ) -> ChatPollData {
-    let result = poll_state.results();
+    let (votes, is_closed) = poll_votes_and_closed(poll_event_id, result);
     let own_user_id = own_user_id.as_str();
     let answers = result
         .answers
-        .into_iter()
+        .iter()
         .map(|answer| {
-            let voters = result.votes.get(&answer.id).cloned().unwrap_or_default();
+            let voters = votes.get(&answer.id).map(Vec::as_slice).unwrap_or_default();
             ChatPollAnswerData {
-                id: answer.id,
-                text: answer.text,
+                id: answer.id.clone(),
+                text: answer.text.clone(),
                 vote_count: voters.len() as u32,
                 is_selected: voters.iter().any(|user_id| user_id == own_user_id),
             }
         })
         .collect::<Vec<_>>();
-    let total_votes = result
-        .votes
-        .values()
-        .flat_map(|voters| voters.iter())
-        .collect::<BTreeSet<_>>()
-        .len() as u32;
+    let total_votes = votes.values().flatten().collect::<BTreeSet<_>>().len() as u32;
 
-    let is_closed = result.end_time.is_some();
     let results_visible = is_closed || matches!(result.kind, PollKind::Disclosed);
 
     ChatPollData {
-        question: result.question,
+        question: result.question.clone(),
         answers,
         total_votes,
         max_selections: u32::try_from(result.max_selections).unwrap_or(1),
         results_visible,
         is_closed,
     }
-}
-
-pub(super) fn poll_results_from_timeline_items(
-    items: &[Arc<TimelineItem>],
-) -> HashMap<String, PollResultData> {
-    let mut selections_by_poll_and_sender: HashMap<String, HashMap<String, Vec<String>>> =
-        HashMap::new();
-
-    for item in items {
-        let Some(event) = item.as_event() else {
-            continue;
-        };
-        let Some((poll_event_id, selections)) = poll_response_from_event(event) else {
-            continue;
-        };
-        if selections.is_empty() {
-            continue;
-        }
-        selections_by_poll_and_sender
-            .entry(poll_event_id)
-            .or_default()
-            .insert(event.sender().to_string(), selections);
-    }
-
-    selections_by_poll_and_sender
-        .into_iter()
-        .map(|(poll_event_id, selections_by_sender)| {
-            let mut counts_by_answer_id = HashMap::new();
-            for selections in selections_by_sender.values() {
-                for answer_id in selections {
-                    *counts_by_answer_id.entry(answer_id.clone()).or_insert(0) += 1;
-                }
-            }
-            (
-                poll_event_id,
-                PollResultData {
-                    counts_by_answer_id,
-                    selections_by_sender,
-                },
-            )
-        })
-        .collect()
-}
-
-fn chat_poll_data(
-    event_id: &str,
-    poll: PollPreviewData,
-    poll_results: &HashMap<String, PollResultData>,
-    own_user_id: &UserId,
-) -> ChatPollData {
-    let empty_results = PollResultData::default();
-    let results = poll_results.get(event_id).unwrap_or(&empty_results);
-    let own_selections = results
-        .selections_by_sender
-        .get(own_user_id.as_str())
-        .cloned()
-        .unwrap_or_default();
-    let answers = poll
-        .answers
-        .into_iter()
-        .map(|answer| ChatPollAnswerData {
-            vote_count: *results.counts_by_answer_id.get(&answer.id).unwrap_or(&0),
-            is_selected: own_selections
-                .iter()
-                .any(|selection| selection == &answer.id),
-            id: answer.id,
-            text: answer.text,
-        })
-        .collect::<Vec<_>>();
-    let total_votes = results.selections_by_sender.len() as u32;
-
-    ChatPollData {
-        question: poll.question,
-        answers,
-        total_votes,
-        max_selections: poll.max_selections,
-        results_visible: true,
-        is_closed: false,
-    }
-}
-
-fn poll_preview_from_event(
-    event: &matrix_sdk_ui::timeline::EventTimelineItem,
-) -> Option<PollPreviewData> {
-    let raw_json = event.original_json()?.json().get();
-    let json: serde_json::Value = serde_json::from_str(raw_json).ok()?;
-    poll_preview_from_event_json(&json)
-}
-
-fn poll_preview_from_event_json(json: &serde_json::Value) -> Option<PollPreviewData> {
-    let event_type = json.get("type")?.as_str()?;
-    if event_type != "m.poll.start" && event_type != "org.matrix.msc3381.poll.start" {
-        return None;
-    }
-
-    let content = json.get("content")?;
-    let poll = content
-        .get("m.poll")
-        .or_else(|| content.get("poll"))
-        .or_else(|| content.get("org.matrix.msc3381.poll.start"))?;
-    let question = poll
-        .get("question")
-        .and_then(text_block_plain_text)
-        .or_else(|| content.get("m.text").and_then(text_block_plain_text))
-        .or_else(|| {
-            content
-                .get("body")
-                .and_then(|value| value.as_str())
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "Poll".to_string());
-    let answers = poll
-        .get("answers")?
-        .as_array()?
-        .iter()
-        .filter_map(|answer| {
-            let id = answer.get("id")?.as_str()?.to_string();
-            let text = answer.get("text").and_then(text_block_plain_text)?;
-            Some(PollAnswerPreviewData { id, text })
-        })
-        .collect::<Vec<_>>();
-    if answers.is_empty() {
-        return None;
-    }
-    let max_selections = poll
-        .get("max_selections")
-        .and_then(|value| value.as_u64())
-        .and_then(|value| u32::try_from(value).ok())
-        .unwrap_or(1)
-        .max(1);
-
-    Some(PollPreviewData {
-        question,
-        answers,
-        max_selections,
-    })
-}
-
-fn poll_end_from_event(event: &matrix_sdk_ui::timeline::EventTimelineItem) -> bool {
-    let Some(raw_json) = event.original_json().map(|json| json.json().get()) else {
-        return false;
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw_json) else {
-        return false;
-    };
-    matches!(
-        json.get("type").and_then(|value| value.as_str()),
-        Some("m.poll.end" | "org.matrix.msc3381.poll.end")
-    )
-}
-
-fn poll_response_from_event(
-    event: &matrix_sdk_ui::timeline::EventTimelineItem,
-) -> Option<(String, Vec<String>)> {
-    let raw_json = event.original_json()?.json().get();
-    let json: serde_json::Value = serde_json::from_str(raw_json).ok()?;
-    let event_type = json.get("type")?.as_str()?;
-    if event_type != "m.poll.response" && event_type != "org.matrix.msc3381.poll.response" {
-        return None;
-    }
-
-    let content = json.get("content")?;
-    let poll_event_id = content
-        .get("m.relates_to")?
-        .get("event_id")?
-        .as_str()?
-        .to_string();
-    let selections_value = content
-        .get("m.selections")
-        .or_else(|| content.get("selections"))
-        .or_else(|| {
-            content
-                .get("org.matrix.msc3381.poll.response")
-                .and_then(|response| response.get("answers"))
-        })
-        .or_else(|| {
-            content
-                .get("org.matrix.msc3381.poll.response")
-                .and_then(|response| response.get("selections"))
-        })?;
-    let selections = selections_value
-        .as_array()?
-        .iter()
-        .filter_map(|value| value.as_str().map(str::to_owned))
-        .collect::<Vec<_>>();
-
-    Some((poll_event_id, selections))
-}
-
-fn text_block_plain_text(value: &serde_json::Value) -> Option<String> {
-    if let Some(text) = value.as_str() {
-        return Some(text.to_string());
-    }
-
-    let representations = value.as_array()?;
-    representations.iter().find_map(|representation| {
-        let mimetype = representation
-            .get("mimetype")
-            .and_then(|value| value.as_str())
-            .unwrap_or("text/plain");
-        if mimetype != "text/plain" {
-            return None;
-        }
-        representation
-            .get("body")
-            .and_then(|value| value.as_str())
-            .map(str::to_owned)
-    })
 }
 
 /// Local echoes have no original JSON, so the SDK's parsed reply details are

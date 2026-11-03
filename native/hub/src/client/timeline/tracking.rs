@@ -16,6 +16,7 @@ use crate::client::{
     handled_events::HandledEvents,
     knock_requests,
     pinned_messages::{self, pinned_event_id_set},
+    poll_outcomes::{PollWatch, resolve_poll_outcomes},
     reaction_shortcodes::{resolve_reaction_shortcodes, subscribe_to_resolved_shortcodes},
     redactions::resolve_redactions,
     rooms::push_room_summary_update,
@@ -221,6 +222,8 @@ pub(super) async fn track_timeline(
     let mut resolved_shortcodes = subscribe_to_resolved_shortcodes(room.room_id());
     resolve_reaction_shortcodes(&room, items.iter().map(AsRef::as_ref), &closed);
     resolve_redactions(&room, items.iter().map(AsRef::as_ref)).await;
+    let mut poll_watch = PollWatch::subscribe(&room).await;
+    resolve_poll_outcomes(&room, items.iter().map(AsRef::as_ref), [], &mut poll_watch).await;
     let initial_messages = timeline_items_to_chat_messages(
         &items,
         &MessageProjection {
@@ -291,6 +294,7 @@ pub(super) async fn track_timeline(
                     }
                     Vec::new()
                 }
+                () = poll_watch.changed() => Vec::new(),
                 resolved = resolved_shortcodes.changed() => {
                     if resolved.is_err() {
                         break;
@@ -338,6 +342,13 @@ pub(super) async fn track_timeline(
                     .chain(timeline_diff_items(&diffs)),
             )
             .await;
+            let recounted_polls = resolve_poll_outcomes(
+                &stream_room,
+                items.iter().map(AsRef::as_ref),
+                timeline_diff_items(&diffs),
+                &mut poll_watch,
+            )
+            .await;
             let needs_reprojection = std::mem::take(&mut shortcodes_resolved)
                 || next_permissions != permissions
                 || next_pinned_event_ids != pinned_event_ids
@@ -345,7 +356,10 @@ pub(super) async fn track_timeline(
                 || items.iter().any(|item| {
                     item.as_event()
                         .and_then(|event| event.event_id())
-                        .is_some_and(|event_id| resolved_redactions.contains(event_id))
+                        .is_some_and(|event_id| {
+                            resolved_redactions.contains(event_id)
+                                || recounted_polls.contains(event_id)
+                        })
                 });
             permissions = next_permissions;
             pinned_event_ids = next_pinned_event_ids;

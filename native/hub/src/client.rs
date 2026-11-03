@@ -22,6 +22,7 @@ mod messages;
 mod notification_modes;
 mod permalinks;
 mod pinned_messages;
+mod poll_outcomes;
 mod presence;
 mod preview_emoticons;
 mod push;

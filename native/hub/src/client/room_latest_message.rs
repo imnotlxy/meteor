@@ -483,6 +483,45 @@ mod tests {
     }
 
     #[test]
+    fn only_polls_the_timeline_shows_are_previewed() {
+        let answers = json!([
+            { "id": "a", "org.matrix.msc1767.text": "Yes" },
+            { "id": "b", "org.matrix.msc1767.text": "No" },
+        ]);
+        let unstable = event(
+            "org.matrix.msc3381.poll.start",
+            json!({
+                "org.matrix.msc1767.text": "Lunch?",
+                "org.matrix.msc3381.poll.start": {
+                    "question": { "org.matrix.msc1767.text": "Lunch?" },
+                    "answers": answers,
+                },
+            }),
+        );
+        let stable = event(
+            "m.poll.start",
+            json!({
+                "m.text": [{ "body": "Lunch?" }],
+                "m.poll": {
+                    "question": { "m.text": [{ "body": "Lunch?" }] },
+                    "answers": [
+                        { "m.id": "a", "m.text": [{ "body": "Yes" }] },
+                        { "m.id": "b", "m.text": [{ "body": "No" }] },
+                    ],
+                },
+            }),
+        );
+
+        assert_eq!(
+            preview(&unstable),
+            Some(MessagePreviewData::Poll {
+                question: "Lunch?".to_owned()
+            })
+        );
+        assert_eq!(preview(&stable), None);
+    }
+
+    #[test]
     fn an_edited_image_shows_the_blurhash_of_its_replacement() {
         const EDITED_BLURHASH: &str = "00TI:j";
         let original = event_by(

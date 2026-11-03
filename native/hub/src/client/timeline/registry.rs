@@ -7,6 +7,7 @@ use super::{
 };
 use crate::client::{
     identity_warnings,
+    poll_outcomes::clear_poll_outcomes,
     reaction_shortcodes::clear_reaction_shortcodes,
     redactions::clear_redactions,
     session::{
@@ -134,6 +135,7 @@ pub(in crate::client) async fn clear_room_timelines() {
     identity_warnings::forget_identity_warnings();
     clear_reaction_shortcodes();
     clear_redactions();
+    clear_poll_outcomes();
     timeline_snapshot::clear();
 }
 

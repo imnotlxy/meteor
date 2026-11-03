@@ -194,7 +194,6 @@ async fn project_pinned_messages(
                         item,
                         permissions,
                         own_user_id,
-                        &HashMap::new(),
                         &pinned_event_id_set,
                         false,
                     ),
