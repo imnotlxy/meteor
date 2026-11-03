@@ -56,6 +56,15 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   /// knocks, never come on some servers).
   final Map<String, SpaceRoomMembership> _membershipOverrides = {};
 
+  final _scrollController = ScrollController();
+  final _heroCardKey = GlobalKey();
+  final _heroNameKey = GlobalKey();
+
+  /// The header names the space only once the header card, which already
+  /// shows its name, has scrolled away, so the name never shows twice.
+  final _isHeroNameScrolledAway = ValueNotifier(false);
+  double? _heroNameEnd;
+
   String get _spaceId => widget.space.roomId;
 
   SpaceRoom get _space =>
@@ -78,14 +87,34 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     _subscription = HubEvents.spaceRoomList
         .where((snapshot) => snapshot.spaceId == _spaceId)
         .listen(_applySnapshot);
+    _scrollController.addListener(_updateHeroNameVisibility);
     unawaited(_open());
   }
 
   @override
   void dispose() {
+    _scrollController.dispose();
+    _isHeroNameScrolledAway.dispose();
     _subscription.cancel();
     unawaited(Hub.closeSpaceRoomList(_spaceId).catchError((_) {}));
     super.dispose();
+  }
+
+  void _updateHeroNameVisibility() {
+    final heroName = _heroNameKey.currentContext?.findRenderObject();
+    final heroCard = _heroCardKey.currentContext?.findRenderObject();
+    // The card leads the list, so where its name ends within the card is
+    // also how far the list must scroll to hide it. The scroll offset is
+    // already updated when this runs, but the layout is not, and the list
+    // may have dropped the card, so the last known end stands in.
+    if (heroName is RenderBox && heroCard is RenderBox && heroName.hasSize) {
+      _heroNameEnd = heroName
+          .localToGlobal(Offset(0, heroName.size.height), ancestor: heroCard)
+          .dy;
+    }
+    final heroNameEnd = _heroNameEnd;
+    _isHeroNameScrolledAway.value =
+        heroNameEnd != null && _scrollController.offset >= heroNameEnd;
   }
 
   Future<void> _open() async {
@@ -297,16 +326,20 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
         Column(
           children: [
             if (widget.isTwoPane) const SizedBox(height: 8),
-            SpacesPaneHeader(
-              title: space.name,
-              onBack: widget.onBack,
-              actions: [
-                IconButton(
-                  tooltip: context.l10n.spaceInfo,
-                  icon: const Icon(Icons.info_outline),
-                  onPressed: _showInfo,
-                ),
-              ],
+            ValueListenableBuilder(
+              valueListenable: _isHeroNameScrolledAway,
+              builder: (context, isHeroNameScrolledAway, actions) =>
+                  SpacesPaneHeader(
+                    title: space.name,
+                    showsTitle: isHeroNameScrolledAway,
+                    onBack: widget.onBack,
+                    actions: [?actions],
+                  ),
+              child: IconButton(
+                tooltip: context.l10n.spaceInfo,
+                icon: const Icon(Icons.info_outline),
+                onPressed: _showInfo,
+              ),
             ),
             Expanded(
               child: RefreshIndicator(
@@ -337,6 +370,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     final hasMore = snapshot != null && !snapshot.endReached;
 
     return ListView.builder(
+      controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.only(
         bottom: _canAddRooms ? spacesPaneFabClearance : 16,
@@ -345,6 +379,8 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
       itemBuilder: (context, index) {
         if (index == 0) {
           return _SpaceHeaderCard(
+            key: _heroCardKey,
+            nameKey: _heroNameKey,
             space: space,
             isActionPending:
                 _isDeclinePending || _pendingJoinRoomIds.contains(_spaceId),
@@ -425,12 +461,15 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
 }
 
 class _SpaceHeaderCard extends StatelessWidget {
+  final Key nameKey;
   final SpaceRoom space;
   final bool isActionPending;
   final VoidCallback onJoin;
   final VoidCallback onDeclineInvite;
 
   const _SpaceHeaderCard({
+    super.key,
+    required this.nameKey,
     required this.space,
     required this.isActionPending,
     required this.onJoin,
@@ -473,6 +512,7 @@ class _SpaceHeaderCard extends StatelessWidget {
                   children: [
                     Text(
                       space.name,
+                      key: nameKey,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.titleLarge?.copyWith(
