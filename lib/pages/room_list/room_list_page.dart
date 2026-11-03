@@ -437,6 +437,7 @@ class _RoomListPageState extends State<RoomListPage>
               actions: [
                 const TransfersButton(),
                 IconButton(
+                  tooltip: l10n.settingsTitle,
                   icon: const Icon(Icons.settings),
                   onPressed: _openSettings,
                 ),
@@ -2149,6 +2150,7 @@ class _RoomListHeader extends StatelessWidget {
               ),
               const TransfersButton(),
               IconButton(
+                tooltip: context.l10n.settingsTitle,
                 icon: const Icon(Icons.settings),
                 onPressed: onOpenSettings,
               ),

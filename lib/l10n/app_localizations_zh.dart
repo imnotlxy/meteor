@@ -853,6 +853,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get composeAttachPoll => 'Poll';
 
   @override
+  String get composeAttach => 'Attach';
+
+  @override
   String get composeStickersAndEmoji => 'Stickers and emoji';
 
   @override
@@ -6029,6 +6032,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get composeAttachPoll => '投票';
+
+  @override
+  String get composeAttach => '添加附件';
 
   @override
   String get composeStickersAndEmoji => '贴纸和表情';

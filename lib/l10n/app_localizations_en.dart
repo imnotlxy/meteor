@@ -853,6 +853,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get composeAttachPoll => 'Poll';
 
   @override
+  String get composeAttach => 'Attach';
+
+  @override
   String get composeStickersAndEmoji => 'Stickers and emoji';
 
   @override

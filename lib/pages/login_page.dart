@@ -754,6 +754,7 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
+          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
           icon: const Icon(Icons.close),
           onPressed: () {
             unawaited(Hub.oauthAbortLogin());

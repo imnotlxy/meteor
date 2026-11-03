@@ -470,6 +470,7 @@ class _AttachmentButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton.filledTonal(
+      tooltip: context.l10n.composeAttach,
       onPressed: isPreparingAttachments || isEditing || hasVoiceRecordingState
           ? null
           : () => _showAttachmentMenu(context),

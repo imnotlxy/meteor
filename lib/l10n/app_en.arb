@@ -660,6 +660,7 @@
   "@composeAttachPoll": {
     "description": "Attachment menu item that creates a poll."
   },
+  "composeAttach": "Attach",
   "composeStickersAndEmoji": "Stickers and emoji",
   "composeEditMessageHint": "Edit message",
   "@composeEditMessageHint": {

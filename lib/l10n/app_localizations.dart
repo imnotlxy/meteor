@@ -1401,6 +1401,12 @@ abstract class AppLocalizations {
   /// **'Poll'**
   String get composeAttachPoll;
 
+  /// No description provided for @composeAttach.
+  ///
+  /// In en, this message translates to:
+  /// **'Attach'**
+  String get composeAttach;
+
   /// No description provided for @composeStickersAndEmoji.
   ///
   /// In en, this message translates to:

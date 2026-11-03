@@ -37,7 +37,7 @@ class _ChatHeader extends StatelessWidget {
           padding: const EdgeInsetsDirectional.only(end: 4),
           child: Row(
             children: [
-              _buildBackButton(),
+              _buildBackButton(context),
               Expanded(child: _buildRoomTitle(context)),
               IconButton(
                 icon: const Icon(Icons.search),
@@ -60,13 +60,17 @@ class _ChatHeader extends StatelessWidget {
     );
   }
 
-  Widget _buildBackButton() {
+  Widget _buildBackButton(BuildContext context) {
     final onBack = this.onBack;
     if (onBack == null) {
       return const SizedBox(width: 12);
     }
 
-    return IconButton(icon: const Icon(Icons.arrow_back), onPressed: onBack);
+    return IconButton(
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      icon: const Icon(Icons.arrow_back),
+      onPressed: onBack,
+    );
   }
 
   Widget _buildRoomTitle(BuildContext context) {

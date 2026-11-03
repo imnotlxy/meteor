@@ -217,6 +217,7 @@
   "composeNoCameraApp": "没有可用的相机应用",
   "composeAttachFile": "文件",
   "composeAttachPoll": "投票",
+  "composeAttach": "添加附件",
   "composeStickersAndEmoji": "贴纸和表情",
   "composeEditMessageHint": "编辑消息",
   "composeMessageHint": "输入消息",
