@@ -174,8 +174,21 @@ pub(super) async fn room_identity(room: &Room) -> RoomIdentity {
         name,
         avatar_url,
         is_direct,
-        direct_user_id: direct_member.map(|member| member.user_id().to_string()),
+        direct_user_id: direct_member
+            .map(|member| member.user_id().to_string())
+            .or_else(|| is_direct.then(|| sole_direct_target(room)).flatten()),
     }
+}
+
+/// The partner named in `m.direct`, for when the member list has not been
+/// loaded yet, as sliding sync leaves it until a room is opened.
+fn sole_direct_target(room: &Room) -> Option<String> {
+    let mut targets = room
+        .direct_targets()
+        .into_iter()
+        .filter_map(|target| target.into_user_id());
+    let target = targets.next()?;
+    targets.next().is_none().then(|| target.to_string())
 }
 
 async fn build_room_summary(
@@ -735,6 +748,31 @@ fn non_empty_string(value: Option<String>) -> Option<String> {
 mod tests {
     use super::*;
     use crate::client::session::{current_session, replace_session_for_tests, run_in_session};
+    use crate::client::test_homeserver::direct_chat_client;
+    use matrix_sdk::ruma::room_id;
+
+    /// Sliding sync loads no members until a room is opened, so a fresh
+    /// session still has to know whom a direct chat is with.
+    #[tokio::test]
+    async fn a_direct_chat_names_its_partner_before_its_members_are_loaded() {
+        let room_id = room_id!("!unloaded-direct:localhost");
+        let client = direct_chat_client(
+            room_id.as_str(),
+            "@bob:localhost",
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
+        .await;
+        let Some(room) = client.get_room(room_id) else {
+            panic!("the synced room is missing");
+        };
+
+        let identity = room_identity(&room).await;
+
+        assert!(identity.is_direct);
+        assert_eq!(identity.direct_user_id.as_deref(), Some("@bob:localhost"));
+    }
 
     #[tokio::test]
     async fn a_command_from_a_replaced_session_marks_no_room_unread() {
