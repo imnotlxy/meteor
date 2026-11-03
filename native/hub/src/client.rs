@@ -40,6 +40,7 @@ mod room_profile;
 mod room_security;
 mod room_upgrades;
 mod rooms;
+mod rooms_left_elsewhere;
 mod send_queue;
 mod session;
 mod session_tasks;

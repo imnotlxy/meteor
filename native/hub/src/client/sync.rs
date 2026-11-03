@@ -14,6 +14,7 @@ use super::{
     room_members::forget_changed_members,
     room_profile::emit_room_details_changes,
     rooms::request_room_list_refresh,
+    rooms_left_elsewhere::{LeftElsewhereChecks, spawn_room_count_watcher},
     root_cause,
     send_queue::resume_all_send_queues,
     session::{check_issuing_session, current_session, issuing_session},
@@ -217,7 +218,11 @@ pub(super) async fn stop_running_sync() {
 }
 
 /// Starts syncing as one of `tasks`, the ones [`start_running_sync`] returned.
-pub(super) async fn start_sync_service(client: Arc<Client>, tasks: &SessionTasks) -> HubResult<()> {
+pub(super) async fn start_sync_service(
+    client: Arc<Client>,
+    left_elsewhere: LeftElsewhereChecks,
+    tasks: &SessionTasks,
+) -> HubResult<()> {
     set_sync_state(SyncState::Updating);
 
     let service = SyncService::builder((*client).clone())
@@ -243,6 +248,7 @@ pub(super) async fn start_sync_service(client: Arc<Client>, tasks: &SessionTasks
     }
 
     spawn_room_update_listener(&client, verification, tasks);
+    spawn_room_count_watcher(client.clone(), service.clone(), left_elsewhere, tasks);
     tasks.spawn_winding_down(run_sync_service(client, service, tasks.clone()));
     Ok(())
 }
@@ -836,6 +842,7 @@ mod tests {
     };
     use crate::{
         client::{
+            rooms_left_elsewhere::LeftElsewhereChecks,
             session::current_session,
             session_tasks::SessionTasks,
             test_homeserver::{ROOM_ID, Route, routed_client},
@@ -1294,7 +1301,13 @@ mod tests {
     async fn stopping_ends_every_task_and_the_sync_service() {
         let client = syncing_client().await;
         let tasks = start_running_sync(current_session()).await;
-        if let Err(error) = start_sync_service(client, &tasks).await {
+        if let Err(error) = start_sync_service(
+            client.clone(),
+            LeftElsewhereChecks::spawn(client, &tasks),
+            &tasks,
+        )
+        .await
+        {
             panic!("starting sync failed: {error}");
         }
         let service = running_service().await;
@@ -1310,7 +1323,13 @@ mod tests {
     async fn the_next_session_starts_only_once_the_previous_supervisor_is_gone() {
         let client = syncing_client().await;
         let previous = start_running_sync(current_session()).await;
-        if let Err(error) = start_sync_service(client.clone(), &previous).await {
+        if let Err(error) = start_sync_service(
+            client.clone(),
+            LeftElsewhereChecks::spawn(client.clone(), &previous),
+            &previous,
+        )
+        .await
+        {
             panic!("starting sync failed: {error}");
         }
         let previous_service = running_service().await;
@@ -1318,7 +1337,13 @@ mod tests {
         let next = start_running_sync(current_session()).await;
         assert_eq!(previous.running_tasks(), 0);
         assert!(matches!(previous_service.state().get(), State::Idle));
-        if let Err(error) = start_sync_service(client, &next).await {
+        if let Err(error) = start_sync_service(
+            client.clone(),
+            LeftElsewhereChecks::spawn(client, &next),
+            &next,
+        )
+        .await
+        {
             panic!("starting sync failed: {error}");
         }
         running_service().await;

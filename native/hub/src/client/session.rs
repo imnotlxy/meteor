@@ -6,6 +6,7 @@ use super::{
     presence::{clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker},
     read_receipt_retries::spawn_read_receipt_retry_worker,
     rooms::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
+    rooms_left_elsewhere::LeftElsewhereChecks,
     send_queue::spawn_send_queue_resumer,
     session_tasks::SessionTasks,
     session_validity::{
@@ -1280,11 +1281,12 @@ async fn run_session(client: Arc<Client>, session: u64, tasks: &SessionTasks) ->
     spawn_presence_batch_worker(session, tasks);
     spawn_read_receipt_retry_worker(session, tasks);
     spawn_own_presence_heartbeat(client.clone(), tasks);
-    spawn_send_queue_resumer(client.clone(), session, tasks);
+    let left_elsewhere = LeftElsewhereChecks::spawn(client.clone(), tasks);
+    spawn_send_queue_resumer(client.clone(), session, left_elsewhere.clone(), tasks);
     // Subscribed before the first sync request so a token revoked while the
     // app was closed cannot be reported before anyone listens.
     spawn_session_invalidation_listener(client.clone(), tasks);
-    start_sync_service(client.clone(), tasks).await?;
+    start_sync_service(client.clone(), left_elsewhere, tasks).await?;
 
     spawn_recovery_state_listener(client.clone(), tasks);
     spawn_identity_changes_listener(client.clone(), tasks);

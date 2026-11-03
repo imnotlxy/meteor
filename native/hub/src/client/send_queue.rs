@@ -5,6 +5,7 @@
 //! bounded backoff retries it without waiting for sync to fail and recover
 //! first. Unrecoverable failures wedge the request and wait for the user.
 
+use super::rooms_left_elsewhere::LeftElsewhereChecks;
 use super::session_tasks::SessionTasks;
 use super::spoilers::{
     may_show_local_echoes, media_uri_of_content, on_send_queue_update, queued_media_spoilers,
@@ -12,7 +13,7 @@ use super::spoilers::{
 };
 use matrix_sdk::{
     Client, Room,
-    ruma::{OwnedRoomId, OwnedTransactionId, RoomId},
+    ruma::{OwnedRoomId, OwnedTransactionId, RoomId, api::error::ErrorKind},
     send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueRoomError, SendQueueUpdate},
 };
 use once_cell::sync::Lazy;
@@ -119,7 +120,12 @@ impl ResumeSchedule {
 
 /// Runs for the lifetime of the logged-in session.
 /// Runs for `session`, the session `client` was installed in.
-pub(super) fn spawn_send_queue_resumer(client: Arc<Client>, session: u64, tasks: &SessionTasks) {
+pub(super) fn spawn_send_queue_resumer(
+    client: Arc<Client>,
+    session: u64,
+    left_elsewhere: LeftElsewhereChecks,
+    tasks: &SessionTasks,
+) {
     let send_queue = client.send_queue();
     send_queue.enable_upload_progress(true);
     let mut errors = send_queue.subscribe_errors();
@@ -152,8 +158,11 @@ pub(super) fn spawn_send_queue_resumer(client: Arc<Client>, session: u64, tasks:
                         Ok(SendQueueRoomError { room_id, is_recoverable: true, .. }) => {
                             schedule.on_recoverable_error(room_id, Instant::now());
                         }
-                        Ok(SendQueueRoomError { room_id, is_recoverable: false, .. }) => {
+                        Ok(SendQueueRoomError { room_id, error, is_recoverable: false }) => {
                             schedule.on_unrecoverable_error(&room_id);
+                            if error.client_api_error_kind() == Some(&ErrorKind::Forbidden) {
+                                left_elsewhere.request();
+                            }
                         }
                         Err(RecvError::Lagged(_)) => schedule.on_missed_errors(Instant::now()),
                         Err(RecvError::Closed) => break,

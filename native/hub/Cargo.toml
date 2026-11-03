@@ -27,6 +27,7 @@ sha2 = "0.10.9"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time", "sync", "net", "io-util"] }
 matrix-sdk = { version = "0.18.0", features = ["sqlite"] }
 matrix-sdk-ui = "0.18.0"
+matrix-sdk-base = "0.18.0"
 matrix-sdk-crypto = { version = "0.18.0", default-features = false }
 libsqlite3-sys = { version = "0.35.0", features = ["bundled"] }
 mime = "0.3.17"
@@ -42,7 +43,6 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 
 [dev-dependencies]
 async-trait = "0.1.92"
-matrix-sdk-base = "0.18.0"
 tokio = { version = "1.53.1", features = ["test-util"] }
 
 # Uncomment below to target the web.

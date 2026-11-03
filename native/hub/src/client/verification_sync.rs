@@ -712,6 +712,7 @@ mod tests {
         keep_verification_room_subscribed,
     };
     use crate::client::{
+        rooms_left_elsewhere::LeftElsewhereChecks,
         session::{current_session, replace_session_for_tests},
         session_tasks::SessionTasks,
         sync::{RoomSubscriptions, start_running_sync, start_sync_service, subscribe_to_room},
@@ -1400,7 +1401,13 @@ mod tests {
             panic!("restoring the session failed: {error:?}");
         }
         let tasks = start_running_sync(current_session()).await;
-        if let Err(error) = start_sync_service(client.clone(), &tasks).await {
+        if let Err(error) = start_sync_service(
+            client.clone(),
+            LeftElsewhereChecks::spawn(client.clone(), &tasks),
+            &tasks,
+        )
+        .await
+        {
             panic!("starting sync failed: {error}");
         }
         server
