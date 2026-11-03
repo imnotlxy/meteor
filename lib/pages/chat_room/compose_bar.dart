@@ -13,6 +13,7 @@ class _ComposeBar extends StatelessWidget {
   final String hintText;
   final double chatFontScale;
   final List<RoomMember> mentionSuggestions;
+  final int highlightedMentionIndex;
   final ValueChanged<RoomMember> onSelectMention;
   final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
@@ -46,6 +47,7 @@ class _ComposeBar extends StatelessWidget {
     required this.hintText,
     required this.chatFontScale,
     required this.mentionSuggestions,
+    required this.highlightedMentionIndex,
     required this.onSelectMention,
     required this.onFormatAction,
     required this.onSend,
@@ -81,6 +83,7 @@ class _ComposeBar extends StatelessWidget {
               if (mentionSuggestions.isNotEmpty) ...[
                 _MentionSuggestionsList(
                   suggestions: mentionSuggestions,
+                  highlightedIndex: highlightedMentionIndex,
                   onSelected: onSelectMention,
                 ),
                 const SizedBox(height: 8),
@@ -1292,20 +1295,76 @@ class _SendMessageButton extends StatelessWidget {
 
 enum _AttachmentAction { media, camera, takePhoto, recordVideo, file, poll }
 
-class _MentionSuggestionsList extends StatelessWidget {
+/// The room members matching the @mention being typed. The highlighted one
+/// is what Enter or Tab picks; it is only marked while the keyboard is in
+/// use, so touch input looks as it always did.
+class _MentionSuggestionsList extends StatefulWidget {
   final List<RoomMember> suggestions;
+  final int highlightedIndex;
   final ValueChanged<RoomMember> onSelected;
 
   const _MentionSuggestionsList({
     required this.suggestions,
+    required this.highlightedIndex,
     required this.onSelected,
   });
 
   @override
+  State<_MentionSuggestionsList> createState() =>
+      _MentionSuggestionsListState();
+}
+
+class _MentionSuggestionsListState extends State<_MentionSuggestionsList> {
+  final GlobalKey _highlightedItemKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+  }
+
+  @override
+  void didUpdateWidget(_MentionSuggestionsList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.highlightedIndex;
+    final current = widget.highlightedIndex;
+    if (current != previous) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _revealHighlightedItem(movedDown: current > previous),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
+    super.dispose();
+  }
+
+  void _onHighlightModeChanged(FocusHighlightMode mode) => setState(() {});
+
+  void _revealHighlightedItem({required bool movedDown}) {
+    final itemContext = _highlightedItemKey.currentContext;
+    if (itemContext == null) {
+      return;
+    }
+    Scrollable.ensureVisible(
+      itemContext,
+      alignmentPolicy: movedDown
+          ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+          : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final suggestions = widget.suggestions;
+    final showsHighlight =
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
     return Container(
       constraints: const BoxConstraints(maxHeight: 240),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(12),
@@ -1316,24 +1375,60 @@ class _MentionSuggestionsList extends StatelessWidget {
         itemCount: suggestions.length,
         itemBuilder: (context, index) {
           final member = suggestions[index];
-          final displayName = member.displayName.isNotEmpty
-              ? member.displayName
-              : member.userId;
-          return InkWell(
-            onTap: () => onSelected(member),
-            borderRadius: index == 0
-                ? const BorderRadius.vertical(top: Radius.circular(12))
-                : index == suggestions.length - 1
-                ? const BorderRadius.vertical(bottom: Radius.circular(12))
-                : null,
+          final isHighlighted = index == widget.highlightedIndex;
+          return _MentionSuggestionItem(
+            key: isHighlighted ? _highlightedItemKey : null,
+            member: member,
+            isHighlighted: isHighlighted && showsHighlight,
+            onTap: () => widget.onSelected(member),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _MentionSuggestionItem extends StatelessWidget {
+  final RoomMember member;
+  final bool isHighlighted;
+  final VoidCallback onTap;
+
+  const _MentionSuggestionItem({
+    super.key,
+    required this.member,
+    required this.isHighlighted,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final displayName = member.displayName.isNotEmpty
+        ? member.displayName
+        : member.userId;
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: isHighlighted,
+        child: Material(
+          type: isHighlighted ? MaterialType.canvas : MaterialType.transparency,
+          color: isHighlighted ? colorScheme.secondaryContainer : null,
+          child: InkWell(
+            // The composer keeps focus; the keyboard reaches the items
+            // through it, not through focus traversal.
+            canRequestFocus: false,
+            onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: [
-                  Avatar(
-                    name: displayName,
-                    avatarUrl: member.avatarUrl,
-                    radius: 16,
+                  ExcludeSemantics(
+                    child: Avatar(
+                      name: displayName,
+                      avatarUrl: member.avatarUrl,
+                      radius: 16,
+                    ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -1345,14 +1440,21 @@ class _MentionSuggestionsList extends StatelessWidget {
                           displayName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyMedium,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: isHighlighted
+                                ? colorScheme.onSecondaryContainer
+                                : null,
+                          ),
                         ),
                         Text(
                           member.userId,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                          style: textTheme.bodySmall?.copyWith(
+                            color: isHighlighted
+                                ? colorScheme.onSecondaryContainer
+                                : colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ],
                     ),
@@ -1360,8 +1462,8 @@ class _MentionSuggestionsList extends StatelessWidget {
                 ],
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }

@@ -393,6 +393,12 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         onFormatAction: (action) => unawaited(_applyFormatAction(action)),
         onCancel: _cancelReplyOrEdit,
         enterAction: (event) => messageEnterActionIn(context, event),
+        suggestions: ComposerSuggestionKeys(
+          isShown: () => _filteredMentionSuggestions.isNotEmpty,
+          onMoveHighlight: _moveMentionHighlight,
+          onPickHighlighted: _selectHighlightedMention,
+          onDismiss: _dismissMentionSuggestions,
+        ),
       ).handle,
     );
     _selection.addListener(_handleSelectionChanged);
@@ -1100,6 +1106,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                       ? _resumePendingEdit
                       : null,
                   mentionSuggestions: _filteredMentionSuggestions,
+                  highlightedMentionIndex: _highlightedMentionIndex,
                   onSelectMention: _selectMention,
                   onFormatAction: _applyFormatAction,
                 ),

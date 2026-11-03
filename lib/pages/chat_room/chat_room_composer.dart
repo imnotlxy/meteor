@@ -39,6 +39,14 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
   String? _mentionQuery;
 
+  /// Where the `@` of [_mentionQuery] sits in the text.
+  int _mentionStart = -1;
+  int _highlightedMentionIndex = 0;
+
+  /// The mention that Esc closed the suggestions for; they stay closed until
+  /// the query or its position changes.
+  ({int start, String query})? _dismissedMention;
+
   final ImagePicker _imagePicker = ImagePicker();
 
   TypingNoticeSender get _typingNotices;
@@ -296,8 +304,11 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       _setMentionQuery(null);
       return;
     }
+    if (_dismissedMention == (start: atIndex, query: query)) {
+      return;
+    }
     _requestRoomMembers();
-    _setMentionQuery(query);
+    _setMentionQuery(query, start: atIndex);
   }
 
   /// Sends what the composer shows and clears it. The draft controller keeps
@@ -321,13 +332,46 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     send.succeeded();
   }
 
-  void _setMentionQuery(String? query) {
-    if (query == _mentionQuery) {
+  void _setMentionQuery(String? query, {int start = -1}) {
+    _dismissedMention = null;
+    if (query == _mentionQuery && start == _mentionStart) {
       return;
     }
     setState(() {
       _mentionQuery = query;
+      _mentionStart = start;
+      _highlightedMentionIndex = 0;
     });
+  }
+
+  void _moveMentionHighlight(int delta) {
+    final count = _filteredMentionSuggestions.length;
+    if (count == 0) {
+      return;
+    }
+    setState(() {
+      _highlightedMentionIndex = (_highlightedMentionIndex + delta) % count;
+    });
+  }
+
+  void _selectHighlightedMention() {
+    final suggestions = _filteredMentionSuggestions;
+    if (suggestions.isEmpty) {
+      return;
+    }
+    _selectMention(
+      suggestions[_highlightedMentionIndex.clamp(0, suggestions.length - 1)],
+    );
+  }
+
+  void _dismissMentionSuggestions() {
+    final query = _mentionQuery;
+    if (query == null) {
+      return;
+    }
+    final dismissed = (start: _mentionStart, query: query);
+    _setMentionQuery(null);
+    _dismissedMention = dismissed;
   }
 
   List<RoomMember> get _filteredMentionSuggestions {
@@ -370,6 +414,7 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
     _addMentionEntry(member.userId, displayName);
     _setMentionQuery(null);
+    _inputFocusNode.requestFocus();
   }
 
   void _onMentionMessage(ChatMessage message) {
