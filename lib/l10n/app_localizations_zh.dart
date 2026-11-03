@@ -1020,6 +1020,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatRoomEditMessageFailed => 'Failed to edit message';
 
   @override
+  String chatRoomReplyTargetAnnouncement(String sender, String preview) {
+    return 'Replying to $sender: $preview';
+  }
+
+  @override
   String chatRoomMessagesCopied(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4149,6 +4154,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shortcutsPreviousNextImage => 'Previous or next image';
 
   @override
+  String get shortcutsPreviousNextRoom => 'Previous or next room';
+
+  @override
+  String get shortcutsPreviousNextUnreadRoom =>
+      'Previous or next room with unread messages';
+
+  @override
+  String get shortcutsEditLastMessage =>
+      'Edit your last message, in an empty message field';
+
+  @override
+  String get shortcutsReplyToAdjacentMessage =>
+      'Reply to the previous or next message';
+
+  @override
   String get roomSwitcherHint => 'Jump to a room';
 
   @override
@@ -6274,6 +6294,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get chatRoomEditMessageFailed => '消息编辑失败';
+
+  @override
+  String chatRoomReplyTargetAnnouncement(String sender, String preview) {
+    return '回复 $sender：$preview';
+  }
 
   @override
   String chatRoomMessagesCopied(int count) {
@@ -9279,6 +9304,18 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get shortcutsPreviousNextImage => '上一张或下一张图片';
+
+  @override
+  String get shortcutsPreviousNextRoom => '上一个或下一个会话';
+
+  @override
+  String get shortcutsPreviousNextUnreadRoom => '上一个或下一个有未读消息的会话';
+
+  @override
+  String get shortcutsEditLastMessage => '编辑自己的上一条消息（输入框为空时）';
+
+  @override
+  String get shortcutsReplyToAdjacentMessage => '回复上一条或下一条消息';
 
   @override
   String get roomSwitcherHint => '跳转到会话';

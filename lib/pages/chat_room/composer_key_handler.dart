@@ -13,6 +13,8 @@ import 'package:meteor/widgets/formatting_text_field.dart';
 /// suggestion list is shown, the arrows, Enter, Tab and Esc drive it instead.
 /// Keys it ignores bubble up, which is how Ctrl+K opens the room switcher
 /// unless text is selected for a link.
+///
+/// In an empty composer ↑ edits the user's last message.
 class ComposerKeyHandler {
   final FormattingTextEditingController controller;
   final VoidCallback onSend;
@@ -26,6 +28,10 @@ class ComposerKeyHandler {
 
   final ComposerSuggestionKeys? suggestions;
 
+  /// Starts editing the user's last message; false when there is none to
+  /// edit or the composer is busy with something else.
+  final bool Function()? onEditLastMessage;
+
   const ComposerKeyHandler({
     required this.controller,
     required this.onSend,
@@ -33,6 +39,7 @@ class ComposerKeyHandler {
     required this.onCancel,
     required this.enterAction,
     this.suggestions,
+    this.onEditLastMessage,
   });
 
   KeyEventResult handle(FocusNode node, KeyEvent event) {
@@ -68,6 +75,13 @@ class ComposerKeyHandler {
       return onCancel() ? KeyEventResult.handled : KeyEventResult.ignored;
     }
 
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+        controller.text.isEmpty &&
+        !_hasModifier() &&
+        (onEditLastMessage?.call() ?? false)) {
+      return KeyEventResult.handled;
+    }
+
     final formatAction = formatActionForKeyEvent(event);
     if (formatAction != null) {
       if (!controller.hasFormattableSelection) {
@@ -79,6 +93,14 @@ class ComposerKeyHandler {
 
     return KeyEventResult.ignored;
   }
+}
+
+bool _hasModifier() {
+  final keyboard = HardwareKeyboard.instance;
+  return keyboard.isShiftPressed ||
+      keyboard.isControlPressed ||
+      keyboard.isAltPressed ||
+      keyboard.isMetaPressed;
 }
 
 /// Keyboard control of a suggestion list shown above the composer, such as
@@ -118,12 +140,7 @@ class ComposerSuggestionKeys {
 
   /// Returns null for keys the list leaves to the composer.
   KeyEventResult? handle(KeyEvent event) {
-    final keyboard = HardwareKeyboard.instance;
-    final hasModifier =
-        keyboard.isShiftPressed ||
-        keyboard.isControlPressed ||
-        keyboard.isAltPressed ||
-        keyboard.isMetaPressed;
+    final hasModifier = _hasModifier();
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowDown || LogicalKeyboardKey.arrowUp
           when !hasModifier:

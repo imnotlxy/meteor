@@ -308,4 +308,110 @@ void main() {
       isEmpty,
     );
   });
+
+  group('room switching keys', () {
+    SingleActivator activatorOf(
+      TargetPlatform platform, {
+      required bool forward,
+      bool unreadOnly = false,
+    }) {
+      return appShortcutBindings(platform).entries
+              .singleWhere(
+                (entry) =>
+                    entry.value is SwitchRoomIntent &&
+                    (entry.value as SwitchRoomIntent).forward == forward &&
+                    (entry.value as SwitchRoomIntent).unreadOnly == unreadOnly,
+              )
+              .key
+          as SingleActivator;
+    }
+
+    test('are Alt+arrows on Linux and Windows', () {
+      for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
+        final next = activatorOf(platform, forward: true);
+        expect(next.trigger, LogicalKeyboardKey.arrowDown);
+        expect(
+          (next.alt, next.meta, next.control, next.shift),
+          (true, false, false, false),
+        );
+        final previousUnread = activatorOf(
+          platform,
+          forward: false,
+          unreadOnly: true,
+        );
+        expect(previousUnread.trigger, LogicalKeyboardKey.arrowUp);
+        expect((previousUnread.alt, previousUnread.shift), (true, true));
+        expect(roomSwitchShortcutLabel('↑ ↓', platform), 'Alt+↑ ↓');
+      }
+    });
+
+    test('leave Option+arrows to text editing on macOS', () {
+      final bindings = appShortcutBindings(TargetPlatform.macOS);
+      expect(
+        bindings.keys.whereType<SingleActivator>().where(
+          (activator) => activator.alt && !activator.meta,
+        ),
+        isEmpty,
+      );
+      final next = activatorOf(TargetPlatform.macOS, forward: true);
+      expect((next.alt, next.meta), (true, true));
+      expect(
+        roomSwitchShortcutLabel('↑ ↓', TargetPlatform.macOS, shift: true),
+        '⌥⇧⌘↑ ↓',
+      );
+    });
+  });
+
+  testWidgets('Alt+↑ still moves the caret where nothing switches rooms', (
+    tester,
+  ) async {
+    await harness.pump(tester);
+    harness.composerFocus.requestFocus();
+    harness.controller.selection = const TextSelection.collapsed(offset: 5);
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump();
+
+    expect(
+      harness.controller.selection,
+      const TextSelection.collapsed(offset: 0),
+    );
+  });
+
+  testWidgets('Ctrl+↑ and ↓ reply to adjacent messages from the composer', (
+    tester,
+  ) async {
+    final replyMoves = <bool>[];
+    await harness.pump(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.linux),
+        builder: (context, child) => AppShortcuts(child: child!),
+        home: Scaffold(
+          body: Actions(
+            actions: {
+              ReplyToAdjacentMessageIntent:
+                  AppShortcutAction<ReplyToAdjacentMessageIntent>.withIntent(
+                    onInvoke: (intent) => replyMoves.add(intent.older),
+                  ),
+            },
+            child: TextField(
+              controller: harness.controller,
+              focusNode: harness.composerFocus,
+            ),
+          ),
+        ),
+      ),
+    );
+    harness.composerFocus.requestFocus();
+    await tester.pump();
+
+    await _pressPrimary(tester, LogicalKeyboardKey.arrowUp);
+    await _pressPrimary(tester, LogicalKeyboardKey.arrowDown);
+
+    expect(replyMoves, [true, false]);
+  });
 }

@@ -1707,6 +1707,12 @@ abstract class AppLocalizations {
   /// **'Failed to edit message'**
   String get chatRoomEditMessageFailed;
 
+  /// Announced to screen readers when Ctrl+Up or Ctrl+Down makes the composer reply to another message.
+  ///
+  /// In en, this message translates to:
+  /// **'Replying to {sender}: {preview}'**
+  String chatRoomReplyTargetAnnouncement(String sender, String preview);
+
   /// No description provided for @chatRoomMessagesCopied.
   ///
   /// In en, this message translates to:
@@ -6584,6 +6590,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Previous or next image'**
   String get shortcutsPreviousNextImage;
+
+  /// No description provided for @shortcutsPreviousNextRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous or next room'**
+  String get shortcutsPreviousNextRoom;
+
+  /// No description provided for @shortcutsPreviousNextUnreadRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous or next room with unread messages'**
+  String get shortcutsPreviousNextUnreadRoom;
+
+  /// No description provided for @shortcutsEditLastMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit your last message, in an empty message field'**
+  String get shortcutsEditLastMessage;
+
+  /// No description provided for @shortcutsReplyToAdjacentMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply to the previous or next message'**
+  String get shortcutsReplyToAdjacentMessage;
 
   /// No description provided for @roomSwitcherHint.
   ///

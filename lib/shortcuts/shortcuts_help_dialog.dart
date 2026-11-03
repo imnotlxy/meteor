@@ -45,6 +45,14 @@ class _ShortcutsHelpDialog extends StatelessWidget {
             primaryShortcutLabel('F', platform),
             l10n.shortcutsSearchRoom,
           ),
+          _ShortcutEntry(
+            roomSwitchShortcutLabel('↑ ↓', platform),
+            l10n.shortcutsPreviousNextRoom,
+          ),
+          _ShortcutEntry(
+            roomSwitchShortcutLabel('↑ ↓', platform, shift: true),
+            l10n.shortcutsPreviousNextUnreadRoom,
+          ),
           _ShortcutEntry('Esc', l10n.shortcutsFocusComposer),
           _ShortcutEntry(
             '${primaryShortcutLabel('/', platform)} · ?',
@@ -68,6 +76,11 @@ class _ShortcutsHelpDialog extends StatelessWidget {
           _ShortcutEntry(messageKeys.send, l10n.shortcutsSend),
           _ShortcutEntry(messageKeys.newLine, l10n.shortcutsNewLine),
           _ShortcutEntry('Esc', l10n.shortcutsCancelReplyOrEdit),
+          _ShortcutEntry('↑', l10n.shortcutsEditLastMessage),
+          _ShortcutEntry(
+            primaryShortcutLabel('↑ ↓', platform),
+            l10n.shortcutsReplyToAdjacentMessage,
+          ),
         ],
       ),
       (

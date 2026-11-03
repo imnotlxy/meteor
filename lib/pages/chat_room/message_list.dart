@@ -408,6 +408,31 @@ class _MessageListState extends State<_MessageList> {
     return true;
   }
 
+  /// Scrolls just far enough to show the whole message, or its top when it
+  /// is taller than the viewport, with a little of its neighbours around it.
+  /// Completes with false when the message is not in the list.
+  Future<bool> bringMessageIntoView(String messageId) => _settleScrollAt(() {
+    final messageIndex = _messageIndexOf(messageId);
+    if (messageIndex < 0) {
+      return null;
+    }
+    const margin = 24.0;
+    final slot = _slots.slotOfMessage(messageIndex);
+    final rowBottom = _geometry.offsetOf(slot);
+    final rowTop = _geometry.offsetOf(slot + 1);
+    final viewportHeight = _effectiveViewportHeight;
+    final pixels = widget.scrollController.position.pixels;
+    // Offsets grow upwards from the newest message.
+    if (rowTop - rowBottom > viewportHeight - 2 * margin ||
+        rowTop > pixels + viewportHeight - margin) {
+      return rowTop - viewportHeight + margin;
+    }
+    if (rowBottom < pixels + margin) {
+      return rowBottom - margin;
+    }
+    return pixels;
+  });
+
   double get _effectiveViewportHeight => _viewportHeight > 0
       ? _viewportHeight
       : widget.scrollController.position.viewportDimension;

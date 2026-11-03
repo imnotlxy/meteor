@@ -207,7 +207,11 @@ class TimelinePaginationController extends ChangeNotifier {
     _ensurePreviousMessagesBacklog(fillToHighWatermark: true);
   }
 
-  void retryPreviousMessages() {
+  void retryPreviousMessages() => requestPreviousMessages();
+
+  /// Loads older messages because the user asked for them, e.g. by moving
+  /// past the oldest one loaded, even while automatic loading backs off.
+  void requestPreviousMessages() {
     _isFillingPreviousMessagesBacklog = true;
     _loadPreviousMessages(userInitiated: true);
   }

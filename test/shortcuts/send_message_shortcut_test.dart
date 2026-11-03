@@ -428,5 +428,29 @@ void main() {
         expect(keysOf(tester, 'New line'), newLine);
       });
     }
+
+    for (final (platform, room, unreadRoom, replyKeys) in [
+      (TargetPlatform.linux, 'Alt+↑ ↓', 'Alt+Shift+↑ ↓', 'Ctrl+↑ ↓'),
+      (TargetPlatform.macOS, '⌥⌘↑ ↓', '⌥⇧⌘↑ ↓', '⌘↑ ↓'),
+    ]) {
+      testWidgets('lists the room and message navigation keys '
+          '(${platform.name})', (tester) async {
+        await openHelp(tester, platform, SendMessageShortcut.enter);
+
+        expect(keysOf(tester, 'Previous or next room'), room);
+        expect(
+          keysOf(tester, 'Previous or next room with unread messages'),
+          unreadRoom,
+        );
+        expect(
+          keysOf(tester, 'Reply to the previous or next message'),
+          replyKeys,
+        );
+        expect(
+          keysOf(tester, 'Edit your last message, in an empty message field'),
+          '↑',
+        );
+      });
+    }
   });
 }

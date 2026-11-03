@@ -25,6 +25,23 @@ class ShowShortcutsHelpIntent extends Intent {
   const ShowShortcutsHelpIntent();
 }
 
+/// Replies to the message above or below the one replied to in the open
+/// timeline.
+class ReplyToAdjacentMessageIntent extends Intent {
+  final bool older;
+
+  const ReplyToAdjacentMessageIntent({required this.older});
+}
+
+/// Opens the room above or below the open one in the room list, or the
+/// nearest one with unread messages in that direction.
+class SwitchRoomIntent extends Intent {
+  final bool forward;
+  final bool unreadOnly;
+
+  const SwitchRoomIntent({required this.forward, this.unreadOnly = false});
+}
+
 bool isDesktopPlatform(TargetPlatform platform) => switch (platform) {
   TargetPlatform.linux ||
   TargetPlatform.macOS ||
@@ -68,6 +85,31 @@ String primaryShortcutLabel(
 String shiftShortcutLabel(String key, TargetPlatform platform) =>
     usesCommandKey(platform) ? '⇧$key' : 'Shift+$key';
 
+/// Alt with an arrow switches rooms, as in other chat apps. On Apple
+/// platforms Option+arrow moves the caret by paragraph and Ctrl+arrow belongs
+/// to Mission Control, so it is ⌥⌘ there, which is how browsers switch tabs.
+SingleActivator roomSwitchShortcut(
+  LogicalKeyboardKey key,
+  TargetPlatform platform, {
+  bool shift = false,
+}) => SingleActivator(
+  key,
+  alt: true,
+  meta: usesCommandKey(platform),
+  shift: shift,
+);
+
+String roomSwitchShortcutLabel(
+  String key,
+  TargetPlatform platform, {
+  bool shift = false,
+}) {
+  if (usesCommandKey(platform)) {
+    return '⌥${shift ? '⇧' : ''}⌘$key';
+  }
+  return 'Alt+${shift ? 'Shift+' : ''}$key';
+}
+
 Map<ShortcutActivator, Intent> appShortcutBindings(TargetPlatform platform) {
   return {
     primaryShortcut(LogicalKeyboardKey.keyK, platform):
@@ -79,6 +121,18 @@ Map<ShortcutActivator, Intent> appShortcutBindings(TargetPlatform platform) {
     const CharacterActivator('?'): const ShowShortcutsHelpIntent(),
     const SingleActivator(LogicalKeyboardKey.escape):
         const FocusComposerIntent(),
+    primaryShortcut(LogicalKeyboardKey.arrowUp, platform):
+        const ReplyToAdjacentMessageIntent(older: true),
+    primaryShortcut(LogicalKeyboardKey.arrowDown, platform):
+        const ReplyToAdjacentMessageIntent(older: false),
+    roomSwitchShortcut(LogicalKeyboardKey.arrowUp, platform):
+        const SwitchRoomIntent(forward: false),
+    roomSwitchShortcut(LogicalKeyboardKey.arrowDown, platform):
+        const SwitchRoomIntent(forward: true),
+    roomSwitchShortcut(LogicalKeyboardKey.arrowUp, platform, shift: true):
+        const SwitchRoomIntent(forward: false, unreadOnly: true),
+    roomSwitchShortcut(LogicalKeyboardKey.arrowDown, platform, shift: true):
+        const SwitchRoomIntent(forward: true, unreadOnly: true),
   };
 }
 
@@ -121,10 +175,17 @@ bool isFocusedTextComposing() =>
 /// An action for an app shortcut that stands back while an IME composes, and
 /// lets plain-character shortcuts such as `?` be typed into text fields.
 class AppShortcutAction<T extends Intent> extends Action<T> {
-  final VoidCallback onInvoke;
+  final void Function(T intent) _invoke;
   final bool Function()? enabledWhen;
 
-  AppShortcutAction({required this.onInvoke, this.enabledWhen});
+  AppShortcutAction({required VoidCallback onInvoke, this.enabledWhen})
+    : _invoke = ((_) => onInvoke());
+
+  /// For intents that carry what to do, like a direction.
+  AppShortcutAction.withIntent({
+    required void Function(T intent) onInvoke,
+    this.enabledWhen,
+  }) : _invoke = onInvoke;
 
   @override
   bool isEnabled(T intent) {
@@ -141,7 +202,7 @@ class AppShortcutAction<T extends Intent> extends Action<T> {
 
   @override
   Object? invoke(T intent) {
-    onInvoke();
+    _invoke(intent);
     return null;
   }
 }

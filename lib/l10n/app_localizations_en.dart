@@ -1020,6 +1020,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRoomEditMessageFailed => 'Failed to edit message';
 
   @override
+  String chatRoomReplyTargetAnnouncement(String sender, String preview) {
+    return 'Replying to $sender: $preview';
+  }
+
+  @override
   String chatRoomMessagesCopied(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -4147,6 +4152,21 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shortcutsPreviousNextImage => 'Previous or next image';
+
+  @override
+  String get shortcutsPreviousNextRoom => 'Previous or next room';
+
+  @override
+  String get shortcutsPreviousNextUnreadRoom =>
+      'Previous or next room with unread messages';
+
+  @override
+  String get shortcutsEditLastMessage =>
+      'Edit your last message, in an empty message field';
+
+  @override
+  String get shortcutsReplyToAdjacentMessage =>
+      'Reply to the previous or next message';
 
   @override
   String get roomSwitcherHint => 'Jump to a room';

@@ -23,6 +23,7 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
+import 'package:meteor/pages/room_list/room_navigation.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
@@ -307,7 +308,34 @@ class _RoomListPageState extends State<RoomListPage>
         onInvoke: () => chatRoom()?.focusComposer(),
         enabledWhen: () => chatRoom() != null,
       ),
+      ReplyToAdjacentMessageIntent:
+          AppShortcutAction<ReplyToAdjacentMessageIntent>.withIntent(
+            onInvoke: (intent) =>
+                chatRoom()?.replyToAdjacentMessage(older: intent.older),
+            enabledWhen: () => chatRoom() != null,
+          ),
+      SwitchRoomIntent: AppShortcutAction<SwitchRoomIntent>.withIntent(
+        onInvoke: _switchToAdjacentRoom,
+      ),
     };
+  }
+
+  void _switchToAdjacentRoom(SwitchRoomIntent intent) {
+    final room = adjacentRoom(
+      shown: _sortedRoomsOf(_filteredRooms),
+      order: [
+        for (final room in _sortRooms(_rooms.where(_isListed).toList()))
+          room.id,
+      ],
+      currentRoomId: _selectedRoomId,
+      forward: intent.forward,
+      unreadOnly: intent.unreadOnly,
+    );
+    if (room == null) {
+      return;
+    }
+    _focusComposerOnOpenRoomId = room.id;
+    unawaited(_switchToRoom(room));
   }
 
   ChatRoomShortcutTarget? _shownChatRoom() {

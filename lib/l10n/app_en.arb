@@ -775,6 +775,18 @@
   "chatRoomSendRecordingFailed": "Failed to send recording",
   "chatRoomSendMessageFailed": "Failed to send message",
   "chatRoomEditMessageFailed": "Failed to edit message",
+  "chatRoomReplyTargetAnnouncement": "Replying to {sender}: {preview}",
+  "@chatRoomReplyTargetAnnouncement": {
+    "description": "Announced to screen readers when Ctrl+Up or Ctrl+Down makes the composer reply to another message.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "preview": {
+        "type": "String"
+      }
+    }
+  },
   "chatRoomMessagesCopied": "{count, plural, =1{Message copied} other{Messages copied}}",
   "@chatRoomMessagesCopied": {
     "placeholders": {
@@ -2881,6 +2893,10 @@
   "shortcutsFormattingNote": "Applies to the selected text. With no text selected, the link shortcut opens the room switcher.",
   "shortcutsImageViewerSection": "Image viewer",
   "shortcutsPreviousNextImage": "Previous or next image",
+  "shortcutsPreviousNextRoom": "Previous or next room",
+  "shortcutsPreviousNextUnreadRoom": "Previous or next room with unread messages",
+  "shortcutsEditLastMessage": "Edit your last message, in an empty message field",
+  "shortcutsReplyToAdjacentMessage": "Reply to the previous or next message",
   "roomSwitcherHint": "Jump to a room",
   "roomSwitcherNoResults": "No matching rooms",
   "composeDraftTargetSender": "a message",

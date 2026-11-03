@@ -152,6 +152,7 @@ part 'chat_room_voice_recording.dart';
 part 'chat_room_attachments.dart';
 part 'chat_room_message_actions.dart';
 part 'chat_room_message_menu.dart';
+part 'chat_room_message_keys.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
 /// visits, so none of it outlives the account it was loaded for.
@@ -337,6 +338,10 @@ abstract interface class ChatRoomShortcutTarget {
   void focusComposer();
 
   void searchMessages();
+
+  /// Replies to the message above or below the one replied to, moving focus
+  /// to the composer.
+  void replyToAdjacentMessage({required bool older});
 }
 
 /// What a link to an event asks of the room's open page.
@@ -353,7 +358,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _ChatRoomAttachments,
         _ChatRoomMessageActions,
         _ChatRoomTimelineView,
-        _ChatRoomReadingPosition
+        _ChatRoomReadingPosition,
+        _ChatRoomMessageKeys
     implements ChatRoomShortcutTarget, ChatRoomLinkTarget {
   static const double _threadSidePaneMinRoomWidth = 820;
 
@@ -451,6 +457,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           onPickHighlighted: _selectHighlightedMention,
           onDismiss: _dismissMentionSuggestions,
         ),
+        onEditLastMessage: _editLastOwnMessage,
       ).handle,
     );
     _selection.addListener(_handleSelectionChanged);
@@ -697,6 +704,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     }
   }
 
+  @override
   bool get _canFocusComposer =>
       !_selection.isActive &&
       !_isClosedToSending &&
@@ -704,6 +712,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void searchMessages() => unawaited(_openMessageSearch());
+
+  @override
+  void replyToAdjacentMessage({required bool older}) =>
+      _moveReplyTarget(older: older);
 
   @override
   void showEvent(String eventId) => _jumpToEvent(eventId);
@@ -719,6 +731,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     ShowShortcutsHelpIntent: AppShortcutAction<ShowShortcutsHelpIntent>(
       onInvoke: () => unawaited(showShortcutsHelpDialog(context)),
     ),
+    ReplyToAdjacentMessageIntent:
+        AppShortcutAction<ReplyToAdjacentMessageIntent>.withIntent(
+          onInvoke: (intent) => replyToAdjacentMessage(older: intent.older),
+          enabledWhen: () => _canMoveReplyTarget,
+        ),
   };
 
   void _onRoomKeyDownload(RoomKeyDownload result) {
