@@ -4,7 +4,7 @@
 use crate::client::{
     session::{MAIN_SESSION_TESTS, replace_client_for_tests},
     test_homeserver::{Requests, Route, routed_client, text_event},
-    timeline::{TimelineTarget, fetch_reply_details, remove_room_timeline, try_ensure_timeline},
+    timeline::{TimelineTarget, ensure_timeline, fetch_reply_details, remove_room_timeline},
     timeline_snapshot,
 };
 use matrix_sdk::config::SyncSettings;
@@ -124,7 +124,7 @@ async fn a_reply_to_an_ancient_message_quotes_it_without_paging_back() {
     replace_client_for_tests(Some(Arc::new(client))).await;
     let target = TimelineTarget::room(ROOM);
     let key = target.key();
-    if let Err(error) = try_ensure_timeline(target).await {
+    if let Err(error) = ensure_timeline(target).await {
         panic!("opening the timeline failed: {error:?}");
     }
     let before = eventually_status(&key, REPLY, "unavailable").await;
@@ -161,7 +161,7 @@ async fn a_reply_to_a_message_that_cannot_be_fetched_says_so() {
     replace_client_for_tests(Some(Arc::new(client))).await;
     let target = TimelineTarget::room(ROOM);
     let key = target.key();
-    if let Err(error) = try_ensure_timeline(target).await {
+    if let Err(error) = ensure_timeline(target).await {
         panic!("opening the timeline failed: {error:?}");
     }
 
@@ -189,7 +189,7 @@ async fn a_focused_reply_quotes_its_replied_to_message() {
         focused_event_id: Some(REPLY),
     };
     let key = target.key();
-    if let Err(error) = try_ensure_timeline(target).await {
+    if let Err(error) = ensure_timeline(target).await {
         panic!("opening the timeline failed: {error:?}");
     }
 

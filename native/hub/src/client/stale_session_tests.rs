@@ -61,7 +61,7 @@ async fn destructive_commands_of_a_replaced_session_leave_the_next_account_alone
 async fn a_message_of_a_replaced_session_is_not_sent_through_the_next_accounts_timeline() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
     let (issued, requests) = switch_to_next_account().await;
-    let Some(next_timeline) = ensure_room_timeline(RECORDED_ROOM_ID).await else {
+    let Ok(next_timeline) = ensure_room_timeline(RECORDED_ROOM_ID).await else {
         panic!("the next account's timeline could not be opened");
     };
     let items_before = next_timeline.timeline.items().await.len();
@@ -88,7 +88,7 @@ async fn a_message_of_a_replaced_session_is_not_sent_through_the_next_accounts_t
         .collect::<Vec<_>>();
     remove_room_timeline(RECORDED_ROOM_ID).await;
     replace_client_for_tests(None).await;
-    assert!(sent.is_err(), "the message was queued: {sent:?}");
+    assert_rejected("send_room_message", sent);
     assert_eq!(items_after, items_before);
     assert_eq!(sends, Vec::<String>::new());
 }

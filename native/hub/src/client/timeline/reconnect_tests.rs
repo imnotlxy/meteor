@@ -15,8 +15,7 @@ use crate::client::{
     },
     timeline::{
         RoomTimelineState, TimelineTarget, cached_latest_event_id, clear_room_timelines,
-        fetch_reply_details, load_previous_room_messages, remove_room_timeline,
-        try_ensure_timeline,
+        ensure_timeline, fetch_reply_details, load_previous_room_messages, remove_room_timeline,
     },
     timeline_snapshot,
 };
@@ -321,7 +320,7 @@ async fn eventually<F: Future<Output = bool>>(what: &str, mut condition: impl Fn
 }
 
 async fn current_timeline() -> Arc<RoomTimelineState> {
-    match try_ensure_timeline(TimelineTarget::room(ROOM)).await {
+    match ensure_timeline(TimelineTarget::room(ROOM)).await {
         Ok(timeline) => timeline,
         Err(error) => panic!("opening the timeline failed: {error:?}"),
     }
@@ -611,7 +610,7 @@ async fn signing_out_while_the_history_loads_back_publishes_nothing() {
     tokio::time::sleep(SLOW * 2).await;
 
     let published = timeline_snapshot::current(ROOM).is_some();
-    let reopened = run_in_session(session, try_ensure_timeline(TimelineTarget::room(ROOM))).await;
+    let reopened = run_in_session(session, ensure_timeline(TimelineTarget::room(ROOM))).await;
     close_timeline().await;
     assert!(!published, "the old account's timeline was published");
     assert!(reopened.is_err());
@@ -883,7 +882,7 @@ async fn signing_out_while_a_timeline_is_created_ends_the_commands_waiting_for_i
         focused_event_id: Some(FOCUSED),
     };
 
-    let creating = tokio::spawn(run_in_session(session, try_ensure_timeline(focused)));
+    let creating = tokio::spawn(run_in_session(session, ensure_timeline(focused)));
     eventually("the context request", || async {
         server
             .requests
@@ -892,7 +891,7 @@ async fn signing_out_while_a_timeline_is_created_ends_the_commands_waiting_for_i
             .any(|line| line.contains("/context/"))
     })
     .await;
-    let waiting = tokio::spawn(run_in_session(session, try_ensure_timeline(focused)));
+    let waiting = tokio::spawn(run_in_session(session, ensure_timeline(focused)));
     tokio::task::yield_now().await;
     replace_client_for_tests(None).await;
     clear_room_timelines().await;
@@ -925,7 +924,7 @@ async fn closing_a_timeline_while_it_is_created_publishes_nothing_of_it() {
         focused_event_id: Some(FOCUSED),
     };
 
-    let creating = tokio::spawn(run_in_session(session, try_ensure_timeline(focused)));
+    let creating = tokio::spawn(run_in_session(session, ensure_timeline(focused)));
     eventually("the context request", || async {
         server
             .requests

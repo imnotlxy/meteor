@@ -1,5 +1,6 @@
 //! Rebuilding a live timeline after its event cache is cleared, and loading back what it showed.
 
+use super::super::room_lookup::known_room;
 use super::{
     RoomTimelineState, TimelineTarget,
     pagination::paginate_backwards_once,
@@ -12,7 +13,7 @@ use super::{
 };
 use crate::client::{session::current_client, sync::subscribe_to_sync_recoveries};
 use crate::dto::ChatMessageData;
-use crate::error::{HubError, HubResult};
+use crate::error::HubResult;
 use eyeball_im::VectorDiff;
 use futures_util::{
     StreamExt,
@@ -328,12 +329,7 @@ async fn recreate_live_timeline(
         thread_root_event_id: thread_root_event_id.as_deref(),
         focused_event_id: None,
     };
-    let room = client
-        .get_room(
-            &matrix_sdk::ruma::RoomId::parse(&room_id)
-                .map_err(|error| HubError::sdk("Invalid room id", &error))?,
-        )
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let room = known_room(&client, &room_id)?;
     // Followed from before the build, so a clear right after it rebuilds
     // again instead of slipping past both timelines.
     let clears = subscribe_to_event_cache_clears(&room, target).await;

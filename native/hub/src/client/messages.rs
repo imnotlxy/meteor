@@ -1,5 +1,6 @@
 //! Message, attachment, poll, edit, redaction, forwarding, and reaction actions.
 
+use super::room_lookup::{joined_room, known_room};
 use super::{
     blurhash::compute_image_blurhash,
     reaction_shortcodes::{
@@ -12,13 +13,13 @@ use super::{
         forget_pending_media_spoiler_entry, media_spoiler_from_event_json,
         pending_media_spoiler_enqueued, remember_pending_media_spoiler,
     },
-    timeline::{TimelineTarget, ensure_timeline, try_ensure_timeline},
+    timeline::{TimelineTarget, ensure_timeline},
     transfers::{QueuedUpload, UploadUpdates, track_upload},
 };
 use crate::dto::{ForwardMessagesResultData, ForwardTargetResultData};
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
-    Client, Room, RoomState,
+    Client, Room,
     attachment::{
         AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail,
     },
@@ -67,9 +68,7 @@ pub async fn send_room_message(
     reply_to_event_id: Option<String>,
 ) -> HubResult<()> {
     let reply_to_event_id = parse_optional_reply_to_event_id(reply_to_event_id)?;
-    let room_timeline = ensure_timeline(target)
-        .await
-        .ok_or("Room timeline is not available")?;
+    let room_timeline = ensure_timeline(target).await?;
     let content = build_message_content(&body, formatted_body, &mentions);
     let sent = match reply_to_event_id {
         Some(reply_to_event_id) => {
@@ -369,7 +368,7 @@ async fn queue_attachment(
     }: AttachmentRelations,
     failure_context: &str,
 ) -> HubResult<()> {
-    let room_timeline = try_ensure_timeline(target).await?;
+    let room_timeline = ensure_timeline(target).await?;
     let timeline = &room_timeline.timeline;
     let latest_event_id = match (&thread_root, &in_reply_to) {
         (Some(_), None) => timeline.latest_event_id().await,
@@ -559,7 +558,7 @@ pub async fn send_room_spoiler_image(
     let client = current_client().await?;
     let session = issuing_session().unwrap_or_else(current_session);
     let bytes = source.load(&client, &image.file_name, None).await?;
-    let room_timeline = try_ensure_timeline(target).await?;
+    let room_timeline = ensure_timeline(target).await?;
     let room = room_timeline.timeline.room();
     let mime_type = image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
     let is_encrypted = room
@@ -906,9 +905,7 @@ pub async fn edit_room_message(
     formatted_body: Option<String>,
     mentions: Vec<String>,
 ) -> HubResult<()> {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".into());
-    };
+    let room_timeline = ensure_timeline(target).await?;
 
     let event_id = matrix_sdk::ruma::EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
@@ -1063,9 +1060,7 @@ fn positive_uint(value: u32) -> Option<UInt> {
 }
 
 pub async fn delete_room_message(target: TimelineTarget<'_>, event_id: &str) -> HubResult<()> {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".into());
-    };
+    let room_timeline = ensure_timeline(target).await?;
 
     let event_id = matrix_sdk::ruma::EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
@@ -1086,23 +1081,18 @@ pub async fn delete_room_message(target: TimelineTarget<'_>, event_id: &str) -> 
 /// Resends a local echo that failed to send. Recoverable failures (network)
 /// pause the room's send queue, unrecoverable ones wedge the single request;
 /// both are cleared here so a retry is meaningful in either case.
-pub async fn retry_room_message(
-    target: TimelineTarget<'_>,
-    transaction_id: &str,
-) -> Result<(), String> {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".to_string());
-    };
+pub async fn retry_room_message(target: TimelineTarget<'_>, transaction_id: &str) -> HubResult<()> {
+    let room_timeline = ensure_timeline(target).await?;
     let timeline = &room_timeline.timeline;
     let item = local_echo_by_transaction_id(timeline, transaction_id)
         .await
-        .ok_or_else(|| "Message is no longer pending".to_string())?;
+        .ok_or_else(|| HubError::not_found("Message is no longer pending"))?;
 
     if let Some(handle) = item.local_echo_send_handle() {
         handle
             .unwedge()
             .await
-            .map_err(|error| format!("Failed to retry message: {error}"))?;
+            .map_err(|error| HubError::sdk("Failed to retry message", &error))?;
     }
     resume_room_send_queue(timeline.room());
     Ok(())
@@ -1112,16 +1102,14 @@ pub async fn retry_room_message(
 pub async fn discard_unsent_room_message(
     target: TimelineTarget<'_>,
     transaction_id: &str,
-) -> Result<(), String> {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".to_string());
-    };
+) -> HubResult<()> {
+    let room_timeline = ensure_timeline(target).await?;
     let item_id = TimelineEventItemId::TransactionId(transaction_id.into());
     let timeline = &room_timeline.timeline;
     timeline
         .redact(&item_id, None)
         .await
-        .map_err(|error| format!("Failed to discard message: {error}"))?;
+        .map_err(|error| HubError::sdk("Failed to discard message", &error))?;
     // Discarding the message that paused the queue is how the user unblocks
     // the ones waiting behind it.
     resume_room_send_queue(timeline.room());
@@ -1144,11 +1132,7 @@ pub async fn report_room_message(
     reason: Option<String>,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = client
-        .get_room(&room_id)
-        .ok_or_else(|| "Room is not available".to_string())?;
+    let room = known_room(&client, room_id)?;
     let event_id = matrix_sdk::ruma::EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
     let reason = reason.and_then(|reason| {
@@ -1185,9 +1169,7 @@ pub async fn send_room_poll(
         return Err("A poll needs at least two answers".into());
     }
 
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".into());
-    };
+    let room_timeline = ensure_timeline(target).await?;
     let fallback = poll_fallback_text(question, &answers);
     let answers = UnstablePollAnswers::try_from(answers)
         .map_err(|_| "A poll can contain between 1 and 20 answers".to_string())?;
@@ -1218,9 +1200,7 @@ fn poll_fallback_text(question: &str, answers: &[UnstablePollAnswer]) -> String 
 }
 
 pub async fn end_room_poll(target: TimelineTarget<'_>, poll_event_id: &str) -> HubResult<()> {
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".into());
-    };
+    let room_timeline = ensure_timeline(target).await?;
     let poll_event_id = matrix_sdk::ruma::EventId::parse(poll_event_id)
         .map_err(|error| HubError::invalid(format!("Invalid poll event id: {error}")))?;
     let content = UnstablePollEndEventContent::new("Poll ended", poll_event_id);
@@ -1243,9 +1223,7 @@ pub async fn send_room_poll_vote(
         return Err("Poll answer cannot be empty".into());
     }
 
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".into());
-    };
+    let room_timeline = ensure_timeline(target).await?;
     let poll_event_id = matrix_sdk::ruma::EventId::parse(poll_event_id)
         .map_err(|error| HubError::invalid(format!("Invalid poll event id: {error}")))?;
     let content = UnstablePollResponseEventContent::new(vec![answer_id.to_string()], poll_event_id);
@@ -1266,9 +1244,7 @@ pub async fn forward_room_messages(
     source_event_ids: &[String],
     target_room_ids: &[String],
 ) -> HubResult<ForwardMessagesResultData> {
-    let Some(source_timeline) = ensure_timeline(source).await else {
-        return Err("Source room timeline is not available".into());
-    };
+    let source_timeline = ensure_timeline(source).await?;
 
     let mut forwardable = Vec::with_capacity(source_event_ids.len());
     let mut skipped_event_ids = Vec::new();
@@ -1309,15 +1285,6 @@ pub async fn forward_room_messages(
         targets,
         skipped_event_ids,
     })
-}
-
-fn joined_room(client: &matrix_sdk::Client, room_id: &str) -> HubResult<Room> {
-    let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id)
-        .filter(|room| room.state() == RoomState::Joined)
-        .ok_or_else(|| HubError::new(ErrorCode::Forbidden, "You are not a member of this room"))
 }
 
 /// Uses the room's send queue rather than a timeline so that forwarding to
@@ -1455,9 +1422,7 @@ pub async fn toggle_room_message_reaction(
         return Err("Reaction cannot be empty".into());
     }
 
-    let Some(room_timeline) = ensure_timeline(target).await else {
-        return Err("Room timeline is not available".into());
-    };
+    let room_timeline = ensure_timeline(target).await?;
 
     let event_id = matrix_sdk::ruma::EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;

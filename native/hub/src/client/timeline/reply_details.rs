@@ -1,6 +1,6 @@
 //! The messages replies quote.
 
-use super::{TimelineTarget, registry::try_ensure_timeline};
+use super::{TimelineTarget, registry::ensure_timeline};
 use crate::dto::{ChatMessageData, ChatReplyDetailsData};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::ruma::OwnedEventId;
@@ -25,7 +25,7 @@ pub(super) fn awaiting_timeline_reply_details(mut message: ChatMessageData) -> C
 pub async fn fetch_reply_details(target: TimelineTarget<'_>, event_id: &str) -> HubResult<bool> {
     let event_id = OwnedEventId::try_from(event_id)
         .map_err(|error| HubError::sdk("Invalid event id", &error))?;
-    let room_timeline = try_ensure_timeline(target).await?;
+    let room_timeline = ensure_timeline(target).await?;
     match room_timeline
         .timeline
         .fetch_details_for_event(&event_id)

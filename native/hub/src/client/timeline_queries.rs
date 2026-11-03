@@ -2,7 +2,7 @@
 
 use super::backwards_pagination::BackwardsPagination;
 use super::timeline::{
-    TimelineTarget, ensure_room_timeline, paginate_backwards_once, try_ensure_timeline,
+    TimelineTarget, ensure_room_timeline, ensure_timeline, paginate_backwards_once,
 };
 use crate::dto::{
     ChatMessageData, MessageContentKind, MessageSearchFilterData, RoomMediaItemData,
@@ -53,7 +53,7 @@ pub async fn search_room_messages(
     };
     run_registered_search(
         room_id,
-        try_ensure_timeline(TimelineTarget::room(room_id)),
+        ensure_timeline(TimelineTarget::room(room_id)),
         |room_timeline, cancel| async move {
             search_with_backfill(
                 &room_timeline.messages,
@@ -377,9 +377,7 @@ pub async fn load_room_media_page(
     direction: RoomMediaPageDirection,
     limit: u32,
 ) -> HubResult<RoomMediaPage> {
-    let Some(room_timeline) = ensure_room_timeline(room_id).await else {
-        return Err("Room timeline is not available".into());
-    };
+    let room_timeline = ensure_room_timeline(room_id).await?;
     let limit = limit.clamp(1, 100) as usize;
 
     match direction {

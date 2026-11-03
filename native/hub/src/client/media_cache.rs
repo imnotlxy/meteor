@@ -8,6 +8,7 @@
 //! for and lasts until Dart releases it, the isolate that took it is
 //! replaced by a hot restart, or its session ends.
 
+use super::room_lookup::known_room;
 use super::{
     media_download::{self, DownloadError},
     session::{check_session, current_client, issuing_session, media_cache_dir},
@@ -17,10 +18,7 @@ use crate::dto::{MediaFileLease, TransferFailure};
 use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::{events, runtime};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
-use matrix_sdk::{
-    Client,
-    ruma::{RoomId, events::room::MediaSource},
-};
+use matrix_sdk::{Client, ruma::events::room::MediaSource};
 use once_cell::sync::Lazy;
 use sha2::{Digest, Sha256};
 use std::{
@@ -147,11 +145,7 @@ pub async fn media_file(
     declared_size: Option<u64>,
 ) -> HubResult<MediaFileLease> {
     let client = current_client().await?;
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    known_room(&client, room_id)?;
     let source = serde_json::from_str::<MediaSource>(&media_source)
         .map_err(|error| HubError::invalid(format!("Invalid media source: {error}")))?;
     let file = cached_file(

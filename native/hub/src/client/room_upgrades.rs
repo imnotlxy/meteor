@@ -1,13 +1,14 @@
 //! Room upgrades: the links between a room's versions that the room list and
 //! timeline show, and following a replaced room to its successor.
 
+use super::room_lookup::known_room;
 use super::{rooms::push_room_list_update_for_client, session::current_client};
 use crate::dto::{RoomPredecessorData, RoomSuccessorData};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     Client, Room, RoomState,
     ruma::{
-        OwnedRoomId, OwnedServerName, RoomId, RoomOrAliasId, RoomVersionId,
+        OwnedRoomId, OwnedServerName, RoomOrAliasId, RoomVersionId,
         api::client::{
             discovery::get_capabilities::v3::{RoomVersionStability, RoomVersionsCapability},
             room::upgrade_room::v3::Request as UpgradeRoomRequest,
@@ -72,11 +73,7 @@ pub async fn join_successor_room(room_id: &str) -> HubResult<String> {
 
 /// Also returns whether the room was joined just now.
 async fn join_successor_room_with(client: &Client, room_id: &str) -> HubResult<(String, bool)> {
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room ID: {error}")))?;
-    let room = client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let room = known_room(client, room_id)?;
     let successor = room
         .successor_room()
         .ok_or_else(|| HubError::invalid("The room has not been replaced"))?;
@@ -174,16 +171,12 @@ pub async fn upgrade_room(room_id: &str) -> HubResult<String> {
 }
 
 async fn upgrade_room_with(client: &Client, room_id: &str) -> HubResult<OwnedRoomId> {
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room ID: {error}")))?;
-    let room = client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let room = known_room(client, room_id)?;
     let (_, target) = room_upgrade_offer(client, &room)
         .await
         .ok_or_else(|| HubError::invalid("The room cannot be upgraded"))?;
     let response = client
-        .send(UpgradeRoomRequest::new(room_id, target))
+        .send(UpgradeRoomRequest::new(room.room_id().to_owned(), target))
         .await
         .map_err(|error| HubError::sdk("Failed to upgrade the room", &error))?;
     // The server already made the user a member of the new room. Joining it
@@ -201,6 +194,7 @@ async fn upgrade_room_with(client: &Client, room_id: &str) -> HubResult<OwnedRoo
 mod tests {
     use super::*;
     use crate::client::test_homeserver::{OWN_USER_ID, Requests, Route, routed_client_with_state};
+    use matrix_sdk::ruma::RoomId;
     use serde_json::{Value, json};
 
     const ROOM_ID: &str = "!upgraded:localhost";

@@ -1,8 +1,9 @@
 //! A room's security and privacy settings: who may join, who may read its
 //! history, encryption, publishing in the room directory and its addresses.
 
+use super::room_lookup::joined_room;
 use super::room_profile::{current_state_event_id, ensure_can_send_state, wait_for_replaced_state};
-use super::{rooms::joined_room, session::current_client};
+use super::session::current_client;
 use crate::dto::{
     AddedRoomAliasData, HistoryVisibilityData, JoinRuleData, RoomSecurityPermissionsData,
     RoomSecuritySettingsData, SpaceChoiceData,
@@ -29,7 +30,7 @@ use matrix_sdk::{
 
 pub async fn room_security_settings(room_id: &str) -> HubResult<RoomSecuritySettingsData> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "view its security settings")?;
+    let room = joined_room(&client, room_id)?;
     security_settings(&client, &room).await
 }
 
@@ -215,7 +216,7 @@ pub async fn set_room_join_rule(
     allowed_space_ids: Vec<String>,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "change who can join")?;
+    let room = joined_room(&client, room_id)?;
     change_join_rule(&room, join_rule(kind, &allowed_space_ids)?).await
 }
 
@@ -224,37 +225,37 @@ pub async fn set_room_history_visibility(
     visibility: HistoryVisibilityData,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "change who can read its history")?;
+    let room = joined_room(&client, room_id)?;
     change_history_visibility(&room, history_visibility(visibility)).await
 }
 
 pub async fn enable_room_encryption(room_id: &str) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "encrypt it")?;
+    let room = joined_room(&client, room_id)?;
     encrypt_room(&room).await
 }
 
 pub async fn set_room_directory_visibility(room_id: &str, published: bool) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "publish it")?;
+    let room = joined_room(&client, room_id)?;
     publish_in_directory(&room, published).await
 }
 
 pub async fn add_room_alias(room_id: &str, localpart: &str) -> HubResult<AddedRoomAliasData> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "add an address")?;
+    let room = joined_room(&client, room_id)?;
     add_alias(&client, &room, localpart).await
 }
 
 pub async fn remove_room_alias(room_id: &str, alias: &str) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "remove an address")?;
+    let room = joined_room(&client, room_id)?;
     remove_alias(&room, &parse_alias(alias)?).await
 }
 
 pub async fn set_room_canonical_alias(room_id: &str, alias: Option<String>) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "change its main address")?;
+    let room = joined_room(&client, room_id)?;
     let alias = alias.as_deref().map(parse_alias).transpose()?;
     change_canonical_alias(&room, alias).await
 }

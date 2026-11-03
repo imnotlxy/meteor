@@ -7,6 +7,7 @@
 //! loads the room's members, so it only runs while the room accepts knocks
 //! and the user's power level allows answering them.
 
+use super::room_lookup::known_room;
 use super::{
     room_members::{forbidden, reload_members},
     session::{check_issuing_session, current_client},
@@ -294,10 +295,7 @@ async fn pending_request(
 }
 
 async fn request_room(request: &KnockRequest) -> HubResult<Room> {
-    current_client()
-        .await?
-        .get_room(request.room_id())
-        .ok_or_else(|| HubError::not_found("Room not found"))
+    known_room(&*current_client().await?, request.room_id().as_str())
 }
 
 fn non_empty_reason(reason: Option<String>) -> Option<String> {

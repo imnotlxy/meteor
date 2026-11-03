@@ -7,6 +7,7 @@
 //! an uncommitted edit, stored as a custom value. Starting an edit therefore
 //! never touches the message the user was writing.
 
+use super::room_lookup::known_room;
 use super::{rooms::push_room_summary_update, session::current_client, threads};
 use crate::dto::{
     ComposerDraftData, ComposerDraftSlotData, ComposerDraftTargetData, ThreadEventPreviewData,
@@ -190,12 +191,7 @@ fn draft_preview(plain_text: &str) -> Option<String> {
 /// Drafts are bound to the session the command was issued in: a write sent
 /// just before the account changed must not land in the next account.
 async fn draft_room(room_id: &str) -> HubResult<Room> {
-    let client = current_client().await?;
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room is not available"))
+    known_room(&*current_client().await?, room_id)
 }
 
 fn parse_event_id(event_id: &str) -> HubResult<OwnedEventId> {

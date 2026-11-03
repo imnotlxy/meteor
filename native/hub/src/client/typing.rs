@@ -12,15 +12,16 @@
 //! silently drop renewals racing it; Dart throttles and orders the notices
 //! instead (see `lib/services/typing_notice_sender.dart`).
 
+use super::room_lookup::joined_room;
 use super::session::current_client;
 use crate::dto::{TypingUserData, TypingUsersData};
 use crate::error::{HubError, HubResult};
 use crate::ffi::events;
 use matrix_sdk::{
-    Room, RoomState,
+    Room,
     event_handler::EventHandlerDropGuard,
     ruma::{
-        OwnedUserId, RoomId,
+        OwnedUserId,
         api::client::typing::create_typing_event::{
             self,
             v3::{Typing, TypingInfo},
@@ -247,19 +248,17 @@ pub fn room_typing_users(room_id: &str) -> TypingUsersData {
 
 pub async fn send_typing_notice(room_id: &str, typing: bool) -> HubResult<()> {
     let client = current_client().await?;
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = client
-        .get_room(&room_id)
-        .filter(|room| room.state() == RoomState::Joined)
-        .ok_or_else(|| HubError::not_found("Room is not available"))?;
+    let room = joined_room(&client, room_id)?;
     let typing = if typing {
         Typing::Yes(TypingInfo::new(TYPING_TIMEOUT))
     } else {
         Typing::No
     };
-    let request =
-        create_typing_event::v3::Request::new(room.own_user_id().to_owned(), room_id, typing);
+    let request = create_typing_event::v3::Request::new(
+        room.own_user_id().to_owned(),
+        room.room_id().to_owned(),
+        typing,
+    );
     // A retried notice could land after the one withdrawing it; Dart only
     // sends the next notice once this one has settled.
     client
@@ -279,6 +278,7 @@ mod tests {
     };
     use crate::error::ErrorCode;
     use matrix_sdk::config::SyncSettings;
+    use matrix_sdk::ruma::RoomId;
     use serde_json::json;
 
     fn user(name: &str) -> TypingUserData {

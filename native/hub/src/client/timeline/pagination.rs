@@ -3,7 +3,7 @@
 use super::{
     RoomTimelineState, TimelineTarget,
     reconnect::backfill_carried_history,
-    registry::{ensure_timeline, is_replaced_timeline, timeline_closed, try_ensure_timeline},
+    registry::{ensure_timeline, is_replaced_timeline, timeline_closed},
 };
 use crate::client::session::check_issuing_session;
 use crate::error::{HubError, HubResult};
@@ -53,9 +53,7 @@ pub async fn load_previous_room_messages(
     let key = target.key();
     let event_limit = limit.clamp(1, 100) as u16;
     loop {
-        let Some(room_timeline) = ensure_timeline(target).await else {
-            return Err("Room timeline is not available".into());
-        };
+        let room_timeline = ensure_timeline(target).await?;
         let reached_start = if room_timeline.carried.is_carrying() {
             backfill_carried_history(&key, &room_timeline).await
         } else {
@@ -127,7 +125,7 @@ fn closed_timeline_error() -> HubError {
 /// which is always the case for live timelines. A call made while another is
 /// in flight waits for it, then loads the page after the one it loaded.
 pub async fn load_next_room_messages(target: TimelineTarget<'_>, limit: u32) -> HubResult<bool> {
-    let room_timeline = try_ensure_timeline(target).await?;
+    let room_timeline = ensure_timeline(target).await?;
     // Closing the timeline ends the calls queued on it as well as the one in
     // flight, so none of them waits on or pages a timeline nobody shows.
     let closed = room_timeline.closed.clone();
@@ -159,7 +157,7 @@ mod tests {
     use crate::client::{
         session::{MAIN_SESSION_TESTS, replace_client_for_tests},
         test_homeserver::{Route, routed_client, text_event},
-        timeline::{TimelineTarget, remove_room_timeline, try_ensure_timeline},
+        timeline::{TimelineTarget, ensure_timeline, remove_room_timeline},
     };
     use serde_json::json;
     use std::{sync::Arc, time::Duration};
@@ -203,7 +201,7 @@ mod tests {
             thread_root_event_id: None,
             focused_event_id: Some("$focused"),
         };
-        if let Err(error) = try_ensure_timeline(target).await {
+        if let Err(error) = ensure_timeline(target).await {
             panic!("opening the focused timeline failed: {error:?}");
         }
 
@@ -255,7 +253,7 @@ mod tests {
             thread_root_event_id: None,
             focused_event_id: Some("$focused"),
         };
-        if let Err(error) = try_ensure_timeline(target).await {
+        if let Err(error) = ensure_timeline(target).await {
             panic!("opening the focused timeline failed: {error:?}");
         }
 

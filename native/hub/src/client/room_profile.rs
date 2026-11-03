@@ -1,7 +1,8 @@
 //! Editing a room's name, topic and avatar, and which of them the current
 //! user's power level allows changing.
 
-use super::{room_creation::avatar_mime, rooms::joined_room, session::current_client};
+use super::room_lookup::joined_room;
+use super::{room_creation::avatar_mime, session::current_client};
 use crate::dto::RoomProfilePermissionsData;
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::sync::{RoomUpdates, State};
@@ -94,13 +95,13 @@ fn may_change_room_state(event: &Raw<AnySyncTimelineEvent>) -> bool {
 
 pub async fn set_room_name(room_id: &str, name: String) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "rename it")?;
+    let room = joined_room(&client, room_id)?;
     rename_room(&room, name).await
 }
 
 pub async fn set_room_topic(room_id: &str, topic: Option<String>) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "change its topic")?;
+    let room = joined_room(&client, room_id)?;
     change_room_topic(&room, topic).await
 }
 
@@ -110,13 +111,13 @@ pub async fn set_room_avatar(
     data: Vec<u8>,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "change its avatar")?;
+    let room = joined_room(&client, room_id)?;
     change_room_avatar(&room, content_type, data).await
 }
 
 pub async fn remove_room_avatar(room_id: &str) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "remove its avatar")?;
+    let room = joined_room(&client, room_id)?;
     clear_room_avatar(&room).await
 }
 

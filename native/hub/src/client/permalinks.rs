@@ -1,6 +1,7 @@
 //! What links to rooms and their events are built from.
 
-use matrix_sdk::{Client, ruma::RoomId};
+use super::room_lookup::known_room;
+use matrix_sdk::Client;
 
 use super::session::current_client;
 use crate::{
@@ -17,11 +18,7 @@ pub async fn room_permalink(room_id: &str) -> HubResult<RoomPermalinkData> {
 }
 
 async fn room_permalink_with(client: &Client, room_id: &str) -> HubResult<RoomPermalinkData> {
-    let parsed_room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = client
-        .get_room(&parsed_room_id)
-        .ok_or_else(|| "Room not found".to_string())?;
+    let room = known_room(client, room_id)?;
     // Lazy loading leaves only the members seen in the timeline, which would
     // route through whichever servers spoke last. Offline, those still make a
     // usable link.

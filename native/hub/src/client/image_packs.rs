@@ -3,6 +3,7 @@
 //! Packs are read as raw JSON rather than through ruma's unstable types so
 //! that unknown fields written by other clients survive our edits.
 
+use super::room_lookup::{known_room, parse_room_id};
 use super::{
     session::current_client,
     timeline::{TimelineTarget, ensure_timeline},
@@ -67,9 +68,7 @@ pub async fn send_sticker(
         .as_deref()
         .map(parse_event_id)
         .transpose()?;
-    let room_timeline = ensure_timeline(target)
-        .await
-        .ok_or_else(|| "Room timeline is not available".to_string())?;
+    let room_timeline = ensure_timeline(target).await?;
 
     let mut content = StickerEventContent::new(image_body(&image), image_info(&image), url);
     content.relates_to = sticker_relation(thread_root_event_id, reply_to_event_id);
@@ -163,8 +162,7 @@ pub async fn set_image_pack_enabled_globally(
     enabled: bool,
     room_id: Option<&str>,
 ) -> HubResult<Vec<ImagePackData>> {
-    RoomId::parse(pack_room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+    parse_room_id(pack_room_id)?;
     let client = current_client().await?;
     let _edit = ACCOUNT_DATA_EDIT.lock().await;
     let mut emote_rooms = fetched_account_data(&client, EMOTE_ROOMS).await?;
@@ -207,15 +205,7 @@ async fn collect_image_packs(
     )];
 
     let current_room = room_id
-        .map(|room_id| {
-            RoomId::parse(room_id)
-                .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
-                .and_then(|room_id| {
-                    client
-                        .get_room(&room_id)
-                        .ok_or_else(|| HubError::not_found("Room not found"))
-                })
-        })
+        .map(|room_id| known_room(client, room_id))
         .transpose()?;
     if let Some(room) = current_room.as_ref() {
         let states = room

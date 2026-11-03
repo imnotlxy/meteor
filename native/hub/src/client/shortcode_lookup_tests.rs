@@ -6,7 +6,7 @@ use super::{
     session::{MAIN_SESSION_TESTS, replace_client_for_tests},
     slow_event_store::SlowEventLookup,
     test_homeserver::{OWN_USER_ID, Route, routed_client_with_event_cache_store, text_event},
-    timeline::{TimelineTarget, clear_room_timelines, remove_room_timeline, try_ensure_timeline},
+    timeline::{TimelineTarget, clear_room_timelines, ensure_timeline, remove_room_timeline},
     timeline_snapshot,
 };
 use matrix_sdk::{
@@ -106,7 +106,7 @@ async fn a_slow_shortcode_lookup_does_not_hold_up_the_timeline() {
     };
     let other_room_resolved = subscribe_to_resolved_shortcodes(&other_room);
 
-    let opened = tokio::time::timeout(LOOKUP_DELAY / 2, try_ensure_timeline(FOCUSED)).await;
+    let opened = tokio::time::timeout(LOOKUP_DELAY / 2, ensure_timeline(FOCUSED)).await;
     let shown_at_once = published_reactions(&FOCUSED.key());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let labelled = loop {
@@ -144,7 +144,7 @@ async fn a_cancelled_timeline_remembers_no_shortcode() {
     let client = slow_lookup_client(context_delay).await;
     replace_client_for_tests(Some(Arc::new(client))).await;
 
-    let creating = tokio::spawn(try_ensure_timeline(FOCUSED));
+    let creating = tokio::spawn(ensure_timeline(FOCUSED));
     tokio::time::sleep(context_delay / 2).await;
     clear_room_timelines().await;
     let created = creating.await;

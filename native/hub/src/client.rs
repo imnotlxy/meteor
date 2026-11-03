@@ -32,6 +32,7 @@ mod redactions;
 mod room_creation;
 mod room_events;
 mod room_latest_message;
+mod room_lookup;
 mod room_media_history;
 mod room_members;
 mod room_power_levels;

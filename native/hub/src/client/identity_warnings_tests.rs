@@ -471,7 +471,7 @@ async fn only_chat_views_follow_a_room_and_the_last_one_closing_stops_it() {
     let _setup = Setup::new().await;
     let target = TimelineTarget::room(ROOM);
 
-    assert!(ensure_room_timeline(ROOM).await.is_some());
+    assert!(ensure_room_timeline(ROOM).await.is_ok());
     assert!(!is_followed_for_tests(ROOM));
 
     for _ in 0..2 {
@@ -485,7 +485,7 @@ async fn only_chat_views_follow_a_room_and_the_last_one_closing_stops_it() {
     close_timeline(target).await;
     assert!(!is_followed_for_tests(ROOM));
     // The main timeline itself stays cached for the room list.
-    assert!(ensure_room_timeline(ROOM).await.is_some());
+    assert!(ensure_room_timeline(ROOM).await.is_ok());
     assert!(!is_followed_for_tests(ROOM));
     replace_client_for_tests(None).await;
 }

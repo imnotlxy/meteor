@@ -1,5 +1,6 @@
 //! Building an SDK timeline and mirroring it into the published snapshot.
 
+use super::super::room_lookup::known_room;
 use super::{
     RoomTimelineState, ShownMessages, TimelineTarget,
     decryption::{download_missing_room_keys, timeline_items_to_unable_to_decrypt_session_ids},
@@ -76,18 +77,14 @@ pub(super) async fn build_timeline(
     target: TimelineTarget<'_>,
     internal_id_prefix: Option<String>,
 ) -> HubResult<BuiltTimeline> {
-    let room_id = matrix_sdk::ruma::RoomId::parse(target.room_id)
-        .map_err(|error| HubError::sdk("Invalid room id", &error))?;
-    let room = client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let room = known_room(client, target.room_id)?;
     let mut builder = matrix_sdk_ui::timeline::RoomExt::timeline_builder(&room)
         .with_focus(target.focus()?)
         .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents);
     if let Some(prefix) = internal_id_prefix {
         builder = builder.with_internal_id_prefix(prefix);
     }
-    BuiltTimeline::build(&room_id, builder)
+    BuiltTimeline::build(room.room_id(), builder)
         .await
         .map_err(|error| HubError::sdk("Could not load the timeline", &error))
 }

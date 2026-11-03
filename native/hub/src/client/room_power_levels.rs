@@ -1,13 +1,13 @@
 //! The power level each room action needs, and changing those thresholds as
 //! far as the current user's own level allows.
 
+use super::room_lookup::joined_room;
 use super::{
     room_members::{
         POWER_LEVEL_WRITES, forbidden, power_level_data, power_levels_of, room_lock,
         server_power_levels,
     },
     room_profile::wait_for_state_echo,
-    rooms::joined_room,
     session::{check_issuing_session, current_client},
 };
 use crate::dto::{PowerLevelActionData, PowerLevelThresholdData, RoomPowerLevelSettingsData};
@@ -197,7 +197,7 @@ pub(super) fn power_level_settings(
 
 pub async fn room_power_level_settings(room_id: &str) -> HubResult<RoomPowerLevelSettingsData> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "view its permissions")?;
+    let room = joined_room(&client, room_id)?;
     Ok(power_level_settings(
         &room.power_levels_or_default().await,
         room.own_user_id(),
@@ -210,7 +210,7 @@ pub async fn set_room_power_level_threshold(
     level: i64,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "change its permissions")?;
+    let room = joined_room(&client, room_id)?;
     change_threshold(&room, action, level).await
 }
 

@@ -1,5 +1,6 @@
 //! Matrix media downloads and local attachment persistence.
 
+use super::room_lookup::known_room;
 use super::session::current_client;
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
@@ -22,11 +23,7 @@ pub async fn get_room_avatar(
     height: u32,
 ) -> HubResult<Option<Vec<u8>>> {
     let client = current_client().await?;
-    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id_parsed)
-        .ok_or_else(|| "Room not found".to_string())?;
+    known_room(&client, room_id)?;
 
     get_avatar_media(&client, avatar_url, width, height).await
 }
@@ -123,11 +120,7 @@ pub async fn get_message_image(
     original: bool,
 ) -> HubResult<Option<Vec<u8>>> {
     let client = current_client().await?;
-    let room_id_parsed = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id_parsed)
-        .ok_or_else(|| "Room not found".to_string())?;
+    known_room(&client, room_id)?;
 
     let source = serde_json::from_str::<MediaSource>(image_source)
         .map_err(|error| HubError::invalid(format!("Invalid image source: {error}")))?;

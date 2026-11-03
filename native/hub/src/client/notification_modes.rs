@@ -2,6 +2,7 @@
 //! homeserver's pushes and unread counts follow the same setting as local
 //! notifications and it carries over to the user's other clients.
 
+use super::room_lookup::joined_room;
 use super::session_tasks::SessionTasks;
 use super::{
     rooms::{push_room_summary_update, request_room_list_refresh},
@@ -10,7 +11,7 @@ use super::{
 use crate::dto::RoomNotificationModeData;
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
-    Client, Room, RoomState,
+    Client, Room,
     notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode},
 };
 use once_cell::sync::Lazy;
@@ -123,14 +124,7 @@ pub async fn set_room_notification_mode(
     mode: RoomNotificationModeData,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let parsed_room_id = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = client
-        .get_room(&parsed_room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
-    if !matches!(room.state(), RoomState::Joined) {
-        return Err(HubError::invalid("Room is not in joined state"));
-    }
+    let room = joined_room(&client, room_id)?;
 
     let settings = session_notification_settings(&client).await;
     settings

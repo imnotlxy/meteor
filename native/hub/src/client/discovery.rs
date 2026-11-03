@@ -1,5 +1,6 @@
 //! Public room discovery and direct-chat user lookup.
 
+use super::room_lookup::known_room;
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     Client, RoomState,
@@ -286,11 +287,7 @@ pub(super) fn is_join_refusal(error: &matrix_sdk::Error) -> bool {
 /// Withdraws a pending request to join, which leaves the room.
 pub async fn retract_knock(room_id: &str) -> HubResult<()> {
     let client = current_client().await?;
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let room = known_room(&client, room_id)?;
     if room.state() != RoomState::Knocked {
         return Err(HubError::invalid("There is no pending request to join"));
     }

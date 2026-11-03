@@ -2,10 +2,10 @@
 //! lifting bans and changing power levels, each only as far as the current
 //! user's power level allows.
 
+use super::room_lookup::joined_room;
 use super::{
     identity_warnings::stored_identity_status,
     room_profile::wait_for_state_echo,
-    rooms::joined_room,
     session::{check_issuing_session, current_client},
 };
 use crate::dto::{
@@ -106,7 +106,7 @@ pub(super) fn power_level_data(level: UserPowerLevel) -> Option<i64> {
 
 pub async fn get_room_members(room_id: &str) -> HubResult<RoomMembersData> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "view members")?;
+    let room = joined_room(&client, room_id)?;
     room_members(&room).await
 }
 
@@ -231,7 +231,7 @@ pub async fn kick_room_member(
     reason: Option<String>,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "remove members")?;
+    let room = joined_room(&client, room_id)?;
     kick_member(&room, &parse_user_id(user_id)?, reason).await
 }
 
@@ -241,13 +241,13 @@ pub async fn ban_room_member(
     reason: Option<String>,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "ban members")?;
+    let room = joined_room(&client, room_id)?;
     ban_member(&room, &parse_user_id(user_id)?, reason).await
 }
 
 pub async fn unban_room_member(room_id: &str, user_id: &str) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "unban members")?;
+    let room = joined_room(&client, room_id)?;
     unban_member(&room, &parse_user_id(user_id)?).await
 }
 
@@ -257,7 +257,7 @@ pub async fn set_room_member_power_level(
     power_level: i64,
 ) -> HubResult<()> {
     let client = current_client().await?;
-    let room = joined_room(&client, room_id, "change member roles")?;
+    let room = joined_room(&client, room_id)?;
     change_power_level(&room, &parse_user_id(user_id)?, power_level).await
 }
 

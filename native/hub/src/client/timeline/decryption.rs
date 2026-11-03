@@ -89,9 +89,7 @@ async fn retry_active_timeline_decryption_once() {
 /// then retries decrypting them. The outcome is reported through the
 /// `room_key_download` event, not the result.
 pub async fn retry_room_decryption(room_id: &str) -> HubResult<()> {
-    let room_timeline = ensure_room_timeline(room_id)
-        .await
-        .ok_or_else(|| HubError::not_found("Room timeline is not available"))?;
+    let room_timeline = ensure_room_timeline(room_id).await?;
     download_missing_room_keys(&room_timeline).await;
     Ok(())
 }

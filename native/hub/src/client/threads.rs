@@ -1,5 +1,6 @@
 //! Paginated list of a room's threads, backed by the SDK's `ThreadListService`.
 
+use super::room_lookup::known_room;
 use super::{
     message_content::{MediaPreviewHints, room_preview_from_msgtype},
     session::current_client,
@@ -13,7 +14,7 @@ use matrix_sdk::{
     deserialized_responses::TimelineEvent,
     room::{IncludeRelations, RelationsOptions},
     ruma::{
-        OwnedEventId, RoomId,
+        OwnedEventId,
         api::Direction,
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
@@ -49,7 +50,7 @@ struct RoomThreadList {
 /// Returns the room's threads in the homeserver's order (by latest activity
 /// per the spec). Without `load_more` the list is reloaded from the start.
 pub async fn room_threads(room_id: &str, load_more: bool) -> HubResult<RoomThreadsPageData> {
-    let room = joined_room(room_id).await?;
+    let room = known_room(&*current_client().await?, room_id)?;
     let thread_list = room_thread_list(&room).await;
     let (items, end_reached) = {
         let _request = thread_list.requests.lock().await;
@@ -82,7 +83,7 @@ pub async fn thread_latest_reply(
     room_id: &str,
     thread_root_event_id: &str,
 ) -> HubResult<Option<ThreadEventPreviewData>> {
-    let room = joined_room(room_id).await?;
+    let room = known_room(&*current_client().await?, room_id)?;
     let root_event_id = OwnedEventId::try_from(thread_root_event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
     Ok(fetch_latest_reply(&room, &root_event_id).await)
@@ -90,15 +91,6 @@ pub async fn thread_latest_reply(
 
 pub(super) async fn clear_thread_lists() {
     THREAD_LISTS.write().await.clear();
-}
-
-async fn joined_room(room_id: &str) -> HubResult<Room> {
-    let client = current_client().await?;
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room is not available"))
 }
 
 async fn room_thread_list(room: &Room) -> Arc<RoomThreadList> {

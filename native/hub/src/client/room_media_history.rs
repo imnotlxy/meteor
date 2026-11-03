@@ -2,6 +2,7 @@
 //! independently of the live timeline, and keeps only image and video
 //! messages.
 
+use super::room_lookup::known_room;
 use super::{
     blurhash::media_blurhash,
     message_content::{media_source_json, visual_media},
@@ -13,7 +14,7 @@ use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     room::MessagesOptions,
     ruma::{
-        RoomId, UInt,
+        UInt,
         api::client::filter::RoomEventFilter,
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
@@ -36,12 +37,7 @@ pub async fn load_room_media_history(
     from: Option<&str>,
     limit: u32,
 ) -> HubResult<RoomMediaHistoryPageData> {
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = current_client()
-        .await?
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let room = known_room(&*current_client().await?, room_id)?;
     let limit = limit.clamp(1, 100) as usize;
 
     let mut items = Vec::new();

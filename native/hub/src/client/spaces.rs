@@ -2,6 +2,7 @@
 //! list, per-space `/hierarchy` room lists, creating spaces, adding rooms to
 //! them, joining children and leaving a space together with its rooms.
 
+use super::room_lookup::{known_room, parse_room_id};
 use super::{
     discovery::is_join_refusal,
     room_creation::{avatar_mime, directory_visibility, normalize_alias_localpart, room_preset},
@@ -390,9 +391,7 @@ async fn add_rooms_to_space_with(
     space_id: &str,
     room_ids: Vec<String>,
 ) -> HubResult<AddRoomsToSpaceData> {
-    let space = client
-        .get_room(&parse_room_id(space_id)?)
-        .ok_or_else(|| HubError::not_found("Space not found"))?;
+    let space = known_room(client, space_id)?;
 
     let mut first_error: Option<HubError> = None;
     let mut added_room_ids = Vec::new();
@@ -420,9 +419,7 @@ async fn add_rooms_to_space_with(
 }
 
 async fn add_existing_child(client: &Client, space: &Room, child_id: &RoomId) -> HubResult<()> {
-    let child = client
-        .get_room(child_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let child = known_room(client, child_id.as_str())?;
     space
         .send_state_event_for_key(
             child_id,
@@ -480,9 +477,7 @@ pub(super) async fn add_created_room_to_space(
     space_id: &RoomId,
     child_id: &RoomId,
 ) -> HubResult<()> {
-    let space = client
-        .get_room(space_id)
-        .ok_or_else(|| HubError::not_found("Space not found"))?;
+    let space = known_room(client, space_id.as_str())?;
     space
         .send_state_event_for_key(child_id, SpaceChildEventContent::new(own_server(client)?))
         .await
@@ -615,10 +610,6 @@ fn rooms_to_leave(space_id: &str, selected_room_ids: Vec<String>) -> HashSet<Str
     let mut room_ids = selected_room_ids.into_iter().collect::<HashSet<_>>();
     room_ids.insert(space_id.to_owned());
     room_ids
-}
-
-fn parse_room_id(room_id: &str) -> HubResult<matrix_sdk::ruma::OwnedRoomId> {
-    RoomId::parse(room_id).map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
 }
 
 fn space_room_data(room: &SpaceRoom) -> SpaceRoomData {

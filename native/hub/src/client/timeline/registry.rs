@@ -223,9 +223,9 @@ pub async fn open_room_timeline(target: TimelineTarget<'_>) -> HubResult<()> {
         subscribe_to_room(room_id).await;
     }
     if !target.is_live_main() {
-        return try_ensure_timeline(target).await.map(|_| ());
+        return ensure_timeline(target).await.map(|_| ());
     }
-    let opened = try_ensure_timeline(target).await.map(|_| ());
+    let opened = ensure_timeline(target).await.map(|_| ());
     evict_stale_main_timelines().await;
     opened
 }
@@ -241,7 +241,7 @@ pub async fn open_focused_timeline(target: TimelineTarget<'_>) -> HubResult<Focu
     let Some(focused_event_id) = target.focused_event_id else {
         return Err(HubError::invalid("No event to focus on"));
     };
-    let room_timeline = try_ensure_timeline(target).await?;
+    let room_timeline = ensure_timeline(target).await?;
     if target.thread_root_event_id.is_some() || !room_timeline.timeline.is_threaded() {
         return Ok(FocusedTimelineData::default());
     }
@@ -274,20 +274,14 @@ pub async fn open_focused_timeline(target: TimelineTarget<'_>) -> HubResult<Focu
 
 pub(in crate::client) async fn ensure_room_timeline(
     room_id: &str,
-) -> Option<Arc<RoomTimelineState>> {
+) -> HubResult<Arc<RoomTimelineState>> {
     ensure_timeline(TimelineTarget::room(room_id)).await
-}
-
-pub(in crate::client) async fn ensure_timeline(
-    target: TimelineTarget<'_>,
-) -> Option<Arc<RoomTimelineState>> {
-    try_ensure_timeline(target).await.ok()
 }
 
 /// The cached timeline of `target`, or a newly built one, bound to the client
 /// of the running command's session: a timeline of another session is never
 /// handed out, so nothing sent through it can go out as another account.
-pub(in crate::client) async fn try_ensure_timeline(
+pub(in crate::client) async fn ensure_timeline(
     target: TimelineTarget<'_>,
 ) -> HubResult<Arc<RoomTimelineState>> {
     let client = current_client().await?;
@@ -510,7 +504,7 @@ mod tests {
 
         remove_room_timeline(RECORDED_ROOM_ID).await;
         replace_client_for_tests(None).await;
-        let Some(handed_out) = handed_out else {
+        let Ok(handed_out) = handed_out else {
             panic!("no timeline was handed out");
         };
         assert!(is_bound_to(&handed_out, &next));

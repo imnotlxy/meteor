@@ -6,6 +6,7 @@
 //! XDG document portal handed out grants access to that one file, not to a
 //! folder that could hold a temporary sibling.
 
+use super::room_lookup::known_room;
 use super::{
     session::{app_data_dir, current_client},
     session_validity::{SessionValidity, classify_refresh_error},
@@ -18,7 +19,7 @@ use matrix_sdk::{
     encryption::MediaEncryptionInfo,
     reqwest::{Response, StatusCode},
     ruma::{
-        OwnedMxcUri, RoomId,
+        OwnedMxcUri,
         api::{
             Metadata, client::authenticated_media::get_content, error::ErrorKind as ApiErrorKind,
         },
@@ -75,11 +76,7 @@ pub async fn start_file_download(
     declared_size: Option<u64>,
 ) -> HubResult<String> {
     let client = current_client().await?;
-    let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    client
-        .get_room(&room_id)
-        .ok_or_else(|| HubError::not_found("Room not found"))?;
+    let room_id = known_room(&client, room_id)?.room_id().to_owned();
     let source = serde_json::from_str::<MediaSource>(&media_source)
         .map_err(|error| HubError::invalid(format!("Invalid file source: {error}")))?;
     if destination_path.is_empty() {

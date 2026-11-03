@@ -6,6 +6,7 @@
 //! fetches, decrypts and keeps edits of the pinned events up to date. Until it
 //! has loaded an event, the copy in the room's live timeline stands in.
 
+use super::room_lookup::known_room;
 use super::{
     session::current_client,
     timeline::ShownMessages,
@@ -51,9 +52,7 @@ pub async fn unpin_room_message(room_id: &str, event_id: &str) -> HubResult<()> 
 }
 
 pub async fn room_pinned_messages(room_id: &str) -> HubResult<PinnedMessagesData> {
-    let room_timeline = ensure_room_timeline(room_id)
-        .await
-        .ok_or_else(|| "Room timeline is not available".to_owned())?;
+    let room_timeline = ensure_room_timeline(room_id).await?;
     let cached = room_timeline.pinned_messages.read().await.clone();
     match cached {
         Some(pinned_messages) => Ok(pinned_messages),
@@ -73,11 +72,7 @@ async fn pinnable_room_event(
     event_id: &str,
 ) -> HubResult<(Room, matrix_sdk::ruma::OwnedEventId)> {
     let client = current_client().await?;
-    let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-    let room = client
-        .get_room(&room_id)
-        .ok_or_else(|| "Room not found".to_owned())?;
+    let room = known_room(&client, room_id)?;
     let event_id = EventId::parse(event_id)
         .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
     if !room_message_permissions(&room).await.can_pin {
