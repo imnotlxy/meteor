@@ -97,7 +97,14 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   void focusComposer();
   void _openThread(String rootEventId, {String? jumpToEventId});
   void _requestRoomMembersForReadReceipts();
-  void _markLatestLoadedMessageAsRead();
+
+  /// Where the snapshot just applied opens the room, if not at the newest
+  /// message; see [_ChatRoomReadingPosition].
+  _PendingJump? _readingStartJump();
+  void _onLiveTimelineOpened();
+  void _onReadingStartPlaced();
+  void _settleReadingStartByUser();
+  void _reportReadingProgress();
 
   Future<void> _openMessageSearch() async {
     final message = await Navigator.of(context).push<ChatMessage>(
@@ -197,6 +204,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   /// loaded together with its surroundings into a focused timeline: a single
   /// `/context` request however old the message is.
   void _jumpToEvent(String eventId) {
+    _settleReadingStartByUser();
     _focusRequestGeneration++;
     if (_hasMessageWithEventId(eventId)) {
       _scrollToJump(_PendingJump.event(eventId));
@@ -280,6 +288,22 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
         return;
       }
 
+      final list = _messageListKey.currentState;
+      final restoring = jump.restoring;
+      if (list != null && (restoring != null || jump.isUnreadStart)) {
+        _pendingJump = null;
+        final placed = restoring != null
+            ? list.restoreReadingPosition(restoring)
+            : list.revealUnreadStart(message.id);
+        unawaited(
+          placed.then((_) {
+            if (mounted) {
+              _onReadingStartPlaced();
+            }
+          }),
+        );
+        return;
+      }
       final didScroll =
           _messageListKey.currentState?.scrollToMessage(
             message.id,
@@ -329,6 +353,9 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
           if (mounted && identical(timeline, _timeline)) {
             _refreshMessagesFromSnapshot();
           }
+          if (mounted && identical(timeline, _liveTimeline)) {
+            _onLiveTimelineOpened();
+          }
         },
         onError: (Object error) {
           if (mounted && identical(timeline, _liveTimeline)) {
@@ -372,7 +399,7 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     }
   }
 
-  void _showFocusedTimeline(ChatTimelineSource timeline, _PendingJump jump) {
+  void _showFocusedTimeline(ChatTimelineSource timeline, _PendingJump? jump) {
     _detachFocusedTimeline();
     _focusedTimeline = timeline;
     _focusedTimelineChangesSubscription = timeline.changes.listen((_) {
@@ -568,21 +595,25 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       }
       _isLoading = false;
     });
+    final readingStartJump = _readingStartJump();
+    if (readingStartJump != null) {
+      _pendingJump = readingStartJump;
+    }
     _selection.syncWith(messages);
     _resolveDraftTargetFromTimeline();
     _requestRoomMembersForReadReceipts();
-    _markLatestLoadedMessageAsRead();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      if (shouldJumpToBottom) {
+      if (shouldJumpToBottom && readingStartJump == null) {
         _jumpToBottom();
       }
       _scrollToPendingJump();
       _pagination
         ..loadPreviousMessagesIfNeeded()
         ..onFocusedTimelineScroll();
+      _reportReadingProgress();
     });
   }
 

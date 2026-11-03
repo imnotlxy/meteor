@@ -174,7 +174,11 @@ void main() {
     newerPagesGate = null;
   });
 
-  tearDown(() => MeteorNative.instanceForTesting = null);
+  tearDown(() {
+    MeteorNative.instanceForTesting = null;
+    // Each test opens the room anew, not where the previous one left it.
+    clearChatRoomCaches();
+  });
 
   ChatTimelineSource timelineFactory(
     String roomId, {

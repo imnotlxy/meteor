@@ -143,6 +143,7 @@ part 'pinned_messages_page.dart';
 part 'room_media_page.dart';
 part 'timeline_pagination.dart';
 part 'chat_room_timeline.dart';
+part 'chat_room_reading_position.dart';
 part 'chat_room_composer.dart';
 part 'chat_room_voice_recording.dart';
 part 'chat_room_attachments.dart';
@@ -157,6 +158,7 @@ void clearChatRoomCaches() {
   _SpoilerReveals.instance.clear();
   _ImagePackStore.instance.clear();
   _ThreadLatestReply.clearCache();
+  _ReadingPositions.clear();
 }
 
 TextStyle _scaledChatTextStyle(TextStyle style, double fontScale) {
@@ -277,12 +279,35 @@ class _PendingJump {
   /// animate from.
   final bool animate;
 
+  /// Set to put the viewport back there instead of showing the message.
+  final _ReadingPosition? restoring;
+
+  /// Places the message at the top of the viewport, unhighlighted, instead
+  /// of showing it off.
+  final bool isUnreadStart;
+
   const _PendingJump.event(String this.eventId, {this.animate = true})
-    : messageId = null;
+    : messageId = null,
+      restoring = null,
+      isUnreadStart = false;
 
   const _PendingJump.message(String this.messageId)
     : eventId = null,
-      animate = true;
+      animate = true,
+      restoring = null,
+      isUnreadStart = false;
+
+  const _PendingJump.unreadStart(String this.messageId)
+    : eventId = null,
+      animate = false,
+      restoring = null,
+      isUnreadStart = true;
+
+  _PendingJump.restore(_ReadingPosition this.restoring)
+    : eventId = null,
+      messageId = restoring.messageId,
+      animate = false,
+      isUnreadStart = false;
 
   bool matches(ChatMessage message) =>
       eventId != null ? message.eventId == eventId : message.id == messageId;
@@ -318,7 +343,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         _ChatRoomComposer,
         _ChatRoomAttachments,
         _ChatRoomMessageActions,
-        _ChatRoomTimelineView
+        _ChatRoomTimelineView,
+        _ChatRoomReadingPosition
     implements ChatRoomShortcutTarget, ChatRoomLinkTarget {
   static const double _threadSidePaneMinRoomWidth = 820;
 
@@ -363,7 +389,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   bool _hasTypingUsersUpdate = false;
   @override
   late TypingNoticeSender _typingNotices;
-  String? _lastReadReceiptMessageId;
 
   /// The latest incomplete key backup download, or `null` once dismissed.
   RoomKeyDownload? _keyDownload;
@@ -439,6 +464,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _typingNotices = TypingNoticeSender(widget.roomId);
     unawaited(_loadTypingUsers());
     _drafts = _attachDrafts();
+    _initReadingStart();
     _attachTimeline();
     if (widget.initialJumpEventId case final eventId?) {
       _jumpToEvent(eventId);
@@ -680,41 +706,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       onInvoke: () => unawaited(showShortcutsHelpDialog(context)),
     ),
   };
-
-  @override
-  void _markLatestLoadedMessageAsRead() {
-    // Read receipts are only tracked for the main timeline; in-thread
-    // replies do not count towards the room's unread state. A focused
-    // timeline usually stops well before the latest message.
-    if (_isThread || _isFocused || _messages.isEmpty) {
-      return;
-    }
-
-    final latestMessageId = _messages.last.id;
-    if (_lastReadReceiptMessageId == latestMessageId) {
-      return;
-    }
-
-    _lastReadReceiptMessageId = latestMessageId;
-    unawaited(_sendReadReceipt(widget.roomId));
-  }
-
-  /// A failed receipt is not retried here: the hub remembers it and resends
-  /// it once sync recovers, so the latest message stays marked as attempted.
-  Future<void> _sendReadReceipt(String roomId) async {
-    try {
-      await Hub.markRoomAsRead(roomId);
-    } on HubException catch (error) {
-      if (mounted && roomId == widget.roomId) {
-        showHubErrorSnackBar(
-          context,
-          context.l10n.chatRoomMarkAsReadFailed,
-          error,
-          kind: ErrorVisibility.background,
-        );
-      }
-    }
-  }
 
   void _onRoomKeyDownload(RoomKeyDownload result) {
     if (!mounted || result.roomId != widget.roomId) {
@@ -1013,41 +1004,49 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                     ? const Center(child: CircularProgressIndicator())
                     : Stack(
                         children: [
-                          _MessageList(
-                            key: _messageListKey,
-                            messages: _messages,
-                            replyTargets: _timelineMessages,
-                            extentRevision: _messageExtentRevision,
-                            messageRevision: _messageDataRevision,
-                            readReceiptsByMessageId: _readReceiptsByMessageId(),
-                            typingUsers: _typingUsers,
-                            scrollController: _scrollController,
-                            history: (
-                              isLoading: _pagination.isLoadingPreviousMessages,
-                              hasMore: _pagination.hasMorePreviousMessages,
-                              hasFailed:
-                                  _pagination.hasPreviousMessagesLoadFailed,
-                              onRetry: _pagination.retryPreviousMessages,
-                              onOpenPredecessor: switch (_predecessor) {
-                                final predecessor? when !_isThread =>
-                                  () => _openPredecessor(predecessor),
-                                _ => null,
-                              },
+                          NotificationListener<ScrollNotification>(
+                            onNotification: _handleReadingScroll,
+                            child: _MessageList(
+                              key: _messageListKey,
+                              unreadDividerMessageId: _unreadDividerMessageId,
+                              messages: _messages,
+                              replyTargets: _timelineMessages,
+                              extentRevision: _messageExtentRevision,
+                              messageRevision: _messageDataRevision,
+                              readReceiptsByMessageId:
+                                  _readReceiptsByMessageId(),
+                              typingUsers: _typingUsers,
+                              scrollController: _scrollController,
+                              history: (
+                                isLoading:
+                                    _pagination.isLoadingPreviousMessages,
+                                hasMore: _pagination.hasMorePreviousMessages,
+                                hasFailed:
+                                    _pagination.hasPreviousMessagesLoadFailed,
+                                onRetry: _pagination.retryPreviousMessages,
+                                onOpenPredecessor: switch (_predecessor) {
+                                  final predecessor? when !_isThread =>
+                                    () => _openPredecessor(predecessor),
+                                  _ => null,
+                                },
+                              ),
+                              rowInputs: (
+                                roomId: widget.roomId,
+                                threadRootEventId: widget.threadRootEventId,
+                                focusedEventId:
+                                    _focusedTimeline?.focusedEventId,
+                                chatFontScale: chatFontScale,
+                                timelineGeneration: _timelineGeneration,
+                                interactionRevision:
+                                    _messageInteractionRevision,
+                                selection: _selection,
+                                dissolveCaptures: _animateMessageDeletion
+                                    ? _dissolveCaptures
+                                    : null,
+                                actions: _messageRowActions,
+                              ),
+                              dissolvingMessages: _dissolvingMessages,
                             ),
-                            rowInputs: (
-                              roomId: widget.roomId,
-                              threadRootEventId: widget.threadRootEventId,
-                              focusedEventId: _focusedTimeline?.focusedEventId,
-                              chatFontScale: chatFontScale,
-                              timelineGeneration: _timelineGeneration,
-                              interactionRevision: _messageInteractionRevision,
-                              selection: _selection,
-                              dissolveCaptures: _animateMessageDeletion
-                                  ? _dissolveCaptures
-                                  : null,
-                              actions: _messageRowActions,
-                            ),
-                            dissolvingMessages: _dissolvingMessages,
                           ),
                           PositionedDirectional(
                             end: 16,
