@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:meteor/models/sync_state.dart';
-import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/sync_recovery.dart';
 
 /// Throttles automatic pagination after failures.
 ///
@@ -49,16 +49,8 @@ class HistoryPaginationBackoff {
 /// buttons has no other way to retry at once.
 StreamSubscription<SyncStatus> resetBackoffsOnSyncRecovery(
   List<HistoryPaginationBackoff> backoffs,
-) {
-  SyncState? lastState;
-  return HubEvents.syncState.listen((status) {
-    final recovered =
-        status.state == SyncState.idle && lastState != SyncState.idle;
-    lastState = status.state;
-    if (recovered) {
-      for (final backoff in backoffs) {
-        backoff.reset();
-      }
-    }
-  });
-}
+) => listenForSyncRecovery(() {
+  for (final backoff in backoffs) {
+    backoff.reset();
+  }
+});

@@ -1,5 +1,3 @@
-import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +9,7 @@ import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
 
 ChatMessage _result(int index) => ChatMessage(
@@ -20,32 +19,6 @@ ChatMessage _result(int index) => ChatMessage(
   body: 'meteor result $index',
   timestamp: DateTime(2026, 10, 30).subtract(Duration(hours: index)),
 );
-
-/// Delivers sync state events; the page sends no commands through it.
-class _SyncEventsNative extends MeteorNative {
-  _SyncEventsNative() : super.forTesting();
-
-  final _events = StreamController<NativeEvent>.broadcast();
-
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emitSyncState(String state) {
-    _events.add(NativeEvent(name: 'sync_state', payload: {'state': state}));
-  }
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-  ]) async => const NativeCommandResult(
-    ok: false,
-    error: 'not faked',
-    json: null,
-    bytes: null,
-  );
-}
 
 Future<int Function()> _pumpSearchWithFailingNextPage(
   WidgetTester tester,
@@ -95,7 +68,7 @@ void main() {
   testWidgets('sync recovering lets the next scroll request a failed page', (
     tester,
   ) async {
-    final native = _SyncEventsNative();
+    final native = SyncEventsNative();
     MeteorNative.instanceForTesting = native;
     addTearDown(() => MeteorNative.instanceForTesting = null);
     final nextPageRequests = await _pumpSearchWithFailingNextPage(tester);
@@ -119,7 +92,7 @@ void main() {
 
   testWidgets('a failed next page is not requested again on every scroll, '
       'but at once on retry', (tester) async {
-    MeteorNative.instanceForTesting = _SyncEventsNative();
+    MeteorNative.instanceForTesting = SyncEventsNative();
     addTearDown(() => MeteorNative.instanceForTesting = null);
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1;

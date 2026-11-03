@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,18 @@ class SilentNative extends MeteorNative {
     json: null,
     bytes: null,
   );
+}
+
+/// A [SilentNative] that delivers the sync states a test emits.
+class SyncEventsNative extends SilentNative {
+  final _events = StreamController<NativeEvent>.broadcast();
+
+  @override
+  Stream<NativeEvent> get events => _events.stream;
+
+  void emitSyncState(String state) {
+    _events.add(NativeEvent(name: 'sync_state', payload: {'state': state}));
+  }
 }
 
 /// Installs a [SilentNative] around each test of the enclosing group.
