@@ -41,6 +41,7 @@ import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
+import 'package:meteor/pages/chat_room/history_slots.dart';
 import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';

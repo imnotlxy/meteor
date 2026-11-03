@@ -108,6 +108,8 @@ class _MessageList extends StatefulWidget {
 }
 
 class _MessageListState extends State<_MessageList> {
+  HistorySlots get _slots => HistorySlots(widget.messages.length);
+
   static const int _preloadedScreensCount = 4;
   static const int _maxNewItemsPerFrame = 8;
   static const double _viewportMaterializedCacheScreens = 1;
@@ -257,7 +259,7 @@ class _MessageListState extends State<_MessageList> {
     if (messageIndex < 0 || !widget.scrollController.hasClients) {
       return false;
     }
-    final viewportIndex = widget.messages.length - messageIndex + 1;
+    final viewportIndex = _slots.slotOfMessage(messageIndex);
     final pixels = widget.scrollController.position.pixels;
     return _geometry.offsetOf(viewportIndex + 1) > pixels &&
         _geometry.offsetOf(viewportIndex) < pixels + _effectiveViewportHeight;
@@ -273,7 +275,7 @@ class _MessageListState extends State<_MessageList> {
     if (messageIndex < 0) {
       return null;
     }
-    final viewportIndex = widget.messages.length - messageIndex + 1;
+    final viewportIndex = _slots.slotOfMessage(messageIndex);
     final viewportHeight = _effectiveViewportHeight;
     final itemStart = _geometry.offsetOf(viewportIndex);
     final itemEnd = _geometry.offsetOf(viewportIndex + 1);
@@ -400,8 +402,7 @@ class _MessageListState extends State<_MessageList> {
         return;
       }
 
-      final viewportIndex = widget.messages.length - messageIndex + 1;
-      _geometry.invalidateMeasuredExtent(viewportIndex);
+      _geometry.invalidateMeasuredExtent(_slots.slotOfMessage(messageIndex));
       _geometry.requestWindowRefresh();
       _scheduleViewportMaintenance();
       _itemCache.remove(ValueKey('history-message-${message.id}'));
@@ -436,7 +437,6 @@ class _MessageListState extends State<_MessageList> {
           context,
           widget.chatFontScale,
         );
-        final itemCount = _itemCount();
         final dataToken = Object.hash(
           widget.extentRevision,
           _readReceiptLayoutFingerprint(),
@@ -446,7 +446,7 @@ class _MessageListState extends State<_MessageList> {
         final bottomAnchor = messagesChanged ? _captureBottomAnchor() : null;
         _syncStableNewestMessageCount(messagesChanged);
         _geometry.configure(
-          itemCount: itemCount,
+          itemCount: _slots.count,
           resetToken: _extentEstimator.layoutFingerprint,
           dataToken: dataToken,
           estimateToken: Object.hash(
@@ -456,8 +456,8 @@ class _MessageListState extends State<_MessageList> {
             widget.onOpenPredecessor != null,
             widget.typingUsers.length,
           ),
-          // Bottom padding and typing rows precede the newest message.
-          stableItemCount: _stableNewestMessageCount + 2,
+          stableItemCount:
+              HistorySlots.newestMessage + _stableNewestMessageCount,
           estimateExtent: (index) =>
               _estimateExtentForIndex(index, showHistoryStatus),
           previousIndexOf: _previousViewportIndexOf,
@@ -500,10 +500,13 @@ class _MessageListState extends State<_MessageList> {
         (widget.focusedEventId == null && offset.pixels <= 0.5)) {
       return null;
     }
-    // Viewport indices 0 and 1 are the bottom padding and typing rows.
-    final viewportIndex = math.max(_geometry.indexAtOffset(offset.pixels), 2);
-    final messageIndex = previous.length - viewportIndex + 1;
-    if (messageIndex < 0 || messageIndex >= previous.length) {
+    final viewportIndex = math.max(
+      _geometry.indexAtOffset(offset.pixels),
+      HistorySlots.newestMessage,
+    );
+    final messageIndex = HistorySlots(previous.length)
+        .messageIndexAt(viewportIndex);
+    if (messageIndex == null) {
       return null;
     }
     return _BottomAnchor(
@@ -532,7 +535,7 @@ class _MessageListState extends State<_MessageList> {
     if (messageIndex < 0) {
       return;
     }
-    final viewportIndex = messages.length - messageIndex + 1;
+    final viewportIndex = _slots.slotOfMessage(messageIndex);
     final correction = _geometry.offsetOf(viewportIndex) - anchor.offset;
     if (correction <= 0.5) {
       return;
@@ -581,19 +584,21 @@ class _MessageListState extends State<_MessageList> {
   /// is new or its content changed and must be measured again.
   int? _previousViewportIndexOf(int index) {
     final previousMessages = _geometryMessagesSnapshot;
-    if (index == 0 || index == 1) {
-      return index;
-    }
-    if (index == _historyIndex()) {
-      return previousMessages.length + 2;
-    }
-    if (index == _topPaddingIndex()) {
-      return previousMessages.length + 3;
-    }
-
-    final messageIndex = widget.messages.length - index + 1;
-    if (messageIndex < 0 || messageIndex >= widget.messages.length) {
-      return null;
+    final previousSlots = HistorySlots(previousMessages.length);
+    final int messageIndex;
+    switch (_slots.kindOf(index)) {
+      case HistorySlotKind.bottomPadding || HistorySlotKind.typing:
+        return index;
+      case HistorySlotKind.pagination:
+        return previousSlots.pagination;
+      case HistorySlotKind.topPadding:
+        return previousSlots.topPadding;
+      case HistorySlotKind.message:
+        final shownIndex = _slots.messageIndexAt(index);
+        if (shownIndex == null) {
+          return null;
+        }
+        messageIndex = shownIndex;
     }
     final messages = widget.messages;
     final message = messages[messageIndex];
@@ -620,7 +625,7 @@ class _MessageListState extends State<_MessageList> {
     if (receiptCount != (_geometryReadReceiptCounts[message.id] ?? 0)) {
       return null;
     }
-    return previousMessages.length - previousMessageIndex + 1;
+    return previousSlots.slotOfMessage(previousMessageIndex);
   }
 
   static ChatMessage? _messageAt(List<ChatMessage> messages, int index) {
@@ -913,19 +918,13 @@ class _MessageListState extends State<_MessageList> {
     if (message != null) {
       return ValueKey('history-message-${message.id}');
     }
-    if (index == 0) {
-      return const ValueKey('history-bottom-padding');
-    }
-    if (index == 1) {
-      return const ValueKey('history-typing');
-    }
-    if (index == _historyIndex()) {
-      return const ValueKey('history-pagination');
-    }
-    if (index == _topPaddingIndex()) {
-      return const ValueKey('history-top-padding');
-    }
-    return ValueKey('history-item-$index');
+    return switch (_slots.kindOf(index)) {
+      HistorySlotKind.bottomPadding => const ValueKey('history-bottom-padding'),
+      HistorySlotKind.typing => const ValueKey('history-typing'),
+      HistorySlotKind.pagination => const ValueKey('history-pagination'),
+      HistorySlotKind.topPadding => const ValueKey('history-top-padding'),
+      HistorySlotKind.message => ValueKey('history-item-$index'),
+    };
   }
 
   void _scheduleViewportMaintenance() {
@@ -1076,42 +1075,27 @@ class _MessageListState extends State<_MessageList> {
     }
   }
 
-  int _itemCount() {
-    return widget.messages.length + 4;
-  }
-
-  int _historyIndex() {
-    return widget.messages.length + 2;
-  }
-
-  int _topPaddingIndex() {
-    return _historyIndex() + 1;
-  }
-
   double _estimateExtentForIndex(int index, bool showHistoryStatus) {
-    if (index == 0) {
-      return _viewportPadding.bottom;
-    }
-
-    if (index == 1) {
-      return _extentEstimator.typingIndicatorExtent(widget.typingUsers);
-    }
-
-    if (index == _historyIndex()) {
-      if (!showHistoryStatus) {
-        return 0;
-      }
-      return _extentEstimator.historyPaginationExtent(
-        isLoading: widget.isLoadingPreviousMessages,
-        hasFailed:
-            widget.hasPreviousMessagesLoadFailed &&
-            widget.hasMorePreviousMessages,
-        hasPredecessor: widget.onOpenPredecessor != null,
-      );
-    }
-
-    if (index == _topPaddingIndex()) {
-      return _viewportPadding.top;
+    switch (_slots.kindOf(index)) {
+      case HistorySlotKind.bottomPadding:
+        return _viewportPadding.bottom;
+      case HistorySlotKind.typing:
+        return _extentEstimator.typingIndicatorExtent(widget.typingUsers);
+      case HistorySlotKind.pagination:
+        if (!showHistoryStatus) {
+          return 0;
+        }
+        return _extentEstimator.historyPaginationExtent(
+          isLoading: widget.isLoadingPreviousMessages,
+          hasFailed:
+              widget.hasPreviousMessagesLoadFailed &&
+              widget.hasMorePreviousMessages,
+          hasPredecessor: widget.onOpenPredecessor != null,
+        );
+      case HistorySlotKind.topPadding:
+        return _viewportPadding.top;
+      case HistorySlotKind.message:
+        break;
     }
 
     final messageMetrics = _messageMetricsForViewportIndex(index);
@@ -1236,41 +1220,38 @@ class _MessageListState extends State<_MessageList> {
     _MessageTextStyles messageTextStyles,
     _MessageMetrics? precomputedMessageMetrics,
   ) {
-    if (index == 0) {
-      return SizedBox(height: _viewportPadding.bottom);
-    }
-
-    if (index == 1) {
-      return Padding(
-        padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-        child: _TypingIndicator(
-          typingUsers: widget.typingUsers,
-          chatFontScale: widget.chatFontScale,
-        ),
-      );
-    }
-
-    if (index == _historyIndex()) {
-      if (!showHistoryStatus) {
-        return const SizedBox.shrink();
-      }
-      return Padding(
-        padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-        child: _HistoryPaginationIndicator(
-          isLoading: widget.isLoadingPreviousMessages,
-          hasFailed:
-              widget.hasPreviousMessagesLoadFailed &&
-              widget.hasMorePreviousMessages,
-          onRetry: widget.onRetryPreviousMessages,
-          onOpenPredecessor: widget.onOpenPredecessor,
-          isThread: widget.threadRootEventId != null,
-          chatFontScale: widget.chatFontScale,
-        ),
-      );
-    }
-
-    if (index == _topPaddingIndex()) {
-      return SizedBox(height: _viewportPadding.top);
+    switch (_slots.kindOf(index)) {
+      case HistorySlotKind.bottomPadding:
+        return SizedBox(height: _viewportPadding.bottom);
+      case HistorySlotKind.typing:
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
+          child: _TypingIndicator(
+            typingUsers: widget.typingUsers,
+            chatFontScale: widget.chatFontScale,
+          ),
+        );
+      case HistorySlotKind.pagination:
+        if (!showHistoryStatus) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
+          child: _HistoryPaginationIndicator(
+            isLoading: widget.isLoadingPreviousMessages,
+            hasFailed:
+                widget.hasPreviousMessagesLoadFailed &&
+                widget.hasMorePreviousMessages,
+            onRetry: widget.onRetryPreviousMessages,
+            onOpenPredecessor: widget.onOpenPredecessor,
+            isThread: widget.threadRootEventId != null,
+            chatFontScale: widget.chatFontScale,
+          ),
+        );
+      case HistorySlotKind.topPadding:
+        return SizedBox(height: _viewportPadding.top);
+      case HistorySlotKind.message:
+        break;
     }
 
     final messageMetrics =
@@ -1411,8 +1392,8 @@ class _MessageListState extends State<_MessageList> {
   }
 
   _MessageMetrics? _messageMetricsForViewportIndex(int index) {
-    final messageIndex = widget.messages.length - index + 1;
-    if (messageIndex < 0 || messageIndex >= widget.messages.length) {
+    final messageIndex = _slots.messageIndexAt(index);
+    if (messageIndex == null) {
       return null;
     }
 
