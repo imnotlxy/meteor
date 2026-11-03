@@ -27,7 +27,7 @@ class _BubbleReplyPreview extends StatelessWidget {
     final preview = message != null
         ? message.previewText(l10n)
         : fetched != null
-        ? fetched.preview.describe(l10n)
+        ? fetched.preview.describeBy(l10n, fetched.senderName)
         : switch (details?.status) {
             ChatReplyStatus.unavailable ||
             ChatReplyStatus.pending ||

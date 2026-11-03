@@ -314,4 +314,43 @@ void main() {
       en.notificationSenderBody('Alice', 'Image'),
     );
   });
+
+  test('emotes name their sender in front, in direct chats too', () {
+    PushNotificationContent content({required bool isDirect}) =>
+        PushNotificationContent.fromJson({
+          'status': 'event',
+          'roomId': '!room:localhost',
+          'eventId': r'$event',
+          'roomName': isDirect ? 'Alice' : 'Lobby',
+          'isDirect': isDirect,
+          'senderId': '@alice:localhost',
+          'senderName': 'Alice',
+          'preview': {'type': 'text', 'body': 'waves', 'isEmote': true},
+          'isMention': false,
+          'isNoisy': true,
+        });
+
+    expect(content(isDirect: false).displayBody(en), '* Alice waves');
+    expect(content(isDirect: true).displayBody(zh), '* Alice waves');
+
+    final emote = MessagePreview.fromJson({
+      'type': 'text',
+      'body': 'waves',
+      'isEmote': true,
+    });
+    expect(emote.describe(en), 'waves');
+    expect(emote.describeBy(en, 'Alice'), '* Alice waves');
+    expect(const MessagePreview.text('hi').describeBy(en, 'Alice'), 'hi');
+
+    final message = ChatMessage(
+      id: 'e',
+      senderId: '@alice:localhost',
+      senderName: 'Alice',
+      body: '  waves\n hello ',
+      textKind: ChatTextKind.emote,
+      timestamp: DateTime(2026),
+    );
+    expect(message.previewText(en), '* Alice waves hello');
+    expect(message.bubbleBody(en), '* Alice   waves\n hello ');
+  });
 }

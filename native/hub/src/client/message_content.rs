@@ -196,17 +196,26 @@ pub(super) fn room_preview_from_msgtype(
             (other.body(), custom_formatted.as_ref())
         }
     };
+    let is_emote = matches!(msgtype, MessageType::Emote(_));
     let html = html_body(formatted);
     if let Some(spans) = html.and_then(emoticon_spans) {
         let body = spans_plain_text(&spans);
         if !body.is_empty() {
-            return MessagePreviewData::Text { body, spans };
+            return MessagePreviewData::Text {
+                body,
+                spans,
+                is_emote,
+            };
         }
     }
     let body = preview_plain_text(body, html);
     let body = body.trim();
     if !body.is_empty() {
-        return text_preview(body, is_edited);
+        return MessagePreviewData::Text {
+            body: collapse_whitespace(room_preview_body(body, is_edited)),
+            spans: Vec::new(),
+            is_emote,
+        };
     }
     match msgtype {
         MessageType::Audio(audio) => audio_preview(audio.voice.is_some()),
@@ -268,13 +277,6 @@ fn preview_plain_text(body: &str, html: Option<&str>) -> String {
     html.map(formatted_plain_text)
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| body.to_owned())
-}
-
-fn text_preview(body: &str, is_edited: bool) -> MessagePreviewData {
-    MessagePreviewData::Text {
-        body: collapse_whitespace(room_preview_body(body, is_edited)),
-        spans: Vec::new(),
-    }
 }
 
 fn room_preview_body(body: &str, is_edited: bool) -> &str {

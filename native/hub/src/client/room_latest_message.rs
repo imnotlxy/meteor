@@ -480,6 +480,7 @@ mod tests {
         Some(MessagePreviewData::Text {
             body: body.to_owned(),
             spans: Vec::new(),
+            is_emote: false,
         })
     }
 
@@ -811,6 +812,7 @@ mod tests {
                         shortcode: ":party:".to_owned(),
                     },
                 ],
+                is_emote: false,
             })
         );
     }
@@ -826,6 +828,7 @@ mod tests {
             Some(MessagePreviewData::Text {
                 body: "hello world".to_owned(),
                 spans: Vec::new(),
+                is_emote: false,
             })
         );
     }
@@ -896,17 +899,23 @@ mod tests {
                 json!({ "msgtype": msgtype, "body": "hello" }),
             );
             let edit = markdown_edit(msgtype, json!({}));
+            // Edits keep the msgtype, so an edited emote still reads as one.
+            let expected = MessagePreviewData::Text {
+                body: "edit".to_owned(),
+                spans: Vec::new(),
+                is_emote: msgtype == "m.emote",
+            };
 
             assert_eq!(
                 scanned_preview(&[edit.clone(), original]),
-                text_preview("edit"),
+                Some(expected.clone()),
                 "{msgtype}"
             );
             let sdk_latest = visible_event_from_sdk_latest(&edit).map(|visible| visible.preview);
             assert!(
                 matches!(
                     sdk_latest,
-                    Some(LatestPreview::Message(preview)) if Some(&preview) == text_preview("edit").as_ref()
+                    Some(LatestPreview::Message(preview)) if preview == expected
                 ),
                 "{msgtype}"
             );
@@ -936,6 +945,22 @@ mod tests {
             }),
         );
         assert_eq!(preview(&reply_with_fallback), text_preview("answer"));
+    }
+
+    #[test]
+    fn emotes_preview_as_emotes() {
+        let emote = event(
+            "m.room.message",
+            json!({ "msgtype": "m.emote", "body": "waves" }),
+        );
+        assert_eq!(
+            preview(&emote),
+            Some(MessagePreviewData::Text {
+                body: "waves".to_owned(),
+                spans: Vec::new(),
+                is_emote: true,
+            })
+        );
     }
 
     #[test]

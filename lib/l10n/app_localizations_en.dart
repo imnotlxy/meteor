@@ -3553,6 +3553,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String messageEmote(String sender, String message) {
+    return '* $sender $message';
+  }
+
+  @override
   String get messagePreviewGeneric => 'Message';
 
   @override

@@ -22,7 +22,8 @@
           "url": "mxc://localhost/wave",
           "shortcode": ":wave:"
         }
-      ]
+      ],
+      "isEmote": true
     },
     "isMention": true,
     "isNoisy": true,

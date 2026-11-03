@@ -2290,6 +2290,18 @@
       }
     }
   },
+  "messageEmote": "* {sender} {message}",
+  "@messageEmote": {
+    "description": "An emote (/me) message, written as an action of its sender, in the timeline, previews and notifications.",
+    "placeholders": {
+      "sender": {
+        "type": "String"
+      },
+      "message": {
+        "type": "String"
+      }
+    }
+  },
   "messagePreviewGeneric": "Message",
   "@messagePreviewGeneric": {
     "description": "One-line preview of a message without text or attachment."

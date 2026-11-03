@@ -303,6 +303,18 @@ void main() {
       expect(emoticon.url, 'mxc://localhost/party');
     });
 
+    testWidgets('an emote names its sender as the action, not as a prefix', (
+      tester,
+    ) async {
+      await pumpPreviewTile(
+        tester,
+        roomWith(const MessagePreview.text('waves', isEmote: true)),
+      );
+
+      expect(find.text('* Bob waves', findRichText: true), findsOne);
+      expect(find.textContaining('Bob: ', findRichText: true), findsNothing);
+    });
+
     testWidgets('media previews keep the tile height', (tester) async {
       await pumpPreviewTile(
         tester,

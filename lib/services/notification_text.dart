@@ -7,6 +7,7 @@ import 'package:meteor/models/message_preview.dart';
 ///
 /// The sender is prefixed in group rooms only: a direct chat is titled with
 /// its counterpart, and room events already name whoever caused them.
+/// An emote names its sender as part of the action, in direct chats too.
 /// [sender] is null when the message has no human sender.
 String notificationBody(
   AppLocalizations l10n, {
@@ -16,15 +17,18 @@ String notificationBody(
   required bool isDirect,
   required bool isMention,
 }) {
+  final senderName = sender?.trim() ?? '';
   final text = (preview?.describe(l10n) ?? '').trim();
   final previewText = text.isEmpty ? l10n.notificationNewMessage : text;
-  final senderName = sender?.trim() ?? '';
+  final isEmote = text.isNotEmpty && (preview?.isEmote ?? false);
   final omitSender =
       isDirect ||
       senderName.isEmpty ||
       senderName == roomName.trim() ||
       (preview?.isRoomEvent ?? false);
-  final body = omitSender
+  final body = isEmote
+      ? preview!.describeBy(l10n, senderName)
+      : omitSender
       ? previewText
       : l10n.notificationSenderBody(senderName, previewText);
   return isMention ? l10n.notificationMentionBody(body) : body;

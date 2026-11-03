@@ -327,6 +327,10 @@ class MessagePreview {
   /// Set for [MessagePreviewType.roomEvent].
   final RoomEvent? event;
 
+  /// A [MessagePreviewType.text] preview of an `m.emote`, which reads as an
+  /// action of its sender; see [describeBy].
+  final bool isEmote;
+
   const MessagePreview({
     required this.type,
     this.body,
@@ -336,15 +340,19 @@ class MessagePreview {
     this.fileName,
     this.question,
     this.event,
+    this.isEmote = false,
   });
 
-  const MessagePreview.text(String this.body, {this.spans = const []})
-    : type = MessagePreviewType.text,
-      caption = null,
-      thumbnail = null,
-      fileName = null,
-      question = null,
-      event = null;
+  const MessagePreview.text(
+    String this.body, {
+    this.spans = const [],
+    this.isEmote = false,
+  }) : type = MessagePreviewType.text,
+       caption = null,
+       thumbnail = null,
+       fileName = null,
+       question = null,
+       event = null;
 
   const MessagePreview.roomEvent(RoomEvent this.event)
     : type = MessagePreviewType.roomEvent,
@@ -353,7 +361,8 @@ class MessagePreview {
       caption = null,
       thumbnail = null,
       fileName = null,
-      question = null;
+      question = null,
+      isEmote = false;
 
   factory MessagePreview.fromJson(JsonMap json) {
     final type = json.string('type');
@@ -375,6 +384,7 @@ class MessagePreview {
       fileName: json.stringOrNull('name'),
       question: json.stringOrNull('question'),
       event: event == null ? null : RoomEvent.fromJson(event),
+      isEmote: json['isEmote'] as bool? ?? false,
     );
   }
 
@@ -395,6 +405,15 @@ class MessagePreview {
     MessagePreviewType.sticker => l10n.messagePreviewSticker,
     _ => null,
   };
+
+  /// [describe] with an emote's [sender] in front, where the preview names
+  /// no sender otherwise.
+  String describeBy(AppLocalizations l10n, String sender) {
+    final text = describe(l10n);
+    return isEmote && sender.isNotEmpty
+        ? l10n.messageEmote(sender, text)
+        : text;
+  }
 
   String describe(AppLocalizations l10n) {
     return switch (type) {

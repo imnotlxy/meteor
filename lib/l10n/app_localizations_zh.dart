@@ -3553,6 +3553,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String messageEmote(String sender, String message) {
+    return '* $sender $message';
+  }
+
+  @override
   String get messagePreviewGeneric => 'Message';
 
   @override
@@ -8675,6 +8680,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   @override
   String messagePreviewPoll(String question) {
     return '投票：$question';
+  }
+
+  @override
+  String messageEmote(String sender, String message) {
+    return '* $sender $message';
   }
 
   @override

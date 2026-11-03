@@ -19,8 +19,8 @@ use super::{
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageSendState, ChatPollAnswerData,
-    ChatPollData, ChatReplyDetailsData, ChatThreadSummaryData, ChatVideoData, MessageContentKind,
-    MessagePreviewData, RoomEventData, RoomMediaKind, ThreadEventPreviewData,
+    ChatPollData, ChatReplyDetailsData, ChatTextKind, ChatThreadSummaryData, ChatVideoData,
+    MessageContentKind, MessagePreviewData, RoomEventData, RoomMediaKind, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -281,6 +281,9 @@ pub(super) fn timeline_item_to_chat_message(
         is_unable_to_decrypt: content.is_unable_to_decrypt(),
         redaction,
         formatted_body,
+        text_kind: content.as_message().map_or(ChatTextKind::Text, |message| {
+            chat_text_kind(message.msgtype())
+        }),
         image_source: image_preview.as_ref().map(|image| image.source.clone()),
         image_thumbnail_source: image_preview
             .as_ref()
@@ -699,6 +702,14 @@ fn message_body_and_media_previews(
     }
 }
 
+fn chat_text_kind(msgtype: &MessageType) -> ChatTextKind {
+    match msgtype {
+        MessageType::Notice(_) => ChatTextKind::Notice,
+        MessageType::Emote(_) => ChatTextKind::Emote,
+        _ => ChatTextKind::Text,
+    }
+}
+
 pub(super) fn html_formatted_body(formatted: &FormattedBody) -> Option<String> {
     if formatted.format.as_str() == "org.matrix.custom.html" {
         Some(formatted.body.clone())
@@ -813,7 +824,7 @@ mod tests {
     use crate::client::test_homeserver::{OWN_USER_ID, ROOM_ID, synced_client};
     use crate::client::timeline::track_live_timeline_for_test;
     use crate::dto::ChatMessageSendState;
-    use crate::dto::{ChatVideoData, MessageContentKind, MessagePreviewData};
+    use crate::dto::{ChatTextKind, ChatVideoData, MessageContentKind, MessagePreviewData};
     use matrix_sdk::ruma::events::room::message::MessageType;
     use matrix_sdk::ruma::{OwnedEventId, RoomId};
     use matrix_sdk_ui::timeline::EventSendState;
@@ -1125,6 +1136,73 @@ mod tests {
             MessagePreviewData::Text {
                 body: "Dry".to_owned(),
                 spans: Vec::new(),
+                is_emote: false,
+            }
+        );
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn emotes_and_notices_keep_their_msgtype() {
+        let message = |event_id: &str, ts: u64, content: serde_json::Value| {
+            json!({
+                "type": "m.room.message",
+                "sender": OWN_USER_ID,
+                "event_id": event_id,
+                "origin_server_ts": ts,
+                "content": content,
+            })
+        };
+        let events = vec![
+            message(
+                "$emote",
+                10,
+                json!({ "msgtype": "m.emote", "body": "waves" }),
+            ),
+            message(
+                "$notice",
+                20,
+                json!({ "msgtype": "m.notice", "body": "Build passed" }),
+            ),
+            message(
+                "$text",
+                30,
+                json!({ "msgtype": "m.text", "body": "Thanks" }),
+            ),
+        ];
+        let client = synced_client(events, || json!({ "chunk": [], "start": "p0" })).await;
+        let Some(room) = RoomId::parse(ROOM_ID)
+            .ok()
+            .and_then(|room_id| client.get_room(&room_id))
+        else {
+            panic!("the synced room is missing");
+        };
+        let room_timeline = track_live_timeline_for_test(&room).await;
+        room_timeline.flush_projection().await;
+        let messages = room_timeline.messages.read().await;
+        let kinds = messages
+            .iter()
+            .filter_map(|message| Some((message.event_id.as_deref()?, message.text_kind)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            [
+                ("$emote", ChatTextKind::Emote),
+                ("$notice", ChatTextKind::Notice),
+                ("$text", ChatTextKind::Text),
+            ]
+        );
+        let Some(emote) = messages
+            .iter()
+            .find(|message| message.event_id.as_deref() == Some("$emote"))
+        else {
+            panic!("the emote should be projected");
+        };
+        assert_eq!(emote.body, "waves");
+        assert_eq!(
+            emote.preview,
+            MessagePreviewData::Text {
+                body: "waves".to_owned(),
+                spans: Vec::new(),
+                is_emote: true,
             }
         );
     }

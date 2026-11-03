@@ -5895,6 +5895,12 @@ abstract class AppLocalizations {
   /// **'Poll: {question}'**
   String messagePreviewPoll(String question);
 
+  /// An emote (/me) message, written as an action of its sender, in the timeline, previews and notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'* {sender} {message}'**
+  String messageEmote(String sender, String message);
+
   /// One-line preview of a message without text or attachment.
   ///
   /// In en, this message translates to:

@@ -135,6 +135,7 @@ mod tests {
                         shortcode: ":wave:".to_owned(),
                     },
                 ],
+                is_emote: true,
             },
             MessagePreviewData::Image {
                 caption: Some("Sunset".to_owned()),

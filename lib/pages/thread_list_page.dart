@@ -259,7 +259,7 @@ class _ThreadListTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    root.preview.describe(context.l10n),
+                    root.preview.describeBy(context.l10n, root.senderName),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium,

@@ -194,6 +194,18 @@ class ChatRedaction {
 ///
 /// [waiting] means the room's send queue is paused, e.g. after a transient
 /// failure; it resumes on its own, so it is not shown as an error.
+/// Mirrors `ChatTextKind` in `native/hub/src/dto/messages.rs`: how a
+/// text-like message reads. Media and unknown message types are [text].
+enum ChatTextKind {
+  text,
+
+  /// `m.notice`, sent by bots and bridges.
+  notice,
+
+  /// `m.emote`, an action of its sender ("/me waves").
+  emote,
+}
+
 enum ChatMessageSendState {
   sending,
   waiting,
@@ -264,6 +276,7 @@ class ChatMessage {
   /// timeline shows only when the user asked to see them.
   final ChatRedaction? redaction;
   final String? formattedBody;
+  final ChatTextKind textKind;
   final String? imageSource;
   final String? imageThumbnailSource;
   final String? imageBlurhash;
@@ -393,6 +406,25 @@ class ChatMessage {
     return body;
   }
 
+  /// [displayBody] as the bubble shows it: an emote reads as an action of
+  /// its sender.
+  String bubbleBody(AppLocalizations l10n) {
+    final body = displayBody(l10n);
+    return textKind == ChatTextKind.emote
+        ? l10n.messageEmote(senderName, body)
+        : body;
+  }
+
+  /// [formattedBody] to go with [bubbleBody].
+  String? bubbleFormattedBody(AppLocalizations l10n) {
+    final html = formattedBody;
+    if (html == null || textKind != ChatTextKind.emote) {
+      return html;
+    }
+    const escape = HtmlEscape(HtmlEscapeMode.element);
+    return l10n.messageEmote(escape.convert(senderName), html);
+  }
+
   /// Text that follows this message's picture in a preview: only the
   /// caption, or a sticker's description, since the picture already says
   /// what kind of media it is.
@@ -416,7 +448,10 @@ class ChatMessage {
       return l10n.messagePreviewSticker;
     }
     if (body.trim().isNotEmpty) {
-      return body.trim().replaceAll(RegExp(r'\s+'), ' ');
+      final text = body.trim().replaceAll(RegExp(r'\s+'), ' ');
+      return textKind == ChatTextKind.emote
+          ? l10n.messageEmote(senderName, text)
+          : text;
     }
     if (hasImage) {
       return l10n.messagePreviewImage;
@@ -447,6 +482,7 @@ class ChatMessage {
     this.isUnableToDecrypt = false,
     this.redaction,
     this.formattedBody,
+    this.textKind = ChatTextKind.text,
     this.imageSource,
     this.imageThumbnailSource,
     this.imageBlurhash,
@@ -507,6 +543,10 @@ class ChatMessage {
       isUnableToDecrypt: json.boolean('isUnableToDecrypt'),
       redaction: redaction == null ? null : ChatRedaction.fromJson(redaction),
       formattedBody: json.stringOrNull('formattedBody'),
+      textKind: ChatTextKind.values.firstWhere(
+        (kind) => kind.name == json.stringOrNull('textKind'),
+        orElse: () => ChatTextKind.text,
+      ),
       imageSource: json.stringOrNull('imageSource'),
       imageThumbnailSource: json.stringOrNull('imageThumbnailSource'),
       imageBlurhash: json.stringOrNull('imageBlurhash'),

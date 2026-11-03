@@ -87,6 +87,19 @@ pub enum MessageContentKind {
     Voice,
 }
 
+/// How a text-like message reads. Media and message types this client does
+/// not know are [`Self::Text`]: the spec has unknown types shown as their body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatTextKind {
+    #[default]
+    Text,
+    /// `m.notice`, sent by bots and bridges.
+    Notice,
+    /// `m.emote`, written as an action of the sender.
+    Emote,
+}
+
 /// Narrows message search; empty lists and absent bounds match everything.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -121,6 +134,7 @@ pub struct ChatMessageData {
     /// timeline without rebuilding it.
     pub redaction: Option<ChatRedactionData>,
     pub formatted_body: Option<String>,
+    pub text_kind: ChatTextKind,
     pub image_source: Option<String>,
     pub image_thumbnail_source: Option<String>,
     /// Already validated, so Dart can decode it without further checks.
@@ -373,6 +387,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         is_unable_to_decrypt: false,
         redaction: None,
         formatted_body: None,
+        text_kind: ChatTextKind::Text,
         image_source: None,
         image_thumbnail_source: None,
         image_blurhash: None,

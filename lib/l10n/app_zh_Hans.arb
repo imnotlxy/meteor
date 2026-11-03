@@ -964,6 +964,7 @@
   "messagePreviewFile": "文件：{fileName}",
   "messagePreviewAttachment": "附件",
   "messagePreviewPoll": "投票：{question}",
+  "messageEmote": "* {sender} {message}",
   "messagePreviewGeneric": "消息",
   "messagePreviewUnableToDecrypt": "无法解密消息",
   "messagePreviewEncrypted": "加密消息",

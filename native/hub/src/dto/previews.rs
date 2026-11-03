@@ -93,6 +93,10 @@ pub enum MessagePreviewData {
         /// out `body` with the emoticons as images.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         spans: Vec<PreviewTextSpanData>,
+        /// `m.emote`: the text is an action of the sender, which the
+        /// preview names in front of it.
+        #[serde(rename = "isEmote", skip_serializing_if = "std::ops::Not::not")]
+        is_emote: bool,
     },
     Image {
         caption: Option<String>,
@@ -183,6 +187,7 @@ mod tests {
             serde_json::to_value(MessagePreviewData::Text {
                 body: "hi".to_owned(),
                 spans: Vec::new(),
+                is_emote: false,
             })?,
             json!({ "type": "text", "body": "hi" })
         );
@@ -198,6 +203,7 @@ mod tests {
                         shortcode: ":wave:".to_owned(),
                     },
                 ],
+                is_emote: false,
             })?,
             json!({
                 "type": "text",

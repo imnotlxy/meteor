@@ -494,9 +494,9 @@ class _HistoryExtentEstimator {
   }
 
   String _messageTextForEstimate(ChatMessage message) {
-    final formattedBody = message.formattedBody;
+    final formattedBody = message.bubbleFormattedBody(_l10n);
     if (formattedBody == null) {
-      return message.displayBody(_l10n);
+      return message.bubbleBody(_l10n);
     }
     return _MessageDocumentCache.instance.obtain(formattedBody).estimatedText;
   }

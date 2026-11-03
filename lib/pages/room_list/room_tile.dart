@@ -652,6 +652,10 @@ class _LastMessageLine extends StatelessWidget {
         ?.copyWith(color: colorScheme.onSurfaceVariant);
     final l10n = context.l10n;
     final preview = message?.preview;
+    final emoteSender = preview != null && preview.isEmote
+        ? message?.senderName
+        : null;
+    final senderLabel = emoteSender == null ? message?.senderLabel(l10n) : null;
     final thumbnail = preview?.thumbnail;
     final showsThumbnailOnly = thumbnail != null && !thumbnailHasFailed;
     final text = showsThumbnailOnly
@@ -669,6 +673,8 @@ class _LastMessageLine extends StatelessWidget {
             text: l10n.roomTileSenderPrefix(sender),
             style: TextStyle(color: colorScheme.onSurface),
           ),
+        if (emoteSender != null)
+          TextSpan(text: l10n.messageEmote(emoteSender, '')),
         if (thumbnail != null)
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,

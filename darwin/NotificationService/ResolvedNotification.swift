@@ -51,23 +51,36 @@ struct ResolvedNotification: Decodable {
     return sender.isEmpty ? displayTitle : sender
   }
 
-  /// The message itself, without any sender attribution.
+  /// The message itself, without any sender attribution unless it is an
+  /// emote, which reads as an action of its sender.
   var messagePreview: String {
-    isMention ? "@ \(previewText)" : previewText
+    let text = emoteText ?? previewText
+    return isMention ? "@ \(text)" : text
   }
 
   /// Mirrors `PushNotificationContent.displayBody` in Dart: the sender is
-  /// prefixed in group rooms and omitted in direct chats.
+  /// prefixed in group rooms and omitted in direct chats, while an emote
+  /// always names its sender in front of the action.
   var displayBody: String {
     let sender = trimmedSender
     let withSender: String
-    // Room events already name whoever caused them.
-    if isDirect || sender.isEmpty || sender == trimmedRoomName || preview?.isRoomEvent == true {
+    if let emoteText {
+      withSender = emoteText
+    } else if isDirect || sender.isEmpty || sender == trimmedRoomName || preview?.isRoomEvent == true {
+      // Room events already name whoever caused them.
       withSender = previewText
     } else {
       withSender = "\(sender): \(previewText)"
     }
     return isMention ? "@ \(withSender)" : withSender
+  }
+
+  /// English wording of `messageEmote` in Dart.
+  private var emoteText: String? {
+    let text = preview?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let sender = trimmedSender
+    guard preview?.isEmote == true, !text.isEmpty, !sender.isEmpty else { return nil }
+    return "* \(sender) \(text)"
   }
 
   private var previewText: String {
@@ -94,6 +107,7 @@ struct NotificationPreview: Decodable {
     case caption = "caption"
     case name = "name"
     case question = "question"
+    case isEmote = "isEmote"
   }
 
   let type: String
@@ -101,6 +115,7 @@ struct NotificationPreview: Decodable {
   let caption: String?
   let name: String?
   let question: String?
+  let isEmote: Bool?
 
   var isRoomEvent: Bool {
     type == "roomEvent"

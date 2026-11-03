@@ -180,7 +180,7 @@ class _MessageBubble extends StatelessWidget {
         ? Color.lerp(colorScheme.tertiary, bubbleColor, 0.72)!
         : Color.lerp(colorScheme.primary, colorScheme.surface, 0.72)!;
     final linkColor = isMe ? null : contentColorScheme.primary;
-    final bodyStyle = _messageBodyStyleForMessage(
+    final baseBodyStyle = _messageBodyStyleForMessage(
       message,
       isMe
           ? textStyles.outgoingBodyStyle
@@ -190,6 +190,14 @@ class _MessageBubble extends StatelessWidget {
             )
           : textStyles.incomingBodyStyle,
     );
+    final bodyStyle = switch (message.textKind) {
+      ChatTextKind.text || ChatTextKind.emote => baseBodyStyle,
+      ChatTextKind.notice => baseBodyStyle.copyWith(
+        color: isMe
+            ? colorScheme.onPrimary.withValues(alpha: 0.82)
+            : contentColorScheme.onSurfaceVariant,
+      ),
+    };
     final bodyMaxWidth = (maxBubbleWidth - 28)
         .clamp(0, double.infinity)
         .toDouble();
@@ -283,8 +291,8 @@ class _MessageBubble extends StatelessWidget {
             },
           )
         : _MessageText(
-            text: message.displayBody(context.l10n),
-            formattedText: message.formattedBody,
+            text: message.bubbleBody(context.l10n),
+            formattedText: message.bubbleFormattedBody(context.l10n),
             style: bodyStyle,
             onMentionTap: actions.openUserProfileByUserId,
             mentionColor: mentionColor,
