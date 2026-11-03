@@ -2107,6 +2107,28 @@
       }
     }
   },
+  "messageReadAt": "Read at {time}",
+  "@messageReadAt": {
+    "description": "When the other member of a direct chat read the user's message; time is a clock time, preceded by a date unless it is today.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "messageReadNoTime": "Read",
+  "@messageReadNoTime": {
+    "description": "The other member of a direct chat read the user's message, but their receipt carries no time."
+  },
+  "messageReadDirectIndicator": "{status}. Show reader.",
+  "@messageReadDirectIndicator": {
+    "description": "Accessibility label of the read receipt avatar under a message in a direct chat; status is messageReadAt or messageReadNoTime.",
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
   "messagePinned": "Pinned",
   "messageEdited": "Edited",
   "messageEditedShowHistory": "Edited. Show edit history",

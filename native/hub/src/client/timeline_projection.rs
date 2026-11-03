@@ -20,9 +20,9 @@ use super::{
 };
 use crate::dto::{
     ChatMessageData, ChatMessageReactionData, ChatMessageReactionSenderData, ChatMessageSendState,
-    ChatPollAnswerData, ChatPollData, ChatReplyDetailsData, ChatTextKind, ChatThreadSummaryData,
-    ChatVideoData, MessageContentKind, MessagePreviewData, RoomEventData, RoomMediaKind,
-    ThreadEventPreviewData,
+    ChatPollAnswerData, ChatPollData, ChatReadReceiptData, ChatReplyDetailsData, ChatTextKind,
+    ChatThreadSummaryData, ChatVideoData, MessageContentKind, MessagePreviewData, RoomEventData,
+    RoomMediaKind, ThreadEventPreviewData,
 };
 use matrix_sdk::{
     Room,
@@ -234,11 +234,14 @@ pub(super) fn timeline_item_to_chat_message(
         .as_ref()
         .is_some_and(|event_id| pinned_event_ids.contains(event_id));
     let can_pin = event_id.is_some() && !is_system && !content.is_redacted() && permissions.can_pin;
-    let read_receipt_user_ids = event
+    let read_receipts = event
         .read_receipts()
-        .keys()
-        .filter(|user_id| user_id.as_str() != own_user_id.as_str())
-        .map(ToString::to_string)
+        .iter()
+        .filter(|(user_id, _)| user_id.as_str() != own_user_id.as_str())
+        .map(|(user_id, receipt)| ChatReadReceiptData {
+            user_id: user_id.to_string(),
+            timestamp: receipt.ts.map(|ts| ts.get().into()),
+        })
         .collect();
     let reply_to_event_id = reply_to_event_id(event);
     let is_poll = poll_state.is_some();
@@ -347,7 +350,7 @@ pub(super) fn timeline_item_to_chat_message(
             .latest_edit_json()
             .and_then(|edit| edit.get_field::<String>("event_id").ok().flatten()),
         reactions,
-        read_receipt_user_ids,
+        read_receipts,
         reply_details: reply_to_event_id
             .as_ref()
             .and(content.in_reply_to())

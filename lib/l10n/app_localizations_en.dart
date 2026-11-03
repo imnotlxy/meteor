@@ -3249,6 +3249,19 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String messageReadAt(String time) {
+    return 'Read at $time';
+  }
+
+  @override
+  String get messageReadNoTime => 'Read';
+
+  @override
+  String messageReadDirectIndicator(String status) {
+    return '$status. Show reader.';
+  }
+
+  @override
   String get messagePinned => 'Pinned';
 
   @override

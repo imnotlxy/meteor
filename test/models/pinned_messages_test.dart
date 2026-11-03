@@ -24,7 +24,7 @@ Map<String, Object?> _messageJson(String eventId, String body) => {
   'isUnableToDecrypt': false,
   'isSpoiler': false,
   'reactions': <Object>[],
-  'readReceiptUserIds': <Object>[],
+  'readReceipts': <Object>[],
   'audioWaveform': <Object>[],
 };
 

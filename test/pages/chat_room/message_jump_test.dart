@@ -42,7 +42,7 @@ Map<String, Object?> _searchHit(String eventId) => {
   'isUnableToDecrypt': false,
   'isSpoiler': false,
   'reactions': <Object>[],
-  'readReceiptUserIds': <Object>[],
+  'readReceipts': <Object>[],
   'audioWaveform': <Object>[],
 };
 

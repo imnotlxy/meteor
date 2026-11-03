@@ -49,7 +49,7 @@ void main() {
       'isUnableToDecrypt': false,
       'isSpoiler': false,
       'reactions': <Object>[],
-      'readReceiptUserIds': <Object>[],
+      'readReceipts': <Object>[],
       'audioWaveform': <Object>[],
       'threadSummary': {
         'numReplies': 2,

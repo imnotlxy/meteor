@@ -3249,6 +3249,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String messageReadAt(String time) {
+    return 'Read at $time';
+  }
+
+  @override
+  String get messageReadNoTime => 'Read';
+
+  @override
+  String messageReadDirectIndicator(String status) {
+    return '$status. Show reader.';
+  }
+
+  @override
   String get messagePinned => 'Pinned';
 
   @override
@@ -8536,6 +8549,19 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
       other: '$count 人已读。显示已读成员。',
     );
     return '$_temp0';
+  }
+
+  @override
+  String messageReadAt(String time) {
+    return '已读于 $time';
+  }
+
+  @override
+  String get messageReadNoTime => '已读';
+
+  @override
+  String messageReadDirectIndicator(String status) {
+    return '$status。显示已读成员。';
   }
 
   @override

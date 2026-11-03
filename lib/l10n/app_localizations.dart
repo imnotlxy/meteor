@@ -5355,6 +5355,24 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{Read. Show readers.} other{{count} read. Show readers.}}'**
   String messageReadIndicator(int count);
 
+  /// When the other member of a direct chat read the user's message; time is a clock time, preceded by a date unless it is today.
+  ///
+  /// In en, this message translates to:
+  /// **'Read at {time}'**
+  String messageReadAt(String time);
+
+  /// The other member of a direct chat read the user's message, but their receipt carries no time.
+  ///
+  /// In en, this message translates to:
+  /// **'Read'**
+  String get messageReadNoTime;
+
+  /// Accessibility label of the read receipt avatar under a message in a direct chat; status is messageReadAt or messageReadNoTime.
+  ///
+  /// In en, this message translates to:
+  /// **'{status}. Show reader.'**
+  String messageReadDirectIndicator(String status);
+
   /// No description provided for @messagePinned.
   ///
   /// In en, this message translates to:

@@ -1829,7 +1829,9 @@ class _CachedHistoryItem {
     for (var i = 0; i < a.length; i++) {
       if (a[i].userId != b[i].userId ||
           a[i].displayName != b[i].displayName ||
-          a[i].avatarUrl != b[i].avatarUrl) {
+          a[i].avatarUrl != b[i].avatarUrl ||
+          a[i].isSoleOtherMember != b[i].isSoleOtherMember ||
+          a[i].readAt != b[i].readAt) {
         return false;
       }
     }

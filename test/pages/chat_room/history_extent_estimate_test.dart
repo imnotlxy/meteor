@@ -152,7 +152,7 @@ ChatMessage _message(String body, {bool isEdited = false}) =>
       'isSticker': false,
       'isSpoiler': false,
       'reactions': <Object>[],
-      'readReceiptUserIds': <Object>[],
+      'readReceipts': <Object>[],
       'audioWaveform': <Object>[],
     });
 

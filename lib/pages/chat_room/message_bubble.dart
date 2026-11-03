@@ -584,7 +584,8 @@ class _MessageBubble extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
                   child: Text(
-                    sheetContext.l10n.messageReadBy(readReceipts.length),
+                    _directReadStatus(readReceipts, sheetContext.l10n) ??
+                        sheetContext.l10n.messageReadBy(readReceipts.length),
                     style: Theme.of(sheetContext).textTheme.titleMedium,
                   ),
                 ),

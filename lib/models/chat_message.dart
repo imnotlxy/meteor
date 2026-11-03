@@ -28,6 +28,27 @@ class ChatMessageReactionSender {
   }
 }
 
+/// Another user's public read receipt on a message.
+class ChatReadReceipt {
+  final String userId;
+
+  /// When they read it; null when the receipt carries no time, which the
+  /// spec allows.
+  final DateTime? timestamp;
+
+  const ChatReadReceipt({required this.userId, this.timestamp});
+
+  factory ChatReadReceipt.fromJson(JsonMap json) {
+    final timestamp = json.integerOrNull('timestamp');
+    return ChatReadReceipt(
+      userId: json.string('userId'),
+      timestamp: timestamp == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(timestamp),
+    );
+  }
+}
+
 /// A grouped emoji reaction attached to a chat message.
 class ChatMessageReaction {
   final String key;
@@ -359,7 +380,7 @@ class ChatMessage {
   /// a local echo.
   final String? latestEditEventId;
   final List<ChatMessageReaction> reactions;
-  final List<String> readReceiptUserIds;
+  final List<ChatReadReceipt> readReceipts;
   final String? replyToEventId;
 
   /// Set on replies; the quote shows it when the replied-to message isn't
@@ -564,7 +585,7 @@ class ChatMessage {
     this.isEdited = false,
     this.latestEditEventId,
     this.reactions = const [],
-    this.readReceiptUserIds = const [],
+    this.readReceipts = const [],
     this.replyToEventId,
     this.replyDetails,
     this.threadSummary,
@@ -633,7 +654,7 @@ class ChatMessage {
       isEdited: json.boolean('isEdited'),
       latestEditEventId: json.stringOrNull('latestEditEventId'),
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
-      readReceiptUserIds: json.stringList('readReceiptUserIds'),
+      readReceipts: json.list('readReceipts', ChatReadReceipt.fromJson),
       replyToEventId: json.stringOrNull('replyToEventId'),
       replyDetails: replyDetails == null
           ? null

@@ -35,7 +35,7 @@ Map<String, Object?> _imageMessage({required bool isSpoiler}) => {
   'canPin': false,
   'isEdited': false,
   'reactions': <Object>[],
-  'readReceiptUserIds': <String>[],
+  'readReceipts': <Object>[],
 };
 
 FakeNative _pinnedImageNative({required bool isSpoiler}) => FakeNative(

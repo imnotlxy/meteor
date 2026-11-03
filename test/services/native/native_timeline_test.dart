@@ -94,7 +94,7 @@ Map<String, Object?> _messageJson(String id) => {
   'isSticker': false,
   'isSpoiler': false,
   'reactions': <Object>[],
-  'readReceiptUserIds': <Object>[],
+  'readReceipts': <Object>[],
   'audioWaveform': <Object>[],
 };
 

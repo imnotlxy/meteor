@@ -55,7 +55,7 @@ void main() {
       'isSticker': false,
       'isSpoiler': false,
       'reactions': <Object>[],
-      'readReceiptUserIds': <Object>[],
+      'readReceipts': <Object>[],
       'audioWaveform': <Object>[],
       'replyToEventId': r'$original',
       'sendState': 'sending',
@@ -153,7 +153,7 @@ void main() {
       'isUnableToDecrypt': false,
       'isSpoiler': false,
       'reactions': <Object>[],
-      'readReceiptUserIds': <Object>[],
+      'readReceipts': <Object>[],
       'audioWaveform': <Object>[],
     });
 
@@ -182,7 +182,7 @@ void main() {
       'isUnableToDecrypt': false,
       'isSpoiler': false,
       'reactions': <Object>[],
-      'readReceiptUserIds': <Object>[],
+      'readReceipts': <Object>[],
       'audioWaveform': <Object>[],
     });
 
@@ -212,7 +212,7 @@ void main() {
       'isSpoiler': true,
       'spoilerReason': 'ending of the book',
       'reactions': <Object>[],
-      'readReceiptUserIds': <Object>[],
+      'readReceipts': <Object>[],
       'audioWaveform': <Object>[],
     });
 
@@ -333,7 +333,7 @@ void main() {
         'isSticker': false,
         'isSpoiler': false,
         'reactions': <Object>[],
-        'readReceiptUserIds': <Object>[],
+        'readReceipts': <Object>[],
         'audioWaveform': <Object>[],
         'redaction': {
           'redactedById': '@carol:localhost',

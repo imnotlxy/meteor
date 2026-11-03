@@ -262,7 +262,7 @@ void main() {
       'canPin': false,
       'isEdited': false,
       'reactions': <Object>[],
-      'readReceiptUserIds': <String>[],
+      'readReceipts': <Object>[],
     });
 
     expect(message.video?.thumbnailSource, _stillSource);

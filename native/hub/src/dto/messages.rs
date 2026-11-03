@@ -179,7 +179,9 @@ pub struct ChatMessageData {
     /// echo, so the edit history never labels an older version as current.
     pub latest_edit_event_id: Option<String>,
     pub reactions: Vec<ChatMessageReactionData>,
-    pub read_receipt_user_ids: Vec<String>,
+    /// Public read receipts of other users on this event, for the timeline
+    /// (main or thread) it is projected into.
+    pub read_receipts: Vec<ChatReadReceiptData>,
     pub reply_to_event_id: Option<String>,
     /// What the SDK knows of the replied-to message, which the reply block
     /// shows when that message is not loaded itself.
@@ -269,6 +271,14 @@ pub struct ChatMessageReactionSenderData {
     /// Milliseconds since the Unix epoch; local time for a local echo.
     pub timestamp: u64,
     pub is_me: bool,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReadReceiptData {
+    pub user_id: String,
+    /// Milliseconds since the Unix epoch; the spec lets receipts omit it.
+    pub timestamp: Option<u64>,
 }
 
 /// The replied-to message of a reply, mirroring the SDK's `TimelineDetails`.
@@ -437,7 +447,7 @@ pub fn test_chat_message(event_id: &str, body: &str) -> ChatMessageData {
         is_edited: false,
         latest_edit_event_id: None,
         reactions: Vec::new(),
-        read_receipt_user_ids: Vec::new(),
+        read_receipts: Vec::new(),
         reply_to_event_id: None,
         reply_details: None,
         thread_summary: None,

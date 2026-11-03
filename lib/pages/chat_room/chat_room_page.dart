@@ -198,10 +198,19 @@ class _ReadReceiptUser {
   final String displayName;
   final String? avatarUrl;
 
+  /// Set when the reader is the only other member of the room, the one case
+  /// where the indicator tells when the message was read.
+  final bool isSoleOtherMember;
+
+  /// When their receipt says they read it; null if the receipt has no time.
+  final DateTime? readAt;
+
   const _ReadReceiptUser({
     required this.userId,
     required this.displayName,
     this.avatarUrl,
+    this.isSoleOtherMember = false,
+    this.readAt,
   });
 }
 
@@ -507,6 +516,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   int _roomMembersRevision = 0;
   int _readReceiptsMessageRevision = -1;
   int _readReceiptsMembersRevision = -1;
+  int? _readReceiptsJoinedMembersCount;
   Map<String, List<_ReadReceiptUser>> _cachedReadReceiptsByMessageId = const {};
 
   @override
@@ -720,7 +730,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void _requestRoomMembersForReadReceipts() {
     if (_roomMembersLoaded ||
         _roomMembersLoad != null ||
-        !_messages.any((message) => message.readReceiptUserIds.isNotEmpty)) {
+        !_messages.any((message) => message.readReceipts.isNotEmpty)) {
       return;
     }
     _requestRoomMembers();
@@ -757,7 +767,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   Map<String, List<_ReadReceiptUser>> _readReceiptsByMessageId() {
     if (_readReceiptsMessageRevision == _messageDataRevision &&
-        _readReceiptsMembersRevision == _roomMembersRevision) {
+        _readReceiptsMembersRevision == _roomMembersRevision &&
+        _readReceiptsJoinedMembersCount == _joinedMembersCount) {
       return _cachedReadReceiptsByMessageId;
     }
 
@@ -765,6 +776,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       for (final member in _roomMembers) member.userId: member,
     };
     final latestOwnMessageIdByReader = <String, String>{};
+    final readAtByReader = <String, DateTime?>{};
     String? latestOwnMessageId;
     for (final message in _messages) {
       if (message.isMe && !message.isSystem && message.eventId != null) {
@@ -773,11 +785,13 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (latestOwnMessageId == null) {
         continue;
       }
-      for (final userId in message.readReceiptUserIds) {
-        latestOwnMessageIdByReader[userId] = latestOwnMessageId;
+      for (final receipt in message.readReceipts) {
+        latestOwnMessageIdByReader[receipt.userId] = latestOwnMessageId;
+        readAtByReader[receipt.userId] = receipt.timestamp;
       }
     }
 
+    final isOneToOne = _joinedMembersCount == 2;
     final receiptsByMessageId = <String, List<_ReadReceiptUser>>{};
     for (final entry in latestOwnMessageIdByReader.entries) {
       final member = membersByUserId[entry.key];
@@ -788,6 +802,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               userId: entry.key,
               displayName: member?.displayName ?? entry.key,
               avatarUrl: member?.avatarUrl,
+              isSoleOtherMember: isOneToOne,
+              readAt: isOneToOne ? readAtByReader[entry.key] : null,
             ),
           );
     }
@@ -797,6 +813,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
     _readReceiptsMessageRevision = _messageDataRevision;
     _readReceiptsMembersRevision = _roomMembersRevision;
+    _readReceiptsJoinedMembersCount = _joinedMembersCount;
     _cachedReadReceiptsByMessageId = receiptsByMessageId;
     return receiptsByMessageId;
   }

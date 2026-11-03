@@ -1,5 +1,51 @@
 part of 'chat_room_page.dart';
 
+/// "Read at 12:03" for the only other member of a direct chat, with the day
+/// in front unless they read it today; plain "Read" when their receipt has
+/// no time.
+String readReceiptStatus(
+  DateTime? readAt,
+  DateTime now,
+  AppLocalizations l10n,
+) {
+  if (readAt == null) {
+    return l10n.messageReadNoTime;
+  }
+  return l10n.messageReadAt(formatReadReceiptTime(readAt, now, l10n));
+}
+
+/// Formats when a message was read, relative to [now].
+String formatReadReceiptTime(
+  DateTime readAt,
+  DateTime now,
+  AppLocalizations l10n,
+) {
+  final local = readAt.toLocal();
+  final time = formatMessageTime(local);
+  final day = DateTime(local.year, local.month, local.day);
+  final today = DateTime(now.year, now.month, now.day);
+  final daysAgo = today.difference(day).inDays;
+  final locale = l10n.localeName;
+  if (daysAgo == 0) return time;
+  if (daysAgo == 1) return '${l10n.yesterday} $time';
+  if (local.year == today.year) {
+    return '${DateFormat.MMMd(locale).format(local)} $time';
+  }
+  return '${DateFormat.yMMMd(locale).format(local)} $time';
+}
+
+/// The read status the indicator spells out, or null outside a one-to-one
+/// chat, where it only names the readers.
+String? _directReadStatus(
+  List<_ReadReceiptUser> readers,
+  AppLocalizations l10n,
+) {
+  if (readers.length != 1 || !readers.single.isSoleOtherMember) {
+    return null;
+  }
+  return readReceiptStatus(readers.single.readAt, DateTime.now(), l10n);
+}
+
 class _ReadReceiptIndicator extends StatelessWidget {
   static const double _avatarDiameter = 18;
   static const double _avatarOverlap = 5;
@@ -24,11 +70,19 @@ class _ReadReceiptIndicator extends StatelessWidget {
     final stackWidth =
         _avatarDiameter +
         math.max(0, circleCount - 1) * (_avatarDiameter - _avatarOverlap);
+    final l10n = context.l10n;
+    final directStatus = _directReadStatus(readers, l10n);
     return Semantics(
       button: true,
-      label: context.l10n.messageReadIndicator(readers.length),
+      label: directStatus == null
+          ? l10n.messageReadIndicator(readers.length)
+          : l10n.messageReadDirectIndicator(directStatus),
       child: Tooltip(
-        message: readers.map((reader) => reader.displayName).join(', '),
+        // The label above already spells out the read time.
+        excludeFromSemantics: directStatus != null,
+        message:
+            directStatus ??
+            readers.map((reader) => reader.displayName).join(', '),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
