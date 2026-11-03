@@ -15,6 +15,7 @@ import 'package:meta/meta.dart';
 import 'formatted_text.dart';
 import 'html_entities.dart';
 import 'message_html.dart';
+import 'shortcodes.dart';
 
 @immutable
 class ComposedMessage {
@@ -46,15 +47,12 @@ ComposedMessage composeMessage(
     mentions,
   ).where((match) => !isInCode(match.token)).toList();
   final mentionTokens = [for (final match in mentionMatches) match.token];
-  final emoticonTokens =
-      findEmoticonTokens(document.text, emoticonUrlsByShortcode).where(
-        (token) =>
-            !isInCode(token) &&
-            !mentionTokens.any(
-              (mention) =>
-                  mention.start < token.end && mention.end > token.start,
-            ),
-      );
+  final emoticonTokens = _emoticonTokens(
+    document,
+    emoticonUrlsByShortcode,
+    mentionTokens: mentionTokens,
+    markdown: markdown,
+  );
   final tokens = [...mentionTokens, ...emoticonTokens]
     ..sort((a, b) => a.start.compareTo(b.start));
 
@@ -93,6 +91,157 @@ FormattedText? emoteCommandText(FormattedText input) {
   return action.text.isEmpty ? null : action;
 }
 
+/// The `:shortcode:`s of [emoticonUrlsByShortcode] that become emoticons:
+/// those whose colons open and close a shortcode, outside code, links and
+/// mentions, judged by the same Markdown parsing the message is sent with.
+List<InlineToken> _emoticonTokens(
+  FormattedText document,
+  Map<String, String> emoticonUrlsByShortcode, {
+  required List<InlineToken> mentionTokens,
+  required bool markdown,
+}) {
+  if (emoticonUrlsByShortcode.isEmpty) return const [];
+  final candidates = [
+    for (final token in shortcodeTokensIn(document.text))
+      if (emoticonUrlsByShortcode[token.shortcode] case final url?)
+        if (!richCodeOrLinkCovers(document, token.start, token.end) &&
+            !mentionTokens.any(
+              (mention) =>
+                  mention.start < token.end && token.start < mention.end,
+            ))
+          emoticonToken(token.start, token.end, token.shortcode, url),
+  ];
+  if (!markdown || candidates.isEmpty) return candidates;
+  final literal = markdownCodeOrLinkCoverage(document, [
+    for (final token in candidates) (start: token.start, end: token.end),
+  ], tokens: mentionTokens);
+  return [
+    for (final (index, token) in candidates.indexed)
+      if (!literal[index]) token,
+  ];
+}
+
+/// Which of [ranges] Markdown puts inside code or a link when [document] is
+/// sent with each range and each of [tokens] written as an atomic piece,
+/// the way mentions and emoticons are.
+///
+/// With [unclosedAsCode], a range after a backtick that nothing closes yet
+/// counts as code too, as in a message still being typed.
+List<bool> markdownCodeOrLinkCoverage(
+  FormattedText document,
+  List<({int start, int end})> ranges, {
+  List<InlineToken> tokens = const [],
+  bool unclosedAsCode = false,
+}) {
+  final coverage = List<bool>.filled(ranges.length, false);
+  if (ranges.isEmpty || _collidesWithPlaceholders(document.text)) {
+    return coverage;
+  }
+  final pieces = [
+    ...tokens,
+    for (final range in ranges)
+      InlineToken(start: range.start, end: range.end, plainText: '', html: ''),
+  ]..sort((a, b) => a.start.compareTo(b.start));
+  final placeholderHtml = <String>[];
+  final placeholderRanges = <({int start, int end})>[];
+  final source = _MarkdownSourceWriter(
+    document,
+    pieces,
+    placeholderHtml,
+    placeholderRanges: placeholderRanges,
+  ).write(splitBlocks(document));
+  final literal = _PlaceholderContexts(
+    placeholderHtml.length,
+    unclosedAsCode: unclosedAsCode,
+  )..visit(_parseMarkdown(source));
+  for (final (index, range) in ranges.indexed) {
+    coverage[index] = placeholderRanges.indexed.any(
+      (placeholder) =>
+          literal.inCodeOrLink.contains(placeholder.$1) &&
+          placeholder.$2.start < range.end &&
+          range.start < placeholder.$2.end,
+    );
+  }
+  return coverage;
+}
+
+/// Finds the placeholders that parsed Markdown keeps inside code, links or
+/// attributes such as a link destination.
+class _PlaceholderContexts {
+  _PlaceholderContexts(this.count, {required this.unclosedAsCode});
+
+  final int count;
+  final bool unclosedAsCode;
+  final Set<int> inCodeOrLink = {};
+
+  /// A code span never crosses a block, so an unclosed backtick only
+  /// matters until the block ends.
+  bool _openBacktickInBlock = false;
+
+  static const _codeOrLinkTags = {'code', 'pre', 'a'};
+  static const _blockTags = {
+    'p',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'li',
+    'blockquote',
+    'pre',
+    'ul',
+    'ol',
+    'hr',
+  };
+
+  void visit(List<md.Node> nodes, {bool insideCodeOrLink = false}) {
+    for (final node in nodes) {
+      switch (node) {
+        case md.Text(:final text):
+          _visitText(text, insideCodeOrLink: insideCodeOrLink);
+        case md.Element(:final tag, :final attributes, :final children):
+          if (_blockTags.contains(tag)) _openBacktickInBlock = false;
+          for (final value in attributes.values) {
+            _markAll(value);
+          }
+          visit(
+            children ?? const [],
+            insideCodeOrLink: insideCodeOrLink || _codeOrLinkTags.contains(tag),
+          );
+          if (_blockTags.contains(tag)) _openBacktickInBlock = false;
+        default:
+          break;
+      }
+    }
+  }
+
+  void _visitText(String text, {required bool insideCodeOrLink}) {
+    for (var offset = 0; offset < text.length; offset++) {
+      final unit = text.codeUnitAt(offset);
+      if (unit == 0x60 && !insideCodeOrLink) {
+        _openBacktickInBlock = true;
+      }
+      final index = unit - _placeholderBase;
+      if (index >= 0 &&
+          index < count &&
+          (insideCodeOrLink || (unclosedAsCode && _openBacktickInBlock))) {
+        inCodeOrLink.add(index);
+      }
+    }
+  }
+
+  void _markAll(String attribute) {
+    for (var index = 0; index < count; index++) {
+      final placeholder = String.fromCharCode(_placeholderBase + index);
+      if (attribute.contains(placeholder) ||
+          attribute.contains(Uri.encodeComponent(placeholder))) {
+        inCodeOrLink.add(index);
+      }
+    }
+  }
+}
+
 /// Converts Markdown [source] to Matrix HTML, or null when it contains no
 /// Markdown and should go out as plain text.
 String? markdownToHtml(String source) {
@@ -113,14 +262,17 @@ final RegExp _markdownSpoilerPattern = RegExp(
 const int _placeholderBase = 0xE000;
 const int _placeholderLimit = 0xF8FF;
 
+bool _collidesWithPlaceholders(String text) => text.codeUnits.any(
+  (unit) => unit >= _placeholderBase && unit <= _placeholderLimit,
+);
+
 String? _renderWithMarkdown(FormattedText document, List<InlineToken> tokens) {
   if (!document.hasFormatting && tokens.isEmpty) {
     return markdownToHtml(document.text);
   }
-  final collidesWithPlaceholders = document.text.codeUnits.any(
-    (unit) => unit >= _placeholderBase && unit <= _placeholderLimit,
-  );
-  if (collidesWithPlaceholders) return renderHtml(document, tokens);
+  if (_collidesWithPlaceholders(document.text)) {
+    return renderHtml(document, tokens);
+  }
 
   final placeholderHtml = <String>[];
   final source = _MarkdownSourceWriter(
@@ -142,8 +294,12 @@ String? _renderWithMarkdown(FormattedText document, List<InlineToken> tokens) {
 /// copied verbatim, every formatted run becomes a single placeholder
 /// character whose HTML is substituted after Markdown rendering.
 class _MarkdownSourceWriter {
-  _MarkdownSourceWriter(this.document, this.tokens, this.placeholderHtml)
-    : _covered = List<bool>.filled(document.text.length, false) {
+  _MarkdownSourceWriter(
+    this.document,
+    this.tokens,
+    this.placeholderHtml, {
+    this.placeholderRanges,
+  }) : _covered = List<bool>.filled(document.text.length, false) {
     for (final span in document.spans) {
       if (span.format == TextFormat.quote) continue;
       _covered.fillRange(span.start, span.end, true);
@@ -156,6 +312,9 @@ class _MarkdownSourceWriter {
   final FormattedText document;
   final List<InlineToken> tokens;
   final List<String> placeholderHtml;
+
+  /// Where in [document] the text of each placeholder comes from.
+  final List<({int start, int end})>? placeholderRanges;
   final List<bool> _covered;
 
   String write(List<FormattedBlock> blocks) {
@@ -215,6 +374,7 @@ class _MarkdownSourceWriter {
         runEnd++;
       }
       buffer.writeCharCode(_placeholderBase + placeholderHtml.length);
+      placeholderRanges?.add((start: position, end: runEnd));
       placeholderHtml.add(renderInlineHtml(document, tokens, position, runEnd));
       position = runEnd;
     }

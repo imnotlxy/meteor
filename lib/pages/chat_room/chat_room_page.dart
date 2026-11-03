@@ -41,6 +41,7 @@ import 'package:meteor/models/transfer.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
+import 'package:meteor/pages/chat_room/emoji_completion.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/history_slots.dart';
@@ -73,6 +74,7 @@ import 'package:meteor/services/formatting/html_entities.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
 import 'package:meteor/services/formatting/message_html.dart';
+import 'package:meteor/services/formatting/shortcodes.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/message_image_repository.dart';
@@ -454,6 +456,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void initState() {
     super.initState();
     _textController.addListener(_onTextChanged);
+    EmojiPreferences.instance.recentEmoji.addListener(_refreshEmojiSuggestions);
     _scrollController.addListener(_onScroll);
     _inputFocusNode = FocusNode(
       onKeyEvent: ComposerKeyHandler(
@@ -462,15 +465,17 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         onFormatAction: (action) => unawaited(_applyFormatAction(action)),
         onCancel: _cancelReplyOrEdit,
         enterAction: (event) => messageEnterActionIn(context, event),
+        onUndo: _undoShortcodeConversion,
         suggestions: ComposerSuggestionKeys(
-          isShown: () => _filteredMentionSuggestions.isNotEmpty,
-          onMoveHighlight: _moveMentionHighlight,
-          onPickHighlighted: _selectHighlightedMention,
-          onDismiss: _dismissMentionSuggestions,
+          isShown: () => _showsComposerSuggestions,
+          onMoveHighlight: _moveSuggestionHighlight,
+          onPickHighlighted: _pickHighlightedSuggestion,
+          onDismiss: _dismissComposerSuggestions,
         ),
         onEditLastMessage: _editLastOwnMessage,
       ).handle,
     );
+    _inputFocusNode.addListener(_prepareEmojiCompletion);
     _selection.addListener(_handleSelectionChanged);
     HardwareKeyboard.instance.addHandler(_handleSelectionEscape);
     _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
@@ -603,9 +608,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     if (voiceRecordingPath != null) {
       unawaited(_deleteFileIfExists(voiceRecordingPath));
     }
+    EmojiPreferences.instance.recentEmoji.removeListener(
+      _refreshEmojiSuggestions,
+    );
     _textController.dispose();
+    _composerUndoController.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _inputFocusNode.removeListener(_prepareEmojiCompletion);
     _inputFocusNode.dispose();
     super.dispose();
   }
@@ -1157,6 +1167,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                 child: _ComposeBar(
                   textController: _textController,
                   focusNode: _inputFocusNode,
+                  undoController: _composerUndoController,
                   isPreparingAttachments: _isPreparingAttachments,
                   attachmentFailure: _attachmentFailure,
                   onDismissAttachmentFailure: _dismissAttachmentFailure,
@@ -1190,6 +1201,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   mentionSuggestions: _filteredMentionSuggestions,
                   highlightedMentionIndex: _highlightedMentionIndex,
                   onSelectMention: _selectMention,
+                  emojiSuggestions: _emojiSuggestions,
+                  highlightedEmojiIndex: _highlightedEmojiIndex,
+                  onSelectEmoji: _selectEmoji,
                   onFormatAction: _applyFormatAction,
                 ),
               ),

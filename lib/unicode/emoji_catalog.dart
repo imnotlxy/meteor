@@ -137,6 +137,14 @@ abstract final class EmojiCatalog {
 
   static List<CatalogEmoji> group(EmojiGroup group) => _groups[group]!;
 
+  /// Every picker emoji in picker order.
+  static Iterable<CatalogEmoji> get all =>
+      _groups.values.expand((emojis) => emojis);
+
+  /// The picker emoji without skin tone that [emoji], a [qualify]-ed emoji,
+  /// is or is a variant of.
+  static String baseOf(String emoji) => _variantBases[emoji] ?? emoji;
+
   /// The picker entry of [emoji], a [qualify]-ed emoji without skin tones;
   /// `null` for skin tone variants and emoji not in the picker.
   static CatalogEmoji? entry(String emoji) => _entries[emoji];

@@ -227,6 +227,56 @@ void main() {
       );
       expect(message.formattedBody, '<code>:cat:</code>');
     });
+
+    const cat =
+        '<img data-mx-emoticon src="mxc://localhost/cat" '
+        'alt=":cat:" title=":cat:" height="32" />';
+
+    String? sent(String text, {bool markdown = true}) => composeMessage(
+      FormattedText(text),
+      emoticonUrlsByShortcode: emoticons,
+      markdown: markdown,
+    ).formattedBody;
+
+    test('only replace the occurrences outside code, URLs and words', () {
+      expect(
+        sent(':cat: `:cat:` https://example.com/:cat: a:cat:'),
+        '$cat <code>:cat:</code> https://example.com/:cat: a:cat:',
+      );
+      expect(
+        sent(':cat: `:cat:` https://example.com/:cat:', markdown: false),
+        '$cat `$cat` https://example.com/:cat:',
+      );
+    });
+
+    test('stay literal wherever the Markdown parser makes code', () {
+      expect(sent('``a ` :cat: b``'), '<code>a ` :cat: b</code>');
+      expect(sent('`one\n:cat: two`'), '<code>one :cat: two</code>');
+      expect(
+        sent('~~~\n:cat:\n~~~\n:cat:'),
+        '<pre><code>:cat:\n</code></pre>\n<p>$cat</p>',
+      );
+      expect(sent('```\n:cat:'), '<pre><code>:cat:\n</code></pre>');
+    });
+
+    test('stay literal in link text and destinations', () {
+      expect(
+        sent('[see :cat:](https://example.com) :cat:'),
+        '<a href="https://example.com">see :cat:</a> $cat',
+      );
+      expect(
+        sent('[cat](https://example.com/:cat:)'),
+        '<a href="https://example.com/:cat:">cat</a>',
+      );
+      expect(
+        sent('<https://example.com/:cat:>'),
+        '<a href="https://example.com/:cat:">https://example.com/:cat:</a>',
+      );
+    });
+
+    test('are replaced next to code that the parser leaves unclosed', () {
+      expect(sent('`a :cat:'), '`a $cat');
+    });
   });
 
   group('markdown', () {

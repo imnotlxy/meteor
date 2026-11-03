@@ -856,6 +856,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get composeAttach => 'Attach';
 
   @override
+  String composeSuggestionCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count suggestions',
+      one: '1 suggestion',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get composeStickersAndEmoji => 'Stickers and emoji';
 
   @override
@@ -6170,6 +6181,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get composeAttach => '添加附件';
+
+  @override
+  String composeSuggestionCount(int count) {
+    return '$count 个建议';
+  }
 
   @override
   String get composeStickersAndEmoji => '贴纸和表情';

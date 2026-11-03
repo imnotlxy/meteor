@@ -1407,6 +1407,12 @@ abstract class AppLocalizations {
   /// **'Attach'**
   String get composeAttach;
 
+  /// Announced by screen readers when the suggestion list above the composer (@mentions, :shortcode: emoji) opens or changes.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 suggestion} other{{count} suggestions}}'**
+  String composeSuggestionCount(int count);
+
   /// No description provided for @composeStickersAndEmoji.
   ///
   /// In en, this message translates to:

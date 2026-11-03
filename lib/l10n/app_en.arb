@@ -661,6 +661,11 @@
     "description": "Attachment menu item that creates a poll."
   },
   "composeAttach": "Attach",
+  "composeSuggestionCount": "{count, plural, =1{1 suggestion} other{{count} suggestions}}",
+  "@composeSuggestionCount": {
+    "description": "Announced by screen readers when the suggestion list above the composer (@mentions, :shortcode: emoji) opens or changes.",
+    "placeholders": {"count": {"type": "int"}}
+  },
   "composeStickersAndEmoji": "Stickers and emoji",
   "composeEditMessageHint": "Edit message",
   "@composeEditMessageHint": {

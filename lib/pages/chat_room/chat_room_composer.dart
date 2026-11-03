@@ -10,6 +10,10 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   @override
   late final FocusNode _inputFocusNode;
 
+  /// The text field's undo history, which [_undoShortcodeConversion] steps
+  /// back in.
+  final UndoHistoryController _composerUndoController = UndoHistoryController();
+
   @override
   ChatMessage? _replyingToMessage;
   @override
@@ -47,6 +51,34 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   /// the query or its position changes.
   ({int start, String query})? _dismissedMention;
 
+  /// The `:shortcode` being typed and the emoji it suggests, computed as the
+  /// text changes rather than while building.
+  ShortcodeQuery? _emojiQuery;
+  List<EmojiSuggestion> _emojiSuggestions = const [];
+  int _highlightedEmojiIndex = 0;
+
+  /// The shortcode that Esc closed the suggestions for.
+  ShortcodeQuery? _dismissedEmojiQuery;
+
+  /// The image packs of this room, loaded once the text may hold a
+  /// shortcode; sending waits for [_imagePacksLoad] so that no emoticon of
+  /// them goes out as plain text.
+  List<ImagePack> _imagePacks = const [];
+  Future<List<ImagePack>>? _imagePacksLoad;
+
+  /// The text before the latest change, to tell a typed closing colon from
+  /// pasted or restored text.
+  String _previousComposerText = '';
+
+  /// The latest typed shortcode replaced by its emoji, which an undo right
+  /// after it turns back into the shortcode.
+  ({TextEditingValue before, String afterText})? _lastShortcodeConversion;
+
+  /// The text whose shortcode an undo turned back, which must not be
+  /// replaced again.
+  String? _declinedShortcodeText;
+  bool _isUndoingShortcodeConversion = false;
+
   final ImagePicker _imagePicker = ImagePicker();
 
   TypingNoticeSender get _typingNotices;
@@ -73,7 +105,20 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   void _onTextChanged() {
+    final previousText = _previousComposerText;
+    final text = _textController.text;
+    _previousComposerText = text;
+    if (_lastShortcodeConversion?.afterText != text) {
+      _lastShortcodeConversion = null;
+    }
+    _requestImagePacksFor(text);
+    if (!_isShowingDraft &&
+        !_isUndoingShortcodeConversion &&
+        _completeTypedShortcode(previousText)) {
+      return;
+    }
     _updateMentionQuery();
+    _updateEmojiQuery();
     if (_isShowingDraft) {
       _typingNotices.reset(_textController.text);
     } else {
@@ -135,7 +180,10 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     return composerDraftOf(
       _textController.formattedText,
       mentions: _mentionEntries,
-      emoticonUrlsByShortcode: _emoticonUrlsByShortcode(),
+      emoticonUrlsByShortcode: _emoticonUrls(
+        _imagePacks,
+        _emoticonsByShortcode,
+      ),
       target: editEventId != null
           ? ComposerDraftTarget.edit(editEventId)
           : replyEventId != null
@@ -143,11 +191,6 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
           : null,
     );
   }
-
-  Map<String, String> _emoticonUrlsByShortcode() => {
-    for (final emoticon in _emoticonsByShortcode.values)
-      emoticon.shortcode: emoticon.url,
-  };
 
   void _resumePendingEdit() {
     _discardPendingVoiceRecording();
@@ -167,6 +210,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     final isEditing = target?.kind == ComposerDraftTargetKind.edit;
     setState(() {
       _mentionQuery = null;
+      _emojiQuery = null;
+      _emojiSuggestions = const [];
       _replyingToMessage = isEditing ? null : resolvedTarget;
       _editingMessage = isEditing ? resolvedTarget : null;
       _editingOriginalText = isEditing && _unresolvedDraftTargetEventId == null
@@ -186,6 +231,8 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
     _emoticonsByShortcode.clear();
     _rememberEmoticonsIn(formattedBody);
+    _lastShortcodeConversion = null;
+    _declinedShortcodeText = null;
     _textController.formattedText = content.text;
   }
 
@@ -456,6 +503,293 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     _reportComposerChange();
   }
 
+  bool get _showsComposerSuggestions =>
+      _emojiSuggestions.isNotEmpty || _filteredMentionSuggestions.isNotEmpty;
+
+  void _moveSuggestionHighlight(int delta) => _emojiSuggestions.isNotEmpty
+      ? _moveEmojiHighlight(delta)
+      : _moveMentionHighlight(delta);
+
+  void _pickHighlightedSuggestion() => _emojiSuggestions.isNotEmpty
+      ? _selectHighlightedEmoji()
+      : _selectHighlightedMention();
+
+  void _dismissComposerSuggestions() => _emojiSuggestions.isNotEmpty
+      ? _dismissEmojiSuggestions()
+      : _dismissMentionSuggestions();
+
+  void _prepareEmojiCompletion() {
+    if (_inputFocusNode.hasFocus) {
+      unawaited(EmojiShortcodeIndex.prepare());
+    }
+  }
+
+  bool get _treatsMessagesAsMarkdown =>
+      AppSettingsScope.of(context).treatMessagesAsMarkdown;
+
+  void _updateEmojiQuery() {
+    if (_textController.value.isImeComposing) {
+      _hideEmojiSuggestionsWhileComposing();
+      return;
+    }
+    final selection = _textController.selection;
+    final formatted = _textController.formattedText;
+    if (!selection.isValid ||
+        !selection.isCollapsed ||
+        formatted.text != _textController.text) {
+      _setEmojiQuery(null);
+      return;
+    }
+    final query = shortcodeQueryAt(
+      formatted,
+      selection.baseOffset,
+      markdown: _treatsMessagesAsMarkdown,
+    );
+    // Whichever trigger is closer to the cursor is the one being typed, as in
+    // `@bob:lo`, which is part of a user ID.
+    if (query == null ||
+        (_mentionQuery != null && query.start < _mentionStart)) {
+      _setEmojiQuery(null);
+      return;
+    }
+    if (_mentionQuery != null) {
+      _setMentionQuery(null);
+    }
+    if (query == _dismissedEmojiQuery) {
+      return;
+    }
+    _setEmojiQuery(query);
+  }
+
+  /// The IME may still turn `:thu` into something else, so the list waits
+  /// for the commit, which updates the query again; an Esc stays in effect.
+  void _hideEmojiSuggestionsWhileComposing() {
+    if (_emojiQuery == null) {
+      return;
+    }
+    setState(() {
+      _emojiQuery = null;
+      _emojiSuggestions = const [];
+      _highlightedEmojiIndex = 0;
+    });
+  }
+
+  void _setEmojiQuery(ShortcodeQuery? query) {
+    _dismissedEmojiQuery = null;
+    if (query == _emojiQuery) {
+      return;
+    }
+    setState(() {
+      _emojiQuery = query;
+      _emojiSuggestions = _suggestEmoji(query);
+      _highlightedEmojiIndex = 0;
+    });
+  }
+
+  List<EmojiSuggestion> _suggestEmoji(ShortcodeQuery? query) => query == null
+      ? const []
+      : emojiSuggestions(
+          query.query,
+          recent: EmojiPreferences.instance.recentEmoji.value,
+          packs: _imagePacks,
+        );
+
+  /// Packs or recent emoji changed under an open list.
+  void _refreshEmojiSuggestions() {
+    final query = _emojiQuery;
+    if (!mounted || query == null) {
+      return;
+    }
+    final suggestions = _suggestEmoji(query);
+    if (listEquals(suggestions, _emojiSuggestions)) {
+      return;
+    }
+    setState(() {
+      _emojiSuggestions = suggestions;
+      _highlightedEmojiIndex = 0;
+    });
+  }
+
+  /// Loads the packs once [text] may hold a shortcode, typed or pasted.
+  void _requestImagePacksFor(String text) {
+    if (_imagePacksLoad != null || !mayContainShortcode(text)) {
+      return;
+    }
+    _imagePacks = _ImagePackStore.instance.cached(widget.roomId) ?? const [];
+    _imagePacksLoad = _loadImagePacks();
+  }
+
+  Future<List<ImagePack>> _loadImagePacks() async {
+    final session = AccountSession.current;
+    final List<ImagePack> packs;
+    try {
+      packs = await Hub.imagePacks(roomId: widget.roomId);
+    } on HubException {
+      // Completion and sending still have standard emoji and cached packs.
+      return _imagePacks;
+    }
+    _ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
+    if (!mounted || !session.isCurrent) {
+      return packs;
+    }
+    _imagePacks = packs;
+    _refreshEmojiSuggestions();
+    return packs;
+  }
+
+  /// The emoticons a `:shortcode:` can stand for: those of the packs, and
+  /// those picked or restored from a draft or edit, which win.
+  Map<String, String> _emoticonUrls(
+    List<ImagePack> packs,
+    Map<String, ImagePackImage> picked,
+  ) => {
+    for (final pack in packs.reversed)
+      for (final image in pack.emoticons) image.shortcode: image.url,
+    for (final emoticon in picked.values) emoticon.shortcode: emoticon.url,
+  };
+
+  void _moveEmojiHighlight(int delta) {
+    final count = _emojiSuggestions.length;
+    if (count == 0) {
+      return;
+    }
+    setState(() {
+      _highlightedEmojiIndex = (_highlightedEmojiIndex + delta) % count;
+    });
+  }
+
+  void _selectHighlightedEmoji() {
+    final suggestions = _emojiSuggestions;
+    if (suggestions.isEmpty) {
+      return;
+    }
+    _selectEmoji(
+      suggestions[_highlightedEmojiIndex.clamp(0, suggestions.length - 1)],
+    );
+  }
+
+  void _dismissEmojiSuggestions() {
+    final query = _emojiQuery;
+    if (query == null) {
+      return;
+    }
+    _setEmojiQuery(null);
+    _dismissedEmojiQuery = query;
+  }
+
+  void _selectEmoji(EmojiSuggestion suggestion) {
+    final query = _emojiQuery;
+    final selection = _textController.selection;
+    final text = _textController.text;
+    if (query == null ||
+        _textController.value.isImeComposing ||
+        !selection.isValid ||
+        !selection.isCollapsed) {
+      return;
+    }
+    final cursor = selection.baseOffset;
+    if (cursor > text.length ||
+        text.substring(query.start, cursor) != ':${query.query}') {
+      return;
+    }
+    final insertion = _emojiInsertion(suggestion);
+    _setEmojiQuery(null);
+    _textController.value = TextEditingValue(
+      text: text.replaceRange(query.start, cursor, insertion),
+      selection: TextSelection.collapsed(
+        offset: query.start + insertion.length,
+      ),
+    );
+    _inputFocusNode.requestFocus();
+  }
+
+  /// Registers emoticons the way the picker inserts them.
+  String _emojiInsertion(EmojiSuggestion suggestion) => switch (suggestion) {
+    StandardEmojiSuggestion(:final entry) => entry.withSkinTone(
+      AppSettingsScope.of(context).emojiSkinTone,
+    ),
+    CustomEmojiSuggestion(:final image) => _registerEmoticon(image),
+  };
+
+  String _registerEmoticon(ImagePackImage emoticon) {
+    _emoticonsByShortcode[emoticon.shortcode] = emoticon;
+    return ':${emoticon.shortcode}:';
+  }
+
+  /// Handles a `:shortcode:` whose closing colon was just typed: an emoticon
+  /// of the packs is kept as typed, the way the picker inserts it, and a
+  /// standard emoji replaces its shortcode. Returns whether the text was
+  /// replaced, which notifies the listeners again.
+  bool _completeTypedShortcode(String previousText) {
+    final value = _textController.value;
+    final selection = value.selection;
+    if (value.isImeComposing ||
+        value.text == _declinedShortcodeText ||
+        !selection.isValid ||
+        !selection.isCollapsed ||
+        value.text.length != previousText.length + 1) {
+      return false;
+    }
+    final cursor = selection.baseOffset;
+    final text = value.text;
+    if (cursor < 1 ||
+        text[cursor - 1] != ':' ||
+        text.replaceRange(cursor - 1, cursor, '') != previousText) {
+      return false;
+    }
+    final formatted = _textController.formattedText;
+    if (formatted.text != text) {
+      return false;
+    }
+    final token = completedShortcodeBefore(
+      formatted,
+      cursor,
+      markdown: _treatsMessagesAsMarkdown,
+    );
+    if (token == null ||
+        _emoticonsByShortcode.containsKey(token.shortcode) ||
+        customEmoticon(_imagePacks, token.shortcode) != null) {
+      return false;
+    }
+    final standard = EmojiShortcodeIndex.standardEmoji(token.shortcode);
+    if (standard == null) {
+      return false;
+    }
+    final emoji = standard.withSkinTone(
+      AppSettingsScope.of(context).emojiSkinTone,
+    );
+    final convertedText = text.replaceRange(token.start, token.end, emoji);
+    _lastShortcodeConversion = (before: value, afterText: convertedText);
+    _textController.value = TextEditingValue(
+      text: convertedText,
+      selection: TextSelection.collapsed(offset: token.start + emoji.length),
+    );
+    return true;
+  }
+
+  /// Turns the emoji that a typed shortcode just became back into the
+  /// shortcode, as its own undo step; false when the latest change was
+  /// something else, which the text field undoes itself.
+  bool _undoShortcodeConversion() {
+    final conversion = _lastShortcodeConversion;
+    if (conversion == null || _textController.text != conversion.afterText) {
+      return false;
+    }
+    _lastShortcodeConversion = null;
+    _declinedShortcodeText = conversion.before.text;
+    _isUndoingShortcodeConversion = true;
+    try {
+      // The field's history coalesces the shortcode with its emoji; undoing
+      // there first drops the emoji from it, so the next undo goes on to
+      // what was typed before.
+      _composerUndoController.undo();
+      _textController.value = conversion.before;
+    } finally {
+      _isUndoingShortcodeConversion = false;
+    }
+    return true;
+  }
+
   Future<void> _applyFormatAction(FormatAction action) {
     return applyFormatAction(
       context,
@@ -465,12 +799,28 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     );
   }
 
-  ComposedMessage _composeMessage([FormattedText? text]) {
-    return composeMessage(
-      text ?? _textController.formattedText,
-      mentions: _mentionEntries,
-      emoticonUrlsByShortcode: _emoticonUrlsByShortcode(),
-      markdown: AppSettingsScope.of(context).treatMessagesAsMarkdown,
+  /// Takes what the composer holds now and composes it once the image packs
+  /// that its shortcodes may need are loaded, while the composer is already
+  /// cleared. Every send waits for the same load, so they stay in order.
+  Future<ComposedMessage> Function() _messageComposition([
+    FormattedText? text,
+  ]) {
+    text ??= _textController.formattedText;
+    final mentions = List.of(_mentionEntries);
+    final picked = Map.of(_emoticonsByShortcode);
+    final markdown = _treatsMessagesAsMarkdown;
+    _requestImagePacksFor(text.text);
+    final packsLoad = _imagePacksLoad;
+    final packs = _imagePacks;
+    final composed = text;
+    return () async => composeMessage(
+      composed,
+      mentions: mentions,
+      emoticonUrlsByShortcode: _emoticonUrls(
+        packsLoad == null ? packs : await packsLoad,
+        picked,
+      ),
+      markdown: markdown,
     );
   }
 
@@ -496,10 +846,11 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
 
     _returnToLive();
     final emote = emoteCommandText(_textController.formattedText);
-    final processed = _composeMessage(emote);
+    final composition = _messageComposition(emote);
     final replyToEventId = _replyingToMessage?.eventId;
     unawaited(
       _sendComposerContent(() async {
+        final processed = await composition();
         await Hub.sendMessage(
           roomId: widget.roomId,
           threadRootEventId: widget.threadRootEventId,
@@ -526,20 +877,21 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
     }
 
     if (_textController.formattedText.trimmed() != _editingOriginalText) {
-      final processed = _composeMessage();
+      final composition = _messageComposition();
+      final focusedEventId = _focusedTimeline?.focusedEventId;
       unawaited(
-        _sendComposerContent(
-          () => Hub.editMessage(
+        _sendComposerContent(() async {
+          final processed = await composition();
+          await Hub.editMessage(
             roomId: widget.roomId,
             threadRootEventId: widget.threadRootEventId,
-            focusedEventId: _focusedTimeline?.focusedEventId,
+            focusedEventId: focusedEventId,
             eventId: eventId,
             body: processed.body,
             formattedBody: processed.formattedBody,
             mentions: processed.mentionUserIds,
-          ),
-          context.l10n.chatRoomEditMessageFailed,
-        ),
+          );
+        }, context.l10n.chatRoomEditMessageFailed),
       );
     } else {
       _drafts.controller.closeEdit();
@@ -643,7 +995,14 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
         canSendStickers: _editingMessage == null,
       ),
     );
-    if (!mounted || selection == null) {
+    if (!mounted) {
+      return;
+    }
+    if (_imagePacksLoad != null) {
+      _imagePacks =
+          _ImagePackStore.instance.cached(widget.roomId) ?? _imagePacks;
+    }
+    if (selection == null) {
       return;
     }
     switch (selection.tab) {
@@ -672,12 +1031,16 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
   }
 
   void _insertEmoticon(ImagePackImage emoticon) {
-    _emoticonsByShortcode[emoticon.shortcode] = emoticon;
     final text = _textController.text;
     final selection = _textController.selection;
     final start = selection.isValid ? selection.start : text.length;
     final end = selection.isValid ? selection.end : text.length;
-    final insertion = ':${emoticon.shortcode}:';
+    final shortcode = _registerEmoticon(emoticon);
+    // Right after a word, as in `hi:blobcat:`, a shortcode is plain text.
+    final insertion =
+        canOpenShortcode(text.replaceRange(start, end, shortcode), start)
+        ? shortcode
+        : ' $shortcode';
     _textController.value = TextEditingValue(
       text: text.replaceRange(start, end, insertion),
       selection: TextSelection.collapsed(offset: start + insertion.length),

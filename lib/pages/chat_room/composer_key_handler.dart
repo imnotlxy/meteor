@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -32,6 +33,10 @@ class ComposerKeyHandler {
   /// edit or the composer is busy with something else.
   final bool Function()? onEditLastMessage;
 
+  /// Gets the first say on the undo shortcut, for changes the composer made
+  /// itself; false leaves it to the text field's history.
+  final bool Function()? onUndo;
+
   const ComposerKeyHandler({
     required this.controller,
     required this.onSend,
@@ -40,6 +45,7 @@ class ComposerKeyHandler {
     required this.enterAction,
     this.suggestions,
     this.onEditLastMessage,
+    this.onUndo,
   });
 
   KeyEventResult handle(FocusNode node, KeyEvent event) {
@@ -82,6 +88,10 @@ class ComposerKeyHandler {
       return KeyEventResult.handled;
     }
 
+    if (_isUndo(event) && (onUndo?.call() ?? false)) {
+      return KeyEventResult.handled;
+    }
+
     final formatAction = formatActionForKeyEvent(event);
     if (formatAction != null) {
       if (!controller.hasFormattableSelection) {
@@ -92,6 +102,19 @@ class ComposerKeyHandler {
     }
 
     return KeyEventResult.ignored;
+  }
+
+  /// The undo shortcut of the text field, see [DefaultTextEditingShortcuts].
+  static bool _isUndo(KeyEvent event) {
+    final isApple = switch (defaultTargetPlatform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => true,
+      _ => false,
+    };
+    return SingleActivator(
+      LogicalKeyboardKey.keyZ,
+      control: !isApple,
+      meta: isApple,
+    ).accepts(event, HardwareKeyboard.instance);
   }
 }
 
@@ -104,7 +127,7 @@ bool _hasModifier() {
 }
 
 /// Keyboard control of a suggestion list shown above the composer, such as
-/// the @mention candidates.
+/// the @mention candidates or the emoji of a `:shortcode`.
 class ComposerSuggestionKeys {
   final bool Function() isShown;
 

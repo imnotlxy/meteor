@@ -112,35 +112,6 @@ InlineToken emoticonToken(int start, int end, String shortcode, String url) {
   );
 }
 
-/// Finds `:shortcode:` occurrences of the emoticons in [urlsByShortcode],
-/// longest shortcode first so that overlapping matches resolve
-/// deterministically.
-List<InlineToken> findEmoticonTokens(
-  String text,
-  Map<String, String> urlsByShortcode,
-) {
-  final shortcodes = urlsByShortcode.keys.toList()
-    ..sort((a, b) => b.length.compareTo(a.length));
-  final found = <InlineToken>[];
-  for (final shortcode in shortcodes) {
-    final marker = ':$shortcode:';
-    var from = 0;
-    while (true) {
-      final index = text.indexOf(marker, from);
-      if (index < 0) break;
-      final end = index + marker.length;
-      if (!found.any((token) => token.start < end && token.end > index)) {
-        found.add(
-          emoticonToken(index, end, shortcode, urlsByShortcode[shortcode]!),
-        );
-      }
-      from = end;
-    }
-  }
-  found.sort((a, b) => a.start.compareTo(b.start));
-  return found;
-}
-
 String escapeHtml(String text) {
   return text
       .replaceAll('&', '&amp;')

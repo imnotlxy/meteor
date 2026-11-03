@@ -3,6 +3,7 @@ part of 'chat_room_page.dart';
 class _ComposeBar extends StatelessWidget {
   final FormattingTextEditingController textController;
   final FocusNode focusNode;
+  final UndoHistoryController undoController;
   final bool isPreparingAttachments;
   final _AttachmentFailure? attachmentFailure;
   final VoidCallback onDismissAttachmentFailure;
@@ -15,6 +16,9 @@ class _ComposeBar extends StatelessWidget {
   final List<RoomMember> mentionSuggestions;
   final int highlightedMentionIndex;
   final ValueChanged<RoomMember> onSelectMention;
+  final List<EmojiSuggestion> emojiSuggestions;
+  final int highlightedEmojiIndex;
+  final ValueChanged<EmojiSuggestion> onSelectEmoji;
   final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
   final Future<void> Function() onPickMedia;
@@ -37,6 +41,7 @@ class _ComposeBar extends StatelessWidget {
   const _ComposeBar({
     required this.textController,
     required this.focusNode,
+    required this.undoController,
     required this.isPreparingAttachments,
     required this.attachmentFailure,
     required this.onDismissAttachmentFailure,
@@ -49,6 +54,9 @@ class _ComposeBar extends StatelessWidget {
     required this.mentionSuggestions,
     required this.highlightedMentionIndex,
     required this.onSelectMention,
+    required this.emojiSuggestions,
+    required this.highlightedEmojiIndex,
+    required this.onSelectEmoji,
     required this.onFormatAction,
     required this.onSend,
     required this.onPickMedia,
@@ -80,11 +88,28 @@ class _ComposeBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (mentionSuggestions.isNotEmpty) ...[
-                _MentionSuggestionsList(
-                  suggestions: mentionSuggestions,
+              if (emojiSuggestions.isNotEmpty) ...[
+                _ComposerSuggestionList(
+                  itemCount: emojiSuggestions.length,
+                  highlightedIndex: highlightedEmojiIndex,
+                  itemBuilder: (context, index, isHighlighted) =>
+                      _EmojiSuggestionItem(
+                        suggestion: emojiSuggestions[index],
+                        isHighlighted: isHighlighted,
+                        onTap: () => onSelectEmoji(emojiSuggestions[index]),
+                      ),
+                ),
+                const SizedBox(height: 8),
+              ] else if (mentionSuggestions.isNotEmpty) ...[
+                _ComposerSuggestionList(
+                  itemCount: mentionSuggestions.length,
                   highlightedIndex: highlightedMentionIndex,
-                  onSelected: onSelectMention,
+                  itemBuilder: (context, index, isHighlighted) =>
+                      _MentionSuggestionItem(
+                        member: mentionSuggestions[index],
+                        isHighlighted: isHighlighted,
+                        onTap: () => onSelectMention(mentionSuggestions[index]),
+                      ),
                 ),
                 const SizedBox(height: 8),
               ],
@@ -142,6 +167,7 @@ class _ComposeBar extends StatelessWidget {
                     child: _ComposeInputField(
                       textController: textController,
                       focusNode: focusNode,
+                      undoController: undoController,
                       isRecordingVoice: isRecordingVoice,
                       pendingVoiceRecording: pendingVoiceRecording,
                       isEditing: editingMessage != null,
@@ -561,6 +587,7 @@ class _AttachmentButton extends StatelessWidget {
 class _ComposeInputField extends StatelessWidget {
   final FormattingTextEditingController textController;
   final FocusNode focusNode;
+  final UndoHistoryController undoController;
   final bool isRecordingVoice;
   final _PendingVoiceRecording? pendingVoiceRecording;
   final bool isEditing;
@@ -578,6 +605,7 @@ class _ComposeInputField extends StatelessWidget {
   const _ComposeInputField({
     required this.textController,
     required this.focusNode,
+    required this.undoController,
     required this.isRecordingVoice,
     required this.pendingVoiceRecording,
     required this.isEditing,
@@ -630,6 +658,7 @@ class _ComposeInputField extends StatelessWidget {
                       key: const ValueKey('text'),
                       textController: textController,
                       focusNode: focusNode,
+                      undoController: undoController,
                       isEditing: isEditing,
                       hintText: hintText,
                       chatFontScale: chatFontScale,
@@ -664,6 +693,7 @@ class _ComposeInputField extends StatelessWidget {
 class _MessageTextField extends StatelessWidget {
   final FormattingTextEditingController textController;
   final FocusNode focusNode;
+  final UndoHistoryController undoController;
   final bool isEditing;
   final String hintText;
   final double chatFontScale;
@@ -674,6 +704,7 @@ class _MessageTextField extends StatelessWidget {
     super.key,
     required this.textController,
     required this.focusNode,
+    required this.undoController,
     required this.isEditing,
     required this.hintText,
     required this.chatFontScale,
@@ -690,6 +721,7 @@ class _MessageTextField extends StatelessWidget {
       child: TextField(
         controller: textController,
         focusNode: focusNode,
+        undoController: undoController,
         minLines: 1,
         maxLines: 3,
         keyboardType: TextInputType.multiline,
@@ -1296,26 +1328,28 @@ class _SendMessageButton extends StatelessWidget {
 
 enum _AttachmentAction { media, camera, takePhoto, recordVideo, file, poll }
 
-/// The room members matching the @mention being typed. The highlighted one
-/// is what Enter or Tab picks; it is only marked while the keyboard is in
-/// use, so touch input looks as it always did.
-class _MentionSuggestionsList extends StatefulWidget {
-  final List<RoomMember> suggestions;
+/// The suggestions for what is being typed at the cursor, such as the room
+/// members of an @mention or the emoji of a `:shortcode`. The highlighted
+/// one is what Enter or Tab picks; it is only marked while the keyboard is
+/// in use, so touch input looks as it always did.
+class _ComposerSuggestionList extends StatefulWidget {
+  final int itemCount;
   final int highlightedIndex;
-  final ValueChanged<RoomMember> onSelected;
+  final Widget Function(BuildContext context, int index, bool isHighlighted)
+  itemBuilder;
 
-  const _MentionSuggestionsList({
-    required this.suggestions,
+  const _ComposerSuggestionList({
+    required this.itemCount,
     required this.highlightedIndex,
-    required this.onSelected,
+    required this.itemBuilder,
   });
 
   @override
-  State<_MentionSuggestionsList> createState() =>
-      _MentionSuggestionsListState();
+  State<_ComposerSuggestionList> createState() =>
+      _ComposerSuggestionListState();
 }
 
-class _MentionSuggestionsListState extends State<_MentionSuggestionsList> {
+class _ComposerSuggestionListState extends State<_ComposerSuggestionList> {
   final GlobalKey _highlightedItemKey = GlobalKey();
 
   @override
@@ -1325,7 +1359,7 @@ class _MentionSuggestionsListState extends State<_MentionSuggestionsList> {
   }
 
   @override
-  void didUpdateWidget(_MentionSuggestionsList oldWidget) {
+  void didUpdateWidget(_ComposerSuggestionList oldWidget) {
     super.didUpdateWidget(oldWidget);
     final previous = oldWidget.highlightedIndex;
     final current = widget.highlightedIndex;
@@ -1360,43 +1394,52 @@ class _MentionSuggestionsListState extends State<_MentionSuggestionsList> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final suggestions = widget.suggestions;
     final showsHighlight =
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 240),
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: ListView.builder(
-        shrinkWrap: true,
-        padding: EdgeInsets.zero,
-        itemCount: suggestions.length,
-        itemBuilder: (context, index) {
-          final member = suggestions[index];
-          final isHighlighted = index == widget.highlightedIndex;
-          return _MentionSuggestionItem(
-            key: isHighlighted ? _highlightedItemKey : null,
-            member: member,
-            isHighlighted: isHighlighted && showsHighlight,
-            onTap: () => widget.onSelected(member),
-          );
-        },
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: context.l10n.composeSuggestionCount(widget.itemCount),
+      child: Container(
+        constraints: const BoxConstraints(maxHeight: 240),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: ListView.builder(
+          shrinkWrap: true,
+          padding: EdgeInsets.zero,
+          itemCount: widget.itemCount,
+          itemBuilder: (context, index) {
+            final isHighlighted = index == widget.highlightedIndex;
+            return KeyedSubtree(
+              key: isHighlighted ? _highlightedItemKey : null,
+              child: widget.itemBuilder(
+                context,
+                index,
+                isHighlighted && showsHighlight,
+              ),
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-class _MentionSuggestionItem extends StatelessWidget {
-  final RoomMember member;
+/// A row of [_ComposerSuggestionList].
+class _ComposerSuggestionItem extends StatelessWidget {
+  final Widget leading;
+  final String title;
+  final String subtitle;
   final bool isHighlighted;
   final VoidCallback onTap;
 
-  const _MentionSuggestionItem({
-    super.key,
-    required this.member,
+  const _ComposerSuggestionItem({
+    required this.leading,
+    required this.title,
+    required this.subtitle,
     required this.isHighlighted,
     required this.onTap,
   });
@@ -1405,9 +1448,6 @@ class _MentionSuggestionItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final displayName = member.displayName.isNotEmpty
-        ? member.displayName
-        : member.userId;
     return MergeSemantics(
       child: Semantics(
         button: true,
@@ -1424,13 +1464,7 @@ class _MentionSuggestionItem extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: [
-                  ExcludeSemantics(
-                    child: Avatar(
-                      name: displayName,
-                      avatarUrl: member.avatarUrl,
-                      radius: 16,
-                    ),
-                  ),
+                  ExcludeSemantics(child: leading),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -1438,7 +1472,7 @@ class _MentionSuggestionItem extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          displayName,
+                          title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.bodyMedium?.copyWith(
@@ -1448,7 +1482,7 @@ class _MentionSuggestionItem extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          member.userId,
+                          subtitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.bodySmall?.copyWith(
@@ -1466,6 +1500,88 @@ class _MentionSuggestionItem extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MentionSuggestionItem extends StatelessWidget {
+  final RoomMember member;
+  final bool isHighlighted;
+  final VoidCallback onTap;
+
+  const _MentionSuggestionItem({
+    required this.member,
+    required this.isHighlighted,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final displayName = member.displayName.isNotEmpty
+        ? member.displayName
+        : member.userId;
+    return _ComposerSuggestionItem(
+      leading: Avatar(
+        name: displayName,
+        avatarUrl: member.avatarUrl,
+        radius: 16,
+      ),
+      title: displayName,
+      subtitle: member.userId,
+      isHighlighted: isHighlighted,
+      onTap: onTap,
+    );
+  }
+}
+
+/// A standard emoji in the default skin tone with its name, or an emoticon
+/// with the name of its pack.
+class _EmojiSuggestionItem extends StatelessWidget {
+  static const double _leadingSize = 32;
+
+  final EmojiSuggestion suggestion;
+  final bool isHighlighted;
+  final VoidCallback onTap;
+
+  const _EmojiSuggestionItem({
+    required this.suggestion,
+    required this.isHighlighted,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (leading, subtitle) = switch (suggestion) {
+      StandardEmojiSuggestion(:final entry) => (
+        EmojiGlyph(
+          entry.withSkinTone(AppSettingsScope.of(context).emojiSkinTone),
+          size: 22,
+        ),
+        EmojiCatalog.annotation(
+              entry.emoji,
+              chinese: Localizations.localeOf(context).languageCode == 'zh',
+            )?.name ??
+            '',
+      ),
+      CustomEmojiSuggestion(:final image, :final packName) => (
+        MxcImage(
+          url: image.url,
+          width: _leadingSize,
+          height: _leadingSize,
+          semanticLabel: image.label,
+        ),
+        packName,
+      ),
+    };
+    return _ComposerSuggestionItem(
+      leading: SizedBox.square(
+        dimension: _leadingSize,
+        child: Center(child: leading),
+      ),
+      title: ':${suggestion.shortcode}:',
+      subtitle: subtitle,
+      isHighlighted: isHighlighted,
+      onTap: onTap,
     );
   }
 }
