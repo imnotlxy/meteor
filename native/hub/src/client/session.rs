@@ -103,10 +103,36 @@ enum StoredAuthSession {
     },
 }
 
+impl StoredAuthSession {
+    fn tokens(&self) -> &SessionTokens {
+        match self {
+            StoredAuthSession::Matrix(matrix_session) => &matrix_session.tokens,
+            StoredAuthSession::OAuth { user_session, .. } => &user_session.tokens,
+        }
+    }
+
+    fn set_tokens(&mut self, tokens: SessionTokens) {
+        match self {
+            StoredAuthSession::Matrix(matrix_session) => matrix_session.tokens = tokens,
+            StoredAuthSession::OAuth { user_session, .. } => user_session.tokens = tokens,
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredSession {
     homeserver_url: String,
     session: StoredAuthSession,
+    /// The tokens this file held before the last write, when they differ.
+    /// Every process that may refresh writes here, and the cross-process
+    /// refresh lock is a lease that lapses while iOS suspends its holder: a
+    /// process suspended mid-refresh can resume after the notification
+    /// service extension refreshed the same token and overwrite the tokens
+    /// it obtained with ones the server has since revoked. Keeping the
+    /// overwritten tokens lets [`adopt_other_stored_tokens_at`] fall back to
+    /// them instead of losing the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaced_tokens: Option<SessionTokens>,
 }
 
 /// `None` for a kind of session added to the SDK after this was written,
@@ -209,7 +235,11 @@ fn main_app_client_builder(data_path: &Path) -> ClientBuilder {
 }
 
 fn ensure_data_path() -> Result<PathBuf, String> {
-    let path = data_path();
+    ensure_data_path_at(&app_data_dir())
+}
+
+fn ensure_data_path_at(dir: &Path) -> Result<PathBuf, String> {
+    let path = dir.join(DATA_DIR);
     std::fs::create_dir_all(&path)
         .map_err(|e| format!("Failed to create data directory {}: {}", path.display(), e))?;
     Ok(path)
@@ -303,12 +333,20 @@ fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> 
         eprintln!("meteor: not persisting a session of an unsupported kind");
         return Err("Unsupported kind of session".to_owned());
     };
+    let replaced_tokens = read_stored_session_at(dir)
+        .map(|previous| previous.session.tokens().clone())
+        .filter(|previous| previous != session.tokens());
     let stored = StoredSession {
         homeserver_url: client.homeserver().to_string(),
         session,
+        replaced_tokens,
     };
+    write_stored_session_at(dir, &stored)
+}
+
+fn write_stored_session_at(dir: &Path, stored: &StoredSession) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let json = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string(stored).map_err(|e| e.to_string())?;
     let path = dir.join(SESSION_FILE);
     // Write-then-rename so a crash mid-write can never leave a truncated
     // session file behind, which would force a re-login.
@@ -320,10 +358,36 @@ fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> 
 
 fn stored_session_tokens_at(dir: &Path) -> Result<SessionTokens, String> {
     let stored = read_stored_session_at(dir).ok_or_else(|| "No stored session".to_string())?;
-    Ok(match stored.session {
-        StoredAuthSession::Matrix(matrix_session) => matrix_session.tokens,
-        StoredAuthSession::OAuth { user_session, .. } => user_session.tokens,
-    })
+    Ok(stored.session.tokens().clone())
+}
+
+/// After the server rejected the refresh token of `rejected`, makes the
+/// stored session hold tokens that may still be valid and tells whether
+/// there are any: tokens another process stored since, or the ones a write
+/// of `rejected` replaced (see [`StoredSession::replaced_tokens`]). Replaced
+/// tokens are tried only once, so a session that is really revoked still
+/// ends.
+fn adopt_other_stored_tokens_at(dir: &Path, rejected: &SessionTokens) -> bool {
+    let Some(mut stored) = read_stored_session_at(dir) else {
+        return false;
+    };
+    if stored.session.tokens() != rejected {
+        return true;
+    }
+    let Some(replaced) = stored.replaced_tokens.take() else {
+        return false;
+    };
+    if &replaced == rejected {
+        return false;
+    }
+    stored.session.set_tokens(replaced);
+    match write_stored_session_at(dir, &stored) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("meteor: restoring the replaced session tokens failed: {error}");
+            false
+        }
+    }
 }
 
 /// Refresh tokens issued by OAuth 2.0 servers (e.g. MAS) are single-use: the
@@ -413,13 +477,22 @@ pub(super) async fn build_standalone_client(
 pub async fn try_restore_session() {
     let _switch = SESSION_SWITCH.lock().await;
     let dir = app_data_dir();
-    if let Err(error) = tokio::task::spawn_blocking(move || remove_orphaned_store_at(&dir)).await {
+    let orphan_dir = dir.clone();
+    if let Err(error) =
+        tokio::task::spawn_blocking(move || remove_orphaned_store_at(&orphan_dir)).await
+    {
         eprintln!("meteor: removing an orphaned store failed: {error}");
     }
-    let stored = match parse_stored_session_at(&app_data_dir()) {
+    restore_stored_session_at(dir).await;
+}
+
+/// Restores and starts the session stored under `dir`; the caller holds
+/// [`SESSION_SWITCH`] and no main session is running.
+async fn restore_stored_session_at(dir: PathBuf) {
+    let stored = match parse_stored_session_at(&dir) {
         Some(Ok(stored)) => stored,
         Some(Err(_)) => {
-            remove_stored_session_at(app_data_dir()).await;
+            remove_stored_session_at(dir).await;
             events::session_restored(false);
             return;
         }
@@ -429,7 +502,7 @@ pub async fn try_restore_session() {
         }
     };
 
-    let Ok(data_path) = ensure_data_path() else {
+    let Ok(data_path) = ensure_data_path_at(&dir) else {
         events::session_restored(false);
         return;
     };
@@ -441,20 +514,22 @@ pub async fn try_restore_session() {
     {
         Ok(c) => Arc::new(c),
         Err(error) => {
-            abandon_restore(classify_build_error(&error)).await;
+            abandon_restore(dir, classify_build_error(&error)).await;
             return;
         }
     };
 
-    if let Err(error) = install_session_persistence(&client).await {
+    if let Err(error) =
+        install_session_persistence_at(&client, dir.clone(), MAIN_PROCESS_LOCK_HOLDER).await
+    {
         eprintln!("meteor: {error}");
-        abandon_restore(SessionValidity::Kept).await;
+        abandon_restore(dir, SessionValidity::Kept).await;
         return;
     }
 
     let session = stored_to_auth_session(stored.session);
     if let Err(error) = client.restore_session(session).await {
-        abandon_restore(classify_restore_error(&error)).await;
+        abandon_restore(dir, classify_restore_error(&error)).await;
         return;
     }
 
@@ -466,7 +541,7 @@ pub async fn try_restore_session() {
     let (session, tasks) = install_client(&client).await;
     events::session_restored(true);
 
-    if run_session(client, session, &tasks).await.is_err() {
+    if run_session(client, session, &tasks, dir).await.is_err() {
         // Kept on disk like any session that failed to load for a transient
         // reason, but nothing of it may keep running behind the login page.
         stop_running_sync().await;
@@ -478,9 +553,9 @@ pub async fn try_restore_session() {
 /// A session that failed to load for a transient reason (e.g. a locked or
 /// full disk) stays on disk so the next launch can restore it; only logging
 /// in again from the login page replaces it.
-async fn abandon_restore(validity: SessionValidity) {
+async fn abandon_restore(dir: PathBuf, validity: SessionValidity) {
     if validity == SessionValidity::Invalid {
-        remove_stored_session_at(app_data_dir()).await;
+        remove_stored_session_at(dir).await;
     }
     events::session_restored(false);
 }
@@ -838,13 +913,51 @@ async fn sign_out_at<Revoke, Revoking>(
 /// invalidated it (e.g. the account was deactivated), so there is nothing left
 /// to log out remotely.
 pub(super) async fn discard_invalidated_session(client: Arc<Client>) {
-    sign_out_at(
-        app_data_dir(),
-        Some(client),
-        |_| async { Ok(()) },
-        events::logged_out,
-    )
-    .await;
+    discard_invalidated_session_at(app_data_dir(), client).await;
+}
+
+async fn discard_invalidated_session_at(dir: PathBuf, client: Arc<Client>) {
+    sign_out_at(dir, Some(client), |_| async { Ok(()) }, events::logged_out).await;
+}
+
+/// Ends `client`'s session after the server rejected its refresh token,
+/// unless the session stored under `dir` holds other tokens that may still
+/// be valid (see [`StoredSession::replaced_tokens`]): then the session is
+/// restarted from those, as relaunching the app would.
+async fn end_rejected_session_at(dir: PathBuf, client: Arc<Client>) {
+    if !restart_with_other_stored_tokens_at(dir.clone(), &client).await {
+        discard_invalidated_session_at(dir, client).await;
+    }
+}
+
+/// `false` when the stored session has no other tokens to try. A session
+/// that has already been replaced is left alone and counts as handled.
+async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>) -> bool {
+    let _switch = SESSION_SWITCH.lock().await;
+    let still_current = CLIENT
+        .read()
+        .await
+        .as_ref()
+        .is_some_and(|current| Arc::ptr_eq(current, client));
+    if !still_current {
+        return true;
+    }
+    let Some(rejected) = client.session_tokens() else {
+        return false;
+    };
+    let adopt_dir = dir.clone();
+    let adopted =
+        tokio::task::spawn_blocking(move || adopt_other_stored_tokens_at(&adopt_dir, &rejected))
+            .await
+            .unwrap_or(false);
+    if !adopted {
+        return false;
+    }
+    eprintln!("meteor: refresh token rejected, restarting from the other stored tokens");
+    stop_running_sync().await;
+    clear_per_account_state(None).await;
+    restore_stored_session_at(dir).await;
+    true
 }
 
 pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
@@ -1255,7 +1368,7 @@ async fn clear_pending_oauth_state() {
 
 async fn start_sync(client: Arc<Client>) -> HubResult<()> {
     let (session, tasks) = install_client(&client).await;
-    run_session(client, session, &tasks).await
+    run_session(client, session, &tasks, app_data_dir()).await
 }
 
 /// Makes `client` the main client once the session it replaces has stopped,
@@ -1269,8 +1382,13 @@ async fn install_client(client: &Arc<Client>) -> (u64, SessionTasks) {
 }
 
 /// Starts sync and every background worker of `client`, installed as
-/// `session` with `tasks`.
-async fn run_session(client: Arc<Client>, session: u64, tasks: &SessionTasks) -> HubResult<()> {
+/// `session` with `tasks`, whose session is stored under `dir`.
+async fn run_session(
+    client: Arc<Client>,
+    session: u64,
+    tasks: &SessionTasks,
+    dir: PathBuf,
+) -> HubResult<()> {
     let _ = client.event_cache().subscribe();
     register_verification_handlers(&client);
     start_notification_settings(&client, tasks).await;
@@ -1287,7 +1405,7 @@ async fn run_session(client: Arc<Client>, session: u64, tasks: &SessionTasks) ->
     spawn_send_queue_resumer(client.clone(), session, left_elsewhere.clone(), tasks);
     // Subscribed before the first sync request so a token revoked while the
     // app was closed cannot be reported before anyone listens.
-    spawn_session_invalidation_listener(client.clone(), tasks);
+    spawn_session_invalidation_listener(client.clone(), dir, tasks);
     start_sync_service(client.clone(), left_elsewhere, tasks).await?;
 
     spawn_recovery_state_listener(client.clone(), tasks);
@@ -1302,8 +1420,8 @@ async fn run_session(client: Arc<Client>, session: u64, tasks: &SessionTasks) ->
 /// The SDK broadcasts `UnknownToken` once the access token is rejected and
 /// could not be refreshed. When the session is truly revoked, tear it down and
 /// send Dart back to the login page instead of letting the sync service retry
-/// forever.
-fn spawn_session_invalidation_listener(client: Arc<Client>, tasks: &SessionTasks) {
+/// forever, unless the stored session still has other tokens to try.
+fn spawn_session_invalidation_listener(client: Arc<Client>, dir: PathBuf, tasks: &SessionTasks) {
     let mut changes = client.subscribe_to_session_changes();
     tasks.spawn(async move {
         loop {
@@ -1314,7 +1432,7 @@ fn spawn_session_invalidation_listener(client: Arc<Client>, tasks: &SessionTasks
                     }
                     // Not one of the session's tasks: ending the session
                     // waits for all of those, this one included.
-                    tokio::spawn(discard_invalidated_session(client));
+                    tokio::spawn(end_rejected_session_at(dir, client));
                     break;
                 }
                 Ok(SessionChange::TokensRefreshed) => {}
@@ -1516,6 +1634,10 @@ pub(super) fn is_same_session(client: &Client, other: &Client) -> bool {
         .session_meta()
         .is_some_and(|meta| other.session_meta() == Some(meta))
 }
+
+#[cfg(test)]
+#[path = "session_token_conflict_tests.rs"]
+mod token_conflict_tests;
 
 #[cfg(test)]
 mod tests {
