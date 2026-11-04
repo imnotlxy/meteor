@@ -7,6 +7,8 @@
 //! has loaded an event, the copy in the room's live timeline stands in.
 
 use crate::client::rooms::lookup::known_room;
+use crate::client::session::registry;
+use crate::client::session::registry::spawn;
 use crate::client::{
     session::lifecycle::current_client,
     timeline::ShownMessages,
@@ -22,7 +24,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-use tokio::{spawn, sync::RwLock, task::JoinHandle};
+use tokio::{sync::RwLock, task::JoinHandle};
 
 /// Last published pinned messages of a room, for `room_pinned_messages`.
 pub(in crate::client) type PinnedMessagesCache = Arc<RwLock<Option<PinnedMessagesData>>>;
@@ -156,7 +158,7 @@ async fn publish(
         }
         *cache = Some(pinned_messages.clone());
     }
-    crate::ffi::events::pinned_messages(&pinned_messages);
+    crate::ffi::events::pinned_messages(&registry::running(), &pinned_messages);
 }
 
 async fn project_pinned_messages(

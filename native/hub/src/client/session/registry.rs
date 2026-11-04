@@ -17,7 +17,9 @@
 use matrix_sdk::{Client, authentication::oauth::CsrfToken};
 use std::{
     any::Any,
+    cell::RefCell,
     collections::HashMap,
+    future::Future,
     marker::PhantomData,
     sync::{
         Arc, LazyLock, Mutex, PoisonError, RwLock,
@@ -94,9 +96,9 @@ impl<T: Send + Sync + 'static> SessionLocal<T> {
         }
     }
 
-    /// The value of the session in the main slot.
+    /// The value of the session the running work belongs to, see [`running`].
     pub(crate) fn current(&self) -> Arc<T> {
-        self.of(&current())
+        self.of(&running())
     }
 
     /// The value of `session`, created on first use.
@@ -177,6 +179,97 @@ pub(crate) fn renumber_for_tests() {
     registry.current = Arc::new(renumbered);
 }
 
+/// The session a command was issued in. The id outlives the session object
+/// in tests, which issue commands in sessions that only exist as a number.
+struct Issued {
+    id: u64,
+    session: Option<Arc<Session>>,
+}
+
+tokio::task_local! {
+    static ISSUED: RefCell<Issued>;
+}
+
+/// Runs `work` as issued in `session`, for what is called from outside it,
+/// such as an event handler of its client.
+pub(crate) async fn run_in<F: Future>(session: Arc<Session>, work: F) -> F::Output {
+    run_issued(session.id, Some(session), work).await
+}
+
+/// Runs `command` as issued in session `id`, which is `session` unless only
+/// its number is known.
+pub(crate) async fn run_issued<F: Future>(
+    id: u64,
+    session: Option<Arc<Session>>,
+    command: F,
+) -> F::Output {
+    ISSUED
+        .scope(RefCell::new(Issued { id, session }), command)
+        .await
+}
+
+/// Keeps `task`, which runs apart from the work starting it, in that work's
+/// session: task locals do not reach a spawned task, which would otherwise
+/// read and write whichever session is in the main slot by then.
+pub(crate) fn inheriting_session<F: Future>(task: F) -> impl Future<Output = F::Output> {
+    let issued = ISSUED
+        .try_with(|issued| {
+            let issued = issued.borrow();
+            Issued {
+                id: issued.id,
+                session: issued.session.clone(),
+            }
+        })
+        .unwrap_or_else(|_| {
+            let session = current();
+            Issued {
+                id: session.id,
+                session: Some(session),
+            }
+        });
+    ISSUED.scope(RefCell::new(issued), task)
+}
+
+/// `tokio::spawn` for anything that touches session state, see
+/// [`inheriting_session`].
+pub(crate) fn spawn<F>(task: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(inheriting_session(task))
+}
+
+/// The id of the session the running command was issued in, `None` outside
+/// commands.
+pub(crate) fn issuing_id() -> Option<u64> {
+    ISSUED.try_with(|issued| issued.borrow().id).ok()
+}
+
+/// The session the running work belongs to: the one its command was issued
+/// in or its task inherited, so that it never reads or writes the state of an
+/// account that replaced its own; outside any of those, such as a synchronous
+/// read over FFI, the session in the main slot.
+pub(crate) fn running() -> Arc<Session> {
+    ISSUED
+        .try_with(|issued| issued.borrow().session.clone())
+        .ok()
+        .flatten()
+        .unwrap_or_else(current)
+}
+
+/// Moves the running command over to `started`: the command that switches
+/// the session goes on to work in the new one, e.g. a login that loads the
+/// account it just signed in to.
+pub(crate) fn reissue_in(started: &Arc<Session>) {
+    let _ = ISSUED.try_with(|issued| {
+        *issued.borrow_mut() = Issued {
+            id: started.id,
+            session: Some(started.clone()),
+        };
+    });
+}
+
 pub(crate) fn set_pending_oauth(login: PendingOAuthLogin) {
     REGISTRY
         .write()
@@ -203,8 +296,12 @@ pub(crate) fn take_pending_oauth() -> Option<PendingOAuthLogin> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Session, SessionLocal};
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use super::{Session, SessionLocal, current, replace, run_in, running, spawn};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    };
+    use tokio::sync::oneshot;
 
     static COUNTER: SessionLocal<AtomicU32> = SessionLocal::new(AtomicU32::default);
     static OTHER: SessionLocal<AtomicU32> = SessionLocal::new(|| AtomicU32::new(10));
@@ -221,5 +318,28 @@ mod tests {
         assert_eq!(OTHER.of(&first).load(Ordering::SeqCst), 15);
         assert_eq!(COUNTER.of(&second).load(Ordering::SeqCst), 0);
         assert_eq!(OTHER.of(&second).load(Ordering::SeqCst), 10);
+    }
+
+    #[tokio::test]
+    async fn a_spawned_task_stays_in_the_session_of_the_command_that_started_it() {
+        let issued_in = current();
+        let (replaced, was_replaced) = oneshot::channel::<()>();
+        let mut task = None;
+        run_in(issued_in.clone(), async {
+            task = Some(spawn(async move {
+                let _ = was_replaced.await;
+                running()
+            }));
+        })
+        .await;
+
+        replace(None);
+        let _ = replaced.send(());
+
+        let ran_in = match task {
+            Some(task) => task.await.ok(),
+            None => None,
+        };
+        assert!(ran_in.is_some_and(|session| Arc::ptr_eq(&session, &issued_in)));
     }
 }

@@ -7,7 +7,8 @@
 //! `/versions` and resumes as soon as the server answers, so a transient
 //! timeout never turns into a long backoff.
 
-use crate::client::session::registry::{SessionGuard, SessionLocal};
+use crate::client::session::registry;
+use crate::client::session::registry::{Session, SessionGuard, SessionLocal};
 use crate::client::{
     describe_error,
     encryption::verification_sync::VerificationSync,
@@ -131,7 +132,7 @@ fn set_sync_status(status: SyncStatusData) {
     if status.state == SyncState::Connecting {
         crate::client::rooms::typing::clear_typing_users();
     }
-    events::sync_state(&status);
+    events::sync_state(&registry::running(), &status);
 }
 
 fn set_sync_state(state: SyncState) {
@@ -147,7 +148,7 @@ pub fn current_sync_state() -> SyncStatusData {
 }
 
 pub(in crate::client) fn emit_current_sync_state() {
-    events::sync_state(&current_sync_state());
+    events::sync_state(&registry::running(), &current_sync_state());
 }
 
 /// Changes whenever sync is up to date again after failing, e.g. once the
@@ -201,24 +202,25 @@ pub(in crate::client) async fn ensure_sliding_sync_supported(client: &Client) ->
     }
 }
 
-/// Ends whatever still runs for the previous session, then tracks the tasks
-/// of `session`, the next one, which start sync with [`start_sync_service`].
-pub(in crate::client) async fn start_running_sync(session: u64) -> SessionTasks {
-    stop_running_sync().await;
+/// Ends whatever still runs for `session`, then tracks its tasks, which start
+/// sync with [`start_sync_service`].
+pub(in crate::client) async fn start_running_sync(session: &Session) -> SessionTasks {
+    stop_running_sync(session).await;
     let tasks = SessionTasks::new();
-    *running_sync() = Some(RunningSync {
-        session,
+    *RUNNING_SYNC.of(session).lock() = Some(RunningSync {
+        session: session.id(),
         tasks: tasks.clone(),
         service: None,
     });
     tasks
 }
 
-/// The only way the session's sync and tasks end: returns once all of them
+/// The only way the sync and tasks of `session` end: returns once all of them
 /// have finished, so none can restart the sync service or act on the ended
-/// session afterwards.
-pub(in crate::client) async fn stop_running_sync() {
-    let running = running_sync().take();
+/// session afterwards. Names the session because whoever ends one may have
+/// been issued in another.
+pub(in crate::client) async fn stop_running_sync(session: &Session) {
+    let running = RUNNING_SYNC.of(session).lock().take();
     if let Some(running) = running {
         running.tasks.end().await;
     }
@@ -862,7 +864,6 @@ mod tests {
     use crate::{
         client::{
             rooms::left_elsewhere::LeftElsewhereChecks,
-            session::lifecycle::current_session,
             session::tasks::SessionTasks,
             testing::homeserver::{ROOM_ID, Route, routed_client},
         },
@@ -1319,7 +1320,7 @@ mod tests {
     #[tokio::test]
     async fn stopping_ends_every_task_and_the_sync_service() {
         let client = syncing_client().await;
-        let tasks = start_running_sync(current_session()).await;
+        let tasks = start_running_sync(&crate::client::session::registry::current()).await;
         if let Err(error) = start_sync_service(
             client.clone(),
             LeftElsewhereChecks::spawn(client, &tasks),
@@ -1332,7 +1333,7 @@ mod tests {
         let service = running_service().await;
         assert!(tasks.running_tasks() > 0);
 
-        stop_running_sync().await;
+        stop_running_sync(&crate::client::session::registry::current()).await;
         assert_eq!(tasks.running_tasks(), 0);
         assert!(matches!(service.state().get(), State::Idle));
         assert!(running_sync_service_for_tests().is_none());
@@ -1341,7 +1342,7 @@ mod tests {
     #[tokio::test]
     async fn the_next_session_starts_only_once_the_previous_supervisor_is_gone() {
         let client = syncing_client().await;
-        let previous = start_running_sync(current_session()).await;
+        let previous = start_running_sync(&crate::client::session::registry::current()).await;
         if let Err(error) = start_sync_service(
             client.clone(),
             LeftElsewhereChecks::spawn(client.clone(), &previous),
@@ -1353,7 +1354,7 @@ mod tests {
         }
         let previous_service = running_service().await;
 
-        let next = start_running_sync(current_session()).await;
+        let next = start_running_sync(&crate::client::session::registry::current()).await;
         assert_eq!(previous.running_tasks(), 0);
         assert!(matches!(previous_service.state().get(), State::Idle));
         if let Err(error) = start_sync_service(
@@ -1367,6 +1368,6 @@ mod tests {
         }
         running_service().await;
         assert!(matches!(previous_service.state().get(), State::Idle));
-        stop_running_sync().await;
+        stop_running_sync(&crate::client::session::registry::current()).await;
     }
 }

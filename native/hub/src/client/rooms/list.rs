@@ -2,6 +2,7 @@
 
 use super::lookup::{joined_room, not_joined, parse_room_id, room_in_state};
 use crate::client::session::lifecycle::own_user_id;
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
@@ -80,7 +81,7 @@ async fn build_room_list(client: &Arc<Client>) -> Vec<RoomSummaryData> {
 
 pub(in crate::client) async fn push_room_list_update_for_client(client: &Arc<Client>) {
     let rooms = build_room_list(client).await;
-    crate::ffi::events::room_list(&rooms);
+    crate::ffi::events::room_list(&registry::running(), &rooms);
     push_space_list_update_for_client(client).await;
 }
 
@@ -132,7 +133,7 @@ pub(in crate::client) async fn push_room_summary_update(room_id: &str) {
 
     let notification_settings = session_notification_settings(&client).await;
     match build_room_summary(&room, &notification_settings).await {
-        Some(room) => crate::ffi::events::room_summary(&room),
+        Some(room) => crate::ffi::events::room_summary(&registry::running(), &room),
         None => request_room_list_refresh(),
     }
 }

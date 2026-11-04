@@ -12,6 +12,7 @@
 //! reuse decoded objects by stamp alone and preserve object identity for
 //! `identical()`-based stable-suffix detection in the list widget.
 
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::SessionLocal;
 use crate::dto::ChatMessageData;
@@ -163,9 +164,9 @@ impl SnapshotItems {
         }
         snapshots.insert(timeline_key.to_owned(), snapshot);
         if replaced {
-            crate::ffi::events::timeline_replaced(timeline_key);
+            crate::ffi::events::timeline_replaced(&registry::running(), timeline_key);
         }
-        crate::ffi::events::timeline_changed(timeline_key, revision);
+        crate::ffi::events::timeline_changed(&registry::running(), timeline_key, revision);
     }
 
     /// Rebuilds from scratch while keeping stamps of byte-identical items, so a

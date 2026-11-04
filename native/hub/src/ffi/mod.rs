@@ -89,13 +89,10 @@ fn issued_command(
     args: String,
     payload: Vec<u8>,
 ) -> impl Future<Output = Result<runtime::CommandOutput, crate::error::HubError>> + Send {
-    let session = crate::client::current_session();
     let port = runtime::port_generation();
     runtime::run_in_port_generation(
         port,
-        crate::client::run_in_session(session, async move {
-            commands::dispatch(&name, &args, payload).await
-        }),
+        crate::client::issue(async move { commands::dispatch(&name, &args, payload).await }),
     )
 }
 

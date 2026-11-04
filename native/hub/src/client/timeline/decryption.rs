@@ -6,13 +6,14 @@ use super::{
     rerun::RerunGate,
 };
 use crate::client::rooms::list::push_room_list_update;
+use crate::client::session::registry;
 use crate::client::session::registry::SessionLocal;
+use crate::client::session::registry::spawn;
 use crate::dto::{RoomKeyDownloadData, RoomKeyDownloadStatus};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk_ui::timeline::TimelineItem;
 use std::{collections::BTreeSet, sync::Arc};
-use tokio::spawn;
 
 /// A retry requested while one runs, e.g. as key backup is enabled right
 /// after verification, may concern keys the running one did not ask for.
@@ -130,12 +131,15 @@ async fn download_missing_room_keys_once(room_timeline: &RoomTimelineState) {
         room_timeline.timeline.retry_decryption(session_ids).await;
     }
 
-    crate::ffi::events::room_key_download(&RoomKeyDownloadData {
-        room_id: room_id.to_string(),
-        status: outcome.status,
-        error_code: outcome.error.as_ref().map(|error| error.code),
-        details: outcome.error.map(|error| error.message),
-    });
+    crate::ffi::events::room_key_download(
+        &registry::running(),
+        &RoomKeyDownloadData {
+            room_id: room_id.to_string(),
+            status: outcome.status,
+            error_code: outcome.error.as_ref().map(|error| error.code),
+            details: outcome.error.map(|error| error.message),
+        },
+    );
 }
 
 #[derive(Default)]

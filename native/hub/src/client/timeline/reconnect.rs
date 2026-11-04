@@ -11,6 +11,7 @@ use super::{
     tracking::{Tracking, build_timeline, track_timeline},
 };
 use crate::client::rooms::lookup::known_room;
+use crate::client::session::registry;
 use crate::client::{
     session::lifecycle::current_client, session::sync::subscribe_to_sync_recoveries,
 };
@@ -336,12 +337,14 @@ pub(super) fn rebuild_timeline(
             // waits for the rebuild relies on; loading back what it carries
             // may take until the network is back.
             Ok(rebuilt) => {
-                tokio::spawn(async move { fill_carried_history(&key, &rebuilt).await });
+                crate::client::session::registry::spawn(async move {
+                    fill_carried_history(&key, &rebuilt).await
+                });
             }
             // Dart learns that what it paginated no longer holds; its next
             // page opens the timeline afresh.
             Err(_) if !cancelled.is_cancelled() => {
-                crate::ffi::events::timeline_reset(&key);
+                crate::ffi::events::timeline_reset(&registry::running(), &key);
             }
             Err(_) => {}
         }
@@ -436,10 +439,17 @@ async fn fill_carried_history(key: &str, room_timeline: &Arc<RoomTimelineState>)
         }
         match filled {
             Ok(reached_start) => {
-                crate::ffi::events::timeline_history_gap(key, true, reached_start);
+                crate::ffi::events::timeline_history_gap(
+                    &registry::running(),
+                    key,
+                    true,
+                    reached_start,
+                );
                 return;
             }
-            Err(_) => crate::ffi::events::timeline_history_gap(key, false, false),
+            Err(_) => {
+                crate::ffi::events::timeline_history_gap(&registry::running(), key, false, false)
+            }
         }
         tokio::select! {
             () = room_timeline.closed.cancelled() => return,

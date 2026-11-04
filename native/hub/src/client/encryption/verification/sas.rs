@@ -25,9 +25,10 @@
 //! snapshot until the UI dismisses them, so their outcome cannot be missed.
 
 use crate::client::session::lifecycle::own_user_id;
-use crate::client::session::registry::Session;
-use crate::client::session::registry::{SessionGuard, SessionLocal};
+use crate::client::session::registry::{self, Session, SessionGuard, SessionLocal};
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::{
@@ -171,41 +172,61 @@ fn command_session() -> u64 {
 /// Registered once `client` has been installed, so the handlers belong to its
 /// session.
 pub(super) fn register_sas_request_handlers(client: &Client) {
-    let session = current_session();
+    let running = registry::running();
+    let session = running.id();
+    // Weak: these stay on the client, which the session holds in turn.
+    let owner = Arc::downgrade(&running);
+    client.add_event_handler({
+        let owner = owner.clone();
+        move |event: ToDeviceKeyVerificationRequestEvent, client: Client| {
+            in_session(owner.clone(), async move {
+                let flow_id = event.content.transaction_id.to_string();
+                let device_id = event.content.from_device.to_string();
+                track_incoming_request(session, client, event.sender, device_id, flow_id).await;
+            })
+        }
+    });
+    client.add_event_handler({
+        let owner = owner.clone();
+        move |event: OriginalSyncRoomMessageEvent, _room: Room, client: Client| {
+            in_session(owner.clone(), async move {
+                let MessageType::VerificationRequest(content) = &event.content.msgtype else {
+                    return;
+                };
+                if Some(content.to.as_ref()) != client.user_id()
+                    || Some(&*event.sender) == client.user_id()
+                {
+                    return;
+                }
+                let device_id = content.from_device.to_string();
+                let flow_id = event.event_id.to_string();
+                track_incoming_request(session, client, event.sender, device_id, flow_id).await;
+            })
+        }
+    });
+    client.add_event_handler({
+        let owner = owner.clone();
+        move |event: ToDeviceKeyVerificationReadyEvent, client: Client| {
+            in_session(owner.clone(), async move {
+                let flow_id = event.content.transaction_id.to_string();
+                start_own_request(session, client, event.sender, flow_id).await;
+            })
+        }
+    });
     client.add_event_handler(
-        move |event: ToDeviceKeyVerificationRequestEvent, client: Client| async move {
-            let flow_id = event.content.transaction_id.to_string();
-            let device_id = event.content.from_device.to_string();
-            track_incoming_request(session, client, event.sender, device_id, flow_id).await;
+        move |event: OriginalSyncKeyVerificationReadyEvent, client: Client| {
+            in_session(owner.clone(), async move {
+                let flow_id = event.content.relates_to.event_id.to_string();
+                start_own_request(session, client, event.sender, flow_id).await;
+            })
         },
     );
-    client.add_event_handler(
-        move |event: OriginalSyncRoomMessageEvent, _room: Room, client: Client| async move {
-            let MessageType::VerificationRequest(content) = &event.content.msgtype else {
-                return;
-            };
-            if Some(content.to.as_ref()) != client.user_id()
-                || Some(&*event.sender) == client.user_id()
-            {
-                return;
-            }
-            let device_id = content.from_device.to_string();
-            let flow_id = event.event_id.to_string();
-            track_incoming_request(session, client, event.sender, device_id, flow_id).await;
-        },
-    );
-    client.add_event_handler(
-        move |event: ToDeviceKeyVerificationReadyEvent, client: Client| async move {
-            let flow_id = event.content.transaction_id.to_string();
-            start_own_request(session, client, event.sender, flow_id).await;
-        },
-    );
-    client.add_event_handler(
-        move |event: OriginalSyncKeyVerificationReadyEvent, client: Client| async move {
-            let flow_id = event.content.relates_to.event_id.to_string();
-            start_own_request(session, client, event.sender, flow_id).await;
-        },
-    );
+}
+
+async fn in_session(owner: Weak<Session>, handler: impl Future<Output = ()>) {
+    if let Some(session) = owner.upgrade() {
+        registry::run_in(session, handler).await;
+    }
 }
 
 /// Must run inside the event handler, not a spawned task: an other side's

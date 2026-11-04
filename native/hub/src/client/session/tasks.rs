@@ -3,6 +3,7 @@
 //! the ended account (restart its sync, write its state) once the next one
 //! starts.
 
+use crate::client::session::registry::inheriting_session;
 use std::future::Future;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -22,6 +23,7 @@ impl SessionTasks {
     /// cannot hold up the end of the session.
     pub(in crate::client) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
         let cancel = self.cancel.clone();
+        let task = inheriting_session(task);
         self.tracker.spawn(async move {
             // Unlike `run_until_cancelled`, which polls the task first, a task
             // spawned once the session has ended must not take a single step.
@@ -39,7 +41,7 @@ impl SessionTasks {
         &self,
         task: impl Future<Output = ()> + Send + 'static,
     ) {
-        self.tracker.spawn(task);
+        self.tracker.spawn(inheriting_session(task));
     }
 
     pub(in crate::client) fn token(&self) -> &CancellationToken {

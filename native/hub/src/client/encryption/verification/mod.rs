@@ -4,6 +4,7 @@
 mod sas;
 
 use crate::client::session::lifecycle::own_user_id;
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use std::sync::Arc;
 
@@ -48,7 +49,10 @@ pub(in crate::client) fn register_verification_handlers(client: &Client) {
 }
 
 async fn emit_verification_status() {
-    crate::ffi::events::verification_status(&current_verification_status().await);
+    crate::ffi::events::verification_status(
+        &registry::running(),
+        &current_verification_status().await,
+    );
     #[cfg(test)]
     STATUS_EMISSIONS.send_modify(|emissions| *emissions += 1);
 }

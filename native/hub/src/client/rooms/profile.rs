@@ -2,6 +2,7 @@
 //! user's power level allows changing.
 
 use super::lookup::joined_room;
+use crate::client::session::registry;
 use crate::client::{rooms::creation::avatar_mime, session::lifecycle::current_client};
 use crate::dto::RoomProfilePermissionsData;
 use crate::error::{ErrorCode, HubError, HubResult};
@@ -57,7 +58,7 @@ pub(in crate::client) async fn own_room_profile_permissions(
 /// decide what may be edited.
 pub(in crate::client) fn emit_room_details_changes(updates: &RoomUpdates) {
     for room_id in rooms_with_state_changes(updates) {
-        crate::ffi::events::room_details_changed(room_id.as_str());
+        crate::ffi::events::room_details_changed(&registry::running(), room_id.as_str());
     }
 }
 

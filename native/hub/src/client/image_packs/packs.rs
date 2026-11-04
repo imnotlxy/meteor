@@ -8,6 +8,7 @@ use crate::client::account::data::{
     ACCOUNT_DATA_EDIT, fetched_account_data, save_account_data, stored_account_data,
 };
 use crate::client::rooms::lookup::{known_room, parse_room_id};
+use crate::client::session::registry;
 use crate::client::{
     session::lifecycle::{check_issuing_session, current_client},
     session::tasks::SessionTasks,
@@ -75,14 +76,14 @@ pub(in crate::client) fn emit_image_pack_changes(updates: &RoomUpdates) {
         connection.note_change();
     }
     for room_id in changed {
-        events::image_packs_changed(Some(room_id.as_str()));
+        events::image_packs_changed(&registry::running(), Some(room_id.as_str()));
     }
 }
 
 /// The packs offered in every room may have changed.
 pub(in crate::client) fn emit_all_image_packs_changed() {
     pack_connection().note_change();
-    events::image_packs_changed(None);
+    events::image_packs_changed(&registry::running(), None);
 }
 
 /// Something in a sync that changes a room's packs only if they were
@@ -142,11 +143,14 @@ fn is_room_pack_event(event: &Raw<AnySyncTimelineEvent>) -> bool {
 }
 
 pub(in crate::client) fn spawn_image_pack_listener(client: &Client, tasks: &SessionTasks) {
-    let handle = client.add_event_handler(|event: Raw<AnyGlobalAccountDataEvent>| async move {
-        let event_type = event.get_field::<String>("type").ok().flatten();
-        if matches!(event_type.as_deref(), Some(USER_EMOTES | EMOTE_ROOMS)) {
-            emit_all_image_packs_changed();
-        }
+    let session = registry::running();
+    let handle = client.add_event_handler(move |event: Raw<AnyGlobalAccountDataEvent>| {
+        registry::run_in(session.clone(), async move {
+            let event_type = event.get_field::<String>("type").ok().flatten();
+            if matches!(event_type.as_deref(), Some(USER_EMOTES | EMOTE_ROOMS)) {
+                emit_all_image_packs_changed();
+            }
+        })
     });
     let handler_guard = client.event_handler_drop_guard(handle);
     tasks.spawn(async move {

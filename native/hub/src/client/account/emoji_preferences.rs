@@ -21,6 +21,7 @@ use crate::client::session::lifecycle::{
     check_issuing_session, check_session, current_client, current_session, issuing_session,
     run_in_session,
 };
+use crate::client::session::registry;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::session::sync::command_tasks;
 use crate::client::session::tasks::SessionTasks;
@@ -140,7 +141,7 @@ pub(in crate::client) async fn write_recent_emoji(session: u64, uses: &[String])
         save_account_data(&client, LEGACY_RECENT_EMOJI, legacy).await?;
     }
     check_session(Some(session))?;
-    events::recent_emoji(&by_total(&merged));
+    events::recent_emoji(&registry::running(), &by_total(&merged));
     Ok(())
 }
 
@@ -150,11 +151,14 @@ pub(in crate::client) fn spawn_emoji_preferences_listener(
     client: Arc<Client>,
     tasks: &SessionTasks,
 ) {
+    let session = registry::running();
     let handle = client.add_event_handler(
-        |event: Raw<AnyGlobalAccountDataEvent>, client: Client| async move {
-            if let Ok(event) = event.deserialize_as_unchecked::<RawAccountDataEvent>() {
-                publish_change(&client, &event).await;
-            }
+        move |event: Raw<AnyGlobalAccountDataEvent>, client: Client| {
+            registry::run_in(session.clone(), async move {
+                if let Ok(event) = event.deserialize_as_unchecked::<RawAccountDataEvent>() {
+                    publish_change(&client, &event).await;
+                }
+            })
         },
     );
     let handler_guard = client.event_handler_drop_guard(handle);
@@ -170,11 +174,17 @@ async fn publish_change(client: &Client, event: &RawAccountDataEvent) {
     match event.event_type.as_str() {
         RECENT_EMOJI => {
             let legacy = stored_account_data(client, LEGACY_RECENT_EMOJI).await;
-            events::recent_emoji(&by_total(&merged_recent_emoji(&event.content, &legacy)));
+            events::recent_emoji(
+                &registry::running(),
+                &by_total(&merged_recent_emoji(&event.content, &legacy)),
+            );
         }
         LEGACY_RECENT_EMOJI => {
             let stable = stored_account_data(client, RECENT_EMOJI).await;
-            events::recent_emoji(&by_total(&merged_recent_emoji(&stable, &event.content)));
+            events::recent_emoji(
+                &registry::running(),
+                &by_total(&merged_recent_emoji(&stable, &event.content)),
+            );
         }
         _ => {}
     }

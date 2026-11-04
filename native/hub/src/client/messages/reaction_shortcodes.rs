@@ -183,7 +183,7 @@ pub(in crate::client) fn resolve_reaction_shortcodes<'a>(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let room = room.clone();
     let closed = closed.clone();
-    tokio::spawn(async move {
+    crate::client::session::registry::spawn(async move {
         let lookups = join_all(
             event_ids
                 .iter()

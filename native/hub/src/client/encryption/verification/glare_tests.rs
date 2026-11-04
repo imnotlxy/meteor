@@ -285,10 +285,10 @@ impl Setup {
         let serial = MAIN_SESSION_TESTS.lock().await;
         let server = Server::default();
         let meteor = Arc::new(server.client(METEOR_DEVICE).await);
-        stop_running_sync().await;
+        stop_running_sync(&crate::client::session::registry::current()).await;
         let ended = replace_client_for_tests(Some(meteor.clone())).await;
         clear_verification_state(&ended).await;
-        start_running_sync(current_session()).await;
+        start_running_sync(&crate::client::session::registry::current()).await;
         register_verification_handlers(&meteor);
         let peer = server.client(peer_device).await;
         let setup = Self {
@@ -820,7 +820,7 @@ async fn ending_the_session_stops_every_flow_task() {
         panic!("the task counter closed: {error:?}");
     }
 
-    stop_running_sync().await;
+    stop_running_sync(&crate::client::session::registry::current()).await;
     assert_eq!(*RUNNING_FLOW_TASKS.borrow(), 0);
     let ended = replace_client_for_tests(None).await;
     clear_verification_state(&ended).await;

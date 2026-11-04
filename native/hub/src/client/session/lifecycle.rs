@@ -55,7 +55,6 @@ use matrix_sdk::{
 };
 use once_cell::sync::Lazy;
 use std::{
-    cell::Cell,
     future::Future,
     path::{Path, PathBuf},
     sync::{
@@ -67,7 +66,6 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    spawn,
     sync::Mutex,
 };
 use tokio_util::sync::CancellationToken;
@@ -76,7 +74,9 @@ use tokio_util::sync::CancellationToken;
 /// ending a session), which replace the current session and delete or create
 /// the store.
 /// Run one at a time, none of them can tear down or overwrite a session that
-/// another one just installed.
+/// another one just installed: a switch that waited here first checks that
+/// its session is still the current one, and from then on the session it
+/// replaces is [`registry::current`], whichever session it was issued in.
 static SESSION_SWITCH: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 static SESSION_TEMPORARY_FILES: AtomicU64 = AtomicU64::new(0);
 /// Process-wide: where every account's data lives, set once by Dart.
@@ -615,6 +615,9 @@ async fn refresh_token_was_rejected(
 
 pub async fn try_restore_session() {
     let _switch = SESSION_SWITCH.lock().await;
+    if check_issuing_session().is_err() {
+        return;
+    }
     let dir = app_data_dir();
     let orphan_dir = dir.clone();
     if let Err(error) =
@@ -683,7 +686,7 @@ async fn restore_stored_session_at(dir: PathBuf) {
     if run_session(client, session, &tasks, dir).await.is_err() {
         // Kept on disk like any session that failed to load for a transient
         // reason, but nothing of it may keep running behind the login page.
-        stop_running_sync().await;
+        stop_running_sync(&registry::current()).await;
         clear_per_account_state(None).await;
         events::session_restored(false);
     }
@@ -706,7 +709,7 @@ async fn clear_existing_session() {
 /// Ends the session on this device: stops sync, forgets the client and every
 /// piece of per-account state, and deletes the stored session and store.
 async fn teardown_local_session_at(dir: PathBuf) {
-    stop_running_sync().await;
+    stop_running_sync(&registry::current()).await;
     forget_local_session_at(dir).await;
 }
 
@@ -720,7 +723,7 @@ async fn forget_local_session_at(dir: PathBuf) {
 /// session's account left behind; its sync must have been stopped. Every
 /// switch of the main session goes through here, so a login, a restore and a
 /// sign-out all leave the same state behind. Returns the session it starts.
-async fn clear_per_account_state(next: Option<Arc<Client>>) -> u64 {
+async fn clear_per_account_state(next: Option<Arc<Client>>) -> Arc<Session> {
     let (ended, started) = replace_client(next);
     // Only after the replacement, so that work of the ended session either
     // wrote before and is cleared here, or sees that its session ended.
@@ -730,7 +733,7 @@ async fn clear_per_account_state(next: Option<Arc<Client>>) -> u64 {
     clear_verification_state(&ended).await;
     clear_notification_settings(&ended).await;
     close_ended_stores(ended.client().cloned()).await;
-    started.id()
+    started
 }
 
 pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
@@ -864,6 +867,12 @@ pub(in crate::client) async fn login_as_device(
     device_id: Option<&str>,
 ) -> LoginResponse {
     let _switch = SESSION_SWITCH.lock().await;
+    if let Err(error) = check_issuing_session() {
+        return LoginResponse {
+            success: false,
+            error: Some(error),
+        };
+    }
     clear_existing_session().await;
     if let Err(e) = url::Url::parse(&homeserver_url) {
         return LoginResponse {
@@ -1033,7 +1042,7 @@ async fn sign_out_at<Revoke, Revoking>(
     if !still_current {
         return;
     }
-    stop_running_sync().await;
+    stop_running_sync(&registry::current()).await;
     if let Some(client) = current
         && let Err(error) = revoke_remotely(client).await
     {
@@ -1083,7 +1092,7 @@ async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>)
     let adoption = adopt_other_stored_tokens(dir.clone(), rejected).await;
     if adoption == TokenAdoption::Adopted {
         eprintln!("meteor: refresh token rejected, restarting from the other stored tokens");
-        stop_running_sync().await;
+        stop_running_sync(&registry::current()).await;
         clear_per_account_state(None).await;
         restore_stored_session_at(dir).await;
     }
@@ -1091,8 +1100,16 @@ async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>)
 }
 
 pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
-    clear_pending_oauth_state().await;
     let _switch = SESSION_SWITCH.lock().await;
+    if let Err(error) = check_issuing_session() {
+        return OAuthLoginUrlResponse {
+            success: false,
+            auth_url: None,
+            redirect_uri: None,
+            error: Some(error),
+        };
+    }
+    clear_pending_oauth_state().await;
     clear_existing_session().await;
 
     let data_path = match ensure_data_path() {
@@ -1297,7 +1314,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     if let Some(listener) = listener {
         let redirect_base = redirect_uri.to_string();
         let redirect_base = redirect_base.trim_end_matches('/').to_owned();
-        spawn(async move {
+        registry::spawn(async move {
             let accept_result = tokio::select! {
                 _ = cancel.cancelled() => return,
                 result = listener.accept() => result,
@@ -1367,6 +1384,10 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
 
 async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     let _switch = SESSION_SWITCH.lock().await;
+    // Whatever replaced the session this login waited in reports for itself.
+    if check_issuing_session().is_err() {
+        return;
+    }
     if let Err(e) = client.oauth().finish_login(url.into()).await {
         complete_oauth_login_failed(HubError::sdk("OAuth login failed", &e)).await;
         return;
@@ -1467,9 +1488,9 @@ async fn start_sync(client: Arc<Client>) -> HubResult<()> {
 /// tasks it runs, which exist before anyone hears of the session so that
 /// whatever it starts, e.g. a verification, has somewhere to run.
 async fn install_client(client: &Arc<Client>) -> (u64, SessionTasks) {
-    stop_running_sync().await;
-    let session = clear_per_account_state(Some(client.clone())).await;
-    (session, start_running_sync(session).await)
+    stop_running_sync(&registry::current()).await;
+    let started = clear_per_account_state(Some(client.clone())).await;
+    (started.id(), start_running_sync(&started).await)
 }
 
 /// Starts sync and every background worker of `client`, installed as
@@ -1559,7 +1580,7 @@ fn spawn_ignored_users_listener(client: Arc<Client>, tasks: &SessionTasks) {
     tasks.spawn(async move {
         let mut subscriber = client.subscribe_to_ignore_user_list_changes();
         while let Some(user_ids) = subscriber.next().await {
-            events::ignored_users(&user_ids);
+            events::ignored_users(&registry::running(), &user_ids);
         }
     });
 }
@@ -1587,14 +1608,8 @@ fn forget_ended_sessions(ended: &Session) {
 fn replace_client(client: Option<Arc<Client>>) -> (Arc<Session>, Arc<Session>) {
     let (ended, started) = registry::replace(client);
     crate::client::media::cache::void_media_leases_of_ended_sessions(started.id());
-    // The command that switches the session goes on to work in the new one,
-    // e.g. a login that loads the account it just signed in to.
-    let _ = ISSUING_SESSION.try_with(|session| session.set(started.id()));
+    registry::reissue_in(&started);
     (ended, started)
-}
-
-tokio::task_local! {
-    static ISSUING_SESSION: Cell<u64>;
 }
 
 /// The session commands issued right now belong to. Read it synchronously
@@ -1625,7 +1640,16 @@ pub(crate) async fn replace_client_for_tests(client: Option<Arc<Client>>) -> Arc
 /// Runs `command` as issued in `session`, which binds every
 /// [`current_client`] and [`check_issuing_session`] in it to that session.
 pub async fn run_in_session<F: Future>(session: u64, command: F) -> F::Output {
-    ISSUING_SESSION.scope(Cell::new(session), command).await
+    registry::run_issued(session, None, command).await
+}
+
+/// Runs `command` as issued now, by the account in the main slot: it works
+/// in that account's session, and fails like [`current_client`] once that
+/// session has been replaced. Takes the session synchronously, where the
+/// command is issued, not once it runs.
+pub fn issue<F: Future>(command: F) -> impl Future<Output = F::Output> {
+    let session = registry::current();
+    registry::run_issued(session.id(), Some(session), command)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1658,7 +1682,7 @@ pub(in crate::client) fn own_user_id(client: &Client) -> HubResult<&matrix_sdk::
 
 /// The session the running command was issued in, `None` outside commands.
 pub(in crate::client) fn issuing_session() -> Option<u64> {
-    ISSUING_SESSION.try_with(Cell::get).ok()
+    registry::issuing_id()
 }
 
 fn ensure_session_is(
@@ -1685,8 +1709,9 @@ fn client_of_session(
 /// active verification, a timeline) must pass this after taking it, or while
 /// holding the cache's lock: the next session only fills those caches once
 /// it has been installed, so whatever was taken before still belongs to the
-/// command's session. Work outside commands (sync, event handlers) is bound
-/// to no session and always passes.
+/// command's session. Work started by a session, its tasks and event handlers
+/// among them, is bound to that session like a command, see
+/// [`registry::inheriting_session`]; work outside any session always passes.
 pub(in crate::client) fn check_issuing_session() -> HubResult<()> {
     check_session(issuing_session())
 }
@@ -1731,13 +1756,13 @@ mod token_conflict_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
-        SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
-        classify_restore_error, client_of_session, configure_app_data_dir, current_session,
-        install_client, install_session_persistence_at, login, logout, main_app_client_builder,
-        password_login, platform_name, remove_orphaned_store_at, replace_client,
-        replace_client_for_tests, replace_session_for_tests, run_in_session, sign_out_at,
-        teardown_local_session_at, validate_login_username,
+        ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, MAIN_SESSION_TESTS, SESSION_FILE,
+        SESSION_SWITCH, SessionValidity, classify_build_error, classify_restore_error,
+        client_of_session, configure_app_data_dir, current_session, install_client,
+        install_session_persistence_at, login, logout, main_app_client_builder, password_login,
+        platform_name, remove_orphaned_store_at, replace_client, replace_client_for_tests,
+        replace_session_for_tests, run_in_session, sign_out_at, start_running_sync,
+        stop_running_sync, teardown_local_session_at, validate_login_username,
     };
     use crate::client::session::registry;
     use crate::client::{
@@ -1822,6 +1847,42 @@ mod tests {
     /// A login or restore replacing a session leaves the same state behind
     /// as signing out of it.
     #[tokio::test]
+    async fn a_login_issued_in_a_replaced_session_is_rejected_and_replaces_nothing() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let issued_in = current_session();
+        replace_client_for_tests(None).await;
+        let running = start_running_sync(&registry::current()).await;
+        let installed = current_session();
+
+        let response = run_in_session(
+            issued_in,
+            login("not a url".to_owned(), "user".to_owned(), "pw".to_owned()),
+        )
+        .await;
+
+        assert_eq!(
+            response.error.map(|error| error.code),
+            Some(ErrorCode::SessionEnded)
+        );
+        assert_eq!(current_session(), installed);
+        assert!(!running.is_ended());
+        stop_running_sync(&registry::current()).await;
+    }
+
+    #[tokio::test]
+    async fn ending_the_current_session_stops_its_tasks_from_a_command_of_an_older_one() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let older = registry::current();
+        replace_client_for_tests(None).await;
+        let running = start_running_sync(&registry::current()).await;
+        let dir = std::env::temp_dir().join(format!("meteor-teardown-{}", std::process::id()));
+
+        registry::run_in(older, teardown_local_session_at(dir)).await;
+
+        assert!(running.is_ended());
+    }
+
+    #[tokio::test]
     async fn installing_a_client_drops_the_same_account_state_as_signing_out() {
         let _serial = MAIN_SESSION_TESTS.lock().await;
         for installs_next in [true, false] {
@@ -1882,7 +1943,7 @@ mod tests {
         assert!(current_session() > issued);
         let seen = run_in_session(issued, async {
             tokio::task::yield_now().await;
-            ISSUING_SESSION.try_with(std::cell::Cell::get).ok()
+            super::issuing_session()
         })
         .await;
         assert_eq!(seen, Some(issued));

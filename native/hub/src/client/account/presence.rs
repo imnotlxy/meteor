@@ -10,6 +10,7 @@
 use crate::client::session::lifecycle::{
     check_session, current_client, current_session, issuing_session,
 };
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
@@ -263,7 +264,7 @@ pub(in crate::client) fn spawn_presence_batch_worker(session: u64, tasks: &Sessi
             tokio::time::sleep(PRESENCE_BATCH_WINDOW).await;
             let batch = lock(&pending_presence).take(session);
             if !batch.is_empty() {
-                events::presence_changed(&batch);
+                events::presence_changed(&registry::running(), &batch);
             }
         }
     });
@@ -299,7 +300,7 @@ fn spawn_presence_lookups(client: Arc<Client>, session: u64, user_ids: Vec<Strin
         return;
     }
     let in_flight = PRESENCE_LOOKUPS_IN_FLIGHT.current();
-    tokio::spawn(async move {
+    crate::client::session::registry::spawn(async move {
         stream::iter(user_ids)
             .for_each_concurrent(BACKGROUND_LOOKUP_CONCURRENCY, |user_id| {
                 let client = client.clone();

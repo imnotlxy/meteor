@@ -16,6 +16,7 @@
 
 use super::lookup::joined_room;
 use crate::client::session::lifecycle::current_client;
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::session::tasks::SessionTasks;
@@ -103,12 +104,12 @@ impl TypingRegistry {
 static TYPING_USERS: SessionLocal<parking_lot::Mutex<TypingRegistry>> =
     SessionLocal::new(|| parking_lot::Mutex::new(TypingRegistry::default()));
 
-fn registry() -> SessionGuard<TypingRegistry> {
+fn typing_registry() -> SessionGuard<TypingRegistry> {
     TYPING_USERS.current().lock_arc()
 }
 
 fn publish(room: &Room, users: Vec<TypingUserData>, epoch: u64) {
-    let mut registry = registry();
+    let mut registry = typing_registry();
     // Checked under the lock: a room left while its list was resolved has
     // already been cleared by `clear_typing_users_of_left_rooms`, and no
     // later list will ever replace this one.
@@ -121,10 +122,13 @@ fn publish(room: &Room, users: Vec<TypingUserData>, epoch: u64) {
     // Emitted under the lock so a clear cannot slip its empty list in
     // between and be overtaken by this one.
     if registry.update(room_id, users.clone(), epoch) {
-        events::typing_users(&TypingUsersData {
-            room_id: room_id.to_owned(),
-            users,
-        });
+        events::typing_users(
+            &registry::running(),
+            &TypingUsersData {
+                room_id: room_id.to_owned(),
+                users,
+            },
+        );
     }
 }
 
@@ -142,6 +146,7 @@ struct TypingUpdate {
 pub(in crate::client) fn spawn_typing_listener(client: &Client, tasks: &SessionTasks) {
     let (sender, mut updates) = mpsc::unbounded_channel();
     let own_user_id = client.user_id().map(ToOwned::to_owned);
+    let session = crate::client::session::registry::running();
     let handle = client.add_event_handler(move |event: SyncTypingEvent, room: Room| {
         let user_ids = event
             .content
@@ -150,7 +155,7 @@ pub(in crate::client) fn spawn_typing_listener(client: &Client, tasks: &SessionT
             .filter(|user_id| Some(user_id) != own_user_id.as_ref())
             .collect();
         // Stamped on arrival, in sync order, so a clear in between drops it.
-        let epoch = registry().epoch;
+        let epoch = TYPING_USERS.of(&session).lock().epoch;
         let _ = sender.send(TypingUpdate {
             room,
             user_ids,
@@ -190,12 +195,15 @@ async fn typing_users(room: &Room, user_ids: Vec<OwnedUserId>) -> Vec<TypingUser
 
 /// Clears every typing list, e.g. while sync cannot tell when they expire.
 pub(in crate::client) fn clear_typing_users() {
-    let mut registry = registry();
+    let mut registry = typing_registry();
     for room_id in registry.clear() {
-        events::typing_users(&TypingUsersData {
-            room_id,
-            users: Vec::new(),
-        });
+        events::typing_users(
+            &registry::running(),
+            &TypingUsersData {
+                room_id,
+                users: Vec::new(),
+            },
+        );
     }
 }
 
@@ -204,14 +212,17 @@ pub(in crate::client) fn clear_typing_users() {
 pub(in crate::client) fn clear_typing_users_of_left_rooms<'a>(
     room_ids: impl IntoIterator<Item = &'a str>,
 ) {
-    let mut registry = registry();
+    let mut registry = typing_registry();
     let epoch = registry.epoch;
     for room_id in room_ids {
         if registry.update(room_id, Vec::new(), epoch) {
-            events::typing_users(&TypingUsersData {
-                room_id: room_id.to_owned(),
-                users: Vec::new(),
-            });
+            events::typing_users(
+                &registry::running(),
+                &TypingUsersData {
+                    room_id: room_id.to_owned(),
+                    users: Vec::new(),
+                },
+            );
         }
     }
 }
@@ -226,14 +237,14 @@ pub(in crate::client) fn forget_typing_users(ended: &Session) {
 pub fn room_typing_users(room_id: &str) -> TypingUsersData {
     TypingUsersData {
         room_id: room_id.to_owned(),
-        users: registry().users(room_id),
+        users: typing_registry().users(room_id),
     }
 }
 
 /// The rooms where someone is typing now; later changes arrive as
 /// `typing_users` events.
 pub fn all_typing_users() -> Vec<TypingUsersData> {
-    registry().all()
+    typing_registry().all()
 }
 
 pub async fn send_typing_notice(room_id: &str, typing: bool) -> HubResult<()> {
@@ -324,7 +335,7 @@ mod tests {
         let left = "!left-typing:example.org";
         let other = "!other-typing:example.org";
         {
-            let mut registry = registry();
+            let mut registry = typing_registry();
             let epoch = registry.epoch;
             registry.update(left, vec![user("alice")], epoch);
             registry.update(other, vec![user("bob")], epoch);

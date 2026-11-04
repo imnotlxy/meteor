@@ -12,6 +12,7 @@ use super::{
     },
 };
 use crate::client::rooms::lookup::known_room;
+use crate::client::session::registry::spawn;
 use crate::client::{
     messages::pinned::{self, pinned_event_id_set},
     messages::poll_outcomes::{PollWatch, resolve_poll_outcomes},
@@ -47,10 +48,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use tokio::{
-    spawn,
-    sync::{RwLock, mpsc, oneshot},
-};
+use tokio::sync::{RwLock, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 /// An SDK timeline with what its event filter saw.

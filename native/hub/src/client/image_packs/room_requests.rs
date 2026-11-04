@@ -215,7 +215,11 @@ impl PackConnection {
                 None => {
                     let id = state.next_request;
                     state.next_request += 1;
-                    let task = tokio::spawn(self.clone().request(id, wanted.clone(), send));
+                    let task = crate::client::session::registry::spawn(self.clone().request(
+                        id,
+                        wanted.clone(),
+                        send,
+                    ));
                     let answer = async move { task.await.unwrap_or_default() }
                         .boxed()
                         .shared();

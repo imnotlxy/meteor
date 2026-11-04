@@ -4,6 +4,7 @@
 //! browser for OAuth accounts), so the SDK's reset handle is parked here
 //! between the commands that drive it.
 
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
 use std::{
@@ -365,7 +366,10 @@ fn fail(pending: &Arc<PendingIdentityReset>, error: HubError) -> HubResult<Ident
 }
 
 async fn finished() -> HubResult<IdentityResetStep> {
-    crate::ffi::events::verification_status(&current_verification_status().await);
+    crate::ffi::events::verification_status(
+        &registry::running(),
+        &current_verification_status().await,
+    );
     Ok(IdentityResetStep::Done)
 }
 

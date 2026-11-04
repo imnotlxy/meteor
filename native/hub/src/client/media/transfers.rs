@@ -7,6 +7,7 @@
 //! emits the result. So a cancel and a completion that race are ordered, and
 //! whichever comes second finds the transfer finished and is ignored.
 
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::{
@@ -369,7 +370,7 @@ impl Entry {
 
     fn emit(&mut self, id: &str) {
         let data = self.data(id);
-        events::transfer_updated(&data);
+        events::transfer_updated(&registry::running(), &data);
         #[cfg(test)]
         self.history.push(data);
     }
@@ -400,7 +401,7 @@ struct Registry {
 static REGISTRY: SessionLocal<parking_lot::Mutex<Registry>> =
     SessionLocal::new(parking_lot::Mutex::default);
 
-fn registry() -> SessionGuard<Registry> {
+fn transfer_registry() -> SessionGuard<Registry> {
     REGISTRY.current().lock_arc()
 }
 
@@ -457,7 +458,7 @@ impl Registry {
     fn remove(&mut self, id: &str) -> Option<Entry> {
         let entry = self.entries.remove(id)?;
         entry.stop_tasks();
-        events::transfer_removed(id);
+        events::transfer_removed(&registry::running(), id);
         Some(entry)
     }
 
@@ -478,7 +479,7 @@ impl Registry {
 async fn flush_pending_progress() {
     loop {
         let next_due = {
-            let mut registry = registry();
+            let mut registry = transfer_registry();
             let now = Instant::now();
             let mut next_due: Option<Instant> = None;
             for (id, entry) in registry.entries.iter_mut() {
@@ -512,7 +513,7 @@ pub(in crate::client) fn update(
     attempt: Option<u32>,
     step: Step,
 ) -> Option<(Outcome, TransferPhase)> {
-    let mut registry = registry();
+    let mut registry = transfer_registry();
     let entry = registry.entries.get_mut(id)?;
     let outcome = entry.machine.apply(attempt, step);
     let phase = entry.machine.phase;
@@ -539,7 +540,7 @@ pub(in crate::client) fn update(
 
 /// Whether the task working on `attempt` should keep going.
 pub(in crate::client) fn is_current_attempt(id: &str, attempt: u32) -> bool {
-    registry()
+    transfer_registry()
         .entries
         .get(id)
         .is_some_and(|entry| entry.machine.attempt == attempt && !entry.machine.phase.is_final())
@@ -550,7 +551,7 @@ pub(in crate::client) fn is_current_attempt(id: &str, attempt: u32) -> bool {
 pub fn list_transfers() -> HubResult<Vec<TransferData>> {
     check_issuing_session()?;
     let session = current_session();
-    let registry = registry();
+    let registry = transfer_registry();
     let mut entries: Vec<(&String, &Entry)> = registry
         .entries
         .iter()
@@ -610,7 +611,7 @@ pub(in crate::client) fn track_upload(
         recipe,
     } = upload;
     let id = upload_id(&transaction_id);
-    let mut registry = registry();
+    let mut registry = transfer_registry();
     registry.insert(
         id.clone(),
         room.room_id().to_owned(),
@@ -625,7 +626,7 @@ pub(in crate::client) fn track_upload(
             watcher: None,
         })),
     )?;
-    let watcher = tokio::spawn(watch_upload(
+    let watcher = crate::client::session::registry::spawn(watch_upload(
         id.clone(),
         transaction_id,
         size,
@@ -683,7 +684,7 @@ async fn watch_upload(
     is_encrypted: bool,
     mut updates: UploadUpdates,
 ) {
-    let Some(room_id) = registry()
+    let Some(room_id) = transfer_registry()
         .entries
         .get(&id)
         .map(|entry| entry.room_id.clone())
@@ -789,7 +790,7 @@ pub(in crate::client) fn track_download(
     room_id: OwnedRoomId,
     request: Arc<DownloadRequest>,
 ) -> HubResult<()> {
-    let mut registry = registry();
+    let mut registry = transfer_registry();
     registry.insert(
         id.clone(),
         room_id,
@@ -812,7 +813,12 @@ fn start_download_attempt(
     request: Arc<DownloadRequest>,
     attempt: u32,
 ) {
-    let task = tokio::spawn(download::run(id.to_owned(), attempt, client, request));
+    let task = crate::client::session::registry::spawn(download::run(
+        id.to_owned(),
+        attempt,
+        client,
+        request,
+    ));
     if let Some(Entry {
         control: Control::Download(download),
         ..
@@ -827,7 +833,7 @@ fn start_download_attempt(
 pub async fn cancel_transfer(id: &str) -> HubResult<bool> {
     check_issuing_session()?;
     let upload = {
-        let mut registry = registry();
+        let mut registry = transfer_registry();
         let Some(entry) = registry.entries.get_mut(id) else {
             return Ok(false);
         };
@@ -928,7 +934,7 @@ async fn may_have_been_sent(
 /// Hands back what [`cancel_transfer`] held back, and tells Dart whether the
 /// upload can be retried now that it ended.
 fn restore_recipe(id: &str, recipe: Option<UploadRecipe>) {
-    let mut registry = registry();
+    let mut registry = transfer_registry();
     let Some(entry) = registry.entries.get_mut(id) else {
         return;
     };
@@ -956,7 +962,7 @@ pub async fn retry_transfer(id: &str) -> HubResult<()> {
         Download,
     }
     let retry = {
-        let mut registry = registry();
+        let mut registry = transfer_registry();
         let Some(entry) = registry.entries.get_mut(id) else {
             return Err(HubError::not_found("The transfer is gone"));
         };
@@ -1002,14 +1008,14 @@ pub async fn retry_transfer(id: &str) -> HubResult<()> {
             let restore = (*recipe).clone();
             match requeue_upload(&room, *recipe).await {
                 Ok(_) => {
-                    registry().remove(id);
+                    transfer_registry().remove(id);
                     Ok(())
                 }
                 Err(error) => {
                     if let Some(Entry {
                         control: Control::Upload(upload),
                         ..
-                    }) = registry().entries.get_mut(id)
+                    }) = transfer_registry().entries.get_mut(id)
                     {
                         upload.recipe = Some(restore);
                     }
@@ -1018,7 +1024,7 @@ pub async fn retry_transfer(id: &str) -> HubResult<()> {
             }
         }
         Retry::Download => {
-            let mut registry = registry();
+            let mut registry = transfer_registry();
             let Some(entry) = registry.entries.get_mut(id) else {
                 return Err(HubError::not_found("The transfer is gone"));
             };
@@ -1040,7 +1046,7 @@ pub async fn retry_transfer(id: &str) -> HubResult<()> {
 /// Forgets a transfer that is no longer running.
 pub fn dismiss_transfer(id: &str) -> HubResult<()> {
     check_issuing_session()?;
-    let mut registry = registry();
+    let mut registry = transfer_registry();
     if registry
         .entries
         .get(id)
@@ -1054,7 +1060,7 @@ pub fn dismiss_transfer(id: &str) -> HubResult<()> {
 
 #[cfg(test)]
 pub(in crate::client) fn history(id: &str) -> Vec<TransferData> {
-    registry()
+    transfer_registry()
         .entries
         .get(id)
         .map(|entry| entry.history.clone())
@@ -1063,7 +1069,10 @@ pub(in crate::client) fn history(id: &str) -> Vec<TransferData> {
 
 #[cfg(test)]
 pub(in crate::client) fn snapshot(id: &str) -> Option<TransferData> {
-    registry().entries.get(id).map(|entry| entry.data(id))
+    transfer_registry()
+        .entries
+        .get(id)
+        .map(|entry| entry.data(id))
 }
 
 #[cfg(test)]

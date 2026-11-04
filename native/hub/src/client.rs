@@ -92,12 +92,13 @@ pub use rooms::spaces::{
 pub use rooms::typing::{all_typing_users, room_typing_users, send_typing_notice};
 pub use rooms::upgrades::{join_successor_room, upgrade_room};
 pub use session::lifecycle::{
-    configure_app_data_dir, current_session, login, logout, oauth_abort_login,
-    oauth_complete_from_redirect, oauth_login, probe_login_types, run_in_session,
+    configure_app_data_dir, issue, login, logout, oauth_abort_login, oauth_complete_from_redirect,
+    oauth_login, probe_login_types,
 };
 pub use session::push::{
     SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher,
 };
+pub(crate) use session::registry::Session;
 pub use session::sync::{current_sync_state, retry_sync_now};
 pub use timeline::date_jumps::{jump_to_date_supported, room_event_at};
 pub use timeline::queries::{cancel_message_search, load_room_media_page, search_room_messages};

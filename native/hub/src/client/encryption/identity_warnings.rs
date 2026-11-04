@@ -16,7 +16,9 @@
 use crate::client::session::lifecycle::{
     check_issuing_session, check_session, current_client, current_session, issuing_session,
 };
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
+use crate::client::session::registry::spawn;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::session::tasks::SessionTasks;
 use crate::dto::{
@@ -38,7 +40,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
-use tokio::{spawn, sync::Notify, task::JoinHandle};
+use tokio::{sync::Notify, task::JoinHandle};
 
 /// A room's last published list and the session it was published in.
 struct PublishedWarnings {
@@ -87,10 +89,13 @@ fn publish(room_id: &str, session: u64, warnings: Vec<IdentityWarningData>) {
     }
     // Emitted under the lock so two followers' lists for the same room reach
     // Dart in the order they were stored.
-    events::room_identity_warnings(&RoomIdentityWarningsData {
-        room_id: room_id.to_owned(),
-        warnings,
-    });
+    events::room_identity_warnings(
+        &registry::running(),
+        &RoomIdentityWarningsData {
+            room_id: room_id.to_owned(),
+            warnings,
+        },
+    );
 }
 
 /// Follows the identity warnings of one room until dropped.
@@ -293,14 +298,17 @@ pub(in crate::client) fn spawn_identity_changes_listener(
                 .keys()
                 .chain(updates.changed.keys())
                 .collect::<Vec<_>>();
-            events::user_identities_changed(&UserIdentitiesChangedData {
-                // Every other identity counts as verified only through the
-                // user's own one.
-                own_identity_changed: own_user_id
-                    .as_ref()
-                    .is_some_and(|own| user_ids.contains(&own)),
-                user_ids: user_ids.iter().map(ToString::to_string).collect(),
-            });
+            events::user_identities_changed(
+                &registry::running(),
+                &UserIdentitiesChangedData {
+                    // Every other identity counts as verified only through the
+                    // user's own one.
+                    own_identity_changed: own_user_id
+                        .as_ref()
+                        .is_some_and(|own| user_ids.contains(&own)),
+                    user_ids: user_ids.iter().map(ToString::to_string).collect(),
+                },
+            );
         }
     });
 }

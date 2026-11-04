@@ -45,14 +45,14 @@ fn puts(requests: &Requests) -> Vec<String> {
 /// Installs `client` as the main client with its session's tasks running.
 async fn install(client: Client) -> Arc<Client> {
     let client = Arc::new(client);
-    stop_running_sync().await;
+    stop_running_sync(&crate::client::session::registry::current()).await;
     replace_client_for_tests(Some(client.clone())).await;
-    start_running_sync(current_session()).await;
+    start_running_sync(&crate::client::session::registry::current()).await;
     client
 }
 
 async fn uninstall() {
-    stop_running_sync().await;
+    stop_running_sync(&crate::client::session::registry::current()).await;
     replace_client_for_tests(None).await;
 }
 
@@ -98,7 +98,7 @@ async fn the_writer_stops_when_its_session_ends() {
     let recorded = run_in_session(session, async { record_recent_emoji(vec!["😀".into()]) }).await;
     assert!(recorded.is_ok());
     assert!(fetched.recv().await.is_some());
-    stop_running_sync().await;
+    stop_running_sync(&crate::client::session::registry::current()).await;
 
     assert!(ACCOUNT_DATA_EDIT.current().try_lock().is_ok());
     assert!(puts(&requests).is_empty());

@@ -343,7 +343,7 @@ impl VerificationSync {
         self.flows()
             .track(key.clone(), request.other_user_id().to_owned());
         self.sync_pinned_rooms().await;
-        tokio::spawn(self.clone().release_when_finished(key, request))
+        crate::client::session::registry::spawn(self.clone().release_when_finished(key, request))
     }
 }
 
@@ -1405,7 +1405,7 @@ mod tests {
         if let Err(error) = client.restore_session(own_session()).await {
             panic!("restoring the session failed: {error:?}");
         }
-        let tasks = start_running_sync(current_session()).await;
+        let tasks = start_running_sync(&crate::client::session::registry::current()).await;
         if let Err(error) = start_sync_service(
             client.clone(),
             LeftElsewhereChecks::spawn(client.clone(), &tasks),

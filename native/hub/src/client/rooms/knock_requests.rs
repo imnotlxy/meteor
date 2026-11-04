@@ -8,6 +8,8 @@
 //! and the user's power level allows answering them.
 
 use super::lookup::known_room;
+use crate::client::session::registry;
+use crate::client::session::registry::spawn;
 use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::{
     rooms::members::{forbidden, reload_members},
@@ -29,7 +31,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
-use tokio::{select, spawn, task::JoinHandle};
+use tokio::{select, task::JoinHandle};
 
 /// What the current user's power level allows doing with one request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -258,7 +260,7 @@ fn publish(room: &Room, state: &Mutex<FollowedRequests>, requests: Vec<KnockRequ
         return;
     }
     // Emitted under the lock so two updates cannot reach Dart out of order.
-    events::knock_requests(&data);
+    events::knock_requests(&registry::running(), &data);
     state.published = Some(data);
 }
 

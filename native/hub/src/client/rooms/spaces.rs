@@ -3,6 +3,7 @@
 //! them, joining children and leaving a space together with its rooms.
 
 use super::lookup::{known_room, parse_room_id};
+use crate::client::session::registry;
 use crate::client::session::registry::Session;
 use crate::client::session::registry::SessionLocal;
 use crate::client::{
@@ -120,7 +121,7 @@ async fn top_level_spaces(client: &Arc<Client>) -> Vec<SpaceRoomData> {
 }
 
 pub(in crate::client) async fn push_space_list_update_for_client(client: &Arc<Client>) {
-    crate::ffi::events::space_list(&top_level_spaces(client).await);
+    crate::ffi::events::space_list(&registry::running(), &top_level_spaces(client).await);
 }
 
 /// Opens (or reuses) the room list of a space and starts loading its first
@@ -248,6 +249,7 @@ fn spawn_space_room_list_watcher(
                 break;
             }
             crate::ffi::events::space_room_list(
+                &registry::running(),
                 &space_room_list_data(&client, &space_id, &list).await,
             );
         }
@@ -689,7 +691,7 @@ mod tests {
         space_power_levels, space_room_data,
     };
     use crate::client::{
-        session::lifecycle::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests},
+        session::lifecycle::{MAIN_SESSION_TESTS, replace_client_for_tests},
         session::sync::{start_running_sync, stop_running_sync},
         testing::homeserver::{RECORDED_ROOM_ID, ROOM_ID, Route, recorded_client, routed_client},
     };
@@ -715,13 +717,13 @@ mod tests {
         let _serial = MAIN_SESSION_TESTS.lock().await;
         let (client, _) = routed_client(ROOM_ID, |_| None).await;
         replace_client_for_tests(Some(Arc::new(client))).await;
-        let tasks = start_running_sync(current_session()).await;
+        let tasks = start_running_sync(&crate::client::session::registry::current()).await;
 
         if let Err(error) = open_space_room_list("!space:localhost").await {
             panic!("opening the space failed: {error:?}");
         }
         assert!(tasks.running_tasks() > 0);
-        stop_running_sync().await;
+        stop_running_sync(&crate::client::session::registry::current()).await;
         assert_eq!(tasks.running_tasks(), 0);
         clear_space_state(&crate::client::session::registry::current());
         replace_client_for_tests(None).await;

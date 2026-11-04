@@ -1,6 +1,7 @@
 //! Public room discovery and direct-chat user lookup.
 
 use super::lookup::{known_room, parse_room_id};
+use crate::client::session::registry;
 use crate::error::{ErrorCode, HubError, HubResult};
 use matrix_sdk::{
     Client, RoomState,
@@ -301,10 +302,13 @@ pub async fn retract_knock(room_id: &str) -> HubResult<()> {
 }
 
 pub(in crate::client) fn emit_own_membership(room: &matrix_sdk::Room) {
-    crate::ffi::events::own_membership_changed(&OwnMembershipData {
-        room_id: room.room_id().to_string(),
-        membership: membership_data(Some(room.state())),
-    });
+    crate::ffi::events::own_membership_changed(
+        &registry::running(),
+        &OwnMembershipData {
+            room_id: room.room_id().to_string(),
+            membership: membership_data(Some(room.state())),
+        },
+    );
 }
 
 /// The user's own membership of the room now, which `own_membership_changed`
