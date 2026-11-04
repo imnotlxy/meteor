@@ -2,7 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/account_summary.dart';
+import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/hub.dart';
+
+/// Stores what was typed in the running account's composers, which only it
+/// can write. Call before anything replaces that account: its end discards
+/// whatever the debounce still holds back.
+Future<void> keepDraftsOfRunningAccount() =>
+    ComposerDraftRegistry.instance.flushAll();
+
+/// Replaces the running account with [accountId]'s.
+Future<void> switchToAccount(String accountId) async {
+  await keepDraftsOfRunningAccount();
+  await Hub.switchAccount(accountId);
+}
 
 /// The accounts signed in on this device, for the account switcher.
 ///

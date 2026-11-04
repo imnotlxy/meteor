@@ -915,7 +915,8 @@ async fn a_push_leaves_a_revoked_session_to_the_main_app() {
 async fn run_stored_session(dir: &Path) {
     {
         let _switch = SESSION_SWITCH.lock().await;
-        restore_stored_session_at(dir.to_path_buf()).await;
+        let restored = restore_stored_session_at(dir.to_path_buf()).await;
+        assert!(restored.is_ok(), "{restored:?}");
     }
     loop {
         let client = {
@@ -1016,7 +1017,8 @@ async fn a_failed_fallback_write_leaves_the_session_on_disk() {
     assert!(read_only.is_ok(), "{read_only:?}");
     {
         let _switch = SESSION_SWITCH.lock().await;
-        restore_stored_session_at(dir.clone()).await;
+        let restored = restore_stored_session_at(dir.clone()).await;
+        assert!(restored.is_ok(), "{restored:?}");
     }
     let Some(client) = registry::current().client().cloned() else {
         panic!("the session did not start");

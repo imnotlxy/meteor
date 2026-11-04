@@ -7,6 +7,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/account_switcher.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -211,6 +212,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
             ],
           ),
         ),
+        if (!widget.isAddingAccount) const SignedInAccountsList(),
       ],
     );
   }

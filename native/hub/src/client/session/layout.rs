@@ -12,7 +12,7 @@
 //!     data/                   the SDK stores: state (drafts included), crypto
 //!                             and event cache
 //!     data.removing/          a store on its way out
-//!   active_account            the id of the account the app runs
+//!   active_account            the id of the account the next launch starts
 //!   layout.lock               see hold_layout
 //!   media-cache/              plain copies of media for the players; shared by
 //!                             content, so every account can use them
@@ -22,8 +22,9 @@
 //!
 //! An account directory is named by an opaque id chosen when its login
 //! starts, since the account is only known once the login succeeds. Every
-//! signed-in account keeps its directory; the app runs one of them at a time,
-//! the one `active_account` names.
+//! signed-in account keeps its directory; the app runs one of them at a time.
+//! `active_account` names the one a launch starts; which one runs right now
+//! only its session knows, see [`super::registry::Session::account_dir`].
 //!
 //! Two kinds of file lock guard these files. A process that needs both takes
 //! the layout lock first, and nothing waits for the layout lock while holding
@@ -168,7 +169,7 @@ pub(in crate::client) fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
     dirs
 }
 
-/// The directory of the account the app runs: the one last made active
+/// The directory of the account a launch starts: the one last made active
 /// while it is still signed in, else the signed-in one added first, else a
 /// new one.
 pub(in crate::client) fn main_account_dir(app_dir: &Path) -> AccountDir {
@@ -199,8 +200,12 @@ pub(in crate::client) fn set_active_account(app_dir: &Path, dir: &AccountDir) ->
     let Some(id) = dir.id() else {
         return Ok(());
     };
+    let marker = app_dir.join(ACTIVE_ACCOUNT_FILE);
+    if std::fs::read_to_string(&marker).is_ok_and(|active| active.trim() == id) {
+        return Ok(());
+    }
     std::fs::create_dir_all(app_dir)?;
-    write_atomically(&app_dir.join(ACTIVE_ACCOUNT_FILE), id.as_bytes())
+    write_atomically(&marker, id.as_bytes())
 }
 
 /// Every account with a stored session, in the order they were added.

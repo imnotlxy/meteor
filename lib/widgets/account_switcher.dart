@@ -59,6 +59,9 @@ Future<void> showAccountSwitcher(
         ),
       );
     case _AddAccount():
+      // The login page covers every composer, and may replace the account
+      // once its login completes, at any time.
+      await keepDraftsOfRunningAccount();
       unawaited(
         navigator.push(
           MaterialPageRoute(
@@ -67,19 +70,26 @@ Future<void> showAccountSwitcher(
         ),
       );
     case _SwitchTo(:final account):
-      try {
-        await Hub.switchAccount(account.id);
-      } on HubException catch (error) {
-        if (!messenger.mounted) {
-          return;
-        }
-        showHubErrorSnackBarOn(
-          messenger,
-          AppLocalizations.of(messenger.context).accountsSwitchFailed,
-          error,
-          kind: ErrorVisibility.essential,
-        );
-      }
+      await _switchTo(account, messenger);
+  }
+}
+
+Future<void> _switchTo(
+  AccountSummary account,
+  ScaffoldMessengerState messenger,
+) async {
+  try {
+    await switchToAccount(account.id);
+  } on HubException catch (error) {
+    if (!messenger.mounted) {
+      return;
+    }
+    showHubErrorSnackBarOn(
+      messenger,
+      AppLocalizations.of(messenger.context).accountsSwitchFailed,
+      error,
+      kind: ErrorVisibility.essential,
+    );
   }
 }
 
@@ -147,20 +157,10 @@ class _AccountSwitcherContent extends StatelessWidget {
                     ),
                   ),
                   for (final account in others)
-                    ListTile(
+                    _AccountTile(
+                      account: account,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 24,
-                      ),
-                      leading: AccountAvatar(account: account, radius: 20),
-                      title: Text(
-                        account.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        account.userId,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
                       onTap: () =>
                           Navigator.of(context).pop(_SwitchTo(account)),
@@ -188,6 +188,70 @@ class _AccountSwitcherContent extends StatelessWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+class _AccountTile extends StatelessWidget {
+  const _AccountTile({
+    required this.account,
+    required this.onTap,
+    this.contentPadding,
+  });
+
+  final AccountSummary account;
+  final VoidCallback onTap;
+  final EdgeInsetsGeometry? contentPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: contentPadding,
+      leading: AccountAvatar(account: account, radius: 20),
+      title: Text(account.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        account.userId,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: onTap,
+    );
+  }
+}
+
+/// The accounts still signed in while none runs, because none of them could
+/// start, for the login page: signing in to one of them again is refused, so
+/// this is the way back to them.
+class SignedInAccountsList extends StatelessWidget {
+  const SignedInAccountsList({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<List<AccountSummary>>(
+      valueListenable: AccountsStore.instance,
+      builder: (context, accounts, _) {
+        if (accounts.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 32),
+            Text(
+              context.l10n.accountsSignedIn,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(color: Theme.of(context).colorScheme.primary),
+            ),
+            const SizedBox(height: 4),
+            for (final account in accounts)
+              _AccountTile(
+                account: account,
+                contentPadding: EdgeInsets.zero,
+                onTap: () => _switchTo(account, ScaffoldMessenger.of(context)),
+              ),
+          ],
+        );
+      },
     );
   }
 }

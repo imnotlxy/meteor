@@ -436,6 +436,7 @@ class _MainAppState extends State<MainApp> {
     }
     MatrixLinkRouter.instance.sessionEnded();
     _showRootScreen(AppAuthState.unauthenticated);
+    unawaited(AccountsStore.instance.refresh());
   }
 
   @override

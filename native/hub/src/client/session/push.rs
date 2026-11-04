@@ -8,7 +8,9 @@
 //! short-lived standalone client is restored from the shared session store and
 //! `NotificationClient` takes care of fetching missing room keys.
 
-use super::lifecycle::{current_client, main_account_id, running_client, with_standalone_client};
+use super::layout::AccountDir;
+use super::lifecycle::{current_client, running_session, with_standalone_client};
+use super::registry::{self, Session};
 use super::{layout, legacy_layout};
 use crate::client::messages::content::{
     MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview,
@@ -92,7 +94,7 @@ pub async fn set_pusher(request: SetPusherRequest) -> HubResult<()> {
             serde_json::Value::String(data_message),
         );
     }
-    if let Some(account_id) = main_account_id() {
+    if let Some(account_id) = registry::running().account_dir().and_then(AccountDir::id) {
         data.data.insert(
             DEFAULT_PAYLOAD_PUSHER_DATA.to_owned(),
             serde_json::json!({ ACCOUNT_PUSHER_DATA: account_id }),
@@ -156,14 +158,8 @@ pub fn fetch_push_notification_blocking(
     };
 
     let data_dir = Path::new(data_dir);
-    if let Some(client) = running_client()
-        && account_id.is_none_or(|id| main_account_id().as_deref() == Some(id))
-    {
-        return fetch_in_process(client, data_dir, parsed_room_id, parsed_event_id);
-    }
-
     // Held until the client is closed, its tokens written back included.
-    let _layout = match layout::hold_layout(data_dir) {
+    let layout_hold = match layout::hold_layout(data_dir) {
         Ok(layout) => layout,
         Err(error) => {
             return PushNotificationData::failed(
@@ -181,9 +177,13 @@ pub fn fetch_push_notification_blocking(
                 &parsed_event_id,
             )
         } else {
-            PushNotificationData::failed(room_id, event_id, "No stored session")
+            PushNotificationData::failed(room_id, event_id, "No account to fetch the push with")
         };
     };
+    if let Some(client) = client_of_account(&running_session(), &account) {
+        drop(layout_hold);
+        return fetch_in_process(client, data_dir, parsed_room_id, parsed_event_id);
+    }
     let hides_unknown_msgtypes = unknown_msgtypes::hidden_in_settings_file(data_dir);
     fetch_standalone(
         data_dir,
@@ -192,6 +192,16 @@ pub fn fetch_push_notification_blocking(
         parsed_event_id,
         hides_unknown_msgtypes,
     )
+}
+
+/// The client of `session` if it runs `account`. A push of any other account
+/// must not be read with it, which could not decrypt it anyway.
+fn client_of_account(session: &Session, account: &AccountDir) -> Option<Arc<Client>> {
+    session
+        .account_dir()
+        .is_some_and(|running| running.id() == account.id())
+        .then(|| session.client().cloned())
+        .flatten()
 }
 
 fn fetch_in_process(
@@ -719,8 +729,18 @@ fn describe_timeline_event(
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_with_client, notification_data, wait_on_runtime};
+    use std::sync::Arc;
+
+    use super::{
+        client_of_account, fetch_push_notification_blocking, fetch_with_client, notification_data,
+        wait_on_runtime,
+    };
     use crate::client::rooms::list::room_identity;
+    use crate::client::session::{
+        layout::{self, AccountDir, SESSION_FILE},
+        lifecycle::MAIN_SESSION_TESTS,
+        registry,
+    };
     use crate::client::testing::homeserver::{OWN_USER_ID, direct_chat_client};
     use crate::dto::{MessagePreviewData, PushNotificationStatus};
     use matrix_sdk::{
@@ -738,6 +758,40 @@ mod tests {
         fn drop(&mut self) {
             let _ = self.0.send(());
         }
+    }
+
+    fn signed_in_account(app: &std::path::Path, name: &str) -> AccountDir {
+        let account = AccountDir::at(layout::accounts_dir(app).join(name));
+        let stored = std::fs::create_dir_all(account.path())
+            .and_then(|()| std::fs::write(account.path().join(SESSION_FILE), "{}"));
+        assert!(stored.is_ok(), "{stored:?}");
+        account
+    }
+
+    #[tokio::test]
+    async fn the_running_client_only_reads_pushes_of_its_own_account() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let app = std::env::temp_dir().join(format!("meteor-push-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        let running = signed_in_account(&app, "running");
+        let other = signed_in_account(&app, "other");
+        let client = direct_chat_client(DIRECT_ROOM_ID, BOB, vec![], vec![], None).await;
+        let (_, session) = registry::replace(Some(Arc::new(client)), Some(running.clone()));
+
+        let for_running = client_of_account(&session, &running);
+        let for_other = client_of_account(&session, &other);
+        let unnamed = fetch_push_notification_blocking(
+            &app.to_string_lossy(),
+            None,
+            DIRECT_ROOM_ID,
+            "$event:localhost",
+        );
+        registry::replace(None, None);
+        let _ = std::fs::remove_dir_all(&app);
+
+        assert!(for_running.is_some());
+        assert!(for_other.is_none());
+        assert!(matches!(unnamed.status, PushNotificationStatus::Failed));
     }
 
     #[test]

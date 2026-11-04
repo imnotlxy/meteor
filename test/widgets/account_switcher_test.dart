@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/accounts.dart';
+import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -116,6 +118,98 @@ void main() {
       {'accountId': 'second'},
     ]);
     expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  testWidgets('stores what was just typed before the switch', (tester) async {
+    await pumpSwitcherButton(tester);
+    final attachment = ComposerDraftRegistry.instance.attach('!room:x', null);
+    addTearDown(ComposerDraftRegistry.instance.clear);
+    await tester.pumpAndSettle();
+    attachment.controller.updateShown(
+      const ComposerDraft(plainText: 'typed just now'),
+    );
+
+    await openSwitcher(tester);
+    await tester.tap(find.widgetWithText(ListTile, 'Bob'));
+    await tester.pumpAndSettle();
+
+    final commands = native.commandNames.toList();
+    expect(commands, contains('save_composer_draft'));
+    expect(
+      commands.indexOf('save_composer_draft'),
+      lessThan(commands.indexOf('switch_account')),
+    );
+  });
+
+  testWidgets('stores what was just typed before adding an account', (
+    tester,
+  ) async {
+    await pumpSwitcherButton(tester);
+    final attachment = ComposerDraftRegistry.instance.attach('!room:x', null);
+    addTearDown(ComposerDraftRegistry.instance.clear);
+    await tester.pumpAndSettle();
+    attachment.controller.updateShown(
+      const ComposerDraft(plainText: 'typed just now'),
+    );
+
+    await openSwitcher(tester);
+    await tester.tap(find.text('Add account'));
+    await tester.pump();
+
+    expect(native.commandNames, contains('save_composer_draft'));
+    await tester.pumpAndSettle();
+  });
+
+  group('on the login page', () {
+    Future<void> pumpLoginPage(
+      WidgetTester tester, {
+      bool isAddingAccount = false,
+    }) {
+      final settings = createTestSettings();
+      addTearDown(settings.dispose);
+      return tester.pumpWidget(
+        AppSettingsScope(
+          controller: settings,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: LoginPage(isAddingAccount: isAddingAccount),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('accounts that could not start stay within reach', (
+      tester,
+    ) async {
+      await AccountsStore.instance.refresh();
+      await pumpLoginPage(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Signed-in accounts'), findsOneWidget);
+      await tester.ensureVisible(find.widgetWithText(ListTile, 'Bob'));
+      await tester.tap(find.widgetWithText(ListTile, 'Bob'));
+      await tester.pumpAndSettle();
+
+      expect(native.argsOf('switch_account'), [
+        {'accountId': 'second'},
+      ]);
+    });
+
+    testWidgets('are left out while adding an account', (tester) async {
+      await AccountsStore.instance.refresh();
+      await pumpLoginPage(tester, isAddingAccount: true);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Signed-in accounts'), findsNothing);
+    });
+
+    testWidgets('show nothing with no account signed in', (tester) async {
+      await pumpLoginPage(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Signed-in accounts'), findsNothing);
+    });
   });
 
   testWidgets('adds an account through the login page', (tester) async {

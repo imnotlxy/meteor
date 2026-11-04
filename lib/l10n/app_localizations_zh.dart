@@ -1626,6 +1626,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get accountsOtherAccounts => 'Other accounts';
 
   @override
+  String get accountsSignedIn => 'Signed-in accounts';
+
+  @override
   String get accountsAddAccount => 'Add account';
 
   @override
@@ -7134,6 +7137,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get accountsOtherAccounts => '其他账号';
+
+  @override
+  String get accountsSignedIn => '已登录的账号';
 
   @override
   String get accountsAddAccount => '添加账号';

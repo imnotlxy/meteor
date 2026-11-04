@@ -1626,6 +1626,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accountsOtherAccounts => 'Other accounts';
 
   @override
+  String get accountsSignedIn => 'Signed-in accounts';
+
+  @override
   String get accountsAddAccount => 'Add account';
 
   @override

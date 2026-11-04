@@ -98,7 +98,7 @@ pub use session::lifecycle::{
 pub use session::push::{
     SetPusherRequest, delete_pusher, fetch_push_notification_blocking, set_pusher,
 };
-pub(crate) use session::registry::Session;
+pub(crate) use session::registry::{Session, while_current};
 pub use session::sync::{current_sync_state, retry_sync_now};
 pub use timeline::date_jumps::{jump_to_date_supported, room_event_at};
 pub use timeline::queries::{cancel_message_search, load_room_media_page, search_room_messages};

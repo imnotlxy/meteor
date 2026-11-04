@@ -1268,6 +1268,10 @@
   },
   "accountsSwitch": "Switch account",
   "accountsOtherAccounts": "Other accounts",
+  "accountsSignedIn": "Signed-in accounts",
+  "@accountsSignedIn": {
+    "description": "Heading on the login page above the accounts still signed in on this device when none of them could start."
+  },
   "accountsAddAccount": "Add account",
   "accountsAddAccountSubtitle": "Sign in to another Matrix account",
   "@accountsAddAccountSubtitle": {

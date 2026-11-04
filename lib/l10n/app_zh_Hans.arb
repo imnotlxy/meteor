@@ -415,6 +415,7 @@
   "accountsTitle": "账号",
   "accountsSwitch": "切换账号",
   "accountsOtherAccounts": "其他账号",
+  "accountsSignedIn": "已登录的账号",
   "accountsAddAccount": "添加账号",
   "accountsAddAccountSubtitle": "登录另一个 Matrix 账号",
   "accountsManage": "账号设置",

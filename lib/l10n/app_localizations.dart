@@ -2601,6 +2601,12 @@ abstract class AppLocalizations {
   /// **'Other accounts'**
   String get accountsOtherAccounts;
 
+  /// Heading on the login page above the accounts still signed in on this device when none of them could start.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed-in accounts'**
+  String get accountsSignedIn;
+
   /// No description provided for @accountsAddAccount.
   ///
   /// In en, this message translates to:

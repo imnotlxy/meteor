@@ -4,7 +4,7 @@
 use super::runtime::post_event;
 #[cfg(test)]
 pub(crate) use super::runtime::posted_events_for_tests;
-use crate::client::Session;
+use crate::client::{Session, while_current};
 use crate::dto::{
     KnockRequestsData, LoginResponse, OwnMembershipData, PinnedMessagesData,
     RoomIdentityWarningsData, RoomKeyDownloadData, RoomSummaryData, SpaceRoomData,
@@ -14,21 +14,29 @@ use crate::dto::{
 use crate::error::ErrorCode;
 use serde::Serialize;
 
-/// For an event of `session`'s account. Dart drives a single account for
-/// now, so the payload does not say which one; this is where an `accountId`
-/// joins it once Dart can tell accounts apart.
+/// For an event of `session`'s account, the one way those reach Dart: Dart
+/// forgets an account when it hears that it ended, so nothing of a session
+/// that has been replaced may follow. Dart drives a single account for now,
+/// so the payload does not say which one; this is where an `accountId` joins
+/// it once Dart can tell accounts apart.
 fn emit_for<T: Serialize>(session: &Session, name: &str, payload: &T) {
-    let _account = session;
-    emit(name, payload);
+    if let Some(json) = encode(name, payload) {
+        while_current(session, || post_event(name, json));
+    }
 }
 
 /// For an event of the app as a whole, such as the main slot's session
 /// coming or going, or the media cache that every account shares.
 fn emit<T: Serialize>(name: &str, payload: &T) {
-    match serde_json::to_string(payload) {
-        Ok(json) => post_event(name, json),
-        Err(error) => eprintln!("meteor: failed to encode event {name}: {error}"),
+    if let Some(json) = encode(name, payload) {
+        post_event(name, json);
     }
+}
+
+fn encode<T: Serialize>(name: &str, payload: &T) -> Option<String> {
+    serde_json::to_string(payload)
+        .inspect_err(|error| eprintln!("meteor: failed to encode event {name}: {error}"))
+        .ok()
 }
 
 pub fn session_restored(restored: bool) {
@@ -62,9 +70,9 @@ pub fn logged_out() {
 
 /// The running account's session has ended and another signed-in account's
 /// starts next, announced by `session_restored` or `login_completed`.
-/// Everything Dart holds of the account that ran must go now: events of the
-/// next one follow. `signed_out` tells a sign-out that left other accounts
-/// from a switch.
+/// Everything Dart holds of the account that ran must go now: nothing of it
+/// follows, and events of the next one do. `signed_out` tells a sign-out that
+/// left other accounts from a switch.
 pub fn account_switching(signed_out: bool) {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]

@@ -14,6 +14,7 @@
 //! accounts ends the running account's session and starts one for the
 //! other, the same way a sign-out followed by a sign-in would.
 
+use crate::client::session::layout::AccountDir;
 use matrix_sdk::{Client, authentication::oauth::CsrfToken};
 use std::{
     any::Any,
@@ -23,24 +24,39 @@ use std::{
     marker::PhantomData,
     sync::{
         Arc, LazyLock, Mutex, PoisonError, RwLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
-use tokio_util::sync::CancellationToken;
+use tokio::task::AbortHandle;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 /// One session of the main slot, see the module documentation.
 pub(crate) struct Session {
     id: u64,
     client: Option<Arc<Client>>,
+    account: Option<AccountDir>,
     locals: Mutex<HashMap<usize, Arc<dyn Any + Send + Sync>>>,
+    spawned: SpawnedTasks,
+}
+
+/// What [`spawn`] started in a session, so that ending it can stop them.
+struct SpawnedTasks {
+    tracker: TaskTracker,
+    /// `None` once the session has ended.
+    running: Mutex<Option<Vec<AbortHandle>>>,
 }
 
 impl Session {
-    fn new(id: u64, client: Option<Arc<Client>>) -> Self {
+    fn new(id: u64, client: Option<Arc<Client>>, account: Option<AccountDir>) -> Self {
         Self {
             id,
             client,
+            account,
             locals: Mutex::default(),
+            spawned: SpawnedTasks {
+                tracker: TaskTracker::new(),
+                running: Mutex::new(Some(Vec::new())),
+            },
         }
     }
 
@@ -53,6 +69,44 @@ impl Session {
     /// `None` while signed out.
     pub(crate) fn client(&self) -> Option<&Arc<Client>> {
         self.client.as_ref()
+    }
+
+    /// The directory of the account this session runs, the only way to learn
+    /// it: what is on disk says which account the next launch starts, and
+    /// says nothing about this one. `None` while signed out.
+    pub(in crate::client) fn account_dir(&self) -> Option<&AccountDir> {
+        self.account.as_ref()
+    }
+
+    /// Stops everything [`spawn`] started in this session, and whatever it
+    /// would still start, returning once none of it runs any more.
+    pub(in crate::client) async fn end_spawned_tasks(&self) {
+        let running = self
+            .spawned
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        for task in running.into_iter().flatten() {
+            task.abort();
+        }
+        self.spawned.tracker.close();
+        self.spawned.tracker.wait().await;
+    }
+
+    fn keep_spawned_task(&self, task: AbortHandle) {
+        let mut running = self
+            .spawned
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match running.as_mut() {
+            Some(running) => {
+                running.retain(|task| !task.is_finished());
+                running.push(task);
+            }
+            None => task.abort(),
+        }
     }
 }
 
@@ -122,6 +176,9 @@ impl<T: Send + Sync + 'static> SessionLocal<T> {
 /// An OAuth login waiting for the browser to come back. It is not a session
 /// yet: the client is only installed once the login completes.
 pub(crate) struct PendingOAuthLogin {
+    /// What a browser redirect answers: a redirect of a login that has been
+    /// replaced must leave the one that replaced it alone.
+    pub(crate) id: u64,
     pub(crate) client: Arc<Client>,
     /// The new account's directory, which only holds a session once the
     /// login completes.
@@ -139,7 +196,7 @@ struct Registry {
 /// `Arc`, never across an `.await`, and synchronous FFI reads need it too.
 static REGISTRY: LazyLock<RwLock<Registry>> = LazyLock::new(|| {
     RwLock::new(Registry {
-        current: Arc::new(Session::new(0, None)),
+        current: Arc::new(Session::new(0, None, None)),
         pending_oauth: None,
     })
 });
@@ -153,11 +210,25 @@ pub(crate) fn current() -> Arc<Session> {
         .clone()
 }
 
-/// Starts a new session for `client` (signed out for `None`) and returns the
-/// one it ended. Callers serialize switches themselves.
-pub(crate) fn replace(client: Option<Arc<Client>>) -> (Arc<Session>, Arc<Session>) {
+/// Runs `post` unless `session` has been replaced. A replacement waits for
+/// `post` to return, so once a session is replaced nothing of it comes out of
+/// here any more.
+pub(crate) fn while_current(session: &Session, post: impl FnOnce()) {
+    let registry = REGISTRY.read().unwrap_or_else(PoisonError::into_inner);
+    if registry.current.id == session.id {
+        post();
+    }
+}
+
+/// Starts a new session for `client` of the account in `account` (signed out
+/// for `None`) and returns the one it ended. Callers serialize switches
+/// themselves.
+pub(in crate::client) fn replace(
+    client: Option<Arc<Client>>,
+    account: Option<AccountDir>,
+) -> (Arc<Session>, Arc<Session>) {
     let mut registry = REGISTRY.write().unwrap_or_else(PoisonError::into_inner);
-    let started = Arc::new(Session::new(registry.current.id + 1, client));
+    let started = Arc::new(Session::new(registry.current.id + 1, client, account));
     let ended = std::mem::replace(&mut registry.current, started.clone());
     (ended, started)
 }
@@ -174,11 +245,12 @@ pub(crate) fn renumber_for_tests() {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let renumbered = Session {
-        id: current.id + 1,
-        client: current.client.clone(),
-        locals: Mutex::new(locals),
-    };
+    let mut renumbered = Session::new(
+        current.id + 1,
+        current.client.clone(),
+        current.account.clone(),
+    );
+    renumbered.locals = Mutex::new(locals);
     registry.current = Arc::new(renumbered);
 }
 
@@ -234,13 +306,23 @@ pub(crate) fn inheriting_session<F: Future>(task: F) -> impl Future<Output = F::
 }
 
 /// `tokio::spawn` for anything that touches session state, see
-/// [`inheriting_session`].
+/// [`inheriting_session`]. The task ends with its session, see
+/// [`Session::end_spawned_tasks`], so nothing that ends a session may run in
+/// one.
 pub(crate) fn spawn<F>(task: F) -> tokio::task::JoinHandle<F::Output>
 where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    tokio::spawn(inheriting_session(task))
+    let session = running();
+    let task = tokio::spawn(
+        session
+            .spawned
+            .tracker
+            .track_future(inheriting_session(task)),
+    );
+    session.keep_spawned_task(task.abort_handle());
+    task
 }
 
 /// The id of the session the running command was issued in, `None` outside
@@ -273,6 +355,11 @@ pub(crate) fn reissue_in(started: &Arc<Session>) {
     });
 }
 
+pub(crate) fn next_oauth_login_id() -> u64 {
+    static NEXT_OAUTH_LOGIN_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_OAUTH_LOGIN_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) fn set_pending_oauth(login: PendingOAuthLogin) {
     REGISTRY
         .write()
@@ -280,13 +367,13 @@ pub(crate) fn set_pending_oauth(login: PendingOAuthLogin) {
         .pending_oauth = Some(login);
 }
 
-pub(crate) fn pending_oauth_client() -> Option<Arc<Client>> {
+pub(crate) fn pending_oauth_id() -> Option<u64> {
     REGISTRY
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .pending_oauth
         .as_ref()
-        .map(|login| login.client.clone())
+        .map(|login| login.id)
 }
 
 pub(crate) fn take_pending_oauth() -> Option<PendingOAuthLogin> {
@@ -297,9 +384,18 @@ pub(crate) fn take_pending_oauth() -> Option<PendingOAuthLogin> {
         .take()
 }
 
+/// Takes the pending login only if it still is login `id`.
+pub(crate) fn take_pending_oauth_login(id: u64) -> Option<PendingOAuthLogin> {
+    REGISTRY
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .pending_oauth
+        .take_if(|login| login.id == id)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Session, SessionLocal, current, replace, run_in, running, spawn};
+    use super::{Session, SessionLocal, current, replace, run_in, running, spawn, while_current};
     use std::sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
@@ -311,8 +407,8 @@ mod tests {
 
     #[test]
     fn each_session_has_its_own_value_of_each_local() {
-        let first = Session::new(1, None);
-        let second = Session::new(2, None);
+        let first = Session::new(1, None, None);
+        let second = Session::new(2, None, None);
         COUNTER.of(&first).fetch_add(1, Ordering::SeqCst);
         COUNTER.of(&first).fetch_add(1, Ordering::SeqCst);
         OTHER.of(&first).fetch_add(5, Ordering::SeqCst);
@@ -336,7 +432,7 @@ mod tests {
         })
         .await;
 
-        replace(None);
+        replace(None, None);
         let _ = replaced.send(());
 
         let ran_in = match task {
@@ -344,5 +440,36 @@ mod tests {
             None => None,
         };
         assert!(ran_in.is_some_and(|session| Arc::ptr_eq(&session, &issued_in)));
+    }
+
+    #[tokio::test]
+    async fn ending_a_session_stops_what_it_spawned_and_what_it_would_still_spawn() {
+        let session = Arc::new(Session::new(u64::MAX, None, None));
+        let mut waiting = None;
+        run_in(session.clone(), async {
+            waiting = Some(spawn(std::future::pending::<()>()));
+        })
+        .await;
+
+        session.end_spawned_tasks().await;
+        let mut late = None;
+        run_in(session.clone(), async {
+            late = Some(spawn(async {}));
+        })
+        .await;
+
+        for task in [waiting, late].into_iter().flatten() {
+            assert!(task.await.is_err_and(|error| error.is_cancelled()));
+        }
+    }
+
+    #[test]
+    fn nothing_of_a_replaced_session_passes_its_outlet() {
+        let replaced = current();
+        let mut posted = 0;
+        while_current(&replaced, || posted += 1);
+        replace(None, None);
+        while_current(&replaced, || posted += 1);
+        assert_eq!(posted, 1);
     }
 }
