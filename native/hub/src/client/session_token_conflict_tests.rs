@@ -2,27 +2,41 @@
 //! session. A process that iOS suspended mid-refresh can resume after the
 //! other one refreshed the same token and store tokens the server has since
 //! revoked; the session must then go on with the tokens it overwrote.
+//!
+//! Each simulated process runs on a thread and runtime of its own, as the
+//! session file lock blocks its thread. The suspended main app has a store of
+//! its own too: that stands in for its refresh lease lapsing, which is what
+//! lets the other process refresh while its request is under way.
 
 use super::{
-    CLIENT, MAIN_SESSION_TESTS, SESSION_FILE, SESSION_SWITCH, StoredAuthSession, StoredSession,
-    adopt_other_stored_tokens_at, main_app_client_builder, persist_client_session_at,
-    read_stored_session_at, restore_stored_session_at, running_client, teardown_local_session_at,
+    CLIENT, MAIN_PROCESS_LOCK_HOLDER, MAIN_SESSION_TESTS, SESSION_FILE, SESSION_LOCK_FILE,
+    SESSION_SWITCH, StoredAuthSession, StoredSession, TokenAdoption, adopt_other_stored_tokens_at,
+    end_rejected_session_at, ensure_data_path_at, install_session_persistence_at,
+    lock_session_file_at, main_app_client_builder, persist_client_session_at,
+    read_stored_session_at, replaced_tokens_after_writing, restore_stored_session_at,
+    stored_to_auth_session, teardown_local_session_at, with_standalone_client,
     write_stored_session_at,
 };
 use matrix_sdk::{
-    SessionMeta, SessionTokens,
+    Client, SessionMeta, SessionTokens,
     authentication::{matrix::MatrixSession, oauth::UserSession},
-    ruma::{owned_device_id, owned_user_id},
+    ruma::{owned_device_id, owned_user_id, room_id},
 };
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
+    fs::TryLockError,
+    future::Future,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    sync::{
+        Arc, Barrier, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::oneshot,
 };
 
 fn scratch_dir(name: &str) -> PathBuf {
@@ -36,6 +50,14 @@ fn tokens(access: &str, refresh: &str) -> SessionTokens {
         access_token: access.to_owned(),
         refresh_token: Some(refresh.to_owned()),
     }
+}
+
+/// The tokens the fake server hands out with its `number`th refresh.
+fn issued(number: u32) -> SessionTokens {
+    tokens(
+        &format!("issued-access-{number}"),
+        &format!("issued-refresh-{number}"),
+    )
 }
 
 fn oauth_session(
@@ -75,7 +97,7 @@ fn stored_tokens(dir: &Path) -> (Option<SessionTokens>, Option<SessionTokens>) {
 }
 
 #[tokio::test]
-async fn a_write_keeps_the_tokens_it_replaces() {
+async fn a_write_keeps_the_tokens_it_replaces_until_other_tokens_replace_them() {
     let dir = scratch_dir("replaced-tokens");
     let client = match main_app_client_builder(&dir.join("data"))
         .homeserver_url("http://127.0.0.1:1")
@@ -102,19 +124,38 @@ async fn a_write_keeps_the_tokens_it_replaces() {
 
     let first = persist_client_session_at(&dir, &client);
     let after_first = stored_tokens(&dir);
-    let second = persist_client_session_at(&dir, &client);
-    let after_second = stored_tokens(&dir);
+    let repeated = persist_client_session_at(&dir, &client);
+    let after_repeating = stored_tokens(&dir);
+    let adopted = adopt_other_stored_tokens_at(&dir, &tokens("stale", "stale-refresh"));
+    let after_adopting = stored_tokens(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 
-    assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
-    assert_eq!(
-        after_first,
-        (
-            Some(tokens("stale", "stale-refresh")),
-            Some(tokens("fresh", "fresh-refresh"))
-        )
+    assert!(first.is_ok() && repeated.is_ok(), "{first:?} {repeated:?}");
+    let stale_over_fresh = (
+        Some(tokens("stale", "stale-refresh")),
+        Some(tokens("fresh", "fresh-refresh")),
     );
-    assert_eq!(after_second, (Some(tokens("stale", "stale-refresh")), None));
+    assert_eq!(after_first, stale_over_fresh);
+    assert_eq!(after_repeating, stale_over_fresh);
+    assert_eq!(adopted, TokenAdoption::Adopted);
+    assert_eq!(
+        after_adopting,
+        (Some(tokens("fresh", "fresh-refresh")), None)
+    );
+}
+
+#[test]
+fn another_accounts_session_inherits_no_tokens() {
+    let previous = oauth_session("http://127.0.0.1:1", tokens("A1", "R1"), None);
+    let next = StoredAuthSession::Matrix(MatrixSession {
+        meta: SessionMeta {
+            user_id: owned_user_id!("@other:localhost"),
+            device_id: owned_device_id!("OTHER"),
+        },
+        tokens: tokens("A2", "R2"),
+    });
+
+    assert_eq!(replaced_tokens_after_writing(Some(previous), &next), None);
 }
 
 #[test]
@@ -132,40 +173,245 @@ fn rejected_tokens_fall_back_to_the_ones_they_replaced_once() {
     let adopted_again = adopt_other_stored_tokens_at(&dir, &fresh);
     let _ = std::fs::remove_dir_all(&dir);
 
-    assert!(adopted);
+    assert_eq!(adopted, TokenAdoption::Adopted);
     assert_eq!(after_adopting, (Some(fresh), None));
-    assert!(!adopted_again);
+    assert_eq!(adopted_again, TokenAdoption::NoOtherTokens);
 }
 
 #[test]
 fn tokens_another_process_stored_are_tried_as_they_are() {
     let dir = scratch_dir("adopt-other-process");
+    let nothing_dir = scratch_dir("adopt-nothing");
     let ours = tokens("A2", "R2");
-    let theirs = tokens("A3", "R3");
+    let theirs = tokens("A4", "R4");
+    let overwritten = tokens("A3", "R3");
     store(
         &dir,
-        &oauth_session("http://127.0.0.1:1", theirs.clone(), None),
+        &oauth_session(
+            "http://127.0.0.1:1",
+            theirs.clone(),
+            Some(overwritten.clone()),
+        ),
     );
 
     let adopted = adopt_other_stored_tokens_at(&dir, &ours);
     let after = stored_tokens(&dir);
-    let without_session = adopt_other_stored_tokens_at(&scratch_dir("adopt-nothing"), &ours);
+    let without_session = adopt_other_stored_tokens_at(&nothing_dir, &ours);
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&nothing_dir);
 
-    assert!(adopted);
-    assert_eq!(after, (Some(theirs), None));
-    assert!(!without_session);
+    assert_eq!(adopted, TokenAdoption::Adopted);
+    assert_eq!(after, (Some(theirs), Some(overwritten)));
+    assert_eq!(without_session, TokenAdoption::NoOtherTokens);
 }
 
-/// Refresh tokens rotate like in MAS: each one can be used once, and a used
-/// one is rejected with `invalid_grant`. Access tokens of rejected refresh
-/// tokens are inactive.
+#[test]
+fn a_session_file_that_cannot_be_read_is_a_storage_failure() {
+    let dir = scratch_dir("adopt-unreadable");
+    let created = std::fs::create_dir_all(dir.join(SESSION_FILE));
+    assert!(created.is_ok(), "{created:?}");
+
+    let adopted = adopt_other_stored_tokens_at(&dir, &tokens("A2", "R2"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(adopted, TokenAdoption::StorageFailed);
+}
+
+#[test]
+fn a_session_file_that_can_never_be_parsed_has_no_other_tokens() {
+    let dir = scratch_dir("adopt-corrupt");
+    let created = std::fs::create_dir_all(&dir);
+    assert!(created.is_ok(), "{created:?}");
+    let written = std::fs::write(dir.join(SESSION_FILE), "{");
+    assert!(written.is_ok(), "{written:?}");
+
+    let adopted = adopt_other_stored_tokens_at(&dir, &tokens("A2", "R2"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(adopted, TokenAdoption::NoOtherTokens);
+}
+
+#[test]
+fn the_session_file_lock_excludes_other_holders_until_it_is_dropped() {
+    let dir = scratch_dir("session-lock");
+    let lock = match lock_session_file_at(&dir) {
+        Ok(lock) => lock,
+        Err(error) => panic!("locking failed: {error}"),
+    };
+    let other = match std::fs::File::options()
+        .write(true)
+        .open(dir.join(SESSION_LOCK_FILE))
+    {
+        Ok(other) => other,
+        Err(error) => panic!("opening the lock file failed: {error}"),
+    };
+
+    let while_held = other.try_lock();
+    drop(lock);
+    let after_dropping = other.try_lock();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(matches!(while_held, Err(TryLockError::WouldBlock)));
+    assert!(after_dropping.is_ok(), "{after_dropping:?}");
+}
+
+#[test]
+fn concurrent_writers_do_not_share_a_temporary_file() {
+    let dir = scratch_dir("concurrent-writers");
+    let barrier = Arc::new(Barrier::new(8));
+    let writers: Vec<_> = (0..8)
+        .map(|writer| {
+            let (dir, barrier) = (dir.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                (0..50).all(|round| {
+                    let current = tokens(&format!("A{writer}-{round}"), "R");
+                    write_stored_session_at(
+                        &dir,
+                        &oauth_session("http://127.0.0.1:1", current, None),
+                    )
+                    .is_ok()
+                })
+            })
+        })
+        .collect();
+
+    let all_written = writers
+        .into_iter()
+        .all(|writer| writer.join().unwrap_or(false));
+    let left_behind = std::fs::read_dir(&dir).map(|entries| entries.count());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(all_written);
+    assert_eq!(left_behind.ok(), Some(1));
+}
+
+#[test]
+fn concurrent_fallbacks_consume_the_replaced_tokens_once() {
+    let dir = scratch_dir("concurrent-fallbacks");
+    let stale = tokens("A2", "R2");
+    let fresh = tokens("A3", "R3");
+    store(
+        &dir,
+        &oauth_session("http://127.0.0.1:1", stale.clone(), Some(fresh.clone())),
+    );
+    let barrier = Arc::new(Barrier::new(8));
+    let adopters: Vec<_> = (0..8)
+        .map(|_| {
+            let (dir, stale, barrier) = (dir.clone(), stale.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                adopt_other_stored_tokens_at(&dir, &stale)
+            })
+        })
+        .collect();
+
+    let adoptions: Vec<_> = adopters
+        .into_iter()
+        .map(|adopter| adopter.join().ok())
+        .collect();
+    let after = stored_tokens(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        adoptions
+            .iter()
+            .all(|adoption| *adoption == Some(TokenAdoption::Adopted)),
+        "{adoptions:?}"
+    );
+    assert_eq!(after, (Some(fresh), None));
+}
+
+struct RefreshToken {
+    access: String,
+    /// What this token was exchanged for.
+    next: Option<String>,
+}
+
+/// A response the server keeps back until the test releases it, as a
+/// connection of a suspended process would.
+struct HeldRefresh {
+    reached: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+}
+
+/// Rotates refresh tokens like MAS: a used token is rejected with
+/// `invalid_grant`, unless the tokens it was exchanged for were never used.
+/// The client then seems to have missed the response, so those are revoked
+/// and it gets new ones, which is how a second refresh invalidates what a
+/// first one returned.
 #[derive(Default)]
 struct AuthServer {
-    valid_access: Vec<String>,
-    valid_refresh: Vec<String>,
+    active_access: HashSet<String>,
+    used_access: HashSet<String>,
+    refresh_tokens: HashMap<String, RefreshToken>,
     issued: u32,
     rejected: Vec<String>,
+    held: HashMap<String, HeldRefresh>,
+}
+
+impl AuthServer {
+    fn with_valid_tokens(access: &str, refresh: &str) -> Self {
+        let mut server = Self::with_expired_access_token(access, refresh);
+        server.active_access.insert(access.to_owned());
+        server
+    }
+
+    fn with_expired_access_token(access: &str, refresh: &str) -> Self {
+        let mut server = Self::default();
+        server.refresh_tokens.insert(
+            refresh.to_owned(),
+            RefreshToken {
+                access: access.to_owned(),
+                next: None,
+            },
+        );
+        server
+    }
+
+    fn rotate(&mut self, presented: &str) -> Option<SessionTokens> {
+        let previous_result = self.refresh_tokens.get(presented)?.next.clone();
+        if let Some(next) = previous_result {
+            let next_token = self.refresh_tokens.get(&next)?;
+            if next_token.next.is_some() || self.used_access.contains(&next_token.access) {
+                return None;
+            }
+            self.active_access.remove(&next_token.access);
+            self.refresh_tokens.remove(&next);
+        }
+        self.issued += 1;
+        let result = issued(self.issued);
+        let new_refresh = result.refresh_token.clone()?;
+        let token = self.refresh_tokens.get_mut(presented)?;
+        token.next = Some(new_refresh.clone());
+        let spent_access = token.access.clone();
+        self.active_access.remove(&spent_access);
+        self.active_access.insert(result.access_token.clone());
+        self.refresh_tokens.insert(
+            new_refresh,
+            RefreshToken {
+                access: result.access_token.clone(),
+                next: None,
+            },
+        );
+        Some(result)
+    }
+}
+
+/// Keeps the response to the next refresh with `refresh_token` back; the
+/// first signal tells it arrived, the second one releases it.
+fn hold_refresh(
+    server: &Mutex<AuthServer>,
+    refresh_token: &str,
+) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+    let (reached, reached_signal) = oneshot::channel();
+    let (release_signal, release) = oneshot::channel();
+    if let Ok(mut server) = server.lock() {
+        server
+            .held
+            .insert(refresh_token.to_owned(), HeldRefresh { reached, release });
+    }
+    (reached_signal, release_signal)
 }
 
 async fn read_request(stream: &mut TcpStream) -> Option<(String, Option<String>, String)> {
@@ -211,6 +457,11 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, Option<String>,
     Some((path, bearer, body))
 }
 
+fn presented_refresh_token(body: &str) -> Option<&str> {
+    body.split('&')
+        .find_map(|pair| pair.strip_prefix("refresh_token="))
+}
+
 fn answer(
     server: &Mutex<AuthServer>,
     base: &str,
@@ -241,39 +492,28 @@ fn answer(
         );
     }
     if path == "/oauth2/token" {
-        let presented = body
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("refresh_token="))
-            .unwrap_or_default()
-            .to_owned();
-        let Some(index) = server.valid_refresh.iter().position(|t| *t == presented) else {
-            server.rejected.push(presented);
+        let presented = presented_refresh_token(body).unwrap_or_default();
+        let Some(rotated) = server.rotate(presented) else {
+            server.rejected.push(presented.to_owned());
             return ("400 Bad Request", json!({ "error": "invalid_grant" }));
         };
-        server.valid_refresh.remove(index);
-        server.issued += 1;
-        let (access, refresh) = (
-            format!("issued-access-{}", server.issued),
-            format!("issued-refresh-{}", server.issued),
-        );
-        server.valid_access.push(access.clone());
-        server.valid_refresh.push(refresh.clone());
         return (
             "200 OK",
             json!({
-                "access_token": access,
+                "access_token": rotated.access_token,
                 "token_type": "Bearer",
                 "expires_in": 300,
-                "refresh_token": refresh,
+                "refresh_token": rotated.refresh_token,
             }),
         );
     }
-    if !bearer.is_some_and(|token| server.valid_access.contains(&token)) {
+    let Some(access) = bearer.filter(|token| server.active_access.contains(token)) else {
         return (
             "401 Unauthorized",
             json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "Token is not active", "soft_logout": false }),
         );
-    }
+    };
+    server.used_access.insert(access);
     if path.ends_with("/account/whoami") {
         return (
             "200 OK",
@@ -304,11 +544,17 @@ async fn serve(server: Arc<Mutex<AuthServer>>) -> String {
                 let Some((path, bearer, body)) = read_request(&mut stream).await else {
                     return;
                 };
-                let (status, body) = answer(&server, &base, &path, bearer, &body);
-                let body = body.to_string();
+                let (status, response_body) = answer(&server, &base, &path, bearer, &body);
+                let held = presented_refresh_token(&body)
+                    .and_then(|presented| server.lock().ok()?.held.remove(presented));
+                if let Some(held) = held {
+                    let _ = held.reached.send(());
+                    let _ = held.release.await;
+                }
+                let response_body = response_body.to_string();
                 let response = format!(
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{response_body}",
+                    response_body.len()
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
             });
@@ -317,66 +563,393 @@ async fn serve(server: Arc<Mutex<AuthServer>>) -> String {
     base
 }
 
-/// Restores the session stored under `dir` as the app does on launch, then
-/// waits until `settled` holds for the main client's current tokens, which
-/// are `None` while no session runs.
-async fn run_stored_session(dir: &Path, settled: impl Fn(Option<SessionTokens>) -> bool) {
-    {
-        let _switch = SESSION_SWITCH.lock().await;
-        restore_stored_session_at(dir.to_path_buf()).await;
-    }
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(15) {
-        let current = running_client().and_then(|client| client.session_tokens());
-        if settled(current) && SESSION_SWITCH.try_lock().is_ok() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-#[tokio::test]
-async fn a_session_whose_stale_tokens_were_stored_goes_on_with_the_replaced_ones() {
-    let _serial = MAIN_SESSION_TESTS.lock().await;
-    let server = Arc::new(Mutex::new(AuthServer {
-        valid_access: vec!["A3".to_owned()],
-        valid_refresh: vec!["R3".to_owned()],
-        ..AuthServer::default()
-    }));
-    let base = serve(server.clone()).await;
-    let dir = scratch_dir("stale-tokens-stored");
-    store(
-        &dir,
-        &oauth_session(
-            &format!("{base}/"),
-            tokens("A2", "R2"),
-            Some(tokens("A3", "R3")),
-        ),
-    );
-
-    run_stored_session(&dir, |current| {
-        current.is_some_and(|current| current.access_token == "A3")
-    })
-    .await;
-    let current = running_client().and_then(|client| client.session_tokens());
-    let answered = match running_client() {
-        Some(client) => client.whoami().await.is_ok(),
-        None => false,
-    };
-    let session_file_left = dir.join(SESSION_FILE).exists();
-    teardown_local_session_at(dir.clone()).await;
-    let _ = std::fs::remove_dir_all(&dir);
-
-    assert_eq!(current, Some(tokens("A3", "R3")));
-    assert!(answered);
-    assert!(session_file_left);
+fn rejected_tokens(server: &Mutex<AuthServer>) -> Vec<String> {
     // Requests running at once may each try the same refresh token.
     let mut rejected = server
         .lock()
         .map(|server| server.rejected.clone())
         .unwrap_or_default();
     rejected.dedup();
-    assert_eq!(rejected, ["R2"]);
+    rejected
+}
+
+/// Runs `work` on a thread and runtime of its own, like a separate process.
+fn spawn_process<T, Work, Working>(work: Work) -> oneshot::Receiver<T>
+where
+    T: Send + 'static,
+    Work: FnOnce() -> Working + Send + 'static,
+    Working: Future<Output = T>,
+{
+    let (sender, receiver) = oneshot::channel();
+    std::thread::spawn(move || {
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => panic!("starting the runtime failed: {error}"),
+        };
+        let _ = sender.send(runtime.block_on(work()));
+        runtime.shutdown_background();
+    });
+    receiver
+}
+
+async fn finished<T>(process: oneshot::Receiver<T>) -> T {
+    match process.await {
+        Ok(value) => value,
+        Err(error) => panic!("the process died: {error}"),
+    }
+}
+
+async fn signalled(signal: oneshot::Receiver<()>) {
+    if let Err(error) = signal.await {
+        panic!("the signal never came: {error}");
+    }
+}
+
+/// The main app making a request whose access token expired, through the real
+/// save callback. Once that request is over it saves the same tokens again.
+fn main_app_refreshing(dir: PathBuf) -> oneshot::Receiver<()> {
+    spawn_process(move || async move {
+        let Some(stored) = read_stored_session_at(&dir) else {
+            panic!("no stored session");
+        };
+        let client = match main_app_client_builder(&dir.join("suspended-main-store"))
+            .homeserver_url(&stored.homeserver_url)
+            .build()
+            .await
+        {
+            Ok(client) => client,
+            Err(error) => panic!("building the client failed: {error:?}"),
+        };
+        let installed =
+            install_session_persistence_at(&client, dir.clone(), MAIN_PROCESS_LOCK_HOLDER).await;
+        assert!(installed.is_ok());
+        let restored = client
+            .restore_session(stored_to_auth_session(stored.session))
+            .await;
+        assert!(restored.is_ok(), "{restored:?}");
+
+        let _ = client.whoami().await;
+
+        let repeated = persist_client_session_at(&dir, &client);
+        assert!(repeated.is_ok(), "{repeated:?}");
+    })
+}
+
+async fn whoami(client: &Client) -> Result<(), String> {
+    client
+        .whoami()
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// One push handled by the notification service extension, which refreshes
+/// `refreshes` times on top of what its request needs. Tells whether it
+/// succeeded and how many clients that took.
+fn push_arriving(
+    dir: PathBuf,
+    holder: &'static str,
+    refreshes: usize,
+    started: Option<Arc<Barrier>>,
+) -> oneshot::Receiver<(Result<(), String>, usize)> {
+    spawn_process(move || async move {
+        let clients = AtomicUsize::new(0);
+        let result = with_standalone_client(&dir, holder, room_id!("!room:localhost"), |client| {
+            let first_client = clients.fetch_add(1, Ordering::Relaxed) == 0;
+            let started = started.clone();
+            async move {
+                if let Some(started) = started.filter(|_| first_client) {
+                    started.wait();
+                }
+                whoami(&client).await?;
+                for _ in 0..refreshes {
+                    client
+                        .refresh_access_token()
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    whoami(&client).await?;
+                }
+                Ok(())
+            }
+        })
+        .await;
+        (result, clients.load(Ordering::Relaxed))
+    })
+}
+
+fn create_store(dir: &Path) {
+    let created = ensure_data_path_at(dir);
+    assert!(created.is_ok(), "{created:?}");
+}
+
+/// A session whose access token expired, with `R1` as its refresh token.
+async fn expired_session(name: &str) -> (Arc<Mutex<AuthServer>>, PathBuf) {
+    let server = Arc::new(Mutex::new(AuthServer::with_expired_access_token(
+        "A1", "R1",
+    )));
+    let base = serve(server.clone()).await;
+    let dir = scratch_dir(name);
+    store(
+        &dir,
+        &oauth_session(&format!("{base}/"), tokens("A1", "R1"), None),
+    );
+    create_store(&dir);
+    (server, dir)
+}
+
+/// Plays the race of the issue: the main app is suspended with the response
+/// to its refresh on the way, the extension refreshes the same token and then
+/// `further_refreshes` times more, and the main app resumes and stores
+/// `issued(1)`, which the extension's refresh revoked.
+async fn race_main_app_against_push(
+    server: &Mutex<AuthServer>,
+    dir: &Path,
+    further_refreshes: usize,
+) {
+    let (main_app_refreshed, resume_main_app) = hold_refresh(server, "R1");
+    let main_app = main_app_refreshing(dir.to_path_buf());
+    signalled(main_app_refreshed).await;
+
+    let (pushed, clients) = finished(push_arriving(
+        dir.to_path_buf(),
+        "push",
+        further_refreshes,
+        None,
+    ))
+    .await;
+    assert_eq!(pushed, Ok(()));
+    assert_eq!(clients, 1);
+
+    let _ = resume_main_app.send(());
+    finished(main_app).await;
+}
+
+#[tokio::test]
+async fn revoked_tokens_stored_after_several_refreshes_keep_the_newest_as_fallback() {
+    let (server, dir) = expired_session("several-refreshes").await;
+
+    race_main_app_against_push(&server, &dir, 3).await;
+    let after_resuming = stored_tokens(&dir);
+    let (pushed, clients) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    let after_next_push = stored_tokens(&dir);
+    let session_file_left = dir.join(SESSION_FILE).exists();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(after_resuming, (Some(issued(1)), Some(issued(5))));
+    assert_eq!(pushed, Ok(()));
+    assert_eq!(clients, 2);
+    assert_eq!(after_next_push, (Some(issued(5)), None));
+    assert!(session_file_left);
+    assert_eq!(rejected_tokens(&server), ["issued-refresh-1"]);
+}
+
+/// Whichever of two refresh responses lands first, the file must end up
+/// holding the valid tokens as current or fallback, and a push must work.
+async fn refresh_responses_landing_in_order(name: &str, main_app_first: bool) {
+    let (server, dir) = expired_session(name).await;
+    let (main_app_refreshed, resume_main_app) = hold_refresh(&server, "R1");
+    let main_app = main_app_refreshing(dir.clone());
+    signalled(main_app_refreshed).await;
+    let (pushed, _) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    assert_eq!(pushed, Ok(()));
+
+    let (push_refreshed, resume_push) = hold_refresh(&server, "issued-refresh-2");
+    let push = push_arriving(dir.clone(), "push", 1, None);
+    signalled(push_refreshed).await;
+    if main_app_first {
+        let _ = resume_main_app.send(());
+        finished(main_app).await;
+        let _ = resume_push.send(());
+        let (pushed, _) = finished(push).await;
+        assert_eq!(pushed, Ok(()));
+    } else {
+        let _ = resume_push.send(());
+        let (pushed, _) = finished(push).await;
+        assert_eq!(pushed, Ok(()));
+        let _ = resume_main_app.send(());
+        finished(main_app).await;
+    }
+    let after_both = stored_tokens(&dir);
+    let (pushed, _) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let expected = if main_app_first {
+        (Some(issued(3)), Some(issued(1)))
+    } else {
+        (Some(issued(1)), Some(issued(3)))
+    };
+    assert_eq!(after_both, expected);
+    assert_eq!(pushed, Ok(()));
+}
+
+#[tokio::test]
+async fn the_main_app_committing_first_leaves_the_pushes_tokens_current() {
+    refresh_responses_landing_in_order("main-app-commits-first", true).await;
+}
+
+#[tokio::test]
+async fn the_push_committing_first_leaves_its_tokens_as_the_fallback() {
+    refresh_responses_landing_in_order("push-commits-first", false).await;
+}
+
+/// A FIFO in place of the session file stops the save callback in the middle
+/// of its read until the test feeds it, which shows the lock is already held
+/// there without having to guess when the callback gets that far.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
+    use std::io::Write;
+
+    let (server, dir) = expired_session("save-under-lock").await;
+    let (main_app_refreshed, resume_main_app) = hold_refresh(&server, "R1");
+    let main_app = main_app_refreshing(dir.clone());
+    signalled(main_app_refreshed).await;
+
+    let session_file = dir.join(SESSION_FILE);
+    let contents = match std::fs::read(&session_file) {
+        Ok(contents) => contents,
+        Err(error) => panic!("reading the session file failed: {error}"),
+    };
+    let removed = std::fs::remove_file(&session_file);
+    assert!(removed.is_ok(), "{removed:?}");
+    let fifo_created = std::process::Command::new("mkfifo")
+        .arg(&session_file)
+        .status();
+    assert!(
+        fifo_created.as_ref().is_ok_and(|status| status.success()),
+        "{fifo_created:?}"
+    );
+    let _ = resume_main_app.send(());
+
+    let lock_file = dir.join(SESSION_LOCK_FILE);
+    let probe = tokio::task::spawn_blocking(move || {
+        let mut fifo = std::fs::File::options()
+            .write(true)
+            .open(session_file)
+            .ok()?;
+        let lock = std::fs::File::options().write(true).open(lock_file).ok()?;
+        let lock_taken = matches!(lock.try_lock(), Err(TryLockError::WouldBlock));
+        fifo.write_all(&contents).ok()?;
+        Some(lock_taken)
+    })
+    .await;
+    finished(main_app).await;
+    let after = stored_tokens(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(probe.ok().flatten(), Some(true));
+    assert_eq!(after, (Some(issued(1)), Some(tokens("A1", "R1"))));
+}
+
+#[tokio::test]
+async fn pushes_rejected_at_once_share_the_fallback() {
+    let (server, dir) = expired_session("concurrent-pushes").await;
+    race_main_app_against_push(&server, &dir, 0).await;
+
+    let started = Arc::new(Barrier::new(2));
+    let first = push_arriving(dir.clone(), "push-1", 0, Some(started.clone()));
+    let second = push_arriving(dir.clone(), "push-2", 0, Some(started));
+    let (first, _) = finished(first).await;
+    let (second, _) = finished(second).await;
+    let after = stored_tokens(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(first, Ok(()));
+    assert_eq!(second, Ok(()));
+    assert_eq!(after, (Some(issued(2)), None));
+}
+
+#[tokio::test]
+async fn a_push_leaves_a_revoked_session_to_the_main_app() {
+    let server = Arc::new(Mutex::new(AuthServer::default()));
+    let base = serve(server.clone()).await;
+    let dir = scratch_dir("push-revoked");
+    store(
+        &dir,
+        &oauth_session(
+            &format!("{base}/"),
+            tokens("A2", "R2"),
+            Some(tokens("A1", "R1")),
+        ),
+    );
+    create_store(&dir);
+
+    let (first, first_clients) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    let (second, second_clients) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
+    let after = stored_tokens(&dir);
+    let store_left = dir.join("data").is_dir();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(first.is_err() && second.is_err(), "{first:?} {second:?}");
+    assert_eq!((first_clients, second_clients), (2, 1));
+    assert_eq!(after, (Some(tokens("A1", "R1")), None));
+    assert!(store_left);
+    assert_eq!(rejected_tokens(&server), ["R2", "R1"]);
+}
+
+/// Restores the session stored under `dir` as the app does on launch and
+/// follows every rejection to its end, so that the app ends up either with a
+/// session the server answers or logged out. Going through
+/// [`end_rejected_session_at`] after the session's own listener is harmless,
+/// and means there is nothing to wait for.
+async fn run_stored_session(dir: &Path) {
+    {
+        let _switch = SESSION_SWITCH.lock().await;
+        restore_stored_session_at(dir.to_path_buf()).await;
+    }
+    loop {
+        let client = {
+            let _switch = SESSION_SWITCH.lock().await;
+            CLIENT.read().await.clone()
+        };
+        let Some(client) = client else {
+            return;
+        };
+        if client.whoami().await.is_ok() {
+            return;
+        }
+        end_rejected_session_at(dir.to_path_buf(), client).await;
+    }
+}
+
+async fn current_session_tokens() -> Option<SessionTokens> {
+    CLIENT.read().await.as_ref()?.session_tokens()
+}
+
+#[tokio::test]
+async fn the_main_app_goes_on_with_the_tokens_its_stale_save_replaced() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let (server, dir) = expired_session("stale-tokens-stored").await;
+    race_main_app_against_push(&server, &dir, 1).await;
+
+    run_stored_session(&dir).await;
+    let current = current_session_tokens().await;
+    let session_file_left = dir.join(SESSION_FILE).exists();
+    teardown_local_session_at(dir.clone()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(current, Some(issued(3)));
+    assert!(session_file_left);
+    assert_eq!(rejected_tokens(&server), ["issued-refresh-1"]);
+}
+
+#[tokio::test]
+async fn the_main_app_adopts_tokens_a_push_recovered() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let (server, dir) = expired_session("push-recovered").await;
+    race_main_app_against_push(&server, &dir, 0).await;
+    let (pushed, _) = finished(push_arriving(dir.clone(), "push", 1, None)).await;
+    assert_eq!(pushed, Ok(()));
+
+    run_stored_session(&dir).await;
+    let current = current_session_tokens().await;
+    teardown_local_session_at(dir.clone()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(current, Some(issued(3)));
 }
 
 #[tokio::test]
@@ -394,7 +967,7 @@ async fn a_revoked_session_still_ends_after_trying_the_replaced_tokens() {
         ),
     );
 
-    run_stored_session(&dir, |_| !dir.join(SESSION_FILE).exists()).await;
+    run_stored_session(&dir).await;
     let still_running = CLIENT.read().await.is_some();
     let session_file_left = dir.join(SESSION_FILE).exists();
     teardown_local_session_at(dir.clone()).await;
@@ -402,11 +975,46 @@ async fn a_revoked_session_still_ends_after_trying_the_replaced_tokens() {
 
     assert!(!still_running);
     assert!(!session_file_left);
-    // Requests running at once may each try the same refresh token.
-    let mut rejected = server
-        .lock()
-        .map(|server| server.rejected.clone())
-        .unwrap_or_default();
-    rejected.dedup();
-    assert_eq!(rejected, ["R2", "R1"]);
+    assert_eq!(rejected_tokens(&server), ["R2", "R1"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_fallback_write_leaves_the_session_on_disk() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = Arc::new(Mutex::new(AuthServer::with_valid_tokens("A3", "R3")));
+    let base = serve(server.clone()).await;
+    let dir = scratch_dir("failed-fallback-write");
+    let stale = tokens("A2", "R2");
+    let fresh = tokens("A3", "R3");
+    store(
+        &dir,
+        &oauth_session(&format!("{base}/"), stale.clone(), Some(fresh.clone())),
+    );
+    create_store(&dir);
+    drop(lock_session_file_at(&dir));
+    let read_only = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555));
+    assert!(read_only.is_ok(), "{read_only:?}");
+    {
+        let _switch = SESSION_SWITCH.lock().await;
+        restore_stored_session_at(dir.clone()).await;
+    }
+    let Some(client) = CLIENT.read().await.clone() else {
+        panic!("the session did not start");
+    };
+
+    end_rejected_session_at(dir.clone(), client).await;
+    let still_running = CLIENT.read().await.is_some();
+    let after = stored_tokens(&dir);
+    let store_left = dir.join("data").is_dir();
+    let writable = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
+    teardown_local_session_at(dir.clone()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(writable.is_ok(), "{writable:?}");
+    assert!(still_running);
+    assert_eq!(after, (Some(stale), Some(fresh)));
+    assert!(store_left);
 }

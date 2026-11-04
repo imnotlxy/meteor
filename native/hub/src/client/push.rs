@@ -13,7 +13,7 @@ use super::message_content::{
 };
 use super::room_events::{RoomEventDraft, sync_state_event};
 use super::rooms::{known_room_name, room_identity};
-use super::session::{build_standalone_client, current_client, running_client};
+use super::session::{current_client, running_client, with_standalone_client};
 use super::unknown_msgtypes;
 use crate::dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use crate::error::{HubError, HubResult};
@@ -241,21 +241,30 @@ async fn fetch_with_standalone_client(
     event_id: &EventId,
     hides_unknown_msgtypes: bool,
 ) -> Result<PushNotificationData, String> {
-    let client = build_standalone_client(data_dir, STANDALONE_LOCK_HOLDER, room_id).await?;
-    let notification_client =
-        NotificationClient::new(client.clone(), NotificationProcessSetup::MultipleProcesses)
+    with_standalone_client(
+        data_dir,
+        STANDALONE_LOCK_HOLDER,
+        room_id,
+        |client| async move {
+            let notification_client = NotificationClient::new(
+                client.clone(),
+                NotificationProcessSetup::MultipleProcesses,
+            )
             .await
             .map_err(|e| format!("Failed to create notification client: {e}"))?;
-    let mut data = notification_data(
-        &client,
-        &notification_client,
-        room_id,
-        event_id,
-        hides_unknown_msgtypes,
+            let mut data = notification_data(
+                &client,
+                &notification_client,
+                room_id,
+                event_id,
+                hides_unknown_msgtypes,
+            )
+            .await?;
+            attach_room_avatar(&client, data_dir, &mut data).await;
+            Ok(data)
+        },
     )
-    .await?;
-    attach_room_avatar(&client, data_dir, &mut data).await;
-    Ok(data)
+    .await
 }
 
 async fn notification_data(

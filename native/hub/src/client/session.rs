@@ -31,7 +31,7 @@ use crate::dto::{
 use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::events;
 use matrix_sdk::{
-    Client, ClientBuilder, SessionChange, SessionTokens, ThreadingSupport,
+    Client, ClientBuilder, SessionChange, SessionMeta, SessionTokens, ThreadingSupport,
     authentication::{
         AuthSession,
         matrix::MatrixSession,
@@ -78,6 +78,7 @@ static SESSION_SWITCH: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 /// Changes with every write to [`CLIENT`], under its write lock, so that a
 /// command can tell that the session it was issued in has been replaced.
 static SESSION_GENERATION: AtomicU64 = AtomicU64::new(0);
+static SESSION_TEMPORARY_FILES: AtomicU64 = AtomicU64::new(0);
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
 static PENDING_OAUTH_STATE: Lazy<RwLock<Option<CsrfToken>>> = Lazy::new(|| RwLock::new(None));
@@ -85,6 +86,7 @@ static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
     Lazy::new(|| RwLock::new(None));
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
+const SESSION_LOCK_FILE: &str = "meteor_session.lock";
 const DATA_DIR: &str = "data";
 const DOOMED_DATA_DIR: &str = "data.removing";
 /// A stalled connection must not keep the user waiting on the logout button;
@@ -104,6 +106,13 @@ enum StoredAuthSession {
 }
 
 impl StoredAuthSession {
+    fn meta(&self) -> &SessionMeta {
+        match self {
+            StoredAuthSession::Matrix(matrix_session) => &matrix_session.meta,
+            StoredAuthSession::OAuth { user_session, .. } => &user_session.meta,
+        }
+    }
+
     fn tokens(&self) -> &SessionTokens {
         match self {
             StoredAuthSession::Matrix(matrix_session) => &matrix_session.tokens,
@@ -123,7 +132,7 @@ impl StoredAuthSession {
 struct StoredSession {
     homeserver_url: String,
     session: StoredAuthSession,
-    /// The tokens this file held before the last write, when they differ.
+    /// The last tokens of this session that a write replaced with others.
     /// Every process that may refresh writes here, and the cross-process
     /// refresh lock is a lease that lapses while iOS suspends its holder: a
     /// process suspended mid-refresh can resume after the notification
@@ -133,6 +142,19 @@ struct StoredSession {
     /// them instead of losing the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaced_tokens: Option<SessionTokens>,
+}
+
+/// What became of the stored session after the server rejected a refresh
+/// token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TokenAdoption {
+    /// Nothing else is stored, so the session is really over.
+    NoOtherTokens,
+    /// The stored session now holds tokens that may still be valid.
+    Adopted,
+    /// The stored session could not be read or changed, which says nothing
+    /// about the session itself.
+    StorageFailed,
 }
 
 /// `None` for a kind of session added to the SDK after this was written,
@@ -256,12 +278,52 @@ fn parse_stored_session_at(dir: &Path) -> Option<Result<StoredSession, serde_jso
     Some(serde_json::from_str(&contents))
 }
 
+/// Unlike [`read_stored_session_at`], tells a session that is not there or
+/// can never be parsed from a file that could not be read right now.
+fn load_stored_session_at(dir: &Path) -> std::io::Result<Option<StoredSession>> {
+    match std::fs::read_to_string(dir.join(SESSION_FILE)) {
+        Ok(contents) => Ok(serde_json::from_str(&contents).ok()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Every process that shares the session file holds this across its whole
+/// read, decision and write, until the returned file is dropped, or one
+/// process could commit a decision made on tokens another one has just
+/// replaced. The kernel releases it when its holder dies, and a suspended
+/// holder keeps it: unlike the SDK's refresh lease it cannot lapse while the
+/// holder is about to write. It is only held for this local file access,
+/// never across a request, so nobody waits on it for long. The lock file is
+/// never deleted, as a process could otherwise hold a lock on a file that
+/// the others no longer see.
+fn lock_session_file_at(dir: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(SESSION_LOCK_FILE))?;
+    loop {
+        match file.lock() {
+            Ok(()) => return Ok(file),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// Deleting the store can take seconds for a large account, so it runs off the
 /// single runtime thread; callers still await it so a login that follows
 /// immediately never opens a store that is being deleted.
 async fn remove_stored_session_at(dir: PathBuf) {
     let removal = tokio::task::spawn_blocking(move || {
+        let lock = lock_session_file_at(&dir);
+        if let Err(error) = &lock {
+            eprintln!("meteor: locking the session file failed: {error}");
+        }
         let _ = std::fs::remove_file(dir.join(SESSION_FILE));
+        drop(lock);
         remove_store_at(&dir);
     });
     if let Err(error) = removal.await {
@@ -333,9 +395,8 @@ fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> 
         eprintln!("meteor: not persisting a session of an unsupported kind");
         return Err("Unsupported kind of session".to_owned());
     };
-    let replaced_tokens = read_stored_session_at(dir)
-        .map(|previous| previous.session.tokens().clone())
-        .filter(|previous| previous != session.tokens());
+    let _lock = lock_session_file_at(dir).map_err(|e| e.to_string())?;
+    let replaced_tokens = replaced_tokens_after_writing(read_stored_session_at(dir), &session);
     let stored = StoredSession {
         homeserver_url: client.homeserver().to_string(),
         session,
@@ -344,16 +405,38 @@ fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> 
     write_stored_session_at(dir, &stored)
 }
 
+/// Writing the tokens already stored replaces nothing, so what they replaced
+/// stays a valid fallback. A session of another account or device never
+/// inherits tokens.
+fn replaced_tokens_after_writing(
+    previous: Option<StoredSession>,
+    next: &StoredAuthSession,
+) -> Option<SessionTokens> {
+    let previous = previous.filter(|previous| previous.session.meta() == next.meta())?;
+    if previous.session.tokens() == next.tokens() {
+        previous.replaced_tokens
+    } else {
+        Some(previous.session.tokens().clone())
+    }
+}
+
+/// The caller holds [`lock_session_file_at`].
 fn write_stored_session_at(dir: &Path, stored: &StoredSession) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string(stored).map_err(|e| e.to_string())?;
     let path = dir.join(SESSION_FILE);
     // Write-then-rename so a crash mid-write can never leave a truncated
     // session file behind, which would force a re-login.
-    let tmp_path = path.with_extension("json.tmp");
-    std::fs::write(&tmp_path, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp_path, &path).map_err(|e| e.to_string())?;
-    Ok(())
+    let tmp_path = path.with_extension(format!(
+        "json.{}-{}.tmp",
+        std::process::id(),
+        SESSION_TEMPORARY_FILES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = std::fs::write(&tmp_path, json).and_then(|()| std::fs::rename(&tmp_path, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    written.map_err(|e| e.to_string())
 }
 
 fn stored_session_tokens_at(dir: &Path) -> Result<SessionTokens, String> {
@@ -362,32 +445,36 @@ fn stored_session_tokens_at(dir: &Path) -> Result<SessionTokens, String> {
 }
 
 /// After the server rejected the refresh token of `rejected`, makes the
-/// stored session hold tokens that may still be valid and tells whether
-/// there are any: tokens another process stored since, or the ones a write
-/// of `rejected` replaced (see [`StoredSession::replaced_tokens`]). Replaced
-/// tokens are tried only once, so a session that is really revoked still
-/// ends.
-fn adopt_other_stored_tokens_at(dir: &Path, rejected: &SessionTokens) -> bool {
-    let Some(mut stored) = read_stored_session_at(dir) else {
-        return false;
-    };
-    if stored.session.tokens() != rejected {
-        return true;
-    }
-    let Some(replaced) = stored.replaced_tokens.take() else {
-        return false;
-    };
-    if &replaced == rejected {
-        return false;
-    }
-    stored.session.set_tokens(replaced);
-    match write_stored_session_at(dir, &stored) {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!("meteor: restoring the replaced session tokens failed: {error}");
-            false
+/// stored session hold tokens that may still be valid: tokens another
+/// process stored since, or the ones a write of `rejected` replaced (see
+/// [`StoredSession::replaced_tokens`]). Adopting replaced tokens consumes
+/// them, so a session that is really revoked still ends.
+fn adopt_other_stored_tokens_at(dir: &Path, rejected: &SessionTokens) -> TokenAdoption {
+    let adopted = lock_session_file_at(dir).and_then(|_lock| {
+        let Some(mut stored) = load_stored_session_at(dir)? else {
+            return Ok(TokenAdoption::NoOtherTokens);
+        };
+        if stored.session.tokens() != rejected {
+            return Ok(TokenAdoption::Adopted);
         }
-    }
+        let Some(replaced) = stored.replaced_tokens.take().filter(|t| t != rejected) else {
+            return Ok(TokenAdoption::NoOtherTokens);
+        };
+        stored.session.set_tokens(replaced);
+        write_stored_session_at(dir, &stored).map_err(std::io::Error::other)?;
+        Ok(TokenAdoption::Adopted)
+    });
+    adopted.unwrap_or_else(|error| {
+        eprintln!("meteor: adopting the other stored session tokens failed: {error}");
+        TokenAdoption::StorageFailed
+    })
+}
+
+/// Off the runtime thread, which the session file lock could otherwise block.
+async fn adopt_other_stored_tokens(dir: PathBuf, rejected: SessionTokens) -> TokenAdoption {
+    tokio::task::spawn_blocking(move || adopt_other_stored_tokens_at(&dir, &rejected))
+        .await
+        .unwrap_or(TokenAdoption::StorageFailed)
 }
 
 /// Refresh tokens issued by OAuth 2.0 servers (e.g. MAS) are single-use: the
@@ -436,7 +523,7 @@ async fn install_session_persistence_at(
 /// persisted session found under `dir` without starting sync. Only
 /// `room_id` is loaded from the state store to keep the extension's memory
 /// and startup time small.
-pub(super) async fn build_standalone_client(
+async fn build_standalone_client(
     dir: &Path,
     holder_name: &str,
     room_id: &RoomId,
@@ -472,6 +559,61 @@ pub(super) async fn build_standalone_client(
         .map_err(|e| format!("Failed to restore session: {e}"))?;
 
     Ok(client)
+}
+
+/// Runs `work` with a standalone client for `room_id`. A process suspended
+/// mid-refresh may have left revoked tokens in the session file and stay
+/// suspended, so every later run would restore them and fail: when the
+/// server rejects the refresh token, `work` runs again once on a new client
+/// with the other stored tokens. The session itself is only ever ended by
+/// the main app.
+pub(super) async fn with_standalone_client<T, Work, Working>(
+    dir: &Path,
+    holder_name: &str,
+    room_id: &RoomId,
+    mut work: Work,
+) -> Result<T, String>
+where
+    Work: FnMut(Client) -> Working,
+    Working: Future<Output = Result<T, String>>,
+{
+    let client = build_standalone_client(dir, holder_name, room_id).await?;
+    let mut changes = client.subscribe_to_session_changes();
+    let result = work(client.clone()).await;
+    if !refresh_token_was_rejected(&client, &mut changes).await {
+        return result;
+    }
+    let Some(rejected) = client.session_tokens() else {
+        return result;
+    };
+    if adopt_other_stored_tokens(dir.to_path_buf(), rejected).await != TokenAdoption::Adopted {
+        return result;
+    }
+    eprintln!("meteor: refresh token rejected, retrying with the other stored tokens");
+    if let Err(error) = client.pause().await {
+        eprintln!("meteor: closing the rejected client's stores failed: {error}");
+    }
+    work(build_standalone_client(dir, holder_name, room_id).await?).await
+}
+
+/// The session change is the only trace of a rejection that the notification
+/// client's fallbacks can swallow on their way to the caller.
+async fn refresh_token_was_rejected(
+    client: &Client,
+    changes: &mut tokio::sync::broadcast::Receiver<SessionChange>,
+) -> bool {
+    use tokio::sync::broadcast::error::TryRecvError;
+    loop {
+        match changes.try_recv() {
+            Ok(SessionChange::UnknownToken(data)) => {
+                if session_was_revoked(client, &data).await {
+                    return true;
+                }
+            }
+            Ok(SessionChange::TokensRefreshed) | Err(TryRecvError::Lagged(_)) => {}
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return false,
+        }
+    }
 }
 
 pub async fn try_restore_session() {
@@ -923,16 +1065,19 @@ async fn discard_invalidated_session_at(dir: PathBuf, client: Arc<Client>) {
 /// Ends `client`'s session after the server rejected its refresh token,
 /// unless the session stored under `dir` holds other tokens that may still
 /// be valid (see [`StoredSession::replaced_tokens`]): then the session is
-/// restarted from those, as relaunching the app would.
+/// restarted from those, as relaunching the app would. When the storage
+/// fails, nothing proves the session is over, so it stays on disk for the
+/// next launch to try again.
 async fn end_rejected_session_at(dir: PathBuf, client: Arc<Client>) {
-    if !restart_with_other_stored_tokens_at(dir.clone(), &client).await {
-        discard_invalidated_session_at(dir, client).await;
+    match restart_with_other_stored_tokens_at(dir.clone(), &client).await {
+        TokenAdoption::NoOtherTokens => discard_invalidated_session_at(dir, client).await,
+        TokenAdoption::Adopted | TokenAdoption::StorageFailed => {}
     }
 }
 
-/// `false` when the stored session has no other tokens to try. A session
-/// that has already been replaced is left alone and counts as handled.
-async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>) -> bool {
+/// A session that has already been replaced is left alone and counts as
+/// [`TokenAdoption::Adopted`].
+async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>) -> TokenAdoption {
     let _switch = SESSION_SWITCH.lock().await;
     let still_current = CLIENT
         .read()
@@ -940,24 +1085,19 @@ async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>)
         .as_ref()
         .is_some_and(|current| Arc::ptr_eq(current, client));
     if !still_current {
-        return true;
+        return TokenAdoption::Adopted;
     }
     let Some(rejected) = client.session_tokens() else {
-        return false;
+        return TokenAdoption::NoOtherTokens;
     };
-    let adopt_dir = dir.clone();
-    let adopted =
-        tokio::task::spawn_blocking(move || adopt_other_stored_tokens_at(&adopt_dir, &rejected))
-            .await
-            .unwrap_or(false);
-    if !adopted {
-        return false;
+    let adoption = adopt_other_stored_tokens(dir.clone(), rejected).await;
+    if adoption == TokenAdoption::Adopted {
+        eprintln!("meteor: refresh token rejected, restarting from the other stored tokens");
+        stop_running_sync().await;
+        clear_per_account_state(None).await;
+        restore_stored_session_at(dir).await;
     }
-    eprintln!("meteor: refresh token rejected, restarting from the other stored tokens");
-    stop_running_sync().await;
-    clear_per_account_state(None).await;
-    restore_stored_session_at(dir).await;
-    true
+    adoption
 }
 
 pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
