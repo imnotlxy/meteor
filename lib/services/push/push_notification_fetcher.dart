@@ -9,11 +9,17 @@ import 'package:ffi/ffi.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
 
-@Native<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)>(
-  symbol: 'meteor_fetch_notification',
-)
+@Native<
+  Pointer<Utf8> Function(
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+    Pointer<Utf8>,
+  )
+>(symbol: 'meteor_fetch_notification')
 external Pointer<Utf8> _fetchNotification(
   Pointer<Utf8> dataDir,
+  Pointer<Utf8> accountId,
   Pointer<Utf8> roomId,
   Pointer<Utf8> eventId,
 );
@@ -30,12 +36,13 @@ external void _freeString(Pointer<Utf8> string);
 abstract final class PushNotificationFetcher {
   static Future<PushNotificationContent> fetch({
     required String dataDir,
+    required String? accountId,
     required String roomId,
     required String eventId,
   }) async {
     try {
       final json = await Isolate.run(
-        () => _fetchBlocking(dataDir, roomId, eventId),
+        () => _fetchBlocking(dataDir, accountId, roomId, eventId),
       );
       if (json == null) {
         return PushNotificationContent.failed(
@@ -54,19 +61,33 @@ abstract final class PushNotificationFetcher {
     }
   }
 
-  static String? _fetchBlocking(String dataDir, String roomId, String eventId) {
+  static String? _fetchBlocking(
+    String dataDir,
+    String? accountId,
+    String roomId,
+    String eventId,
+  ) {
     final dataDirPtr = dataDir.toNativeUtf8();
+    final accountIdPtr = accountId?.toNativeUtf8() ?? nullptr;
     final roomIdPtr = roomId.toNativeUtf8();
     final eventIdPtr = eventId.toNativeUtf8();
     Pointer<Utf8> result = nullptr;
     try {
-      result = _fetchNotification(dataDirPtr, roomIdPtr, eventIdPtr);
+      result = _fetchNotification(
+        dataDirPtr,
+        accountIdPtr,
+        roomIdPtr,
+        eventIdPtr,
+      );
       return result == nullptr ? null : result.toDartString();
     } finally {
       if (result != nullptr) {
         _freeString(result);
       }
       malloc.free(dataDirPtr);
+      if (accountIdPtr != nullptr) {
+        malloc.free(accountIdPtr);
+      }
       malloc.free(roomIdPtr);
       malloc.free(eventIdPtr);
     }

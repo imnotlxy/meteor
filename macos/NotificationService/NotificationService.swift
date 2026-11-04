@@ -30,10 +30,12 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
     content.threadIdentifier = roomId
+    let accountId = MeteorHub.accountId(in: request.content.userInfo)
 
     workQueue.async { [weak self] in
       let resolved = MeteorHub.fetchNotification(
         dataDirectory: dataDirectory,
+        accountId: accountId,
         roomId: roomId,
         eventId: eventId
       )

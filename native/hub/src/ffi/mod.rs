@@ -194,11 +194,15 @@ pub unsafe extern "C" fn meteor_snapshot_release(snapshot: *const TimelineSnapsh
 /// service extensions and background isolates can call it directly. The
 /// returned string must be released with `meteor_string_free`.
 ///
+/// `account_id` is the account the push named, null when it named none.
+///
 /// # Safety
-/// Every argument must be a valid NUL-terminated UTF-8 string.
+/// Every argument must be a valid NUL-terminated UTF-8 string, `account_id`
+/// may also be null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_fetch_notification(
     data_dir: *const c_char,
+    account_id: *const c_char,
     room_id: *const c_char,
     event_id: *const c_char,
 ) -> *mut c_char {
@@ -209,8 +213,17 @@ pub unsafe extern "C" fn meteor_fetch_notification(
     ) else {
         return std::ptr::null_mut();
     };
+    let named_account = unsafe { c_str_arg(account_id) };
+    if !account_id.is_null() && named_account.is_none() {
+        return std::ptr::null_mut();
+    }
 
-    let data = crate::client::fetch_push_notification_blocking(&data_dir, &room_id, &event_id);
+    let data = crate::client::fetch_push_notification_blocking(
+        &data_dir,
+        named_account.as_deref(),
+        &room_id,
+        &event_id,
+    );
     let Ok(json) = serde_json::to_string(&data) else {
         return std::ptr::null_mut();
     };

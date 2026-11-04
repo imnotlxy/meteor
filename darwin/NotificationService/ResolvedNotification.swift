@@ -170,12 +170,13 @@ struct NotificationPreview: Decodable {
 /// `Frameworks` directory instead of linking a copy of its own.
 enum MeteorHub {
   private typealias FetchNotification = @convention(c) (
-    UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>
+    UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>, UnsafePointer<CChar>
   ) -> UnsafeMutablePointer<CChar>?
   private typealias StringFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
 
   private static let appGroupIdentifier = "group.cc.lxy.meteor"
   private static let dataDirectoryName = "meteor"
+  private static let accountKey = "meteor_account"
 
   private static let libraryPath = "@rpath/hub.framework/hub"
   private static let log = OSLog(subsystem: "cc.lxy.meteor.NotificationService", category: "hub")
@@ -220,19 +221,51 @@ enum MeteorHub {
       .path
   }
 
+  /// The account a push names: at the top level when the gateway merged the
+  /// pusher's `default_payload` into it (Sygnal), otherwise in the pusher data
+  /// it passes on as JSON in `devices` (hedwig). Mirrors
+  /// `PushMessage.fromData` in Dart.
+  static func accountId(in userInfo: [AnyHashable: Any]) -> String? {
+    if let account = userInfo[accountKey] as? String, !account.isEmpty {
+      return account
+    }
+    guard
+      let devices = (userInfo["devices"] as? String)?.data(using: .utf8),
+      let decoded = try? JSONSerialization.jsonObject(with: devices) as? [[String: Any]],
+      let data = decoded.first?["data"] as? [String: Any],
+      let payload = data["default_payload"] as? [String: Any],
+      let account = payload[accountKey] as? String,
+      !account.isEmpty
+    else {
+      return nil
+    }
+    return account
+  }
+
   static func fetchNotification(
     dataDirectory: String,
+    accountId: String?,
     roomId: String,
     eventId: String
   ) -> ResolvedNotification? {
     guard
       let hub = entryPoints,
-      let raw = hub.fetch(dataDirectory, roomId, eventId)
+      let raw = withOptionalCString(accountId, { hub.fetch(dataDirectory, $0, roomId, eventId) })
     else {
       return nil
     }
     defer { hub.free(raw) }
     let json = Data(String(cString: raw).utf8)
     return try? JSONDecoder().decode(ResolvedNotification.self, from: json)
+  }
+
+  private static func withOptionalCString<Result>(
+    _ string: String?,
+    _ body: (UnsafePointer<CChar>?) -> Result
+  ) -> Result {
+    guard let string else {
+      return body(nil)
+    }
+    return string.withCString(body)
   }
 }

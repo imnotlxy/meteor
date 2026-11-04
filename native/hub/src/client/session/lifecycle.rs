@@ -16,6 +16,10 @@ use crate::client::{
     rooms::list::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     rooms::notification_modes::{clear_notification_settings, start_notification_settings},
     rooms::spaces::clear_space_state,
+    session::layout::{
+        self, AccountDir, DATA_DIR, DOOMED_DATA_DIR, SESSION_FILE, SESSION_LOCK_FILE,
+    },
+    session::legacy_layout,
     session::registry::{self, PendingOAuthLogin, Session},
     session::sync::{
         emit_current_sync_state, ensure_sliding_sync_supported, start_running_sync,
@@ -67,6 +71,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     sync::Mutex,
+    time::Instant,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -82,10 +87,6 @@ static SESSION_TEMPORARY_FILES: AtomicU64 = AtomicU64::new(0);
 /// Process-wide: where every account's data lives, set once by Dart.
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 const APP_NAME: &str = "meteor";
-const SESSION_FILE: &str = "meteor_session.json";
-const SESSION_LOCK_FILE: &str = "meteor_session.lock";
-const DATA_DIR: &str = "data";
-const DOOMED_DATA_DIR: &str = "data.removing";
 /// A stalled connection must not keep the user waiting on the logout button;
 /// the local sign-out goes ahead once this elapses.
 const REMOTE_LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -191,9 +192,27 @@ pub async fn configure_app_data_dir(path: String) {
         }
         return;
     }
+    let migrated = finish_layout_migration().await;
     crate::client::media::download::remove_stale_temporary_files();
     crate::client::media::cache::remove_partial_files();
-    try_restore_session().await;
+    match migrated {
+        Ok(()) => try_restore_session().await,
+        Err(error) => {
+            eprintln!("meteor: {error}");
+            events::session_restored(false);
+        }
+    }
+}
+
+/// Must succeed before anything restores, cleans up or logs in, see
+/// [`legacy_layout`]. Retried by every login, so one that failed for a
+/// transient reason needs no restart.
+async fn finish_layout_migration() -> HubResult<()> {
+    let app_dir = app_data_dir();
+    tokio::task::spawn_blocking(move || legacy_layout::migrate(&app_dir))
+        .await
+        .map_err(|error| HubError::sdk("Failed to move the stored account", &error))?
+        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))
 }
 
 pub(in crate::client) fn app_data_dir() -> PathBuf {
@@ -206,13 +225,23 @@ pub(in crate::client) fn app_data_dir() -> PathBuf {
         .join(APP_NAME)
 }
 
-fn data_path() -> PathBuf {
-    app_data_dir().join(DATA_DIR)
+/// The directory of the account the app runs, see [`layout`].
+fn main_account_dir() -> PathBuf {
+    layout::main_account_dir(&app_data_dir())
+        .path()
+        .to_path_buf()
 }
 
-/// Inside the store folder, so it goes with the account's other data.
+/// The opaque id of that account's directory.
+pub(in crate::client) fn main_account_id() -> Option<String> {
+    layout::main_account_dir(&app_data_dir())
+        .id()
+        .map(str::to_owned)
+}
+
+/// Shared by every account and removed with the last one, see [`layout`].
 pub(in crate::client) fn media_cache_dir() -> PathBuf {
-    data_path().join("media-cache")
+    layout::media_cache_dir(&app_data_dir())
 }
 
 fn encryption_settings() -> EncryptionSettings {
@@ -254,7 +283,7 @@ fn main_app_client_builder(data_path: &Path) -> ClientBuilder {
 }
 
 fn ensure_data_path() -> Result<PathBuf, String> {
-    ensure_data_path_at(&app_data_dir())
+    ensure_data_path_at(&main_account_dir())
 }
 
 fn ensure_data_path_at(dir: &Path) -> Result<PathBuf, String> {
@@ -291,9 +320,10 @@ fn load_stored_session_at(dir: &Path) -> std::io::Result<Option<StoredSession>> 
 /// replaced. The kernel releases it when its holder dies, and a suspended
 /// holder keeps it: unlike the SDK's refresh lease it cannot lapse while the
 /// holder is about to write. It is only held for this local file access,
-/// never across a request, so nobody waits on it for long. The lock file is
-/// never deleted, as a process could otherwise hold a lock on a file that
-/// the others no longer see.
+/// never across a request, so nobody waits on it for long. The lock file
+/// only goes with its account, under [`layout::take_layout`], as a process
+/// could otherwise hold a lock on a file that the others no longer see. A
+/// holder of the layout took that first, see [`layout`].
 fn lock_session_file_at(dir: &Path) -> std::io::Result<std::fs::File> {
     std::fs::create_dir_all(dir)?;
     let file = std::fs::OpenOptions::new()
@@ -312,20 +342,46 @@ fn lock_session_file_at(dir: &Path) -> std::io::Result<std::fs::File> {
 
 /// Deleting the store can take seconds for a large account, so it runs off the
 /// single runtime thread; callers still await it so a login that follows
-/// immediately never opens a store that is being deleted.
+/// immediately never opens a store that is being deleted. A notification
+/// process using the account finishes first, or it would write the session
+/// back into a directory that is gone.
 async fn remove_stored_session_at(dir: PathBuf) {
     let removal = tokio::task::spawn_blocking(move || {
-        let lock = lock_session_file_at(&dir);
+        let account = AccountDir::at(dir);
+        let layout = account.app_dir().map(layout::take_layout).transpose();
+        if let Err(error) = &layout {
+            eprintln!("meteor: locking the data directory failed: {error}");
+        }
+        let lock = lock_session_file_at(account.path());
         if let Err(error) = &lock {
             eprintln!("meteor: locking the session file failed: {error}");
         }
-        let _ = std::fs::remove_file(dir.join(SESSION_FILE));
+        let _ = std::fs::remove_file(account.session_file());
         drop(lock);
-        remove_store_at(&dir);
+        remove_store_at(account.path());
+        remove_media_cache_without_accounts(&account);
+        layout::remove_if_empty(&account);
+        drop(layout);
     });
     if let Err(error) = removal.await {
         eprintln!("meteor: removing the stored session failed: {error}");
     }
+}
+
+/// The media cache is shared between accounts, so it goes once the last of
+/// them is gone, as it did when it lived inside the one account's store.
+/// Only for directories in the app's own layout; tests pass bare ones.
+fn remove_media_cache_without_accounts(account: &AccountDir) {
+    let Some(app_dir) = account.app_dir() else {
+        return;
+    };
+    if layout::account_dirs(app_dir)
+        .iter()
+        .any(AccountDir::has_session)
+    {
+        return;
+    }
+    remove_dir_if_present(&layout::media_cache_dir(app_dir));
 }
 
 /// The ended client's stores are closed before this runs (see
@@ -367,6 +423,28 @@ fn remove_orphaned_store_at(dir: &Path) {
     }
 }
 
+/// In every account directory, removing the directories left empty. Only
+/// those take the layout, so that a start with nothing to clean up never waits
+/// for a notification process.
+fn remove_orphaned_stores(app_dir: &Path) {
+    let dirs = layout::account_dirs(app_dir);
+    let _layout = if dirs.iter().all(AccountDir::has_session) {
+        None
+    } else {
+        match layout::take_layout(app_dir) {
+            Ok(layout) => Some(layout),
+            Err(error) => {
+                eprintln!("meteor: locking the data directory failed: {error}");
+                return;
+            }
+        }
+    };
+    for dir in dirs {
+        remove_orphaned_store_at(dir.path());
+        layout::remove_if_empty(&dir);
+    }
+}
+
 /// Waits for the ended client's in-flight store operations and releases its
 /// database connections and file locks, so its background tasks can neither
 /// keep the store from being deleted nor reopen it once the next account
@@ -381,7 +459,7 @@ async fn close_ended_stores(client: Option<Arc<Client>>) {
 }
 
 fn persist_client_session(client: &Client) -> Result<(), String> {
-    persist_client_session_at(&app_data_dir(), client)
+    persist_client_session_at(&main_account_dir(), client)
 }
 
 fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> {
@@ -488,7 +566,7 @@ async fn adopt_other_stored_tokens(dir: PathBuf, rejected: SessionTokens) -> Tok
 /// refresh in one process silently logs the other one out. A client that
 /// could do neither must not be used at all.
 async fn install_session_persistence(client: &Client) -> HubResult<()> {
-    install_session_persistence_at(client, app_data_dir(), MAIN_PROCESS_LOCK_HOLDER).await
+    install_session_persistence_at(client, main_account_dir(), MAIN_PROCESS_LOCK_HOLDER).await
 }
 
 async fn install_session_persistence_at(
@@ -526,7 +604,7 @@ async fn build_standalone_client(
     room_id: &RoomId,
 ) -> Result<Client, String> {
     let stored = read_stored_session_at(dir).ok_or_else(|| "No stored session".to_owned())?;
-    let data_path = dir.join("data");
+    let data_path = dir.join(DATA_DIR);
     if !data_path.is_dir() {
         return Err("Session store is missing".to_owned());
     }
@@ -558,39 +636,64 @@ async fn build_standalone_client(
     Ok(client)
 }
 
-/// Runs `work` with a standalone client for `room_id`. A process suspended
-/// mid-refresh may have left revoked tokens in the session file and stay
-/// suspended, so every later run would restore them and fail: when the
-/// server rejects the refresh token, `work` runs again once on a new client
-/// with the other stored tokens. The session itself is only ever ended by
-/// the main app.
+/// Runs `work` with a standalone client for `room_id`, giving up at
+/// `deadline`. A process suspended mid-refresh may have left revoked tokens in
+/// the session file and stay suspended, so every later run would restore them
+/// and fail: when the server rejects the refresh token, `work` runs again once
+/// on a new client with the other stored tokens of the same `dir`. The session
+/// itself is only ever ended by the main app.
+///
+/// Every client is closed before this returns, even after the deadline, as
+/// whatever it still writes must not outlive the caller's hold of the layout.
 pub(super) async fn with_standalone_client<T, Work, Working>(
     dir: &Path,
     holder_name: &str,
     room_id: &RoomId,
+    deadline: Instant,
     mut work: Work,
 ) -> Result<T, String>
 where
     Work: FnMut(Client) -> Working,
     Working: Future<Output = Result<T, String>>,
 {
-    let client = build_standalone_client(dir, holder_name, room_id).await?;
+    let client =
+        before_deadline(deadline, build_standalone_client(dir, holder_name, room_id)).await?;
     let mut changes = client.subscribe_to_session_changes();
-    let result = work(client.clone()).await;
-    if !refresh_token_was_rejected(&client, &mut changes).await {
-        return result;
-    }
-    let Some(rejected) = client.session_tokens() else {
-        return result;
+    let result = before_deadline(deadline, work(client.clone())).await;
+    let rejected = if refresh_token_was_rejected(&client, &mut changes).await {
+        client.session_tokens()
+    } else {
+        None
     };
-    if adopt_other_stored_tokens(dir.to_path_buf(), rejected).await != TokenAdoption::Adopted {
+    let adoption = match rejected {
+        Some(rejected) => adopt_other_stored_tokens(dir.to_path_buf(), rejected).await,
+        None => TokenAdoption::NoOtherTokens,
+    };
+    close_standalone_client(&client).await;
+    if adoption != TokenAdoption::Adopted {
         return result;
     }
     eprintln!("meteor: refresh token rejected, retrying with the other stored tokens");
+    let client =
+        before_deadline(deadline, build_standalone_client(dir, holder_name, room_id)).await?;
+    let result = before_deadline(deadline, work(client.clone())).await;
+    close_standalone_client(&client).await;
+    result
+}
+
+async fn before_deadline<T>(
+    deadline: Instant,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout_at(deadline, work)
+        .await
+        .unwrap_or_else(|_| Err("Timed out fetching event".to_owned()))
+}
+
+async fn close_standalone_client(client: &Client) {
     if let Err(error) = client.pause().await {
-        eprintln!("meteor: closing the rejected client's stores failed: {error}");
+        eprintln!("meteor: closing the standalone client's stores failed: {error}");
     }
-    work(build_standalone_client(dir, holder_name, room_id).await?).await
 }
 
 /// The session change is the only trace of a rejection that the notification
@@ -618,14 +721,12 @@ pub async fn try_restore_session() {
     if check_issuing_session().is_err() {
         return;
     }
-    let dir = app_data_dir();
-    let orphan_dir = dir.clone();
-    if let Err(error) =
-        tokio::task::spawn_blocking(move || remove_orphaned_store_at(&orphan_dir)).await
+    let app_dir = app_data_dir();
+    if let Err(error) = tokio::task::spawn_blocking(move || remove_orphaned_stores(&app_dir)).await
     {
         eprintln!("meteor: removing an orphaned store failed: {error}");
     }
-    restore_stored_session_at(dir).await;
+    restore_stored_session_at(main_account_dir()).await;
 }
 
 /// Restores and starts the session stored under `dir`; the caller holds
@@ -703,7 +804,7 @@ async fn abandon_restore(dir: PathBuf, validity: SessionValidity) {
 }
 
 async fn clear_existing_session() {
-    teardown_local_session_at(app_data_dir()).await;
+    teardown_local_session_at(main_account_dir()).await;
 }
 
 /// Ends the session on this device: stops sync, forgets the client and every
@@ -873,6 +974,12 @@ pub(in crate::client) async fn login_as_device(
             error: Some(error),
         };
     }
+    if let Err(error) = finish_layout_migration().await {
+        return LoginResponse {
+            success: false,
+            error: Some(error),
+        };
+    }
     clear_existing_session().await;
     if let Err(e) = url::Url::parse(&homeserver_url) {
         return LoginResponse {
@@ -940,7 +1047,7 @@ pub(in crate::client) async fn login_as_device(
     }
 
     if let Err(error) = start_sync(client.clone()).await {
-        teardown_local_session_at(app_data_dir()).await;
+        teardown_local_session_at(main_account_dir()).await;
         return LoginResponse {
             success: false,
             error: Some(error),
@@ -1001,7 +1108,7 @@ pub async fn logout() {
         return;
     };
     sign_out_at(
-        app_data_dir(),
+        main_account_dir(),
         session,
         revoke_remote_session,
         events::logged_out,
@@ -1056,7 +1163,7 @@ async fn sign_out_at<Revoke, Revoking>(
 /// invalidated it (e.g. the account was deactivated), so there is nothing left
 /// to log out remotely.
 pub(in crate::client) async fn discard_invalidated_session(client: Arc<Client>) {
-    discard_invalidated_session_at(app_data_dir(), client).await;
+    discard_invalidated_session_at(main_account_dir(), client).await;
 }
 
 async fn discard_invalidated_session_at(dir: PathBuf, client: Arc<Client>) {
@@ -1102,6 +1209,14 @@ async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>)
 pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     let _switch = SESSION_SWITCH.lock().await;
     if let Err(error) = check_issuing_session() {
+        return OAuthLoginUrlResponse {
+            success: false,
+            auth_url: None,
+            redirect_uri: None,
+            error: Some(error),
+        };
+    }
+    if let Err(error) = finish_layout_migration().await {
         return OAuthLoginUrlResponse {
             success: false,
             auth_url: None,
@@ -1412,7 +1527,7 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
     clear_pending_oauth_state().await;
 
     if let Err(error) = start_sync(client).await {
-        teardown_local_session_at(app_data_dir()).await;
+        teardown_local_session_at(main_account_dir()).await;
         events::login_completed(&LoginResponse {
             success: false,
             error: Some(error),
@@ -1480,7 +1595,7 @@ async fn clear_pending_oauth_state() {
 
 async fn start_sync(client: Arc<Client>) -> HubResult<()> {
     let (session, tasks) = install_client(&client).await;
-    run_session(client, session, &tasks, app_data_dir()).await
+    run_session(client, session, &tasks, main_account_dir()).await
 }
 
 /// Makes `client` the main client once the session it replaces has stopped,
@@ -1846,6 +1961,33 @@ mod tests {
 
     /// A login or restore replacing a session leaves the same state behind
     /// as signing out of it.
+    #[tokio::test]
+    async fn a_conflicting_migration_blocks_restore_cleanup_and_login() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let dir = std::env::temp_dir().join(format!("meteor-conflict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let foreign_store = dir.join("accounts").join("migrated").join(DATA_DIR);
+        let created = std::fs::create_dir_all(&foreign_store)
+            .and_then(|()| std::fs::create_dir_all(dir.join(DATA_DIR)))
+            .and_then(|()| std::fs::write(dir.join(SESSION_FILE), "{}"));
+        assert!(created.is_ok(), "{created:?}");
+
+        configure_app_data_dir(dir.to_string_lossy().into_owned()).await;
+        let response = login(
+            "http://localhost".to_owned(),
+            "user".to_owned(),
+            "pw".to_owned(),
+        )
+        .await;
+
+        assert!(!response.success);
+        assert!(registry::current().client().is_none());
+        assert!(foreign_store.is_dir());
+        assert!(dir.join(SESSION_FILE).is_file());
+        assert!(dir.join(DATA_DIR).is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn a_login_issued_in_a_replaced_session_is_rejected_and_replaces_nothing() {
         let _serial = MAIN_SESSION_TESTS.lock().await;

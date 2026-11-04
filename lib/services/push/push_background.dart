@@ -29,6 +29,7 @@ Future<void> handleBackgroundPush(Map<String, Object?> data) async {
 
   final content = await PushNotificationFetcher.fetch(
     dataDir: dataDir,
+    accountId: push.accountId,
     roomId: push.roomId,
     eventId: push.eventId,
   );

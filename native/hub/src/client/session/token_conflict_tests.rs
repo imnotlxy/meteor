@@ -13,11 +13,14 @@ use super::{
     StoredAuthSession, StoredSession, TokenAdoption, adopt_other_stored_tokens_at,
     end_rejected_session_at, ensure_data_path_at, install_session_persistence_at,
     lock_session_file_at, main_app_client_builder, persist_client_session_at,
-    read_stored_session_at, replaced_tokens_after_writing, restore_stored_session_at,
-    stored_to_auth_session, teardown_local_session_at, with_standalone_client,
-    write_stored_session_at,
+    read_stored_session_at, remove_stored_session_at, replaced_tokens_after_writing,
+    restore_stored_session_at, stored_to_auth_session, teardown_local_session_at,
+    with_standalone_client, write_stored_session_at,
 };
-use crate::client::session::registry;
+use crate::client::session::{
+    layout::{self, AccountDir},
+    legacy_layout, registry,
+};
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens,
     authentication::{matrix::MatrixSession, oauth::UserSession},
@@ -33,11 +36,13 @@ use std::{
         Arc, Barrier, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::oneshot,
+    time::Instant,
 };
 
 fn scratch_dir(name: &str) -> PathBuf {
@@ -639,6 +644,11 @@ fn main_app_refreshing(dir: PathBuf) -> oneshot::Receiver<()> {
     })
 }
 
+/// The fake server answers at once; what a test waits for is its own signals.
+fn no_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(3600)
+}
+
 async fn whoami(client: &Client) -> Result<(), String> {
     client
         .whoami()
@@ -658,24 +668,30 @@ fn push_arriving(
 ) -> oneshot::Receiver<(Result<(), String>, usize)> {
     spawn_process(move || async move {
         let clients = AtomicUsize::new(0);
-        let result = with_standalone_client(&dir, holder, room_id!("!room:localhost"), |client| {
-            let first_client = clients.fetch_add(1, Ordering::Relaxed) == 0;
-            let started = started.clone();
-            async move {
-                if let Some(started) = started.filter(|_| first_client) {
-                    started.wait();
-                }
-                whoami(&client).await?;
-                for _ in 0..refreshes {
-                    client
-                        .refresh_access_token()
-                        .await
-                        .map_err(|error| error.to_string())?;
+        let result = with_standalone_client(
+            &dir,
+            holder,
+            room_id!("!room:localhost"),
+            no_deadline(),
+            |client| {
+                let first_client = clients.fetch_add(1, Ordering::Relaxed) == 0;
+                let started = started.clone();
+                async move {
+                    if let Some(started) = started.filter(|_| first_client) {
+                        started.wait();
+                    }
                     whoami(&client).await?;
+                    for _ in 0..refreshes {
+                        client
+                            .refresh_access_token()
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        whoami(&client).await?;
+                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-        })
+            },
+        )
         .await;
         (result, clients.load(Ordering::Relaxed))
     })
@@ -1018,4 +1034,246 @@ async fn a_failed_fallback_write_leaves_the_session_on_disk() {
     assert!(still_running);
     assert_eq!(after, (Some(stale), Some(fresh)));
     assert!(store_left);
+}
+
+fn account_in(app: &Path, name: &str) -> PathBuf {
+    layout::accounts_dir(app).join(name)
+}
+
+#[test]
+fn a_migrated_session_keeps_the_tokens_it_replaced() {
+    let app = scratch_dir("migrated-replaced-tokens");
+    let stale = tokens("A2", "R2");
+    let fresh = tokens("A3", "R3");
+    store(
+        &app,
+        &oauth_session("http://127.0.0.1:1", stale.clone(), Some(fresh.clone())),
+    );
+    create_store(&app);
+    drop(lock_session_file_at(&app));
+
+    let migrated = legacy_layout::migrate(&app);
+    let account = layout::main_account_dir(&app);
+    let after_migrating = stored_tokens(account.path());
+    let adopted = adopt_other_stored_tokens_at(account.path(), &stale);
+    let after_adopting = stored_tokens(account.path());
+    let old_lock_left = app.join(SESSION_LOCK_FILE).exists();
+    let old_session_left = app.join(SESSION_FILE).exists();
+    let _ = std::fs::remove_dir_all(&app);
+
+    assert!(migrated.is_ok(), "{migrated:?}");
+    assert_eq!(after_migrating, (Some(stale), Some(fresh.clone())));
+    assert_eq!(adopted, TokenAdoption::Adopted);
+    assert_eq!(after_adopting, (Some(fresh), None));
+    assert!(!old_lock_left && !old_session_left);
+}
+
+#[test]
+fn each_account_has_a_session_lock_of_its_own() {
+    let app = scratch_dir("session-lock-per-account");
+    let first = account_in(&app, "a");
+    let second = account_in(&app, "b");
+
+    let held = lock_session_file_at(&first);
+    let other_account = lock_session_file_at(&second).map(|lock| lock.try_lock());
+    let same_account = std::fs::File::options()
+        .write(true)
+        .open(first.join(SESSION_LOCK_FILE))
+        .map(|lock| lock.try_lock());
+    let _ = std::fs::remove_dir_all(&app);
+
+    assert!(held.is_ok(), "{held:?}");
+    assert!(matches!(other_account, Ok(Ok(()))), "{other_account:?}");
+    assert!(matches!(same_account, Ok(Err(TryLockError::WouldBlock))));
+}
+
+#[test]
+fn rejected_tokens_adopt_nothing_from_another_accounts_directory() {
+    let app = scratch_dir("adopt-other-account");
+    let first = account_in(&app, "a");
+    let second = account_in(&app, "b");
+    let theirs = tokens("A9", "R9");
+    let overwritten = tokens("A8", "R8");
+    let ours = tokens("A2", "R2");
+    store(
+        &first,
+        &oauth_session(
+            "http://127.0.0.1:1",
+            theirs.clone(),
+            Some(overwritten.clone()),
+        ),
+    );
+    store(
+        &second,
+        &oauth_session("http://127.0.0.1:1", ours.clone(), None),
+    );
+
+    let adopted = adopt_other_stored_tokens_at(&second, &ours);
+    let after = stored_tokens(&first);
+    let _ = std::fs::remove_dir_all(&app);
+
+    assert_eq!(adopted, TokenAdoption::NoOtherTokens);
+    assert_eq!(after, (Some(theirs), Some(overwritten)));
+}
+
+#[tokio::test]
+async fn a_new_login_gets_a_new_directory_without_the_old_sessions_tokens() {
+    let app = scratch_dir("login-after-logout");
+    let old = account_in(&app, "old");
+    store(
+        &old,
+        &oauth_session(
+            "http://127.0.0.1:1",
+            tokens("A2", "R2"),
+            Some(tokens("A1", "R1")),
+        ),
+    );
+    create_store(&old);
+    drop(lock_session_file_at(&old));
+
+    remove_stored_session_at(old.clone()).await;
+    let old_left = old.exists();
+    let new = layout::main_account_dir(&app);
+    let client = match main_app_client_builder(&new.store())
+        .homeserver_url("http://127.0.0.1:1")
+        .build()
+        .await
+    {
+        Ok(client) => client,
+        Err(error) => panic!("building the client failed: {error:?}"),
+    };
+    let restored = client
+        .restore_session(MatrixSession {
+            meta: SessionMeta {
+                user_id: owned_user_id!("@me:localhost"),
+                device_id: owned_device_id!("DEVICE"),
+            },
+            tokens: tokens("A3", "R3"),
+        })
+        .await;
+    assert!(restored.is_ok(), "{restored:?}");
+    let persisted = persist_client_session_at(new.path(), &client);
+    let after_login = stored_tokens(new.path());
+    let _ = std::fs::remove_dir_all(&app);
+
+    assert!(!old_left);
+    assert_ne!(new, AccountDir::at(old));
+    assert!(persisted.is_ok(), "{persisted:?}");
+    assert_eq!(after_login, (Some(tokens("A3", "R3")), None));
+}
+
+#[tokio::test]
+async fn removing_an_account_waits_for_a_process_holding_the_layout() {
+    let app = scratch_dir("removal-waits");
+    let account = account_in(&app, "a");
+    store(
+        &account,
+        &oauth_session("http://127.0.0.1:1", tokens("A2", "R2"), None),
+    );
+    let held = layout::hold_layout(&app);
+    assert!(held.is_ok(), "{held:?}");
+
+    let removal = tokio::spawn(remove_stored_session_at(account.clone()));
+    // The holder goes on to the session lock: the removal, waiting for the
+    // layout, must not be holding that one.
+    let session_lock = lock_session_file_at(&account);
+    let session_kept = account.join(SESSION_FILE).exists();
+    drop(session_lock);
+    drop(held);
+    let removed = removal.await;
+    let account_left = account.exists();
+    let _ = std::fs::remove_dir_all(&app);
+
+    assert!(session_kept);
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!account_left);
+}
+
+#[tokio::test]
+async fn a_push_recovers_in_the_account_it_resolved_to_under_the_layout() {
+    let server = Arc::new(Mutex::new(AuthServer::with_valid_tokens("A1", "R1")));
+    let base = serve(server.clone()).await;
+    let app = scratch_dir("push-in-account");
+    let other = account_in(&app, "a");
+    let resolved = account_in(&app, "b");
+    let others_tokens = (Some(tokens("A9", "R9")), Some(tokens("A8", "R8")));
+    store(
+        &other,
+        &oauth_session(
+            &format!("{base}/"),
+            tokens("A9", "R9"),
+            Some(tokens("A8", "R8")),
+        ),
+    );
+    store(
+        &resolved,
+        &oauth_session(
+            &format!("{base}/"),
+            tokens("A2", "R2"),
+            Some(tokens("A1", "R1")),
+        ),
+    );
+    create_store(&resolved);
+    let held = layout::hold_layout(&app);
+    assert!(held.is_ok(), "{held:?}");
+
+    let (pushed, clients) = finished(push_arriving(resolved.clone(), "push", 0, None)).await;
+    let after = stored_tokens(&resolved);
+    let others_after = stored_tokens(&other);
+    let _ = std::fs::remove_dir_all(&app);
+
+    assert_eq!(pushed, Ok(()));
+    assert_eq!(clients, 2);
+    assert_eq!(after, (Some(tokens("A1", "R1")), None));
+    assert_eq!(others_after, others_tokens);
+}
+
+#[tokio::test]
+async fn a_standalone_client_gives_up_at_the_deadline() {
+    let (_server, dir) = expired_session("standalone-deadline").await;
+
+    let finished_work = with_standalone_client(
+        &dir,
+        "push",
+        room_id!("!room:localhost"),
+        Instant::now(),
+        |_| std::future::pending::<Result<(), String>>(),
+    )
+    .await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(finished_work.is_err());
+}
+
+#[tokio::test]
+async fn a_revoked_session_ends_by_removing_only_its_own_account_directory() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = Arc::new(Mutex::new(AuthServer::default()));
+    let base = serve(server.clone()).await;
+    let app = scratch_dir("revoked-in-account");
+    let other = account_in(&app, "a");
+    let ending = account_in(&app, "b");
+    store(
+        &other,
+        &oauth_session(&format!("{base}/"), tokens("A9", "R9"), None),
+    );
+    store(
+        &ending,
+        &oauth_session(
+            &format!("{base}/"),
+            tokens("A2", "R2"),
+            Some(tokens("A1", "R1")),
+        ),
+    );
+
+    run_stored_session(&ending).await;
+    let still_running = registry::current().client().is_some();
+    let ending_left = ending.exists();
+    let others_after = stored_tokens(&other);
+    let _ = std::fs::remove_dir_all(&app);
+
+    assert!(!still_running);
+    assert!(!ending_left);
+    assert_eq!(others_after, (Some(tokens("A9", "R9")), None));
+    assert_eq!(rejected_tokens(&server), ["R2", "R1"]);
 }

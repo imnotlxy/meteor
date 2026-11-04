@@ -2,6 +2,8 @@
 /// only compiled into some builds, such as `meteor_fcm`.
 library;
 
+import 'dart:convert';
+
 import 'package:meta/meta.dart';
 
 /// What gets registered with the homeserver as an HTTP pusher.
@@ -36,21 +38,29 @@ class PushEndpoint {
   int get hashCode => Object.hash(pushkey, appId, gatewayUrl, dataMessage);
 }
 
+const _accountKey = 'meteor_account';
+
 /// A push received from the gateway in `event_id_only` format.
 @immutable
 class PushMessage {
   const PushMessage({
     required this.roomId,
     required this.eventId,
+    this.accountId,
     this.unreadCount,
   });
 
   final String roomId;
   final String eventId;
+
+  /// The account the pusher named, `null` when the push names none.
+  final String? accountId;
   final int? unreadCount;
 
-  /// Parses hedwig's data payload (`room_id`, `event_id`, `counts` as a JSON
-  /// string). Returns `null` for badge-only pushes without a room.
+  /// Parses hedwig's data payload (`room_id`, `event_id`, `counts` and
+  /// `devices` as JSON strings), or Sygnal's, which has the pusher's
+  /// `default_payload` at its top level. Returns `null` for badge-only pushes
+  /// without a room.
   static PushMessage? fromData(Map<String, Object?> data) {
     final roomId = data['room_id'];
     final eventId = data['event_id'];
@@ -63,8 +73,35 @@ class PushMessage {
     return PushMessage(
       roomId: roomId,
       eventId: eventId,
+      accountId: _accountId(data),
       unreadCount: _unreadCount(data['counts']),
     );
+  }
+
+  /// Mirrors `MeteorHub.accountId` in the Notification Service Extensions.
+  static String? _accountId(Map<String, Object?> data) {
+    final topLevel = data[_accountKey];
+    if (topLevel is String && topLevel.isNotEmpty) {
+      return topLevel;
+    }
+    final devices = data['devices'];
+    if (devices is! String) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(devices);
+      if (decoded
+          case [
+            {'data': {'default_payload': {_accountKey: final String account}}},
+            ...,
+          ]
+          when account.isNotEmpty) {
+        return account;
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
   }
 
   static int? _unreadCount(Object? counts) {

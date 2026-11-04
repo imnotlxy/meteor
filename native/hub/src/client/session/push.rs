@@ -8,7 +8,8 @@
 //! short-lived standalone client is restored from the shared session store and
 //! `NotificationClient` takes care of fetching missing room keys.
 
-use super::lifecycle::{current_client, running_client, with_standalone_client};
+use super::lifecycle::{current_client, main_account_id, running_client, with_standalone_client};
+use super::{layout, legacy_layout};
 use crate::client::messages::content::{
     MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview,
 };
@@ -56,6 +57,13 @@ const IN_PROCESS_TIMEOUT: Duration = Duration::from_secs(25);
 const AVATAR_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5);
 const AVATAR_THUMBNAIL_SIZE: u32 = 128;
 const AVATAR_CACHE_DIR: &str = "notification_avatars";
+/// Names the account's directory (see [`super::layout`]) in the push, so that it can
+/// be traced back to the account it is for. Sent inside
+/// [`DEFAULT_PAYLOAD_PUSHER_DATA`]: of the pusher's data, that is all Sygnal
+/// copies into a push, at its top level, while hedwig passes the whole data
+/// on as JSON in the push's `devices`. The push entry points read both.
+const ACCOUNT_PUSHER_DATA: &str = "meteor_account";
+const DEFAULT_PAYLOAD_PUSHER_DATA: &str = "default_payload";
 
 pub struct SetPusherRequest {
     pub pushkey: String,
@@ -82,6 +90,12 @@ pub async fn set_pusher(request: SetPusherRequest) -> HubResult<()> {
         data.data.insert(
             "data_message".to_owned(),
             serde_json::Value::String(data_message),
+        );
+    }
+    if let Some(account_id) = main_account_id() {
+        data.data.insert(
+            DEFAULT_PAYLOAD_PUSHER_DATA.to_owned(),
+            serde_json::json!({ ACCOUNT_PUSHER_DATA: account_id }),
         );
     }
 
@@ -125,8 +139,12 @@ async fn own_device_display_name(client: &Client) -> Option<String> {
 
 /// Resolves a push into displayable content, blocking the calling thread.
 /// Safe to call from any non-runtime thread; never panics on bad input.
+/// `account_id` is what the push carried under [`ACCOUNT_PUSHER_DATA`]: a
+/// push naming an account that is gone is dropped without showing anything,
+/// and one naming none is for the one account signed in.
 pub fn fetch_push_notification_blocking(
     data_dir: &str,
+    account_id: Option<&str>,
     room_id: &str,
     event_id: &str,
 ) -> PushNotificationData {
@@ -137,13 +155,38 @@ pub fn fetch_push_notification_blocking(
     };
 
     let data_dir = Path::new(data_dir);
-    if let Some(client) = running_client() {
+    if let Some(client) = running_client()
+        && account_id.is_none_or(|id| main_account_id().as_deref() == Some(id))
+    {
         return fetch_in_process(client, data_dir, parsed_room_id, parsed_event_id);
     }
 
+    // Held until the client is closed, its tokens written back included.
+    let _layout = match layout::hold_layout(data_dir) {
+        Ok(layout) => layout,
+        Err(error) => {
+            return PushNotificationData::failed(
+                room_id,
+                event_id,
+                format!("Failed to lock the data directory: {error}"),
+            );
+        }
+    };
+    let Some(account) = legacy_layout::account_for_push(data_dir, account_id) else {
+        return if account_id.is_some() {
+            PushNotificationData::empty(
+                PushNotificationStatus::FilteredOut,
+                &parsed_room_id,
+                &parsed_event_id,
+            )
+        } else {
+            PushNotificationData::failed(room_id, event_id, "No stored session")
+        };
+    };
     let hides_unknown_msgtypes = unknown_msgtypes::hidden_in_settings_file(data_dir);
     fetch_standalone(
         data_dir,
+        account.path(),
         parsed_room_id,
         parsed_event_id,
         hides_unknown_msgtypes,
@@ -210,6 +253,7 @@ fn wait_on_runtime<T: Send + 'static>(
 
 fn fetch_standalone(
     data_dir: &Path,
+    account_dir: &Path,
     room_id: OwnedRoomId,
     event_id: OwnedEventId,
     hides_unknown_msgtypes: bool,
@@ -221,14 +265,13 @@ fn fetch_standalone(
         return PushNotificationData::failed(&room_id, &event_id, "Failed to start runtime");
     };
 
-    let result = rt.block_on(async {
-        tokio::time::timeout(
-            STANDALONE_TIMEOUT,
-            fetch_with_standalone_client(data_dir, &room_id, &event_id, hides_unknown_msgtypes),
-        )
-        .await
-        .unwrap_or_else(|_| Err("Timed out fetching event".to_owned()))
-    });
+    let result = rt.block_on(fetch_with_standalone_client(
+        data_dir,
+        account_dir,
+        &room_id,
+        &event_id,
+        hides_unknown_msgtypes,
+    ));
     // The SDK leaves background tasks behind; do not wait for them.
     rt.shutdown_background();
 
@@ -237,14 +280,16 @@ fn fetch_standalone(
 
 async fn fetch_with_standalone_client(
     data_dir: &Path,
+    account_dir: &Path,
     room_id: &RoomId,
     event_id: &EventId,
     hides_unknown_msgtypes: bool,
 ) -> Result<PushNotificationData, String> {
     with_standalone_client(
-        data_dir,
+        account_dir,
         STANDALONE_LOCK_HOLDER,
         room_id,
+        tokio::time::Instant::now() + STANDALONE_TIMEOUT,
         |client| async move {
             let notification_client = NotificationClient::new(
                 client.clone(),

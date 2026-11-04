@@ -1,5 +1,7 @@
 //! Signing in and out, the stored session, sync and push: the lifecycle of the account's session.
 
+pub(super) mod layout;
+pub(super) mod legacy_layout;
 pub(super) mod lifecycle;
 pub(super) mod push;
 pub(super) mod registry;
