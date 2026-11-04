@@ -3,6 +3,7 @@
 //! user's power level allows.
 
 use super::lookup::joined_room;
+use crate::client::session::registry::SessionLocal;
 use crate::client::{
     encryption::identity_warnings::stored_identity_status,
     rooms::profile::wait_for_state_echo,
@@ -34,7 +35,7 @@ use serde_json::{Map, Value};
 use std::{
     collections::HashMap,
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -324,7 +325,7 @@ pub(in crate::client) async fn change_power_level(
 ) -> HubResult<()> {
     let level = Int::new(power_level)
         .ok_or_else(|| HubError::invalid(format!("Power level {power_level} is out of range")))?;
-    let write_lock = room_lock(&POWER_LEVEL_WRITES, room.room_id());
+    let write_lock = room_lock(&POWER_LEVEL_WRITES.current(), room.room_id());
     let _write = write_lock.lock().await;
     let mut content = server_power_levels(room).await?;
     let power_levels = power_levels_of(room, &content)?;
@@ -366,8 +367,8 @@ pub(in crate::client) async fn change_power_level(
     Ok(())
 }
 
-pub(in crate::client) static POWER_LEVEL_WRITES: LazyLock<RoomLocks> =
-    LazyLock::new(RoomLocks::default);
+pub(in crate::client) static POWER_LEVEL_WRITES: SessionLocal<RoomLocks> =
+    SessionLocal::new(RoomLocks::default);
 
 pub(in crate::client) type RoomLocks = Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::Mutex<()>>>>;
 
@@ -480,7 +481,9 @@ pub(in crate::client) fn forget_changed_members(client: &Client, updates: &RoomU
             .iter()
             .any(|event| is_member_event(event.raw()));
         if has_member_event && let Some(room) = client.get_room(room_id) {
-            MEMBER_INVALIDATIONS.fetch_add(1, Ordering::SeqCst);
+            MEMBER_INVALIDATIONS
+                .current()
+                .fetch_add(1, Ordering::SeqCst);
             room.mark_members_missing();
         }
     }
@@ -496,9 +499,9 @@ fn is_member_event(event: &Raw<AnySyncTimelineEvent>) -> bool {
 
 /// Bumped whenever sync marks some room's members stale. One counter for all
 /// rooms only costs an occasional extra fetch.
-static MEMBER_INVALIDATIONS: AtomicU64 = AtomicU64::new(0);
+static MEMBER_INVALIDATIONS: SessionLocal<AtomicU64> = SessionLocal::new(|| AtomicU64::new(0));
 
-static MEMBER_FETCHES: LazyLock<RoomLocks> = LazyLock::new(RoomLocks::default);
+static MEMBER_FETCHES: SessionLocal<RoomLocks> = SessionLocal::new(RoomLocks::default);
 
 const MEMBER_FETCH_ATTEMPTS: usize = 3;
 
@@ -507,12 +510,13 @@ const MEMBER_FETCH_ATTEMPTS: usize = 3;
 /// repeated. Fetches are serialized per room so each one starts after the
 /// invalidations it is compared against.
 async fn fetch_members(room: &Room) -> matrix_sdk::Result<()> {
-    let fetch_lock = room_lock(&MEMBER_FETCHES, room.room_id());
+    let fetch_lock = room_lock(&MEMBER_FETCHES.current(), room.room_id());
+    let member_invalidations = MEMBER_INVALIDATIONS.current();
     let _fetch = fetch_lock.lock().await;
     for _ in 0..MEMBER_FETCH_ATTEMPTS {
-        let invalidations = MEMBER_INVALIDATIONS.load(Ordering::SeqCst);
+        let invalidations = member_invalidations.load(Ordering::SeqCst);
         room.sync_members().await?;
-        if MEMBER_INVALIDATIONS.load(Ordering::SeqCst) == invalidations {
+        if member_invalidations.load(Ordering::SeqCst) == invalidations {
             break;
         }
         room.mark_members_missing();

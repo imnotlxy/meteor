@@ -16,6 +16,8 @@
 use crate::client::session::lifecycle::{
     check_issuing_session, check_session, current_client, current_session, issuing_session,
 };
+use crate::client::session::registry::Session;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::session::tasks::SessionTasks;
 use crate::dto::{
     IdentityWarningData, IdentityWarningKindData, RoomIdentityWarningsData,
@@ -32,10 +34,9 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_crypto::{IdentityState, IdentityStatusChange, RoomIdentityProvider};
-use once_cell::sync::Lazy;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::Arc,
 };
 use tokio::{spawn, sync::Notify, task::JoinHandle};
 
@@ -45,21 +46,18 @@ struct PublishedWarnings {
     warnings: Vec<IdentityWarningData>,
 }
 
-static ROOM_WARNINGS: Lazy<Mutex<HashMap<String, PublishedWarnings>>> = Lazy::new(Default::default);
+static ROOM_WARNINGS: SessionLocal<parking_lot::Mutex<HashMap<String, PublishedWarnings>>> =
+    SessionLocal::new(Default::default);
 
-static FOLLOWERS: Lazy<Mutex<HashMap<String, IdentityWarningsFollower>>> =
-    Lazy::new(Default::default);
+static FOLLOWERS: SessionLocal<parking_lot::Mutex<HashMap<String, IdentityWarningsFollower>>> =
+    SessionLocal::new(Default::default);
 
-fn room_warnings() -> MutexGuard<'static, HashMap<String, PublishedWarnings>> {
-    ROOM_WARNINGS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn room_warnings() -> SessionGuard<HashMap<String, PublishedWarnings>> {
+    ROOM_WARNINGS.current().lock_arc()
 }
 
-fn followers() -> MutexGuard<'static, HashMap<String, IdentityWarningsFollower>> {
-    FOLLOWERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn followers() -> SessionGuard<HashMap<String, IdentityWarningsFollower>> {
+    FOLLOWERS.current().lock_arc()
 }
 
 fn publish(room_id: &str, session: u64, warnings: Vec<IdentityWarningData>) {
@@ -254,9 +252,9 @@ async fn warnings_of_members(
 
 /// Stops following every room and forgets the lists without telling Dart,
 /// after logging out.
-pub(in crate::client) fn forget_identity_warnings() {
-    followers().clear();
-    room_warnings().clear();
+pub(in crate::client) fn forget_identity_warnings(ended: &Session) {
+    FOLLOWERS.of(ended).lock().clear();
+    ROOM_WARNINGS.of(ended).lock().clear();
 }
 
 /// The latest list of the room; later changes arrive as

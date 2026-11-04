@@ -7,6 +7,8 @@
 //! ordered by the event cache, which holds the live timeline's events and
 //! those of the focused timelines open in the room's view.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::client::{
     account::read_receipt_privacy::read_receipt_type,
     rooms::list::settle_room_read,
@@ -33,7 +35,6 @@ use matrix_sdk::{
     serde_helpers::extract_thread_root,
 };
 use matrix_sdk_ui::timeline::TimelineItem;
-use once_cell::sync::Lazy;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
@@ -45,23 +46,25 @@ use tokio::sync::{Mutex, broadcast::error::RecvError};
 /// main view shows.
 const MAIN_VIEW_CONTEXT_EVENTS: u32 = 20;
 
-static READ_PROGRESS: Lazy<StdMutex<HashMap<String, Arc<Mutex<ReadProgress>>>>> =
-    Lazy::new(|| StdMutex::new(HashMap::new()));
+static READ_PROGRESS: SessionLocal<StdMutex<HashMap<String, Arc<Mutex<ReadProgress>>>>> =
+    SessionLocal::new(|| StdMutex::new(HashMap::new()));
 
 /// Per room, an unloaded in-thread `m.fully_read` event and the first event
 /// after it outside any thread, which the main view's focused timeline is
 /// loaded around instead, see [`unloaded_oldest_unread_event`].
-static THREAD_ANCHOR_SUCCESSORS: Lazy<StdMutex<HashMap<String, (OwnedEventId, OwnedEventId)>>> =
-    Lazy::new(|| StdMutex::new(HashMap::new()));
+static THREAD_ANCHOR_SUCCESSORS: SessionLocal<
+    StdMutex<HashMap<String, (OwnedEventId, OwnedEventId)>>,
+> = SessionLocal::new(|| StdMutex::new(HashMap::new()));
 
-fn lock<T>(mutex: &'static StdMutex<T>) -> MutexGuard<'static, T> {
+fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn progress_of(room_id: &str) -> Arc<Mutex<ReadProgress>> {
-    lock(&READ_PROGRESS)
+    let read_progress = READ_PROGRESS.current();
+    lock(&read_progress)
         .entry(room_id.to_owned())
         .or_default()
         .clone()
@@ -69,18 +72,21 @@ fn progress_of(room_id: &str) -> Arc<Mutex<ReadProgress>> {
 
 /// The user left the room, so nothing more is to be sent there.
 pub(in crate::client) fn forget_read_progress(room_id: &str) {
-    lock(&READ_PROGRESS).remove(room_id);
-    lock(&THREAD_ANCHOR_SUCCESSORS).remove(room_id);
+    let read_progress = READ_PROGRESS.current();
+    lock(&read_progress).remove(room_id);
+    let thread_anchor_successors = THREAD_ANCHOR_SUCCESSORS.current();
+    lock(&thread_anchor_successors).remove(room_id);
 }
 
 /// The session ended; its progress must not be sent as the next one.
-pub(in crate::client) fn clear_read_progress() {
-    lock(&READ_PROGRESS).clear();
-    lock(&THREAD_ANCHOR_SUCCESSORS).clear();
+pub(in crate::client) fn clear_read_progress(ended: &Session) {
+    lock(&READ_PROGRESS.of(ended)).clear();
+    lock(&THREAD_ANCHOR_SUCCESSORS.of(ended)).clear();
 }
 
 fn thread_anchor_successor(room_id: &str) -> Option<(OwnedEventId, OwnedEventId)> {
-    lock(&THREAD_ANCHOR_SUCCESSORS).get(room_id).cloned()
+    let thread_anchor_successors = THREAD_ANCHOR_SUCCESSORS.current();
+    lock(&thread_anchor_successors).get(room_id).cloned()
 }
 
 pub(in crate::client) fn has_unread_messages(room: &Room) -> bool {
@@ -125,7 +131,8 @@ async fn focus_for_fully_read(
     Ok(match main_view_focus(room, &fully_read).await? {
         MainViewFocus::Itself => Some(fully_read),
         MainViewFocus::After(successor) => {
-            lock(&THREAD_ANCHOR_SUCCESSORS)
+            let thread_anchor_successors = THREAD_ANCHOR_SUCCESSORS.current();
+            lock(&thread_anchor_successors)
                 .insert(room.room_id().to_string(), (fully_read, successor.clone()));
             Some(successor)
         }

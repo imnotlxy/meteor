@@ -10,13 +10,13 @@ use super::spoilers::{
     reconcile_pending_media_spoilers,
 };
 use crate::client::rooms::left_elsewhere::LeftElsewhereChecks;
+use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
 use matrix_sdk::{
     Client, Room,
     ruma::{OwnedRoomId, OwnedTransactionId, RoomId, api::error::ErrorKind},
     send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueRoomError, SendQueueUpdate},
 };
-use once_cell::sync::Lazy;
 use std::{collections::HashMap, sync::Arc};
 use tokio::{
     sync::{broadcast::error::RecvError, watch},
@@ -28,14 +28,15 @@ const RESUME_MAX_DELAY: Duration = Duration::from_secs(30);
 
 /// Signalled whenever a send queue is paused or resumed, so open timelines
 /// re-derive which local echoes are waiting rather than being sent.
-static PAUSE_CHANGES: Lazy<watch::Sender<()>> = Lazy::new(|| watch::Sender::new(()));
+static PAUSE_CHANGES: SessionLocal<watch::Sender<()>> =
+    SessionLocal::new(|| watch::Sender::new(()));
 
 pub(in crate::client) fn subscribe_to_send_queue_pause_changes() -> watch::Receiver<()> {
-    PAUSE_CHANGES.subscribe()
+    PAUSE_CHANGES.current().subscribe()
 }
 
 fn notify_send_queue_pause_changed() {
-    PAUSE_CHANGES.send_replace(());
+    PAUSE_CHANGES.current().send_replace(());
 }
 
 /// Local echoes in a paused room are not being sent, only waiting.

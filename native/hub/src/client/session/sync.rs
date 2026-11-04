@@ -7,6 +7,7 @@
 //! `/versions` and resumes as soon as the server answers, so a transient
 //! timeout never turns into a long backoff.
 
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::{
     describe_error,
     encryption::verification_sync::VerificationSync,
@@ -38,11 +39,10 @@ use matrix_sdk_ui::{
     room_list_service::State as RoomListState,
     sync_service::{State as ServiceState, SyncService},
 };
-use once_cell::sync::Lazy;
 use std::{
     collections::{BTreeSet, VecDeque},
     future::Future,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
 };
 use tokio::{
     sync::{Notify, broadcast::error::RecvError, mpsc, watch},
@@ -50,12 +50,14 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-static RUNNING_SYNC: Mutex<Option<RunningSync>> = Mutex::new(None);
-static SYNC_STATUS: Mutex<SyncStatusData> =
-    Mutex::new(SyncStatusData::without_error(SyncState::Updating));
-static SYNC_RETRY_NOW: Lazy<Notify> = Lazy::new(Notify::new);
+static RUNNING_SYNC: SessionLocal<parking_lot::Mutex<Option<RunningSync>>> =
+    SessionLocal::new(|| parking_lot::Mutex::new(None));
+static SYNC_STATUS: SessionLocal<Mutex<SyncStatusData>> =
+    SessionLocal::new(|| Mutex::new(SyncStatusData::without_error(SyncState::Updating)));
+static SYNC_RETRY_NOW: SessionLocal<Notify> = SessionLocal::new(Notify::new);
 /// Bumped whenever sync is up to date again after failing.
-static SYNC_RECOVERIES: Lazy<watch::Sender<u64>> = Lazy::new(|| watch::channel(0).0);
+static SYNC_RECOVERIES: SessionLocal<watch::Sender<u64>> =
+    SessionLocal::new(|| watch::channel(0).0);
 const MAX_OPENED_ROOMS: usize = 5;
 
 /// Everything that runs for the current session: its tasks, among them the
@@ -72,10 +74,8 @@ struct SyncHandles {
     verification: Arc<VerificationSync>,
 }
 
-fn running_sync() -> MutexGuard<'static, Option<RunningSync>> {
-    RUNNING_SYNC
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn running_sync() -> SessionGuard<Option<RunningSync>> {
+    RUNNING_SYNC.current().lock_arc()
 }
 
 fn sync_handles() -> Option<SyncHandles> {
@@ -119,7 +119,8 @@ const SYNC_KEEPS_FAILING_DETAILS: &str =
 const REPEATED_OFFLINE_ENTRIES: u32 = 2;
 
 fn set_sync_status(status: SyncStatusData) {
-    let mut current = SYNC_STATUS
+    let sync_status = SYNC_STATUS.current();
+    let mut current = sync_status
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if *current == status {
@@ -139,6 +140,7 @@ fn set_sync_state(state: SyncState) {
 
 pub fn current_sync_state() -> SyncStatusData {
     SYNC_STATUS
+        .current()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
@@ -151,19 +153,21 @@ pub(in crate::client) fn emit_current_sync_state() {
 /// Changes whenever sync is up to date again after failing, e.g. once the
 /// network is back.
 pub(in crate::client) fn subscribe_to_sync_recoveries() -> watch::Receiver<u64> {
-    SYNC_RECOVERIES.subscribe()
+    SYNC_RECOVERIES.current().subscribe()
 }
 
 #[cfg(test)]
 pub(in crate::client) fn announce_sync_recovery_for_tests() {
-    SYNC_RECOVERIES.send_modify(|recoveries| *recoveries += 1);
+    SYNC_RECOVERIES
+        .current()
+        .send_modify(|recoveries| *recoveries += 1);
 }
 
 /// Leaves offline mode or skips a pending restart delay and syncs right away.
 /// A request made while the supervisor is busy, e.g. restarting, is kept
 /// until it next waits rather than lost.
 pub fn retry_sync_now() {
-    SYNC_RETRY_NOW.notify_one();
+    SYNC_RETRY_NOW.current().notify_one();
 }
 
 fn unix_millis_after(delay: Duration) -> u64 {
@@ -422,7 +426,7 @@ async fn wait_until_sliding_sync_supported(client: &Client) {
             retry_at_millis: None,
             persistent: true,
         });
-        SYNC_RETRY_NOW.notified().await;
+        SYNC_RETRY_NOW.current().notified().await;
         let _ = client.reset_supported_versions().await;
     }
 }
@@ -796,6 +800,7 @@ async fn drive_until_ended(
         }
 
         let restart_at = supervisor.restart_at();
+        let sync_retry_now = SYNC_RETRY_NOW.current();
         let restart_due = async move {
             match restart_at {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -805,7 +810,7 @@ async fn drive_until_ended(
         tokio::select! {
             biased;
             () = ended.cancelled() => break,
-            () = SYNC_RETRY_NOW.notified() => restart(&mut supervisor, service).await,
+            () = sync_retry_now.notified() => restart(&mut supervisor, service).await,
             () = restart_due => restart(&mut supervisor, service).await,
             next = service_states.next() => {
                 let Some(next) = next else { break };
@@ -835,7 +840,9 @@ async fn restart(supervisor: &mut SupervisorState, service: &impl DrivenService)
 /// after failures means the network is back, so resume queued messages, and
 /// whatever else waits for the network (see [`subscribe_to_sync_recoveries`]).
 fn on_recovered(client: &Arc<Client>, tasks: &SessionTasks) {
-    SYNC_RECOVERIES.send_modify(|recoveries| *recoveries += 1);
+    SYNC_RECOVERIES
+        .current()
+        .send_modify(|recoveries| *recoveries += 1);
     let client = client.clone();
     tasks.spawn(async move {
         resume_all_send_queues(&client).await;
@@ -1266,7 +1273,7 @@ mod tests {
     #[tokio::test]
     async fn a_retry_requested_while_the_supervisor_is_busy_is_kept() {
         retry_sync_now();
-        assert!(SYNC_RETRY_NOW.notified().now_or_never().is_some());
+        assert!(SYNC_RETRY_NOW.current().notified().now_or_never().is_some());
     }
 
     /// A homeserver with sliding sync whose long-polls never answer, so that

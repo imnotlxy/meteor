@@ -7,6 +7,8 @@
 //! emits the result. So a cancel and a completion that race are ordered, and
 //! whichever comes second finds the transfer finished and is ignored.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::{
     media::download::{self, DownloadRequest},
     messages::actions::{UploadRecipe, requeue_upload},
@@ -22,11 +24,7 @@ use matrix_sdk::{
     send_queue::{RoomSendQueueUpdate, SendHandle, SendQueueUpdate},
     store::DependentQueuedRequestKind,
 };
-use once_cell::sync::Lazy;
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard},
-};
+use std::{collections::HashMap, sync::Arc};
 use tokio::{
     sync::broadcast::{
         self,
@@ -399,12 +397,11 @@ struct Registry {
     flusher_running: bool,
 }
 
-static REGISTRY: Lazy<Mutex<Registry>> = Lazy::new(Mutex::default);
+static REGISTRY: SessionLocal<parking_lot::Mutex<Registry>> =
+    SessionLocal::new(parking_lot::Mutex::default);
 
-fn registry() -> MutexGuard<'static, Registry> {
-    REGISTRY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn registry() -> SessionGuard<Registry> {
+    REGISTRY.current().lock_arc()
 }
 
 impl Registry {
@@ -568,8 +565,9 @@ pub fn list_transfers() -> HubResult<Vec<TransferData>> {
 
 /// Drops the transfers of the session that just ended, stopping their tasks;
 /// a download task cleans up its partial files as it is dropped.
-pub(in crate::client) fn reset_for_new_session(session: u64) {
-    let mut registry = registry();
+pub(in crate::client) fn reset_for_new_session(ended_session: &Session, session: u64) {
+    let transfers = REGISTRY.of(ended_session);
+    let mut registry = transfers.lock();
     let ended: Vec<String> = registry
         .entries
         .iter()

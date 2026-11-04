@@ -100,7 +100,7 @@ async fn the_writer_stops_when_its_session_ends() {
     assert!(fetched.recv().await.is_some());
     stop_running_sync().await;
 
-    assert!(ACCOUNT_DATA_EDIT.try_lock().is_ok());
+    assert!(ACCOUNT_DATA_EDIT.current().try_lock().is_ok());
     assert!(puts(&requests).is_empty());
     uninstall().await;
 }

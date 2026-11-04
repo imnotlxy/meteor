@@ -229,7 +229,7 @@ pub(in crate::client) async fn change_threshold(
 ) -> HubResult<()> {
     let level = Int::new(level)
         .ok_or_else(|| HubError::invalid(format!("Power level {level} is out of range")))?;
-    let write_lock = room_lock(&POWER_LEVEL_WRITES, room.room_id());
+    let write_lock = room_lock(&POWER_LEVEL_WRITES.current(), room.room_id());
     let _write = write_lock.lock().await;
     let mut content = server_power_levels(room).await?;
     let power_levels = power_levels_of(room, &content)?;

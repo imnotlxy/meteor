@@ -5,6 +5,8 @@
 //! woken as sync responses arrive. It runs one retry at a time; a request made
 //! while one runs is kept and served by one more run afterwards.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::session::tasks::SessionTasks;
 use crate::client::{
     rooms::list::mark_room_as_read,
@@ -12,14 +14,10 @@ use crate::client::{
     timeline::read_markers::{clear_read_progress, forget_read_progress, resend_read_progress},
 };
 use matrix_sdk::ruma::RoomId;
-use once_cell::sync::Lazy;
 use std::{
     collections::HashMap,
     future::Future,
-    sync::{
-        Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
 };
 use tokio::{
     sync::Notify,
@@ -27,9 +25,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-static FAILED_READ_RECEIPTS: Lazy<Mutex<HashMap<String, FailedReads>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
-static READ_RECEIPT_RETRIES: Lazy<RetryRequests> = Lazy::new(RetryRequests::default);
+static FAILED_READ_RECEIPTS: SessionLocal<parking_lot::Mutex<HashMap<String, FailedReads>>> =
+    SessionLocal::new(|| parking_lot::Mutex::new(HashMap::new()));
+static READ_RECEIPT_RETRIES: SessionLocal<RetryRequests> =
+    SessionLocal::new(RetryRequests::default);
 
 /// Sync responses arrive every few seconds while anything happens; retrying
 /// on each would send the same failing requests that often.
@@ -44,10 +43,8 @@ struct FailedReads {
     progress: bool,
 }
 
-fn failed() -> MutexGuard<'static, HashMap<String, FailedReads>> {
-    FAILED_READ_RECEIPTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn failed() -> SessionGuard<HashMap<String, FailedReads>> {
+    FAILED_READ_RECEIPTS.current().lock_arc()
 }
 
 /// Remembers the room for a retry unless `still_joined` tells it was left,
@@ -115,9 +112,9 @@ pub(in crate::client) fn forget_failed_read_receipts_of_left_rooms<'a>(
 
 /// Runs once the session has been replaced, see
 /// [`remember_failed_read_receipt`].
-pub(in crate::client) fn clear_failed_read_receipts() {
-    failed().clear();
-    clear_read_progress();
+pub(in crate::client) fn clear_failed_read_receipts(ended: &Session) {
+    FAILED_READ_RECEIPTS.of(ended).lock().clear();
+    clear_read_progress(ended);
 }
 
 #[cfg(test)]
@@ -135,30 +132,36 @@ fn failed_read_receipts() -> Vec<(String, FailedReads)> {
 /// Asks the worker to resend failed read receipts, at most every
 /// [`READ_RECEIPT_RETRY_INTERVAL`] unless sync just recovered from a failure.
 pub(in crate::client) fn retry_failed_read_receipts(sync_recovered: bool) {
-    READ_RECEIPT_RETRIES.request(sync_recovered);
+    READ_RECEIPT_RETRIES.current().request(sync_recovered);
 }
 
 /// Runs until `cancel` fires, i.e. for the lifetime of `session`, in which
 /// it sends the retries.
 pub(in crate::client) fn spawn_read_receipt_retry_worker(session: u64, tasks: &SessionTasks) {
-    tasks.spawn(READ_RECEIPT_RETRIES.serve(
-        tasks.token().clone(),
-        READ_RECEIPT_RETRY_INTERVAL,
-        || async { failed_read_receipts() },
-        move |room_ids| {
-            run_in_session(session, async move {
-                // A room that fails again is remembered for the next retry.
-                for (room_id, reads) in room_ids {
-                    if reads.progress {
-                        let _ = resend_read_progress(&room_id).await;
-                    }
-                    if reads.whole_room {
-                        let _ = mark_room_as_read(&room_id).await;
-                    }
-                }
-            })
-        },
-    ));
+    let read_receipt_retries = READ_RECEIPT_RETRIES.current();
+    let cancel = tasks.token().clone();
+    tasks.spawn(async move {
+        read_receipt_retries
+            .serve(
+                cancel,
+                READ_RECEIPT_RETRY_INTERVAL,
+                || async { failed_read_receipts() },
+                move |room_ids| {
+                    run_in_session(session, async move {
+                        // A room that fails again is remembered for the next retry.
+                        for (room_id, reads) in room_ids {
+                            if reads.progress {
+                                let _ = resend_read_progress(&room_id).await;
+                            }
+                            if reads.whole_room {
+                                let _ = mark_room_as_read(&room_id).await;
+                            }
+                        }
+                    })
+                },
+            )
+            .await;
+    });
 }
 
 #[derive(Default)]

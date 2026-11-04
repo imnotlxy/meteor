@@ -2,6 +2,8 @@
 
 use super::lookup::{joined_room, not_joined, parse_room_id, room_in_state};
 use crate::client::session::lifecycle::own_user_id;
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
 use crate::client::{
     account::read_receipt_privacy::read_receipt_type,
@@ -45,14 +47,13 @@ use matrix_sdk::{
         },
     },
 };
-use once_cell::sync::Lazy;
 use std::{collections::HashMap, sync::Arc};
 use tokio::{
     sync::{Notify, RwLock},
     time::Duration,
 };
 
-static ROOM_LIST_REFRESH: Lazy<Notify> = Lazy::new(Notify::new);
+static ROOM_LIST_REFRESH: SessionLocal<Notify> = SessionLocal::new(Notify::new);
 const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// Latest event id per room for which a read receipt was sent locally.
@@ -61,8 +62,8 @@ const ROOM_LIST_REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// echoed back through sync. Until then the summary would still carry the
 /// stale count, which the UI would surface as unread again (and notify) as soon
 /// as the room is closed.
-static LOCALLY_READ_EVENTS: Lazy<RwLock<HashMap<String, OwnedEventId>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static LOCALLY_READ_EVENTS: SessionLocal<RwLock<HashMap<String, OwnedEventId>>> =
+    SessionLocal::new(|| RwLock::new(HashMap::new()));
 
 async fn build_room_list(client: &Arc<Client>) -> Vec<RoomSummaryData> {
     let mut rooms = Vec::new();
@@ -96,13 +97,14 @@ pub async fn push_room_list_update() {
 /// the worker spawned in `spawn_room_list_refresh_worker`, avoiding a full
 /// O(rooms) rebuild and resend per sync response.
 pub(in crate::client) fn request_room_list_refresh() {
-    ROOM_LIST_REFRESH.notify_one();
+    ROOM_LIST_REFRESH.current().notify_one();
 }
 
 pub(in crate::client) fn spawn_room_list_refresh_worker(client: Arc<Client>, tasks: &SessionTasks) {
+    let refresh = ROOM_LIST_REFRESH.current();
     tasks.spawn(async move {
         loop {
-            ROOM_LIST_REFRESH.notified().await;
+            refresh.notified().await;
             tokio::time::sleep(ROOM_LIST_REFRESH_DEBOUNCE).await;
             push_room_list_update_for_client(&client).await;
         }
@@ -300,7 +302,7 @@ pub(in crate::client) async fn unread_counts(room: &Room, room_id: &str) -> (u32
     let unread_count = room.num_unread_notifications() as u32;
     let unread_mentions_count = room.num_unread_mentions() as u32;
     if unread_count == 0 && unread_mentions_count == 0 {
-        LOCALLY_READ_EVENTS.write().await.remove(room_id);
+        LOCALLY_READ_EVENTS.current().write().await.remove(room_id);
         return (0, 0);
     }
 
@@ -312,15 +314,20 @@ pub(in crate::client) async fn unread_counts(room: &Room, room_id: &str) -> (u32
     // memory, so they can stay stale across restarts even though our own
     // receipt was persisted. The stored receipt is the durable ground truth.
     if own_read_receipt_covers(room, &latest_event_id).await {
-        LOCALLY_READ_EVENTS.write().await.remove(room_id);
+        LOCALLY_READ_EVENTS.current().write().await.remove(room_id);
         return (0, 0);
     }
 
-    let locally_read_event_id = LOCALLY_READ_EVENTS.read().await.get(room_id).cloned();
+    let locally_read_event_id = LOCALLY_READ_EVENTS
+        .current()
+        .read()
+        .await
+        .get(room_id)
+        .cloned();
     match locally_read_event_id {
         Some(locally_read_event_id) if locally_read_event_id == latest_event_id => (0, 0),
         Some(_) => {
-            LOCALLY_READ_EVENTS.write().await.remove(room_id);
+            LOCALLY_READ_EVENTS.current().write().await.remove(room_id);
             (unread_count, unread_mentions_count)
         }
         None => (unread_count, unread_mentions_count),
@@ -353,9 +360,9 @@ async fn own_read_receipt_covers(room: &Room, event_id: &OwnedEventId) -> bool {
     false
 }
 
-pub(in crate::client) async fn clear_locally_read_events() {
-    LOCALLY_READ_EVENTS.write().await.clear();
-    forget_unread_mark_writes().await;
+pub(in crate::client) async fn clear_locally_read_events(ended: &Session) {
+    LOCALLY_READ_EVENTS.of(ended).write().await.clear();
+    forget_unread_mark_writes(ended).await;
 }
 
 /// Sends a read receipt for the room's latest event. The room only counts as
@@ -396,6 +403,7 @@ pub(in crate::client) async fn settle_room_read(
     write_unread_mark(room, false).await?;
     if let Some(event_id) = read_event_id {
         LOCALLY_READ_EVENTS
+            .current()
             .write()
             .await
             .insert(room_id.to_owned(), event_id);

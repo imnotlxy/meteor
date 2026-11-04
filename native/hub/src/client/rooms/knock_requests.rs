@@ -8,6 +8,7 @@
 //! and the user's power level allows answering them.
 
 use super::lookup::known_room;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::{
     rooms::members::{forbidden, reload_members},
     session::lifecycle::{check_issuing_session, current_client},
@@ -24,7 +25,6 @@ use matrix_sdk::{
         events::room::{join_rules::JoinRule, power_levels::RoomPowerLevels},
     },
 };
-use once_cell::sync::Lazy;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, Weak},
@@ -99,13 +99,11 @@ impl Drop for KnockRequestsFollower {
     }
 }
 
-static FOLLOWERS: Lazy<Mutex<HashMap<String, Weak<KnockRequestsFollower>>>> =
-    Lazy::new(Default::default);
+static FOLLOWERS: SessionLocal<parking_lot::Mutex<HashMap<String, Weak<KnockRequestsFollower>>>> =
+    SessionLocal::new(Default::default);
 
-fn followers() -> MutexGuard<'static, HashMap<String, Weak<KnockRequestsFollower>>> {
-    FOLLOWERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn followers() -> SessionGuard<HashMap<String, Weak<KnockRequestsFollower>>> {
+    FOLLOWERS.current().lock_arc()
 }
 
 fn lock(state: &Mutex<FollowedRequests>) -> MutexGuard<'_, FollowedRequests> {

@@ -2,17 +2,17 @@
 
 use super::backwards_pagination::BackwardsPagination;
 use super::{TimelineTarget, ensure_room_timeline, ensure_timeline, paginate_backwards_once};
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::dto::{
     ChatMessageData, MessageContentKind, MessageSearchFilterData, RoomMediaItemData,
     RoomMediaPageDirection,
 };
 use crate::error::{HubError, HubResult};
-use once_cell::sync::Lazy;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::ops::Deref;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -94,42 +94,47 @@ pub fn cancel_message_search(room_id: &str) {
 
 /// One search per room: the search page only shows its latest request, so a
 /// new one supersedes whatever is still backfilling.
-static MESSAGE_SEARCHES: Lazy<Mutex<HashMap<String, (u64, CancellationToken)>>> =
-    Lazy::new(Default::default);
+static MESSAGE_SEARCHES: SessionLocal<MessageSearches> = SessionLocal::new(Default::default);
+/// Process-wide: ids only need to be unique, and never repeat across sessions.
 static NEXT_MESSAGE_SEARCH_ID: AtomicU64 = AtomicU64::new(0);
 
-fn lock_message_searches() -> MutexGuard<'static, HashMap<String, (u64, CancellationToken)>> {
-    MESSAGE_SEARCHES
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+type MessageSearches = parking_lot::Mutex<HashMap<String, (u64, CancellationToken)>>;
+
+fn lock_message_searches() -> SessionGuard<HashMap<String, (u64, CancellationToken)>> {
+    MESSAGE_SEARCHES.current().lock_arc()
 }
 
 struct MessageSearchRegistration<'a> {
     room_id: &'a str,
     id: u64,
     cancel: CancellationToken,
+    /// Of the session the search started in, whichever is current on drop.
+    searches: Arc<MessageSearches>,
 }
 
 impl<'a> MessageSearchRegistration<'a> {
     fn begin(room_id: &'a str) -> Self {
         let id = NEXT_MESSAGE_SEARCH_ID.fetch_add(1, Ordering::Relaxed);
         let cancel = CancellationToken::new();
-        if let Some((_, superseded)) =
-            lock_message_searches().insert(room_id.to_owned(), (id, cancel.clone()))
-        {
+        let searches = MESSAGE_SEARCHES.current();
+        let superseded = searches
+            .lock()
+            .insert(room_id.to_owned(), (id, cancel.clone()));
+        if let Some((_, superseded)) = superseded {
             superseded.cancel();
         }
         Self {
             room_id,
             id,
             cancel,
+            searches,
         }
     }
 }
 
 impl Drop for MessageSearchRegistration<'_> {
     fn drop(&mut self) {
-        let mut searches = lock_message_searches();
+        let mut searches = self.searches.lock();
         if searches
             .get(self.room_id)
             .is_some_and(|(id, _)| *id == self.id)

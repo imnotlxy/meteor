@@ -1,6 +1,7 @@
 //! Raw global account data, read and written as JSON so that fields other
 //! clients put next to ours survive our edits.
 
+use crate::client::session::registry::SessionLocal;
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     Client,
@@ -9,13 +10,13 @@ use matrix_sdk::{
         serde::Raw,
     },
 };
-use once_cell::sync::Lazy;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 /// Account data edits are read-modify-write; two quick edits from this device
 /// must not overwrite each other.
-pub(in crate::client) static ACCOUNT_DATA_EDIT: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+pub(in crate::client) static ACCOUNT_DATA_EDIT: SessionLocal<Mutex<()>> =
+    SessionLocal::new(|| Mutex::new(()));
 
 pub(in crate::client) async fn stored_account_data(client: &Client, event_type: &str) -> Value {
     client

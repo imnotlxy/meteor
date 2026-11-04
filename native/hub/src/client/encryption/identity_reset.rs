@@ -4,9 +4,11 @@
 //! browser for OAuth accounts), so the SDK's reset handle is parked here
 //! between the commands that drive it.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use std::{
     pin::pin,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
 };
 
 use futures_util::StreamExt;
@@ -18,7 +20,6 @@ use matrix_sdk::{
     },
     ruma::api::client::uiaa::{AuthData, UiaaInfo},
 };
-use once_cell::sync::Lazy;
 use tokio::sync::{Notify, watch};
 
 use crate::client::{
@@ -43,19 +44,17 @@ struct PendingIdentityReset {
     idle: watch::Sender<bool>,
 }
 
-static PENDING_RESET: Lazy<Mutex<Option<Arc<PendingIdentityReset>>>> =
-    Lazy::new(|| Mutex::new(None));
+static PENDING_RESET: SessionLocal<parking_lot::Mutex<Option<Arc<PendingIdentityReset>>>> =
+    SessionLocal::new(|| parking_lot::Mutex::new(None));
 
-fn pending_slot() -> MutexGuard<'static, Option<Arc<PendingIdentityReset>>> {
-    PENDING_RESET
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn pending_slot() -> SessionGuard<Option<Arc<PendingIdentityReset>>> {
+    PENDING_RESET.current().lock_arc()
 }
 
 /// Ends a reset waiting for authentication, as when the session it was
 /// started in ends.
-pub(in crate::client) async fn clear_identity_reset() {
-    let pending = pending_slot().take();
+pub(in crate::client) async fn clear_identity_reset(ended: &Session) {
+    let pending = PENDING_RESET.of(ended).lock().take();
     if let Some(pending) = pending {
         abandon(&pending).await;
     }
@@ -114,7 +113,7 @@ fn is_pending(pending: &Arc<PendingIdentityReset>) -> bool {
 pub async fn start_identity_reset() -> HubResult<IdentityResetStep> {
     let client = current_client().await?;
     let session = issuing_session().unwrap_or_else(current_session);
-    clear_identity_reset().await;
+    clear_identity_reset(&crate::client::session::registry::current()).await;
 
     let Some(handle) = client
         .encryption()
@@ -531,7 +530,7 @@ mod tests {
         })
         .await;
         let _ = recorded.set(requests.clone());
-        clear_identity_reset().await;
+        clear_identity_reset(&crate::client::session::registry::current()).await;
         replace_client_for_tests(Some(Arc::new(client))).await;
         requests
     }
@@ -907,7 +906,7 @@ mod tests {
         let waiting = tokio::spawn(run_in_session(started_in, await_identity_reset_approval()));
         wait_for_uploads(&requests, 2).await;
         replace_session_for_tests();
-        clear_identity_reset().await;
+        clear_identity_reset(&crate::client::session::registry::current()).await;
 
         assert_error(outcome(waiting).await, ErrorCode::SessionEnded);
         assert!(!signatures_uploaded(&requests));

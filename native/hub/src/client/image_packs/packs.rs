@@ -272,7 +272,7 @@ pub async fn set_image_pack_enabled_globally(
 ) -> HubResult<Vec<ImagePackData>> {
     parse_room_id(pack_room_id)?;
     let client = current_client().await?;
-    let _edit = ACCOUNT_DATA_EDIT.lock().await;
+    let _edit = ACCOUNT_DATA_EDIT.current().lock_owned().await;
     let mut emote_rooms = fetched_account_data(&client, EMOTE_ROOMS).await?;
     set_room_pack_enabled(&mut emote_rooms, pack_room_id, state_key, enabled);
     save_account_data(&client, EMOTE_ROOMS, &emote_rooms).await?;
@@ -285,7 +285,7 @@ async fn edit_user_pack(
     room_id: Option<&str>,
     edit: impl FnOnce(&mut Value) -> HubResult<()>,
 ) -> HubResult<Vec<ImagePackData>> {
-    let _edit = ACCOUNT_DATA_EDIT.lock().await;
+    let _edit = ACCOUNT_DATA_EDIT.current().lock_owned().await;
     let mut user_pack = fetched_account_data(client, USER_EMOTES).await?;
     edit(&mut user_pack)?;
     save_account_data(client, USER_EMOTES, &user_pack).await?;

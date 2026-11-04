@@ -303,7 +303,8 @@ pub(super) fn rebuild_timeline(
         };
         let cancelled = Arc::new(CancellationToken::new());
         let creation = {
-            let mut timelines = ROOM_TIMELINES.write().await;
+            let room_timelines = ROOM_TIMELINES.current();
+            let mut timelines = room_timelines.write().await;
             if !matches!(
                 timelines.get(&key),
                 Some(RoomTimelineEntry::Ready(current)) if Arc::ptr_eq(current, &stale)
@@ -354,6 +355,8 @@ struct ShownHistory {
     reaches_start: bool,
 }
 
+/// Process-wide so that no two rebuilt timelines, of whichever session,
+/// share an internal id prefix.
 static REBUILT_TIMELINES: AtomicU64 = AtomicU64::new(0);
 
 async fn recreate_timeline(

@@ -2,12 +2,13 @@
 //! a time so that marking a room and reading it right after cannot reach the
 //! server in the opposite order.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::error::{HubError, HubResult};
 use matrix_sdk::{
     Room,
     ruma::events::marked_unread::{MarkedUnreadEventContent, UnstableMarkedUnreadEventContent},
 };
-use once_cell::sync::Lazy;
 use std::{
     collections::HashMap,
     future::Future,
@@ -21,8 +22,8 @@ use tokio::{
     time::{Duration, timeout},
 };
 
-static UNREAD_MARK_WRITES: Lazy<RwLock<HashMap<String, Arc<UnreadMarkWrites>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static UNREAD_MARK_WRITES: SessionLocal<RwLock<HashMap<String, Arc<UnreadMarkWrites>>>> =
+    SessionLocal::new(|| RwLock::new(HashMap::new()));
 /// Bounds how long a write holds up the room's next one while its value
 /// syncs back, e.g. when sync is down even though the write went through.
 const SYNCED_MARK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -61,6 +62,7 @@ impl UnreadMarkWrites {
 /// when nothing marked the room.
 pub(in crate::client) async fn write_unread_mark(room: &Room, unread: bool) -> HubResult<()> {
     let writes = UNREAD_MARK_WRITES
+        .current()
         .write()
         .await
         .entry(room.room_id().to_string())
@@ -73,8 +75,8 @@ pub(in crate::client) async fn write_unread_mark(room: &Room, unread: bool) -> H
         .await
 }
 
-pub(in crate::client) async fn forget_unread_mark_writes() {
-    UNREAD_MARK_WRITES.write().await.clear();
+pub(in crate::client) async fn forget_unread_mark_writes(ended: &Session) {
+    UNREAD_MARK_WRITES.of(ended).write().await.clear();
 }
 
 /// Only the stable name is ever set. Clients still on the unstable name keep

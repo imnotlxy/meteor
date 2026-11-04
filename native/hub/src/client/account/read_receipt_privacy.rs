@@ -6,7 +6,8 @@ use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set from Dart's settings before a session is restored, and again
-/// whenever the user flips the switch.
+/// whenever the user flips the switch. A device setting, not an account's,
+/// so it stays process-wide.
 static SENDS_PUBLIC: AtomicBool = AtomicBool::new(true);
 
 pub fn set_send_read_receipts(send: bool) {

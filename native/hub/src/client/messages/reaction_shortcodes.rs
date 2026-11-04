@@ -6,13 +6,13 @@
 //! id, which lets the synchronous projection attach it to the grouped
 //! reaction once it is known.
 
+use crate::client::session::registry::{Session, SessionLocal};
 use futures_util::future::join_all;
 use matrix_sdk::{
     Room,
     ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId},
 };
 use matrix_sdk_ui::timeline::{ReactionInfo, ReactionStatus, TimelineItem};
-use once_cell::sync::Lazy;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Mutex, RwLock},
@@ -24,27 +24,28 @@ pub(in crate::client) const SHORTCODE_FIELD: &str = "com.beeper.reaction.shortco
 
 /// `None` records a reaction event without a usable shortcode, so it isn't
 /// looked up again.
-static SHORTCODES_BY_REACTION_EVENT_ID: Lazy<RwLock<HashMap<OwnedEventId, Option<String>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static SHORTCODES_BY_REACTION_EVENT_ID: SessionLocal<
+    RwLock<HashMap<OwnedEventId, Option<String>>>,
+> = SessionLocal::new(|| RwLock::new(HashMap::new()));
 
 /// Reaction events whose lookup is under way, so it isn't started twice.
-static PENDING_REACTION_EVENT_IDS: Lazy<Mutex<HashSet<OwnedEventId>>> =
-    Lazy::new(|| Mutex::new(HashSet::new()));
+static PENDING_REACTION_EVENT_IDS: SessionLocal<Mutex<HashSet<OwnedEventId>>> =
+    SessionLocal::new(|| Mutex::new(HashSet::new()));
 
 /// Bumped whenever shortcodes looked up in a room are remembered, for the
 /// timelines of that room to project them again. Kept for good: a timeline
 /// following a room stops once its sender is gone.
-static RESOLVED_SHORTCODES_BY_ROOM: Lazy<Mutex<HashMap<OwnedRoomId, watch::Sender<u64>>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+static RESOLVED_SHORTCODES_BY_ROOM: SessionLocal<Mutex<HashMap<OwnedRoomId, watch::Sender<u64>>>> =
+    SessionLocal::new(|| Mutex::new(HashMap::new()));
 
 /// Bumped by [`clear_reaction_shortcodes`], so a lookup the ended session
 /// started remembers nothing.
-static SHORTCODES_GENERATION: Lazy<RwLock<u64>> = Lazy::new(|| RwLock::new(0));
+static SHORTCODES_GENERATION: SessionLocal<RwLock<u64>> = SessionLocal::new(|| RwLock::new(0));
 
 /// Shortcodes this device sent, by reaction key. The local echo of a reaction
 /// has no event id yet, and the SDK hides its transaction id.
-static SENT_SHORTCODES_BY_KEY: Lazy<RwLock<HashMap<String, String>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static SENT_SHORTCODES_BY_KEY: SessionLocal<RwLock<HashMap<String, String>>> =
+    SessionLocal::new(|| RwLock::new(HashMap::new()));
 
 pub(in crate::client) fn is_image_reaction_key(key: &str) -> bool {
     key.starts_with("mxc://")
@@ -67,7 +68,7 @@ pub(in crate::client) fn shortcode_from_reaction_json(event: &serde_json::Value)
 }
 
 pub(in crate::client) fn remember_sent_shortcode(key: &str, shortcode: &str) {
-    if let Ok(mut shortcodes) = SENT_SHORTCODES_BY_KEY.write() {
+    if let Ok(mut shortcodes) = SENT_SHORTCODES_BY_KEY.current().write() {
         shortcodes.insert(key.to_owned(), shortcode.to_owned());
     }
 }
@@ -80,13 +81,19 @@ pub(in crate::client) fn reaction_group_shortcode<'a>(
     if !is_image_reaction_key(key) {
         return None;
     }
-    let by_event_id = SHORTCODES_BY_REACTION_EVENT_ID.read().ok()?;
+    let shortcodes_by_reaction_event_id = SHORTCODES_BY_REACTION_EVENT_ID.current();
+    let by_event_id = shortcodes_by_reaction_event_id.read().ok()?;
     reactions
         .into_iter()
         .find_map(|reaction| match &reaction.status {
             ReactionStatus::RemoteToRemote(event_id) => by_event_id.get(event_id).cloned()?,
             ReactionStatus::LocalToRemote(_) | ReactionStatus::LocalToLocal(_) => {
-                SENT_SHORTCODES_BY_KEY.read().ok()?.get(key).cloned()
+                SENT_SHORTCODES_BY_KEY
+                    .current()
+                    .read()
+                    .ok()?
+                    .get(key)
+                    .cloned()
             }
         })
 }
@@ -94,10 +101,12 @@ pub(in crate::client) fn reaction_group_shortcode<'a>(
 fn unresolved_reaction_event_ids<'a>(
     items: impl IntoIterator<Item = &'a TimelineItem>,
 ) -> Vec<OwnedEventId> {
-    let Ok(by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.read() else {
+    let shortcodes_by_reaction_event_id = SHORTCODES_BY_REACTION_EVENT_ID.current();
+    let Ok(by_event_id) = shortcodes_by_reaction_event_id.read() else {
         return Vec::new();
     };
-    let mut pending = PENDING_REACTION_EVENT_IDS
+    let pending_reaction_event_ids = PENDING_REACTION_EVENT_IDS.current();
+    let mut pending = pending_reaction_event_ids
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut event_ids = Vec::new();
@@ -127,6 +136,7 @@ fn unresolved_reaction_event_ids<'a>(
 
 fn resolved_shortcodes_of(room_id: &RoomId) -> watch::Sender<u64> {
     RESOLVED_SHORTCODES_BY_ROOM
+        .current()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .entry(room_id.to_owned())
@@ -163,7 +173,12 @@ pub(in crate::client) fn resolve_reaction_shortcodes<'a>(
     if event_ids.is_empty() {
         return;
     }
-    let generation = *SHORTCODES_GENERATION
+    // Taken before the lookup, so that what it finds is remembered by the
+    // session that asked even once the next one has started.
+    let shortcodes_generation = SHORTCODES_GENERATION.current();
+    let pending_reaction_event_ids = PENDING_REACTION_EVENT_IDS.current();
+    let shortcodes_by_reaction_event_id = SHORTCODES_BY_REACTION_EVENT_ID.current();
+    let generation = *shortcodes_generation
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let room = room.clone();
@@ -178,7 +193,7 @@ pub(in crate::client) fn resolve_reaction_shortcodes<'a>(
             resolved = lookups => Some(resolved),
             () = closed.cancelled() => None,
         };
-        let current_generation = SHORTCODES_GENERATION
+        let current_generation = shortcodes_generation
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // Checked under the generation, which clearing the cache takes for
@@ -186,7 +201,7 @@ pub(in crate::client) fn resolve_reaction_shortcodes<'a>(
         if *current_generation != generation {
             return;
         }
-        let mut pending = PENDING_REACTION_EVENT_IDS
+        let mut pending = pending_reaction_event_ids
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for event_id in &event_ids {
@@ -199,7 +214,7 @@ pub(in crate::client) fn resolve_reaction_shortcodes<'a>(
         // A failed lookup is remembered as "no shortcode" too: only the label
         // suffers, and asking again on every timeline update would only repeat
         // the failure.
-        if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.write() {
+        if let Ok(mut by_event_id) = shortcodes_by_reaction_event_id.write() {
             by_event_id.extend(event_ids.into_iter().zip(resolved));
         }
         drop(current_generation);
@@ -213,19 +228,21 @@ async fn load_reaction_shortcode(room: &Room, event_id: &EventId) -> Option<Stri
     shortcode_from_reaction_json(&json)
 }
 
-pub(in crate::client) fn clear_reaction_shortcodes() {
-    let mut generation = SHORTCODES_GENERATION
+pub(in crate::client) fn clear_reaction_shortcodes(ended: &Session) {
+    let shortcodes_generation = SHORTCODES_GENERATION.of(ended);
+    let mut generation = shortcodes_generation
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     *generation += 1;
     PENDING_REACTION_EVENT_IDS
+        .of(ended)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
-    if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.write() {
+    if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.of(ended).write() {
         by_event_id.clear();
     }
-    if let Ok(mut sent) = SENT_SHORTCODES_BY_KEY.write() {
+    if let Ok(mut sent) = SENT_SHORTCODES_BY_KEY.of(ended).write() {
         sent.clear();
     }
 }
@@ -244,7 +261,7 @@ mod tests {
     }
 
     fn remember(event_id: &OwnedEventId, shortcode: Option<&str>) {
-        if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.write() {
+        if let Ok(mut by_event_id) = SHORTCODES_BY_REACTION_EVENT_ID.current().write() {
             by_event_id.insert(event_id.clone(), shortcode.map(str::to_owned));
         }
     }

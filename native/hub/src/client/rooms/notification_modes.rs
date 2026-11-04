@@ -3,6 +3,8 @@
 //! notifications and it carries over to the user's other clients.
 
 use super::lookup::joined_room;
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
 use crate::client::{
     rooms::list::{push_room_summary_update, request_room_list_refresh},
@@ -14,15 +16,14 @@ use matrix_sdk::{
     Client, Room,
     notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode},
 };
-use once_cell::sync::Lazy;
 use std::sync::Arc;
 use tokio::sync::{RwLock, broadcast::error::RecvError};
 
 /// One instance per session: it follows push rule changes from sync, which
 /// a fresh `Client::notification_settings()` per room list rebuild would have
 /// to re-read from the store every time.
-static NOTIFICATION_SETTINGS: Lazy<RwLock<Option<InstalledSettings>>> =
-    Lazy::new(|| RwLock::new(None));
+static NOTIFICATION_SETTINGS: SessionLocal<RwLock<Option<InstalledSettings>>> =
+    SessionLocal::new(|| RwLock::new(None));
 
 /// Kept with the client it was made for, so that a command still running
 /// against a replaced session never mixes that client with the next
@@ -47,7 +48,7 @@ pub(in crate::client) async fn start_notification_settings(
 ) {
     let settings = client.notification_settings().await;
     let mut changes = settings.subscribe_to_changes();
-    *NOTIFICATION_SETTINGS.write().await = Some(InstalledSettings {
+    *NOTIFICATION_SETTINGS.current().write().await = Some(InstalledSettings {
         client: client.clone(),
         settings,
     });
@@ -58,19 +59,20 @@ pub(in crate::client) async fn start_notification_settings(
     });
 }
 
-pub(in crate::client) async fn clear_notification_settings() {
-    *NOTIFICATION_SETTINGS.write().await = None;
+pub(in crate::client) async fn clear_notification_settings(ended: &Session) {
+    *NOTIFICATION_SETTINGS.of(ended).write().await = None;
 }
 
 #[cfg(test)]
 pub(in crate::client) async fn notification_settings_installed_for_tests() -> bool {
-    NOTIFICATION_SETTINGS.read().await.is_some()
+    NOTIFICATION_SETTINGS.current().read().await.is_some()
 }
 
 pub(in crate::client) async fn session_notification_settings(
     client: &Arc<Client>,
 ) -> NotificationSettings {
     let installed = NOTIFICATION_SETTINGS
+        .current()
         .read()
         .await
         .as_ref()

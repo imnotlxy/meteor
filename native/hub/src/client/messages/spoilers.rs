@@ -7,6 +7,7 @@
 //! modelled by ruma, so their flags are read from the raw event JSON.
 
 use crate::client::session::lifecycle::check_session;
+use crate::client::session::registry::{Session, SessionGuard, SessionLocal};
 use crate::error::HubResult;
 use matrix_sdk::{
     ruma::{
@@ -20,7 +21,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{
-        LazyLock, Mutex, MutexGuard,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -43,9 +44,12 @@ pub struct MediaSpoiler {
 /// cancelled, or the event was sent and no timeline of its room that may show
 /// its local echo is left, see [`LocalEchoLease`]. Logging out forgets them
 /// all.
-static PENDING_MEDIA_SPOILERS: LazyLock<Mutex<HashMap<String, PendingMediaSpoiler>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static PENDING_MEDIA_SPOILERS: SessionLocal<PendingMediaSpoilers> =
+    SessionLocal::new(|| parking_lot::Mutex::new(HashMap::new()));
+/// Process-wide: ids only need to be unique, and never repeat across sessions.
 static NEXT_PENDING_MEDIA_SPOILER: AtomicU64 = AtomicU64::new(1);
+
+type PendingMediaSpoilers = parking_lot::Mutex<HashMap<String, PendingMediaSpoiler>>;
 
 struct PendingMediaSpoiler {
     /// Tells this entry apart from one remembered later for the same URI.
@@ -63,10 +67,8 @@ struct PendingMediaSpoiler {
     sent: bool,
 }
 
-fn pending_media_spoilers() -> MutexGuard<'static, HashMap<String, PendingMediaSpoiler>> {
-    PENDING_MEDIA_SPOILERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn pending_media_spoilers() -> SessionGuard<HashMap<String, PendingMediaSpoiler>> {
+    PENDING_MEDIA_SPOILERS.current().lock_arc()
 }
 
 /// Called before the event is queued, so that its first local echo is
@@ -124,33 +126,40 @@ pub(in crate::client) fn forget_pending_media_spoiler_entry(media_uri: &str, id:
     }
 }
 
-pub(in crate::client) fn clear_pending_media_spoilers() {
-    pending_media_spoilers().clear();
+pub(in crate::client) fn clear_pending_media_spoilers(ended: &Session) {
+    PENDING_MEDIA_SPOILERS.of(ended).lock().clear();
 }
 
 /// How many timeline projections of each room may show local echoes.
-static LOCAL_ECHO_HOLDERS: LazyLock<Mutex<HashMap<OwnedRoomId, usize>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static LOCAL_ECHO_HOLDERS: SessionLocal<LocalEchoHolders> =
+    SessionLocal::new(|| parking_lot::Mutex::new(HashMap::new()));
 
-fn local_echo_holders() -> MutexGuard<'static, HashMap<OwnedRoomId, usize>> {
-    LOCAL_ECHO_HOLDERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+type LocalEchoHolders = parking_lot::Mutex<HashMap<OwnedRoomId, usize>>;
+
+fn local_echo_holders() -> SessionGuard<HashMap<OwnedRoomId, usize>> {
+    LOCAL_ECHO_HOLDERS.current().lock_arc()
 }
 
 /// Held by a timeline from before the SDK builds it, which already loads the
 /// queued local echoes, until it is dropped: whether it has published a
 /// snapshot yet or not, it may project a local echo whose event was sent
-/// meanwhile, and needs its spoiler for that.
+/// meanwhile, and needs its spoiler for that. Keeps the state of the session
+/// it was taken in, since a timeline can outlive that session's place in the
+/// main slot and must not release a lease of the next account's.
 pub(in crate::client) struct LocalEchoLease {
     room_id: OwnedRoomId,
+    holders: Arc<LocalEchoHolders>,
+    spoilers: Arc<PendingMediaSpoilers>,
 }
 
 impl LocalEchoLease {
     pub(in crate::client) fn acquire(room_id: &RoomId) -> Self {
-        *local_echo_holders().entry(room_id.to_owned()).or_default() += 1;
+        let holders = LOCAL_ECHO_HOLDERS.current();
+        *holders.lock().entry(room_id.to_owned()).or_default() += 1;
         Self {
             room_id: room_id.to_owned(),
+            holders,
+            spoilers: PENDING_MEDIA_SPOILERS.current(),
         }
     }
 }
@@ -158,7 +167,7 @@ impl LocalEchoLease {
 impl Drop for LocalEchoLease {
     fn drop(&mut self) {
         {
-            let mut holders = local_echo_holders();
+            let mut holders = self.holders.lock();
             if let Some(count) = holders.get_mut(&self.room_id) {
                 *count -= 1;
                 if *count == 0 {
@@ -166,7 +175,9 @@ impl Drop for LocalEchoLease {
                 }
             }
         }
-        forget_sent_media_spoilers(may_show_local_echoes);
+        forget_sent_media_spoilers(&self.spoilers, |room_id| {
+            self.holders.lock().contains_key(room_id)
+        });
     }
 }
 
@@ -309,8 +320,13 @@ pub(in crate::client) fn reconcile_pending_media_spoilers(
 /// Called once a timeline is gone: a sent event's local echo only lives in
 /// the timelines that showed it while it was sent, and one built later
 /// shows the remote event, which carries the spoiler itself.
-pub(in crate::client) fn forget_sent_media_spoilers(has_timeline: impl Fn(&RoomId) -> bool) {
-    pending_media_spoilers().retain(|_, entry| !entry.sent || has_timeline(&entry.room_id));
+fn forget_sent_media_spoilers(
+    spoilers: &PendingMediaSpoilers,
+    has_timeline: impl Fn(&RoomId) -> bool,
+) {
+    spoilers
+        .lock()
+        .retain(|_, entry| !entry.sent || has_timeline(&entry.room_id));
 }
 
 /// The upload URI in a media event's content, encrypted or not.
@@ -468,7 +484,23 @@ impl SpoilerSafeText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::session::lifecycle::{MAIN_SESSION_TESTS, replace_client_for_tests};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_lease_outliving_its_session_leaves_the_next_sessions_lease_alone() {
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let room_id = room("!a:localhost");
+        let of_the_ended_session = LocalEchoLease::acquire(&room_id);
+        replace_client_for_tests(None).await;
+        let of_the_next_session = LocalEchoLease::acquire(&room_id);
+
+        drop(of_the_ended_session);
+        assert!(may_show_local_echoes(&room_id));
+
+        drop(of_the_next_session);
+        assert!(!may_show_local_echoes(&room_id));
+    }
 
     #[test]
     fn reads_unstable_msc4193_keys() {
@@ -620,9 +652,11 @@ mod tests {
         assert_eq!(pending_media_spoiler(unshown), None);
         assert_eq!(pending_media_spoiler(shown), Some(MediaSpoiler::default()));
 
-        forget_sent_media_spoilers(any_timeline);
+        forget_sent_media_spoilers(&PENDING_MEDIA_SPOILERS.current(), any_timeline);
         assert_eq!(pending_media_spoiler(shown), Some(MediaSpoiler::default()));
-        forget_sent_media_spoilers(|room_id| room_id != "!shown:localhost");
+        forget_sent_media_spoilers(&PENDING_MEDIA_SPOILERS.current(), |room_id| {
+            room_id != "!shown:localhost"
+        });
         assert_eq!(pending_media_spoiler(shown), None);
     }
 
@@ -631,7 +665,9 @@ mod tests {
         let uri = "mxc://localhost/still-queued-on-close";
         remember_queued("!queued:localhost", uri);
 
-        forget_sent_media_spoilers(|room_id| room_id != "!queued:localhost");
+        forget_sent_media_spoilers(&PENDING_MEDIA_SPOILERS.current(), |room_id| {
+            room_id != "!queued:localhost"
+        });
 
         assert_eq!(pending_media_spoiler(uri), Some(MediaSpoiler::default()));
         forget_pending_media_spoiler(uri);

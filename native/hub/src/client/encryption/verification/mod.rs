@@ -4,6 +4,7 @@
 mod sas;
 
 use crate::client::session::lifecycle::own_user_id;
+use crate::client::session::registry::Session;
 use std::sync::Arc;
 
 use crate::client::session::tasks::SessionTasks;
@@ -37,9 +38,9 @@ pub use sas::{
 use sas::{clear_sas_flows, register_sas_request_handlers};
 pub(in crate::client) use sas::{current_sas_flows, report_verification_failure};
 
-pub(in crate::client) async fn clear_verification_state() {
-    super::identity_reset::clear_identity_reset().await;
-    clear_sas_flows();
+pub(in crate::client) async fn clear_verification_state(ended: &Session) {
+    super::identity_reset::clear_identity_reset(ended).await;
+    clear_sas_flows(ended);
 }
 
 pub(in crate::client) fn register_verification_handlers(client: &Client) {
@@ -52,7 +53,8 @@ async fn emit_verification_status() {
     STATUS_EMISSIONS.send_modify(|emissions| *emissions += 1);
 }
 
-/// Counts the status events, so tests can wait for the next one.
+/// Counts the status events, so tests can wait for the next one. Shared by
+/// every session, since tests wait across a switch.
 #[cfg(test)]
 static STATUS_EMISSIONS: once_cell::sync::Lazy<tokio::sync::watch::Sender<u64>> =
     once_cell::sync::Lazy::new(|| tokio::sync::watch::Sender::new(0));

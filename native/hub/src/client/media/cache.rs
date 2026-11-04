@@ -32,6 +32,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// Process-wide like the cache directory it guards: a file is shared by
+/// content, and each lease records the session that took it.
 static LEASES: Lazy<Mutex<Leases>> = Lazy::new(Mutex::default);
 
 fn leases() -> std::sync::MutexGuard<'static, Leases> {
@@ -135,7 +137,8 @@ type PendingKey = (Option<u64>, PathBuf, Option<u64>);
 
 /// Downloads in flight by session, file and size limit, so a file asked for
 /// twice is fetched once, never for a later session by an earlier one, and
-/// never cut short for a request without a limit by one with it.
+/// never cut short for a request without a limit by one with it. Keyed by
+/// session already, so it stays process-wide with the cache it fills.
 static PENDING: Lazy<Mutex<HashMap<PendingKey, Pending>>> = Lazy::new(Mutex::default);
 
 /// Returns a playable copy of the message's media, fetching it first unless

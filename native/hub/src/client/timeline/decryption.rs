@@ -6,17 +6,17 @@ use super::{
     rerun::RerunGate,
 };
 use crate::client::rooms::list::push_room_list_update;
+use crate::client::session::registry::SessionLocal;
 use crate::dto::{RoomKeyDownloadData, RoomKeyDownloadStatus};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk_ui::timeline::TimelineItem;
-use once_cell::sync::Lazy;
 use std::{collections::BTreeSet, sync::Arc};
 use tokio::spawn;
 
 /// A retry requested while one runs, e.g. as key backup is enabled right
 /// after verification, may concern keys the running one did not ask for.
-static TIMELINE_DECRYPTION_RETRIES: Lazy<RerunGate> = Lazy::new(RerunGate::default);
+static TIMELINE_DECRYPTION_RETRIES: SessionLocal<RerunGate> = SessionLocal::new(RerunGate::default);
 
 pub(super) fn timeline_items_to_unable_to_decrypt_session_ids(
     items: &[Arc<TimelineItem>],
@@ -56,13 +56,15 @@ pub(in crate::client) fn spawn_active_timeline_decryption_retry() {
 
 pub(in crate::client) async fn retry_active_timeline_decryption() {
     TIMELINE_DECRYPTION_RETRIES
+        .current()
         .run(retry_active_timeline_decryption_once)
         .await;
 }
 
 async fn retry_active_timeline_decryption_once() {
     let timelines = {
-        let timelines = ROOM_TIMELINES.read().await;
+        let room_timelines = ROOM_TIMELINES.current();
+        let timelines = room_timelines.read().await;
         timelines
             .values()
             .filter_map(|entry| match entry {

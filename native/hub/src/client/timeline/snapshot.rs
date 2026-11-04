@@ -12,18 +12,22 @@
 //! reuse decoded objects by stamp alone and preserve object identity for
 //! `identical()`-based stable-suffix detection in the list widget.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::dto::ChatMessageData;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, LazyLock, RwLock,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
 use tokio_util::sync::CancellationToken;
 
-static SNAPSHOTS: LazyLock<RwLock<HashMap<String, Arc<TimelineSnapshot>>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+static SNAPSHOTS: SessionLocal<parking_lot::RwLock<HashMap<String, Arc<TimelineSnapshot>>>> =
+    SessionLocal::new(|| parking_lot::RwLock::new(HashMap::new()));
+/// Process-wide, so that a snapshot of the next session never reuses a
+/// revision Dart has already seen.
 static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
 pub struct TimelineSnapshot {
@@ -72,8 +76,8 @@ pub(in crate::client) fn keys() -> Vec<String> {
     read_snapshots().keys().cloned().collect()
 }
 
-pub(in crate::client) fn clear() {
-    write_snapshots().clear();
+pub(in crate::client) fn clear(ended: &Session) {
+    SNAPSHOTS.of(ended).write().clear();
 }
 
 /// Mutable working copy owned by a room's timeline task.
@@ -197,15 +201,13 @@ fn next_revision() -> u64 {
     NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
 }
 
-fn read_snapshots() -> std::sync::RwLockReadGuard<'static, HashMap<String, Arc<TimelineSnapshot>>> {
-    SNAPSHOTS
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn read_snapshots()
+-> parking_lot::ArcRwLockReadGuard<parking_lot::RawRwLock, HashMap<String, Arc<TimelineSnapshot>>> {
+    SNAPSHOTS.current().read_arc()
 }
 
-fn write_snapshots() -> std::sync::RwLockWriteGuard<'static, HashMap<String, Arc<TimelineSnapshot>>>
+fn write_snapshots()
+-> parking_lot::ArcRwLockWriteGuard<parking_lot::RawRwLock, HashMap<String, Arc<TimelineSnapshot>>>
 {
-    SNAPSHOTS
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    SNAPSHOTS.current().write_arc()
 }

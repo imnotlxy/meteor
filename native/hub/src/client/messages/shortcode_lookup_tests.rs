@@ -146,7 +146,7 @@ async fn a_cancelled_timeline_remembers_no_shortcode() {
 
     let creating = tokio::spawn(ensure_timeline(FOCUSED));
     tokio::time::sleep(context_delay / 2).await;
-    clear_room_timelines().await;
+    clear_room_timelines(&crate::client::session::registry::current()).await;
     let created = creating.await;
     tokio::time::sleep(context_delay + LOOKUP_DELAY * 2).await;
     let remembered = remembered_shortcode();

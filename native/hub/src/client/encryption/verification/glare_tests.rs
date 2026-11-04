@@ -286,8 +286,8 @@ impl Setup {
         let server = Server::default();
         let meteor = Arc::new(server.client(METEOR_DEVICE).await);
         stop_running_sync().await;
-        replace_client_for_tests(Some(meteor.clone())).await;
-        clear_verification_state().await;
+        let ended = replace_client_for_tests(Some(meteor.clone())).await;
+        clear_verification_state(&ended).await;
         start_running_sync(current_session()).await;
         register_verification_handlers(&meteor);
         let peer = server.client(peer_device).await;
@@ -784,8 +784,8 @@ async fn writes_for_an_ended_session_are_dropped() {
         .wait_until(|state| state.held_meteor_sends == 1)
         .await;
 
-    replace_client_for_tests(Some(setup.meteor.clone())).await;
-    clear_verification_state().await;
+    let ended = replace_client_for_tests(Some(setup.meteor.clone())).await;
+    clear_verification_state(&ended).await;
     setup
         .server
         .state
@@ -822,7 +822,7 @@ async fn ending_the_session_stops_every_flow_task() {
 
     stop_running_sync().await;
     assert_eq!(*RUNNING_FLOW_TASKS.borrow(), 0);
-    replace_client_for_tests(None).await;
-    clear_verification_state().await;
+    let ended = replace_client_for_tests(None).await;
+    clear_verification_state(&ended).await;
     assert!(current_sas_flows().is_empty());
 }

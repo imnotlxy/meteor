@@ -5,6 +5,8 @@ use super::{
     retention::{MainTimelineRetention, evict_stale_main_timelines},
     tracking::{Tracking, build_timeline, rehome_timeline, track_timeline},
 };
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::client::{
     encryption::identity_warnings,
     messages::poll_outcomes::clear_poll_outcomes,
@@ -22,15 +24,14 @@ use crate::error::{ErrorCode, HubError, HubResult};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use matrix_sdk::{Client, ruma::OwnedEventId};
 use matrix_sdk_ui::timeline::Timeline;
-use once_cell::sync::Lazy;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
 /// Keyed by [`TimelineTarget::key`], so a room's main timeline, its open
 /// thread timelines and any focused timelines live side by side.
-pub(super) static ROOM_TIMELINES: Lazy<RwLock<HashMap<String, RoomTimelineEntry>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+pub(super) static ROOM_TIMELINES: SessionLocal<RwLock<HashMap<String, RoomTimelineEntry>>> =
+    SessionLocal::new(|| RwLock::new(HashMap::new()));
 
 pub(super) enum RoomTimelineEntry {
     Ready(Arc<RoomTimelineState>),
@@ -95,7 +96,8 @@ pub(super) fn timeline_closed() -> HubError {
 
 pub(in crate::client) async fn cached_last_message(room_id: &str) -> Option<ChatMessageData> {
     let timeline = {
-        let timelines = ROOM_TIMELINES.read().await;
+        let room_timelines = ROOM_TIMELINES.current();
+        let timelines = room_timelines.read().await;
         match timelines.get(room_id) {
             Some(RoomTimelineEntry::Ready(timeline)) => Some(timeline.clone()),
             _ => None,
@@ -114,7 +116,8 @@ pub(in crate::client) async fn cached_last_message(room_id: &str) -> Option<Chat
 
 pub(in crate::client) async fn cached_latest_event_id(room_id: &str) -> Option<OwnedEventId> {
     let timeline = {
-        let timelines = ROOM_TIMELINES.read().await;
+        let room_timelines = ROOM_TIMELINES.current();
+        let timelines = room_timelines.read().await;
         match timelines.get(room_id) {
             Some(RoomTimelineEntry::Ready(timeline)) => Some(timeline.clone()),
             _ => None,
@@ -128,6 +131,7 @@ pub(in crate::client) async fn cached_latest_event_id(room_id: &str) -> Option<O
 pub(in crate::client) async fn open_focused_event_ids(room_id: &str) -> Vec<OwnedEventId> {
     let prefix = format!("{room_id}{FOCUS_KEY_SEPARATOR}");
     ROOM_TIMELINES
+        .current()
         .read()
         .await
         .keys()
@@ -136,26 +140,30 @@ pub(in crate::client) async fn open_focused_event_ids(room_id: &str) -> Vec<Owne
         .collect()
 }
 
-pub(in crate::client) async fn clear_room_timelines() {
-    let mut timelines = ROOM_TIMELINES.write().await;
+/// Tears down the timelines of `ended` and what they kept, which only a
+/// session that has been replaced may lose.
+pub(in crate::client) async fn clear_room_timelines(ended: &Session) {
+    let room_timelines = ROOM_TIMELINES.of(ended);
+    let mut timelines = room_timelines.write().await;
     for (key, entry) in timelines.drain() {
         entry.teardown(&key);
     }
     drop(timelines);
-    MainTimelineRetention::lock().clear(current_session());
-    crate::client::timeline::threads::clear_thread_lists().await;
-    crate::client::rooms::list::clear_locally_read_events().await;
-    typing::forget_typing_users();
-    identity_warnings::forget_identity_warnings();
-    clear_reaction_shortcodes();
-    clear_redactions();
-    clear_poll_outcomes();
-    snapshot::clear();
+    MainTimelineRetention::of(ended).clear(current_session());
+    crate::client::timeline::threads::clear_thread_lists(ended).await;
+    crate::client::rooms::list::clear_locally_read_events(ended).await;
+    typing::forget_typing_users(ended);
+    identity_warnings::forget_identity_warnings(ended);
+    clear_reaction_shortcodes(ended);
+    clear_redactions(ended);
+    clear_poll_outcomes(ended);
+    snapshot::clear(ended);
 }
 
 pub(in crate::client) async fn remove_room_timeline(room_id: &str) {
     MainTimelineRetention::lock().forget(room_id);
-    let mut timelines = ROOM_TIMELINES.write().await;
+    let room_timelines = ROOM_TIMELINES.current();
+    let mut timelines = room_timelines.write().await;
     let mut keys = timelines
         .keys()
         .filter(|key| is_room_timeline_key(room_id, key))
@@ -192,7 +200,7 @@ pub async fn close_timeline(target: TimelineTarget<'_>) {
     if check_issuing_session().is_err() {
         return;
     }
-    tear_down(&mut *ROOM_TIMELINES.write().await, &target.key());
+    tear_down(&mut *ROOM_TIMELINES.current().write().await, &target.key());
 }
 
 /// Identity warnings are followed per chat view rather than per timeline:
@@ -264,7 +272,7 @@ pub async fn open_focused_timeline(target: TimelineTarget<'_>) -> HubResult<Focu
             .and_then(|item| item.content().thread_root()),
         Err(_) => None,
     };
-    tear_down(&mut *ROOM_TIMELINES.write().await, &target.key());
+    tear_down(&mut *ROOM_TIMELINES.current().write().await, &target.key());
     let Some(thread_root_event_id) = thread_root_event_id else {
         return Err(HubError::not_found("The event's thread could not be found"));
     };
@@ -273,7 +281,7 @@ pub async fn open_focused_timeline(target: TimelineTarget<'_>) -> HubResult<Focu
         ..target
     };
     let thread_timeline = rehome_timeline(&room_timeline, thread_target).await;
-    ROOM_TIMELINES.write().await.insert(
+    ROOM_TIMELINES.current().write().await.insert(
         thread_target.key(),
         RoomTimelineEntry::Ready(thread_timeline),
     );
@@ -297,7 +305,8 @@ pub(in crate::client) async fn ensure_timeline(
     let client = current_client().await?;
     let key = target.key();
     let (creation, cancelled) = {
-        let mut timelines = ROOM_TIMELINES.write().await;
+        let room_timelines = ROOM_TIMELINES.current();
+        let mut timelines = room_timelines.write().await;
         match timelines.get(&key) {
             Some(RoomTimelineEntry::Ready(timeline)) if is_bound_to(timeline, &client) => {
                 return Ok(timeline.clone());
@@ -351,7 +360,8 @@ pub(super) async fn settle_creation(
     cancelled: &Arc<CancellationToken>,
     timeline: HubResult<Arc<RoomTimelineState>>,
 ) -> HubResult<Arc<RoomTimelineState>> {
-    let mut timelines = ROOM_TIMELINES.write().await;
+    let room_timelines = ROOM_TIMELINES.current();
+    let mut timelines = room_timelines.write().await;
     match timelines.get(key) {
         Some(RoomTimelineEntry::Ready(existing)) if is_bound_to(existing, client) => {
             Ok(existing.clone())
@@ -421,7 +431,7 @@ pub(super) async fn settled_timeline(
     client: &Arc<Client>,
 ) -> Option<Arc<RoomTimelineState>> {
     loop {
-        let creation = match ROOM_TIMELINES.read().await.get(key) {
+        let creation = match ROOM_TIMELINES.current().read().await.get(key) {
             Some(RoomTimelineEntry::Ready(current))
                 if Arc::ptr_eq(&current.timeline, timeline) && is_bound_to(current, client) =>
             {
@@ -440,7 +450,7 @@ pub(super) async fn settled_timeline(
 
 pub(super) async fn is_current_timeline(key: &str, room_timeline: &Arc<RoomTimelineState>) -> bool {
     matches!(
-        ROOM_TIMELINES.read().await.get(key),
+        ROOM_TIMELINES.current().read().await.get(key),
         Some(RoomTimelineEntry::Ready(current)) if Arc::ptr_eq(current, room_timeline)
     )
 }
@@ -451,7 +461,7 @@ pub(super) async fn is_replaced_timeline(
     key: &str,
     room_timeline: &Arc<RoomTimelineState>,
 ) -> bool {
-    match ROOM_TIMELINES.read().await.get(key) {
+    match ROOM_TIMELINES.current().read().await.get(key) {
         Some(RoomTimelineEntry::Ready(current)) => !Arc::ptr_eq(current, room_timeline),
         Some(RoomTimelineEntry::Creating(_)) => true,
         None => false,
@@ -504,7 +514,7 @@ mod tests {
             panic!("the synced room is missing");
         };
         let left_behind = track_live_timeline_for_test(&room).await;
-        ROOM_TIMELINES.write().await.insert(
+        ROOM_TIMELINES.current().write().await.insert(
             RECORDED_ROOM_ID.to_owned(),
             RoomTimelineEntry::Ready(left_behind),
         );

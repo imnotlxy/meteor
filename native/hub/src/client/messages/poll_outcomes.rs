@@ -22,6 +22,8 @@
 //! cache and the send queue for those, and a poll is only looked up again
 //! when one of them touches it.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use eyeball_im::VectorDiff;
 use matrix_sdk::{
     Room, check_validity_of_replacement_events,
@@ -48,7 +50,6 @@ use matrix_sdk::{
     send_queue::{LocalEcho, LocalEchoContent, RoomSendQueueUpdate},
 };
 use matrix_sdk_ui::timeline::{PollResult, TimelineItem};
-use once_cell::sync::Lazy;
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -153,8 +154,8 @@ struct KnownPoll {
     end_verdicts: HashMap<OwnedEventId, bool>,
 }
 
-static KNOWN_POLLS: Lazy<RwLock<HashMap<OwnedEventId, KnownPoll>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static KNOWN_POLLS: SessionLocal<RwLock<HashMap<OwnedEventId, KnownPoll>>> =
+    SessionLocal::new(|| RwLock::new(HashMap::new()));
 
 /// The poll's content and votes, and whether it is closed, looked up again
 /// when the SDK has seen it end and the event cache has been asked about it.
@@ -169,6 +170,7 @@ pub(in crate::client) fn resolve_poll(
     };
     let Some(relations) = result.end_time.and(poll_event_id).and_then(|event_id| {
         KNOWN_POLLS
+            .current()
             .read()
             .ok()
             .and_then(|known| known.get(event_id).map(|poll| poll.relations.clone()))
@@ -369,7 +371,8 @@ fn polls_touched_by(events: impl IntoIterator<Item = TimelineEvent>) -> HashSet<
     if links.is_empty() {
         return HashSet::new();
     }
-    let Ok(known) = KNOWN_POLLS.read() else {
+    let known_polls = KNOWN_POLLS.current();
+    let Ok(known) = known_polls.read() else {
         return HashSet::new();
     };
     known
@@ -585,7 +588,8 @@ pub(in crate::client) async fn resolve_poll_outcomes<'a>(
     let touched = std::mem::take(&mut watch.touched);
     let changed_polls = ended_polls(changed).collect::<HashMap<_, _>>();
     let to_load = {
-        let Ok(known) = KNOWN_POLLS.read() else {
+        let known_polls = KNOWN_POLLS.current();
+        let Ok(known) = known_polls.read() else {
             return HashSet::new();
         };
         ended_polls(items)
@@ -620,6 +624,7 @@ pub(in crate::client) async fn resolve_poll_outcomes<'a>(
             .await
             && may_end_poll(&own_user_id, &creator, power_levels.as_ref());
         let end_verdicts = KNOWN_POLLS
+            .current()
             .read()
             .ok()
             .and_then(|known| {
@@ -641,7 +646,8 @@ pub(in crate::client) async fn resolve_poll_outcomes<'a>(
     }
 
     let mut changed = HashSet::new();
-    let Ok(mut known) = KNOWN_POLLS.write() else {
+    let known_polls = KNOWN_POLLS.current();
+    let Ok(mut known) = known_polls.write() else {
         return changed;
     };
     for (poll_event_id, poll) in loaded {
@@ -788,8 +794,8 @@ fn original_poll(original: &TimelineEvent) -> Option<UnstablePollStartContentBlo
     }
 }
 
-pub(in crate::client) fn clear_poll_outcomes() {
-    if let Ok(mut known) = KNOWN_POLLS.write() {
+pub(in crate::client) fn clear_poll_outcomes(ended: &Session) {
+    if let Ok(mut known) = KNOWN_POLLS.of(ended).write() {
         known.clear();
     }
 }
@@ -1292,7 +1298,7 @@ mod tests {
         // Once the event cache holds the sent end, it alone keeps the poll
         // closed.
         room.counted_once("$own-end").await;
-        let ended_by_the_cached_end = KNOWN_POLLS.read().is_ok_and(|known| {
+        let ended_by_the_cached_end = KNOWN_POLLS.current().read().is_ok_and(|known| {
             known.get(&owned_event_id!("$poll")).is_some_and(|poll| {
                 poll.relations.end_time.is_some() && !poll.relations.own_end_pending
             })
@@ -1302,7 +1308,7 @@ mod tests {
     }
 
     fn is_related_to_known_poll(event_id: &OwnedEventId) -> bool {
-        KNOWN_POLLS.read().is_ok_and(|known| {
+        KNOWN_POLLS.current().read().is_ok_and(|known| {
             known
                 .get(&owned_event_id!("$poll"))
                 .is_some_and(|poll| poll.related_event_ids.contains(event_id))
@@ -1337,7 +1343,7 @@ mod tests {
 
     #[test]
     fn only_events_about_a_known_poll_touch_it() {
-        if let Ok(mut known) = KNOWN_POLLS.write() {
+        if let Ok(mut known) = KNOWN_POLLS.current().write() {
             known.insert(
                 owned_event_id!("$poll"),
                 KnownPoll {

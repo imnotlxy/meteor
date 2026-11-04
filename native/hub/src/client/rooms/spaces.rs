@@ -3,6 +3,8 @@
 //! them, joining children and leaving a space together with its rooms.
 
 use super::lookup::{known_room, parse_room_id};
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::client::{
     rooms::creation::{avatar_mime, directory_visibility, normalize_alias_localpart, room_preset},
     rooms::discovery::is_join_refusal,
@@ -42,7 +44,6 @@ use matrix_sdk::{
 use matrix_sdk_ui::spaces::{
     SpaceRoom, SpaceRoomList, SpaceService, room_list::SpaceRoomListPaginationState,
 };
-use once_cell::sync::Lazy;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -62,9 +63,10 @@ struct OpenSpaceRoomList {
     open_count: usize,
 }
 
-static SPACE_SERVICE: Lazy<Mutex<Option<ClientSpaceService>>> = Lazy::new(|| Mutex::new(None));
-static SPACE_ROOM_LISTS: Lazy<Mutex<HashMap<String, OpenSpaceRoomList>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+static SPACE_SERVICE: SessionLocal<Mutex<Option<ClientSpaceService>>> =
+    SessionLocal::new(|| Mutex::new(None));
+static SPACE_ROOM_LISTS: SessionLocal<Mutex<HashMap<String, OpenSpaceRoomList>>> =
+    SessionLocal::new(|| Mutex::new(HashMap::new()));
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -73,14 +75,15 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 async fn space_service(client: &Arc<Client>) -> Arc<SpaceService> {
-    if let Some(cached) = lock(&SPACE_SERVICE).as_ref()
+    if let Some(cached) = lock(&SPACE_SERVICE.current()).as_ref()
         && Arc::ptr_eq(&cached.client, client)
     {
         return cached.service.clone();
     }
 
     let service = Arc::new(SpaceService::new(client.as_ref().clone()).await);
-    let mut cached = lock(&SPACE_SERVICE);
+    let space_service = SPACE_SERVICE.current();
+    let mut cached = lock(&space_service);
     match cached.as_ref() {
         Some(existing) if Arc::ptr_eq(&existing.client, client) => existing.service.clone(),
         _ => {
@@ -94,9 +97,9 @@ async fn space_service(client: &Arc<Client>) -> Arc<SpaceService> {
 }
 
 /// Drops the space service and every open space room list, e.g. on logout.
-pub(in crate::client) fn clear_space_state() {
-    lock(&SPACE_SERVICE).take();
-    for (_, open_list) in lock(&SPACE_ROOM_LISTS).drain() {
+pub(in crate::client) fn clear_space_state(ended: &Session) {
+    lock(&SPACE_SERVICE.of(ended)).take();
+    for (_, open_list) in lock(&SPACE_ROOM_LISTS.of(ended)).drain() {
         open_list.watcher.cancel();
     }
 }
@@ -140,7 +143,8 @@ pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData
     );
     let watcher = CancellationToken::new();
     let list = {
-        let mut open_lists = lock(&SPACE_ROOM_LISTS);
+        let space_room_lists = SPACE_ROOM_LISTS.current();
+        let mut open_lists = lock(&space_room_lists);
         if let Some(existing) = open_lists.get_mut(space_id) {
             existing.open_count += 1;
             existing.list.clone()
@@ -174,14 +178,16 @@ pub async fn open_space_room_list(space_id: &str) -> HubResult<SpaceRoomListData
 }
 
 fn retain_open_list(space_id: &str) -> Option<Arc<SpaceRoomList>> {
-    let mut open_lists = lock(&SPACE_ROOM_LISTS);
+    let space_room_lists = SPACE_ROOM_LISTS.current();
+    let mut open_lists = lock(&space_room_lists);
     let open_list = open_lists.get_mut(space_id)?;
     open_list.open_count += 1;
     Some(open_list.list.clone())
 }
 
 fn open_list(space_id: &str) -> HubResult<Arc<SpaceRoomList>> {
-    let open_lists = lock(&SPACE_ROOM_LISTS);
+    let space_room_lists = SPACE_ROOM_LISTS.current();
+    let open_lists = lock(&space_room_lists);
     check_issuing_session()?;
     open_lists
         .get(space_id)
@@ -190,7 +196,8 @@ fn open_list(space_id: &str) -> HubResult<Arc<SpaceRoomList>> {
 }
 
 pub fn close_space_room_list(space_id: &str) {
-    let mut open_lists = lock(&SPACE_ROOM_LISTS);
+    let space_room_lists = SPACE_ROOM_LISTS.current();
+    let mut open_lists = lock(&space_room_lists);
     if check_issuing_session().is_err() {
         return;
     }
@@ -497,7 +504,7 @@ fn own_server(client: &Client) -> HubResult<Vec<OwnedServerName>> {
 /// children.
 async fn refresh_space_after_change(client: &Arc<Client>, space_id: &str) {
     if let Ok(tasks) = command_tasks()
-        && let Some(list) = lock(&SPACE_ROOM_LISTS)
+        && let Some(list) = lock(&SPACE_ROOM_LISTS.current())
             .get(space_id)
             .map(|open_list| open_list.list.clone())
     {
@@ -716,7 +723,7 @@ mod tests {
         assert!(tasks.running_tasks() > 0);
         stop_running_sync().await;
         assert_eq!(tasks.running_tasks(), 0);
-        clear_space_state();
+        clear_space_state(&crate::client::session::registry::current());
         replace_client_for_tests(None).await;
     }
 

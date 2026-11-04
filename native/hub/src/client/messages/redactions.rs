@@ -6,6 +6,8 @@
 //! projection and remembered by event id, which lets the synchronous
 //! projection describe the deletion.
 
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::dto::ChatRedactionData;
 use futures_util::future::join_all;
 use matrix_sdk::{
@@ -13,7 +15,6 @@ use matrix_sdk::{
     ruma::{EventId, OwnedEventId, OwnedUserId, UserId},
 };
 use matrix_sdk_ui::timeline::{EventTimelineItem, TimelineItem};
-use once_cell::sync::Lazy;
 use std::{
     collections::{HashMap, HashSet},
     sync::RwLock,
@@ -52,8 +53,8 @@ fn retry_delay(attempts: u32) -> Duration {
         .min(MAX_RETRY_DELAY)
 }
 
-static REDACTIONS_BY_EVENT_ID: Lazy<RwLock<HashMap<OwnedEventId, Entry>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static REDACTIONS_BY_EVENT_ID: SessionLocal<RwLock<HashMap<OwnedEventId, Entry>>> =
+    SessionLocal::new(|| RwLock::new(HashMap::new()));
 
 /// The sender and reason of the redaction in an event's
 /// `unsigned.redacted_because`.
@@ -78,7 +79,12 @@ pub(in crate::client) fn chat_redaction(
     own_user_id: &UserId,
 ) -> ChatRedactionData {
     let redaction = event.event_id().and_then(|event_id| {
-        match REDACTIONS_BY_EVENT_ID.read().ok()?.get(event_id)? {
+        match REDACTIONS_BY_EVENT_ID
+            .current()
+            .read()
+            .ok()?
+            .get(event_id)?
+        {
             Entry::Known(redaction) => Some(redaction.clone()),
             Entry::Failed { .. } => None,
         }
@@ -119,7 +125,8 @@ fn pending_redactions<'a>(
         to_load: Vec::new(),
         known: Vec::new(),
     };
-    let Ok(by_event_id) = REDACTIONS_BY_EVENT_ID.read() else {
+    let redactions_by_event_id = REDACTIONS_BY_EVENT_ID.current();
+    let Ok(by_event_id) = redactions_by_event_id.read() else {
         return pending;
     };
     let mut seen = HashSet::new();
@@ -186,7 +193,8 @@ pub(in crate::client) async fn resolve_redactions<'a>(
     let name_of = |user_id: &UserId| names.get(user_id).cloned().flatten();
 
     let mut changed = HashSet::new();
-    let Ok(mut by_event_id) = REDACTIONS_BY_EVENT_ID.write() else {
+    let redactions_by_event_id = REDACTIONS_BY_EVENT_ID.current();
+    let Ok(mut by_event_id) = redactions_by_event_id.write() else {
         return changed;
     };
     for ((event, attempts), loaded) in to_load.iter().zip(loaded) {
@@ -276,8 +284,8 @@ async fn load_redacted_because(
     Ok(redacted_because_from_event_json(&json))
 }
 
-pub(in crate::client) fn clear_redactions() {
-    if let Ok(mut by_event_id) = REDACTIONS_BY_EVENT_ID.write() {
+pub(in crate::client) fn clear_redactions(ended: &Session) {
+    if let Ok(mut by_event_id) = REDACTIONS_BY_EVENT_ID.of(ended).write() {
         by_event_id.clear();
     }
 }

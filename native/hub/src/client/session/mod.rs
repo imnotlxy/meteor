@@ -2,6 +2,7 @@
 
 pub(super) mod lifecycle;
 pub(super) mod push;
+pub(super) mod registry;
 #[cfg(test)]
 pub(super) mod stale_session_tests;
 pub(super) mod sync;

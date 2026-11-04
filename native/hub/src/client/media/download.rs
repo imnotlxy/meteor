@@ -225,6 +225,8 @@ async fn download(
 /// save keeps writing until it notices, then removes what it wrote; a retry
 /// that started writing the same file meanwhile would lose it.
 fn destination_lock(destination: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    // Process-wide: the destination is a file on this device, whichever
+    // account saves to it.
     static LOCKS: Lazy<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
         Lazy::new(Mutex::default);
     let mut locks = LOCKS

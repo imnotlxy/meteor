@@ -14,7 +14,8 @@ use std::{
 };
 
 /// Set from Dart's settings before a session is restored, and again
-/// whenever the user flips the switch.
+/// whenever the user flips the switch. A device setting, not an account's,
+/// so it stays process-wide.
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 /// Dart's settings file in the app data directory, see `AppSettingsController`.

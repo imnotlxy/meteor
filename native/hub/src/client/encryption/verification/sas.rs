@@ -25,10 +25,9 @@
 //! snapshot until the UI dismisses them, so their outcome cannot be missed.
 
 use crate::client::session::lifecycle::own_user_id;
-use std::sync::{
-    Mutex, MutexGuard,
-    atomic::{AtomicU64, Ordering},
-};
+use crate::client::session::registry::Session;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::{Stream, StreamExt};
 use matrix_sdk::{
@@ -49,7 +48,6 @@ use matrix_sdk::{
         },
     },
 };
-use once_cell::sync::Lazy;
 
 use super::{current_client, emit_verification_status};
 use crate::client::{
@@ -123,18 +121,17 @@ impl FlowTable {
     }
 }
 
-static FLOWS: Lazy<Mutex<FlowTable>> = Lazy::new(|| {
-    Mutex::new(FlowTable {
+static FLOWS: SessionLocal<parking_lot::Mutex<FlowTable>> = SessionLocal::new(|| {
+    parking_lot::Mutex::new(FlowTable {
         session: current_session(),
         flows: Vec::new(),
     })
 });
+/// Process-wide: flow ids Dart holds must not repeat across sessions.
 static NEXT_FLOW_ID: AtomicU64 = AtomicU64::new(0);
 
-fn flow_table() -> MutexGuard<'static, FlowTable> {
-    FLOWS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn flow_table() -> SessionGuard<FlowTable> {
+    FLOWS.current().lock_arc()
 }
 
 fn find_flow(user_id: &str, flow_id: &str) -> Option<Flow> {
@@ -161,8 +158,8 @@ fn update_flow(id: u64, update: impl FnOnce(&mut Flow)) -> bool {
 
 /// Runs once the ended session has been replaced, so no write made for it
 /// can land afterwards.
-pub(super) fn clear_sas_flows() {
-    flow_table().reset(current_session());
+pub(super) fn clear_sas_flows(ended: &Session) {
+    FLOWS.of(ended).lock().reset(current_session());
 }
 
 /// The session the running command was issued in, read before it awaits
@@ -378,10 +375,11 @@ async fn drive_flow(id: u64, request: VerificationRequest) {
     }
 }
 
-/// Counts the flow tasks running, so tests can wait for them to stop.
+/// Counts the flow tasks running, so tests can wait for them to stop. Counts
+/// the tasks of every session, since tests wait for those of an ended one.
 #[cfg(test)]
-pub(super) static RUNNING_FLOW_TASKS: Lazy<tokio::sync::watch::Sender<usize>> =
-    Lazy::new(|| tokio::sync::watch::Sender::new(0));
+pub(super) static RUNNING_FLOW_TASKS: std::sync::LazyLock<tokio::sync::watch::Sender<usize>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));
 
 #[cfg(test)]
 struct RunningFlowTask;

@@ -21,6 +21,7 @@ use crate::client::session::lifecycle::{
     check_issuing_session, check_session, current_client, current_session, issuing_session,
     run_in_session,
 };
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::session::sync::command_tasks;
 use crate::client::session::tasks::SessionTasks;
 use crate::error::HubResult;
@@ -29,10 +30,9 @@ use matrix_sdk::{
     Client,
     ruma::{events::AnyGlobalAccountDataEvent, serde::Raw},
 };
-use once_cell::sync::Lazy;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const RECENT_EMOJI: &str = "m.recent_emoji";
 const LEGACY_RECENT_EMOJI: &str = "io.element.recent_emoji";
@@ -93,12 +93,11 @@ struct PendingRecentEmoji {
     is_writing: bool,
 }
 
-static PENDING_RECENT_EMOJI: Lazy<Mutex<PendingRecentEmoji>> = Lazy::new(Mutex::default);
+static PENDING_RECENT_EMOJI: SessionLocal<parking_lot::Mutex<PendingRecentEmoji>> =
+    SessionLocal::new(parking_lot::Mutex::default);
 
-fn lock_pending() -> std::sync::MutexGuard<'static, PendingRecentEmoji> {
-    PENDING_RECENT_EMOJI
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn lock_pending() -> SessionGuard<PendingRecentEmoji> {
+    PENDING_RECENT_EMOJI.current().lock_arc()
 }
 
 /// Runs as a task of `session`, which ending the session drops.
@@ -124,7 +123,7 @@ async fn write_pending_recent_emoji(session: u64) {
 
 pub(in crate::client) async fn write_recent_emoji(session: u64, uses: &[String]) -> HubResult<()> {
     let client = current_client().await?;
-    let _edit = ACCOUNT_DATA_EDIT.lock().await;
+    let _edit = ACCOUNT_DATA_EDIT.current().lock_owned().await;
     check_session(Some(session))?;
     let mut stable = fetched_account_data(&client, RECENT_EMOJI).await?;
     let mut legacy = fetched_account_data_if_any(&client, LEGACY_RECENT_EMOJI).await?;

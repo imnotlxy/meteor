@@ -10,6 +10,8 @@
 //! while it cannot be reached.
 
 use crate::client::rooms::left_elsewhere::endpoint_unsupported;
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
@@ -54,20 +56,21 @@ pub(in crate::client) struct Answer {
     pub unknown: Vec<OwnedRoomId>,
 }
 
-static CONNECTION: Mutex<Option<Arc<PackConnection>>> = Mutex::new(None);
+static CONNECTION: SessionLocal<Mutex<Option<Arc<PackConnection>>>> =
+    SessionLocal::new(|| Mutex::new(None));
 
 /// The current session's connection. A command must check that its session
 /// is still current after taking it.
 pub(in crate::client) fn pack_connection() -> Arc<PackConnection> {
-    lock(&CONNECTION)
+    lock(&CONNECTION.current())
         .get_or_insert_with(|| Arc::new(PackConnection::default()))
         .clone()
 }
 
 /// The next session starts without the ended one's packs, and its requests
 /// never wait for the ended one's.
-pub(in crate::client) fn forget_pack_connection() {
-    lock(&CONNECTION).take();
+pub(in crate::client) fn forget_pack_connection(ended: &Session) {
+    lock(&CONNECTION.of(ended)).take();
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -546,7 +549,7 @@ mod tests {
         let mut hanging = pending(&ended, all_of(room), &sends);
         let _ = (&mut hanging.sent).await;
 
-        forget_pack_connection();
+        forget_pack_connection(&crate::client::session::registry::current());
         let next = pack_connection();
         let answer = answered(&next, all_of(room), Ok(fetched(room, &[("dogs", "dog")]))).await;
 

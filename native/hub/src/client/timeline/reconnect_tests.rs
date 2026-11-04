@@ -605,8 +605,8 @@ async fn signing_out_while_the_history_loads_back_publishes_nothing() {
     server.answer_messages(Messages::Delay(None, SLOW));
     server.reconnect().await;
     server.wait_for_gap_request(1).await;
-    replace_client_for_tests(None).await;
-    clear_room_timelines().await;
+    let ended = replace_client_for_tests(None).await;
+    clear_room_timelines(&ended).await;
     tokio::time::sleep(SLOW * 2).await;
 
     let published = snapshot::current(ROOM).is_some();
@@ -893,8 +893,8 @@ async fn signing_out_while_a_timeline_is_created_ends_the_commands_waiting_for_i
     .await;
     let waiting = tokio::spawn(run_in_session(session, ensure_timeline(focused)));
     tokio::task::yield_now().await;
-    replace_client_for_tests(None).await;
-    clear_room_timelines().await;
+    let ended = replace_client_for_tests(None).await;
+    clear_room_timelines(&ended).await;
 
     let creating = creating.await;
     let waiting = waiting.await;

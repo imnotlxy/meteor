@@ -1609,6 +1609,7 @@ dependencies = [
  "matrix-sdk-ui",
  "mime",
  "once_cell",
+ "parking_lot",
  "serde",
  "serde_json",
  "sha2",

@@ -16,6 +16,7 @@ use crate::client::{
     rooms::list::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     rooms::notification_modes::{clear_notification_settings, start_notification_settings},
     rooms::spaces::clear_space_state,
+    session::registry::{self, PendingOAuthLogin, Session},
     session::sync::{
         emit_current_sync_state, ensure_sliding_sync_supported, start_running_sync,
         start_sync_service, stop_running_sync,
@@ -38,7 +39,7 @@ use matrix_sdk::{
         AuthSession,
         matrix::MatrixSession,
         oauth::{
-            ClientId, ClientRegistrationData, CsrfToken, OAuthSession, UserSession,
+            ClientId, ClientRegistrationData, OAuthSession, UserSession,
             registration::{ApplicationType, ClientMetadata, Localized, OAuthGrantType},
         },
     },
@@ -67,25 +68,19 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     spawn,
-    sync::{Mutex, RwLock},
+    sync::Mutex,
 };
 use tokio_util::sync::CancellationToken;
 
-static CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
 /// Held by every switch of the main session (login, restore and every way of
-/// ending a session), which replace `CLIENT` and delete or create the store.
+/// ending a session), which replace the current session and delete or create
+/// the store.
 /// Run one at a time, none of them can tear down or overwrite a session that
 /// another one just installed.
 static SESSION_SWITCH: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
-/// Changes with every write to [`CLIENT`], under its write lock, so that a
-/// command can tell that the session it was issued in has been replaced.
-static SESSION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SESSION_TEMPORARY_FILES: AtomicU64 = AtomicU64::new(0);
+/// Process-wide: where every account's data lives, set once by Dart.
 static APP_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
-static PENDING_OAUTH_CLIENT: Lazy<RwLock<Option<Arc<Client>>>> = Lazy::new(|| RwLock::new(None));
-static PENDING_OAUTH_STATE: Lazy<RwLock<Option<CsrfToken>>> = Lazy::new(|| RwLock::new(None));
-static OAUTH_CANCEL_TOKEN: Lazy<RwLock<Option<CancellationToken>>> =
-    Lazy::new(|| RwLock::new(None));
 const APP_NAME: &str = "meteor";
 const SESSION_FILE: &str = "meteor_session.json";
 const SESSION_LOCK_FILE: &str = "meteor_session.lock";
@@ -189,7 +184,7 @@ pub async fn configure_app_data_dir(path: String) {
     if APP_DATA_DIR.set(PathBuf::from(path)).is_err() {
         // Flutter hot restart: the runtime and client survived, only Dart
         // state was lost, so just report the current session state.
-        let restored = CLIENT.read().await.is_some();
+        let restored = registry::current().client().is_some();
         events::session_restored(restored);
         if restored {
             emit_current_sync_state();
@@ -726,21 +721,16 @@ async fn forget_local_session_at(dir: PathBuf) {
 /// switch of the main session goes through here, so a login, a restore and a
 /// sign-out all leave the same state behind. Returns the session it starts.
 async fn clear_per_account_state(next: Option<Arc<Client>>) -> u64 {
-    let (ended, session) = {
-        let mut slot = CLIENT.write().await;
-        let ended = slot.clone();
-        replace_client(&mut slot, next);
-        (ended, current_session())
-    };
+    let (ended, started) = replace_client(next);
     // Only after the replacement, so that work of the ended session either
     // wrote before and is cleared here, or sees that its session ended.
-    forget_ended_sessions();
-    clear_room_timelines().await;
-    clear_space_state();
-    clear_verification_state().await;
-    clear_notification_settings().await;
-    close_ended_stores(ended).await;
-    session
+    forget_ended_sessions(&ended);
+    clear_room_timelines(&ended).await;
+    clear_space_state(&ended);
+    clear_verification_state(&ended).await;
+    clear_notification_settings(&ended).await;
+    close_ended_stores(ended.client().cloned()).await;
+    started.id()
 }
 
 pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
@@ -1034,7 +1024,7 @@ async fn sign_out_at<Revoke, Revoking>(
     Revoking: Future<Output = Result<(), String>>,
 {
     let _switch = SESSION_SWITCH.lock().await;
-    let current = CLIENT.read().await.clone();
+    let current = registry::current().client().cloned();
     let still_current = match (&session, &current) {
         (Some(session), Some(current)) => Arc::ptr_eq(session, current),
         (None, None) => true,
@@ -1081,10 +1071,8 @@ async fn end_rejected_session_at(dir: PathBuf, client: Arc<Client>) {
 /// [`TokenAdoption::Adopted`].
 async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>) -> TokenAdoption {
     let _switch = SESSION_SWITCH.lock().await;
-    let still_current = CLIENT
-        .read()
-        .await
-        .as_ref()
+    let still_current = registry::current()
+        .client()
         .is_some_and(|current| Arc::ptr_eq(current, client));
     if !still_current {
         return TokenAdoption::Adopted;
@@ -1299,20 +1287,12 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     let auth_url = auth_data.url.to_string();
     let state = auth_data.state;
 
-    {
-        let mut pending = PENDING_OAUTH_CLIENT.write().await;
-        *pending = Some(client.clone());
-    }
-    {
-        let mut state_guard = PENDING_OAUTH_STATE.write().await;
-        *state_guard = Some(state.clone());
-    }
-
     let cancel = CancellationToken::new();
-    {
-        let mut cancel_guard = OAUTH_CANCEL_TOKEN.write().await;
-        *cancel_guard = Some(cancel.clone());
-    }
+    registry::set_pending_oauth(PendingOAuthLogin {
+        client: client.clone(),
+        state,
+        cancel: cancel.clone(),
+    });
 
     if let Some(listener) = listener {
         let redirect_base = redirect_uri.to_string();
@@ -1450,12 +1430,7 @@ fn not_persisted(error: String) -> HubError {
 }
 
 pub async fn oauth_complete_from_redirect(redirect_url: String) {
-    let client = {
-        let pending = PENDING_OAUTH_CLIENT.read().await;
-        pending.as_ref().cloned()
-    };
-
-    let Some(client) = client else {
+    let Some(client) = registry::pending_oauth_client() else {
         complete_oauth_login_failed(HubError::invalid("No pending OAuth login to complete")).await;
         return;
     };
@@ -1472,40 +1447,14 @@ pub async fn oauth_complete_from_redirect(redirect_url: String) {
 }
 
 pub async fn oauth_abort_login() {
-    let state = {
-        let mut state_guard = PENDING_OAUTH_STATE.write().await;
-        state_guard.take()
-    };
-    if let Some(state) = state {
-        let client = {
-            let pending = PENDING_OAUTH_CLIENT.read().await;
-            pending.as_ref().cloned()
-        };
-        if let Some(client) = client {
-            let _ = client.oauth().abort_login(&state).await;
-        }
+    if let Some(pending) = registry::take_pending_oauth() {
+        let _ = pending.client.oauth().abort_login(&pending.state).await;
+        pending.cancel.cancel();
     }
-
-    if let Some(token) = OAUTH_CANCEL_TOKEN.read().await.as_ref() {
-        token.cancel();
-    }
-
-    clear_pending_oauth_state().await;
 }
 
 async fn clear_pending_oauth_state() {
-    {
-        let mut pending = PENDING_OAUTH_CLIENT.write().await;
-        *pending = None;
-    }
-    {
-        let mut state_guard = PENDING_OAUTH_STATE.write().await;
-        *state_guard = None;
-    }
-    {
-        let mut cancel_guard = OAUTH_CANCEL_TOKEN.write().await;
-        *cancel_guard = None;
-    }
+    registry::take_pending_oauth();
 }
 
 async fn start_sync(client: Arc<Client>) -> HubResult<()> {
@@ -1619,28 +1568,29 @@ fn spawn_ignored_users_listener(client: Arc<Client>, tasks: &SessionTasks) {
 /// hub runtime (e.g. the push notification fetcher called from a background
 /// isolate). `None` also when the lock is momentarily held for writing.
 pub(in crate::client) fn running_client() -> Option<Arc<Client>> {
-    CLIENT.try_read().ok()?.as_ref().cloned()
+    registry::current().client().cloned()
 }
 
 /// Drops the state that work of an ended session can still be writing,
 /// such as lookups and transfers it started. Runs only once the session has
 /// been replaced, so that such work either wrote before and is cleared here,
 /// or sees that its session ended and drops what it would have written.
-fn forget_ended_sessions() {
-    crate::client::media::transfers::reset_for_new_session(current_session());
-    crate::client::image_packs::room_requests::forget_pack_connection();
-    clear_presence_state();
-    clear_pending_media_spoilers();
-    crate::client::timeline::read_receipt_retries::clear_failed_read_receipts();
+fn forget_ended_sessions(ended: &Session) {
+    crate::client::media::transfers::reset_for_new_session(ended, current_session());
+    crate::client::image_packs::room_requests::forget_pack_connection(ended);
+    clear_presence_state(ended);
+    clear_pending_media_spoilers(ended);
+    crate::client::timeline::read_receipt_retries::clear_failed_read_receipts(ended);
 }
 
-fn replace_client(slot: &mut Option<Arc<Client>>, client: Option<Arc<Client>>) {
-    *slot = client;
-    let replaced = SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
-    crate::client::media::cache::void_media_leases_of_ended_sessions(replaced + 1);
+/// Starts a new session for `client`, returning the ended and the started one.
+fn replace_client(client: Option<Arc<Client>>) -> (Arc<Session>, Arc<Session>) {
+    let (ended, started) = registry::replace(client);
+    crate::client::media::cache::void_media_leases_of_ended_sessions(started.id());
     // The command that switches the session goes on to work in the new one,
     // e.g. a login that loads the account it just signed in to.
-    let _ = ISSUING_SESSION.try_with(|session| session.set(replaced + 1));
+    let _ = ISSUING_SESSION.try_with(|session| session.set(started.id()));
+    (ended, started)
 }
 
 tokio::task_local! {
@@ -1650,25 +1600,26 @@ tokio::task_local! {
 /// The session commands issued right now belong to. Read it synchronously
 /// where the command is issued, not once it runs.
 pub fn current_session() -> u64 {
-    SESSION_GENERATION.load(Ordering::SeqCst)
+    registry::current().id()
 }
 
 /// Stands in for a login or logout replacing the session, for tests of
 /// commands that must not outlive the session they were issued in.
 #[cfg(test)]
 pub(in crate::client) fn replace_session_for_tests() {
-    SESSION_GENERATION.fetch_add(1, Ordering::SeqCst);
+    registry::renumber_for_tests();
 }
 
-/// Tests that install a main session share the global `CLIENT`.
+/// Tests that install a main session share the registry's current session.
 #[cfg(test)]
 pub(crate) static MAIN_SESSION_TESTS: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 /// Installs `client` as the main client like a login or logout does, without
-/// touching any store. Hold [`MAIN_SESSION_TESTS`] while it is installed.
+/// touching any store, and returns the session it ended, which is left to
+/// the test to tear down. Hold [`MAIN_SESSION_TESTS`] while it is installed.
 #[cfg(test)]
-pub(crate) async fn replace_client_for_tests(client: Option<Arc<Client>>) {
-    replace_client(&mut *CLIENT.write().await, client);
+pub(crate) async fn replace_client_for_tests(client: Option<Arc<Client>>) -> Arc<Session> {
+    replace_client(client).0
 }
 
 /// Runs `command` as issued in `session`, which binds every
@@ -1744,7 +1695,7 @@ pub(in crate::client) fn check_issuing_session() -> HubResult<()> {
 /// started it, such as a download several commands wait for: fails once
 /// `session` has been replaced. `None` is bound to no session.
 pub(in crate::client) fn check_session(session: Option<u64>) -> HubResult<()> {
-    ensure_session_is(SESSION_GENERATION.load(Ordering::SeqCst), session).map_err(HubError::from)
+    ensure_session_is(current_session(), session).map_err(HubError::from)
 }
 
 /// The main client, as seen by the session the running command was issued
@@ -1753,21 +1704,17 @@ pub(in crate::client) fn check_session(session: Option<u64>) -> HubResult<()> {
 /// as another. The only way commands reach the client; outside commands it is
 /// simply the current one.
 pub(in crate::client) async fn current_client() -> HubResult<Arc<Client>> {
-    let client_guard = CLIENT.read().await;
-    client_of_session(
-        &client_guard,
-        SESSION_GENERATION.load(Ordering::SeqCst),
-        issuing_session(),
-    )
-    .map_err(HubError::from)
+    let current = registry::current();
+    client_of_session(&current.client().cloned(), current.id(), issuing_session())
+        .map_err(HubError::from)
 }
 
 /// The slot as seen by the running command, `None` when signed out. Fails
 /// like [`current_client`] once the command's session has been replaced.
 async fn issuing_session_slot() -> Result<Option<Arc<Client>>, ClientUnavailable> {
-    let client_guard = CLIENT.read().await;
-    ensure_session_is(SESSION_GENERATION.load(Ordering::SeqCst), issuing_session())?;
-    Ok(client_guard.clone())
+    let current = registry::current();
+    ensure_session_is(current.id(), issuing_session())?;
+    Ok(current.client().cloned())
 }
 
 /// Clients share no identity to compare, but every login gets its own device.
@@ -1784,14 +1731,15 @@ mod token_conflict_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        CLIENT, ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
+        ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, ISSUING_SESSION, MAIN_SESSION_TESTS,
         SESSION_FILE, SESSION_SWITCH, SessionValidity, classify_build_error,
         classify_restore_error, client_of_session, configure_app_data_dir, current_session,
         install_client, install_session_persistence_at, login, logout, main_app_client_builder,
         password_login, platform_name, remove_orphaned_store_at, replace_client,
-        replace_client_for_tests, run_in_session, sign_out_at, teardown_local_session_at,
-        validate_login_username,
+        replace_client_for_tests, replace_session_for_tests, run_in_session, sign_out_at,
+        teardown_local_session_at, validate_login_username,
     };
+    use crate::client::session::registry;
     use crate::client::{
         rooms::notification_modes::{
             notification_settings_installed_for_tests, start_notification_settings,
@@ -1930,8 +1878,7 @@ mod tests {
     #[tokio::test]
     async fn commands_carry_the_session_they_were_issued_in() {
         let issued = current_session();
-        let mut slot = None;
-        replace_client(&mut slot, None);
+        replace_session_for_tests();
         assert!(current_session() > issued);
         let seen = run_in_session(issued, async {
             tokio::task::yield_now().await;
@@ -2049,7 +1996,7 @@ mod tests {
         let client = signed_in_client(&dir, "leaving").await;
         let written = std::fs::write(dir.join(SESSION_FILE), "{}");
         assert!(written.is_ok(), "{written:?}");
-        replace_client(&mut *CLIENT.write().await, Some(client.clone()));
+        replace_client(Some(client.clone()));
         let signed_in_session = current_session();
 
         let remote_logout_attempted = Arc::new(AtomicBool::new(false));
@@ -2069,7 +2016,7 @@ mod tests {
         let store_left = store.exists() || dir.join(DOOMED_DATA_DIR).exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(remote_logout_attempted.load(Ordering::SeqCst));
-        assert!(CLIENT.read().await.is_none());
+        assert!(registry::current().client().is_none());
         assert!(current_session() > signed_in_session);
         assert!(!session_file_left);
         assert!(!store_left);
@@ -2091,7 +2038,7 @@ mod tests {
         let leaving = signed_in_client(&dir, "leaving").await;
         let written = std::fs::write(dir.join(SESSION_FILE), "{}");
         assert!(written.is_ok(), "{written:?}");
-        replace_client(&mut *CLIENT.write().await, Some(leaving.clone()));
+        replace_client(Some(leaving.clone()));
 
         let remote_logout_started = Arc::new(Notify::new());
         let homeserver_answers = Arc::new(Notify::new());
@@ -2134,7 +2081,7 @@ mod tests {
                 let stored = std::fs::create_dir_all(dir.join(DATA_DIR))
                     .and_then(|()| std::fs::write(dir.join(SESSION_FILE), "{}"));
                 assert!(stored.is_ok(), "{stored:?}");
-                replace_client(&mut *CLIENT.write().await, Some(next));
+                replace_client(Some(next));
             })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -2143,12 +2090,8 @@ mod tests {
             assert!(task.await.is_ok());
         }
 
-        let installed = {
-            let mut client_guard = CLIENT.write().await;
-            let installed = client_guard.clone();
-            replace_client(&mut client_guard, None);
-            installed
-        };
+        let (ended, _) = replace_client(None);
+        let installed = ended.client().cloned();
         let session_file_left = dir.join(SESSION_FILE).exists();
         let store_left = dir.join(DATA_DIR).exists();
         let _ = std::fs::remove_dir_all(&dir);
@@ -2344,10 +2287,8 @@ mod tests {
             "tpl1-pass".to_owned(),
         )
         .await;
-        let user_id = CLIENT
-            .read()
-            .await
-            .as_ref()
+        let user_id = registry::current()
+            .client()
             .and_then(|client| client.user_id().map(|user_id| user_id.to_string()));
         logout().await;
         let wrong_password =

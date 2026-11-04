@@ -9,14 +9,15 @@
 //! lets the other process refresh while its request is under way.
 
 use super::{
-    CLIENT, MAIN_PROCESS_LOCK_HOLDER, MAIN_SESSION_TESTS, SESSION_FILE, SESSION_LOCK_FILE,
-    SESSION_SWITCH, StoredAuthSession, StoredSession, TokenAdoption, adopt_other_stored_tokens_at,
+    MAIN_PROCESS_LOCK_HOLDER, MAIN_SESSION_TESTS, SESSION_FILE, SESSION_LOCK_FILE, SESSION_SWITCH,
+    StoredAuthSession, StoredSession, TokenAdoption, adopt_other_stored_tokens_at,
     end_rejected_session_at, ensure_data_path_at, install_session_persistence_at,
     lock_session_file_at, main_app_client_builder, persist_client_session_at,
     read_stored_session_at, replaced_tokens_after_writing, restore_stored_session_at,
     stored_to_auth_session, teardown_local_session_at, with_standalone_client,
     write_stored_session_at,
 };
+use crate::client::session::registry;
 use matrix_sdk::{
     Client, SessionMeta, SessionTokens,
     authentication::{matrix::MatrixSession, oauth::UserSession},
@@ -903,7 +904,7 @@ async fn run_stored_session(dir: &Path) {
     loop {
         let client = {
             let _switch = SESSION_SWITCH.lock().await;
-            CLIENT.read().await.clone()
+            registry::current().client().cloned()
         };
         let Some(client) = client else {
             return;
@@ -916,7 +917,7 @@ async fn run_stored_session(dir: &Path) {
 }
 
 async fn current_session_tokens() -> Option<SessionTokens> {
-    CLIENT.read().await.as_ref()?.session_tokens()
+    registry::current().client()?.session_tokens()
 }
 
 #[tokio::test]
@@ -968,7 +969,7 @@ async fn a_revoked_session_still_ends_after_trying_the_replaced_tokens() {
     );
 
     run_stored_session(&dir).await;
-    let still_running = CLIENT.read().await.is_some();
+    let still_running = registry::current().client().is_some();
     let session_file_left = dir.join(SESSION_FILE).exists();
     teardown_local_session_at(dir.clone()).await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -1001,12 +1002,12 @@ async fn a_failed_fallback_write_leaves_the_session_on_disk() {
         let _switch = SESSION_SWITCH.lock().await;
         restore_stored_session_at(dir.clone()).await;
     }
-    let Some(client) = CLIENT.read().await.clone() else {
+    let Some(client) = registry::current().client().cloned() else {
         panic!("the session did not start");
     };
 
     end_rejected_session_at(dir.clone(), client).await;
-    let still_running = CLIENT.read().await.is_some();
+    let still_running = registry::current().client().is_some();
     let after = stored_tokens(&dir);
     let store_left = dir.join("data").is_dir();
     let writable = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));

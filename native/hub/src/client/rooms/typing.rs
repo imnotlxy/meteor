@@ -16,6 +16,8 @@
 
 use super::lookup::joined_room;
 use crate::client::session::lifecycle::current_client;
+use crate::client::session::registry::Session;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
 use crate::client::session::tasks::SessionTasks;
 use crate::dto::{TypingUserData, TypingUsersData};
 use crate::error::{HubError, HubResult};
@@ -31,12 +33,7 @@ use matrix_sdk::{
         events::typing::SyncTypingEvent,
     },
 };
-use once_cell::sync::Lazy;
-use std::{
-    collections::HashMap,
-    sync::{Mutex, MutexGuard},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 use tokio::sync::mpsc;
 
 /// How long other clients show the user as typing after one notice. Dart
@@ -103,13 +100,11 @@ impl TypingRegistry {
     }
 }
 
-static TYPING_USERS: Lazy<Mutex<TypingRegistry>> =
-    Lazy::new(|| Mutex::new(TypingRegistry::default()));
+static TYPING_USERS: SessionLocal<parking_lot::Mutex<TypingRegistry>> =
+    SessionLocal::new(|| parking_lot::Mutex::new(TypingRegistry::default()));
 
-fn registry() -> MutexGuard<'static, TypingRegistry> {
-    TYPING_USERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn registry() -> SessionGuard<TypingRegistry> {
+    TYPING_USERS.current().lock_arc()
 }
 
 fn publish(room: &Room, users: Vec<TypingUserData>, epoch: u64) {
@@ -222,8 +217,8 @@ pub(in crate::client) fn clear_typing_users_of_left_rooms<'a>(
 }
 
 /// Forgets the lists without telling Dart, after logging out.
-pub(in crate::client) fn forget_typing_users() {
-    registry().clear();
+pub(in crate::client) fn forget_typing_users(ended: &Session) {
+    TYPING_USERS.of(ended).lock().clear();
 }
 
 /// The latest list of the room; later changes arrive as `typing_users`
@@ -384,6 +379,6 @@ mod tests {
             room_id: ROOM_ID.to_owned(),
             users: vec![alice],
         }));
-        forget_typing_users();
+        forget_typing_users(&crate::client::session::registry::current());
     }
 }

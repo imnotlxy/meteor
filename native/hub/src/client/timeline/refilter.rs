@@ -17,6 +17,7 @@ use std::sync::Arc;
 /// its scroll position.
 pub(in crate::client) async fn refilter_open_timelines() {
     let keys = ROOM_TIMELINES
+        .current()
         .read()
         .await
         .keys()
@@ -42,7 +43,7 @@ async fn refilter_timeline(key: String) {
 async fn settled_timeline_under(key: &str) -> Option<Arc<RoomTimelineState>> {
     let client = current_client().await.ok()?;
     loop {
-        let creation = match ROOM_TIMELINES.read().await.get(key) {
+        let creation = match ROOM_TIMELINES.current().read().await.get(key) {
             Some(RoomTimelineEntry::Ready(timeline)) => return Some(timeline.clone()),
             Some(RoomTimelineEntry::Creating(creation))
                 if Arc::ptr_eq(&creation.client, &client) =>

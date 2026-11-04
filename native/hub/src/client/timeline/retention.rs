@@ -4,14 +4,12 @@ use super::{
     is_main_timeline_key,
     registry::{ROOM_TIMELINES, RoomTimelineEntry, tear_down},
 };
-use once_cell::sync::Lazy;
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::Mutex,
-};
+use crate::client::session::registry::Session;
+use crate::client::session::registry::{SessionGuard, SessionLocal};
+use std::collections::{HashMap, VecDeque};
 
-static MAIN_TIMELINE_RETENTION: Lazy<Mutex<MainTimelineRetention>> =
-    Lazy::new(|| Mutex::new(MainTimelineRetention::default()));
+static MAIN_TIMELINE_RETENTION: SessionLocal<parking_lot::Mutex<MainTimelineRetention>> =
+    SessionLocal::new(|| parking_lot::Mutex::new(MainTimelineRetention::default()));
 /// Closed rooms whose main timeline is kept, see [`MainTimelineRetention`].
 const MAX_RETAINED_MAIN_TIMELINES: usize = 10;
 
@@ -37,10 +35,12 @@ pub(super) struct MainTimelineRetention {
 }
 
 impl MainTimelineRetention {
-    pub(super) fn lock() -> std::sync::MutexGuard<'static, Self> {
-        MAIN_TIMELINE_RETENTION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    pub(super) fn lock() -> SessionGuard<Self> {
+        MAIN_TIMELINE_RETENTION.current().lock_arc()
+    }
+
+    pub(super) fn of(session: &Session) -> SessionGuard<Self> {
+        MAIN_TIMELINE_RETENTION.of(session).lock_arc()
     }
 
     /// Opens and closes are counted only if issued in the `current`
@@ -115,7 +115,8 @@ impl MainTimelineRetention {
 }
 
 pub(super) async fn evict_stale_main_timelines() {
-    let mut timelines = ROOM_TIMELINES.write().await;
+    let room_timelines = ROOM_TIMELINES.current();
+    let mut timelines = room_timelines.write().await;
     let keys = MainTimelineRetention::lock().evictable(timelines.keys());
     for key in keys {
         // Timelines still being created are left to finish; the next open

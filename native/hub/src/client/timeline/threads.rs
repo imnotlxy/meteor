@@ -1,6 +1,8 @@
 //! Paginated list of a room's threads, backed by the SDK's `ThreadListService`.
 
 use crate::client::rooms::lookup::known_room;
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::client::{
     messages::content::{MediaPreviewHints, room_preview_from_msgtype},
     session::lifecycle::current_client,
@@ -30,14 +32,13 @@ use matrix_sdk_ui::timeline::{
         ThreadListItem, ThreadListItemEvent, ThreadListPaginationState, ThreadListService,
     },
 };
-use once_cell::sync::Lazy;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::{Mutex, RwLock};
 
 /// Kept per room so "load more" continues from the previous page, and so the
 /// service's live updates keep reply counts fresh between refreshes.
-static THREAD_LISTS: Lazy<RwLock<HashMap<String, Arc<RoomThreadList>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static THREAD_LISTS: SessionLocal<RwLock<HashMap<String, Arc<RoomThreadList>>>> =
+    SessionLocal::new(|| RwLock::new(HashMap::new()));
 
 struct RoomThreadList {
     service: ThreadListService,
@@ -101,16 +102,17 @@ pub async fn thread_latest_reply(
     Ok(fetch_latest_reply(&room, &root_event_id).await)
 }
 
-pub(in crate::client) async fn clear_thread_lists() {
-    THREAD_LISTS.write().await.clear();
+pub(in crate::client) async fn clear_thread_lists(ended: &Session) {
+    THREAD_LISTS.of(ended).write().await.clear();
 }
 
 async fn room_thread_list(room: &Room) -> Arc<RoomThreadList> {
     let room_id = room.room_id().to_string();
-    if let Some(service) = THREAD_LISTS.read().await.get(&room_id) {
+    if let Some(service) = THREAD_LISTS.current().read().await.get(&room_id) {
         return service.clone();
     }
     THREAD_LISTS
+        .current()
         .write()
         .await
         .entry(room_id)
@@ -275,7 +277,7 @@ mod tests {
         let second = room_threads(ROOM, true).await;
         let first = first.await;
 
-        clear_thread_lists().await;
+        clear_thread_lists(&crate::client::session::registry::current()).await;
         replace_client_for_tests(None).await;
         let thread_count = |page: &crate::error::HubResult<crate::dto::RoomThreadsPageData>| {
             page.as_ref().map(|page| page.threads.len()).ok()

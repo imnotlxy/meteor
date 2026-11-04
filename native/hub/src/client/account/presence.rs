@@ -10,6 +10,8 @@
 use crate::client::session::lifecycle::{
     check_session, current_client, current_session, issuing_session,
 };
+use crate::client::session::registry::Session;
+use crate::client::session::registry::SessionLocal;
 use crate::client::session::tasks::SessionTasks;
 use crate::dto::{PresenceStateData, UserPresenceData};
 use crate::error::{HubError, HubResult};
@@ -23,7 +25,6 @@ use matrix_sdk::{
         presence::PresenceState,
     },
 };
-use once_cell::sync::Lazy;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard},
@@ -58,21 +59,22 @@ impl CachedPresence {
     }
 }
 
-static PRESENCE_CACHE: Lazy<Mutex<HashMap<String, CachedPresence>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+static PRESENCE_CACHE: SessionLocal<Mutex<HashMap<String, CachedPresence>>> =
+    SessionLocal::new(|| Mutex::new(HashMap::new()));
 /// Keyed by session too, so that a lookup still running for an ended session
 /// does not hold back the same user's lookup in the next one.
-static PRESENCE_LOOKUPS_IN_FLIGHT: Lazy<Mutex<HashSet<(u64, String)>>> =
-    Lazy::new(|| Mutex::new(HashSet::new()));
-static PENDING_PRESENCE: Lazy<Mutex<PresenceBatch>> =
-    Lazy::new(|| Mutex::new(PresenceBatch::default()));
-static PRESENCE_PENDING: Lazy<Notify> = Lazy::new(Notify::new);
+static PRESENCE_LOOKUPS_IN_FLIGHT: SessionLocal<Mutex<HashSet<(u64, String)>>> =
+    SessionLocal::new(|| Mutex::new(HashSet::new()));
+static PENDING_PRESENCE: SessionLocal<Mutex<PresenceBatch>> =
+    SessionLocal::new(|| Mutex::new(PresenceBatch::default()));
+static PRESENCE_PENDING: SessionLocal<Notify> = SessionLocal::new(Notify::new);
 
 /// The presence Dart last reported, with the session it was reported in.
 /// Until Dart reports it for the running session, the heartbeat must not
 /// touch our presence, or a user who turned sharing off would flash online on
 /// every app start, or with the presence of the account signed in before.
-static OWN_PRESENCE: Mutex<Option<(u64, PresenceState)>> = Mutex::new(None);
+static OWN_PRESENCE: SessionLocal<Mutex<Option<(u64, PresenceState)>>> =
+    SessionLocal::new(|| Mutex::new(None));
 
 /// Every lock here guards plain data that stays consistent between
 /// statements, so a panic elsewhere must not stop logout from clearing it.
@@ -191,7 +193,8 @@ fn record_presence(presence: UserPresenceData, session: u64) {
 
 /// Whether `presence` changed what Dart was told.
 fn cache_presence(presence: &UserPresenceData, session: u64) -> bool {
-    let mut cache = lock(&PRESENCE_CACHE);
+    let presence_cache = PRESENCE_CACHE.current();
+    let mut cache = lock(&presence_cache);
     if check_session(Some(session)).is_err() {
         return false;
     }
@@ -217,39 +220,48 @@ fn cache_presence(presence: &UserPresenceData, session: u64) -> bool {
 
 fn queue_presence(presence: UserPresenceData, session: u64) {
     {
-        let mut pending = lock(&PENDING_PRESENCE);
+        let pending_presence = PENDING_PRESENCE.current();
+        let mut pending = lock(&pending_presence);
         if check_session(Some(session)).is_err() {
             return;
         }
         pending.push(session, presence);
     }
-    PRESENCE_PENDING.notify_one();
+    PRESENCE_PENDING.current().notify_one();
 }
 
 fn cached_presence(user_id: &str) -> Option<UserPresenceData> {
-    Some(lock(&PRESENCE_CACHE).get(user_id)?.presence.clone())
+    Some(
+        lock(&PRESENCE_CACHE.current())
+            .get(user_id)?
+            .presence
+            .clone(),
+    )
 }
 
 fn fresh_cached_presence(user_id: &str) -> Option<UserPresenceData> {
-    let cache = lock(&PRESENCE_CACHE);
+    let presence_cache = PRESENCE_CACHE.current();
+    let cache = lock(&presence_cache);
     let cached = cache.get(user_id)?;
     cached.is_fresh().then(|| cached.presence.clone())
 }
 
 /// Runs once the session has been replaced, see [`record_presence`].
-pub(in crate::client) fn clear_presence_state() {
-    lock(&PRESENCE_CACHE).clear();
-    lock(&PENDING_PRESENCE).clear();
-    *lock(&OWN_PRESENCE) = None;
+pub(in crate::client) fn clear_presence_state(ended: &Session) {
+    lock(&PRESENCE_CACHE.of(ended)).clear();
+    lock(&PENDING_PRESENCE.of(ended)).clear();
+    *lock(&OWN_PRESENCE.of(ended)) = None;
 }
 
 /// Pushes the presence changes looked up in `session` to Dart.
 pub(in crate::client) fn spawn_presence_batch_worker(session: u64, tasks: &SessionTasks) {
+    let pending_changes = PRESENCE_PENDING.current();
+    let pending_presence = PENDING_PRESENCE.current();
     tasks.spawn(async move {
         loop {
-            PRESENCE_PENDING.notified().await;
+            pending_changes.notified().await;
             tokio::time::sleep(PRESENCE_BATCH_WINDOW).await;
-            let batch = lock(&PENDING_PRESENCE).take(session);
+            let batch = lock(&pending_presence).take(session);
             if !batch.is_empty() {
                 events::presence_changed(&batch);
             }
@@ -286,18 +298,20 @@ fn spawn_presence_lookups(client: Arc<Client>, session: u64, user_ids: Vec<Strin
     if user_ids.is_empty() {
         return;
     }
+    let in_flight = PRESENCE_LOOKUPS_IN_FLIGHT.current();
     tokio::spawn(async move {
         stream::iter(user_ids)
             .for_each_concurrent(BACKGROUND_LOOKUP_CONCURRENCY, |user_id| {
                 let client = client.clone();
+                let in_flight = in_flight.clone();
                 async move {
                     let lookup = (session, user_id);
-                    if !lock(&PRESENCE_LOOKUPS_IN_FLIGHT).insert(lookup.clone()) {
+                    if !lock(&in_flight).insert(lookup.clone()) {
                         return;
                     }
                     let presence = fetch_presence(&client, &lookup.1).await;
                     record_presence(presence, session);
-                    lock(&PRESENCE_LOOKUPS_IN_FLIGHT).remove(&lookup);
+                    lock(&in_flight).remove(&lookup);
                 }
             })
             .await;
@@ -385,7 +399,8 @@ async fn fetch_presence(client: &Client, user_id: &str) -> UserPresenceData {
 /// Remembers `state` as reported in `session`, unless that session has
 /// ended: checked under the lock that clearing on logout takes.
 fn remember_own_presence(session: u64, state: PresenceState) -> HubResult<()> {
-    let mut own_presence = lock(&OWN_PRESENCE);
+    let own_presence = OWN_PRESENCE.current();
+    let mut own_presence = lock(&own_presence);
     check_session(Some(session))?;
     *own_presence = Some((session, state));
     Ok(())
@@ -393,7 +408,7 @@ fn remember_own_presence(session: u64, state: PresenceState) -> HubResult<()> {
 
 /// What Dart last reported for the running session.
 fn reported_own_presence() -> Option<PresenceState> {
-    match &*lock(&OWN_PRESENCE) {
+    match &*lock(&OWN_PRESENCE.current()) {
         Some((session, state)) if *session == current_session() => Some(state.clone()),
         _ => None,
     }
@@ -585,7 +600,7 @@ mod tests {
         );
 
         assert_eq!(cached_presence("@late:localhost"), None);
-        assert!(lock(&PENDING_PRESENCE).pending.is_empty());
+        assert!(lock(&PENDING_PRESENCE.current()).pending.is_empty());
     }
 
     /// The order of a lookup that cached its result just before the switch
@@ -598,10 +613,10 @@ mod tests {
         assert!(cache_presence(&late, ended));
 
         replace_session_for_tests();
-        clear_presence_state();
+        clear_presence_state(&crate::client::session::registry::current());
         queue_presence(late, ended);
 
-        assert!(lock(&PENDING_PRESENCE).pending.is_empty());
+        assert!(lock(&PENDING_PRESENCE.current()).pending.is_empty());
     }
 
     #[test]
@@ -625,16 +640,17 @@ mod tests {
             current_session(),
         );
         let poisoner = std::thread::spawn(|| {
-            let _cache = lock(&PRESENCE_CACHE);
+            let presence_cache = PRESENCE_CACHE.current();
+            let _cache = lock(&presence_cache);
             panic!("poisoning the presence cache");
         });
         assert!(poisoner.join().is_err());
-        assert!(PRESENCE_CACHE.is_poisoned());
+        assert!(PRESENCE_CACHE.current().is_poisoned());
 
-        clear_presence_state();
+        clear_presence_state(&crate::client::session::registry::current());
 
         assert_eq!(cached_presence("@poisoned:localhost"), None);
-        assert!(lock(&PENDING_PRESENCE).pending.is_empty());
+        assert!(lock(&PENDING_PRESENCE.current()).pending.is_empty());
     }
 
     #[test]
