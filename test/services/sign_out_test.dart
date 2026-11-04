@@ -23,6 +23,20 @@ Map<String, Object?> _profile(String matrixId, String displayName) => {
   'avatarUrl': null,
 };
 
+Map<String, Object?> _account(
+  String id,
+  String userId, {
+  bool isActive = false,
+}) => {
+  'id': id,
+  'userId': userId,
+  'homeserverUrl': 'http://localhost:8008/',
+  'displayName': null,
+  'avatarUrl': null,
+  'avatarPath': null,
+  'isActive': isActive,
+};
+
 void main() {
   late FakeNative native;
   late List<String> calls;
@@ -201,6 +215,43 @@ void main() {
     expect(AccountInfoStore.instance.profile, isNull);
     expect(restoredSession.isCurrent, isFalse);
     expect(calls, isEmpty);
+  });
+
+  test('switching accounts clears the account but keeps the push '
+      'registration for the next one', () async {
+    native.emit('session_restored', true);
+    await signInAs('@tpl1:localhost', 'First');
+    final firstSession = AccountSession.current;
+
+    native.emit('account_switching', {'signedOut': false});
+    await pumpEventQueue();
+
+    expect(AccountInfoStore.instance.profile, isNull);
+    expect(firstSession.isCurrent, isFalse);
+    expect(calls, isEmpty);
+  });
+
+  testWidgets('a logout that leaves another account names the account it '
+      'switches to', (tester) async {
+    await signInAs('@tpl1:localhost', 'First');
+    native.responses['list_accounts'] = {
+      'accounts': [
+        _account('a', '@tpl1:localhost', isActive: true),
+        _account('b', '@tpl2:localhost'),
+      ],
+    };
+    await pumpPage(tester, const SettingsPage());
+
+    await tester.tap(find.text('Logout'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Sign out of @tpl1:localhost? Its local chat history will be '
+        'cleared, and Meteor switches to @tpl2:localhost.',
+      ),
+      findsOneWidget,
+    );
   });
 
   test('a launch without a session to restore resets nothing', () async {

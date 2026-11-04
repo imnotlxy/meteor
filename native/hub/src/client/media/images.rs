@@ -1,7 +1,7 @@
 //! Matrix media downloads and local attachment persistence.
 
 use crate::client::rooms::lookup::known_room;
-use crate::client::session::lifecycle::current_client;
+use crate::client::session::lifecycle::{current_client, record_account_avatar};
 use crate::error::{ErrorCode, HubError, HubResult, categorize};
 use matrix_sdk::{
     Client,
@@ -34,7 +34,11 @@ pub async fn get_account_avatar(
     height: u32,
 ) -> HubResult<Option<Vec<u8>>> {
     let client = current_client().await?;
-    get_avatar_media(&client, avatar_url, width, height, false).await
+    let avatar = get_avatar_media(&client, avatar_url, width, height, false).await?;
+    if let Some(bytes) = &avatar {
+        record_account_avatar(avatar_url.to_owned(), bytes.clone()).await;
+    }
+    Ok(avatar)
 }
 
 /// Inline images such as custom emoticons are addressed only by their mxc URI.

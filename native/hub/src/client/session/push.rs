@@ -109,11 +109,12 @@ pub async fn set_pusher(request: SetPusherRequest) -> HubResult<()> {
     }
     .into();
 
-    // `append = false`: this device belongs to one account, so pushers left
-    // behind by other accounts on the same push key are replaced.
+    // `append = true`: every account signed in on this device registers the
+    // same push key, and without it a homeserver drops the pushers of the
+    // other accounts it hosts.
     client
         .pusher()
-        .set(pusher, false)
+        .set(pusher, true)
         .await
         .map_err(|e| HubError::sdk("Failed to register pusher", &e))
 }

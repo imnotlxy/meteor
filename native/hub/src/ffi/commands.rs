@@ -57,6 +57,13 @@ pub(super) fn dispatch<'a>(
             client::logout().await;
             unit()
         }),
+        "list_accounts" => {
+            Box::pin(async move { CommandOutput::json(&client::list_accounts().await) })
+        }
+        "switch_account" => Box::pin(async move {
+            let a: AccountArgs = parse(args)?;
+            client::switch_account(a.account_id).await.unit()
+        }),
         "oauth_login" => Box::pin(async move {
             let a: ServerArgs = parse(args)?;
             let response = client::oauth_login(a.server_name_or_url).await;
@@ -1186,6 +1193,12 @@ struct SendReadReceiptsArgs {
 #[serde(rename_all = "camelCase")]
 struct ServerArgs {
     server_name_or_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountArgs {
+    account_id: String,
 }
 
 #[derive(Deserialize)]

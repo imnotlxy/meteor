@@ -10,9 +10,9 @@
 //! it goes away with the session that filled it. What stays a plain `static`
 //! is process-wide on purpose and says why where it is declared.
 //!
-//! The registry holds at most one account for now. It is the one place that
-//! decides which session is current, so supporting several accounts means
-//! changing how it is keyed, not hunting down globals.
+//! Several accounts can be signed in, but only one runs at a time: switching
+//! accounts ends the running account's session and starts one for the
+//! other, the same way a sign-out followed by a sign-in would.
 
 use matrix_sdk::{Client, authentication::oauth::CsrfToken};
 use std::{
@@ -123,6 +123,9 @@ impl<T: Send + Sync + 'static> SessionLocal<T> {
 /// yet: the client is only installed once the login completes.
 pub(crate) struct PendingOAuthLogin {
     pub(crate) client: Arc<Client>,
+    /// The new account's directory, which only holds a session once the
+    /// login completes.
+    pub(crate) dir: std::path::PathBuf,
     pub(crate) state: CsrfToken,
     pub(crate) cancel: CancellationToken,
 }

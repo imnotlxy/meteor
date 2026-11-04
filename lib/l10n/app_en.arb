@@ -14,6 +14,7 @@
   "errorServer": "Server error",
   "errorInvalid": "The request was not accepted",
   "errorIncorrectPassword": "Incorrect password",
+  "errorAccountExists": "This account is already signed in",
   "errorUnknown": "Something went wrong",
   "errorWithReason": "{action}: {reason}",
   "@errorWithReason": {
@@ -1261,6 +1262,32 @@
   "settingsLogout": "Logout",
   "settingsLogoutConfirmation": "Are you sure you want to logout? Your local chat history will be cleared.",
   "settingsLogoutFailed": "Logout failed",
+  "accountsTitle": "Accounts",
+  "@accountsTitle": {
+    "description": "Title of the account switcher, which lists the accounts signed in on this device."
+  },
+  "accountsSwitch": "Switch account",
+  "accountsOtherAccounts": "Other accounts",
+  "accountsAddAccount": "Add account",
+  "accountsAddAccountSubtitle": "Sign in to another Matrix account",
+  "@accountsAddAccountSubtitle": {
+    "description": "Subtitle of the login page when it adds an account next to the ones signed in."
+  },
+  "accountsManage": "Account settings",
+  "accountsSwitching": "Switching account",
+  "accountsSwitchFailed": "Could not switch account",
+  "settingsLogoutConfirmationSwitch": "Sign out of {userId}? Its local chat history will be cleared, and Meteor switches to {nextUserId}.",
+  "@settingsLogoutConfirmationSwitch": {
+    "description": "Confirmation of a logout while other accounts stay signed in on this device.",
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      },
+      "nextUserId": {
+        "type": "String"
+      }
+    }
+  },
   "settingsNotificationSaveFailed": "Could not save notification setting",
   "settingsPushSaveFailed": "Could not save push setting",
   "settingsEnableNotifications": "Enable notifications",

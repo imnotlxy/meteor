@@ -52,6 +52,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorIncorrectPassword => 'Incorrect password';
 
   @override
+  String get errorAccountExists => 'This account is already signed in';
+
+  @override
   String get errorUnknown => 'Something went wrong';
 
   @override
@@ -1612,6 +1615,35 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsLogoutFailed => 'Logout failed';
+
+  @override
+  String get accountsTitle => 'Accounts';
+
+  @override
+  String get accountsSwitch => 'Switch account';
+
+  @override
+  String get accountsOtherAccounts => 'Other accounts';
+
+  @override
+  String get accountsAddAccount => 'Add account';
+
+  @override
+  String get accountsAddAccountSubtitle => 'Sign in to another Matrix account';
+
+  @override
+  String get accountsManage => 'Account settings';
+
+  @override
+  String get accountsSwitching => 'Switching account';
+
+  @override
+  String get accountsSwitchFailed => 'Could not switch account';
+
+  @override
+  String settingsLogoutConfirmationSwitch(String userId, String nextUserId) {
+    return 'Sign out of $userId? Its local chat history will be cleared, and Meteor switches to $nextUserId.';
+  }
 
   @override
   String get settingsNotificationSaveFailed =>
@@ -5591,6 +5623,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get errorIncorrectPassword => '密码不正确';
 
   @override
+  String get errorAccountExists => '该账号已登录';
+
+  @override
   String get errorUnknown => '出现了问题';
 
   @override
@@ -7090,6 +7125,35 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsLogoutFailed => '退出登录失败';
+
+  @override
+  String get accountsTitle => '账号';
+
+  @override
+  String get accountsSwitch => '切换账号';
+
+  @override
+  String get accountsOtherAccounts => '其他账号';
+
+  @override
+  String get accountsAddAccount => '添加账号';
+
+  @override
+  String get accountsAddAccountSubtitle => '登录另一个 Matrix 账号';
+
+  @override
+  String get accountsManage => '账号设置';
+
+  @override
+  String get accountsSwitching => '正在切换账号';
+
+  @override
+  String get accountsSwitchFailed => '无法切换账号';
+
+  @override
+  String settingsLogoutConfirmationSwitch(String userId, String nextUserId) {
+    return '确定要退出 $userId 吗？它的本地聊天记录将被清除，Meteor 会切换到 $nextUserId。';
+  }
 
   @override
   String get settingsNotificationSaveFailed => '无法保存通知设置';

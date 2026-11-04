@@ -17,7 +17,7 @@ use crate::client::{
     rooms::notification_modes::{clear_notification_settings, start_notification_settings},
     rooms::spaces::clear_space_state,
     session::layout::{
-        self, AccountDir, DATA_DIR, DOOMED_DATA_DIR, SESSION_FILE, SESSION_LOCK_FILE,
+        self, AccountCard, AccountDir, DATA_DIR, DOOMED_DATA_DIR, SESSION_FILE, SESSION_LOCK_FILE,
     },
     session::legacy_layout,
     session::registry::{self, PendingOAuthLogin, Session},
@@ -33,7 +33,8 @@ use crate::client::{
     timeline::read_receipt_retries::spawn_read_receipt_retry_worker,
 };
 use crate::dto::{
-    LoginResponse, OAuthLoginUrlResponse, ProbeLoginTypesResponse, SsoIdentityProvider,
+    AccountSummaryData, AccountsData, LoginResponse, OAuthLoginUrlResponse,
+    ProbeLoginTypesResponse, SsoIdentityProvider,
 };
 use crate::error::{ErrorCode, HubError, HubResult};
 use crate::ffi::events;
@@ -282,10 +283,6 @@ fn main_app_client_builder(data_path: &Path) -> ClientBuilder {
         .sqlite_store(data_path, None)
 }
 
-fn ensure_data_path() -> Result<PathBuf, String> {
-    ensure_data_path_at(&main_account_dir())
-}
-
 fn ensure_data_path_at(dir: &Path) -> Result<PathBuf, String> {
     let path = dir.join(DATA_DIR);
     std::fs::create_dir_all(&path)
@@ -458,10 +455,6 @@ async fn close_ended_stores(client: Option<Arc<Client>>) {
     }
 }
 
-fn persist_client_session(client: &Client) -> Result<(), String> {
-    persist_client_session_at(&main_account_dir(), client)
-}
-
 fn persist_client_session_at(dir: &Path, client: &Client) -> Result<(), String> {
     let session = client
         .session()
@@ -565,10 +558,6 @@ async fn adopt_other_stored_tokens(dir: PathBuf, rejected: SessionTokens) -> Tok
 /// refresh must also take part in the cross-process refresh lock; otherwise a
 /// refresh in one process silently logs the other one out. A client that
 /// could do neither must not be used at all.
-async fn install_session_persistence(client: &Client) -> HubResult<()> {
-    install_session_persistence_at(client, main_account_dir(), MAIN_PROCESS_LOCK_HOLDER).await
-}
-
 async fn install_session_persistence_at(
     client: &Client,
     dir: PathBuf,
@@ -803,10 +792,6 @@ async fn abandon_restore(dir: PathBuf, validity: SessionValidity) {
     events::session_restored(false);
 }
 
-async fn clear_existing_session() {
-    teardown_local_session_at(main_account_dir()).await;
-}
-
 /// Ends the session on this device: stops sync, forgets the client and every
 /// piece of per-account state, and deletes the stored session and store.
 async fn teardown_local_session_at(dir: PathBuf) {
@@ -835,6 +820,122 @@ async fn clear_per_account_state(next: Option<Arc<Client>>) -> Arc<Session> {
     clear_notification_settings(&ended).await;
     close_ended_stores(ended.client().cloned()).await;
     started
+}
+
+/// The signed-in accounts, as the account switcher shows them.
+pub async fn list_accounts() -> AccountsData {
+    tokio::task::spawn_blocking(|| {
+        let app_dir = app_data_dir();
+        let active = layout::main_account_dir(&app_dir);
+        let accounts = layout::signed_in_account_dirs(&app_dir)
+            .into_iter()
+            .filter_map(|(dir, card)| account_summary(&dir, card, &active))
+            .collect();
+        AccountsData { accounts }
+    })
+    .await
+    .unwrap_or_default()
+}
+
+fn account_summary(
+    dir: &AccountDir,
+    card: AccountCard,
+    active: &AccountDir,
+) -> Option<AccountSummaryData> {
+    let stored = read_stored_session_at(dir.path())?;
+    let avatar_file = dir.avatar_file();
+    let avatar_path = (card.avatar_url.is_some()
+        && card.avatar_file_url == card.avatar_url
+        && avatar_file.is_file())
+    .then(|| avatar_file.to_string_lossy().into_owned());
+    Some(AccountSummaryData {
+        id: dir.id()?.to_owned(),
+        user_id: stored.session.meta().user_id.to_string(),
+        homeserver_url: stored.homeserver_url,
+        display_name: card.display_name,
+        avatar_url: card.avatar_url,
+        avatar_path,
+        is_active: dir == active,
+    })
+}
+
+/// Ends the running account's session and starts `account_id`'s. Nothing
+/// of the account left behind is removed: it is restored just the same when
+/// switched back to. A switch to the running account does nothing.
+pub async fn switch_account(account_id: String) -> HubResult<()> {
+    let _switch = SESSION_SWITCH.lock().await;
+    check_issuing_session()?;
+    let app_dir = app_data_dir();
+    let Some((dir, _)) = layout::signed_in_account_dirs(&app_dir)
+        .into_iter()
+        .find(|(dir, _)| dir.id() == Some(account_id.as_str()))
+    else {
+        return Err(HubError::new(ErrorCode::NotFound, "No such account"));
+    };
+    let current = registry::current();
+    if current.client().is_some() && layout::main_account_dir(&app_dir) == dir {
+        return Ok(());
+    }
+    discard_pending_oauth_login().await;
+    stop_running_sync(&current).await;
+    events::account_switching(false);
+    clear_per_account_state(None).await;
+    activate_account(&dir);
+    restore_stored_session_at(dir.path().to_path_buf()).await;
+    Ok(())
+}
+
+/// Records what the account switcher shows of the running account while it
+/// does not run. Only for work of the running session, whose account is the
+/// one [`main_account_dir`] names.
+pub(in crate::client) async fn record_account_card(
+    update: impl FnOnce(&mut AccountCard) + Send + 'static,
+) {
+    if check_issuing_session().is_err() || registry::current().client().is_none() {
+        return;
+    }
+    let dir = AccountDir::at(main_account_dir());
+    let written = tokio::task::spawn_blocking(move || {
+        let mut card = dir.card();
+        let before = card.clone();
+        update(&mut card);
+        if card == before {
+            return Ok(());
+        }
+        dir.write_card(&card)
+    })
+    .await;
+    if let Ok(Err(error)) = written {
+        eprintln!("meteor: recording the account for the account switcher failed: {error}");
+    }
+}
+
+/// Keeps a copy of the running account's own avatar, fetched from
+/// `avatar_url`, for the account switcher.
+pub(in crate::client) async fn record_account_avatar(avatar_url: String, bytes: Vec<u8>) {
+    if check_issuing_session().is_err() || registry::current().client().is_none() {
+        return;
+    }
+    let dir = AccountDir::at(main_account_dir());
+    let written = tokio::task::spawn_blocking(move || {
+        let mut card = dir.card();
+        if card.avatar_url.as_deref() != Some(avatar_url.as_str()) {
+            return Ok(());
+        }
+        let kept_size = std::fs::metadata(dir.avatar_file()).map_or(0, |kept| kept.len());
+        if card.avatar_file_url.as_deref() == Some(avatar_url.as_str())
+            && kept_size >= bytes.len() as u64
+        {
+            return Ok(());
+        }
+        layout::write_atomically(&dir.avatar_file(), &bytes)?;
+        card.avatar_file_url = Some(avatar_url);
+        dir.write_card(&card)
+    })
+    .await;
+    if let Ok(Err(error)) = written {
+        eprintln!("meteor: keeping the account avatar failed: {error}");
+    }
 }
 
 pub async fn probe_login_types(server_name_or_url: String) -> ProbeLoginTypesResponse {
@@ -961,6 +1062,10 @@ pub async fn login(homeserver_url: String, username: String, password: String) -
 
 /// Tests pick the device ID because the SDK settles concurrent verification
 /// starts by comparing device IDs.
+///
+/// Signs in to an account of its own directory and switches to it once it
+/// succeeds; the account running until then keeps running if it fails and
+/// stays signed in either way.
 pub(in crate::client) async fn login_as_device(
     homeserver_url: String,
     username: String,
@@ -968,98 +1073,149 @@ pub(in crate::client) async fn login_as_device(
     device_id: Option<&str>,
 ) -> LoginResponse {
     let _switch = SESSION_SWITCH.lock().await;
-    if let Err(error) = check_issuing_session() {
-        return LoginResponse {
-            success: false,
-            error: Some(error),
-        };
+    let result = password_login_to_new_account(homeserver_url, username, password, device_id).await;
+    let response = LoginResponse {
+        success: result.is_ok(),
+        error: result.err(),
+    };
+    if response.success {
+        events::login_completed(&response);
     }
-    if let Err(error) = finish_layout_migration().await {
-        return LoginResponse {
-            success: false,
-            error: Some(error),
-        };
-    }
-    clear_existing_session().await;
-    if let Err(e) = url::Url::parse(&homeserver_url) {
-        return LoginResponse {
-            success: false,
-            error: Some(HubError::invalid(format!("Invalid homeserver URL: {e}"))),
-        };
-    }
-    if let Err(error) = validate_login_username(&username) {
-        return LoginResponse {
-            success: false,
-            error: Some(error),
-        };
-    }
+    response
+}
 
-    let data_path = match ensure_data_path() {
-        Ok(path) => path,
-        Err(e) => {
-            return LoginResponse {
-                success: false,
-                error: Some(HubError::new(ErrorCode::Unknown, e)),
-            };
+async fn password_login_to_new_account(
+    homeserver_url: String,
+    username: String,
+    password: String,
+    device_id: Option<&str>,
+) -> HubResult<()> {
+    check_issuing_session()?;
+    finish_layout_migration().await?;
+    url::Url::parse(&homeserver_url)
+        .map_err(|e| HubError::invalid(format!("Invalid homeserver URL: {e}")))?;
+    validate_login_username(&username)?;
+
+    let dir = layout::new_account_dir(&app_data_dir());
+    let client = match signed_in_password_client(
+        dir.path(),
+        &homeserver_url,
+        &username,
+        &password,
+        device_id,
+    )
+    .await
+    {
+        Ok(client) => client,
+        Err(error) => {
+            remove_stored_session_at(dir.path().to_path_buf()).await;
+            return Err(error);
         }
     };
+    start_new_account(client, dir).await
+}
 
-    let client = match main_app_client_builder(&data_path)
-        .homeserver_url(&homeserver_url)
+/// A client signed in to the account in `dir`, whose session is not stored
+/// yet.
+async fn signed_in_password_client(
+    dir: &Path,
+    homeserver_url: &str,
+    username: &str,
+    password: &str,
+    device_id: Option<&str>,
+) -> HubResult<Arc<Client>> {
+    let data_path = ensure_data_path_at(dir).map_err(|e| HubError::new(ErrorCode::Unknown, e))?;
+    let client = main_app_client_builder(&data_path)
+        .homeserver_url(homeserver_url)
         .build()
         .await
+        .map(Arc::new)
+        .map_err(|e| HubError::sdk("Failed to build client", &e))?;
+    ensure_sliding_sync_supported(&client).await?;
+    install_session_persistence_at(&client, dir.to_path_buf(), MAIN_PROCESS_LOCK_HOLDER).await?;
+    password_login(&client, username, password, device_id).await?;
+    Ok(client)
+}
+
+/// Stores the session `client` just signed in to under `dir` and makes it the
+/// running account. The caller holds [`SESSION_SWITCH`]. An account the app
+/// is already signed in to is signed out again instead, so that it never runs
+/// from two directories that would each refresh its tokens.
+async fn start_new_account(client: Arc<Client>, dir: AccountDir) -> HubResult<()> {
+    let path = dir.path().to_path_buf();
+    if let Some(user_id) = client.user_id()
+        && signed_in_accounts()
+            .iter()
+            .any(|(_, stored)| stored.session.meta().user_id == user_id)
     {
-        Ok(c) => Arc::new(c),
-        Err(e) => {
-            return LoginResponse {
-                success: false,
-                error: Some(HubError::sdk("Failed to build client", &e)),
-            };
+        if let Err(error) = revoke_remote_session(client.clone()).await {
+            eprintln!("meteor: signing out the second login of an account failed: {error}");
         }
+        drop(client);
+        remove_stored_session_at(path).await;
+        return Err(HubError::new(
+            ErrorCode::AccountExists,
+            "This account is already signed in",
+        ));
+    }
+    if let Err(error) = persist_client_session_at(&path, &client) {
+        drop(client);
+        remove_stored_session_at(path).await;
+        return Err(not_persisted(error));
+    }
+    let card = AccountCard {
+        added_at: layout::now_in_seconds(),
+        ..AccountCard::default()
     };
-
-    if let Err(error) = ensure_sliding_sync_supported(&client).await {
-        return LoginResponse {
-            success: false,
-            error: Some(error),
-        };
+    if let Err(error) = dir.write_card(&card) {
+        eprintln!("meteor: recording the new account failed: {error}");
     }
+    let replaced = AccountDir::at(main_account_dir());
+    activate_account(&dir);
 
-    if let Err(error) = install_session_persistence(&client).await {
-        return LoginResponse {
-            success: false,
-            error: Some(error),
-        };
+    let switches_account = registry::current().client().is_some();
+    if let Err(error) = start_sync(client, path.clone()).await {
+        teardown_local_session_at(path).await;
+        if replaced.has_session() {
+            activate_account(&replaced);
+        }
+        // Dart left the account that ran once the switch began, and only
+        // hears of the next account, or of there being none, from here.
+        if !restore_main_account_if_any().await && switches_account {
+            events::session_restored(false);
+        }
+        return Err(error);
     }
+    Ok(())
+}
 
-    if let Err(error) = password_login(&client, &username, &password, device_id).await {
-        return LoginResponse {
-            success: false,
-            error: Some(error),
-        };
+/// Every account with a stored session and that session.
+fn signed_in_accounts() -> Vec<(AccountDir, StoredSession)> {
+    layout::signed_in_account_dirs(&app_data_dir())
+        .into_iter()
+        .filter_map(|(dir, _)| {
+            let stored = read_stored_session_at(dir.path())?;
+            Some((dir, stored))
+        })
+        .collect()
+}
+
+fn activate_account(dir: &AccountDir) {
+    if let Err(error) = layout::set_active_account(&app_data_dir(), dir) {
+        eprintln!("meteor: remembering the active account failed: {error}");
     }
+}
 
-    if let Err(e) = persist_client_session(&client) {
-        return LoginResponse {
-            success: false,
-            error: Some(not_persisted(e)),
-        };
+/// Restores the account [`main_account_dir`] picks, once the one that ran has
+/// ended, unless no account is left. The caller holds [`SESSION_SWITCH`] and
+/// no session is running. Returns whether there was one to restore.
+async fn restore_main_account_if_any() -> bool {
+    let dir = main_account_dir();
+    if !dir.join(SESSION_FILE).is_file() {
+        return false;
     }
-
-    if let Err(error) = start_sync(client.clone()).await {
-        teardown_local_session_at(main_account_dir()).await;
-        return LoginResponse {
-            success: false,
-            error: Some(error),
-        };
-    }
-
-    let response = LoginResponse {
-        success: true,
-        error: None,
-    };
-    events::login_completed(&response);
-    response
+    restore_stored_session_at(dir).await;
+    true
 }
 
 /// A full user ID is checked before anything touches the network; a bare
@@ -1155,8 +1311,27 @@ async fn sign_out_at<Revoke, Revoking>(
     {
         eprintln!("meteor: remote logout failed, signing out locally only: {error}");
     }
-    forget_local_session_at(dir).await;
+    forget_local_session_at(dir.clone()).await;
+    if let Some(next) = remaining_account(&dir) {
+        events::account_switching(true);
+        restore_stored_session_at(next).await;
+        return;
+    }
     announce();
+}
+
+/// The account to continue with once the one in `dir` is gone, `None` when
+/// it was the last one.
+fn remaining_account(dir: &Path) -> Option<PathBuf> {
+    let app_dir = AccountDir::at(dir.to_path_buf()).app_dir()?.to_path_buf();
+    let next = layout::main_account_dir(&app_dir);
+    if !next.has_session() {
+        return None;
+    }
+    if let Err(error) = layout::set_active_account(&app_dir, &next) {
+        eprintln!("meteor: remembering the active account failed: {error}");
+    }
+    Some(next.path().to_path_buf())
 }
 
 /// Drops the local session of `client` after the server has already
@@ -1206,9 +1381,15 @@ async fn restart_with_other_stored_tokens_at(dir: PathBuf, client: &Arc<Client>)
     adoption
 }
 
+/// Starts an OAuth login to an account of its own directory, which like a
+/// password login only replaces the running account once it succeeds.
 pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     let _switch = SESSION_SWITCH.lock().await;
-    if let Err(error) = check_issuing_session() {
+    let ready = match check_issuing_session() {
+        Ok(()) => finish_layout_migration().await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = ready {
         return OAuthLoginUrlResponse {
             success: false,
             auth_url: None,
@@ -1216,18 +1397,17 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
             error: Some(error),
         };
     }
-    if let Err(error) = finish_layout_migration().await {
-        return OAuthLoginUrlResponse {
-            success: false,
-            auth_url: None,
-            redirect_uri: None,
-            error: Some(error),
-        };
+    discard_pending_oauth_login().await;
+    let dir = layout::new_account_dir(&app_data_dir());
+    let response = start_oauth_login(server_name_or_url, &dir).await;
+    if !response.success {
+        remove_stored_session_at(dir.path().to_path_buf()).await;
     }
-    clear_pending_oauth_state().await;
-    clear_existing_session().await;
+    response
+}
 
-    let data_path = match ensure_data_path() {
+async fn start_oauth_login(server_name_or_url: String, dir: &AccountDir) -> OAuthLoginUrlResponse {
+    let data_path = match ensure_data_path_at(dir.path()) {
         Ok(path) => path,
         Err(e) => {
             return OAuthLoginUrlResponse {
@@ -1264,7 +1444,10 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
         };
     }
 
-    if let Err(error) = install_session_persistence(&client).await {
+    if let Err(error) =
+        install_session_persistence_at(&client, dir.path().to_path_buf(), MAIN_PROCESS_LOCK_HOLDER)
+            .await
+    {
         return OAuthLoginUrlResponse {
             success: false,
             auth_url: None,
@@ -1422,6 +1605,7 @@ pub async fn oauth_login(server_name_or_url: String) -> OAuthLoginUrlResponse {
     let cancel = CancellationToken::new();
     registry::set_pending_oauth(PendingOAuthLogin {
         client: client.clone(),
+        dir: dir.path().to_path_buf(),
         state,
         cancel: cancel.clone(),
     });
@@ -1519,30 +1703,18 @@ async fn complete_oauth_login(client: Arc<Client>, url: url::Url) {
         eprintln!("meteor: naming the new OAuth session failed: {error}");
     }
 
-    if let Err(e) = persist_client_session(&client) {
-        complete_oauth_login_failed(not_persisted(e)).await;
+    let Some(pending) = registry::take_pending_oauth() else {
         return;
-    }
-
-    clear_pending_oauth_state().await;
-
-    if let Err(error) = start_sync(client).await {
-        teardown_local_session_at(main_account_dir()).await;
-        events::login_completed(&LoginResponse {
-            success: false,
-            error: Some(error),
-        });
-        return;
-    }
-
+    };
+    let result = start_new_account(client, AccountDir::at(pending.dir)).await;
     events::login_completed(&LoginResponse {
-        success: true,
-        error: None,
+        success: result.is_ok(),
+        error: result.err(),
     });
 }
 
 async fn complete_oauth_login_failed(error: HubError) {
-    clear_pending_oauth_state().await;
+    discard_pending_oauth_login().await;
     events::login_completed(&LoginResponse {
         success: false,
         error: Some(error),
@@ -1586,24 +1758,41 @@ pub async fn oauth_abort_login() {
     if let Some(pending) = registry::take_pending_oauth() {
         let _ = pending.client.oauth().abort_login(&pending.state).await;
         pending.cancel.cancel();
+        discard_unfinished_login(pending).await;
     }
 }
 
-async fn clear_pending_oauth_state() {
-    registry::take_pending_oauth();
+/// Drops the OAuth login waiting for the browser, if any, with the account
+/// directory it was going to sign in to.
+async fn discard_pending_oauth_login() {
+    if let Some(pending) = registry::take_pending_oauth() {
+        discard_unfinished_login(pending).await;
+    }
 }
 
-async fn start_sync(client: Arc<Client>) -> HubResult<()> {
+async fn discard_unfinished_login(pending: PendingOAuthLogin) {
+    let PendingOAuthLogin { client, dir, .. } = pending;
+    drop(client);
+    remove_stored_session_at(dir).await;
+}
+
+async fn start_sync(client: Arc<Client>, dir: PathBuf) -> HubResult<()> {
     let (session, tasks) = install_client(&client).await;
-    run_session(client, session, &tasks, main_account_dir()).await
+    run_session(client, session, &tasks, dir).await
 }
 
 /// Makes `client` the main client once the session it replaces has stopped,
 /// dropping that session's state. Returns the session it starts and the
 /// tasks it runs, which exist before anyone hears of the session so that
-/// whatever it starts, e.g. a verification, has somewhere to run.
+/// whatever it starts, e.g. a verification, has somewhere to run. Replacing
+/// another account's session is a switch, which Dart hears of before
+/// anything of the new account.
 async fn install_client(client: &Arc<Client>) -> (u64, SessionTasks) {
-    stop_running_sync(&registry::current()).await;
+    let replaced = registry::current();
+    stop_running_sync(&replaced).await;
+    if replaced.client().is_some() {
+        events::account_switching(false);
+    }
     let started = clear_per_account_state(Some(client.clone())).await;
     (started.id(), start_running_sync(&started).await)
 }
@@ -1874,10 +2063,11 @@ mod tests {
         ClientUnavailable, DATA_DIR, DOOMED_DATA_DIR, MAIN_SESSION_TESTS, SESSION_FILE,
         SESSION_SWITCH, SessionValidity, classify_build_error, classify_restore_error,
         client_of_session, configure_app_data_dir, current_session, install_client,
-        install_session_persistence_at, login, logout, main_app_client_builder, password_login,
-        platform_name, remove_orphaned_store_at, replace_client, replace_client_for_tests,
-        replace_session_for_tests, run_in_session, sign_out_at, start_running_sync,
-        stop_running_sync, teardown_local_session_at, validate_login_username,
+        install_session_persistence_at, list_accounts, login, logout, main_app_client_builder,
+        password_login, platform_name, remove_orphaned_store_at, replace_client,
+        replace_client_for_tests, replace_session_for_tests, run_in_session, sign_out_at,
+        start_running_sync, stop_running_sync, switch_account, teardown_local_session_at,
+        validate_login_username,
     };
     use crate::client::session::registry;
     use crate::client::{
@@ -1887,7 +2077,7 @@ mod tests {
         session::tasks::SessionTasks,
         testing::homeserver::{ROOM_ID, read_request, routed_client},
     };
-    use crate::error::ErrorCode;
+    use crate::error::{ErrorCode, HubError};
     use matrix_sdk::{
         Client, SessionMeta, SessionTokens,
         authentication::matrix::MatrixSession,
@@ -2506,6 +2696,102 @@ mod tests {
             wrong_password.error.map(|error| error.code),
             Some(ErrorCode::Forbidden)
         );
+    }
+
+    /// Like [`live_bare_username_logs_in_on_a_real_homeserver`], with the
+    /// users `tpl1` and `tpl2`.
+    #[tokio::test]
+    #[ignore = "needs METEOR_TEST_HOMESERVER from `mt-hs up`"]
+    async fn live_accounts_sign_in_side_by_side_and_switch() {
+        let homeserver = match std::env::var("METEOR_TEST_HOMESERVER") {
+            Ok(url) => url,
+            Err(_) => panic!("set METEOR_TEST_HOMESERVER to a private homeserver from `mt-hs up`"),
+        };
+        let _serial = MAIN_SESSION_TESTS.lock().await;
+        let dir = scratch_dir("accounts-side-by-side");
+        configure_app_data_dir(dir.to_string_lossy().into_owned()).await;
+        let running_user = || {
+            registry::current()
+                .client()
+                .and_then(|client| client.user_id().map(|user_id| user_id.to_string()))
+        };
+        let listed = || async {
+            list_accounts()
+                .await
+                .accounts
+                .into_iter()
+                .map(|account| (account.user_id, account.is_active))
+                .collect::<Vec<_>>()
+        };
+
+        let first = login(
+            homeserver.clone(),
+            "tpl1".to_owned(),
+            "tpl1-pass".to_owned(),
+        )
+        .await;
+        let second = login(
+            homeserver.clone(),
+            "tpl2".to_owned(),
+            "tpl2-pass".to_owned(),
+        )
+        .await;
+        let after_adding = (running_user(), listed().await);
+        let again = login(
+            homeserver.clone(),
+            "tpl1".to_owned(),
+            "tpl1-pass".to_owned(),
+        )
+        .await;
+        let after_again = (running_user(), listed().await);
+
+        let first_id = list_accounts()
+            .await
+            .accounts
+            .into_iter()
+            .find(|account| account.user_id == "@tpl1:localhost")
+            .map(|account| account.id);
+        let switched = match &first_id {
+            Some(id) => switch_account(id.clone()).await,
+            None => Err(HubError::invalid("tpl1 is not listed")),
+        };
+        let after_switch = (running_user(), listed().await);
+
+        logout().await;
+        let after_first_logout = (running_user(), listed().await);
+        logout().await;
+        let after_last_logout = (running_user(), listed().await);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        for response in [&first, &second] {
+            if let Some(error) = &response.error {
+                panic!("login failed: {}", error.message);
+            }
+        }
+        let tpl1 = "@tpl1:localhost".to_owned();
+        let tpl2 = "@tpl2:localhost".to_owned();
+        assert_eq!(
+            after_adding,
+            (
+                Some(tpl2.clone()),
+                vec![(tpl1.clone(), false), (tpl2.clone(), true)]
+            )
+        );
+        assert_eq!(
+            again.error.map(|error| error.code),
+            Some(ErrorCode::AccountExists)
+        );
+        assert_eq!(after_again, after_adding, "a second login changes nothing");
+        assert_eq!(switched, Ok(()));
+        assert_eq!(
+            after_switch,
+            (
+                Some(tpl1.clone()),
+                vec![(tpl1, true), (tpl2.clone(), false)]
+            )
+        );
+        assert_eq!(after_first_logout, (Some(tpl2.clone()), vec![(tpl2, true)]));
+        assert_eq!(after_last_logout, (None, vec![]));
     }
 
     #[tokio::test]

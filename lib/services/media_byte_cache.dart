@@ -296,6 +296,7 @@ class MediaByteCache {
     HubErrorCode.unknown => true,
     HubErrorCode.forbidden ||
     HubErrorCode.incorrectPassword ||
+    HubErrorCode.accountExists ||
     HubErrorCode.sessionEnded ||
     HubErrorCode.notFound ||
     HubErrorCode.tooLarge ||

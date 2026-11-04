@@ -3,7 +3,7 @@
 use crate::client::{
     account::uiaa::{challenge_in, password_auth, password_error, supports_password_auth},
     rooms::creation::avatar_mime,
-    session::lifecycle::{current_client, discard_invalidated_session},
+    session::lifecycle::{current_client, discard_invalidated_session, record_account_card},
 };
 use crate::dto::AccountInfoData;
 use crate::error::{ErrorCode, HubError, HubResult};
@@ -210,6 +210,7 @@ pub async fn cached_account_info() -> Option<AccountInfoData> {
     let user_id = client.user_id()?.to_string();
     let display_name = cached_display_name(&client).await?;
     let avatar_url = cached_avatar_url(&client).await;
+    record_profile_for_switcher(&display_name, avatar_url.as_deref()).await;
     Some(AccountInfoData {
         matrix_id: user_id,
         display_name,
@@ -239,11 +240,23 @@ async fn current_account_info_for_client(client: &Client) -> Option<AccountInfoD
         Ok(avatar_url) => avatar_url.map(|url| url.to_string()),
         Err(_) => cached_avatar_url(client).await,
     };
+    record_profile_for_switcher(&display_name, avatar_url.as_deref()).await;
     Some(AccountInfoData {
         matrix_id: user_id,
         display_name,
         avatar_url,
     })
+}
+
+/// The account switcher shows the profile of accounts that do not run.
+async fn record_profile_for_switcher(display_name: &str, avatar_url: Option<&str>) {
+    let display_name = display_name.to_owned();
+    let avatar_url = avatar_url.map(str::to_owned);
+    record_account_card(move |card| {
+        card.display_name = Some(display_name);
+        card.avatar_url = avatar_url;
+    })
+    .await;
 }
 
 async fn cached_display_name(client: &Client) -> Option<String> {

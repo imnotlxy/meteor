@@ -15,19 +15,27 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// Implements a two-step flow: the user first enters a server name, then the
 /// app probes the server for supported login methods and presents the
 /// appropriate login UI on a separate page.
+///
+/// With [isAddingAccount] it signs in to another account next to the ones
+/// signed in, which keep running until the new one has signed in.
 class LoginPage extends StatelessWidget {
-  const LoginPage({super.key});
+  const LoginPage({this.isAddingAccount = false, super.key});
+
+  final bool isAddingAccount;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: isAddingAccount
+          ? AppBar(title: Text(context.l10n.accountsAddAccount))
+          : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 400),
-              child: const _ServerInputStep(),
+              child: _ServerInputStep(isAddingAccount: isAddingAccount),
             ),
           ),
         ),
@@ -37,7 +45,9 @@ class LoginPage extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header();
+  const _Header({required this.isAddingAccount});
+
+  final bool isAddingAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +77,9 @@ class _Header extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          context.l10n.loginSubtitle,
+          isAddingAccount
+              ? context.l10n.accountsAddAccountSubtitle
+              : context.l10n.loginSubtitle,
           style: Theme.of(context).textTheme.bodyLarge
               ?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
@@ -103,7 +115,9 @@ class _Divider extends StatelessWidget {
 /// for supported login types and navigates to the login methods page on
 /// success. The probe runs asynchronously so the UI remains responsive.
 class _ServerInputStep extends StatefulWidget {
-  const _ServerInputStep();
+  const _ServerInputStep({required this.isAddingAccount});
+
+  final bool isAddingAccount;
 
   @override
   State<_ServerInputStep> createState() => _ServerInputStepState();
@@ -137,7 +151,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _Header(),
+        _Header(isAddingAccount: widget.isAddingAccount),
         const SizedBox(height: 48),
         Form(
           key: _formKey,
@@ -778,6 +792,7 @@ String describeLoginError(
   return switch (code) {
     HubErrorCode.forbidden => l10n.loginIncorrectCredentials,
     HubErrorCode.unsupported => l10n.loginSlidingSyncUnsupported,
+    HubErrorCode.accountExists => l10n.errorAccountExists,
     _ => hubErrorCodeMessage(l10n, action, code),
   };
 }

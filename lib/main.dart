@@ -11,6 +11,7 @@ import 'package:meteor/services/notification_coordinator.dart'
     show NotificationCoordinator, NotificationCoordinatorScope;
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
+import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
@@ -104,6 +105,7 @@ class _MainAppState extends State<MainApp> {
   late final StreamSubscription _loginCompletedSubscription;
   late final StreamSubscription _loggedOutSubscription;
   late final StreamSubscription _sessionRestoreSubscription;
+  late final StreamSubscription _accountSwitchingSubscription;
   late final StreamSubscription _verificationStatusSubscription;
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
@@ -126,6 +128,11 @@ class _MainAppState extends State<MainApp> {
   );
   bool _isVerificationDialogOpen = false;
   AppAuthState _authState = AppAuthState.checking;
+
+  /// Counts the sessions shown, so that the next account's room list starts
+  /// from scratch even when no frame showed the startup page in between.
+  int _sessionCount = 0;
+  bool _isSwitchingAccount = false;
 
   @override
   void initState() {
@@ -189,7 +196,11 @@ class _MainAppState extends State<MainApp> {
     });
     _loggedOutSubscription = HubEvents.loggedOut.listen((_) {
       _showRootScreen(AppAuthState.unauthenticated);
+      unawaited(AccountsStore.instance.refresh());
     });
+    _accountSwitchingSubscription = HubEvents.accountSwitching.listen(
+      (_) => _handleAccountSwitching(),
+    );
     _sessionRestoreSubscription = HubEvents.sessionRestored.listen(
       _handleSessionRestore,
     );
@@ -211,6 +222,7 @@ class _MainAppState extends State<MainApp> {
     _loginCompletedSubscription.cancel();
     _loggedOutSubscription.cancel();
     _sessionRestoreSubscription.cancel();
+    _accountSwitchingSubscription.cancel();
     _verificationStatusSubscription.cancel();
     unawaited(_notificationCoordinator.stop());
     _signOut.dispose();
@@ -245,7 +257,23 @@ class _MainAppState extends State<MainApp> {
     }
     setState(() {
       _authState = state;
+      if (state != AppAuthState.checking) {
+        _isSwitchingAccount = false;
+      }
+      if (state == AppAuthState.authenticated) {
+        _sessionCount++;
+      }
     });
+  }
+
+  /// The account that ran is gone and the next one is starting, which
+  /// `session_restored` or `login_completed` announces like a launch.
+  void _handleAccountSwitching() {
+    MatrixLinkRouter.instance.sessionEnded();
+    _showRootScreen(AppAuthState.checking);
+    if (mounted) {
+      setState(() => _isSwitchingAccount = true);
+    }
   }
 
   void _handleHideUnknownEventsChanged() {
@@ -394,6 +422,7 @@ class _MainAppState extends State<MainApp> {
   void _handleSessionStarted() {
     MatrixLinkRouter.instance.sessionStarted();
     _ownPresenceReporter.sessionStarted();
+    unawaited(AccountsStore.instance.refresh());
     PresenceStore.instance.reload();
     unawaited(TypingStore.instance.reload());
     unawaited(EmojiPreferences.instance.reload());
@@ -432,6 +461,8 @@ class _MainAppState extends State<MainApp> {
             ),
             home: _AppRoot(
               authState: _authState,
+              sessionCount: _sessionCount,
+              isSwitchingAccount: _isSwitchingAccount,
               pendingOpenRoomIdListenable: _pendingOpenRoomIdNotifier,
             ),
             theme: _buildAppTheme(
@@ -477,17 +508,24 @@ ThemeData _buildAppTheme({
 class _AppRoot extends StatelessWidget {
   const _AppRoot({
     required this.authState,
+    required this.sessionCount,
+    required this.isSwitchingAccount,
     required this.pendingOpenRoomIdListenable,
   });
 
   final AppAuthState authState;
+  final int sessionCount;
+  final bool isSwitchingAccount;
   final ValueNotifier<String?> pendingOpenRoomIdListenable;
 
   @override
   Widget build(BuildContext context) {
     return switch (authState) {
-      AppAuthState.checking => const _StartupPage(),
+      AppAuthState.checking => _StartupPage(
+        isSwitchingAccount: isSwitchingAccount,
+      ),
       AppAuthState.authenticated => RoomListPage(
+        key: ValueKey(sessionCount),
         pendingOpenRoomIdListenable: pendingOpenRoomIdListenable,
       ),
       AppAuthState.unauthenticated => const LoginPage(),
@@ -496,10 +534,59 @@ class _AppRoot extends StatelessWidget {
 }
 
 class _StartupPage extends StatelessWidget {
-  const _StartupPage();
+  const _StartupPage({required this.isSwitchingAccount});
 
-  // Only visible while the local store is opened (tens of milliseconds), so a
-  // blank surface avoids a spinner flashing before the room list appears.
+  final bool isSwitchingAccount;
+
+  // A launch only shows this while the local store is opened (tens of
+  // milliseconds), so a blank surface avoids a spinner flashing before the
+  // room list appears. A switch first waits for the running account to stop,
+  // which can take long enough to look stuck without one.
   @override
-  Widget build(BuildContext context) => const Scaffold();
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: isSwitchingAccount ? const _DelayedProgressIndicator() : null,
+    );
+  }
+}
+
+class _DelayedProgressIndicator extends StatefulWidget {
+  const _DelayedProgressIndicator();
+
+  @override
+  State<_DelayedProgressIndicator> createState() =>
+      _DelayedProgressIndicatorState();
+}
+
+class _DelayedProgressIndicatorState extends State<_DelayedProgressIndicator> {
+  static const _delay = Duration(milliseconds: 300);
+
+  late final Timer _timer;
+  bool _isVisible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(_delay, () => setState(() => _isVisible = true));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: AnimatedOpacity(
+        opacity: _isVisible ? 1 : 0,
+        duration: const Duration(milliseconds: 200),
+        child: Semantics(
+          label: context.l10n.accountsSwitching,
+          child: const CircularProgressIndicator(),
+        ),
+      ),
+    );
+  }
 }

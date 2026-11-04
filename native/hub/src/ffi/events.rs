@@ -60,6 +60,20 @@ pub fn logged_out() {
     emit("logged_out", &());
 }
 
+/// The running account's session has ended and another signed-in account's
+/// starts next, announced by `session_restored` or `login_completed`.
+/// Everything Dart holds of the account that ran must go now: events of the
+/// next one follow. `signed_out` tells a sign-out that left other accounts
+/// from a switch.
+pub fn account_switching(signed_out: bool) {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Payload {
+        signed_out: bool,
+    }
+    emit("account_switching", &Payload { signed_out });
+}
+
 pub fn sync_state(session: &Session, status: &SyncStatusData) {
     emit_for(session, "sync_state", status);
 }

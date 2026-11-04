@@ -12,6 +12,7 @@ import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/profile_settings_page.dart';
+import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/push/push_provider.dart';
@@ -20,6 +21,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
+import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
@@ -134,6 +136,11 @@ class _SettingsPageState extends State<SettingsPage> {
             },
           ),
           _SettingsTile(
+            icon: Icons.switch_account_outlined,
+            title: l10n.accountsSwitch,
+            onTap: () => showAccountSwitcher(context, showManageAccount: false),
+          ),
+          _SettingsTile(
             icon: Icons.devices_outlined,
             title: l10n.settingsDevices,
             onTap: () {
@@ -221,11 +228,24 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _performLogout() async {
     final signOut = SignOutScope.of(context);
+    final accounts = await AccountsStore.instance.refresh();
+    if (!mounted) {
+      return;
+    }
+    final leaving = accounts.where((account) => account.isActive).firstOrNull;
+    final next = accounts.where((account) => !account.isActive).firstOrNull;
     final bool? confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(context.l10n.settingsLogout),
-        content: Text(context.l10n.settingsLogoutConfirmation),
+        content: Text(
+          leaving != null && next != null
+              ? context.l10n.settingsLogoutConfirmationSwitch(
+                  leaving.userId,
+                  next.userId,
+                )
+              : context.l10n.settingsLogoutConfirmation,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),

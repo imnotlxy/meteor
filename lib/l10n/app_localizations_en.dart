@@ -52,6 +52,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorIncorrectPassword => 'Incorrect password';
 
   @override
+  String get errorAccountExists => 'This account is already signed in';
+
+  @override
   String get errorUnknown => 'Something went wrong';
 
   @override
@@ -1612,6 +1615,35 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsLogoutFailed => 'Logout failed';
+
+  @override
+  String get accountsTitle => 'Accounts';
+
+  @override
+  String get accountsSwitch => 'Switch account';
+
+  @override
+  String get accountsOtherAccounts => 'Other accounts';
+
+  @override
+  String get accountsAddAccount => 'Add account';
+
+  @override
+  String get accountsAddAccountSubtitle => 'Sign in to another Matrix account';
+
+  @override
+  String get accountsManage => 'Account settings';
+
+  @override
+  String get accountsSwitching => 'Switching account';
+
+  @override
+  String get accountsSwitchFailed => 'Could not switch account';
+
+  @override
+  String settingsLogoutConfirmationSwitch(String userId, String nextUserId) {
+    return 'Sign out of $userId? Its local chat history will be cleared, and Meteor switches to $nextUserId.';
+  }
 
   @override
   String get settingsNotificationSaveFailed =>

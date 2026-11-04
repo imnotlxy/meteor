@@ -25,6 +25,11 @@ import 'package:meteor/services/transfers.dart';
 /// emits `logged_out` once the local session is gone, even if the homeserver
 /// could not be told, so the UI never stays signed in to a dead session.
 ///
+/// Signing out of one of several accounts, or switching accounts, ends the
+/// running session with `account_switching` instead, after which the next
+/// account starts like a launch. The account state is reset then as well; the
+/// push registration stays, as the next account registers the same endpoint.
+///
 /// A restored session that fails to start falls back to the login page with
 /// `session_restored(false)` after its `session_restored(true)`. The account
 /// state is reset then too, but the push registration is kept: the session
@@ -36,11 +41,13 @@ class SignOutController {
     Future<void> Function()? logout,
     Stream<void>? loggedOut,
     Stream<bool>? sessionRestored,
+    Stream<bool>? accountSwitching,
     void Function()? resetAccountState,
     this._pusherRemovalBudget = const Duration(seconds: 5),
   }) : _logout = logout ?? Hub.logout,
        _loggedOut = loggedOut ?? HubEvents.loggedOut,
        _sessionRestored = sessionRestored ?? HubEvents.sessionRestored,
+       _accountSwitching = accountSwitching ?? HubEvents.accountSwitching,
        _resetAccountState = resetAccountState ?? resetAccountScopedCaches;
 
   final Future<void> Function() _removePusher;
@@ -48,6 +55,7 @@ class SignOutController {
   final Future<void> Function() _logout;
   final Stream<void> _loggedOut;
   final Stream<bool> _sessionRestored;
+  final Stream<bool> _accountSwitching;
   final void Function() _resetAccountState;
 
   /// Removing the pusher is a courtesy (the homeserver drops a device's
@@ -56,15 +64,21 @@ class SignOutController {
   final Duration _pusherRemovalBudget;
   StreamSubscription<void>? _subscription;
   StreamSubscription<bool>? _restoreSubscription;
+  StreamSubscription<bool>? _switchSubscription;
   Future<void>? _signingOut;
   bool _hasRestoredSession = false;
 
   void start() {
     _subscription ??= _loggedOut.listen((_) => _handleLoggedOut());
     _restoreSubscription ??= _sessionRestored.listen(_handleSessionRestored);
+    _switchSubscription ??= _accountSwitching.listen(
+      (_) => _handleAccountSwitching(),
+    );
   }
 
   void dispose() {
+    _switchSubscription?.cancel();
+    _switchSubscription = null;
     _subscription?.cancel();
     _subscription = null;
     _restoreSubscription?.cancel();
@@ -91,6 +105,11 @@ class SignOutController {
     _hasRestoredSession = false;
     _resetAccountState();
     unawaited(_discardPushRegistration());
+  }
+
+  void _handleAccountSwitching() {
+    _hasRestoredSession = false;
+    _resetAccountState();
   }
 
   void _handleSessionRestored(bool restored) {

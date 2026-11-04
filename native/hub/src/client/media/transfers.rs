@@ -42,7 +42,8 @@ const MAX_FINISHED_TRANSFERS: usize = 50;
 
 /// Every code a transfer can fail with keeps its own failure, so the code
 /// comes back unchanged through [`ErrorCode::from`]. A rejected password has
-/// no place in a transfer and only ever means the server refused it.
+/// no place in a transfer and only ever means the server refused it, and
+/// neither has a login of an account already signed in.
 impl From<ErrorCode> for TransferFailure {
     fn from(code: ErrorCode) -> Self {
         match code {
@@ -55,7 +56,7 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::Server => Self::Server,
             ErrorCode::SessionEnded => Self::SignedOut,
             ErrorCode::Unsupported => Self::Unsupported,
-            ErrorCode::Invalid => Self::Invalid,
+            ErrorCode::Invalid | ErrorCode::AccountExists => Self::Invalid,
             ErrorCode::Unknown => Self::Unknown,
         }
     }
@@ -1088,6 +1089,7 @@ mod tests {
             let kept = ErrorCode::from(TransferFailure::from(code));
             let expected = match code {
                 ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
+                ErrorCode::AccountExists => ErrorCode::Invalid,
                 code => code,
             };
             assert_eq!(kept, expected, "{code:?}");

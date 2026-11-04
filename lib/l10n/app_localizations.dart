@@ -183,6 +183,12 @@ abstract class AppLocalizations {
   /// **'Incorrect password'**
   String get errorIncorrectPassword;
 
+  /// No description provided for @errorAccountExists.
+  ///
+  /// In en, this message translates to:
+  /// **'This account is already signed in'**
+  String get errorAccountExists;
+
   /// No description provided for @errorUnknown.
   ///
   /// In en, this message translates to:
@@ -2576,6 +2582,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Logout failed'**
   String get settingsLogoutFailed;
+
+  /// Title of the account switcher, which lists the accounts signed in on this device.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounts'**
+  String get accountsTitle;
+
+  /// No description provided for @accountsSwitch.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch account'**
+  String get accountsSwitch;
+
+  /// No description provided for @accountsOtherAccounts.
+  ///
+  /// In en, this message translates to:
+  /// **'Other accounts'**
+  String get accountsOtherAccounts;
+
+  /// No description provided for @accountsAddAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Add account'**
+  String get accountsAddAccount;
+
+  /// Subtitle of the login page when it adds an account next to the ones signed in.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to another Matrix account'**
+  String get accountsAddAccountSubtitle;
+
+  /// No description provided for @accountsManage.
+  ///
+  /// In en, this message translates to:
+  /// **'Account settings'**
+  String get accountsManage;
+
+  /// No description provided for @accountsSwitching.
+  ///
+  /// In en, this message translates to:
+  /// **'Switching account'**
+  String get accountsSwitching;
+
+  /// No description provided for @accountsSwitchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not switch account'**
+  String get accountsSwitchFailed;
+
+  /// Confirmation of a logout while other accounts stay signed in on this device.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out of {userId}? Its local chat history will be cleared, and Meteor switches to {nextUserId}.'**
+  String settingsLogoutConfirmationSwitch(String userId, String nextUserId);
 
   /// No description provided for @settingsNotificationSaveFailed.
   ///

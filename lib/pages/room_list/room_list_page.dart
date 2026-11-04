@@ -33,6 +33,7 @@ import 'package:meteor/pages/room_list/selected_room_key.dart';
 import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
+import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
@@ -485,6 +486,8 @@ class _RoomListPageState extends State<RoomListPage>
                   icon: const Icon(Icons.settings),
                   onPressed: _openSettings,
                 ),
+                const AccountSwitcherButton(),
+                const SizedBox(width: 4),
               ],
             )
           : null,
@@ -2484,6 +2487,7 @@ class _RoomListHeader extends StatelessWidget {
                 icon: const Icon(Icons.settings),
                 onPressed: onOpenSettings,
               ),
+              const AccountSwitcherButton(),
             ],
           ),
         ),

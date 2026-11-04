@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:meteor/models/account_profile.dart';
+import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/models/chat_message.dart' show PollEditOutcome;
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/created_room.dart';
@@ -133,6 +134,19 @@ abstract final class Hub {
   });
 
   static Future<void> logout() => _call('logout');
+
+  /// Every account signed in on this device, in the order they were added.
+  static Future<List<AccountSummary>> listAccounts() async {
+    final result = await _run('list_accounts');
+    final json = result.value as JsonMap?;
+    return json == null ? const [] : AccountSummary.listFromJson(json);
+  }
+
+  /// Ends the running account's session and restores [accountId]'s.
+  /// [HubEvents.accountSwitching] and then [HubEvents.sessionRestored]
+  /// follow, like a launch.
+  static Future<void> switchAccount(String accountId) =>
+      _call('switch_account', {'accountId': accountId});
 
   static Future<OAuthLoginUrl> oauthLogin(String serverNameOrUrl) => _decode(
     'oauth_login',
@@ -1702,6 +1716,14 @@ abstract final class HubEvents {
 
   static Stream<void> get loggedOut => _on('logged_out', (_) {});
 
+  /// The running account's session ended and another signed-in account's
+  /// starts next. Carries whether the one that ended was signed out, rather
+  /// than switched away from.
+  static Stream<bool> get accountSwitching => _on(
+    'account_switching',
+    (payload) => (payload as JsonMap).boolean('signedOut'),
+  );
+
   /// Progress alone arrives at most about ten times a second per transfer.
   static Stream<Transfer> get transferUpdated => _on(
     'transfer_updated',
@@ -1943,6 +1965,7 @@ enum HubErrorCode {
   server,
   invalid,
   incorrectPassword,
+  accountExists,
   unknown;
 
   static HubErrorCode fromWire(String? name) => HubErrorCode.values.firstWhere(

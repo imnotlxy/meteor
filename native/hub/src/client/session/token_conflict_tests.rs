@@ -1248,7 +1248,7 @@ async fn a_standalone_client_gives_up_at_the_deadline() {
 #[tokio::test]
 async fn a_revoked_session_ends_by_removing_only_its_own_account_directory() {
     let _serial = MAIN_SESSION_TESTS.lock().await;
-    let server = Arc::new(Mutex::new(AuthServer::default()));
+    let server = Arc::new(Mutex::new(AuthServer::with_valid_tokens("A9", "R9")));
     let base = serve(server.clone()).await;
     let app = scratch_dir("revoked-in-account");
     let other = account_in(&app, "a");
@@ -1267,12 +1267,17 @@ async fn a_revoked_session_ends_by_removing_only_its_own_account_directory() {
     );
 
     run_stored_session(&ending).await;
-    let still_running = registry::current().client().is_some();
+    let running = current_session_tokens().await;
     let ending_left = ending.exists();
     let others_after = stored_tokens(&other);
+    teardown_local_session_at(other.clone()).await;
     let _ = std::fs::remove_dir_all(&app);
 
-    assert!(!still_running);
+    assert_eq!(
+        running,
+        Some(tokens("A9", "R9")),
+        "the other account runs on"
+    );
     assert!(!ending_left);
     assert_eq!(others_after, (Some(tokens("A9", "R9")), None));
     assert_eq!(rejected_tokens(&server), ["R2", "R1"]);

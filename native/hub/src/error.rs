@@ -65,12 +65,14 @@ pub enum ErrorCode {
     Invalid,
     /// The homeserver turned down the account password a request carried.
     IncorrectPassword,
+    /// A login signed in to an account the app is already signed in to.
+    AccountExists,
     Unknown,
 }
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -82,6 +84,7 @@ impl ErrorCode {
         Self::Server,
         Self::Invalid,
         Self::IncorrectPassword,
+        Self::AccountExists,
         Self::Unknown,
     ];
 
@@ -761,6 +764,7 @@ mod tests {
                 "server",
                 "invalid",
                 "incorrectPassword",
+                "accountExists",
                 "unknown",
             ]
         );
