@@ -113,7 +113,7 @@ pub struct MessageSearchFilterData {
 }
 
 /// Also served to Dart pre-encoded through the hand-written FFI snapshot
-/// (`client::timeline_snapshot`), so its layout must stay in sync with
+/// (`client::timeline::snapshot`), so its layout must stay in sync with
 /// `ChatMessage.fromJson` on the Dart side.
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,6 +1,5 @@
 //! Rebuilding a live timeline after its event cache is cleared, and loading back what it showed.
 
-use super::super::room_lookup::known_room;
 use super::{
     RoomTimelineState, TimelineTarget,
     pagination::paginate_backwards_once,
@@ -11,7 +10,10 @@ use super::{
     reply_details::awaiting_timeline_reply_details,
     tracking::{Tracking, build_timeline, track_timeline},
 };
-use crate::client::{session::current_client, sync::subscribe_to_sync_recoveries};
+use crate::client::rooms::lookup::known_room;
+use crate::client::{
+    session::lifecycle::current_client, session::sync::subscribe_to_sync_recoveries,
+};
 use crate::dto::ChatMessageData;
 use crate::error::HubResult;
 use eyeball_im::VectorDiff;

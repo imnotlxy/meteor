@@ -6,7 +6,7 @@ use super::{
     reconnect::{OwnedTarget, rebuild_timeline},
     registry::{ROOM_TIMELINES, RoomTimelineEntry},
 };
-use crate::client::{session::current_client, unknown_msgtypes};
+use crate::client::{session::lifecycle::current_client, timeline::unknown_msgtypes};
 use futures_util::future::join_all;
 use std::sync::Arc;
 
@@ -76,10 +76,10 @@ fn target_of_key(key: &str) -> OwnedTarget {
 mod tests {
     use super::{refilter_timeline, target_of_key};
     use crate::client::{
-        session::{MAIN_SESSION_TESTS, replace_client_for_tests},
-        test_homeserver::{OWN_USER_ID, ROOM_ID, synced_client, text_event},
+        session::lifecycle::{MAIN_SESSION_TESTS, replace_client_for_tests},
+        testing::homeserver::{OWN_USER_ID, ROOM_ID, synced_client, text_event},
+        timeline::unknown_msgtypes::set_hidden_for_tests,
         timeline::{TimelineTarget, ensure_timeline, remove_room_timeline},
-        unknown_msgtypes::set_hidden_for_tests,
     };
     use serde_json::json;
     use std::{collections::HashMap, sync::Arc};

@@ -6,18 +6,20 @@
 //! tests hold for any way of rebuilding it.
 
 use crate::client::{
-    messages::{OutgoingText, send_room_message},
-    session::{MAIN_SESSION_TESTS, current_session, replace_client_for_tests, run_in_session},
-    slow_event_store::SlowEventLookup,
-    sync::announce_sync_recovery_for_tests,
-    test_homeserver::{
+    messages::actions::{OutgoingText, send_room_message},
+    session::lifecycle::{
+        MAIN_SESSION_TESTS, current_session, replace_client_for_tests, run_in_session,
+    },
+    session::sync::announce_sync_recovery_for_tests,
+    testing::homeserver::{
         OWN_USER_ID, Requests, Route, routed_client_with_event_cache_store, text_event,
     },
+    testing::slow_event_store::SlowEventLookup,
+    timeline::snapshot,
     timeline::{
         RoomTimelineState, TimelineTarget, cached_latest_event_id, clear_room_timelines,
         ensure_timeline, fetch_reply_details, load_previous_room_messages, remove_room_timeline,
     },
-    timeline_snapshot,
 };
 use crate::{error::ErrorCode, ffi::events::posted_events_for_tests};
 use matrix_sdk::{Client, config::SyncSettings};
@@ -348,7 +350,7 @@ async fn own_messages(timeline: &RoomTimelineState) -> Vec<(String, String)> {
 
 /// The published snapshot, which is what Dart shows, decoded.
 fn published() -> Vec<Value> {
-    timeline_snapshot::current(ROOM)
+    snapshot::current(ROOM)
         .map(|snapshot| {
             snapshot
                 .items
@@ -607,7 +609,7 @@ async fn signing_out_while_the_history_loads_back_publishes_nothing() {
     clear_room_timelines().await;
     tokio::time::sleep(SLOW * 2).await;
 
-    let published = timeline_snapshot::current(ROOM).is_some();
+    let published = snapshot::current(ROOM).is_some();
     let reopened = run_in_session(session, ensure_timeline(TimelineTarget::room(ROOM))).await;
     close_timeline().await;
     assert!(!published, "the old account's timeline was published");
@@ -713,7 +715,7 @@ async fn a_page_finishing_after_its_timeline_closed_does_not_reopen_it() {
     remove_room_timeline(ROOM).await;
     let finished = in_flight.await;
     let reopened = cached_latest_event_id(ROOM).await.is_some();
-    let published = timeline_snapshot::current(ROOM).is_some();
+    let published = snapshot::current(ROOM).is_some();
     close_timeline().await;
     assert!(matches!(finished, Ok(Ok(_))), "{finished:?}");
     assert!(!reopened, "the closed timeline was opened again");
@@ -896,7 +898,7 @@ async fn signing_out_while_a_timeline_is_created_ends_the_commands_waiting_for_i
 
     let creating = creating.await;
     let waiting = waiting.await;
-    let published = timeline_snapshot::current(&focused.key()).is_some();
+    let published = snapshot::current(&focused.key()).is_some();
     close_timeline().await;
     for outcome in [creating, waiting] {
         match outcome {
@@ -934,7 +936,7 @@ async fn closing_a_timeline_while_it_is_created_publishes_nothing_of_it() {
     run_in_session(session, crate::client::timeline::close_timeline(focused)).await;
 
     let created = creating.await;
-    let published = timeline_snapshot::current(&focused.key()).is_some();
+    let published = snapshot::current(&focused.key()).is_some();
     let changes = posted_events_for_tests("timeline_changed")
         .iter()
         .filter(|event| event["timelineKey"] == focused.key().as_str())
@@ -971,7 +973,7 @@ async fn an_anchor_in_the_carried_history_is_found() {
     };
     let search = tokio::time::timeout(
         PATIENCE,
-        crate::client::timeline_queries::search_room_messages(
+        crate::client::timeline::queries::search_room_messages(
             ROOM,
             "History",
             &crate::dto::MessageSearchFilterData::default(),

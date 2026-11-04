@@ -2,12 +2,12 @@
 
 use super::reconnect::InheritedMessageIds;
 use crate::client::{
-    highlights::Highlights,
-    read_markers::ReadBoundary,
-    timeline_projection::{
+    timeline::highlights::Highlights,
+    timeline::projection::{
         RoomMessagePermissions, timeline_item_is_visible_message, timeline_item_to_chat_message,
     },
-    timeline_snapshot::MessageListDiff,
+    timeline::read_markers::ReadBoundary,
+    timeline::snapshot::MessageListDiff,
 };
 use crate::dto::ChatMessageData;
 use eyeball_im::VectorDiff;
@@ -305,15 +305,15 @@ mod tests {
         read_marker_message_index, timeline_items_to_chat_messages,
     };
     use crate::client::{
-        highlights::Highlights,
-        pinned_messages::pinned_event_id_set,
-        read_markers::ReadBoundary::After,
-        test_homeserver::{
+        messages::pinned::pinned_event_id_set,
+        testing::homeserver::{
             ROOM_ID, synced_client, synced_client_with_room_account_data, text_event,
         },
+        timeline::highlights::Highlights,
+        timeline::projection::room_message_permissions,
+        timeline::read_markers::ReadBoundary::After,
+        timeline::snapshot,
         timeline::{reconnect::InheritedMessageIds, track_live_timeline_for_test},
-        timeline_projection::room_message_permissions,
-        timeline_snapshot,
     };
     use eyeball_im::VectorDiff;
     use matrix_sdk::ruma::{RoomId, event_id};
@@ -441,7 +441,7 @@ mod tests {
         let room = room_read_up_to(&["$2"], 0..6, &[], || json!({ "chunk": [] })).await;
         let _room_timeline = track_live_timeline_for_test(&room).await;
 
-        let Some(snapshot) = timeline_snapshot::current(ROOM_ID) else {
+        let Some(snapshot) = snapshot::current(ROOM_ID) else {
             panic!("no snapshot was published");
         };
         assert_eq!(snapshot.items.len(), 6);
@@ -462,7 +462,7 @@ mod tests {
         };
         let room = room_read_up_to(&["$2"], 40..46, &[], older).await;
         let room_timeline = track_live_timeline_for_test(&room).await;
-        let marker = || timeline_snapshot::current(ROOM_ID).and_then(|s| s.read_marker_index);
+        let marker = || snapshot::current(ROOM_ID).and_then(|s| s.read_marker_index);
         assert_eq!(marker(), None);
 
         if let Err(error) = room_timeline.timeline.paginate_backwards(100).await {
@@ -470,7 +470,7 @@ mod tests {
         }
         room_timeline.flush_projection().await;
 
-        let Some(snapshot) = timeline_snapshot::current(ROOM_ID) else {
+        let Some(snapshot) = snapshot::current(ROOM_ID) else {
             panic!("no snapshot was published");
         };
         assert_eq!(snapshot.items.len(), 46);

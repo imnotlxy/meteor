@@ -18,7 +18,7 @@ The Flutter UI is functional with the following pages: login, room list (adaptiv
 6. Always obtain colors from `Theme.of(context).colorScheme` (e.g., `colorScheme.primary`, `colorScheme.surface`). Define custom semantic colors as `ThemeExtension` when the built-in ColorScheme roles are insufficient.
 7. Do not hold `tokio::sync::RwLock` read guards across `.await` points. Clone the inner `Arc<Client>` inside a narrow scope, `drop` the guard immediately, and perform all async work with the cloned `Arc`. This prevents blocking writes (login/logout/sync updates) and eliminates deadlock risk.
 8. `meteor_init` must only install the Dart port and spawn work onto the tokio runtime; never block it. On Flutter hot restart the Rust runtime survives, so one-time initialization (e.g. `configure_app_data_dir`) must detect the already-initialized state and re-emit current state events instead of failing.
-9. The interactive app syncs only via sliding sync: `matrix_sdk_ui::sync_service::SyncService` with offline mode (`native/hub/src/client/sync.rs`). Do not add a `/v3/sync` loop; hook post-sync work onto `SyncService` state or `Client::subscribe_to_all_room_updates`, and keep restart delays short and bounded so reconnecting never waits long.
+9. The interactive app syncs only via sliding sync: `matrix_sdk_ui::sync_service::SyncService` with offline mode (`native/hub/src/client/session/sync.rs`). Do not add a `/v3/sync` loop; hook post-sync work onto `SyncService` state or `Client::subscribe_to_all_room_updates`, and keep restart delays short and bounded so reconnecting never waits long.
 
 ## Tools
 

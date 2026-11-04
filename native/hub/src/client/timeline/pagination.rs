@@ -5,7 +5,7 @@ use super::{
     reconnect::backfill_carried_history,
     registry::{ensure_timeline, is_replaced_timeline, timeline_closed},
 };
-use crate::client::session::check_issuing_session;
+use crate::client::session::lifecycle::check_issuing_session;
 use crate::error::{HubError, HubResult};
 use std::sync::atomic::Ordering;
 
@@ -155,8 +155,8 @@ pub async fn load_next_room_messages(target: TimelineTarget<'_>, limit: u32) -> 
 mod tests {
     use super::load_next_room_messages;
     use crate::client::{
-        session::{MAIN_SESSION_TESTS, replace_client_for_tests},
-        test_homeserver::{Route, routed_client, text_event},
+        session::lifecycle::{MAIN_SESSION_TESTS, replace_client_for_tests},
+        testing::homeserver::{Route, routed_client, text_event},
         timeline::{TimelineTarget, ensure_timeline, remove_room_timeline},
     };
     use serde_json::json;

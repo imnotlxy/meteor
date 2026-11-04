@@ -5,7 +5,7 @@ use super::{
     registry::{ROOM_TIMELINES, RoomTimelineEntry, ensure_room_timeline},
     rerun::RerunGate,
 };
-use crate::client::rooms::push_room_list_update;
+use crate::client::rooms::list::push_room_list_update;
 use crate::dto::{RoomKeyDownloadData, RoomKeyDownloadStatus};
 use crate::error::{HubError, HubResult};
 use matrix_sdk::ruma::api::error::ErrorKind;

@@ -6,15 +6,16 @@ use super::{
     tracking::{Tracking, build_timeline, rehome_timeline, track_timeline},
 };
 use crate::client::{
-    identity_warnings,
-    poll_outcomes::clear_poll_outcomes,
-    reaction_shortcodes::clear_reaction_shortcodes,
-    redactions::clear_redactions,
-    session::{
+    encryption::identity_warnings,
+    messages::poll_outcomes::clear_poll_outcomes,
+    messages::reaction_shortcodes::clear_reaction_shortcodes,
+    messages::redactions::clear_redactions,
+    rooms::typing,
+    session::lifecycle::{
         check_issuing_session, current_client, current_session, is_same_session, issuing_session,
     },
-    sync::subscribe_to_room,
-    timeline_snapshot, typing,
+    session::sync::subscribe_to_room,
+    timeline::snapshot,
 };
 use crate::dto::{ChatMessageData, FocusedTimelineData};
 use crate::error::{ErrorCode, HubError, HubResult};
@@ -49,10 +50,10 @@ impl RoomTimelineEntry {
     /// The way an entry removed from under `key` goes: once retired, its
     /// snapshot is removed for good, see [`SnapshotItems::publish`].
     ///
-    /// [`SnapshotItems::publish`]: crate::client::timeline_snapshot::SnapshotItems::publish
+    /// [`SnapshotItems::publish`]: super::snapshot::SnapshotItems::publish
     pub(super) fn teardown(self, key: &str) {
         self.retire();
-        timeline_snapshot::remove(key);
+        snapshot::remove(key);
     }
 }
 
@@ -62,7 +63,7 @@ impl RoomTimelineEntry {
 pub(super) fn tear_down(timelines: &mut HashMap<String, RoomTimelineEntry>, key: &str) {
     match timelines.remove(key) {
         Some(entry) => entry.teardown(key),
-        None => timeline_snapshot::remove(key),
+        None => snapshot::remove(key),
     }
 }
 
@@ -142,14 +143,14 @@ pub(in crate::client) async fn clear_room_timelines() {
     }
     drop(timelines);
     MainTimelineRetention::lock().clear(current_session());
-    crate::client::threads::clear_thread_lists().await;
-    crate::client::rooms::clear_locally_read_events().await;
+    crate::client::timeline::threads::clear_thread_lists().await;
+    crate::client::rooms::list::clear_locally_read_events().await;
     typing::forget_typing_users();
     identity_warnings::forget_identity_warnings();
     clear_reaction_shortcodes();
     clear_redactions();
     clear_poll_outcomes();
-    timeline_snapshot::clear();
+    snapshot::clear();
 }
 
 pub(in crate::client) async fn remove_room_timeline(room_id: &str) {
@@ -161,7 +162,7 @@ pub(in crate::client) async fn remove_room_timeline(room_id: &str) {
         .cloned()
         .collect::<Vec<_>>();
     keys.extend(
-        timeline_snapshot::keys()
+        snapshot::keys()
             .into_iter()
             .filter(|key| is_room_timeline_key(room_id, key) && !timelines.contains_key(key)),
     );
@@ -465,7 +466,7 @@ mod tests {
     #[tokio::test]
     async fn closing_or_leaving_removes_a_snapshot_without_a_timeline() {
         let publish = |key: &str| {
-            timeline_snapshot::SnapshotItems::from_messages(&[]).publish(
+            snapshot::SnapshotItems::from_messages(&[]).publish(
                 key,
                 &CancellationToken::new(),
                 false,
@@ -474,12 +475,12 @@ mod tests {
         let thread_key = "!orphaned:localhost|$thread";
         publish(thread_key);
         tear_down(&mut HashMap::new(), thread_key);
-        assert!(timeline_snapshot::current(thread_key).is_none());
+        assert!(snapshot::current(thread_key).is_none());
 
         let room_id = "!left-orphaned:localhost";
         publish(room_id);
         remove_room_timeline(room_id).await;
-        assert!(timeline_snapshot::current(room_id).is_none());
+        assert!(snapshot::current(room_id).is_none());
     }
 
     /// A timeline left behind by the previous account, e.g. one whose
@@ -487,8 +488,8 @@ mod tests {
     #[tokio::test]
     async fn a_cached_timeline_of_another_session_is_never_handed_out() {
         use crate::client::{
-            session::{MAIN_SESSION_TESTS, replace_client_for_tests},
-            test_homeserver::{RECORDED_ROOM_ID, recorded_client},
+            session::lifecycle::{MAIN_SESSION_TESTS, replace_client_for_tests},
+            testing::homeserver::{RECORDED_ROOM_ID, recorded_client},
             timeline::track_live_timeline_for_test,
         };
         let _serial = MAIN_SESSION_TESTS.lock().await;

@@ -1,8 +1,16 @@
 //! Room timeline lifecycle, subscriptions, incremental diffs, decryption, and pagination.
 
+pub(super) mod backwards_pagination;
+pub(super) mod date_jumps;
 mod decryption;
 mod diffs;
+pub(super) mod handled_events;
+pub(super) mod highlights;
 mod pagination;
+pub(super) mod projection;
+pub(super) mod queries;
+pub(super) mod read_markers;
+pub(super) mod read_receipt_retries;
 mod reconnect;
 #[cfg(test)]
 mod reconnect_tests;
@@ -13,8 +21,13 @@ mod reply_details;
 mod reply_details_tests;
 mod rerun;
 mod retention;
+pub(super) mod room_events;
 mod shown;
+pub mod snapshot;
+pub(super) mod threads;
 mod tracking;
+pub(super) mod unknown_msgtypes;
+pub(super) mod unread_mentions;
 
 pub use decryption::retry_room_decryption;
 pub use pagination::{load_next_room_messages, load_previous_room_messages};
@@ -36,8 +49,8 @@ pub(super) use tracking::track_live_timeline_for_test;
 
 use self::reconnect::CarriedHistory;
 use super::{
-    backwards_pagination::BackwardsPagination, handled_events::HandledEvents, knock_requests,
-    pinned_messages,
+    messages::pinned, rooms::knock_requests, timeline::backwards_pagination::BackwardsPagination,
+    timeline::handled_events::HandledEvents,
 };
 use crate::error::{HubError, HubResult};
 use matrix_sdk::ruma::OwnedEventId;
@@ -156,7 +169,7 @@ pub(super) struct RoomTimelineState {
     handled_events: Arc<HandledEvents>,
     /// Released when the state is dropped, which also stops the projection
     /// from publishing anything more.
-    _local_echoes: crate::client::spoilers::LocalEchoLease,
+    _local_echoes: crate::client::messages::spoilers::LocalEchoLease,
     /// Cancelled once the timeline is dropped from the registry, or once the
     /// creation it came from is: ends the work it started, such as shortcode
     /// lookups and loading carried history back.
@@ -177,7 +190,7 @@ pub(super) struct RoomTimelineState {
     /// Held by the forwards pagination in flight, which later ones wait for
     /// before they carry on from where it got to.
     forwards_pagination: Mutex<()>,
-    pub(super) pinned_messages: pinned_messages::PinnedMessagesCache,
+    pub(super) pinned_messages: pinned::PinnedMessagesCache,
     subscription: JoinHandle<()>,
     /// Only the main timeline tracks the pins; they belong to the room.
     pinned_messages_subscription: Option<JoinHandle<()>>,

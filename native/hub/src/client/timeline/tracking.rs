@@ -1,6 +1,5 @@
 //! Building an SDK timeline and mirroring it into the published snapshot.
 
-use super::super::room_lookup::known_room;
 use super::{
     RoomTimelineState, ShownMessages, TimelineTarget,
     decryption::{download_missing_room_keys, timeline_items_to_unable_to_decrypt_session_ids},
@@ -12,23 +11,26 @@ use super::{
         CarriedHistory, InheritedMessageIds, rebuild_live_timeline, subscribe_to_event_cache_clears,
     },
 };
+use crate::client::rooms::lookup::known_room;
 use crate::client::{
-    backwards_pagination::BackwardsPagination,
-    handled_events::HandledEvents,
-    highlights::{Highlights, subscribe_to_push_rule_changes},
-    knock_requests,
-    pinned_messages::{self, pinned_event_id_set},
-    poll_outcomes::{PollWatch, resolve_poll_outcomes},
-    reaction_shortcodes::{resolve_reaction_shortcodes, subscribe_to_resolved_shortcodes},
-    read_markers::{
+    messages::pinned::{self, pinned_event_id_set},
+    messages::poll_outcomes::{PollWatch, resolve_poll_outcomes},
+    messages::reaction_shortcodes::{
+        resolve_reaction_shortcodes, subscribe_to_resolved_shortcodes,
+    },
+    messages::redactions::resolve_redactions,
+    messages::send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
+    messages::spoilers::LocalEchoLease,
+    rooms::knock_requests,
+    rooms::list::push_room_summary_update,
+    timeline::backwards_pagination::BackwardsPagination,
+    timeline::handled_events::HandledEvents,
+    timeline::highlights::{Highlights, subscribe_to_push_rule_changes},
+    timeline::projection::room_message_permissions,
+    timeline::read_markers::{
         ReadMarkerAnchor, fully_read_event_id, has_unread_messages, subscribe_to_fully_read_moves,
     },
-    redactions::resolve_redactions,
-    rooms::push_room_summary_update,
-    send_queue::{is_send_queue_paused, subscribe_to_send_queue_pause_changes},
-    spoilers::LocalEchoLease,
-    timeline_projection::room_message_permissions,
-    timeline_snapshot::{MessageListDiff, SnapshotItems},
+    timeline::snapshot::{MessageListDiff, SnapshotItems},
 };
 use crate::dto::ChatMessageData;
 use crate::error::{HubError, HubResult};
@@ -531,13 +533,9 @@ pub(super) async fn track_timeline(
     });
 
     let has_unable_to_decrypt_messages = !unable_to_decrypt_session_ids.read().await.is_empty();
-    let pinned_messages = pinned_messages::PinnedMessagesCache::default();
+    let pinned_messages = pinned::PinnedMessagesCache::default();
     let pinned_messages_subscription = is_live_main.then(|| {
-        pinned_messages::spawn_pinned_messages_task(
-            room.clone(),
-            messages.clone(),
-            pinned_messages.clone(),
-        )
+        pinned::spawn_pinned_messages_task(room.clone(), messages.clone(), pinned_messages.clone())
     });
     let knock_requests_follower =
         is_live_main.then(|| knock_requests::follow_room_knock_requests(&room));
@@ -581,8 +579,8 @@ pub(super) async fn track_timeline(
 mod tests {
     use super::track_live_timeline_for_test;
     use crate::client::{
-        spoilers::may_show_local_echoes,
-        test_homeserver::{ROOM_ID, synced_client, text_event},
+        messages::spoilers::may_show_local_echoes,
+        testing::homeserver::{ROOM_ID, synced_client, text_event},
     };
     use matrix_sdk::ruma::RoomId;
     use serde_json::json;

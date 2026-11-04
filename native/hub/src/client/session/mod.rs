@@ -1,0 +1,9 @@
+//! Signing in and out, the stored session, sync and push: the lifecycle of the account's session.
+
+pub(super) mod lifecycle;
+pub(super) mod push;
+#[cfg(test)]
+pub(super) mod stale_session_tests;
+pub(super) mod sync;
+pub(super) mod tasks;
+pub(super) mod validity;

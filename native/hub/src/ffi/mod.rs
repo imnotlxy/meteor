@@ -15,7 +15,7 @@ pub(crate) mod runtime;
 #[cfg(test)]
 mod stack_tests;
 
-use crate::client::timeline_snapshot::{self, TimelineSnapshot};
+use crate::client::timeline::snapshot::{self as timeline_snapshot, TimelineSnapshot};
 use allo_isolate::ffi::DartPostCObjectFnType;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::Arc;
