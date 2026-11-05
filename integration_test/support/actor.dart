@@ -101,12 +101,14 @@ class Actor {
     String name, {
     List<Actor> invite = const [],
     String? aliasLocalPart,
+    bool isDirect = false,
   }) async {
     final room = await _request('POST', '$_clientApi/createRoom', {
       'name': name,
       'preset': 'private_chat',
       'invite': [for (final actor in invite) actor.userId],
       'room_alias_name': ?aliasLocalPart,
+      if (isDirect) 'is_direct': true,
     });
     return room['room_id'] as String;
   }

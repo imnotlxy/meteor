@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerEvent, kSecondaryButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart'
     show Navigator, Offset, Size, SizedBox, Widget;
 import 'package:flutter_test/flutter_test.dart';
@@ -130,6 +131,9 @@ class MeteorApp {
 
   /// The widget [finder] matches.
   T widget<T extends Widget>(Finder finder) => _tester.widget<T>(finder);
+
+  /// Where [finder]'s widget is on the screen.
+  Rect rectOf(Finder finder) => _tester.getRect(finder);
 
   /// Pumps frames until [finder] matches something.
   Future<void> waitFor(Finder finder) =>
@@ -261,6 +265,11 @@ class MeteorApp {
     } else {
       _tester.view.physicalSize = size * _tester.view.devicePixelRatio;
     }
+    await _tester.pump();
+  }
+
+  Future<void> pressKey(LogicalKeyboardKey key) async {
+    await _tester.sendKeyEvent(key);
     await _tester.pump();
   }
 

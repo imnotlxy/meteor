@@ -140,7 +140,9 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       preparedFocus?.timeline.dispose();
       return;
     }
-    focusComposer();
+    if (message != null) {
+      focusComposer();
+    }
     final eventId = message?.eventId;
     if (preparedFocus != null && preparedFocus.eventId == eventId) {
       _rememberReturnPoint();
@@ -518,6 +520,9 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       _forgetReturnPoints();
     }
     if (!_isFocused) {
+      if (jump == null && !isReturnable) {
+        _jumpToBottom();
+      }
       return;
     }
     _detachFocusedTimeline();

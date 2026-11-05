@@ -66,10 +66,9 @@ class _ReadReceiptIndicator extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final visibleCount = math.min(readers.length, _visibleAvatarCount);
     final hiddenCount = readers.length - visibleCount;
-    final circleCount = visibleCount + (hiddenCount > 0 ? 1 : 0);
     final stackWidth =
         _avatarDiameter +
-        math.max(0, circleCount - 1) * (_avatarDiameter - _avatarOverlap);
+        math.max(0, visibleCount - 1) * (_avatarDiameter - _avatarOverlap);
     final l10n = context.l10n;
     final directStatus = _directReadStatus(readers, l10n);
     return Semantics(
@@ -86,8 +85,8 @@ class _ReadReceiptIndicator extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
-          child: SizedBox(
-            height: 20,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 20),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -117,39 +116,49 @@ class _ReadReceiptIndicator extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (hiddenCount > 0)
-                        PositionedDirectional(
-                          start:
-                              visibleCount * (_avatarDiameter - _avatarOverlap),
-                          child: Container(
-                            width: _avatarDiameter,
-                            height: _avatarDiameter,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: colorScheme.surfaceContainerHighest,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: colorScheme.surface,
-                                width: 1,
-                              ),
-                            ),
-                            child: Text(
-                              '+$hiddenCount',
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                    fontSize: 8,
-                                    height: 1,
-                                  ),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
                 ),
+                if (hiddenCount > 0) ...[
+                  const SizedBox(width: 2),
+                  _HiddenReadersCount(
+                    count: hiddenCount,
+                    minExtent: _avatarDiameter,
+                  ),
+                ],
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The "+N" pill after the avatars, which grows with the count and the text
+/// scale instead of squeezing the number into an avatar-sized circle.
+class _HiddenReadersCount extends StatelessWidget {
+  final int count;
+  final double minExtent;
+
+  const _HiddenReadersCount({required this.count, required this.minExtent});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      constraints: BoxConstraints(minWidth: minExtent, minHeight: minExtent),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      alignment: Alignment.center,
+      decoration: ShapeDecoration(
+        color: colorScheme.surfaceContainerHighest,
+        shape: const StadiumBorder(),
+      ),
+      child: Text(
+        '+$count',
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: colorScheme.onSurfaceVariant,
         ),
       ),
     );

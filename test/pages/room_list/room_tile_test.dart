@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/media_byte_cache.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -15,6 +16,8 @@ import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/widgets/animated_ellipsis.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/mxc_image.dart';
+
+import '../../support/fake_native.dart';
 
 void main() {
   Future<void> pumpTile(WidgetTester tester, RoomSummary room) {
@@ -302,6 +305,45 @@ void main() {
 
       final emoticon = tester.widget<MxcImage>(find.byType(MxcImage));
       expect(emoticon.url, 'mxc://localhost/party');
+    });
+
+    void useFakePresence() {
+      MeteorNative.instanceForTesting = FakeNative(
+        responses: {'user_presences': const <Object?>[]},
+      );
+      addTearDown(() => MeteorNative.instanceForTesting = null);
+    }
+
+    RoomSummary directRoom({required int activeMembersCount}) => RoomSummary(
+      id: '!r:localhost',
+      name: 'Bob',
+      isDirect: true,
+      directUserId: '@bob:localhost',
+      activeMembersCount: activeMembersCount,
+      lastMessage: RoomMessageBrief(
+        preview: const MessagePreview.text('hello'),
+        timestamp: DateTime(2026, 10, 29),
+        senderId: '@bob:localhost',
+        senderName: 'Bob',
+      ),
+    );
+
+    testWidgets('a one-to-one chat leaves the partner off the preview', (
+      tester,
+    ) async {
+      useFakePresence();
+      await pumpPreviewTile(tester, directRoom(activeMembersCount: 2));
+
+      expect(find.text('hello', findRichText: true), findsOne);
+    });
+
+    testWidgets('a direct chat with a third member names the sender', (
+      tester,
+    ) async {
+      useFakePresence();
+      await pumpPreviewTile(tester, directRoom(activeMembersCount: 3));
+
+      expect(find.text('Bob: hello', findRichText: true), findsOne);
     });
 
     testWidgets('an emote names its sender as the action, not as a prefix', (

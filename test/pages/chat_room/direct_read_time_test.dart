@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -11,6 +13,8 @@ import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 
 const _roomId = '!direct:localhost';
+
+const _moreMembers = ['cat', 'dan', 'eve', 'fay'];
 
 Map<String, Object?> _memberJson(String userId, String name) => {
   'userId': userId,
@@ -62,6 +66,10 @@ Future<void> _openRoom(
         'members': [
           _memberJson('@ann:localhost', 'Ann'),
           if (joinedMembersCount > 2) _memberJson('@bob:localhost', 'Bob'),
+          for (final name in _moreMembers.take(
+            math.max(0, joinedMembersCount - 3),
+          ))
+            _memberJson('@$name:localhost', name),
         ],
         'canChangePowerLevels': false,
         'maxGrantablePowerLevel': 0,
@@ -139,6 +147,23 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Ann'), findsWidgets);
+  });
+
+  testWidgets('readers past the avatars are counted in readable text', (
+    tester,
+  ) async {
+    await _openRoom(
+      tester,
+      joinedMembersCount: 7,
+      receipts: [
+        for (final name in ['ann', 'bob', ..._moreMembers])
+          ChatReadReceipt(userId: '@$name:localhost'),
+      ],
+    );
+
+    final count = tester.widget<Text>(find.text('+3'));
+    final labelSmall = Theme.of(tester.element(find.text('+3'))).textTheme;
+    expect(count.style?.fontSize, labelSmall.labelSmall?.fontSize);
   });
 
   testWidgets('a receipt without a time reads plain "Read"', (tester) async {

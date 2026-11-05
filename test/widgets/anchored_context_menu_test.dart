@@ -36,7 +36,6 @@ void main() {
     ({Rect reactions, Rect menu}) place(
       Rect anchor, {
       bool alignEnd = false,
-      bool followPointer = false,
       Size menuSize = menu,
     }) {
       final layout = AnchoredContextMenuLayout.compute(
@@ -45,7 +44,6 @@ void main() {
         menuSize: menuSize,
         reactionSize: reactions,
         alignEnd: alignEnd,
-        followPointer: followPointer,
       );
       return (
         reactions: layout.reactionOffset! & reactions,
@@ -100,29 +98,8 @@ void main() {
       expect(placed.menu.top, placed.reactions.bottom + gap);
     });
 
-    test('opens at the pointer and flips left and up near the corner', () {
-      final atPointer = place(
-        const Rect.fromLTWH(100, 300, 0, 0),
-        followPointer: true,
-      );
-      expect(atPointer.menu.topLeft, const Offset(100, 300 + gap));
-      expect(atPointer.reactions.bottom, 300 - gap);
-
-      final nearCorner = place(
-        const Rect.fromLTWH(400, 840, 0, 0),
-        followPointer: true,
-      );
-      expect(nearCorner.menu.right, lessThanOrEqualTo(400));
-      expect(nearCorner.menu.bottom, 840 - gap);
-      expectInside(nearCorner.reactions);
-      expectInside(nearCorner.menu);
-    });
-
     test('clamps a pill wider than the space beside the anchor', () {
-      final placed = place(
-        const Rect.fromLTWH(380, 300, 30, 30),
-        followPointer: true,
-      );
+      final placed = place(const Rect.fromLTWH(380, 300, 30, 30));
       expectInside(placed.reactions);
       expectInside(placed.menu);
     });
@@ -132,7 +109,6 @@ void main() {
     Future<void> openMenu(
       WidgetTester tester, {
       required Rect anchorRect,
-      Offset? pointerPosition,
       bool alignEnd = false,
       List<AnchoredMenuAction<String>> moreActions = _moreActions,
       ValueChanged<Object?>? onResult,
@@ -149,7 +125,6 @@ void main() {
                   final result = await showAnchoredContextMenu<Object>(
                     context: context,
                     anchorRect: anchorRect,
-                    pointerPosition: pointerPosition,
                     alignEnd: alignEnd,
                     reactionBar: TextButton(
                       onPressed: () => Navigator.of(context).pop('👍'),
@@ -248,21 +223,6 @@ void main() {
       expect(menu.right, anchor.right);
     });
 
-    testWidgets('right click opens a dense menu at the pointer', (
-      tester,
-    ) async {
-      await openMenu(
-        tester,
-        anchorRect: const Rect.fromLTWH(40, 300, 260, 60),
-        pointerPosition: const Offset(120, 330),
-      );
-
-      final menu = menuRect(tester);
-      expect(menu.left, 120);
-      expect(menu.top, 330 + AnchoredContextMenuLayout.gap);
-      expect(rowHeight(tester), 36);
-    });
-
     testWidgets('pops reactions from the reaction bar', (tester) async {
       Object? result;
       await openMenu(
@@ -285,7 +245,6 @@ void main() {
       await openMenu(
         tester,
         anchorRect: const Rect.fromLTWH(40, 300, 260, 60),
-        pointerPosition: const Offset(120, 330),
         onResult: (value) => result = value,
       );
 

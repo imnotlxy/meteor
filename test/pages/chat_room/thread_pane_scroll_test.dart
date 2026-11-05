@@ -36,11 +36,13 @@ void main() {
   // estimated scroll offset of the screen by more than the rows built
   // around it.
   var rootIndex = 30;
+  var replies = 0;
 
   setUp(() {
     rootIndex = 30;
+    replies = 0;
     MeteorNative.instanceForTesting = FakeNative(
-      responses: {...chatRoomResponses},
+      responses: {...chatRoomResponses, 'send_message': null},
     );
   });
 
@@ -56,7 +58,11 @@ void main() {
   }) {
     if (threadRootEventId != null) {
       return FakeTimeline(
-        messages: [_message(rootIndex, rootIndex: rootIndex)],
+        messages: [
+          _message(rootIndex, rootIndex: rootIndex),
+          for (var i = 0; i < replies; i++)
+            _message(100 + i, rootIndex: rootIndex),
+        ],
       );
     }
     return FakeTimeline(
@@ -153,6 +159,41 @@ void main() {
     expect(rootTop(tester), moreOrLessEquals(before, epsilon: 1));
     await tester.pumpAndSettle();
     expect(rootTop(tester), moreOrLessEquals(before, epsilon: 1));
+  });
+
+  testWidgets('sending in the thread pane leaves the room timeline in place', (
+    tester,
+  ) async {
+    replies = 40;
+    await pumpPage(tester);
+    await scrollRootIntoView(tester);
+    await tester.tap(threadSummary);
+    await tester.pumpAndSettle();
+
+    final pane = find.byType(ChatRoomPage).last;
+    final paneList = find
+        .descendant(of: pane, matching: find.byType(Scrollable))
+        .first;
+    final panePosition = tester.state<ScrollableState>(paneList).position;
+    panePosition.jumpTo(600);
+    await tester.pumpAndSettle();
+    final rootBefore = rootTop(tester);
+
+    await tester.enterText(
+      find.descendant(of: pane, matching: find.byType(TextField)),
+      'in the thread',
+    );
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: pane,
+        matching: find.byIcon(Icons.arrow_upward_rounded),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(panePosition.pixels, panePosition.minScrollExtent);
+    expect(rootTop(tester), moreOrLessEquals(rootBefore, epsilon: 1));
   });
 
   testWidgets('at the newest message the timeline stays at the bottom', (

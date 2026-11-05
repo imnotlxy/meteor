@@ -420,14 +420,6 @@ class _MessageBubble extends StatelessWidget {
                       style: textStyles.senderStyle,
                     ),
                   ),
-                if (showSenderName && isMe)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12, bottom: 4),
-                    child: _MessageText(
-                      text: message.senderName,
-                      style: textStyles.senderStyle,
-                    ),
-                  ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.end,
@@ -446,11 +438,7 @@ class _MessageBubble extends StatelessWidget {
                         builder: (bubbleContext) => Listener(
                           onPointerDown: (event) {
                             if (event.buttons & kSecondaryButton != 0) {
-                              _showContextMenu(
-                                bubbleContext,
-                                event.position,
-                                fromPointer: true,
-                              );
+                              _showContextMenu(bubbleContext, event.position);
                             }
                           },
                           child: GestureDetector(
@@ -460,7 +448,6 @@ class _MessageBubble extends StatelessWidget {
                             onLongPressStart: (details) => _showContextMenu(
                               bubbleContext,
                               details.globalPosition,
-                              fromPointer: false,
                             ),
                             child: ConstrainedBox(
                               constraints: BoxConstraints(
@@ -635,20 +622,12 @@ class _MessageBubble extends StatelessWidget {
     );
   }
 
-  Future<void> _showContextMenu(
-    BuildContext context,
-    Offset position, {
-    required bool fromPointer,
-  }) async {
+  Future<void> _showContextMenu(BuildContext context, Offset position) async {
     // Read before the menu takes the focus, which clears the selection.
     final selectedText = _MessageTextSelection.textIn(message.id);
     unawaited(HapticFeedback.mediumImpact());
     final bubble = MenuAnchorTracker.maybeOf(context);
-    var choice = await _showCompactContextMenu(
-      context,
-      position,
-      fromPointer: fromPointer,
-    );
+    var choice = await _showCompactContextMenu(context, position);
     if (choice is MessageMenuMoreReactions) {
       if (!context.mounted) {
         return;
@@ -692,9 +671,8 @@ class _MessageBubble extends StatelessWidget {
 
   Future<MessageMenuChoice?> _showCompactContextMenu(
     BuildContext context,
-    Offset position, {
-    required bool fromPointer,
-  }) {
+    Offset position,
+  ) {
     final l10n = context.l10n;
     final menuActions = MessageMenuActions.forMessage(
       message,
@@ -784,16 +762,13 @@ class _MessageBubble extends StatelessWidget {
 
     final anchor = MenuAnchorTracker.maybeOf(
       context,
-      rectOf: fromPointer
-          ? MenuAnchorTracker.globalRectOf
-          : (box) => _visibleBubbleRect(context, box),
+      rectOf: (box) => _visibleBubbleRect(context, box),
     );
     return showAnchoredContextMenu<MessageMenuChoice>(
       context: context,
       anchorRect:
           anchor?.initialRect ?? Rect.fromLTWH(position.dx, position.dy, 0, 0),
       anchor: anchor,
-      pointerPosition: fromPointer ? position : null,
       alignEnd: message.isMe,
       reactionBar: message.eventId != null && !message.isSystem
           ? _QuickReactionMenuRow(

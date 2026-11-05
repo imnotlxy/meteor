@@ -49,6 +49,15 @@ class HeldRequests {
   void release() => _released.complete();
 }
 
+/// Changes the JSON answers to requests that match, to show the app something
+/// the homeserver cannot be made to send, such as an event from the past.
+class _JsonRewrite {
+  _JsonRewrite(this.matches, this.rewrite);
+
+  final bool Function(RecordedRequest) matches;
+  final void Function(Map<String, Object?> answer) rewrite;
+}
+
 /// Every request that passed the proxy, in the order they arrived, so that
 /// scenarios can assert on what the app did or did not ask the server.
 class RequestLog {
@@ -57,6 +66,7 @@ class RequestLog {
   final File _file;
   final List<RecordedRequest> _requests = [];
   final List<HeldRequests> _holds = [];
+  final List<_JsonRewrite> _rewrites = [];
 
   /// The app's requests, counted from the moment they arrive at the proxy.
   List<RecordedRequest> fromApp({String? method, String? pathEnding}) => [
@@ -74,6 +84,18 @@ class RequestLog {
     _holds.add(hold);
     return hold;
   }
+
+  /// Passes every successful JSON answer from now on to a request that
+  /// [matches] through [rewrite], which changes it in place.
+  void rewriteJsonAnswers(
+    bool Function(RecordedRequest) matches,
+    void Function(Map<String, Object?> answer) rewrite,
+  ) => _rewrites.add(_JsonRewrite(matches, rewrite));
+
+  List<_JsonRewrite> _rewritesOf(RecordedRequest request) => [
+    for (final rewrite in _rewrites)
+      if (rewrite.matches(request)) rewrite,
+  ];
 
   Future<void> _untilReleased(RecordedRequest request) async {
     for (final hold in _holds) {
@@ -183,7 +205,9 @@ class LoggingProxy {
           forwarded.headers.set(name, values);
         }
       });
-      if (additions != null) {
+      final rewrites = log._rewritesOf(recorded);
+      final changesAnswer = additions != null || rewrites.isNotEmpty;
+      if (changesAnswer) {
         forwarded.headers.removeAll(HttpHeaders.acceptEncodingHeader);
       }
       final jsonBody = BytesBuilder(copy: false);
@@ -215,14 +239,16 @@ class LoggingProxy {
           response.headers.set(name, values);
         }
       });
-      if (additions != null && answer.statusCode == HttpStatus.ok) {
+      if (changesAnswer && answer.statusCode == HttpStatus.ok) {
         final body = await answer.transform(utf8.decoder).join();
-        final merged = utf8.encode(
-          jsonEncode({
-            ...jsonDecode(body) as Map<String, Object?>,
-            ...additions,
-          }),
-        );
+        final json = {
+          ...jsonDecode(body) as Map<String, Object?>,
+          ...?additions,
+        };
+        for (final rewrite in rewrites) {
+          rewrite.rewrite(json);
+        }
+        final merged = utf8.encode(jsonEncode(json));
         response
           ..contentLength = merged.length
           ..add(merged);

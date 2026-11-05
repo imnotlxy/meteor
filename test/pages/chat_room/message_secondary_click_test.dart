@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -8,6 +9,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/theme/app_theme.dart';
+import 'package:meteor/widgets/anchored_overlay_layout.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
 import '../../support/fake_native.dart';
@@ -115,5 +118,54 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(find.text('More'), findsOneWidget);
+  });
+
+  testWidgets('a right click anywhere on a message opens the menu of a long '
+      'press', (tester) async {
+    await openRoom(tester, _message(body: 'One menu for both ways in'));
+    final text = find.textContaining('One menu');
+    final overlay = find.byType(AnchoredOverlayLayout);
+    final rowText = find.text('More');
+
+    ({Rect menu, Rect pill, Size row}) shownMenu() => (
+      menu: tester.getRect(
+        find.ancestor(of: rowText, matching: find.byType(Material)).first,
+      ),
+      pill: tester.getRect(
+        find
+            .descendant(
+              of: overlay,
+              matching: find.byWidgetPredicate(
+                (widget) => widget is Material && widget.shape is StadiumBorder,
+              ),
+            )
+            .first,
+      ),
+      row: tester.getSize(
+        find.ancestor(of: rowText, matching: find.byType(InkWell)).first,
+      ),
+    );
+
+    await tester.longPress(text);
+    await tester.pump(const Duration(seconds: 1));
+    final dim = ScrimColors.of(tester.element(overlay)).dim;
+    expect(tester.renderObject(overlay), paints..path(color: dim));
+    final longPressed = shownMenu();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(overlay, findsNothing);
+
+    await tester.tapAt(
+      tester.getBottomRight(text) - const Offset(2, 2),
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(tester.renderObject(overlay), paints..path(color: dim));
+    expect(shownMenu(), longPressed);
   });
 }

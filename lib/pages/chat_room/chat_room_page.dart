@@ -964,17 +964,24 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       if (_sidePaneThreadRootEventId == null) {
         _messageListKey.currentState?.keepEventInPlace(rootEventId);
       }
+      // A new pane for a jump, so an open pane of the same thread shows the
+      // target too.
+      final needsNewPane =
+          _sidePaneThreadRootEventId != rootEventId || jumpToEventId != null;
       setState(() {
-        // A new pane for a jump, so an open pane of the same thread shows
-        // the target too.
-        if (_sidePaneThreadRootEventId != rootEventId ||
-            jumpToEventId != null) {
+        if (needsNewPane) {
           _sidePaneThreadRootEventId = rootEventId;
           _sidePaneThreadKey = GlobalKey();
         }
         _sidePaneThreadJumpEventId = jumpToEventId;
         _focusSidePaneThreadComposer = focusComposer;
       });
+      if (focusComposer && !needsNewPane) {
+        if (_sidePaneThreadKey?.currentState
+            case final ChatRoomShortcutTarget openPane) {
+          openPane.focusComposer();
+        }
+      }
       return;
     }
     _closeSidePaneThread();

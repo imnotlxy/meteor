@@ -120,7 +120,12 @@ void main() {
     await _expectReadUpTo(app, homeserver, me, room, newestWhileAway);
     final readLogBeforeCovering = _readLog(homeserver).length;
 
-    await app.tap(_bubble('Night shift'));
+    await app.tap(
+      find.descendant(
+        of: find.byType(ChatRoomPage),
+        matching: find.text('Night shift'),
+      ),
+    );
     await app.waitFor(find.byType(RoomDetailsPage));
     await friend.sendText(room, 'Arrived under the details');
     await app.waitFor(_coveredBubble('Arrived under the details'));

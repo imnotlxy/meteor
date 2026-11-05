@@ -724,7 +724,7 @@ class _LastMessageLine extends StatelessWidget {
     final emoteSender = preview != null && preview.isEmote
         ? message?.senderName
         : null;
-    final senderLabel = emoteSender == null ? message?.senderLabel(l10n) : null;
+    final prefix = emoteSender == null ? senderLabel : null;
     final thumbnail = preview?.thumbnail;
     final showsThumbnailOnly = thumbnail != null && !thumbnailHasFailed;
     final text = showsThumbnailOnly
@@ -737,7 +737,7 @@ class _LastMessageLine extends StatelessWidget {
 
     final previewSpan = TextSpan(
       children: [
-        if (senderLabel case final sender?)
+        if (prefix case final sender?)
           TextSpan(
             text: l10n.roomTileSenderPrefix(sender),
             style: TextStyle(color: colorScheme.onSurface),

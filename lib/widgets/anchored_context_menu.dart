@@ -24,21 +24,19 @@ class AnchoredMenuAction<T> {
 /// Shows a compact context menu next to [anchorRect], with an optional
 /// [reactionBar] floating as a separate pill beside it.
 ///
-/// Touch mode ([pointerPosition] is null, e.g. a long press) dims the screen
-/// except for [anchorRect], puts the pill above the anchor and the menu below
-/// it, and moves them around the anchor when the screen edge is too close.
-/// Pointer mode (a right click) opens at the pointer without a scrim, like a
-/// desktop menu. [moreActions] are folded into a "more" page of the same menu,
-/// unless there is only one of them, which is not worth the extra step.
-/// With [anchor], the menu keeps to the widget [anchorRect] and
-/// [pointerPosition] were taken from while it moves, for example when the
-/// keyboard closes and the timeline slides down.
+/// Dims the screen except for [anchorRect], puts the pill above the anchor and
+/// the menu below it, and moves them around the anchor when the screen edge is
+/// too close. A long press and a right click open the same menu in the same
+/// place. [moreActions] are folded into a "more" page of the same menu, unless
+/// there is only one of them, which is not worth the extra step.
+/// With [anchor], the menu keeps to the widget [anchorRect] was taken from
+/// while it moves, for example when the keyboard closes and the timeline
+/// slides down.
 /// Pops with the selected value, or with whatever the reaction bar pops.
 Future<T?> showAnchoredContextMenu<T>({
   required BuildContext context,
   required Rect anchorRect,
   MenuAnchorTracker? anchor,
-  Offset? pointerPosition,
   bool alignEnd = false,
   Widget? reactionBar,
   required List<AnchoredMenuAction<T>> actions,
@@ -58,7 +56,6 @@ Future<T?> showAnchoredContextMenu<T>({
         animation: animation,
         anchorRect: anchorRect,
         anchor: anchor,
-        pointerPosition: pointerPosition,
         alignEnd: alignEnd,
         anchorRadius: anchorRadius,
         reactionBar: reactionBar,
@@ -78,7 +75,6 @@ class AnchoredContextMenu<T> extends StatelessWidget {
   final Animation<double> animation;
   final Rect anchorRect;
   final MenuAnchorTracker? anchor;
-  final Offset? pointerPosition;
   final bool alignEnd;
   final double anchorRadius;
   final Widget? reactionBar;
@@ -91,7 +87,6 @@ class AnchoredContextMenu<T> extends StatelessWidget {
     required this.animation,
     required this.anchorRect,
     this.anchor,
-    required this.pointerPosition,
     required this.alignEnd,
     required this.anchorRadius,
     required this.reactionBar,
@@ -99,8 +94,6 @@ class AnchoredContextMenu<T> extends StatelessWidget {
     required this.moreActions,
     required this.moreLabel,
   });
-
-  bool get _isTouch => pointerPosition == null;
 
   @override
   Widget build(BuildContext context) {
@@ -118,23 +111,19 @@ class AnchoredContextMenu<T> extends StatelessWidget {
       reverseCurve: Curves.easeInCubic,
     );
     final scale = Tween<double>(begin: 0.92, end: 1).animate(curved);
-    final pointer = pointerPosition;
     final bar = reactionBar;
 
     return AnchoredOverlayLayout(
       delegate: _AnchoredContextMenuDelegate(
         anchorRect: anchorRect,
-        pointerPosition: pointer,
         alignEnd: alignEnd,
         screenPadding: screenPadding,
         hasReactionBar: bar != null,
-        scrim: _isTouch
-            ? _Scrim(
-                color: ScrimColors.of(context).dim,
-                opacity: curved,
-                radius: Radius.circular(anchorRadius),
-              )
-            : null,
+        scrim: _Scrim(
+          color: ScrimColors.of(context).dim,
+          opacity: curved,
+          radius: Radius.circular(anchorRadius),
+        ),
         anchor: anchor,
       ),
       children: [
@@ -154,7 +143,6 @@ class AnchoredContextMenu<T> extends StatelessWidget {
               actions: actions,
               moreActions: moreActions,
               moreLabel: moreLabel,
-              dense: !_isTouch,
             ),
           ),
         ),
@@ -186,7 +174,6 @@ class AnchoredContextMenuLayout {
     required Size menuSize,
     Size? reactionSize,
     bool alignEnd = false,
-    bool followPointer = false,
   }) {
     final reactionHeight = reactionSize == null ? 0.0 : reactionSize.height;
     final reactionBlock = reactionSize == null ? 0.0 : reactionHeight + gap;
@@ -219,14 +206,7 @@ class AnchoredContextMenuLayout {
     }
 
     double horizontalStart(double width) {
-      final double left;
-      if (followPointer) {
-        left = anchor.left + width <= bounds.right
-            ? anchor.left
-            : anchor.left - width;
-      } else {
-        left = alignEnd ? anchor.right - width : anchor.left;
-      }
+      final left = alignEnd ? anchor.right - width : anchor.left;
       return _clamp(left, bounds.left, bounds.right - width);
     }
 
@@ -243,7 +223,7 @@ class AnchoredContextMenuLayout {
   }
 }
 
-/// The dimming around the anchor in touch mode, fading in with [opacity].
+/// The dimming around the anchor, fading in with [opacity].
 class _Scrim {
   final Color color;
   final Animation<double> opacity;
@@ -258,34 +238,21 @@ class _Scrim {
 
 class _AnchoredContextMenuDelegate extends AnchoredOverlayDelegate {
   final Rect anchorRect;
-  final Offset? pointerPosition;
   final bool alignEnd;
   final EdgeInsets screenPadding;
   final bool hasReactionBar;
-  final _Scrim? scrim;
+  final _Scrim scrim;
 
   _AnchoredContextMenuDelegate({
     required this.anchorRect,
-    required this.pointerPosition,
     required this.alignEnd,
     required this.screenPadding,
     required this.hasReactionBar,
     required this.scrim,
     super.anchor,
-  }) : super(repaint: scrim?.opacity);
+  }) : super(repaint: scrim.opacity);
 
   Rect get _currentAnchorRect => anchor?.rect ?? anchorRect;
-
-  /// The rect the menu is placed around: the anchor in touch mode, or the
-  /// pointer moved along with the anchor in pointer mode.
-  Rect get _placementRect {
-    final pointer = pointerPosition;
-    if (pointer == null) {
-      return _currentAnchorRect;
-    }
-    final shifted = pointer + (anchor?.shift ?? Offset.zero);
-    return Rect.fromLTWH(shifted.dx, shifted.dy, 0, 0);
-  }
 
   @override
   BoxConstraints constraintsForChild(
@@ -312,19 +279,17 @@ class _AnchoredContextMenuDelegate extends AnchoredOverlayDelegate {
   List<Offset> positionChildren(Size size, List<Size> childSizes) {
     final layout = AnchoredContextMenuLayout.compute(
       bounds: screenPadding.deflateRect(Offset.zero & size),
-      anchor: _placementRect,
+      anchor: _currentAnchorRect,
       menuSize: childSizes.last,
       reactionSize: hasReactionBar ? childSizes.first : null,
       alignEnd: alignEnd,
-      followPointer: pointerPosition != null,
     );
     return [?layout.reactionOffset, layout.menuOffset];
   }
 
   @override
   void paintBehind(Canvas canvas, Size size) {
-    final scrim = this.scrim;
-    if (scrim == null || scrim.opacity.value == 0) {
+    if (scrim.opacity.value == 0) {
       return;
     }
     final hole = RRect.fromRectAndRadius(_currentAnchorRect, scrim.radius);
@@ -342,7 +307,6 @@ class _AnchoredContextMenuDelegate extends AnchoredOverlayDelegate {
   @override
   bool shouldRelayout(_AnchoredContextMenuDelegate oldDelegate) {
     return anchorRect != oldDelegate.anchorRect ||
-        pointerPosition != oldDelegate.pointerPosition ||
         alignEnd != oldDelegate.alignEnd ||
         screenPadding != oldDelegate.screenPadding ||
         hasReactionBar != oldDelegate.hasReactionBar ||
@@ -382,13 +346,11 @@ class _ActionMenu<T> extends StatefulWidget {
   final List<AnchoredMenuAction<T>> actions;
   final List<AnchoredMenuAction<T>> moreActions;
   final String moreLabel;
-  final bool dense;
 
   const _ActionMenu({
     required this.actions,
     required this.moreActions,
     required this.moreLabel,
-    required this.dense,
   });
 
   @override
@@ -494,7 +456,6 @@ class _ActionMenuState<T> extends State<_ActionMenu<T>> {
           icon: Icons.more_horiz_rounded,
           label: widget.moreLabel,
           trailing: Icons.chevron_right_rounded,
-          dense: widget.dense,
           focusNode: widget.actions.isEmpty ? _firstRowFocusNode : null,
           onTap: () => _setShowingMore(true),
         ),
@@ -506,7 +467,6 @@ class _ActionMenuState<T> extends State<_ActionMenu<T>> {
       _MenuRow(
         icon: Icons.arrow_back_rounded,
         label: MaterialLocalizations.of(context).backButtonTooltip,
-        dense: widget.dense,
         focusNode: _firstRowFocusNode,
         onTap: () => _setShowingMore(false),
       ),
@@ -520,7 +480,6 @@ class _ActionMenuState<T> extends State<_ActionMenu<T>> {
       icon: action.icon,
       label: action.label,
       destructive: action.destructive,
-      dense: widget.dense,
       focusNode: focusNode,
       onTap: () => Navigator.of(context).pop(action.value),
     );
@@ -528,21 +487,18 @@ class _ActionMenuState<T> extends State<_ActionMenu<T>> {
 }
 
 class _MenuRow extends StatelessWidget {
-  static const _touchHeight = 44.0;
-  static const _denseHeight = 36.0;
+  static const _minHeight = 44.0;
 
   final IconData icon;
   final String label;
   final IconData? trailing;
   final bool destructive;
-  final bool dense;
   final FocusNode? focusNode;
   final VoidCallback onTap;
 
   const _MenuRow({
     required this.icon,
     required this.label,
-    required this.dense,
     required this.onTap,
     this.trailing,
     this.destructive = false,
@@ -563,9 +519,7 @@ class _MenuRow extends StatelessWidget {
       focusNode: focusNode,
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minHeight: dense ? _denseHeight : _touchHeight,
-        ),
+        constraints: const BoxConstraints(minHeight: _minHeight),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(

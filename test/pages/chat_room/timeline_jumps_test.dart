@@ -108,6 +108,19 @@ ChatMessage _message(int index) => ChatMessage(
   timestamp: DateTime(2026, 10, 29, 12).add(Duration(minutes: index)),
 );
 
+/// A message of the user's that can be edited, sent at the time of number
+/// [index].
+ChatMessage _ownMessage(int index, {required String body}) => ChatMessage(
+  id: 'id$index',
+  eventId: '\$event$index',
+  senderId: '@me:localhost',
+  senderName: 'me',
+  body: body,
+  timestamp: DateTime(2026, 10, 29, 12).add(Duration(minutes: index)),
+  isMe: true,
+  canEdit: true,
+);
+
 /// History far older than the live timeline, from 1 January 2025 on;
 /// `$ancient` is number 20.
 ChatMessage _ancient(int index) => ChatMessage(
@@ -705,6 +718,64 @@ void main() {
 
       expect(scrollOffset(tester), 0);
       expect(find.byTooltip(l10n.chatRoomJumpBack), findsNothing);
+    });
+
+    testWidgets('sending from a search result in older history returns to '
+        'the newest messages and forgets where to go back', (tester) async {
+      native.responses['send_message'] = null;
+      await pumpPage(tester);
+      await scrollIntoHistory(tester);
+      await searchAndOpen(tester, {..._searchHit(0), 'eventId': r'$ancient'});
+      expect(find.byTooltip(l10n.chatRoomJumpBack), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'back to the present');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await tester.pumpAndSettle();
+
+      expect(native.argsOf('send_message').single['body'], contains('present'));
+      expect(focused.single.isDisposed, isTrue);
+      expect(scrollOffset(tester), 0);
+      expect(isOnScreen(tester, 'id89'), isTrue);
+      expect(find.byTooltip(l10n.chatRoomJumpBack), findsNothing);
+    });
+
+    testWidgets('saving an edit of an older message stays where it is', (
+      tester,
+    ) async {
+      native.responses['edit_message'] = null;
+      live.messages = [
+        for (var i = 0; i < 90; i++) _ownMessage(i, body: 'message $i'),
+      ];
+      await pumpPage(tester);
+      final offsetBefore = await scrollIntoHistory(tester);
+      expect(offsetBefore, greaterThan(0));
+      final oldestShown = [for (var i = 0; i < 90; i++) i]
+          .firstWhere((i) => isOnScreen(tester, 'id$i'));
+      final index = oldestShown + 2;
+
+      await tester.longPress(
+        find.textContaining('message $index', findRichText: true),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.edit));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'reworded');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.check_rounded));
+      await tester.pumpAndSettle();
+
+      expect(native.argsOf('edit_message').single['eventId'], '\$event$index');
+      expect(scrollOffset(tester), moreOrLessEquals(offsetBefore, epsilon: 1));
+
+      live.replaceMessages([
+        for (var i = 0; i < 90; i++)
+          _ownMessage(i, body: i == index ? 'reworded' : 'message $i'),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(scrollOffset(tester), moreOrLessEquals(offsetBefore, epsilon: 1));
+      expect(isOnScreen(tester, 'id$index'), isTrue);
     });
   });
 
