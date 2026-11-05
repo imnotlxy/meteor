@@ -130,7 +130,7 @@ void resetAccountScopedCaches() {
   EmojiPreferences.instance.clear();
   MediaByteCache.instance.clear();
   clearChatRoomCaches();
-  NativeTimeline.clearDecodedMessages();
+  NativeTimeline.clearSessionState();
   ComposerDraftRegistry.instance.clear();
   FileDownloads.instance.clear();
   TransferStore.instance.clear();

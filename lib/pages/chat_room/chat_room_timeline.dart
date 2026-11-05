@@ -526,10 +526,12 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     _updateJumpToBottomButtonVisibility();
   }
 
-  void _detachFocusedTimeline() {
+  void _detachFocusedTimeline({bool keepOpen = false}) {
     _focusedTimelineChangesSubscription?.cancel();
     _focusedTimelineChangesSubscription = null;
-    _focusedTimeline?.dispose();
+    if (!keepOpen) {
+      _focusedTimeline?.dispose();
+    }
     _focusedTimeline = null;
   }
 
@@ -631,12 +633,17 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     _jumpToPinnedMessage(eventId);
   }
 
-  void _detachTimeline() {
+  /// With [keepShownOpen], something else took over the timeline shown and
+  /// disposes it.
+  void _detachTimeline({bool keepShownOpen = false}) {
+    final keepLiveOpen = keepShownOpen && !_isFocused;
     _focusRequestGeneration++;
-    _detachFocusedTimeline();
+    _detachFocusedTimeline(keepOpen: keepShownOpen);
     _liveTimelineChangesSubscription.cancel();
     _liveTimelineLifecycleSubscription.cancel();
-    _liveTimeline.dispose();
+    if (!keepLiveOpen) {
+      _liveTimeline.dispose();
+    }
   }
 
   void _refreshMessagesFromSnapshot() {

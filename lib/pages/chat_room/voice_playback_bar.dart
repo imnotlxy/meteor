@@ -18,15 +18,23 @@ void _applyVoicePlaybackSettings() =>
 /// A thin player for the voice message that plays on outside its chat:
 /// pauses or resumes it, changes its speed, closes it, and leads back to the
 /// message when tapped. It shows nothing while nothing plays, or while the
-/// message plays in [hiddenInRoomId], whose own bubble shows it.
+/// chat the message plays in is on screen next to it, whose own bubble shows
+/// it: [shownRoomId]'s main timeline (null) and threads, as listed in
+/// [shownThreadRootEventIds].
 ///
 /// With [inset] it sits in a pane of its own as a rounded card instead of
 /// spanning the full width under a header.
 class VoicePlaybackBar extends StatelessWidget {
-  final String? hiddenInRoomId;
+  final String? shownRoomId;
+  final Set<String?> shownThreadRootEventIds;
   final bool inset;
 
-  const VoicePlaybackBar({this.hiddenInRoomId, this.inset = false, super.key});
+  const VoicePlaybackBar({
+    this.shownRoomId,
+    this.shownThreadRootEventIds = const {null},
+    this.inset = false,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +48,8 @@ class VoicePlaybackBar extends StatelessWidget {
             snapshot.activeKey == track.key &&
             !snapshot.ended &&
             snapshot.error == null &&
-            track.roomId != hiddenInRoomId;
+            !(track.roomId == shownRoomId &&
+                shownThreadRootEventIds.contains(track.threadRootEventId));
         return AnimatedSize(
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,

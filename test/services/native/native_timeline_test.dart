@@ -125,7 +125,7 @@ void main() {
       timeline.dispose();
     }
     timelines.clear();
-    NativeTimeline.clearDecodedMessages();
+    NativeTimeline.clearSessionState();
     MeteorNative.instanceForTesting = null;
     native.dispose();
   });
@@ -140,6 +140,43 @@ void main() {
     expect(native.decodedRevisions, [1, 2]);
     expect(reopened[0], same(first[0]));
     expect(reopened[1], same(first[1]));
+  });
+
+  group('closing a timeline several views share', () {
+    int closes() => native.commands
+        .where((command) => command.name == 'thread_timeline_close')
+        .length;
+
+    test('a thread stays open until its last view closes', () async {
+      final first = timeline('!a', threadRootEventId: r'$root');
+      final second = timeline('!a', threadRootEventId: r'$root');
+      await first.open();
+      await second.open();
+
+      timelines.remove(first);
+      first.dispose();
+      await pumpEventQueue();
+      expect(closes(), 0);
+
+      timelines.remove(second);
+      second.dispose();
+      await pumpEventQueue();
+      expect(closes(), 1);
+    });
+
+    test('a view that never opened closes nothing of the others', () async {
+      final opened = timeline('!a', threadRootEventId: r'$root');
+      await opened.open();
+      final unopened = timeline('!a', threadRootEventId: r'$root');
+
+      timelines.remove(unopened);
+      unopened.dispose();
+      timelines.remove(opened);
+      opened.dispose();
+      await pumpEventQueue();
+
+      expect(closes(), 2);
+    });
   });
 
   test('names the message the read marker of the snapshot read precedes', () {

@@ -10,23 +10,47 @@ Widget audioMessageContentForTesting({
   bodyStyle: const TextStyle(),
 );
 
-/// Offers [messages] to play on from, as an open chat page of [roomId] does;
-/// the returned callback closes that page.
+/// An open chat page's part in voice playback, as far as tests need it.
 @visibleForTesting
-VoidCallback offerVoiceQueueForTesting({
+class VoiceQueueOfferForTesting {
+  final _MessageAudioPlaybackController _playback;
+  final _VoiceQueueSource _source;
+  final ChatTimelineSource _timeline;
+
+  VoiceQueueOfferForTesting._(this._playback, this._source, this._timeline);
+
+  /// Tells playback the page's messages changed, as a loaded snapshot does.
+  void messagesChanged() => _playback.handleQueueChanged(_source);
+
+  /// Closes the page, which disposes its timeline unless playback took it.
+  void close() {
+    if (!_playback.detachQueue(_source)) {
+      _timeline.dispose();
+    }
+  }
+}
+
+/// Offers what [timeline] holds to play on from, as an open chat page of
+/// [roomId] does; [messages] tells what the page has loaded so far, which
+/// defaults to what [timeline] holds.
+@visibleForTesting
+VoiceQueueOfferForTesting offerVoiceQueueForTesting({
   required String roomId,
   required String roomName,
-  required List<ChatMessage> messages,
+  required ChatTimelineSource timeline,
+  String? threadRootEventId,
+  List<ChatMessage> Function()? messages,
 }) {
   final source = _VoiceQueueSource(
     roomId: roomId,
-    threadRootEventId: null,
+    threadRootEventId: threadRootEventId,
     readRoomName: () => roomName,
-    readMessages: () => messages,
+    readMessages: messages ?? () => timeline.readMessages() ?? const [],
+    readTimeline: () => timeline,
   );
   final playback = _MessageAudioPlaybackController.instance
     ..attachQueue(source);
-  return () => playback.detachQueue(source);
+  return VoiceQueueOfferForTesting._(playback, source, timeline);
 }
 
 /// Forgets every voice message's file and starts over with a new player, so

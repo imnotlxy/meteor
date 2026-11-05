@@ -11,6 +11,8 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/playback_problem.dart';
 
+import '../../support/fake_timeline.dart';
+
 const _roomId = '!room:localhost';
 
 Widget _app(Widget child) => MaterialApp(
@@ -36,7 +38,11 @@ ChatMessage _voice(String id) => ChatMessage(
 );
 
 /// A voice message someone else sent, unless [isMe].
-ChatMessage _receivedVoice(String id, {bool isMe = false}) => ChatMessage(
+ChatMessage _receivedVoice(
+  String id, {
+  bool isMe = false,
+  bool isRetracted = false,
+}) => ChatMessage(
   id: id,
   eventId: '\$$id',
   senderId: isMe ? '@me:localhost' : '@alice:localhost',
@@ -49,6 +55,7 @@ ChatMessage _receivedVoice(String id, {bool isMe = false}) => ChatMessage(
   audioFileName: '$id.ogg',
   isVoiceMessage: true,
   isMe: isMe,
+  redaction: isRetracted ? const ChatRedaction() : null,
   timestamp: DateTime(2026),
 );
 
@@ -514,12 +521,12 @@ void main() {
         _receivedVoice('c'),
         _receivedVoice('d'),
       ];
-      final closeChat = offerVoiceQueueForTesting(
+      final chat = offerVoiceQueueForTesting(
         roomId: _roomId,
         roomName: 'Garden',
-        messages: messages,
+        timeline: FakeTimeline(messages: messages),
       );
-      addTearDown(closeChat);
+      addTearDown(chat.close);
       await tester.pumpWidget(
         _app(
           Column(
@@ -558,16 +565,16 @@ void main() {
     testWidgets('a voice message plays on after its chat closes, under a bar '
         'that controls it', (tester) async {
       final message = _receivedVoice('a');
-      final closeChat = offerVoiceQueueForTesting(
+      final chat = offerVoiceQueueForTesting(
         roomId: _roomId,
         roomName: 'Garden',
-        messages: [message],
+        timeline: FakeTimeline(messages: [message]),
       );
       await tester.pumpWidget(
         _app(
           Column(
             children: [
-              const VoicePlaybackBar(hiddenInRoomId: _roomId),
+              const VoicePlaybackBar(shownRoomId: _roomId),
               audioMessageContentForTesting(roomId: _roomId, message: message),
             ],
           ),
@@ -577,7 +584,7 @@ void main() {
       await settle(tester);
       expect(find.text('Alice'), findsNothing);
 
-      closeChat();
+      chat.close();
       await tester.pumpWidget(_app(const VoicePlaybackBar()));
       await settle(tester);
       expect(find.text('Alice'), findsOneWidget);
@@ -593,6 +600,248 @@ void main() {
       expect(find.text('Alice'), findsNothing);
       expect(native.held, isEmpty);
       await stopPlayback(tester);
+    });
+
+    group('after its chat closed', () {
+      const thread = r'$root';
+
+      String playing() => Uri.parse(activePlayer().loadedUri!).path;
+
+      /// Plays the first of [timeline]'s messages from a chat that stays
+      /// open until the test closes it.
+      Future<VoiceQueueOfferForTesting> playFirst(
+        WidgetTester tester,
+        FakeTimeline timeline, {
+        String? threadRootEventId,
+      }) async {
+        final chat = offerVoiceQueueForTesting(
+          roomId: _roomId,
+          roomName: 'Garden',
+          timeline: timeline,
+          threadRootEventId: threadRootEventId,
+        );
+        await tester.pumpWidget(
+          _app(
+            audioMessageContentForTesting(
+              roomId: _roomId,
+              message: timeline.messages.first,
+            ),
+          ),
+        );
+        await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+        await settle(tester);
+        return chat;
+      }
+
+      testWidgets('a voice message retracted meanwhile is not played', (
+        tester,
+      ) async {
+        final timeline = FakeTimeline(
+          messages: [
+            _receivedVoice('a'),
+            _receivedVoice('b'),
+            _receivedVoice('c'),
+          ],
+        );
+        final chat = await playFirst(tester, timeline);
+        chat.close();
+        expect(timeline.isDisposed, isFalse);
+
+        timeline.messages = [
+          _receivedVoice('a'),
+          _receivedVoice('b', isRetracted: true),
+          _receivedVoice('c'),
+        ];
+        activePlayer().finish();
+        await settle(tester);
+
+        expect(playing(), '/cache/c.ogg');
+        await stopPlayback(tester);
+        expect(timeline.isDisposed, isTrue);
+      });
+
+      testWidgets('a message that arrived meanwhile is played', (tester) async {
+        final timeline = FakeTimeline(messages: [_receivedVoice('a')]);
+        final chat = await playFirst(tester, timeline);
+        chat.close();
+
+        timeline.messages = [_receivedVoice('a'), _receivedVoice('b')];
+        activePlayer().finish();
+        await settle(tester);
+
+        expect(playing(), '/cache/b.ogg');
+        await stopPlayback(tester);
+      });
+
+      testWidgets('nothing stays held once the last message ended', (
+        tester,
+      ) async {
+        final timeline = FakeTimeline(messages: [_receivedVoice('a')]);
+        final chat = await playFirst(tester, timeline);
+        chat.close();
+        expect(native.held.values, ['/cache/a.ogg']);
+
+        activePlayer().finish();
+        await settle(tester);
+
+        expect(native.held, isEmpty);
+        expect(timeline.isDisposed, isTrue);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('closing a chat whose message already ended holds nothing', (
+        tester,
+      ) async {
+        final timeline = FakeTimeline(messages: [_receivedVoice('a')]);
+        final chat = await playFirst(tester, timeline);
+        activePlayer().finish();
+        await settle(tester);
+        expect(native.held.values, ['/cache/a.ogg']);
+
+        chat.close();
+        await settle(tester);
+
+        expect(native.held, isEmpty);
+        expect(timeline.isDisposed, isTrue);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('a file that cannot be played lets go of the timeline', (
+        tester,
+      ) async {
+        final timeline = FakeTimeline(
+          messages: [_receivedVoice('a'), _receivedVoice('b')],
+        );
+        final chat = await playFirst(tester, timeline);
+        chat.close();
+
+        audio.unplayable.add('/cache/b.ogg');
+        activePlayer().finish();
+        await settle(tester);
+
+        expect(native.held, isEmpty);
+        expect(timeline.isDisposed, isTrue);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('playback goes on from the old timeline until the reopened '
+          'chat has loaded the playing message', (tester) async {
+        final old = FakeTimeline(
+          messages: [
+            _receivedVoice('a'),
+            _receivedVoice('b'),
+            _receivedVoice('c'),
+          ],
+        );
+        (await playFirst(tester, old)).close();
+
+        var loaded = <ChatMessage>[];
+        final reopened = offerVoiceQueueForTesting(
+          roomId: _roomId,
+          roomName: 'Garden',
+          timeline: FakeTimeline(),
+          messages: () => loaded,
+        );
+        addTearDown(reopened.close);
+        reopened.messagesChanged();
+        expect(old.isDisposed, isFalse);
+
+        activePlayer().finish();
+        await settle(tester);
+        expect(playing(), '/cache/b.ogg');
+
+        // The newest page only: it does not reach the playing message.
+        loaded = [_receivedVoice('c')];
+        reopened.messagesChanged();
+        expect(old.isDisposed, isFalse);
+
+        loaded = old.messages;
+        reopened.messagesChanged();
+        expect(old.isDisposed, isTrue);
+
+        activePlayer().finish();
+        await settle(tester);
+        expect(playing(), '/cache/c.ogg');
+        await stopPlayback(tester);
+      });
+
+      testWidgets('another chat opening leaves the timeline kept', (
+        tester,
+      ) async {
+        final kept = FakeTimeline(
+          messages: [_receivedVoice('a'), _receivedVoice('b')],
+        );
+        (await playFirst(tester, kept, threadRootEventId: thread)).close();
+
+        final mainChat = offerVoiceQueueForTesting(
+          roomId: _roomId,
+          roomName: 'Garden',
+          timeline: FakeTimeline(messages: kept.messages),
+        );
+        addTearDown(mainChat.close);
+        mainChat.messagesChanged();
+
+        expect(kept.isDisposed, isFalse);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('a thread closing brings up the bar in its room', (
+        tester,
+      ) async {
+        final timeline = FakeTimeline(messages: [_receivedVoice('a')]);
+        final chat = await playFirst(
+          tester,
+          timeline,
+          threadRootEventId: thread,
+        );
+
+        await tester.pumpWidget(
+          _app(
+            const VoicePlaybackBar(
+              shownRoomId: _roomId,
+              shownThreadRootEventIds: {null, thread},
+            ),
+          ),
+        );
+        await settle(tester);
+        expect(find.byTooltip('Close player'), findsNothing);
+
+        chat.close();
+        await tester.pumpWidget(
+          _app(const VoicePlaybackBar(shownRoomId: _roomId)),
+        );
+        await settle(tester);
+        expect(find.byTooltip('Close player'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Close player'));
+        await settle(tester);
+        expect(native.held, isEmpty);
+        expect(timeline.isDisposed, isTrue);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('the main timeline playing shows in a thread page on top', (
+        tester,
+      ) async {
+        final chat = await playFirst(
+          tester,
+          FakeTimeline(messages: [_receivedVoice('a')]),
+        );
+        addTearDown(chat.close);
+
+        await tester.pumpWidget(
+          _app(
+            const VoicePlaybackBar(
+              shownRoomId: _roomId,
+              shownThreadRootEventIds: {thread},
+            ),
+          ),
+        );
+        await settle(tester);
+
+        expect(find.byTooltip('Close player'), findsOneWidget);
+        await stopPlayback(tester);
+      });
     });
 
     testWidgets('a voice message without its decoder explains what to '

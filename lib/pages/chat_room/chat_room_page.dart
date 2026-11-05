@@ -275,6 +275,9 @@ class ChatRoomPage extends StatefulWidget {
   final bool isLeaveRoomPending;
   final bool focusComposerOnOpen;
 
+  /// Set on a thread shown next to its room's main timeline.
+  final bool isBesideRoomTimeline;
+
   const ChatRoomPage({
     super.key,
     required this.roomId,
@@ -295,6 +298,7 @@ class ChatRoomPage extends StatefulWidget {
     this.onLeaveRoom,
     this.isLeaveRoomPending = false,
     this.focusComposerOnOpen = false,
+    this.isBesideRoomTimeline = false,
   });
 
   @override
@@ -527,6 +531,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     threadRootEventId: widget.threadRootEventId,
     readRoomName: () => _roomName,
     readMessages: () => _timelineMessages,
+    readTimeline: () => _timeline,
   );
 
   int _roomMembersRevision = 0;
@@ -688,9 +693,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void dispose() {
     _memberProfiles.release();
     _timelineChanges.dispose();
-    _voicePlayback.detachQueue(_voiceQueue);
+    final isTimelineKeptOpen = _voicePlayback.detachQueue(_voiceQueue);
     _detachDrafts();
-    _detachTimeline();
+    _detachTimeline(keepShownOpen: isTimelineKeptOpen);
     _discardDissolves();
     _preparedSearchFocus?.timeline.dispose();
     _preparedSearchFocus = null;
@@ -747,6 +752,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void _onMessagesApplied() {
     _requestRoomMembersForReadReceipts();
     _timelineChanges.value++;
+    _voicePlayback.handleQueueChanged(_voiceQueue);
   }
 
   void _requestRoomMembersForReadReceipts() {
@@ -1051,19 +1057,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       return roomContent;
     }
 
-    final threadPane = ChatRoomPage(
-      key: _sidePaneThreadKey,
-      roomId: widget.roomId,
-      roomName: _roomName,
-      threadRootEventId: threadRootEventId,
-      initialJumpEventId: _sidePaneThreadJumpEventId,
-      directUserId: widget.directUserId,
-      successor: _successor,
-      timelineFactory: widget.timelineFactory,
-      focusComposerOnOpen: _focusSidePaneThreadComposer,
-      backIcon: Icons.close,
-      onBack: _closeSidePaneThread,
-    );
+    Widget buildThreadPane({required bool isBesideRoomTimeline}) =>
+        ChatRoomPage(
+          key: _sidePaneThreadKey,
+          roomId: widget.roomId,
+          roomName: _roomName,
+          threadRootEventId: threadRootEventId,
+          initialJumpEventId: _sidePaneThreadJumpEventId,
+          directUserId: widget.directUserId,
+          successor: _successor,
+          timelineFactory: widget.timelineFactory,
+          focusComposerOnOpen: _focusSidePaneThreadComposer,
+          backIcon: Icons.close,
+          onBack: _closeSidePaneThread,
+          isBesideRoomTimeline: isBesideRoomTimeline,
+        );
     return LayoutBuilder(
       builder: (context, constraints) {
         // Shrinking the window below the side-pane width lets the thread take
@@ -1072,7 +1080,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           return Stack(
             children: [
               Offstage(child: roomContent),
-              threadPane,
+              buildThreadPane(isBesideRoomTimeline: false),
             ],
           );
         }
@@ -1087,7 +1095,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
               thickness: 1,
               color: Theme.of(context).colorScheme.outlineVariant,
             ),
-            SizedBox(width: threadPaneWidth, child: threadPane),
+            SizedBox(
+              width: threadPaneWidth,
+              child: buildThreadPane(isBesideRoomTimeline: true),
+            ),
           ],
         );
       },
@@ -1165,7 +1176,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                         isLeaveRoomPending: widget.isLeaveRoomPending,
                       ),
               ),
-              if (!_isThread) VoicePlaybackBar(hiddenInRoomId: widget.roomId),
+              VoicePlaybackBar(
+                shownRoomId: widget.roomId,
+                shownThreadRootEventIds: {
+                  widget.threadRootEventId,
+                  if (widget.isBesideRoomTimeline) null,
+                  ?_sidePaneThreadRootEventId,
+                },
+              ),
               if (_keyDownload case final keyDownload?)
                 KeyDownloadBanner(
                   result: keyDownload,

@@ -96,9 +96,17 @@ class NativeTimeline implements ChatTimelineSource {
   /// decode of the snapshot, which does not justify mirroring Rust's policy.
   static const _maxRetainedDecodes = 10;
 
+  /// Open views of thread and focused timelines per timeline key. Rust drops
+  /// those on the first close, while a voice message playing on can keep one
+  /// open next to a page showing it.
+  static final _openViewsByKey = <String, int>{};
+
   /// Forgets every decoded message, which holds decrypted content of the
-  /// signed-in account.
-  static void clearDecodedMessages() => _decodedByKey.clear();
+  /// signed-in account, and the views of its timelines.
+  static void clearSessionState() {
+    _decodedByKey.clear();
+    _openViewsByKey.clear();
+  }
 
   String get _timelineKey => _key(roomId, threadRootEventId, focusedEventId);
 
@@ -132,6 +140,13 @@ class NativeTimeline implements ChatTimelineSource {
   @override
   Future<FocusedTimelineOpening> open() async {
     final focusedEventId = this.focusedEventId;
+    if (!_opened && _isDroppedOnClose) {
+      _openViewsByKey.update(
+        _timelineKey,
+        (views) => views + 1,
+        ifAbsent: () => 1,
+      );
+    }
     _opened = true;
     if (focusedEventId == null) {
       await Hub.timelineOpen(roomId, threadRootEventId: threadRootEventId);
@@ -217,11 +232,29 @@ class NativeTimeline implements ChatTimelineSource {
     return ChatMessage.fromJson(_jsonUtf8.convert(bytes) as JsonMap);
   }
 
+  bool get _isDroppedOnClose =>
+      threadRootEventId != null || focusedEventId != null;
+
+  /// Counts this view out and tells whether another one still shows the
+  /// timeline.
+  bool _leavesOtherViews() {
+    final key = _timelineKey;
+    final remaining = (_openViewsByKey[key] ?? 0) - 1;
+    if (remaining > 0) {
+      _openViewsByKey[key] = remaining;
+      return true;
+    }
+    _openViewsByKey.remove(key);
+    return false;
+  }
+
   @override
   void dispose() {
     _keyUtf8.dispose();
-    // Rust drops thread and focused timelines on close, unlike main ones.
-    if (this.threadRootEventId != null || this.focusedEventId != null) {
+    if (_isDroppedOnClose) {
+      if (_opened && _leavesOtherViews()) {
+        return;
+      }
       _decodedByKey.remove(_timelineKey);
     }
     final threadRootEventId = this.threadRootEventId;

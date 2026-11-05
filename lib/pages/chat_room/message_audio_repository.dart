@@ -217,12 +217,14 @@ class _VoiceQueueSource implements _VoiceQueue {
   final String? threadRootEventId;
   final String Function() _readRoomName;
   final List<ChatMessage> Function() _readMessages;
+  final ChatTimelineSource Function() _readTimeline;
 
   _VoiceQueueSource({
     required this.roomId,
     required this.threadRootEventId,
     required this._readRoomName,
     required this._readMessages,
+    required this._readTimeline,
   });
 
   @override
@@ -230,10 +232,19 @@ class _VoiceQueueSource implements _VoiceQueue {
 
   @override
   List<ChatMessage> get messages => _readMessages();
+
+  /// The timeline [messages] come from, which a page closing hands over to
+  /// the queue it leaves behind.
+  ChatTimelineSource get timeline => _readTimeline();
+
+  bool isSameChatAs(_VoiceQueue queue) =>
+      roomId == queue.roomId && threadRootEventId == queue.threadRootEventId;
 }
 
-/// What a closed chat page held when it closed, so playback can go on to
-/// the next voice message without it.
+/// What is left of a closed chat page: its timeline, kept open so playback
+/// goes on to the next voice message without the page and sees what happened
+/// since it closed, such as a retracted message. Without one, the message
+/// playing has nothing to go on to. It must be [release]d.
 class _DetachedVoiceQueue implements _VoiceQueue {
   @override
   final String roomId;
@@ -241,14 +252,21 @@ class _DetachedVoiceQueue implements _VoiceQueue {
   final String? threadRootEventId;
   @override
   final String roomName;
-  @override
-  final List<ChatMessage> messages;
+  final ChatTimelineSource? _timeline;
 
-  _DetachedVoiceQueue.of(_VoiceQueue queue)
-    : roomId = queue.roomId,
-      threadRootEventId = queue.threadRootEventId,
-      roomName = queue.roomName,
-      messages = List.unmodifiable(queue.messages);
+  _DetachedVoiceQueue.of(
+    _VoiceQueueSource source, {
+    required bool keepsTimeline,
+  }) : roomId = source.roomId,
+       threadRootEventId = source.threadRootEventId,
+       roomName = source.roomName,
+       _timeline = keepsTimeline ? source.timeline : null;
+
+  /// Empty once the timeline is gone, e.g. as the user left the room.
+  @override
+  List<ChatMessage> get messages => _timeline?.readMessages() ?? const [];
+
+  void release() => _timeline?.dispose();
 }
 
 class _AudioPlaybackSnapshot {
@@ -338,6 +356,10 @@ class _MessageAudioPlaybackController {
   /// The request whose end was handled, as the player reports completion
   /// more than once.
   int? _completedRevision;
+
+  /// The request whose file the player has: stopping the previous file for
+  /// a new request reports that file's completion once more.
+  int? _loadedRevision;
   bool _ended = false;
   _VoiceTrack? _track;
   _VoiceQueue? _queue;
@@ -385,26 +407,39 @@ class _MessageAudioPlaybackController {
   /// Offers [source]'s messages to play on from while its page is open.
   void attachQueue(_VoiceQueueSource source) {
     _queueSources.add(source);
+  }
+
+  /// Called as [source]'s messages change. Playback that went on without
+  /// its page returns to a reopened one only once that holds the playing
+  /// message: until then only the old queue knows what comes next.
+  void handleQueueChanged(_VoiceQueueSource source) {
     final queue = _queue;
     if (queue is _DetachedVoiceQueue &&
-        queue.roomId == source.roomId &&
-        queue.threadRootEventId == source.threadRootEventId) {
-      _queue = source;
+        source.isSameChatAs(queue) &&
+        _holdsTrack(source)) {
+      _replaceQueue(source);
     }
   }
 
-  /// Called as [source]'s page closes: what plays from it goes on with the
-  /// messages it holds now, or stops if the user does not want that.
-  void detachQueue(_VoiceQueueSource source) {
+  bool _holdsTrack(_VoiceQueue queue) {
+    final track = _track;
+    return track != null && _indexIn(queue.messages, track.message) >= 0;
+  }
+
+  /// Called as [source]'s page closes: what plays from it goes on with its
+  /// timeline, or stops if the user does not want that or it is over.
+  /// Returns whether the timeline shown was taken over, which the page then
+  /// must not dispose.
+  bool detachQueue(_VoiceQueueSource source) {
     _queueSources.remove(source);
     final track = _track;
     final isOwnPlayback =
         identical(_queue, source) ||
         (_queue == null && track != null && track.roomId == source.roomId);
     if (!isOwnPlayback) {
-      return;
+      return false;
     }
-    if (!_keepsPlayingOutsideRoom) {
+    if (!_keepsPlayingOutsideRoom || _ended || _error != null) {
       // Pages detach while being unmounted, when the player bars elsewhere
       // may not rebuild yet.
       final revision = _requestRevision;
@@ -413,10 +448,27 @@ class _MessageAudioPlaybackController {
           stop();
         }
       });
-      return;
+      return false;
     }
-    if (identical(_queue, source)) {
-      _queue = _DetachedVoiceQueue.of(source);
+    if (!identical(_queue, source)) {
+      _queue = _DetachedVoiceQueue.of(source, keepsTimeline: false);
+      return false;
+    }
+    for (final other in _queueSources.reversed) {
+      if (other.isSameChatAs(source) && _holdsTrack(other)) {
+        _queue = other;
+        return false;
+      }
+    }
+    _queue = _DetachedVoiceQueue.of(source, keepsTimeline: true);
+    return true;
+  }
+
+  void _replaceQueue(_VoiceQueue? queue) {
+    final previous = _queue;
+    _queue = queue;
+    if (previous is _DetachedVoiceQueue && !identical(previous, queue)) {
+      previous.release();
     }
   }
 
@@ -497,11 +549,11 @@ class _MessageAudioPlaybackController {
   void _setTrack(String key, String? roomId, ChatMessage? message) {
     if (roomId == null || message == null) {
       _track = null;
-      _queue = null;
+      _replaceQueue(null);
       return;
     }
     final queue = _queueFor(roomId, message);
-    _queue = queue;
+    _replaceQueue(queue);
     _track = _VoiceTrack(
       key: key,
       roomId: roomId,
@@ -628,6 +680,7 @@ class _MessageAudioPlaybackController {
         return;
       }
 
+      _loadedRevision = requestRevision;
       _duration = _player.duration ?? fallbackDuration;
       if (_track != null) {
         _listenedKeys.add(key);
@@ -647,6 +700,15 @@ class _MessageAudioPlaybackController {
       _error = 'Failed to play audio';
       _problem = playable == null ? null : resolveProblem(playable);
       _publish();
+      _stopIfDetached();
+    }
+  }
+
+  /// Nothing shows a failure outside its chat, which leaves nothing to keep
+  /// the queue for.
+  void _stopIfDetached() {
+    if (_queue is _DetachedVoiceQueue) {
+      stop();
     }
   }
 
@@ -696,7 +758,8 @@ class _MessageAudioPlaybackController {
   }
 
   void _handleCompleted() {
-    if (_completedRevision == _requestRevision) {
+    if (_completedRevision == _requestRevision ||
+        _loadedRevision != _requestRevision) {
       return;
     }
     _completedRevision = _requestRevision;
@@ -704,6 +767,12 @@ class _MessageAudioPlaybackController {
     final next = _nextUnlistened();
     if (track != null && next != null) {
       unawaited(playMessage(roomId: track.roomId, message: next));
+      return;
+    }
+    // Only a bubble could play it again, and its page is gone: nothing may
+    // keep holding the file and the timeline for that.
+    if (_queue is _DetachedVoiceQueue) {
+      stop();
       return;
     }
     _ended = true;
@@ -755,6 +824,7 @@ class _MessageAudioPlaybackController {
     _error = 'Failed to load audio';
     _stopPlayer();
     _publish();
+    _stopIfDetached();
   }
 
   void stop() {
@@ -771,7 +841,7 @@ class _MessageAudioPlaybackController {
     _problem = null;
     _ended = false;
     _track = null;
-    _queue = null;
+    _replaceQueue(null);
     _stopPlayer();
     _publish();
   }
