@@ -219,6 +219,12 @@ abstract class AppLocalizations {
   /// **'This account is already signed in'**
   String get errorAccountExists;
 
+  /// No description provided for @errorWrongAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'This is a different account.'**
+  String get errorWrongAccount;
+
   /// No description provided for @errorRefreshTokensRequired.
   ///
   /// In en, this message translates to:
@@ -2720,6 +2726,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not switch account'**
   String get accountsSwitchFailed;
+
+  /// Status of an account in the account switcher whose local data can no longer start its session.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs to sign in again'**
+  String get accountsNeedsSignIn;
+
+  /// No description provided for @accountsSignInAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again'**
+  String get accountsSignInAgain;
+
+  /// Shown on the login page when signing in again to an account ended up in a different account.
+  ///
+  /// In en, this message translates to:
+  /// **'This is a different account. Sign in as {userId}.'**
+  String loginWrongAccount(String userId);
+
+  /// Subtitle of the login page when it signs in again to an account that lost its session.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again as {userId}'**
+  String accountsSignInAgainSubtitle(String userId);
+
+  /// No description provided for @accountsRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove account'**
+  String get accountsRemove;
+
+  /// Confirmation of removing an account that needs to sign in again.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {userId} from this device? Its local chat history and encryption keys on this device will be deleted. Encrypted messages stay readable only if their keys are in your key backup.'**
+  String accountsRemoveConfirmation(String userId);
+
+  /// No description provided for @accountsRemoveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not remove account'**
+  String get accountsRemoveFailed;
 
   /// Confirmation of a logout while other accounts stay signed in on this device.
   ///

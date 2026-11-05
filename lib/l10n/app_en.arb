@@ -20,6 +20,7 @@
   "errorSyncKeepsFailing": "The homeserver can be reached, but syncing with it keeps failing",
   "errorIncorrectPassword": "Incorrect password",
   "errorAccountExists": "This account is already signed in",
+  "errorWrongAccount": "This is a different account.",
   "errorRefreshTokensRequired": "This server requires refresh tokens, which Meteor doesn't support for password login yet.",
   "errorUnknown": "Something went wrong",
   "errorWithReason": "{action}: {reason}",
@@ -1303,6 +1304,40 @@
   "accountsManage": "Account settings",
   "accountsSwitching": "Switching account",
   "accountsSwitchFailed": "Could not switch account",
+  "accountsNeedsSignIn": "Needs to sign in again",
+  "@accountsNeedsSignIn": {
+    "description": "Status of an account in the account switcher whose local data can no longer start its session."
+  },
+  "accountsSignInAgain": "Sign in again",
+  "loginWrongAccount": "This is a different account. Sign in as {userId}.",
+  "@loginWrongAccount": {
+    "description": "Shown on the login page when signing in again to an account ended up in a different account.",
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "accountsSignInAgainSubtitle": "Sign in again as {userId}",
+  "@accountsSignInAgainSubtitle": {
+    "description": "Subtitle of the login page when it signs in again to an account that lost its session.",
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "accountsRemove": "Remove account",
+  "accountsRemoveConfirmation": "Remove {userId} from this device? Its local chat history and encryption keys on this device will be deleted. Encrypted messages stay readable only if their keys are in your key backup.",
+  "@accountsRemoveConfirmation": {
+    "description": "Confirmation of removing an account that needs to sign in again.",
+    "placeholders": {
+      "userId": {
+        "type": "String"
+      }
+    }
+  },
+  "accountsRemoveFailed": "Could not remove account",
   "settingsLogoutConfirmationSwitch": "Sign out of {userId}? Its local chat history will be cleared, and Meteor switches to {nextUserId}.",
   "@settingsLogoutConfirmationSwitch": {
     "description": "Confirmation of a logout while other accounts stay signed in on this device.",

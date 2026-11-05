@@ -74,6 +74,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorAccountExists => 'This account is already signed in';
 
   @override
+  String get errorWrongAccount => 'This is a different account.';
+
+  @override
   String get errorRefreshTokensRequired =>
       'This server requires refresh tokens, which Meteor doesn\'t support for password login yet.';
 
@@ -1693,6 +1696,33 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get accountsSwitchFailed => 'Could not switch account';
+
+  @override
+  String get accountsNeedsSignIn => 'Needs to sign in again';
+
+  @override
+  String get accountsSignInAgain => 'Sign in again';
+
+  @override
+  String loginWrongAccount(String userId) {
+    return 'This is a different account. Sign in as $userId.';
+  }
+
+  @override
+  String accountsSignInAgainSubtitle(String userId) {
+    return 'Sign in again as $userId';
+  }
+
+  @override
+  String get accountsRemove => 'Remove account';
+
+  @override
+  String accountsRemoveConfirmation(String userId) {
+    return 'Remove $userId from this device? Its local chat history and encryption keys on this device will be deleted. Encrypted messages stay readable only if their keys are in your key backup.';
+  }
+
+  @override
+  String get accountsRemoveFailed => 'Could not remove account';
 
   @override
   String settingsLogoutConfirmationSwitch(String userId, String nextUserId) {

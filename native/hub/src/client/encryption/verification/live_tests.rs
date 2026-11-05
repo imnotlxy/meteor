@@ -397,6 +397,7 @@ pub(in crate::client) async fn login_meteor(
         user_id.to_string(),
         PASSWORD.to_owned(),
         Some(device_id),
+        None,
     )
     .await;
     if let Some(error) = response.error {

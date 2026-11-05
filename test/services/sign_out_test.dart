@@ -35,6 +35,7 @@ Map<String, Object?> _account(
   'avatarUrl': null,
   'avatarPath': null,
   'isActive': isActive,
+  'needsSignIn': false,
 };
 
 void main() {

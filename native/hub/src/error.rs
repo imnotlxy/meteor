@@ -70,6 +70,11 @@ pub enum ErrorCode {
     /// The homeserver issued a refresh token for a password login, which
     /// Meteor does not support.
     RefreshTokensRequired,
+    /// The account's session can't start again; only a new login brings the
+    /// account back.
+    NeedsSignIn,
+    /// A login meant to bring an account back ended up in another one.
+    WrongAccount,
     /// Another room folder already goes by the name a save asked for.
     FolderExists,
     /// An image cannot be sent without its metadata, such as the place it was
@@ -90,7 +95,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 21] = [
+    pub(crate) const ALL: [Self; 23] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -104,6 +109,8 @@ impl ErrorCode {
         Self::IncorrectPassword,
         Self::AccountExists,
         Self::RefreshTokensRequired,
+        Self::NeedsSignIn,
+        Self::WrongAccount,
         Self::FolderExists,
         Self::MetadataNotRemovable,
         Self::AddressInUse,
@@ -861,6 +868,8 @@ mod tests {
                 "incorrectPassword",
                 "accountExists",
                 "refreshTokensRequired",
+                "needsSignIn",
+                "wrongAccount",
                 "folderExists",
                 "metadataNotRemovable",
                 "addressInUse",

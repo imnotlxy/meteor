@@ -8,7 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/widgets.dart' show Navigator, Size, SizedBox, Widget;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show FilledButton, TextFormField;
+import 'package:material_ui/material_ui.dart'
+    show FilledButton, ListTile, TextFormField;
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/main.dart' as meteor;
 import 'package:meteor/services/app_data_directory.dart';
@@ -21,7 +22,7 @@ import 'e2e_environment.dart';
 ///
 /// A process holds one running hub, so a scenario file launches the app once.
 class MeteorApp {
-  MeteorApp._(this._tester, this._deadline, this._semantics);
+  MeteorApp._(this._tester, this._deadline, this._semantics, this._accountDirs);
 
   static const _seededAccountId = 'e2e';
 
@@ -32,6 +33,9 @@ class MeteorApp {
   final Stopwatch _deadline;
   final SemanticsHandle _semantics;
 
+  /// By user ID, for reaching into a seeded account from outside the app.
+  final Map<String, Directory> _accountDirs;
+
   /// Never decides a result: only stops a scenario from hanging forever.
   static const scenarioLimit = Duration(minutes: 3);
 
@@ -39,23 +43,45 @@ class MeteorApp {
     WidgetTester tester, {
     required Uri homeserver,
     required Actor? signedInAs,
+    List<Actor> alsoSignedIn = const [],
     Map<String, Object?> settings = const {},
   }) async {
+    final dataDir = await AppDataDirectory.resolve();
+    final accountDirs = {
+      if (signedInAs != null)
+        signedInAs.userId: await _seedAccount(
+          dataDir,
+          homeserver,
+          signedInAs,
+          _seededAccountId,
+        ),
+      for (final (index, actor) in alsoSignedIn.indexed)
+        actor.userId: await _seedAccount(
+          dataDir,
+          homeserver,
+          actor,
+          '$_seededAccountId-${index + 1}',
+        ),
+    };
     if (signedInAs != null) {
-      await _seedSession(homeserver, signedInAs);
+      await File('$dataDir/active_account').writeAsString(_seededAccountId);
     }
     await _seedSettings(settings);
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
     await meteor.main();
-    return MeteorApp._(tester, Stopwatch()..start(), semantics);
+    return MeteorApp._(tester, Stopwatch()..start(), semantics, accountDirs);
   }
 
-  static Future<void> _seedSession(Uri homeserver, Actor actor) async {
+  static Future<Directory> _seedAccount(
+    String dataDir,
+    Uri homeserver,
+    Actor actor,
+    String accountId,
+  ) async {
     final login = await actor.logInNewDevice();
-    final dataDir = await AppDataDirectory.resolve();
-    final account = await Directory('$dataDir/accounts/$_seededAccountId')
+    final account = await Directory('$dataDir/accounts/$accountId')
         .create(recursive: true);
     await File('${account.path}/meteor_session.json').writeAsString(
       jsonEncode({
@@ -69,7 +95,7 @@ class MeteorApp {
         },
       }),
     );
-    await File('$dataDir/active_account').writeAsString(_seededAccountId);
+    return account;
   }
 
   static Future<void> _seedSettings(Map<String, Object?> settings) async {
@@ -79,6 +105,24 @@ class MeteorApp {
     final dataDir = await AppDataDirectory.resolve();
     await Directory(dataDir).create(recursive: true);
     await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
+  }
+
+  /// Leaves [database] of [actor]'s account a file SQLite refuses as not
+  /// being a database. The account must not be running.
+  Future<void> damageStore(Actor actor, String database) async {
+    final file = '${_accountDirs[actor.userId]!.path}/data/$database';
+    for (final sidecar in ['$file-wal', '$file-shm']) {
+      if (File(sidecar).existsSync()) {
+        await File(sidecar).delete();
+      }
+    }
+    await File(file).writeAsBytes(List.filled(4096, 0x5a));
+  }
+
+  /// Opens the account switcher and picks [actor]'s account.
+  Future<void> switchTo(Actor actor) async {
+    await tap(find.byTooltip('Switch account'));
+    await tap(find.widgetWithText(ListTile, actor.userId).first);
   }
 
   /// The widget [finder] matches.

@@ -15,7 +15,8 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
 /// Lists the accounts signed in on this device, switches between them and
-/// adds new ones.
+/// adds new ones. An account that lost its session stays listed, for signing
+/// in to it again or removing it.
 ///
 /// Opens as a bottom sheet on compact windows and as a dialog on wide ones.
 /// [showManageAccount] offers the running account's settings, which the
@@ -70,17 +71,30 @@ Future<void> showAccountSwitcher(
         ),
       );
     case _SwitchTo(:final account):
-      await _switchTo(account, messenger);
+      await _openAccount(account, navigator, messenger);
+    case _RemoveAccount(:final account):
+      await _confirmRemoval(account, navigator, messenger);
   }
 }
 
-Future<void> _switchTo(
+/// Starts [account], or leads to the login it turns out to need. The account
+/// that ran is back by then, or nothing runs and the login page shows.
+Future<void> _openAccount(
   AccountSummary account,
+  NavigatorState navigator,
   ScaffoldMessengerState messenger,
 ) async {
+  if (account.needsSignIn) {
+    await _signInAgain(account, navigator);
+    return;
+  }
   try {
     await switchToAccount(account.id);
   } on HubException catch (error) {
+    if (error.code == HubErrorCode.needsSignIn) {
+      await _signInAgain(account, navigator);
+      return;
+    }
     if (!messenger.mounted) {
       return;
     }
@@ -89,6 +103,80 @@ Future<void> _switchTo(
       AppLocalizations.of(messenger.context).accountsSwitchFailed,
       error,
       kind: ErrorVisibility.essential,
+    );
+  }
+}
+
+Future<void> _signInAgain(
+  AccountSummary account,
+  NavigatorState navigator,
+) async {
+  // The login may replace the running account once it completes, like
+  // adding one.
+  await keepDraftsOfRunningAccount();
+  if (!navigator.mounted) {
+    return;
+  }
+  unawaited(
+    navigator.push(
+      MaterialPageRoute(
+        builder: (context) => LoginPage(signInAgainTo: account),
+      ),
+    ),
+  );
+}
+
+Future<void> _confirmRemoval(
+  AccountSummary account,
+  NavigatorState navigator,
+  ScaffoldMessengerState messenger,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: navigator.context,
+    builder: (context) => _RemoveAccountDialog(account: account),
+  );
+  if (confirmed != true) {
+    return;
+  }
+  try {
+    await removeAccount(account.id);
+  } on HubException catch (error) {
+    if (!messenger.mounted) {
+      return;
+    }
+    showHubErrorSnackBarOn(
+      messenger,
+      AppLocalizations.of(messenger.context).accountsRemoveFailed,
+      error,
+      kind: ErrorVisibility.essential,
+    );
+  }
+}
+
+class _RemoveAccountDialog extends StatelessWidget {
+  const _RemoveAccountDialog({required this.account});
+
+  final AccountSummary account;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.accountsRemove),
+      content: Text(l10n.accountsRemoveConfirmation(account.userId)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(l10n.cancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
+          child: Text(l10n.remove),
+        ),
+      ],
     );
   }
 }
@@ -107,6 +195,12 @@ final class _AddAccount extends _AccountChoice {
 
 final class _SwitchTo extends _AccountChoice {
   const _SwitchTo(this.account);
+
+  final AccountSummary account;
+}
+
+final class _RemoveAccount extends _AccountChoice {
+  const _RemoveAccount(this.account);
 
   final AccountSummary account;
 }
@@ -164,6 +258,8 @@ class _AccountSwitcherContent extends StatelessWidget {
                       ),
                       onTap: () =>
                           Navigator.of(context).pop(_SwitchTo(account)),
+                      onRemove: () =>
+                          Navigator.of(context).pop(_RemoveAccount(account)),
                     ),
                 ] else
                   const SizedBox(height: 8),
@@ -196,24 +292,52 @@ class _AccountTile extends StatelessWidget {
   const _AccountTile({
     required this.account,
     required this.onTap,
+    required this.onRemove,
     this.contentPadding,
   });
 
   final AccountSummary account;
   final VoidCallback onTap;
+
+  /// Offered while the account needs a new login.
+  final VoidCallback onRemove;
   final EdgeInsetsGeometry? contentPadding;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colorScheme = Theme.of(context).colorScheme;
+    final userId = Text(
+      account.userId,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
     return ListTile(
       contentPadding: contentPadding,
       leading: AccountAvatar(account: account, radius: 20),
       title: Text(account.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        account.userId,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      subtitle: account.needsSignIn
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                userId,
+                Text(
+                  l10n.accountsNeedsSignIn,
+                  style: TextStyle(color: colorScheme.error),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            )
+          : userId,
+      isThreeLine: account.needsSignIn,
+      trailing: account.needsSignIn
+          ? IconButton(
+              tooltip: l10n.accountsRemove,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: onRemove,
+            )
+          : null,
       onTap: onTap,
     );
   }
@@ -247,7 +371,16 @@ class SignedInAccountsList extends StatelessWidget {
               _AccountTile(
                 account: account,
                 contentPadding: EdgeInsets.zero,
-                onTap: () => _switchTo(account, ScaffoldMessenger.of(context)),
+                onTap: () => _openAccount(
+                  account,
+                  Navigator.of(context),
+                  ScaffoldMessenger.of(context),
+                ),
+                onRemove: () => _confirmRemoval(
+                  account,
+                  Navigator.of(context),
+                  ScaffoldMessenger.of(context),
+                ),
               ),
           ],
         );

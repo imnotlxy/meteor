@@ -9,9 +9,14 @@
 //!                             while it is not running, see AccountCard
 //!     avatar                  the account's own avatar, last fetched while it
 //!                             ran
+//!     meteor_discard          present while the directory is meant to go: its
+//!                             login has not finished, or it is being removed
 //!     data/                   the SDK stores: state (drafts included), crypto
 //!                             and event cache
 //!     data.removing/          a store on its way out
+//!     replaced-stores/<id>/   the `data/` of account <id> this account signed
+//!                             in again for, kept with the keys it may hold
+//!                             until the account is signed out
 //!   active_account            the id of the account the next launch starts
 //!   layout.lock               see hold_layout
 //!   media-cache/              plain copies of media for the players; shared by
@@ -41,12 +46,14 @@ const ACCOUNTS_DIR: &str = "accounts";
 const ACTIVE_ACCOUNT_FILE: &str = "active_account";
 const ACCOUNT_CARD_FILE: &str = "meteor_account.json";
 const AVATAR_FILE: &str = "avatar";
+const DISCARD_MARKER_FILE: &str = "meteor_discard";
 const MEDIA_CACHE_DIR: &str = "media-cache";
 pub(in crate::client) const LAYOUT_LOCK_FILE: &str = "layout.lock";
 pub(in crate::client) const SESSION_FILE: &str = "meteor_session.json";
 pub(in crate::client) const SESSION_LOCK_FILE: &str = "meteor_session.lock";
 pub(in crate::client) const DATA_DIR: &str = "data";
 pub(in crate::client) const DOOMED_DATA_DIR: &str = "data.removing";
+pub(in crate::client) const REPLACED_STORES_DIR: &str = "replaced-stores";
 
 /// The directory of one account: its stored session and its SDK stores.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +86,10 @@ impl AccountDir {
         self.0.join(DATA_DIR)
     }
 
+    fn replaced_stores(&self) -> PathBuf {
+        self.0.join(REPLACED_STORES_DIR)
+    }
+
     pub(in crate::client) fn card_file(&self) -> PathBuf {
         self.0.join(ACCOUNT_CARD_FILE)
     }
@@ -102,6 +113,79 @@ impl AccountDir {
 
     pub(in crate::client) fn has_session(&self) -> bool {
         self.session_file().is_file()
+    }
+
+    /// Whether the directory is meant to go, which is all that allows a start
+    /// to delete stores: a session file can also go missing by accident.
+    pub(in crate::client) fn is_marked_for_discard(&self) -> bool {
+        self.discard_marker().exists()
+    }
+
+    pub(in crate::client) fn mark_for_discard(&self) -> io::Result<()> {
+        std::fs::create_dir_all(&self.0)?;
+        write_atomically(&self.discard_marker(), b"")
+    }
+
+    pub(in crate::client) fn unmark_for_discard(&self) -> io::Result<()> {
+        match std::fs::remove_file(self.discard_marker()) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the account lost its session file without anyone ending it:
+    /// what is left of it still says it was an account.
+    pub(in crate::client) fn lost_its_session(&self) -> bool {
+        !self.has_session()
+            && !self.is_marked_for_discard()
+            && (self.holds_stores() || self.card().user_id.is_some())
+    }
+
+    /// Whether this is an account, as opposed to a directory on its way in or
+    /// out.
+    pub(in crate::client) fn is_signed_in(&self) -> bool {
+        !self.is_marked_for_discard() && (self.has_session() || self.lost_its_session())
+    }
+
+    fn holds_stores(&self) -> bool {
+        self.store().exists() || self.replaced_stores().exists()
+    }
+
+    fn discard_marker(&self) -> PathBuf {
+        self.0.join(DISCARD_MARKER_FILE)
+    }
+
+    /// Marks the account as one only a new login can bring back.
+    pub(in crate::client) fn set_needs_sign_in(&self, needs_sign_in: bool) -> io::Result<()> {
+        let mut card = self.card();
+        if card.needs_sign_in == needs_sign_in {
+            return Ok(());
+        }
+        card.needs_sign_in = needs_sign_in;
+        self.write_card(&card)
+    }
+
+    /// Moves the stores of `replaced`, an account this one signed in again
+    /// for, into this account, along with those it kept itself. Its own store
+    /// moves last, so that `replaced` still has it when this fails. Call under
+    /// [`take_layout`].
+    pub(in crate::client) fn take_stores_of(&self, replaced: &AccountDir) -> io::Result<()> {
+        let kept = self.replaced_stores();
+        std::fs::create_dir_all(&kept)?;
+        match std::fs::read_dir(replaced.replaced_stores()) {
+            Ok(earlier) => {
+                for store in earlier {
+                    let store = store?;
+                    std::fs::rename(store.path(), kept.join(store.file_name()))?;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        if let Some(id) = replaced.id() {
+            rename_if_present(&replaced.store(), &kept.join(id))?;
+        }
+        Ok(())
     }
 
     /// The app data directory of this account, `None` for a directory outside
@@ -130,6 +214,17 @@ pub(in crate::client) struct AccountCard {
     /// changed elsewhere is not shown from the old file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::client) avatar_file_url: Option<String>,
+    /// The account's user ID and homeserver, for when its session file can't
+    /// be read any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::client) user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::client) homeserver_url: Option<String>,
+    /// The account's session failed to start in a way that only a new login
+    /// can fix. It is only a hint for the switcher and for choosing what to
+    /// start: a restore that succeeds after all clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::client) needs_sign_in: bool,
 }
 
 pub(in crate::client) fn now_in_seconds() -> u64 {
@@ -144,6 +239,13 @@ pub(in crate::client) fn write_atomically(path: &Path, contents: &[u8]) -> io::R
     let temporary = PathBuf::from(temporary);
     std::fs::write(&temporary, contents)?;
     std::fs::rename(&temporary, path)
+}
+
+fn rename_if_present(from: &Path, to: &Path) -> io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 pub(in crate::client) fn accounts_dir(app_dir: &Path) -> PathBuf {
@@ -171,13 +273,17 @@ pub(in crate::client) fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
 
 /// The directory of the account a launch starts: the one last made active
 /// while it is still signed in, else the signed-in one added first, else a
-/// new one.
+/// new one. An account that has to sign in again only counts without another.
 pub(in crate::client) fn main_account_dir(app_dir: &Path) -> AccountDir {
     let signed_in = signed_in_account_dirs(app_dir);
     let active = std::fs::read_to_string(app_dir.join(ACTIVE_ACCOUNT_FILE)).ok();
+    let mut can_start = signed_in.iter().filter(|(_, card)| !card.needs_sign_in);
     if let Some(active) = active.as_deref().map(str::trim)
-        && let Some((dir, _)) = signed_in.iter().find(|(dir, _)| dir.id() == Some(active))
+        && let Some((dir, _)) = can_start.clone().find(|(dir, _)| dir.id() == Some(active))
     {
+        return dir.clone();
+    }
+    if let Some((dir, _)) = can_start.next() {
         return dir.clone();
     }
     if let Some((dir, _)) = signed_in.into_iter().next() {
@@ -189,10 +295,19 @@ pub(in crate::client) fn main_account_dir(app_dir: &Path) -> AccountDir {
         .unwrap_or_else(|| new_account_dir(app_dir))
 }
 
-/// A directory for an account whose login is about to start. It only joins
-/// [`signed_in_account_dirs`] once the login stored a session in it.
-pub(in crate::client) fn new_account_dir(app_dir: &Path) -> AccountDir {
+fn new_account_dir(app_dir: &Path) -> AccountDir {
     AccountDir(accounts_dir(app_dir).join(new_account_id()))
+}
+
+/// A directory for an account whose login is about to start. Marked for
+/// discarding until the login is complete, so that a crash leaves nothing
+/// behind, and it only joins [`signed_in_account_dirs`] then.
+pub(in crate::client) fn new_login_dir(app_dir: &Path) -> AccountDir {
+    let dir = new_account_dir(app_dir);
+    if let Err(error) = dir.mark_for_discard() {
+        eprintln!("meteor: marking a new login's directory failed: {error}");
+    }
+    dir
 }
 
 /// Makes `dir` the account [`main_account_dir`] picks from now on.
@@ -208,11 +323,12 @@ pub(in crate::client) fn set_active_account(app_dir: &Path, dir: &AccountDir) ->
     write_atomically(&marker, id.as_bytes())
 }
 
-/// Every account with a stored session, in the order they were added.
+/// Every account, also one that lost its session, in the order they were
+/// added.
 pub(in crate::client) fn signed_in_account_dirs(app_dir: &Path) -> Vec<(AccountDir, AccountCard)> {
     let mut accounts: Vec<(AccountDir, AccountCard)> = account_dirs(app_dir)
         .into_iter()
-        .filter(AccountDir::has_session)
+        .filter(AccountDir::is_signed_in)
         .map(|dir| {
             let card = dir.card();
             (dir, card)
@@ -284,14 +400,25 @@ fn new_account_id() -> String {
 }
 
 /// Removes `dir` if it is an account directory nothing but its session lock
-/// and what the switcher shows of it are left in. The lock file has to go too, or the next login would reuse the
-/// directory and pushes for the signed-out account would find the new one.
-/// Call under [`take_layout`], so that nobody can hold that lock.
+/// and what the switcher shows of it are left in. The lock file has to go too,
+/// or the next login would reuse the directory and pushes for the signed-out
+/// account would find the new one. The discard marker goes last, as it is what
+/// gets an interrupted removal finished. Call under [`take_layout`], so that
+/// nobody can hold that lock.
 pub(in crate::client) fn remove_if_empty(dir: &AccountDir) {
-    if dir.has_session() {
+    if dir.has_session()
+        || dir.lost_its_session()
+        || dir.holds_stores()
+        || dir.path().join(DOOMED_DATA_DIR).exists()
+    {
         return;
     }
-    for file in [dir.card_file(), dir.avatar_file(), dir.session_lock_file()] {
+    for file in [
+        dir.card_file(),
+        dir.avatar_file(),
+        dir.session_lock_file(),
+        dir.discard_marker(),
+    ] {
         if let Err(error) = std::fs::remove_file(&file)
             && error.kind() != io::ErrorKind::NotFound
         {
@@ -416,6 +543,69 @@ mod tests {
 
         assert!(std::fs::remove_file(second.join(SESSION_FILE)).is_ok());
         assert_eq!(main_account_dir(&app), AccountDir::at(first));
+    }
+
+    #[test]
+    fn an_account_that_must_sign_in_again_is_only_the_main_one_without_another() {
+        let app = scratch_dir("needs-sign-in");
+        let broken = AccountDir::at(app.join("accounts").join("a-broken"));
+        let working = AccountDir::at(app.join("accounts").join("b-working"));
+        signed_in(broken.path());
+        signed_in(working.path());
+        let activated = set_active_account(&app, &broken);
+        assert!(activated.is_ok(), "{activated:?}");
+        assert_eq!(main_account_dir(&app), broken);
+
+        let marked = broken.set_needs_sign_in(true);
+        assert!(marked.is_ok(), "{marked:?}");
+        assert_eq!(main_account_dir(&app), working);
+
+        assert!(std::fs::remove_file(working.session_file()).is_ok());
+        assert_eq!(main_account_dir(&app), broken);
+    }
+
+    #[test]
+    fn a_card_from_before_the_marker_reads_as_not_needing_a_sign_in() {
+        let card: Result<AccountCard, _> = serde_json::from_str(r#"{"addedAt":7}"#);
+        assert!(card.is_ok_and(|card| card.added_at == 7 && !card.needs_sign_in));
+    }
+
+    #[test]
+    fn a_new_login_takes_the_stores_of_the_account_it_replaces_and_their_predecessors() {
+        let app = scratch_dir("take-stores");
+        let oldest = AccountDir::at(app.join("accounts").join("oldest"));
+        let replaced = AccountDir::at(app.join("accounts").join("replaced"));
+        let new = AccountDir::at(app.join("accounts").join("new"));
+        let created = std::fs::create_dir_all(oldest.store())
+            .and_then(|()| std::fs::write(oldest.store().join("keys"), "oldest"))
+            .and_then(|()| std::fs::create_dir_all(replaced.store()))
+            .and_then(|()| std::fs::write(replaced.store().join("keys"), "replaced"));
+        assert!(created.is_ok(), "{created:?}");
+
+        let taken = replaced
+            .take_stores_of(&oldest)
+            .and_then(|()| new.take_stores_of(&replaced));
+
+        assert!(taken.is_ok(), "{taken:?}");
+        let read =
+            |id: &str| std::fs::read_to_string(new.replaced_stores().join(id).join("keys")).ok();
+        assert_eq!(read("oldest").as_deref(), Some("oldest"));
+        assert_eq!(read("replaced").as_deref(), Some("replaced"));
+    }
+
+    #[test]
+    fn a_failing_archive_leaves_the_replaced_account_its_store() {
+        let app = scratch_dir("take-stores-failing");
+        let replaced = AccountDir::at(app.join("accounts").join("replaced"));
+        let new = AccountDir::at(app.join("accounts").join("new"));
+        let created = std::fs::create_dir_all(replaced.store())
+            .and_then(|()| std::fs::write(replaced.replaced_stores(), "not a directory"));
+        assert!(created.is_ok(), "{created:?}");
+
+        let taken = new.take_stores_of(&replaced);
+
+        assert!(taken.is_err(), "{taken:?}");
+        assert!(replaced.store().is_dir());
     }
 
     #[test]

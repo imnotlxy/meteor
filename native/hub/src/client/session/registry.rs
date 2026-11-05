@@ -189,6 +189,8 @@ pub(crate) struct PendingOAuthLogin {
     /// The new account's directory, which only holds a session once the
     /// login completes.
     pub(crate) dir: std::path::PathBuf,
+    /// The account this login must end up in, if it has to be a certain one.
+    pub(crate) expected_user_id: Option<String>,
     pub(crate) state: CsrfToken,
     pub(crate) cancel: CancellationToken,
 }

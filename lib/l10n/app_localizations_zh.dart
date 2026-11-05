@@ -74,6 +74,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorAccountExists => 'This account is already signed in';
 
   @override
+  String get errorWrongAccount => 'This is a different account.';
+
+  @override
   String get errorRefreshTokensRequired =>
       'This server requires refresh tokens, which Meteor doesn\'t support for password login yet.';
 
@@ -1693,6 +1696,33 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get accountsSwitchFailed => 'Could not switch account';
+
+  @override
+  String get accountsNeedsSignIn => 'Needs to sign in again';
+
+  @override
+  String get accountsSignInAgain => 'Sign in again';
+
+  @override
+  String loginWrongAccount(String userId) {
+    return 'This is a different account. Sign in as $userId.';
+  }
+
+  @override
+  String accountsSignInAgainSubtitle(String userId) {
+    return 'Sign in again as $userId';
+  }
+
+  @override
+  String get accountsRemove => 'Remove account';
+
+  @override
+  String accountsRemoveConfirmation(String userId) {
+    return 'Remove $userId from this device? Its local chat history and encryption keys on this device will be deleted. Encrypted messages stay readable only if their keys are in your key backup.';
+  }
+
+  @override
+  String get accountsRemoveFailed => 'Could not remove account';
 
   @override
   String settingsLogoutConfirmationSwitch(String userId, String nextUserId) {
@@ -5794,6 +5824,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get errorAccountExists => '该账号已登录';
 
   @override
+  String get errorWrongAccount => '这不是要重新登录的账号。';
+
+  @override
   String get errorRefreshTokensRequired => '此服务器要求使用刷新令牌，Meteor 的密码登录暂不支持。';
 
   @override
@@ -7348,6 +7381,33 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get accountsSwitchFailed => '无法切换账号';
+
+  @override
+  String get accountsNeedsSignIn => '需要重新登录';
+
+  @override
+  String get accountsSignInAgain => '重新登录';
+
+  @override
+  String loginWrongAccount(String userId) {
+    return '这不是要重新登录的账号。请用 $userId 登录。';
+  }
+
+  @override
+  String accountsSignInAgainSubtitle(String userId) {
+    return '重新登录 $userId';
+  }
+
+  @override
+  String get accountsRemove => '移除账号';
+
+  @override
+  String accountsRemoveConfirmation(String userId) {
+    return '要从此设备移除 $userId 吗？它在此设备上的本地聊天记录和加密密钥都会被删除。只有密钥在密钥备份中的加密消息才能继续阅读。';
+  }
+
+  @override
+  String get accountsRemoveFailed => '无法移除账号';
 
   @override
   String settingsLogoutConfirmationSwitch(String userId, String nextUserId) {

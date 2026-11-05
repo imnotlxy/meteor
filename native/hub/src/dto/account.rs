@@ -33,6 +33,8 @@ pub struct AccountSummaryData {
     /// does not run.
     pub avatar_path: Option<String>,
     pub is_active: bool,
+    /// Its session can't start again: a tap signs in anew, not switches.
+    pub needs_sign_in: bool,
 }
 
 #[derive(Serialize, Default)]

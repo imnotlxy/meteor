@@ -50,7 +50,8 @@ pub(super) fn dispatch<'a>(
         }),
         "login" => Box::pin(async move {
             let a: LoginArgs = parse(args)?;
-            let response = client::login(a.homeserver_url, a.username, a.password).await;
+            let response =
+                client::login(a.homeserver_url, a.username, a.password, a.expected_user_id).await;
             flag(response.success, response.error, "Login failed")
         }),
         "logout" => Box::pin(async move {
@@ -64,9 +65,13 @@ pub(super) fn dispatch<'a>(
             let a: AccountArgs = parse(args)?;
             client::switch_account(a.account_id).await.unit()
         }),
+        "remove_account" => Box::pin(async move {
+            let a: AccountArgs = parse(args)?;
+            client::remove_account(a.account_id).await.unit()
+        }),
         "oauth_login" => Box::pin(async move {
-            let a: ServerArgs = parse(args)?;
-            let response = client::oauth_login(a.server_name_or_url).await;
+            let a: OAuthLoginArgs = parse(args)?;
+            let response = client::oauth_login(a.server_name_or_url, a.expected_user_id).await;
             if response.success {
                 CommandOutput::json(&OAuthLoginUrl {
                     auth_url: response.auth_url.unwrap_or_default(),
@@ -1237,6 +1242,14 @@ struct LoginArgs {
     homeserver_url: String,
     username: String,
     password: String,
+    expected_user_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OAuthLoginArgs {
+    server_name_or_url: String,
+    expected_user_id: Option<String>,
 }
 
 #[derive(Serialize)]

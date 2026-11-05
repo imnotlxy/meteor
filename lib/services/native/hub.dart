@@ -128,10 +128,12 @@ abstract final class Hub {
     required String homeserverUrl,
     required String username,
     required String password,
+    String? expectedUserId,
   }) => _call('login', {
     'homeserverUrl': homeserverUrl,
     'username': username,
     'password': password,
+    'expectedUserId': ?expectedUserId,
   });
 
   static Future<void> logout() => _call('logout');
@@ -149,11 +151,20 @@ abstract final class Hub {
   static Future<void> switchAccount(String accountId) =>
       _call('switch_account', {'accountId': accountId});
 
-  static Future<OAuthLoginUrl> oauthLogin(String serverNameOrUrl) => _decode(
-    'oauth_login',
-    {'serverNameOrUrl': serverNameOrUrl},
-    OAuthLoginUrl.fromJson,
-  );
+  /// Removes [accountId], an account that needs a new login, with everything
+  /// stored of it on this device.
+  static Future<void> removeAccount(String accountId) =>
+      _call('remove_account', {'accountId': accountId});
+
+  /// [expectedUserId] is the account the login has to end up in, for signing
+  /// in again to one that lost its session.
+  static Future<OAuthLoginUrl> oauthLogin(
+    String serverNameOrUrl, {
+    String? expectedUserId,
+  }) => _decode('oauth_login', {
+    'serverNameOrUrl': serverNameOrUrl,
+    'expectedUserId': ?expectedUserId,
+  }, OAuthLoginUrl.fromJson);
 
   static Future<void> oauthAbortLogin() => _call('oauth_abort_login');
 
@@ -2027,6 +2038,8 @@ enum HubErrorCode {
   incorrectPassword,
   accountExists,
   refreshTokensRequired,
+  needsSignIn,
+  wrongAccount,
   folderExists,
   metadataNotRemovable,
   addressInUse,

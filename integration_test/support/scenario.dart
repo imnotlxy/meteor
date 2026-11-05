@@ -14,14 +14,17 @@ class Scenario {
   MeteorApp? _app;
 
   /// Without [signedInAs] the app starts on the sign-in page. [settings] are
-  /// what the app finds in its settings file on starting.
+  /// what the app finds in its settings file on starting. [alsoSignedIn] are
+  /// accounts next to the one that starts.
   Future<MeteorApp> launchApp({
     Actor? signedInAs,
+    List<Actor> alsoSignedIn = const [],
     Map<String, Object?> settings = const {},
   }) async => _app = await MeteorApp.launch(
     _tester,
     homeserver: homeserver.url,
     signedInAs: signedInAs,
+    alsoSignedIn: alsoSignedIn,
     settings: settings,
   );
 }

@@ -16,6 +16,10 @@ class AccountSummary {
   final String? avatarPath;
   final bool isActive;
 
+  /// The account's session can't start again: only a new login brings it
+  /// back, or the user removes it.
+  final bool needsSignIn;
+
   const AccountSummary({
     required this.id,
     required this.userId,
@@ -24,6 +28,7 @@ class AccountSummary {
     this.avatarUrl,
     this.avatarPath,
     this.isActive = false,
+    this.needsSignIn = false,
   });
 
   factory AccountSummary.fromJson(JsonMap json) {
@@ -35,6 +40,7 @@ class AccountSummary {
       avatarUrl: json.stringOrNull('avatarUrl'),
       avatarPath: json.stringOrNull('avatarPath'),
       isActive: json.boolean('isActive'),
+      needsSignIn: json.boolean('needsSignIn'),
     );
   }
 

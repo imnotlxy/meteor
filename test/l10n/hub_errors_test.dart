@@ -67,6 +67,19 @@ void main() {
   });
 
   group('describeLoginError', () {
+    test('names the account a login should have been', () {
+      expect(
+        describeLoginError(
+          english,
+          english.loginFailed,
+          HubErrorCode.wrongAccount,
+          signInAgainAs: '@me:example.org',
+        ),
+        "This is a different account. "
+        'Sign in as @me:example.org.',
+      );
+    });
+
     test('explains rejected credentials', () {
       expect(
         describeLoginError(

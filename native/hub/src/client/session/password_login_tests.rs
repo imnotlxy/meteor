@@ -70,9 +70,14 @@ async fn a_server_insisting_on_refresh_tokens_gets_its_new_session_signed_out() 
     login["refresh_token"] = json!("unasked-for");
     let (homeserver, requests) = login_server(login).await;
 
-    let result =
-        password_login_to_new_account(homeserver, "me".to_owned(), "password".to_owned(), None)
-            .await;
+    let result = password_login_to_new_account(
+        homeserver,
+        "me".to_owned(),
+        "password".to_owned(),
+        None,
+        None,
+    )
+    .await;
 
     match result {
         Err(error) => assert_eq!(error.code, ErrorCode::RefreshTokensRequired),
@@ -126,14 +131,14 @@ async fn a_refused_login_refreshes_nothing_and_leaves_no_session_behind() {
             revoking_server_answer(line)
         })
         .await;
-    let dir = layout::new_account_dir(&app);
+    let dir = layout::new_login_dir(&app);
     let client =
         match signed_in_password_client(dir.path(), &homeserver, "me", "password", None).await {
             Ok(client) => client,
             Err(error) => panic!("the login failed: {error:?}"),
         };
 
-    let refused = start_password_account(client.clone(), dir).await;
+    let refused = start_password_account(client.clone(), dir, None).await;
     let released = release_refreshes.send(true);
     client
         .encryption()

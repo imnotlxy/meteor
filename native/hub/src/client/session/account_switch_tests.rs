@@ -31,10 +31,10 @@ use tokio_util::sync::CancellationToken;
 
 /// Nothing listens on port 1: accounts start from their stores and stay
 /// offline.
-const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1/";
+pub(super) const UNREACHABLE_HOMESERVER: &str = "http://127.0.0.1:1/";
 
 /// An account of `app` named after its directory.
-fn signed_in(app: &Path, name: &str) -> AccountDir {
+pub(super) fn signed_in(app: &Path, name: &str) -> AccountDir {
     let account = AccountDir::at(layout::accounts_dir(app).join(name));
     let user_id = match OwnedUserId::try_from(format!("@{name}:localhost")) {
         Ok(user_id) => user_id,
@@ -72,17 +72,17 @@ fn block_active_account_marker(app: &Path) {
     assert!(created.is_ok(), "{created:?}");
 }
 
-fn active_account_marker(app: &Path) -> Option<String> {
+pub(super) fn active_account_marker(app: &Path) -> Option<String> {
     std::fs::read_to_string(app.join("active_account")).ok()
 }
 
-async fn run(account: &AccountDir) {
+pub(super) async fn run(account: &AccountDir) {
     let _switch = SESSION_SWITCH.lock().await;
     let restored = restore_stored_session_at(account.path().to_path_buf()).await;
     assert!(restored.is_ok(), "{restored:?}");
 }
 
-fn running_account() -> Option<AccountDir> {
+pub(super) fn running_account() -> Option<AccountDir> {
     registry::current().account_dir().cloned()
 }
 
@@ -91,7 +91,7 @@ fn running_user() -> Option<String> {
     Some(session.client()?.user_id()?.to_string())
 }
 
-async fn stop_everything(app: &Path) {
+pub(super) async fn stop_everything(app: &Path) {
     let _switch = SESSION_SWITCH.lock().await;
     stop_running_sync(&registry::current()).await;
     clear_per_account_state(None, None).await;
@@ -151,11 +151,13 @@ async fn a_switch_to_an_account_that_cannot_start_goes_back_to_the_one_it_left()
     let running = running_account();
     let marker = active_account_marker(&app);
     let second_kept = second.has_session();
+    let second_marked = second.card().needs_sign_in;
     stop_everything(&app).await;
     assert!(switched.is_err());
     assert_eq!(running, Some(first));
     assert_eq!(marker.as_deref(), Some("first"));
     assert!(second_kept);
+    assert!(!second_marked, "a store that may recover asks for no login");
 }
 
 #[tokio::test]
@@ -278,7 +280,7 @@ async fn adding_an_account_announces_the_end_of_the_running_one_once_it_is_over(
     assert!(late_spawn.is_err_and(|error| error.is_cancelled()));
 }
 
-async fn pending_client(account: &AccountDir) -> Arc<matrix_sdk::Client> {
+pub(super) async fn pending_client(account: &AccountDir) -> Arc<matrix_sdk::Client> {
     match main_app_client_builder(&account.store())
         .homeserver_url(UNREACHABLE_HOMESERVER)
         .build()
@@ -300,6 +302,7 @@ async fn pending_login(app: &Path, name: &str) -> (u64, AccountDir, Cancellation
         id,
         client: pending_client(&account).await,
         dir: account.path().to_path_buf(),
+        expected_user_id: None,
         state: CsrfToken::new(format!("state-of-{name}")),
         cancel: cancel.clone(),
     });

@@ -17,6 +17,12 @@ Future<void> switchToAccount(String accountId) async {
   await Hub.switchAccount(accountId);
 }
 
+/// Removes [accountId], an account that needs a new login, from this device.
+Future<void> removeAccount(String accountId) async {
+  await Hub.removeAccount(accountId);
+  await AccountsStore.instance.refresh();
+}
+
 /// The accounts signed in on this device, for the account switcher.
 ///
 /// Unlike the account-scoped caches it outlives every session: [refresh]

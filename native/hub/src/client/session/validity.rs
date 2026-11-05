@@ -3,6 +3,7 @@
 //! server outage, busy disk) after which the session must be kept so the next
 //! attempt can succeed. Only typed matches are used, never error messages.
 
+use super::store_repair::SdkStore;
 use crate::error::find_in_chain;
 use matrix_sdk::{
     ClientBuildError, HttpError, RefreshTokenError, StoreError,
@@ -17,8 +18,7 @@ use std::error::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::client) enum SessionValidity {
-    /// The server rejected the session or the local data can never be loaded
-    /// again, so the stored session must be removed.
+    /// The server rejected the session, so the stored session must be removed.
     Invalid,
     /// Retrying later may succeed; the stored session must be kept.
     Kept,
@@ -26,34 +26,55 @@ pub(in crate::client) enum SessionValidity {
 
 use SessionValidity::{Invalid, Kept};
 
+/// Why a stored session did not start. None of these removes an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::client) enum RestoreFailure {
+    /// Retrying later may succeed.
+    Transient,
+    /// What is stored can never start this session.
+    Unrestorable,
+    /// A store can never be read again, `None` when the error does not say
+    /// which one.
+    DamagedStore(Option<SdkStore>),
+}
+
+use RestoreFailure::{DamagedStore, Transient, Unrestorable};
+
 /// `ClientBuilder::build` with a fixed homeserver URL and native sliding sync
 /// makes no requests, so in practice only the local store can fail here.
-pub(in crate::client) fn classify_build_error(error: &ClientBuildError) -> SessionValidity {
+pub(in crate::client) fn classify_build_error(error: &ClientBuildError) -> RestoreFailure {
     match error {
         ClientBuildError::MissingHomeserver
         | ClientBuildError::InvalidServerName
-        | ClientBuildError::Url(_) => Invalid,
-        ClientBuildError::Http(error) => classify_http_error(error),
-        ClientBuildError::SqliteStore(error) => classify_by_sqlite_cause(error),
-        ClientBuildError::AutoDiscovery(_) | ClientBuildError::SlidingSyncVersion(_) => Kept,
+        | ClientBuildError::Url(_) => Unrestorable,
+        ClientBuildError::Http(error) => restore_failure_of_http_error(error),
+        ClientBuildError::SqliteStore(error) => damage_or_transient(error, None),
+        ClientBuildError::AutoDiscovery(_) | ClientBuildError::SlidingSyncVersion(_) => Transient,
     }
 }
 
 /// `Client::restore_session` only loads the local stores, but its error type
 /// also covers requests in case the SDK starts making them.
-pub(in crate::client) fn classify_restore_error(error: &matrix_sdk::Error) -> SessionValidity {
+pub(in crate::client) fn classify_restore_error(error: &matrix_sdk::Error) -> RestoreFailure {
     match error {
-        matrix_sdk::Error::Http(error) => classify_http_error(error),
+        matrix_sdk::Error::Http(error) => restore_failure_of_http_error(error),
         matrix_sdk::Error::Identifier(_)
         | matrix_sdk::Error::Url(_)
-        | matrix_sdk::Error::SerdeJson(_) => Invalid,
+        | matrix_sdk::Error::SerdeJson(_) => Unrestorable,
         matrix_sdk::Error::StateStore(error) => classify_state_store_error(error),
         matrix_sdk::Error::CryptoStoreError(error) => classify_crypto_store_error(error),
         matrix_sdk::Error::OlmError(error) => match error.as_ref() {
             OlmError::Store(error) => classify_crypto_store_error(error),
-            other => classify_by_sqlite_cause(other),
+            other => damage_or_transient(other, None),
         },
-        other => classify_by_sqlite_cause(other),
+        other => damage_or_transient(other, None),
+    }
+}
+
+fn restore_failure_of_http_error(error: &HttpError) -> RestoreFailure {
+    match classify_http_error(error) {
+        Invalid => Unrestorable,
+        Kept => Transient,
     }
 }
 
@@ -90,28 +111,37 @@ pub(in crate::client) fn classify_refresh_error(error: &RefreshTokenError) -> Se
     }
 }
 
-fn classify_state_store_error(error: &StoreError) -> SessionValidity {
+fn classify_state_store_error(error: &StoreError) -> RestoreFailure {
     match error {
         StoreError::Json(_)
         | StoreError::Identifier(_)
         | StoreError::Codec(_)
-        | StoreError::UnsupportedDatabaseVersion(..) => Invalid,
-        other => classify_by_sqlite_cause(other),
+        | StoreError::UnsupportedDatabaseVersion(..) => DamagedStore(Some(SdkStore::State)),
+        other => damage_or_transient(other, Some(SdkStore::State)),
     }
 }
 
-fn classify_crypto_store_error(error: &CryptoStoreError) -> SessionValidity {
+/// A crypto store of another account is intact, but can't serve this session.
+fn classify_crypto_store_error(error: &CryptoStoreError) -> RestoreFailure {
     match error {
-        CryptoStoreError::MismatchedAccount { .. } => Invalid,
-        other => classify_by_sqlite_cause(other),
+        CryptoStoreError::MismatchedAccount { .. } => Unrestorable,
+        other => damage_or_transient(other, Some(SdkStore::Crypto)),
+    }
+}
+
+fn damage_or_transient(error: &(dyn Error + 'static), store: Option<SdkStore>) -> RestoreFailure {
+    if is_corrupt(error) {
+        DamagedStore(store)
+    } else {
+        Transient
     }
 }
 
 /// The SQLite store's own error types are private, but their source chain
 /// ends in the typed `libsqlite3_sys::Error`. Corruption is permanent, while
 /// a busy, full or read-only database may recover.
-fn classify_by_sqlite_cause(error: &(dyn Error + 'static)) -> SessionValidity {
-    let corrupt = find_in_chain(error, |cause| {
+pub(in crate::client) fn is_corrupt(error: &(dyn Error + 'static)) -> bool {
+    find_in_chain(error, |cause| {
         cause
             .downcast_ref::<libsqlite3_sys::Error>()
             .filter(|sqlite| {
@@ -121,15 +151,15 @@ fn classify_by_sqlite_cause(error: &(dyn Error + 'static)) -> SessionValidity {
                         | libsqlite3_sys::ErrorCode::NotADatabase
                 )
             })
-    });
-    if corrupt.is_some() { Invalid } else { Kept }
+    })
+    .is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Invalid, Kept, classify_build_error, classify_http_error, classify_refresh_error,
-        classify_restore_error,
+        DamagedStore, Invalid, Kept, SdkStore, Transient, Unrestorable, classify_build_error,
+        classify_http_error, classify_refresh_error, classify_restore_error,
     };
     use matrix_sdk::{
         ClientBuildError, HttpError, RefreshTokenError, RumaApiError, StoreError,
@@ -192,11 +222,11 @@ mod tests {
         assert_eq!(classify_http_error(&unknown_token(true)), Kept);
         assert_eq!(
             classify_restore_error(&matrix_sdk::Error::from(unknown_token(false))),
-            Invalid
+            Unrestorable
         );
         assert_eq!(
             classify_build_error(&ClientBuildError::Http(unknown_token(false))),
-            Invalid
+            Unrestorable
         );
         assert_eq!(
             classify_http_error(&HttpError::Cached(Arc::new(unknown_token(false)))),
@@ -218,7 +248,7 @@ mod tests {
             assert_eq!(classify_http_error(&error), Kept, "{status}");
             assert_eq!(
                 classify_build_error(&ClientBuildError::Http(error)),
-                Kept,
+                Transient,
                 "{status}"
             );
         }
@@ -232,47 +262,63 @@ mod tests {
     }
 
     #[test]
-    fn an_unusable_stored_homeserver_invalidates_the_session() {
+    fn an_unusable_stored_homeserver_can_not_restore_the_session() {
         assert_eq!(
             classify_build_error(&ClientBuildError::Url(url::ParseError::EmptyHost)),
-            Invalid
+            Unrestorable
         );
         assert_eq!(
             classify_build_error(&ClientBuildError::MissingHomeserver),
-            Invalid
+            Unrestorable
         );
     }
 
     #[test]
-    fn only_corrupt_stores_invalidate_the_session() {
+    fn only_corruption_counts_as_damage_of_the_store_it_came_from() {
+        let state_store = DamagedStore(Some(SdkStore::State));
         assert_eq!(
             classify_restore_error(&sqlite_state_store_error(libsqlite3_sys::SQLITE_CORRUPT)),
-            Invalid
+            state_store
+        );
+        assert_eq!(
+            classify_restore_error(&sqlite_state_store_error(libsqlite3_sys::SQLITE_NOTADB)),
+            state_store
         );
         assert_eq!(
             classify_restore_error(&sqlite_state_store_error(libsqlite3_sys::SQLITE_BUSY)),
-            Kept
+            Transient
         );
         assert_eq!(
             classify_restore_error(&sqlite_state_store_error(libsqlite3_sys::SQLITE_FULL)),
-            Kept
+            Transient
         );
         assert_eq!(
             classify_restore_error(&StoreError::UnsupportedDatabaseVersion(9, 1).into()),
-            Invalid
+            state_store
         );
     }
 
     #[test]
-    fn a_store_of_another_account_invalidates_the_session() {
+    fn corruption_in_the_crypto_store_is_told_apart_from_the_state_store() {
+        let corrupt = CryptoStoreError::backend(BackendError(libsqlite3_sys::Error::new(
+            libsqlite3_sys::SQLITE_CORRUPT,
+        )));
+        assert_eq!(
+            classify_restore_error(&corrupt.into()),
+            DamagedStore(Some(SdkStore::Crypto))
+        );
+    }
+
+    #[test]
+    fn a_crypto_store_of_another_account_can_not_restore_the_session() {
         let mismatched = CryptoStoreError::MismatchedAccount {
             expected: (owned_user_id!("@a:localhost"), owned_device_id!("A")),
             got: (owned_user_id!("@b:localhost"), owned_device_id!("B")),
         };
-        assert_eq!(classify_restore_error(&mismatched.into()), Invalid);
+        assert_eq!(classify_restore_error(&mismatched.into()), Unrestorable);
         assert_eq!(
             classify_restore_error(&CryptoStoreError::AccountUnset.into()),
-            Kept
+            Transient
         );
     }
 

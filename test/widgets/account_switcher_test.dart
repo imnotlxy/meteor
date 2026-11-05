@@ -19,6 +19,7 @@ Map<String, Object?> _account(
   String userId,
   String? displayName, {
   bool isActive = false,
+  bool needsSignIn = false,
 }) => {
   'id': id,
   'userId': userId,
@@ -27,6 +28,7 @@ Map<String, Object?> _account(
   'avatarUrl': null,
   'avatarPath': null,
   'isActive': isActive,
+  'needsSignIn': needsSignIn,
 };
 
 void main() {
@@ -118,6 +120,86 @@ void main() {
       {'accountId': 'second'},
     ]);
     expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  void lastAccountNeedsSignIn() {
+    native.responses['list_accounts'] = {
+      'accounts': [
+        _account('first', '@alice:example.org', 'Alice', isActive: true),
+        _account('second', '@bob:example.net', 'Bob', needsSignIn: true),
+      ],
+    };
+  }
+
+  testWidgets('an account that lost its session leads to a new login', (
+    tester,
+  ) async {
+    lastAccountNeedsSignIn();
+    await pumpSwitcherButton(tester);
+    await openSwitcher(tester);
+    expect(find.text('Needs to sign in again'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Bob'));
+    await tester.pumpAndSettle();
+
+    expect(native.argsOf('switch_account'), isEmpty);
+    expect(find.text('Sign in again as @bob:example.net'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextFormField, 'http://localhost:8008/'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a switch that finds the session lost leads to a new login', (
+    tester,
+  ) async {
+    native.responses['switch_account'] = const NativeCommandResult(
+      ok: false,
+      error: 'store damaged',
+      errorCode: 'needsSignIn',
+      json: null,
+      bytes: null,
+    );
+    await pumpSwitcherButton(tester);
+    await openSwitcher(tester);
+
+    await tester.tap(find.widgetWithText(ListTile, 'Bob'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sign in again as @bob:example.net'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('removes an account that lost its session once confirmed', (
+    tester,
+  ) async {
+    lastAccountNeedsSignIn();
+    await pumpSwitcherButton(tester);
+    await openSwitcher(tester);
+
+    await tester.tap(find.byTooltip('Remove account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(native.argsOf('remove_account'), isEmpty);
+
+    await openSwitcher(tester);
+    await tester.tap(find.byTooltip('Remove account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+    await tester.pumpAndSettle();
+
+    expect(native.argsOf('remove_account'), [
+      {'accountId': 'second'},
+    ]);
+  });
+
+  testWidgets('an account that can start offers no removal', (tester) async {
+    await pumpSwitcherButton(tester);
+    await openSwitcher(tester);
+
+    expect(find.byTooltip('Remove account'), findsNothing);
+    expect(find.text('Needs to sign in again'), findsNothing);
   });
 
   testWidgets('stores what was just typed before the switch', (tester) async {

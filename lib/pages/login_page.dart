@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/account_switcher.dart';
@@ -19,16 +20,30 @@ import 'package:webview_flutter/webview_flutter.dart';
 ///
 /// With [isAddingAccount] it signs in to another account next to the ones
 /// signed in, which keep running until the new one has signed in.
+/// [signInAgainTo] does the same for an account that lost its session, with
+/// its server and user filled in; the login then takes that account's place.
 class LoginPage extends StatelessWidget {
-  const LoginPage({this.isAddingAccount = false, super.key});
+  const LoginPage({
+    this.isAddingAccount = false,
+    this.signInAgainTo,
+    super.key,
+  });
 
   final bool isAddingAccount;
+  final AccountSummary? signInAgainTo;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Scaffold(
-      appBar: isAddingAccount
-          ? AppBar(title: Text(context.l10n.accountsAddAccount))
+      appBar: isAddingAccount || signInAgainTo != null
+          ? AppBar(
+              title: Text(
+                signInAgainTo == null
+                    ? l10n.accountsAddAccount
+                    : l10n.accountsSignInAgain,
+              ),
+            )
           : null,
       body: SafeArea(
         child: Center(
@@ -36,7 +51,10 @@ class LoginPage extends StatelessWidget {
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 400),
-              child: _ServerInputStep(isAddingAccount: isAddingAccount),
+              child: _ServerInputStep(
+                isAddingAccount: isAddingAccount,
+                signInAgainTo: signInAgainTo,
+              ),
             ),
           ),
         ),
@@ -46,9 +64,9 @@ class LoginPage extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.isAddingAccount});
+  const _Header({required this.subtitle});
 
-  final bool isAddingAccount;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -78,9 +96,8 @@ class _Header extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          isAddingAccount
-              ? context.l10n.accountsAddAccountSubtitle
-              : context.l10n.loginSubtitle,
+          subtitle,
+          textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyLarge
               ?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
@@ -116,9 +133,10 @@ class _Divider extends StatelessWidget {
 /// for supported login types and navigates to the login methods page on
 /// success. The probe runs asynchronously so the UI remains responsive.
 class _ServerInputStep extends StatefulWidget {
-  const _ServerInputStep({required this.isAddingAccount});
+  const _ServerInputStep({required this.isAddingAccount, this.signInAgainTo});
 
   final bool isAddingAccount;
+  final AccountSummary? signInAgainTo;
 
   @override
   State<_ServerInputStep> createState() => _ServerInputStepState();
@@ -135,7 +153,9 @@ class _ServerInputStepState extends State<_ServerInputStep> {
   void initState() {
     super.initState();
     _serverController.text =
-        AppSettingsScope.maybeRead(context)?.lastLoginServer ?? '';
+        widget.signInAgainTo?.homeserverUrl ??
+        AppSettingsScope.maybeRead(context)?.lastLoginServer ??
+        '';
   }
 
   @override
@@ -147,12 +167,19 @@ class _ServerInputStepState extends State<_ServerInputStep> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final signInAgainTo = widget.signInAgainTo;
 
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Header(isAddingAccount: widget.isAddingAccount),
+        _Header(
+          subtitle: signInAgainTo != null
+              ? l10n.accountsSignInAgainSubtitle(signInAgainTo.userId)
+              : widget.isAddingAccount
+              ? l10n.accountsAddAccountSubtitle
+              : l10n.loginSubtitle,
+        ),
         const SizedBox(height: 48),
         Form(
           key: _formKey,
@@ -165,6 +192,9 @@ class _ServerInputStepState extends State<_ServerInputStep> {
                   labelText: l10n.loginServerLabel,
                   hintText: 'matrix.org',
                   prefixIcon: const Icon(Icons.dns),
+                  suffixIcon: signInAgainTo != null
+                      ? const Icon(Icons.lock_outline)
+                      : null,
                 ),
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.go,
@@ -172,7 +202,9 @@ class _ServerInputStepState extends State<_ServerInputStep> {
                 // corrected right away.
                 onEditingComplete: _handleProbe,
                 autofillHints: const [AutofillHints.url],
-                enabled: !_isProbing,
+                // An account lives on its server, so another one could never
+                // bring it back.
+                enabled: !_isProbing && signInAgainTo == null,
                 autovalidateMode: AutovalidateMode.onUserInteraction,
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
@@ -214,7 +246,8 @@ class _ServerInputStepState extends State<_ServerInputStep> {
             ],
           ),
         ),
-        if (!widget.isAddingAccount) const SignedInAccountsList(),
+        if (!widget.isAddingAccount && signInAgainTo == null)
+          const SignedInAccountsList(),
       ],
     );
   }
@@ -253,7 +286,10 @@ class _ServerInputStepState extends State<_ServerInputStep> {
     unawaited(AppSettingsScope.maybeRead(context)?.setLastLoginServer(server));
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => _LoginMethodsPage(probeResult: loginTypes),
+        builder: (_) => _LoginMethodsPage(
+          probeResult: loginTypes,
+          signInAgainAs: widget.signInAgainTo?.userId,
+        ),
       ),
     );
   }
@@ -263,9 +299,12 @@ class _ServerInputStepState extends State<_ServerInputStep> {
 /// The content is organized based on the server's supported login types,
 /// showing a password form, a single sign-on section, or both.
 class _LoginMethodsPage extends StatelessWidget {
-  const _LoginMethodsPage({required this.probeResult});
+  const _LoginMethodsPage({required this.probeResult, this.signInAgainAs});
 
   final LoginTypes probeResult;
+
+  /// The user the login has to end up as.
+  final String? signInAgainAs;
 
   @override
   Widget build(BuildContext context) {
@@ -296,6 +335,7 @@ class _LoginMethodsPage extends StatelessWidget {
                     if (showPassword) ...[
                       _PasswordLoginForm(
                         homeserverUrl: probeResult.homeserverUrl,
+                        signInAgainAs: signInAgainAs,
                       ),
                     ],
                     if (showPassword && showSso) ...[
@@ -307,6 +347,7 @@ class _LoginMethodsPage extends StatelessWidget {
                       _SsoLoginSection(
                         serverNameOrUrl: probeResult.homeserverUrl,
                         identityProviders: probeResult.ssoIdentityProviders,
+                        signInAgainAs: signInAgainAs,
                       ),
                   ],
                 ],
@@ -398,9 +439,10 @@ class _NoMethodsMessage extends StatelessWidget {
 /// Password login form. Uses the homeserver URL resolved during probing so
 /// the user only needs to enter their credentials.
 class _PasswordLoginForm extends StatefulWidget {
-  const _PasswordLoginForm({required this.homeserverUrl});
+  const _PasswordLoginForm({required this.homeserverUrl, this.signInAgainAs});
 
   final String homeserverUrl;
+  final String? signInAgainAs;
 
   @override
   State<_PasswordLoginForm> createState() => _PasswordLoginFormState();
@@ -408,7 +450,12 @@ class _PasswordLoginForm extends StatefulWidget {
 
 class _PasswordLoginFormState extends State<_PasswordLoginForm> {
   final _formKey = GlobalKey<FormState>();
-  final _usernameController = TextEditingController();
+  late final _usernameController = TextEditingController(
+    text: switch (widget.signInAgainAs) {
+      final userId? => _localpartOf(userId),
+      null => null,
+    },
+  );
   final _passwordController = TextEditingController();
 
   bool _isLoading = false;
@@ -538,6 +585,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
         homeserverUrl: widget.homeserverUrl,
         username: _usernameController.text.trim(),
         password: _passwordController.text,
+        expectedUserId: widget.signInAgainAs,
       );
     } on HubException catch (error) {
       if (!mounted) return;
@@ -547,6 +595,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
           context.l10n,
           context.l10n.loginFailed,
           error.code,
+          signInAgainAs: widget.signInAgainAs,
         );
       });
     }
@@ -560,10 +609,12 @@ class _SsoLoginSection extends StatefulWidget {
   const _SsoLoginSection({
     required this.serverNameOrUrl,
     required this.identityProviders,
+    this.signInAgainAs,
   });
 
   final String serverNameOrUrl;
   final List<SsoIdentityProvider> identityProviders;
+  final String? signInAgainAs;
 
   @override
   State<_SsoLoginSection> createState() => _SsoLoginSectionState();
@@ -587,6 +638,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
           context.l10n,
           context.l10n.loginFailed,
           result.errorCode,
+          signInAgainAs: widget.signInAgainAs,
         );
       });
     });
@@ -703,7 +755,10 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
     });
 
     try {
-      final response = await Hub.oauthLogin(widget.serverNameOrUrl);
+      final response = await Hub.oauthLogin(
+        widget.serverNameOrUrl,
+        expectedUserId: widget.signInAgainAs,
+      );
       if (!mounted) return;
       _openAuthUrl(response);
     } on HubException catch (error) {
@@ -714,6 +769,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
           context.l10n,
           context.l10n.loginFailed,
           error.code,
+          signInAgainAs: widget.signInAgainAs,
         );
       });
     }
@@ -786,14 +842,24 @@ class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
   }
 }
 
+/// The part of [userId] a login on its own server goes by.
+String _localpartOf(String userId) {
+  final separator = userId.indexOf(':');
+  return separator > 0 ? userId.substring(1, separator) : userId;
+}
+
 /// The login form's wording for a failed probe or login attempt.
 @visibleForTesting
 String describeLoginError(
   AppLocalizations l10n,
   String action,
-  HubErrorCode? code,
-) {
+  HubErrorCode? code, {
+  String? signInAgainAs,
+}) {
   return switch (code) {
+    HubErrorCode.wrongAccount when signInAgainAs != null =>
+      l10n.loginWrongAccount(signInAgainAs),
+    HubErrorCode.wrongAccount => l10n.errorWrongAccount,
     HubErrorCode.forbidden => l10n.loginIncorrectCredentials,
     HubErrorCode.unsupported => l10n.loginSlidingSyncUnsupported,
     HubErrorCode.accountExists => l10n.errorAccountExists,

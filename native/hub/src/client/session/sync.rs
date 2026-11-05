@@ -232,8 +232,16 @@ pub(in crate::client) async fn start_sync_service(
 ) -> HubResult<()> {
     set_sync_state(SyncState::Updating);
 
+    // The SDK keeps the room list's sync position in the crypto store, so it
+    // outlives a rebuilt state store, and the server would go on sending only
+    // what changed since: the rooms would never come back. Deciding by the
+    // empty store also covers a rebuild interrupted before getting here, and an
+    // account that really has no rooms has nothing to fetch again. The position
+    // left behind is harmless from then on, as an old position only repeats
+    // what the store has by then.
     let service = SyncService::builder((*client).clone())
         .with_offline_mode()
+        .with_share_pos(!client.rooms().is_empty())
         .build()
         .await
         .map(Arc::new)

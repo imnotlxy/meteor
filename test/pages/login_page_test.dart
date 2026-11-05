@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
@@ -15,6 +16,24 @@ Widget _app(AppSettingsController settings) => AppSettingsScope(
     localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: appSupportedLocales,
     home: LoginPage(),
+  ),
+);
+
+const _waitingAccount = AccountSummary(
+  id: 'waiting',
+  userId: '@me:example.org',
+  homeserverUrl: 'https://matrix.example.org/',
+  isActive: false,
+  needsSignIn: true,
+);
+
+Widget _signInAgainApp(AppSettingsController settings) => AppSettingsScope(
+  controller: settings,
+  child: const MaterialApp(
+    locale: Locale('en'),
+    localizationsDelegates: appLocalizationsDelegates,
+    supportedLocales: appSupportedLocales,
+    home: LoginPage(signInAgainTo: _waitingAccount),
   ),
 );
 
@@ -77,6 +96,95 @@ void main() {
           .controller
           ?.text,
       'example.org',
+    );
+  });
+
+  testWidgets('signing in again keeps to the server of the account', (
+    tester,
+  ) async {
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.runAsync(
+      () => settings.setLastLoginServer('other.example.org'),
+    );
+    await tester.pumpWidget(_signInAgainApp(settings));
+
+    final server = tester.widget<TextFormField>(_field('Server Name or URL'));
+    expect(server.controller?.text, 'https://matrix.example.org/');
+    expect(server.enabled, isFalse);
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+
+    await tester.tap(_field('Server Name or URL'), warnIfMissed: false);
+    await tester.pump();
+    tester.testTextInput.enterText('elsewhere.org');
+    await tester.pump();
+    expect(server.controller?.text, 'https://matrix.example.org/');
+  });
+
+  testWidgets('signing in again tells the hub which account it has to be', (
+    tester,
+  ) async {
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(_signInAgainApp(settings));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await settings.pendingSave;
+    });
+    await tester.pumpAndSettle();
+
+    final username = tester.widget<TextFormField>(_field('Username'));
+    expect(username.controller?.text, 'me');
+    await tester.enterText(_field('Password'), 'hunter2');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+
+    expect(
+      native.commands.singleWhere((c) => c.name == 'login').args,
+      containsPair('expectedUserId', '@me:example.org'),
+    );
+    expect(
+      native.commands.singleWhere((c) => c.name == 'probe_login_types').args,
+      containsPair('serverNameOrUrl', 'https://matrix.example.org/'),
+    );
+  });
+
+  testWidgets('a login that ends up in another account says which one to '
+      'use, right on the form', (tester) async {
+    native.responses['login'] = const NativeCommandResult(
+      ok: false,
+      error: 'This login is not @me:example.org',
+      errorCode: 'wrongAccount',
+      json: null,
+      bytes: null,
+    );
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(_signInAgainApp(settings));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await settings.pendingSave;
+    });
+    await tester.pumpAndSettle();
+
+    await tester.enterText(_field('Username'), 'someone-else');
+    await tester.enterText(_field('Password'), 'hunter2');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        "This is a different account. "
+        'Sign in as @me:example.org.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+      tester.widget<TextFormField>(_field('Username')).controller?.text,
+      'someone-else',
     );
   });
 

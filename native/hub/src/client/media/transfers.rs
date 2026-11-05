@@ -71,6 +71,8 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::Invalid
             | ErrorCode::AccountExists
             | ErrorCode::RefreshTokensRequired
+            | ErrorCode::NeedsSignIn
+            | ErrorCode::WrongAccount
             | ErrorCode::FolderExists
             | ErrorCode::MetadataNotRemovable
             | ErrorCode::AddressInUse
@@ -1321,6 +1323,8 @@ mod tests {
                 ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
                 ErrorCode::AccountExists
                 | ErrorCode::RefreshTokensRequired
+                | ErrorCode::NeedsSignIn
+                | ErrorCode::WrongAccount
                 | ErrorCode::FolderExists
                 | ErrorCode::MetadataNotRemovable
                 | ErrorCode::AddressInUse
