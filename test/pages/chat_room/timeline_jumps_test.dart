@@ -161,6 +161,7 @@ void main() {
   Future<void> pumpPage(
     WidgetTester tester, {
     int unreadMentionsCount = 0,
+    bool settle = true,
   }) async {
     tester.view.physicalSize = const Size(600, 900);
     tester.view.devicePixelRatio = 1;
@@ -183,13 +184,28 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    }
   }
 
   double scrollOffset(WidgetTester tester) => tester
       .state<ScrollableState>(find.byType(Scrollable).first)
       .position
       .pixels;
+
+  ScrollPosition scrollPosition(WidgetTester tester) =>
+      tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+
+  double rowHeight(WidgetTester tester, String messageId) =>
+      tester.getSize(find.byKey(ValueKey('jump-highlight-$messageId'))).height;
+
+  /// What lies between the newest row and the bottom of the list.
+  double gapBelowNewest(WidgetTester tester) {
+    final newest = live.messages.last.id;
+    return tester.getRect(find.byType(Scrollable).first).bottom -
+        tester.getRect(find.byKey(ValueKey('jump-highlight-$newest'))).bottom;
+  }
 
   /// Whether the row of the message with [messageId] shows in the list.
   bool isOnScreen(WidgetTester tester, String messageId) {
@@ -387,6 +403,152 @@ void main() {
       expect(scrollOffset(tester), 0);
     });
 
+    Finder backButton() => find.byIcon(Icons.undo).hitTestable();
+    Finder toNewestButton() => find.byIcon(Icons.arrow_downward).hitTestable();
+
+    testWidgets('only somewhere to go back adds a button to the one to the '
+        'newest messages', (tester) async {
+      await pumpPage(tester);
+      await scrollIntoHistory(tester);
+      expect(toNewestButton(), findsOneWidget);
+      expect(backButton(), findsNothing);
+
+      await jumpTo(tester, r'$event2');
+      expect(toNewestButton(), findsOneWidget);
+      expect(backButton(), findsOneWidget);
+      expect(
+        tester.getCenter(backButton()).dy,
+        lessThan(tester.getCenter(toNewestButton()).dy),
+      );
+    });
+
+    testWidgets('each button says where it leads, and a gone one nothing', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      SemanticsFinder announced(String tooltip) => find.semantics.byPredicate(
+        (node) => node.getSemanticsData().tooltip == tooltip,
+      );
+      await pumpPage(tester);
+      expect(announced(l10n.chatRoomScrollToBottom), findsNothing);
+
+      await scrollIntoHistory(tester);
+      expect(announced(l10n.chatRoomScrollToBottom), findsOne);
+      expect(announced(l10n.chatRoomJumpBack), findsNothing);
+
+      await jumpTo(tester, r'$event2');
+      expect(announced(l10n.chatRoomJumpBack), findsOne);
+      expect(announced(l10n.chatRoomScrollToBottom), findsOne);
+
+      await tester.tap(backButton());
+      await tester.pumpAndSettle();
+      expect(announced(l10n.chatRoomJumpBack), findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets(
+      'a button still fading out is already gone for screen readers',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await pumpPage(tester);
+        await scrollIntoHistory(tester);
+        expect(find.byTooltip(l10n.chatRoomScrollToBottom), findsOneWidget);
+
+        await tester.drag(
+          find.byType(Scrollable).first,
+          const Offset(0, -20000),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+
+        final stillFading = find.ancestor(
+          of: find.byTooltip(l10n.chatRoomScrollToBottom),
+          matching: find.byType(FadeTransition),
+        );
+        expect(
+          tester.widget<FadeTransition>(stillFading.first).opacity.value,
+          greaterThan(0),
+        );
+        expect(
+          find.semantics.byPredicate(
+            (node) =>
+                node.getSemanticsData().tooltip == l10n.chatRoomScrollToBottom,
+          ),
+          findsNothing,
+        );
+        await tester.pumpAndSettle();
+        semantics.dispose();
+      },
+    );
+
+    testWidgets('the button to the newest messages goes there past every '
+        'place to go back to, and forgets them', (tester) async {
+      await pumpPage(tester);
+      final restingGap = gapBelowNewest(tester);
+      await scrollIntoHistory(tester);
+      await jumpTo(tester, r'$event30');
+      await jumpTo(tester, r'$event2');
+
+      await tester.tap(toNewestButton());
+      await tester.pumpAndSettle();
+
+      expect(scrollOffset(tester), 0);
+      expect(gapBelowNewest(tester), moreOrLessEquals(restingGap, epsilon: 1));
+      expect(toNewestButton(), findsNothing);
+      expect(backButton(), findsNothing);
+    });
+
+    testWidgets('the button to the newest messages leaves a focused timeline '
+        'past every place to go back to', (tester) async {
+      await pumpPage(tester);
+      await scrollIntoHistory(tester);
+      await jumpTo(tester, r'$ancient');
+      expect(focused.single.isDisposed, isFalse);
+      expect(backButton(), findsOneWidget);
+
+      await tester.tap(find.byTooltip(l10n.chatRoomJumpToLatest));
+      await tester.pumpAndSettle();
+
+      expect(focused.single.isDisposed, isTrue);
+      expect(scrollOffset(tester), 0);
+      expect(toNewestButton(), findsNothing);
+      expect(backButton(), findsNothing);
+    });
+
+    testWidgets('the button back goes once per place, then only the one to '
+        'the newest messages stays', (tester) async {
+      await pumpPage(tester);
+      final offsetBefore = await scrollIntoHistory(tester);
+      await jumpTo(tester, r'$event30');
+      final offsetAt30 = scrollOffset(tester);
+      await jumpTo(tester, r'$event2');
+
+      await tester.tap(backButton());
+      await tester.pumpAndSettle();
+      expect(scrollOffset(tester), moreOrLessEquals(offsetAt30, epsilon: 1));
+      expect(backButton(), findsOneWidget);
+
+      await tester.tap(backButton());
+      await tester.pumpAndSettle();
+      expect(scrollOffset(tester), moreOrLessEquals(offsetBefore, epsilon: 1));
+      expect(backButton(), findsNothing);
+      expect(toNewestButton(), findsOneWidget);
+    });
+
+    testWidgets('the mentions button stays clear of both buttons', (
+      tester,
+    ) async {
+      native.unreadMentions = [r'$event3'];
+      await pumpPage(tester, unreadMentionsCount: 1);
+      await scrollIntoHistory(tester);
+      await jumpTo(tester, r'$event2');
+
+      expect(
+        tester.getRect(mentionsButton()).bottom,
+        lessThan(tester.getRect(backButton()).top),
+      );
+    });
+
     testWidgets('jumps one after the other lead back one after the other', (
       tester,
     ) async {
@@ -542,6 +704,217 @@ void main() {
 
       expect(scrollOffset(tester), 0);
       expect(find.byTooltip(l10n.chatRoomJumpBack), findsNothing);
+    });
+  });
+
+  group('jumping to the newest messages', () {
+    Finder bottomButton() => find.byTooltip(l10n.chatRoomScrollToBottom);
+
+    bool isButtonShown(WidgetTester tester) =>
+        bottomButton().hitTestable().evaluate().isNotEmpty;
+
+    /// The room's newest row sits where it does in a room just opened, which
+    /// [restingGap] measured, and nothing is left to press.
+    void expectAtNewest(WidgetTester tester, double restingGap) {
+      expect(scrollOffset(tester), 0);
+      expect(gapBelowNewest(tester), moreOrLessEquals(restingGap, epsilon: 1));
+      expect(isButtonShown(tester), isFalse);
+    }
+
+    /// Presses the button and runs [onFrame] on every frame of the scroll
+    /// and a few after it.
+    Future<void> pressAndWatch(
+      WidgetTester tester,
+      void Function(int frame) onFrame,
+    ) async {
+      await tester.tap(bottomButton());
+      for (var frame = 0; frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        onFrame(frame);
+      }
+      await tester.pumpAndSettle();
+    }
+
+    ChatMessage grown(ChatMessage message) => ChatMessage(
+      id: message.id,
+      eventId: message.eventId,
+      senderId: message.senderId,
+      senderName: message.senderName,
+      body: '${message.body}\n${'an image that loaded\n' * 12}',
+      timestamp: message.timestamp,
+    );
+
+    void growNewest() => live.replaceMessages([
+      ...live.messages.sublist(0, live.messages.length - 1),
+      grown(live.messages.last),
+    ]);
+
+    testWidgets('a press reaches them from the oldest loaded message', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      final restingGap = gapBelowNewest(tester);
+      final position = scrollPosition(tester);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      await tester.tap(bottomButton());
+      await tester.pumpAndSettle();
+
+      expectAtNewest(tester, restingGap);
+    });
+
+    // The scroll takes about 14 frames.
+    for (final frame in [0, 6, 12, 13, 14, 15]) {
+      testWidgets('a message arriving on frame $frame of the scroll is '
+          'reached too', (tester) async {
+        await pumpPage(tester);
+        final restingGap = gapBelowNewest(tester);
+        await scrollIntoHistory(tester);
+
+        await pressAndWatch(tester, (current) {
+          if (current == frame) {
+            live.replaceMessages([...live.messages, _message(90)]);
+          }
+        });
+
+        expect(isOnScreen(tester, 'id90'), isTrue);
+        expectAtNewest(tester, restingGap);
+      });
+
+      testWidgets('the newest row growing on frame $frame of the scroll '
+          'stays at the bottom', (tester) async {
+        await pumpPage(tester);
+        final restingGap = gapBelowNewest(tester);
+        await scrollIntoHistory(tester);
+
+        await pressAndWatch(tester, (current) {
+          if (current == frame) {
+            growNewest();
+          }
+        });
+
+        expectAtNewest(tester, restingGap);
+      });
+    }
+
+    testWidgets('the newest row growing after the scroll stays at the bottom', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      final restingGap = gapBelowNewest(tester);
+      await scrollIntoHistory(tester);
+      await tester.tap(bottomButton());
+      await tester.pumpAndSettle();
+      final heightBefore = rowHeight(tester, 'id89');
+
+      growNewest();
+      await tester.pumpAndSettle();
+
+      expect(rowHeight(tester, 'id89'), greaterThan(heightBefore));
+      expectAtNewest(tester, restingGap);
+    });
+
+    testWidgets('a press drops a jump still loading, which would pull the '
+        'list away again', (tester) async {
+      native.unreadMentions = [r'$ancient'];
+      final opening = Completer<FocusedTimelineOpening>();
+      openFocused = () => opening.future;
+      await pumpPage(tester, unreadMentionsCount: 1);
+      final restingGap = gapBelowNewest(tester);
+      await scrollIntoHistory(tester);
+
+      await tester.tap(mentionsButton());
+      await tester.pump();
+      await tester.tap(bottomButton());
+      await tester.pumpAndSettle();
+      expectAtNewest(tester, restingGap);
+
+      opening.complete(const FocusedTimelineOpening());
+      await tester.pumpAndSettle();
+
+      expect(focused.single.isDisposed, isTrue);
+      expectAtNewest(tester, restingGap);
+      expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('a press overrides a jump still scrolling', (tester) async {
+      native.unreadMentions = [r'$event2'];
+      await pumpPage(tester, unreadMentionsCount: 1);
+      final restingGap = gapBelowNewest(tester);
+      await scrollIntoHistory(tester);
+
+      await tester.tap(mentionsButton());
+      // The jump skips most of the way on its first frame and animates the
+      // rest from the next one on, which must not take the press back.
+      await tester.pump();
+      await tester.tap(bottomButton());
+      await tester.pumpAndSettle();
+
+      expectAtNewest(tester, restingGap);
+    });
+
+    testWidgets('a press drops a jump about to start', (tester) async {
+      native.unreadMentions = [r'$event2'];
+      await pumpPage(tester, unreadMentionsCount: 1);
+      final restingGap = gapBelowNewest(tester);
+      await scrollIntoHistory(tester);
+
+      // Both before the frame the jump waits for.
+      await tester.tap(mentionsButton());
+      await tester.tap(bottomButton());
+      await tester.pumpAndSettle();
+
+      expectAtNewest(tester, restingGap);
+    });
+
+    testWidgets('a press settles where the room opens, which would pull the '
+        'list away again', (tester) async {
+      const unreadQuery = 'timeline_unloaded_oldest_unread_event';
+      await pumpPage(tester);
+      final restingGap = gapBelowNewest(tester);
+      await scrollIntoHistory(tester);
+      await tester.pumpWidget(const SizedBox());
+
+      live = FakeTimeline(messages: live.messages);
+      native.responses[unreadQuery] = r'$ancient';
+      final query = native.gates[unreadQuery] = Completer<void>();
+      await pumpPage(tester, settle: false);
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scrollOffset(tester), greaterThan(0));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      await tester.tap(bottomButton());
+      await tester.pump(const Duration(milliseconds: 300));
+      query.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(focused, isEmpty);
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(isOnScreen(tester, 'id89'), isTrue);
+      expectAtNewest(tester, restingGap);
+    });
+
+    testWidgets('the button shows once messages arriving below push the list '
+        'past a screen', (tester) async {
+      await pumpPage(tester);
+      final position = scrollPosition(tester);
+      position.jumpTo(position.viewportDimension - 10);
+      await tester.pumpAndSettle();
+      expect(isButtonShown(tester), isFalse);
+
+      live.replaceMessages([
+        ...live.messages,
+        for (var i = 90; i < 100; i++) _message(i),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(scrollOffset(tester), greaterThan(position.viewportDimension));
+      expect(isButtonShown(tester), isTrue);
     });
   });
 

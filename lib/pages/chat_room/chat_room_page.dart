@@ -408,7 +408,7 @@ class _PendingJump {
 }
 
 /// Where the viewport was before a jump away from it, which the
-/// jump-to-bottom button leads back to first.
+/// button above the jump-to-bottom one leads back to.
 class _ReturnPoint {
   final String messageId;
   final String? eventId;
@@ -1224,8 +1224,8 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                             maintainState: true,
                             maintainAnimation: true,
                             maintainSize: true,
-                            child: NotificationListener<ScrollNotification>(
-                              onNotification: _handleReadingScroll,
+                            child: NotificationListener<Notification>(
+                              onNotification: _handleListNotification,
                               child: _MemberProfilesScope(
                                 notifier: _memberProfiles,
                                 child: _MessageList(
@@ -1277,24 +1277,34 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                           if (_hidesMessagesUntilPlaced)
                             const Center(child: CircularProgressIndicator()),
                           PositionedDirectional(
-                            end: 16,
-                            bottom: 16,
+                            end: _jumpButtonGap,
+                            bottom: _jumpButtonGap,
                             child: _JumpToBottomButton(
                               isShown: _showJumpToBottomButton,
                               newMessageCount: _newMessageCount,
                               heroTag:
                                   'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                              tooltip: _hasReturnPoints
-                                  ? context.l10n.chatRoomJumpBack
-                                  : _isFocused
+                              tooltip: _isFocused
                                   ? context.l10n.chatRoomJumpToLatest
                                   : context.l10n.chatRoomScrollToBottom,
                               onPressed: _onJumpToBottomPressed,
                             ),
                           ),
+                          PositionedDirectional(
+                            end: _jumpButtonGap,
+                            bottom: _jumpButtonGap + _jumpButtonStep,
+                            child: _JumpBackButton(
+                              isShown: _hasReturnPoints,
+                              heroTag:
+                                  'jump-back-${widget.roomId}-${widget.threadRootEventId}',
+                              onPressed: _returnToPreviousPoint,
+                            ),
+                          ),
                           _UnreadMentionsButton(
                             count: _pendingMentionEventIds.length,
-                            isAboveJumpToBottom: _showJumpToBottomButton,
+                            buttonsBelow:
+                                (_showJumpToBottomButton ? 1 : 0) +
+                                (_hasReturnPoints ? 1 : 0),
                             heroTag: 'unread-mentions-${widget.roomId}',
                             onPressed: _jumpToNextUnreadMention,
                           ),
@@ -1372,20 +1382,55 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 }
 
-/// Leads to the room's oldest unread mention the user has not jumped to yet,
-/// counting those left, above the jump-to-bottom button while that shows.
-class _UnreadMentionsButton extends StatelessWidget {
-  static const double _gap = 16;
-  static const double _jumpToBottomStep = 40 + 12;
+const double _jumpButtonGap = 16;
 
+/// A small floating action button and the gap above it.
+const double _jumpButtonStep = 40 + 12;
+
+/// Fades one of the buttons over the timeline in and out. While gone it takes
+/// no taps and reads as nothing to assistive technology.
+class _JumpButtonVisibility extends StatelessWidget {
+  final bool isShown;
+  final Widget child;
+
+  const _JumpButtonVisibility({required this.isShown, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = _jumpButtonDuration(context);
+    return AnimatedScale(
+      scale: isShown ? 1 : 0.85,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      child: AnimatedOpacity(
+        opacity: isShown ? 1 : 0,
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        child: IgnorePointer(
+          ignoring: !isShown,
+          child: ExcludeSemantics(excluding: !isShown, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+Duration _jumpButtonDuration(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context)
+    ? Duration.zero
+    : const Duration(milliseconds: 160);
+
+/// Leads to the room's oldest unread mention the user has not jumped to yet,
+/// counting those left, above the [buttonsBelow] other buttons that show.
+class _UnreadMentionsButton extends StatelessWidget {
   final int count;
-  final bool isAboveJumpToBottom;
+  final int buttonsBelow;
   final Object heroTag;
   final VoidCallback onPressed;
 
   const _UnreadMentionsButton({
     required this.count,
-    required this.isAboveJumpToBottom,
+    required this.buttonsBelow,
     required this.heroTag,
     required this.onPressed,
   });
@@ -1395,46 +1440,60 @@ class _UnreadMentionsButton extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
     final isShown = count > 0;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 160);
     return AnimatedPositionedDirectional(
-      duration: duration,
+      duration: _jumpButtonDuration(context),
       curve: Curves.easeOutCubic,
-      end: _gap,
-      bottom: _gap + (isAboveJumpToBottom ? _jumpToBottomStep : 0),
-      child: AnimatedScale(
-        scale: isShown ? 1 : 0.85,
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        child: AnimatedOpacity(
-          opacity: isShown ? 1 : 0,
-          duration: duration,
-          curve: Curves.easeOutCubic,
-          child: IgnorePointer(
-            ignoring: !isShown,
-            child: ExcludeSemantics(
-              excluding: !isShown,
-              child: Badge(
-                isLabelVisible: isShown,
-                backgroundColor: colorScheme.primary,
-                textColor: colorScheme.onPrimary,
-                label: Text(
-                  count > _maxShownNewMessageCount
-                      ? '$_maxShownNewMessageCount+'
-                      : '$count',
-                  semanticsLabel: l10n.chatRoomUnreadMentionCount(count),
-                ),
-                child: FloatingActionButton.small(
-                  heroTag: heroTag,
-                  tooltip: l10n.chatRoomNextUnreadMention,
-                  onPressed: onPressed,
-                  child: const Icon(Icons.alternate_email),
-                ),
-              ),
-            ),
+      end: _jumpButtonGap,
+      bottom: _jumpButtonGap + buttonsBelow * _jumpButtonStep,
+      child: _JumpButtonVisibility(
+        isShown: isShown,
+        child: Badge(
+          isLabelVisible: isShown,
+          backgroundColor: colorScheme.primary,
+          textColor: colorScheme.onPrimary,
+          label: Text(
+            count > _maxShownNewMessageCount
+                ? '$_maxShownNewMessageCount+'
+                : '$count',
+            semanticsLabel: l10n.chatRoomUnreadMentionCount(count),
+          ),
+          child: FloatingActionButton.small(
+            heroTag: heroTag,
+            tooltip: l10n.chatRoomNextUnreadMention,
+            onPressed: onPressed,
+            child: const Icon(Icons.alternate_email),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Leads back to where the last jump left off, which may be anywhere in the
+/// history, so it looks unlike the button to the newest messages below it.
+class _JumpBackButton extends StatelessWidget {
+  final bool isShown;
+  final Object heroTag;
+  final VoidCallback onPressed;
+
+  const _JumpBackButton({
+    required this.isShown,
+    required this.heroTag,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return _JumpButtonVisibility(
+      isShown: isShown,
+      child: FloatingActionButton.small(
+        heroTag: heroTag,
+        tooltip: isShown ? context.l10n.chatRoomJumpBack : null,
+        onPressed: onPressed,
+        backgroundColor: colorScheme.tertiaryContainer,
+        foregroundColor: colorScheme.onTertiaryContainer,
+        child: const Icon(Icons.undo),
       ),
     );
   }
@@ -1461,41 +1520,26 @@ class _JumpToBottomButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 160);
-    return AnimatedScale(
-      scale: isShown ? 1 : 0.85,
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      child: AnimatedOpacity(
-        opacity: isShown ? 1 : 0,
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        child: IgnorePointer(
-          ignoring: !isShown,
-          child: Badge(
-            isLabelVisible: newMessageCount > 0,
-            backgroundColor: colorScheme.primary,
-            textColor: colorScheme.onPrimary,
-            label: newMessageCount > _maxShownNewMessageCount
-                ? Text(
-                    '$_maxShownNewMessageCount+',
-                    semanticsLabel: l10n.chatRoomManyNewMessages,
-                  )
-                : Text(
-                    '$newMessageCount',
-                    semanticsLabel: l10n.chatRoomNewMessageCount(
-                      newMessageCount,
-                    ),
-                  ),
-            child: FloatingActionButton.small(
-              heroTag: heroTag,
-              tooltip: tooltip,
-              onPressed: onPressed,
-              child: const Icon(Icons.arrow_downward),
-            ),
-          ),
+    return _JumpButtonVisibility(
+      isShown: isShown,
+      child: Badge(
+        isLabelVisible: newMessageCount > 0,
+        backgroundColor: colorScheme.primary,
+        textColor: colorScheme.onPrimary,
+        label: newMessageCount > _maxShownNewMessageCount
+            ? Text(
+                '$_maxShownNewMessageCount+',
+                semanticsLabel: l10n.chatRoomManyNewMessages,
+              )
+            : Text(
+                '$newMessageCount',
+                semanticsLabel: l10n.chatRoomNewMessageCount(newMessageCount),
+              ),
+        child: FloatingActionButton.small(
+          heroTag: heroTag,
+          tooltip: tooltip,
+          onPressed: onPressed,
+          child: const Icon(Icons.arrow_downward),
         ),
       ),
     );

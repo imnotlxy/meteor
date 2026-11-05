@@ -114,11 +114,10 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   void _reportReadingProgressUnlessScrolling();
   void _updateNewMessageCount();
 
-  /// Whether the jump-to-bottom button leads back to where a jump left off
-  /// before it leads to the newest messages; see [_ChatRoomJumps].
+  /// Whether a button leads back to where a jump left off, next to the one
+  /// to the newest messages; see [_ChatRoomJumps].
   bool get _hasReturnPoints;
   void _rememberReturnPoint();
-  bool _returnToPreviousPoint();
   void _forgetReturnPoints();
   void _onUnreadMentionsMayHaveChanged();
 
@@ -226,8 +225,8 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   /// loaded together with its surroundings into a focused timeline: a single
   /// `/context` request however old the message is.
   ///
-  /// Unless [returnable] is off, the jump-to-bottom button then first leads
-  /// back to where the viewport was. [onShown] follows once the message is
+  /// Unless [returnable] is off, a button then leads back to where the
+  /// viewport was. [onShown] follows once the message is
   /// there to see, never when it could not be loaded or another jump came
   /// first.
   void _jumpToEvent(
@@ -936,8 +935,8 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
   }
 
   /// Always shown on a focused timeline, where it leads back to the latest
-  /// messages even from the bottom of the loaded ones, and while it leads
-  /// back to where a jump left off.
+  /// messages even from the bottom of the loaded ones, and next to the
+  /// button back to where a jump left off.
   bool get _shouldShowJumpToBottomButton {
     if (_isFocused || _hasReturnPoints) {
       return true;
@@ -952,17 +951,25 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
     return position.pixels - position.minScrollExtent > threshold;
   }
 
-  /// Back to where the last jump left off, if anywhere, and to the newest
-  /// messages otherwise.
+  /// Straight to the newest messages, which leaves the places jumps left
+  /// off behind.
   void _onJumpToBottomPressed() {
-    if (_returnToPreviousPoint()) {
-      return;
-    }
+    _abandonJumps();
     if (_isFocused) {
       _returnToLive();
     } else {
+      _forgetReturnPoints();
       _animateToBottom();
     }
+  }
+
+  /// A jump still under way would otherwise pull the list away again, from
+  /// where the user just asked to go instead.
+  void _abandonJumps() {
+    _settleReadingStartByUser();
+    _focusRequestGeneration++;
+    _pendingJump = null;
+    _messageListKey.currentState?.abandonReveal();
   }
 
   void _jumpToBottom() {

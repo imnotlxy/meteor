@@ -9,11 +9,10 @@ part of 'chat_room_page.dart';
 /// them moves the read receipt past them, which drops them from both.
 ///
 /// Every jump away from where the user was reading (a reply quote, a link,
-/// a pinned message, a search result, a date) remembers that place, and the
-/// jump-to-bottom button leads back to those places one after the other,
-/// newest first, before it leads to the newest messages. Going through
-/// mentions remembers nothing: the button then leads to the newest
-/// messages, past the last mention.
+/// a pinned message, a search result, a date) remembers that place, and a
+/// button above the jump-to-bottom one leads back to those places one after
+/// the other, newest first, until none is left. Going through mentions
+/// remembers nothing.
 mixin _ChatRoomJumps
     on State<ChatRoomPage>, _ChatRoomComposer, _ChatRoomTimelineView {
   /// Whether the homeserver can find a room's event by date, per session,
@@ -191,12 +190,10 @@ mixin _ChatRoomJumps
 
   /// Puts the viewport back where the last jump left off: right away when
   /// that message is loaded here or in the live timeline, otherwise in a
-  /// focused timeline loaded around it. Returns false when no jump left
-  /// anything to go back to.
-  @override
-  bool _returnToPreviousPoint() {
+  /// focused timeline loaded around it.
+  void _returnToPreviousPoint() {
     if (_returnPoints.isEmpty) {
-      return false;
+      return;
     }
     late final _ReturnPoint point;
     _changeReturnPoints(() => point = _returnPoints.removeLast());
@@ -205,18 +202,17 @@ mixin _ChatRoomJumps
     if (_messages.any(jump.matches)) {
       _focusRequestGeneration++;
       _scrollToJump(jump);
-      return true;
+      return;
     }
     final eventId = point.eventId;
     final liveMessages = _isFocused ? _liveTimeline.readMessages() : null;
     if (eventId == null ||
         (liveMessages?.any((message) => message.eventId == eventId) ?? false)) {
       _returnToLive(jump: jump);
-      return true;
+      return;
     }
     _focusRequestGeneration++;
     unawaited(_openFocusedTimeline(eventId, jump: jump));
-    return true;
   }
 
   @override
@@ -227,7 +223,7 @@ mixin _ChatRoomJumps
     _changeReturnPoints(_returnPoints.clear);
   }
 
-  /// The jump-to-bottom button's tooltip says whether it leads back.
+  /// The jump-to-bottom button shows alongside the one back.
   void _changeReturnPoints(void Function() change) {
     setState(change);
     _updateJumpToBottomButtonVisibility();

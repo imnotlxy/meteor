@@ -137,6 +137,7 @@ class Actor {
     String roomId,
     String body, {
     List<Actor> mentioning = const [],
+    String? replyingTo,
   }) async {
     final sent = await _request(
       'PUT',
@@ -147,6 +148,10 @@ class Actor {
         if (mentioning.isNotEmpty)
           'm.mentions': {
             'user_ids': [for (final actor in mentioning) actor.userId],
+          },
+        if (replyingTo != null)
+          'm.relates_to': {
+            'm.in_reply_to': {'event_id': replyingTo},
           },
       },
     );

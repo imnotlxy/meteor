@@ -246,7 +246,7 @@ class _MessageListState extends State<_MessageList> {
       _geometry.requestWindowRefresh();
       _scheduleViewportMaintenance();
       if (animate && attempt == 0) {
-        await _animateRevealScroll(target);
+        await _animateRevealScroll(target, generation);
         if (!mounted || generation != _revealGeneration) {
           return;
         }
@@ -266,7 +266,10 @@ class _MessageListState extends State<_MessageList> {
     jumpHighlight.flash(messageId);
   }
 
-  Future<void> _animateRevealScroll(double target) async {
+  /// Leaves the list where the user sent it since; see [abandonReveal].
+  void abandonReveal() => _revealGeneration++;
+
+  Future<void> _animateRevealScroll(double target, int generation) async {
     final controller = widget.scrollController;
     final viewportHeight = _effectiveViewportHeight;
     final distance = target - controller.position.pixels;
@@ -275,7 +278,9 @@ class _MessageListState extends State<_MessageList> {
     if (distance.abs() > viewportHeight * 2) {
       controller.jumpTo(target - viewportHeight * distance.sign);
       await SchedulerBinding.instance.endOfFrame;
-      if (!mounted || !controller.hasClients) {
+      if (!mounted ||
+          generation != _revealGeneration ||
+          !controller.hasClients) {
         return;
       }
     }

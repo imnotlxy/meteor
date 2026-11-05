@@ -476,8 +476,12 @@ mixin _ChatRoomReadingPosition
     }
   }
 
-  bool _handleReadingScroll(ScrollNotification notification) {
+  bool _handleListNotification(Notification notification) {
     switch (notification) {
+      // Messages arriving below the viewport and changed row heights correct
+      // the scroll offset without it counting as scrolling.
+      case ScrollMetricsNotification():
+        _updateJumpToBottomButtonVisibility();
       case UserScrollNotification(direction: != ScrollDirection.idle):
         _settleReadingStartByUser();
       case UserScrollNotification():

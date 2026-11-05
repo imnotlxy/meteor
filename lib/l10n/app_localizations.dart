@@ -1677,7 +1677,7 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 new message} other{{count} new messages}}'**
   String chatRoomNewMessageCount(int count);
 
-  /// Tooltip of the scroll to bottom button after jumping to a message (reply quote, link, pinned message, search result, date): it first leads back to where the user was before the jump.
+  /// Tooltip of the button shown above the scroll to bottom button after jumping to a message (reply quote, link, pinned message, search result, date): it leads back to where the user was before the jump.
   ///
   /// In en, this message translates to:
   /// **'Back to where you were'**
