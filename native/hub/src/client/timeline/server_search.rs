@@ -3,6 +3,7 @@
 //! client loaded, but some servers' full-text indexes cannot split CJK text
 //! into words, so the user can turn it off.
 
+use super::index_search::search_on_index;
 use super::projection::search_result_to_chat_message;
 use super::queries::{MessageSearchCriteria, MessageSearchRegistration, search_room_timeline};
 use crate::client::rooms::lookup::known_room;
@@ -37,7 +38,9 @@ pub struct MessageSearchRequest<'a> {
     pub search_backwards_limit: u32,
     /// Starts the search on the homeserver if the room allows it.
     pub use_server_search: bool,
-    /// Continues a server search.
+    /// Searches the index of an encrypted room instead of the loaded history.
+    pub use_local_index: bool,
+    /// Continues a server search or a search of the index.
     pub server_next_batch: Option<&'a str>,
 }
 
@@ -59,6 +62,11 @@ pub async fn search_room_messages(
     // keeps an older search from superseding a newer one, and lets closing
     // the page cancel everything below.
     let registration = MessageSearchRegistration::begin(request.room_id);
+    if request.use_local_index
+        && let Some(page) = search_on_index(&request, &registration).await?
+    {
+        return Ok(page);
+    }
     let continues_on_server = request.server_next_batch.is_some();
     let starts_on_server = request.use_server_search && request.anchor_message_id.is_none();
     if (continues_on_server || starts_on_server)
@@ -82,6 +90,7 @@ pub async fn search_room_messages(
         reached_start,
         server_next_batch: None,
         searched_on_server: false,
+        searched_index: false,
     })
 }
 
@@ -133,6 +142,7 @@ fn cancelled_server_page() -> MessageSearchPage {
         reached_start: false,
         server_next_batch: None,
         searched_on_server: true,
+        searched_index: false,
     }
 }
 
@@ -140,7 +150,7 @@ fn cancelled_server_page() -> MessageSearchPage {
 /// the server of a room that may be private to its members' devices. The SDK
 /// only asks the homeserver while the state is unknown, so this is free for
 /// every request after the first.
-async fn server_can_read(room: &Room) -> bool {
+pub(super) async fn server_can_read(room: &Room) -> bool {
     matches!(
         room.latest_encryption_state().await,
         Ok(EncryptionState::NotEncrypted)
@@ -178,6 +188,7 @@ impl ServerSearch<'_> {
             reached_start: server_next_batch.is_none(),
             server_next_batch,
             searched_on_server: true,
+            searched_index: false,
         })
     }
 
@@ -256,10 +267,10 @@ impl ServerSearch<'_> {
 /// own member event, then the bare user id. Not every server returns profiles
 /// and member lists load lazily, so the member event is often all there is.
 #[derive(Default)]
-struct SenderProfiles(HashMap<OwnedUserId, (String, Option<String>)>);
+pub(super) struct SenderProfiles(HashMap<OwnedUserId, (String, Option<String>)>);
 
 impl SenderProfiles {
-    async fn resolve(
+    pub(super) async fn resolve(
         &mut self,
         room: &Room,
         sender_id: &UserId,
@@ -395,6 +406,7 @@ mod tests {
             limit: 25,
             search_backwards_limit: 100,
             use_server_search: true,
+            use_local_index: false,
             server_next_batch: None,
         }
     }

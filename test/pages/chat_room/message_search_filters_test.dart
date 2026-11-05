@@ -71,6 +71,7 @@ class _Harness {
     required int limit,
     required int searchBackwardsLimit,
     bool useServerSearch = false,
+    bool useLocalIndex = false,
     String? serverNextBatch,
   }) {
     final request = _SearchRequest(query, filter, anchorMessageId);

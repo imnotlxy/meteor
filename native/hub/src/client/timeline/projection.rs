@@ -843,6 +843,9 @@ pub(in crate::client) fn search_result_to_chat_message(
     let is_reply = match &event.content.relates_to {
         Some(Relation::Replacement(_)) => return None,
         Some(Relation::Reply { .. }) => true,
+        // Falling back is what a thread client does to any message of a
+        // thread, with no quote of what it points at.
+        Some(Relation::Thread(thread)) => thread.in_reply_to.is_some() && !thread.is_falling_back,
         _ => false,
     };
     let msgtype = &event.content.msgtype;
@@ -1151,6 +1154,40 @@ mod tests {
             panic!("a reply is a result");
         };
         assert_eq!(message.body, "answer");
+    }
+
+    #[test]
+    fn search_result_drops_the_reply_fallback_of_a_reply_in_a_thread() {
+        let Some(message) = search_result(json!({
+            "msgtype": "m.text",
+            "body": "> <@carol:localhost> quoted\n\nanswer",
+            "m.relates_to": {
+                "rel_type": "m.thread",
+                "event_id": "$root",
+                "is_falling_back": false,
+                "m.in_reply_to": { "event_id": "$quoted" },
+            },
+        })) else {
+            panic!("a reply in a thread is a result");
+        };
+        assert_eq!(message.body, "answer");
+    }
+
+    #[test]
+    fn search_result_keeps_a_quote_of_a_message_only_falling_back_to_a_reply() {
+        let Some(message) = search_result(json!({
+            "msgtype": "m.text",
+            "body": "> <@carol:localhost> my own quote\n\nanswer",
+            "m.relates_to": {
+                "rel_type": "m.thread",
+                "event_id": "$root",
+                "is_falling_back": true,
+                "m.in_reply_to": { "event_id": "$previous" },
+            },
+        })) else {
+            panic!("a message in a thread is a result");
+        };
+        assert_eq!(message.body, "> <@carol:localhost> my own quote\n\nanswer");
     }
 
     #[test]

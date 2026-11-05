@@ -1301,6 +1301,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageSearchOnDevice => 'Search on this device';
 
   @override
+  String get messageSearchIndexScope =>
+      'Only messages decrypted on this device are searched';
+
+  @override
+  String get messageSearchOlderHistory => 'Search older history';
+
+  @override
   String get messageSearchContinue => 'Continue searching';
 
   @override

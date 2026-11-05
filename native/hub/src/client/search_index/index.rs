@@ -1,0 +1,367 @@
+//! The tantivy index of one account's messages: what is stored and how it is
+//! queried, knowing nothing of Matrix beyond ids.
+
+use super::analyzer::MessageTokenizer;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, ops::Bound, path::Path};
+use tantivy::{
+    DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, TantivyDocument, Term,
+    collector::TopDocs,
+    directory::{Directory, MmapDirectory},
+    query::{BooleanQuery, Occur, PhraseQuery, Query, RangeQuery, TermQuery},
+    schema::{
+        FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing,
+        TextOptions, Value,
+    },
+};
+
+const TOKENIZER: &str = "meteor_message";
+const EVENT_ID_FIELD: &str = "event_id";
+const ROOM_ID_FIELD: &str = "room_id";
+const TIMESTAMP_FIELD: &str = "timestamp";
+const TEXT_FIELD: &str = "text";
+const EDITS_FIELD: &str = "edits";
+/// The smallest budget tantivy accepts for its one indexing thread. Messages
+/// are short and committed in small batches, so more would only cost memory.
+const WRITER_MEMORY_BYTES: usize = 15_000_000;
+const PROGRESS_FILE: &str = "progress.json";
+
+/// How far the index has got through each room's event cache.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub(super) struct IndexProgress {
+    pub(super) rooms: BTreeMap<String, RoomProgress>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub(super) struct RoomProgress {
+    /// Where the event cache's newest event was when the whole room was last
+    /// read: reading it again from the newest chunk can stop there. `None`
+    /// until one read reached the room's oldest cached event.
+    pub(super) newest_read: Option<ReadPosition>,
+    /// Events seen encrypted, to look at again once their keys may have come.
+    #[serde(default)]
+    pub(super) undecrypted: Vec<String>,
+}
+
+/// An event and the chunk it was in. Chunk numbers start over when the cache
+/// does, so only the event tells that a chunk is still the one that was read.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub(super) struct ReadPosition {
+    pub(super) chunk: u64,
+    pub(super) event_id: String,
+}
+
+/// What a batch does to a message.
+#[derive(Debug, PartialEq)]
+pub(super) enum IndexChange {
+    Upsert {
+        event_id: String,
+        room_id: String,
+        timestamp: i64,
+        /// Separate texts, which a phrase cannot span.
+        texts: Vec<String>,
+        /// The edits of the message, whose redaction changes it although
+        /// the cache no longer tells what a redacted edit belonged to.
+        edits: Vec<String>,
+    },
+    Remove {
+        event_id: String,
+        room_id: String,
+    },
+}
+
+/// One result, in the order of the search.
+#[derive(Debug, PartialEq)]
+pub(in crate::client) struct IndexHit {
+    pub(in crate::client) event_id: String,
+    pub(in crate::client) timestamp: i64,
+}
+
+/// Where a search goes on: at this time, past the results already handed out.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub(in crate::client) struct HitPosition {
+    pub(in crate::client) timestamp: i64,
+    pub(in crate::client) seen_at_timestamp: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+struct Fields {
+    event_id: Field,
+    room_id: Field,
+    timestamp: Field,
+    text: Field,
+    edits: Field,
+}
+
+pub(super) struct MessageIndex {
+    directory: MmapDirectory,
+    reader: IndexReader,
+    /// `None` once closed.
+    writer: Mutex<Option<IndexWriter>>,
+    fields: Fields,
+}
+
+fn schema() -> (Schema, Fields) {
+    let mut builder = Schema::builder();
+    let event_id = builder.add_text_field(EVENT_ID_FIELD, STRING | STORED);
+    let room_id = builder.add_text_field(ROOM_ID_FIELD, STRING);
+    let timestamp = builder.add_i64_field(TIMESTAMP_FIELD, INDEXED | FAST | STORED);
+    let text_indexing = TextFieldIndexing::default()
+        .set_tokenizer(TOKENIZER)
+        .set_index_option(IndexRecordOption::WithFreqsAndPositions);
+    let text = builder.add_text_field(
+        TEXT_FIELD,
+        TextOptions::default().set_indexing_options(text_indexing),
+    );
+    let edits = builder.add_text_field(EDITS_FIELD, STRING);
+    let fields = Fields {
+        event_id,
+        room_id,
+        timestamp,
+        text,
+        edits,
+    };
+    (builder.build(), fields)
+}
+
+impl MessageIndex {
+    /// Opens the index at `path`, creating it when there is none. Fails on
+    /// files that do not read as an index.
+    pub(super) fn open(path: &Path) -> tantivy::Result<Self> {
+        std::fs::create_dir_all(path)?;
+        let directory = MmapDirectory::open(path)?;
+        let (schema, fields) = schema();
+        let index = Index::open_or_create(directory.clone(), schema)?;
+        index.tokenizers().register(TOKENIZER, MessageTokenizer);
+        let writer = index.writer_with_num_threads(1, WRITER_MEMORY_BYTES)?;
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::Manual)
+            .try_into()?;
+        Ok(Self {
+            directory,
+            reader,
+            writer: Mutex::new(Some(writer)),
+            fields,
+        })
+    }
+
+    /// Applies `changes` in order, visible to searches once this returns. A
+    /// closed index ignores them. After a failure none of them took effect,
+    /// and applying them again is what makes up for that.
+    pub(super) fn apply(&self, changes: Vec<IndexChange>) -> tantivy::Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let mut writer = self.writer.lock();
+        let Some(writer) = writer.as_mut() else {
+            return Ok(());
+        };
+        if let Err(error) = self.write(writer, changes) {
+            writer.rollback()?;
+            return Err(error);
+        }
+        self.reader.reload()
+    }
+
+    fn write(&self, writer: &mut IndexWriter, changes: Vec<IndexChange>) -> tantivy::Result<()> {
+        for change in changes {
+            match change {
+                IndexChange::Remove { event_id, room_id } => {
+                    writer.delete_query(Box::new(self.message_query(&room_id, &event_id)))?;
+                }
+                IndexChange::Upsert {
+                    event_id,
+                    room_id,
+                    timestamp,
+                    texts,
+                    edits,
+                } => {
+                    writer.delete_term(self.event_term(&event_id));
+                    let mut document = TantivyDocument::default();
+                    document.add_text(self.fields.event_id, event_id);
+                    document.add_text(self.fields.room_id, room_id);
+                    document.add_i64(self.fields.timestamp, timestamp);
+                    for text in texts {
+                        document.add_text(self.fields.text, text);
+                    }
+                    for edit in edits {
+                        document.add_text(self.fields.edits, edit);
+                    }
+                    writer.add_document(document)?;
+                }
+            }
+        }
+        writer.commit()?;
+        Ok(())
+    }
+
+    fn event_term(&self, event_id: &str) -> Term {
+        Term::from_field_text(self.fields.event_id, event_id)
+    }
+
+    /// A redaction names any event id it likes, so it only reaches into its
+    /// own room.
+    fn message_query(&self, room_id: &str, event_id: &str) -> BooleanQuery {
+        BooleanQuery::new(vec![
+            (Occur::Must, self.room_query(room_id)),
+            (
+                Occur::Must,
+                Box::new(TermQuery::new(
+                    self.event_term(event_id),
+                    IndexRecordOption::Basic,
+                )),
+            ),
+        ])
+    }
+
+    fn room_query(&self, room_id: &str) -> Box<dyn Query> {
+        Box::new(TermQuery::new(
+            Term::from_field_text(self.fields.room_id, room_id),
+            IndexRecordOption::Basic,
+        ))
+    }
+
+    /// The message of the room that `edit_id` edits, as far as it was indexed
+    /// with that edit.
+    pub(super) fn message_edited_by(
+        &self,
+        room_id: &str,
+        edit_id: &str,
+    ) -> tantivy::Result<Option<String>> {
+        let query = BooleanQuery::new(vec![
+            (Occur::Must, self.room_query(room_id)),
+            (
+                Occur::Must,
+                Box::new(TermQuery::new(
+                    Term::from_field_text(self.fields.edits, edit_id),
+                    IndexRecordOption::Basic,
+                )),
+            ),
+        ]);
+        let searcher = self.reader.searcher();
+        let found: Vec<(Option<i64>, DocAddress)> = searcher.search(
+            &query,
+            &TopDocs::with_limit(1).order_by_fast_field::<i64>(TIMESTAMP_FIELD, Order::Desc),
+        )?;
+        let Some((_, address)) = found.first() else {
+            return Ok(None);
+        };
+        let document: TantivyDocument = searcher.doc(*address)?;
+        Ok(document
+            .get_first(self.fields.event_id)
+            .and_then(|value| value.as_str())
+            .map(str::to_owned))
+    }
+
+    /// The newest `limit` messages of the room that have all of `groups`,
+    /// from `position` on.
+    pub(super) fn search(
+        &self,
+        room_id: &str,
+        groups: &[Vec<String>],
+        position: Option<&HitPosition>,
+        limit: usize,
+    ) -> tantivy::Result<Vec<IndexHit>> {
+        let query = self.query(room_id, groups, position);
+        let seen = position.map_or(0, |position| position.seen_at_timestamp.len());
+        let searcher = self.reader.searcher();
+        let found: Vec<(Option<i64>, DocAddress)> = searcher.search(
+            &query,
+            &TopDocs::with_limit(limit + seen)
+                .order_by_fast_field::<i64>(TIMESTAMP_FIELD, Order::Desc),
+        )?;
+        let mut hits = Vec::with_capacity(found.len());
+        for (timestamp, address) in found {
+            let document: TantivyDocument = searcher.doc(address)?;
+            let event_id = document
+                .get_first(self.fields.event_id)
+                .and_then(|value| value.as_str())
+                .map(str::to_owned);
+            let (Some(event_id), Some(timestamp)) = (event_id, timestamp) else {
+                continue;
+            };
+            let was_seen = position.is_some_and(|position| {
+                position.timestamp == timestamp && position.seen_at_timestamp.contains(&event_id)
+            });
+            if !was_seen {
+                hits.push(IndexHit {
+                    event_id,
+                    timestamp,
+                });
+            }
+        }
+        hits.truncate(limit);
+        Ok(hits)
+    }
+
+    fn query(
+        &self,
+        room_id: &str,
+        groups: &[Vec<String>],
+        position: Option<&HitPosition>,
+    ) -> BooleanQuery {
+        let mut clauses: Vec<(Occur, Box<dyn Query>)> =
+            vec![(Occur::Must, self.room_query(room_id))];
+        for group in groups {
+            clauses.push((Occur::Must, self.group_query(group)));
+        }
+        if let Some(position) = position {
+            let until = Term::from_field_i64(self.fields.timestamp, position.timestamp);
+            clauses.push((
+                Occur::Must,
+                Box::new(RangeQuery::new(Bound::Unbounded, Bound::Included(until))),
+            ));
+        }
+        BooleanQuery::new(clauses)
+    }
+
+    fn group_query(&self, group: &[String]) -> Box<dyn Query> {
+        let mut terms: Vec<Term> = group
+            .iter()
+            .map(|term| Term::from_field_text(self.fields.text, term))
+            .collect();
+        match (terms.pop(), terms.is_empty()) {
+            (Some(only), true) => Box::new(TermQuery::new(
+                only,
+                IndexRecordOption::WithFreqsAndPositions,
+            )),
+            (Some(last), false) => {
+                terms.push(last);
+                Box::new(PhraseQuery::new(terms))
+            }
+            (None, _) => Box::new(BooleanQuery::new(Vec::new())),
+        }
+    }
+
+    pub(super) fn read_progress(&self) -> IndexProgress {
+        self.directory
+            .atomic_read(Path::new(PROGRESS_FILE))
+            .ok()
+            .and_then(|contents| serde_json::from_slice(&contents).ok())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn write_progress(&self, progress: &IndexProgress) -> std::io::Result<()> {
+        let contents = serde_json::to_vec(progress).map_err(std::io::Error::other)?;
+        self.directory
+            .atomic_write(Path::new(PROGRESS_FILE), &contents)
+    }
+
+    /// Ends the writer's threads and releases its lock, waiting for a write
+    /// in progress. Blocks.
+    pub(super) fn close(&self) {
+        if let Some(writer) = self.writer.lock().take()
+            && let Err(error) = writer.wait_merging_threads()
+        {
+            eprintln!("meteor: closing the search index failed: {error}");
+        }
+    }
+}
+
+impl Drop for MessageIndex {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

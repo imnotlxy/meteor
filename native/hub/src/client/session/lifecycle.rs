@@ -2,6 +2,7 @@
 
 use crate::client::account::emoji_preferences::spawn_emoji_preferences_listener;
 use crate::client::image_packs::packs::spawn_image_pack_listener;
+use crate::client::search_index::close_account_index;
 use crate::client::{
     account::presence::{
         clear_presence_state, spawn_own_presence_heartbeat, spawn_presence_batch_worker,
@@ -962,6 +963,7 @@ async fn clear_per_account_state(
     clear_space_state(&ended);
     clear_verification_state(&ended).await;
     clear_notification_settings(&ended).await;
+    close_account_index(&ended).await;
     close_ended_stores(ended.client().cloned()).await;
     started
 }
@@ -2896,6 +2898,20 @@ mod tests {
         assert!(!session_file_left);
         assert!(!store_left);
         assert_eq!(LOGGED_OUT_ANNOUNCEMENTS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn removing_the_store_removes_the_search_index() {
+        let dir = scratch_dir("store-with-search-index");
+        let index = AccountDir::at(dir.to_path_buf()).search_index();
+        let written = std::fs::create_dir_all(&index)
+            .and_then(|()| std::fs::write(index.join("meta.json"), b"{}"));
+        assert!(written.is_ok());
+
+        super::remove_store_at(&dir);
+
+        assert!(!index.exists());
+        assert!(!dir.join(DOOMED_DATA_DIR).exists());
     }
 
     static REPEATED_LOGOUT_ANNOUNCEMENTS: AtomicUsize = AtomicUsize::new(0);

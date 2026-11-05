@@ -126,6 +126,8 @@ mixin _ChatRoomTimelineView on State<ChatRoomPage>, _ChatRoomComposer {
       MaterialPageRoute(
         builder: (context) => RoomMessageSearchPage(
           roomId: widget.roomId,
+          isRoomEncrypted: (roomId) async =>
+              (await Hub.roomDetails(roomId)).isEncrypted,
           prepareResult: _prepareSearchResult,
           discardPreparedResult: _discardPreparedSearchFocus,
         ),

@@ -28,6 +28,7 @@ typedef MessageSearchLoader = Future<MessageSearchPage> Function({
   required int limit,
   required int searchBackwardsLimit,
   required bool useServerSearch,
+  required bool useLocalIndex,
   String? serverNextBatch,
 });
 
@@ -44,6 +45,11 @@ class RoomMessageSearchPage extends StatefulWidget {
   final Future<void> Function(String roomId) cancelSearch;
   final RoomMembersLoader loadMembers;
 
+  /// Tells before the first search whether the room's index will answer it,
+  /// so that the page does not start out offering what only applies to other
+  /// rooms.
+  final Future<bool> Function(String roomId)? isRoomEncrypted;
+
   /// Makes sure a chosen result can still be shown before the page closes
   /// with it. A result that cannot is marked as unavailable right in the
   /// list, where the user is looking, and the page stays open.
@@ -59,6 +65,7 @@ class RoomMessageSearchPage extends StatefulWidget {
     this.searchMessages = Hub.searchMessages,
     this.cancelSearch = Hub.cancelMessageSearch,
     this.loadMembers = _loadRoomMembers,
+    this.isRoomEncrypted,
     this.prepareResult,
     this.discardPreparedResult,
   });
@@ -109,8 +116,13 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   /// next search runs, so the filter bar does not flicker.
   bool _searchedOnServer = false;
 
-  /// Set for as long as the server has more to search, even after a page
-  /// that failed or that the filters left empty.
+  /// Whether the index of this encrypted room answered the latest search.
+  /// Its pages continue from a cursor the way the server's do, and it only
+  /// knows what this device decrypted. Kept like [_searchedOnServer].
+  bool _searchedIndex = false;
+
+  /// Set for as long as the server or the index has more to search, even
+  /// after a page that failed or that the filters left empty.
   String? _serverNextBatch;
 
   /// Not every server ends a search by handing back no cursor: continuwuity
@@ -118,7 +130,8 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   /// seen before can only lead to results seen before, so it ends the search.
   final Set<String> _usedServerCursors = {};
 
-  /// Overrides the server search setting while this page is open.
+  /// Overrides the server search setting and the index of an encrypted room
+  /// while this page is open, for history neither can reach.
   bool _searchesOnDevice = false;
 
   /// Whether the latest failure means the server cannot run this search, so
@@ -143,6 +156,19 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     super.initState();
     _scrollController.addListener(_loadMoreIfNearBottom);
     _syncRecovery = resetBackoffsOnSyncRecovery([_loadMoreBackoff]);
+    unawaited(_expectIndexInEncryptedRoom());
+  }
+
+  Future<void> _expectIndexInEncryptedRoom() async {
+    final bool isEncrypted;
+    try {
+      isEncrypted = await widget.isRoomEncrypted?.call(widget.roomId) ?? false;
+    } on HubException {
+      return;
+    }
+    if (mounted && isEncrypted && _nextRequestId == 1) {
+      setState(() => _searchedIndex = true);
+    }
   }
 
   @override
@@ -332,6 +358,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
         limit: _pageSize,
         searchBackwardsLimit: _searchBackwardsLimit,
         useServerSearch: useServerSearch,
+        useLocalIndex: !_searchesOnDevice,
         serverNextBatch: serverNextBatch,
       );
     } on HubException catch (exception) {
@@ -366,18 +393,22 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       _loadMoreBackoff.reset();
       _error = null;
       _serverSearchUnavailable = false;
+      final continuesCursorSearch =
+          serverNextBatch != null &&
+          page.searchedOnServer == _searchedOnServer &&
+          page.searchedIndex == _searchedIndex &&
+          (page.searchedOnServer || page.searchedIndex);
       _searchedOnServer = page.searchedOnServer;
+      _searchedIndex = page.searchedIndex;
       _serverNextBatch = _usedServerCursors.contains(page.serverNextBatch)
           ? null
           : page.serverNextBatch;
-      _reachedStart = page.searchedOnServer
+      _reachedStart = page.searchedOnServer || page.searchedIndex
           ? _serverNextBatch == null
           : page.reachedStart;
-      final continuesServerSearch =
-          serverNextBatch != null && page.searchedOnServer;
       // A room that turned encrypted answers a server cursor with the first
       // page of a local search, which replaces the server's results.
-      if (anchorMessageId == null && !continuesServerSearch) {
+      if (anchorMessageId == null && !continuesCursorSearch) {
         _results = page.messages;
         _highlightedIndex = null;
         if (serverNextBatch != null) {
@@ -397,7 +428,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       // Only for a search the user asked to continue: the first page of each
       // query the user types must not set off a walk through all history.
       looksFurther =
-          continuesServerSearch &&
+          continuesCursorSearch &&
           newResults.isEmpty &&
           _serverNextBatch != null;
       _results = [..._results, ...newResults];
@@ -532,11 +563,12 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
             filter: _filter,
             searchBackwardsLimit: _searchBackwardsLimit,
             searchBackwardsLimitOptions: _searchBackwardsLimitOptions,
-            showsSearchBackwardsLimit: !_searchedOnServer,
+            showsSearchBackwardsLimit: !_searchedOnServer && !_searchedIndex,
             onSearchBackwardsLimitSelected: _setSearchBackwardsLimit,
             onFilterChanged: _setFilter,
             loadMembers: widget.loadMembers,
           ),
+          if (_searchedIndex && _hasCriteria) const _IndexScopeNote(),
           Expanded(
             child: _SearchBody(
               roomId: widget.roomId,
@@ -548,6 +580,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
               isLoadingMore: _isLoadingMore,
               reachedStart: _reachedStart,
               searchedOnServer: _searchedOnServer,
+              searchedIndex: _searchedIndex,
               hasMoreOnServer: _serverNextBatch != null,
               serverSearchUnavailable: _serverSearchUnavailable,
               onSearchOnDevice: _searchOnDevice,
@@ -612,6 +645,7 @@ class _SearchBody extends StatelessWidget {
   final bool isLoadingMore;
   final bool reachedStart;
   final bool searchedOnServer;
+  final bool searchedIndex;
   final bool hasMoreOnServer;
   final bool serverSearchUnavailable;
   final VoidCallback onSearchOnDevice;
@@ -634,6 +668,7 @@ class _SearchBody extends StatelessWidget {
     required this.isLoadingMore,
     required this.reachedStart,
     required this.searchedOnServer,
+    required this.searchedIndex,
     required this.hasMoreOnServer,
     required this.serverSearchUnavailable,
     required this.onSearchOnDevice,
@@ -672,7 +707,10 @@ class _SearchBody extends StatelessWidget {
 
     if (results.isEmpty) {
       return _NoSearchResultsState(
-        onSearchOnDevice: searchedOnServer ? onSearchOnDevice : null,
+        searchedIndex: searchedIndex,
+        onSearchOnDevice: searchedOnServer || searchedIndex
+            ? onSearchOnDevice
+            : null,
       );
     }
 
@@ -691,6 +729,7 @@ class _SearchBody extends StatelessWidget {
             hasMoreOnServer: hasMoreOnServer,
             onSearchFurther: onSearchFurther,
             onSearchOnDevice: onSearchInstead,
+            onSearchOlderHistory: searchedIndex ? onSearchOnDevice : null,
           );
         }
 
@@ -740,12 +779,44 @@ class _InitialSearchState extends StatelessWidget {
   }
 }
 
+/// Says what the index of an encrypted room can answer from.
+class _IndexScopeNote extends StatelessWidget {
+  const _IndexScopeNote();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 800),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              context.l10n.messageSearchIndexScope,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// After a server search, also offers the local one: some homeservers
 /// cannot find words in CJK text, which then only the local search finds.
+/// After a search of the index it offers the same search for what the index
+/// cannot have: history this device has not loaded yet.
 class _NoSearchResultsState extends StatelessWidget {
+  final bool searchedIndex;
   final VoidCallback? onSearchOnDevice;
 
-  const _NoSearchResultsState({required this.onSearchOnDevice});
+  const _NoSearchResultsState({
+    required this.searchedIndex,
+    required this.onSearchOnDevice,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -766,14 +837,20 @@ class _NoSearchResultsState extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              context.l10n.messageSearchServerNoResultsHint,
+              searchedIndex
+                  ? context.l10n.messageSearchNoResults
+                  : context.l10n.messageSearchServerNoResultsHint,
               textAlign: TextAlign.center,
               style: style,
             ),
             const SizedBox(height: 12),
             TextButton.icon(
               icon: const Icon(Icons.manage_search_outlined),
-              label: Text(context.l10n.messageSearchOnDevice),
+              label: Text(
+                searchedIndex
+                    ? context.l10n.messageSearchOlderHistory
+                    : context.l10n.messageSearchOnDevice,
+              ),
               onPressed: onSearchOnDevice,
             ),
           ],
@@ -874,6 +951,7 @@ class _SearchFooter extends StatelessWidget {
   final bool hasMoreOnServer;
   final VoidCallback onSearchFurther;
   final VoidCallback? onSearchOnDevice;
+  final VoidCallback? onSearchOlderHistory;
 
   const _SearchFooter({
     required this.error,
@@ -882,6 +960,7 @@ class _SearchFooter extends StatelessWidget {
     required this.hasMoreOnServer,
     required this.onSearchFurther,
     required this.onSearchOnDevice,
+    required this.onSearchOlderHistory,
   });
 
   @override
@@ -943,6 +1022,18 @@ class _SearchFooter extends StatelessWidget {
           child: TextButton(
             onPressed: onSearchFurther,
             child: Text(context.l10n.messageSearchContinue),
+          ),
+        ),
+      );
+    }
+
+    if (onSearchOlderHistory case final onSearchOlderHistory?) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Center(
+          child: TextButton(
+            onPressed: onSearchOlderHistory,
+            child: Text(context.l10n.messageSearchOlderHistory),
           ),
         ),
       );

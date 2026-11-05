@@ -1301,6 +1301,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageSearchOnDevice => 'Search on this device';
 
   @override
+  String get messageSearchIndexScope =>
+      'Only messages decrypted on this device are searched';
+
+  @override
+  String get messageSearchOlderHistory => 'Search older history';
+
+  @override
   String get messageSearchContinue => 'Continue searching';
 
   @override
@@ -7044,6 +7051,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageSearchOnDevice => '改为在本设备上搜索';
+
+  @override
+  String get messageSearchIndexScope => '只搜索本设备已解密的消息';
+
+  @override
+  String get messageSearchOlderHistory => '搜索更早的历史';
 
   @override
   String get messageSearchContinue => '继续搜索';

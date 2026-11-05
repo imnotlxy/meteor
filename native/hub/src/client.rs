@@ -6,6 +6,7 @@ mod image_packs;
 mod media;
 mod messages;
 mod rooms;
+mod search_index;
 mod session;
 #[cfg(test)]
 mod testing;

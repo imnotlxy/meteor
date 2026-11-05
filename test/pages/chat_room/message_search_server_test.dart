@@ -15,6 +15,7 @@ import '../../support/test_settings.dart';
 typedef _Request = ({
   String? anchorMessageId,
   bool useServerSearch,
+  bool useLocalIndex,
   String? serverNextBatch,
 });
 
@@ -27,6 +28,18 @@ ChatMessage _result(String id) => ChatMessage(
 );
 
 Finder _hit(String id) => find.textContaining(id, findRichText: true);
+
+final _scopeNote = find.text(
+  'Only messages decrypted on this device are searched',
+);
+
+MessageSearchPage _indexPage(List<String> ids, {String? next}) =>
+    MessageSearchPage(
+      messages: ids.map(_result).toList(),
+      reachedStart: next == null,
+      searchedIndex: true,
+      serverNextBatch: next,
+    );
 
 MessageSearchPage _serverPage(List<String> ids, {String? next}) =>
     MessageSearchPage(
@@ -65,12 +78,14 @@ Future<List<_Request>> _search(
                 required int limit,
                 required int searchBackwardsLimit,
                 required bool useServerSearch,
+                required bool useLocalIndex,
                 String? serverNextBatch,
               }) async {
                 final answer = answers[requests.length];
                 requests.add((
                   anchorMessageId: anchorMessageId,
                   useServerSearch: useServerSearch,
+                  useLocalIndex: useLocalIndex,
                   serverNextBatch: serverNextBatch,
                 ));
                 return switch (answer) {
@@ -168,6 +183,94 @@ void main() {
 
     expect(requests.last.serverNextBatch, 'page2');
     expect(_hit('\$first'), findsOneWidget);
+    expect(_hit('\$second'), findsOneWidget);
+  });
+
+  testWidgets('results of the index say where they come from and page on', (
+    tester,
+  ) async {
+    final requests = await _search(tester, [
+      _indexPage(['\$first'], next: 'index:2'),
+      _indexPage(['\$second']),
+    ]);
+
+    expect(requests.first.useLocalIndex, isTrue);
+    expect(_scopeNote, findsOneWidget);
+    expect(find.textContaining('Look back'), findsNothing);
+
+    await tester.tap(find.text('Continue searching'));
+    await tester.pumpAndSettle();
+
+    expect(requests.last.serverNextBatch, 'index:2');
+    expect(_hit('\$first'), findsOneWidget);
+    expect(_hit('\$second'), findsOneWidget);
+  });
+
+  testWidgets('an encrypted room offers no look back before the first search', (
+    tester,
+  ) async {
+    MeteorNative.instanceForTesting = SyncEventsNative();
+    addTearDown(() => MeteorNative.instanceForTesting = null);
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(
+      AppSettingsScope(
+        controller: settings,
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: appSupportedLocales,
+          home: RoomMessageSearchPage(
+            roomId: '!search:test',
+            isRoomEncrypted: (roomId) async => true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Look back'), findsNothing);
+  });
+
+  testWidgets('the index leads on to history it cannot have', (tester) async {
+    final requests = await _search(tester, [
+      _indexPage(['\$first']),
+      const MessageSearchPage(messages: [], reachedStart: true),
+    ]);
+
+    await tester.tap(find.text('Search older history'));
+    await tester.pumpAndSettle();
+
+    expect(requests.last.useLocalIndex, isFalse);
+    expect(requests.last.useServerSearch, isFalse);
+    expect(_scopeNote, findsNothing);
+    expect(find.textContaining('Look back'), findsOneWidget);
+  });
+
+  testWidgets('an empty index search offers older history too', (tester) async {
+    final requests = await _search(tester, [
+      _indexPage([]),
+      const MessageSearchPage(messages: [], reachedStart: true),
+    ]);
+
+    expect(_scopeNote, findsOneWidget);
+    await tester.tap(find.text('Search older history'));
+    await tester.pumpAndSettle();
+
+    expect(requests.last.useLocalIndex, isFalse);
+  });
+
+  testWidgets('a room turning encrypted replaces server results by the index', (
+    tester,
+  ) async {
+    await _search(tester, [
+      _serverPage(['\$first'], next: 'page2'),
+      _indexPage(['\$second']),
+    ]);
+
+    await tester.tap(find.text('Continue searching'));
+    await tester.pumpAndSettle();
+
+    expect(_hit('\$first'), findsNothing);
     expect(_hit('\$second'), findsOneWidget);
   });
 

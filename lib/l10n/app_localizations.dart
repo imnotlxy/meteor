@@ -2115,6 +2115,18 @@ abstract class AppLocalizations {
   /// **'Search on this device'**
   String get messageSearchOnDevice;
 
+  /// No description provided for @messageSearchIndexScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Only messages decrypted on this device are searched'**
+  String get messageSearchIndexScope;
+
+  /// No description provided for @messageSearchOlderHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Search older history'**
+  String get messageSearchOlderHistory;
+
   /// No description provided for @messageSearchContinue.
   ///
   /// In en, this message translates to:

@@ -621,6 +621,7 @@ void main() {
         'messages': [hit],
         'reachedStart': true,
         'searchedOnServer': false,
+        'searchedIndex': false,
       };
       await tester.tap(find.byTooltip(l10n.messageSearchTitle));
       await tester.pumpAndSettle();

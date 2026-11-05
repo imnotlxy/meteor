@@ -124,6 +124,19 @@ final Map<String, Object?> chatRoomResponses = {
     'membership': 'joined',
   },
   'room_unread_mentions': <String>[],
+  'room_details': (Map<String, Object?> args) => {
+    'id': args['roomId'],
+    'name': 'Room',
+    'isEncrypted': false,
+    'isDirect': false,
+    'joinedMembersCount': 2,
+    'notificationMode': 'allMessages',
+    'profilePermissions': {
+      'canEditName': false,
+      'canEditTopic': false,
+      'canEditAvatar': false,
+    },
+  },
   'pinned_messages': (Map<String, Object?> args) => {
     'roomId': args['roomId'],
     'canPin': false,

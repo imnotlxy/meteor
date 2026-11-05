@@ -32,6 +32,7 @@ Future<MessageSearchPage> _searchFullPage({
   required int limit,
   required int searchBackwardsLimit,
   bool useServerSearch = false,
+  bool useLocalIndex = false,
   String? serverNextBatch,
 }) async {
   return MessageSearchPage(

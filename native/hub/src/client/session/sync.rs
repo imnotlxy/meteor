@@ -7,6 +7,7 @@
 //! `/versions` and resumes as soon as the server answers, so a transient
 //! timeout never turns into a long backoff.
 
+use crate::client::search_index::spawn_search_indexer;
 use crate::client::session::registry;
 use crate::client::session::registry::{Session, SessionGuard, SessionLocal};
 use crate::client::{
@@ -264,6 +265,7 @@ pub(in crate::client) async fn start_sync_service(
 
     crate::client::rooms::typing::spawn_typing_listener(&client, tasks);
     spawn_room_update_listener(&client, verification, tasks);
+    spawn_search_indexer(client.clone(), registry::running(), tasks);
     spawn_room_count_watcher(client.clone(), service.clone(), left_elsewhere, tasks);
     tasks.spawn_winding_down(run_sync_service(client, service, tasks.clone()));
     Ok(())

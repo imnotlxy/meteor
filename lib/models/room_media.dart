@@ -193,13 +193,18 @@ class MessageSearchPage {
   /// through the history it loaded.
   final bool searchedOnServer;
 
-  /// Continues a server search where this page ended.
+  /// Whether the local index of an encrypted room answered, which only knows
+  /// what this device decrypted.
+  final bool searchedIndex;
+
+  /// Continues a server or index search where this page ended.
   final String? serverNextBatch;
 
   const MessageSearchPage({
     required this.messages,
     required this.reachedStart,
     this.searchedOnServer = false,
+    this.searchedIndex = false,
     this.serverNextBatch,
   });
 
@@ -208,6 +213,7 @@ class MessageSearchPage {
       messages: json.list('messages', ChatMessage.fromJson),
       reachedStart: json.boolean('reachedStart'),
       searchedOnServer: json.boolean('searchedOnServer'),
+      searchedIndex: json.boolean('searchedIndex'),
       serverNextBatch: json.stringOrNull('serverNextBatch'),
     );
   }

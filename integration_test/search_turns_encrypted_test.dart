@@ -28,7 +28,9 @@ void main() {
 
     final app = await scenario.launchApp(signedInAs: me);
     final searchField = find.widgetWithText(TextField, 'Search messages');
-    final searchesOnDevice = _onSearchPage(find.textContaining('Look back'));
+    final searchesOnDevice = _onSearchPage(
+      find.text('Only messages decrypted on this device are searched'),
+    );
     List<Object> serverSearches() => scenario.homeserver.requests.fromApp(
       method: 'POST',
       pathEnding: '/search',

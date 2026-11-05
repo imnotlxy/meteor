@@ -110,6 +110,7 @@ void main() {
                   required limit,
                   required searchBackwardsLimit,
                   bool useServerSearch = false,
+                  bool useLocalIndex = false,
                   String? serverNextBatch,
                 }) async => MessageSearchPage(
                   messages: anchorMessageId == null ? results : const [],

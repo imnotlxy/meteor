@@ -456,6 +456,7 @@ pub(super) fn dispatch<'a>(
                     limit: a.limit,
                     search_backwards_limit: a.search_backwards_limit,
                     use_server_search: a.use_server_search,
+                    use_local_index: a.use_local_index,
                     server_next_batch: a.server_next_batch.as_deref(),
                 })
                 .await?,
@@ -1786,7 +1787,12 @@ struct MessageSearchArgs {
     /// `client::search_room_messages`.
     #[serde(default)]
     use_server_search: bool,
-    /// Continues a server search; set, it takes the place of the anchor.
+    /// Searches the local index of encrypted rooms; see
+    /// `client::search_room_messages`.
+    #[serde(default)]
+    use_local_index: bool,
+    /// Continues a server or index search; set, it takes the place of the
+    /// anchor.
     server_next_batch: Option<String>,
 }
 

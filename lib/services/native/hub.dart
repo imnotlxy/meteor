@@ -755,6 +755,7 @@ abstract final class Hub {
     required int limit,
     required int searchBackwardsLimit,
     bool useServerSearch = false,
+    bool useLocalIndex = false,
     String? serverNextBatch,
   }) => _decode('message_search', {
     'roomId': roomId,
@@ -764,6 +765,7 @@ abstract final class Hub {
     'limit': limit,
     'searchBackwardsLimit': searchBackwardsLimit,
     'useServerSearch': useServerSearch,
+    'useLocalIndex': useLocalIndex,
     'serverNextBatch': serverNextBatch,
   }, MessageSearchPage.fromJson);
 

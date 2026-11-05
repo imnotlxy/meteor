@@ -6,6 +6,7 @@ mod decryption;
 mod diffs;
 pub(super) mod handled_events;
 pub(super) mod highlights;
+mod index_search;
 mod pagination;
 pub(super) mod projection;
 pub(super) mod queries;

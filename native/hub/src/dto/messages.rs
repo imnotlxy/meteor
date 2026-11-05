@@ -106,11 +106,16 @@ pub enum ChatTextKind {
 pub struct MessageSearchPage {
     pub messages: Vec<ChatMessageData>,
     pub reached_start: bool,
-    /// Continues a search the homeserver ran; `None` once it has ended.
+    /// Continues a search the homeserver ran or of the local index; `None`
+    /// once it has ended.
     pub server_next_batch: Option<String>,
     /// Whether the homeserver ran the search, whose pages then continue from
     /// `server_next_batch` rather than from an anchor message.
     pub searched_on_server: bool,
+    /// Whether the local index of an encrypted room answered, which only
+    /// knows the messages this device decrypted. Its pages continue the way
+    /// the server's do.
+    pub searched_index: bool,
 }
 
 /// Narrows message search; empty lists and absent bounds match everything.

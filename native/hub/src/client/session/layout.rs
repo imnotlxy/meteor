@@ -12,7 +12,7 @@
 //!     meteor_discard          present while the directory is meant to go: its
 //!                             login has not finished, or it is being removed
 //!     data/                   the SDK stores: state (drafts included), crypto
-//!                             and event cache
+//!                             and event cache, and the search-index/
 //!     data.removing/          a store on its way out
 //!     replaced-stores/<id>/   the `data/` of account <id> this account signed
 //!                             in again for, kept with the keys it may hold
@@ -54,6 +54,7 @@ pub(in crate::client) const SESSION_LOCK_FILE: &str = "meteor_session.lock";
 pub(in crate::client) const DATA_DIR: &str = "data";
 pub(in crate::client) const DOOMED_DATA_DIR: &str = "data.removing";
 pub(in crate::client) const REPLACED_STORES_DIR: &str = "replaced-stores";
+const SEARCH_INDEX_DIR: &str = "search-index";
 
 /// The directory of one account: its stored session and its SDK stores.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +89,10 @@ impl AccountDir {
 
     fn replaced_stores(&self) -> PathBuf {
         self.0.join(REPLACED_STORES_DIR)
+    }
+
+    pub(in crate::client) fn search_index(&self) -> PathBuf {
+        self.store().join(SEARCH_INDEX_DIR)
     }
 
     pub(in crate::client) fn card_file(&self) -> PathBuf {

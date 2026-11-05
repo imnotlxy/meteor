@@ -997,6 +997,8 @@
   "messageSearchNoResults": "No messages found",
   "messageSearchServerNoResultsHint": "The server found no messages. Some servers cannot search Chinese, Japanese or Korean text.",
   "messageSearchOnDevice": "Search on this device",
+  "messageSearchIndexScope": "Only messages decrypted on this device are searched",
+  "messageSearchOlderHistory": "Search older history",
   "messageSearchContinue": "Continue searching",
   "messageSearchNothingYet": "Nothing found yet. The server has older messages left to search.",
   "messageSearchFilterSender": "Sender",
