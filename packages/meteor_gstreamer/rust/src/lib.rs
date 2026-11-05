@@ -8,6 +8,8 @@
 //! else Dart learns arrives as JSON events on the port given to
 //! [`ffi::meteor_gst_init`].
 
+#![cfg(target_os = "linux")]
+
 mod dart_port;
 mod events;
 mod failure;

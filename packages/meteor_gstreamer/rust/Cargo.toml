@@ -13,7 +13,10 @@ unwrap_used = "deny"
 expect_used = "deny"
 wildcard_imports = "deny"
 
-[dependencies]
+# Linux is the only platform this plugin builds for, and other platforms have
+# no GStreamer to link, so the crate is empty there and `--workspace` commands
+# work everywhere.
+[target.'cfg(target_os = "linux")'.dependencies]
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 gstreamer-pbutils = "0.25"
