@@ -113,6 +113,51 @@ On Android the google-services Gradle plugin is applied only when `firebase_core
 
 CI and release builds for the Play Store, the App Store and macOS must run `tool/fcm.sh enable` before `flutter build`. The FCM package is analyzed and tested on its own: `cd packages/meteor_fcm && flutter analyze && flutter test`.
 
+## End-to-end tests
+
+The scenarios in `integration_test/` run the real app, with the real Rust hub, against a throwaway homeserver on Linux:
+
+```sh
+just e2e            # every scenario
+just e2e search     # the scenarios whose file name contains "search"
+```
+
+Besides the Flutter Linux toolchain, this needs `bwrap`, `flock`, `sway`, `dbus-run-session` and `curl` (on Debian and Ubuntu the packages `bubblewrap`, `util-linux`, `sway`, `dbus` and `curl`), and no root or containers, but unprivileged user namespaces must be allowed. The first run downloads the pinned continuwuity into `~/.cache/meteor-e2e/`, verified against the SHA-256 in `tool/e2e/homeservers/continuwuity.sh`.
+
+`tool/e2e/run.sh` first does what needs the network: the download, `flutter pub get` and a build. The scenarios then run in a bubblewrap sandbox (headless sway, its own D-Bus) with its own PID and network namespaces and a private `/tmp`, and only loopback. When the sandbox ends or the runner dies, even by SIGKILL, the kernel kills everything in it and frees its `/tmp`, so nothing keeps running and no display is needed.
+
+A checkout runs one `just e2e` at a time, since runs share `.dart_tool` and the build directory: a second one fails at once instead of waiting. Runs in different checkouts do not affect each other. Flutter's own SDK lock still applies, so a run waits while another checkout holds it; if that takes long, find out what holds it.
+
+Each run collects into a new `build/e2e/<time>.<random>/` (or `E2E_OUT`), with the build output in `build.log` and, per scenario: `app.log`, `homeserver.log`, `requests.jsonl`, the screenshots, and on failure `failure.png` and `failure-widgets.txt`.
+
+A scenario is one `integration_test/<name>_test.dart` with one `scenario(...)`, because a process holds one running hub. Each file gets its own server:
+
+```dart
+void main() {
+  scenario('two users exchange messages', (scenario) async {
+    final me = await scenario.homeserver.register('me');
+    final friend = await scenario.homeserver.register('friend');
+    final room = await friend.createRoom('Launch window', invite: [me]);
+    await me.join(room);
+
+    final app = await scenario.launchApp(signedInAs: me);
+    await app.tap(find.text('Launch window'));
+    await friend.sendText(room, 'Copy that');
+    await app.waitFor(find.textContaining('Copy that', findRichText: true));
+    await app.shot('conversation');
+
+    expect(
+      scenario.homeserver.requests.fromApp(pathEnding: '/search'),
+      isEmpty,
+    );
+  });
+}
+```
+
+- `Actor` (`support/actor.dart`) is anyone but the app: it seeds rooms and history over the client-server API and plays the other side. Add a method when a scenario needs a new action.
+- `MeteorApp` (`support/meteor_app.dart`) drives the app by text, tooltip, Key or semantics label. `waitFor` and `waitUntil` pump frames until the condition holds. Never add sleeps, and do not use `pumpAndSettle`, which never returns while a progress indicator spins. The limit in `MeteorApp.scenarioLimit` only guards against hangs.
+- `homeserver.requests` is the log of the proxy in front of the server. To assert that a request did not happen, first wait for something in the app that proves the moment for it has passed.
+
 ## Building the Flatpak
 
 The manifest in `flatpak/` targets the GNOME 51 runtime (freedesktop 26.08). The build needs network access, since Flutter, pub and cargo download their dependencies while building.

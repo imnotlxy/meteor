@@ -27,6 +27,7 @@ The Flutter UI is functional with the following pages: login, room list (adaptiv
 3. Flutter builds the Rust crates through Dart build hooks (`hook/build.dart` with `packages/meteor_cargo`), not cargokit; see "Building the Rust library" in `README.md` for the required Rust targets and why environment variables for cargo go into the `[env]` table of a Cargo configuration file.
 4. Run Rust tests from the repository root with `cargo nextest run --workspace`, and never with plain `cargo test`: hub keeps process-wide state, so tests are only isolated when each has its own process, which nextest gives them (see #377). `.config/nextest.toml` kills any test that runs past 30s. Nextest skips doctests, so if you add any, also run `cargo test --workspace --doc`.
 5. Rust tests take temporary directories from `scratch_dir` in `native/hub/src/client/testing`, which removes them even when the test panics. Check new or changed tests for flakiness with `just stress '<nextest filter>'`; do not add retries.
+6. `just e2e [filter]` runs the scripted end-to-end scenarios in `integration_test/`: the real app against a throwaway homeserver in an isolated headless session. Keep a change's verification as a scenario when it fits; see "End-to-end tests" in `README.md`. Scenarios wait on conditions (`MeteorApp.waitFor`), never on sleeps.
 
 ## Flutter
 
