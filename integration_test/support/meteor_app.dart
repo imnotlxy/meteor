@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart' show SizedBox;
+import 'package:flutter/widgets.dart' show SizedBox, Widget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/main.dart' as meteor;
 import 'package:meteor/services/app_data_directory.dart';
@@ -72,6 +72,9 @@ class MeteorApp {
       await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
     }
   }
+
+  /// The widget [finder] matches.
+  T widget<T extends Widget>(Finder finder) => _tester.widget<T>(finder);
 
   /// Pumps frames until [finder] matches something.
   Future<void> waitFor(Finder finder) =>

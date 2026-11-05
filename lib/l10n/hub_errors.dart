@@ -25,6 +25,7 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.incorrectPassword => l10n.errorIncorrectPassword,
     HubErrorCode.accountExists => l10n.errorAccountExists,
     HubErrorCode.folderExists => l10n.roomFolderNameTaken,
+    HubErrorCode.metadataNotRemovable => l10n.attachmentMetadataNotRemovable,
     HubErrorCode.unknown => l10n.errorUnknown,
   };
 }

@@ -939,6 +939,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceRecordTooltipHold => 'Hold to record a voice message';
 
   @override
+  String get attachmentSendOriginal => 'Send original';
+
+  @override
+  String get attachmentMetadataNotRemovable =>
+      'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.';
+
+  @override
+  String get attachmentSendOriginalDescription =>
+      'Full size, with location and other photo data';
+
+  @override
   String get chatRoomMarkAsSpoiler => 'Mark as spoiler';
 
   @override
@@ -6633,6 +6644,16 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get voiceRecordTooltipHold => '按住录制语音消息';
+
+  @override
+  String get attachmentSendOriginal => '发送原图';
+
+  @override
+  String get attachmentMetadataNotRemovable =>
+      '这张图片里的位置等信息无法去除，现在还不能发送。要照原样发送（保留这些信息），请打开「发送原图」；不发这张图就点 × 移除。';
+
+  @override
+  String get attachmentSendOriginalDescription => '保持原始大小，并保留位置等照片信息';
 
   @override
   String get chatRoomMarkAsSpoiler => '标记为剧透';

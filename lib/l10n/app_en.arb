@@ -725,6 +725,18 @@
   },
   "voiceRecordTooltipStop": "Stop recording",
   "voiceRecordTooltipHold": "Hold to record a voice message",
+  "attachmentSendOriginal": "Send original",
+  "@attachmentSendOriginal": {
+    "description": "Switch in the attachment preview that sends images as they are instead of compressing them"
+  },
+  "attachmentMetadataNotRemovable": "Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.",
+  "@attachmentMetadataNotRemovable": {
+    "description": "Shown on an image in the attachment preview that cannot be sent without its metadata; the user can only send it as the original"
+  },
+  "attachmentSendOriginalDescription": "Full size, with location and other photo data",
+  "@attachmentSendOriginalDescription": {
+    "description": "Explains the send original switch: the image is not scaled down and keeps its metadata"
+  },
   "chatRoomMarkAsSpoiler": "Mark as spoiler",
   "chatRoomSpoilerDescription": "Blurred until tapped",
   "@chatRoomSpoilerDescription": {

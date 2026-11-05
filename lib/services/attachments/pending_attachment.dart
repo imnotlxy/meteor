@@ -16,6 +16,11 @@ const Set<String> inlineImageMimeTypes = {
   'image/bmp',
 };
 
+/// Hub does not process larger images, `MAX_IMAGE_INPUT_BYTES` in Rust, so
+/// nothing here reads them whole either: the engine would, for a preview or to
+/// learn their size.
+const maxProcessableImageBytes = 256 << 20;
+
 /// Where the attachment's bytes come from when it is sent.
 sealed class AttachmentData {
   const AttachmentData();
@@ -91,6 +96,14 @@ class PendingAttachment {
   bool get isSendable => problem == null;
 
   bool get isImage => inlineImageMimeTypes.contains(mimeType);
+
+  bool get isTooLargeToProcess =>
+      mimeType.startsWith('image/') && size > maxProcessableImageBytes;
+
+  /// An image whose metadata cannot be removed, so it can only go out as it
+  /// is: HEIC from a phone with its GPS position, or anything too large.
+  bool get keepsImageMetadata =>
+      mimeType.startsWith('image/') && (!isImage || isTooLargeToProcess);
 
   /// Sent as `m.video`, with the size, length and still frame the platform
   /// can read from the file.

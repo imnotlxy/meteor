@@ -39,11 +39,16 @@ use tokio::{
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// Finished transfers stay listed until dismissed, but not without bound.
 const MAX_FINISHED_TRANSFERS: usize = 50;
+/// What cancelled and failed uploads may hold in memory to be sent again:
+/// enough for a batch of compressed photos, not for a day of giving up on
+/// large ones.
+const MAX_RETRY_COPIES_BYTES: u64 = 256 << 20;
 
 /// Every code a transfer can fail with keeps its own failure, so the code
 /// comes back unchanged through [`ErrorCode::from`]. A rejected password has
 /// no place in a transfer and only ever means the server refused it, and
-/// neither has a login of an account already signed in or a folder name.
+/// neither has a login of an account already signed in, a folder name or an
+/// image refused before it became a transfer.
 impl From<ErrorCode> for TransferFailure {
     fn from(code: ErrorCode) -> Self {
         match code {
@@ -56,9 +61,10 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::Server => Self::Server,
             ErrorCode::SessionEnded => Self::SignedOut,
             ErrorCode::Unsupported => Self::Unsupported,
-            ErrorCode::Invalid | ErrorCode::AccountExists | ErrorCode::FolderExists => {
-                Self::Invalid
-            }
+            ErrorCode::Invalid
+            | ErrorCode::AccountExists
+            | ErrorCode::FolderExists
+            | ErrorCode::MetadataNotRemovable => Self::Invalid,
             ErrorCode::Unknown => Self::Unknown,
         }
     }
@@ -330,6 +336,19 @@ struct Entry {
 }
 
 impl Entry {
+    fn retry_copy_size(&self) -> Option<u64> {
+        let Control::Upload(upload) = &self.control else {
+            return None;
+        };
+        upload.recipe.as_ref()?.memory_size()
+    }
+
+    fn drop_recipe(&mut self) {
+        if let Control::Upload(upload) = &mut self.control {
+            upload.recipe = None;
+        }
+    }
+
     fn data(&self, id: &str) -> TransferData {
         let phase = self.machine.phase;
         let (direction, transaction_id, media_source, can_retry) = match &self.control {
@@ -458,6 +477,30 @@ impl Registry {
         }
     }
 
+    /// Oldest first, an upload that loses its copy can no longer start over,
+    /// and says so.
+    fn trim_retry_copies(&mut self, budget: u64) {
+        let mut held: Vec<(u64, String, u64)> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.machine.phase.is_final())
+            .filter_map(|(id, entry)| Some((entry.order, id.clone(), entry.retry_copy_size()?)))
+            .collect();
+        let mut total: u64 = held.iter().map(|(_, _, size)| size).sum();
+        held.sort_unstable();
+        for (_, id, size) in held {
+            if total <= budget {
+                return;
+            }
+            total -= size;
+            if let Some(entry) = self.entries.get_mut(&id) {
+                entry.drop_recipe();
+                entry.throttle.sent(Instant::now());
+                entry.emit(&id);
+            }
+        }
+    }
+
     fn remove(&mut self, id: &str) -> Option<Entry> {
         let entry = self.entries.remove(id)?;
         entry.stop_tasks();
@@ -520,6 +563,9 @@ pub(in crate::client) fn update(
     let entry = registry.entries.get_mut(id)?;
     let outcome = entry.machine.apply(attempt, step);
     let phase = entry.machine.phase;
+    if phase == TransferPhase::Completed {
+        entry.drop_recipe();
+    }
     let now = Instant::now();
     match outcome {
         Outcome::Changed => {
@@ -537,8 +583,23 @@ pub(in crate::client) fn update(
     }
     if phase.is_final() {
         registry.prune_finished();
+        registry.trim_retry_copies(MAX_RETRY_COPIES_BYTES);
     }
     Some((outcome, phase))
+}
+
+/// Whether the upload still holds what it takes to queue it again.
+#[cfg(test)]
+pub(super) fn holds_recipe(id: &str) -> bool {
+    matches!(
+        transfer_registry().entries.get(id),
+        Some(Entry { control: Control::Upload(upload), .. }) if upload.recipe.is_some()
+    )
+}
+
+#[cfg(test)]
+pub(super) fn trim_retry_copies_to(budget: u64) {
+    transfer_registry().trim_retry_copies(budget);
 }
 
 /// Whether the task working on `attempt` should keep going.
@@ -941,14 +1002,17 @@ fn restore_recipe(id: &str, recipe: Option<UploadRecipe>) {
     let Some(entry) = registry.entries.get_mut(id) else {
         return;
     };
+    let phase = entry.machine.phase;
     if let Control::Upload(upload) = &mut entry.control
         && recipe.is_some()
+        && phase != TransferPhase::Completed
     {
         upload.recipe = recipe;
     }
-    if entry.machine.phase.is_final() {
+    if phase.is_final() {
         entry.throttle.sent(Instant::now());
         entry.emit(id);
+        registry.trim_retry_copies(MAX_RETRY_COPIES_BYTES);
     }
 }
 
@@ -1091,7 +1155,9 @@ mod tests {
             let kept = ErrorCode::from(TransferFailure::from(code));
             let expected = match code {
                 ErrorCode::IncorrectPassword => ErrorCode::Forbidden,
-                ErrorCode::AccountExists | ErrorCode::FolderExists => ErrorCode::Invalid,
+                ErrorCode::AccountExists
+                | ErrorCode::FolderExists
+                | ErrorCode::MetadataNotRemovable => ErrorCode::Invalid,
                 code => code,
             };
             assert_eq!(kept, expected, "{code:?}");

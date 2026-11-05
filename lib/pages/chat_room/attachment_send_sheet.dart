@@ -6,6 +6,7 @@ typedef _AttachmentSender = Future<void> Function(
   PendingAttachment attachment, {
   required String? caption,
   required bool isSpoiler,
+  required bool sendOriginal,
   required VideoMetadata? video,
 });
 
@@ -17,9 +18,10 @@ typedef _AttachmentImageEditor = Future<PendingAttachment?> Function(
 });
 
 /// The preview every attachment passes before it is sent, whether it was
-/// picked, dropped or pasted. Attachments can be removed, images edited or
-/// marked as spoilers, and a caption goes with the last attachment. The
-/// composer is never touched, so cancelling keeps whatever was typed there.
+/// picked, dropped or pasted. Attachments can be removed, images edited,
+/// marked as spoilers or kept from being compressed, and a caption goes with
+/// the last attachment. The composer is never touched, so cancelling keeps
+/// whatever was typed there.
 ///
 /// Videos are read once, as soon as the sheet opens, for the still frame and
 /// length shown here and sent along. Each still frame is a temporary file
@@ -56,6 +58,9 @@ class _PreviewedAttachment {
   PendingAttachment attachment;
   String? sendError;
 
+  /// The hub found while sending that it cannot remove this image's metadata.
+  bool wasRefusedForMetadata = false;
+
   /// What is read of a video; null for anything else.
   Future<VideoMetadata?>? video;
 
@@ -64,6 +69,10 @@ class _PreviewedAttachment {
   bool isSending = false;
 
   _PreviewedAttachment(this.id, this.attachment);
+
+  /// Only the user can decide that such an image goes out as it is.
+  bool get needsOriginal =>
+      attachment.keepsImageMetadata || wasRefusedForMetadata;
 }
 
 class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
@@ -76,6 +85,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
       _PreviewedAttachment(index, attachment)..video = _readVideo(attachment),
   ];
   bool _isSpoiler = false;
+  bool _sendsOriginal = false;
   bool _isSending = false;
   final Cancellation _cancellation = Cancellation();
   _PreviewedAttachment? _editing;
@@ -83,7 +93,12 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   bool get _isBusy => _isSending || _editing != null;
   bool get _hasUnusable => _items.any((item) => !item.attachment.isSendable);
   bool get _hasImages => _items.any((item) => item.attachment.isImage);
-  bool get _canSend => _items.isNotEmpty && !_hasUnusable && !_isBusy;
+  bool get _needsOriginal => _items.any((item) => item.needsOriginal);
+  bool get _canSend =>
+      _items.isNotEmpty &&
+      !_hasUnusable &&
+      !_isBusy &&
+      (_sendsOriginal || !_needsOriginal);
 
   @override
   void dispose() {
@@ -167,6 +182,7 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
       setState(() {
         item.attachment = edited!;
         item.sendError = null;
+        item.wasRefusedForMetadata = false;
       });
     }
   }
@@ -212,15 +228,19 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
         return;
       }
       String? error;
+      var refusedForMetadata = false;
       item.isSending = true;
       try {
         await widget.onSend(
           attachment,
           caption: _items.length == 1 && caption.isNotEmpty ? caption : null,
           isSpoiler: _isSpoiler && attachment.isImage,
+          sendOriginal: _sendsOriginal && attachment.isImage,
           video: video,
         );
       } on HubException catch (exception) {
+        refusedForMetadata =
+            exception.code == HubErrorCode.metadataNotRemovable;
         error = hubErrorMessage(l10n, failure, exception);
       } catch (_) {
         error = failure;
@@ -237,7 +257,8 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
       }
       if (error != null) {
         setState(() {
-          item.sendError = error;
+          item.wasRefusedForMetadata = refusedForMetadata;
+          item.sendError = refusedForMetadata ? null : error;
           _isSending = false;
         });
         return;
@@ -255,7 +276,9 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
     final showsLargePreview =
         single != null &&
         (single.video != null ||
-            (single.attachment.isImage && single.attachment.isSendable));
+            (single.attachment.isImage &&
+                single.attachment.isSendable &&
+                !single.attachment.isTooLargeToProcess));
     final failedSend = _items.any((item) => item.sendError != null);
     final isDesktop = isDesktopPlatform(Theme.of(context).platform);
 
@@ -307,13 +330,16 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
                           attachment: item.attachment,
                           video: item.video,
                           sendError: item.sendError,
+                          showsMetadataNotice:
+                              item.needsOriginal && !_sendsOriginal,
                           isSpoiler: _isSpoiler,
                           showThumbnail: !showsLargePreview,
                           onRemove: _isBusy ? null : () => _remove(item),
                           isEditable:
                               widget.onEditImage != null &&
                               item.attachment.isImage &&
-                              item.attachment.isSendable,
+                              item.attachment.isSendable &&
+                              !item.attachment.isTooLargeToProcess,
                           onEdit: _isBusy ? null : () => _edit(item),
                         ),
                       if (_hasImages)
@@ -325,6 +351,20 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
                           secondary: const Icon(Icons.visibility_off_outlined),
                           title: Text(l10n.chatRoomMarkAsSpoiler),
                           subtitle: Text(l10n.chatRoomSpoilerDescription),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      if (_hasImages || _needsOriginal)
+                        SwitchListTile(
+                          value: _sendsOriginal,
+                          onChanged: _isSending
+                              ? null
+                              : (value) =>
+                                    setState(() => _sendsOriginal = value),
+                          secondary: const Icon(Icons.high_quality_outlined),
+                          title: Text(l10n.attachmentSendOriginal),
+                          subtitle: Text(
+                            l10n.attachmentSendOriginalDescription,
+                          ),
                           contentPadding: EdgeInsets.zero,
                         ),
                     ],
@@ -408,6 +448,7 @@ class _AttachmentPreviewTile extends StatelessWidget {
   final PendingAttachment attachment;
   final Future<VideoMetadata?>? video;
   final String? sendError;
+  final bool showsMetadataNotice;
   final bool isSpoiler;
 
   /// False when the image is already shown large above the list.
@@ -421,6 +462,7 @@ class _AttachmentPreviewTile extends StatelessWidget {
     required this.attachment,
     required this.video,
     required this.sendError,
+    required this.showsMetadataNotice,
     required this.isSpoiler,
     required this.showThumbnail,
     required this.onRemove,
@@ -435,7 +477,8 @@ class _AttachmentPreviewTile extends StatelessWidget {
     final problem = attachment.problem;
     final error =
         sendError ??
-        (problem == null ? null : _attachmentProblemText(l10n, problem));
+        (problem == null ? null : _attachmentProblemText(l10n, problem)) ??
+        (showsMetadataNotice ? l10n.attachmentMetadataNotRemovable : null);
     final name = attachment.name.isEmpty
         ? l10n.attachmentUnnamed
         : attachment.name;
@@ -473,7 +516,8 @@ class _AttachmentPreviewTile extends StatelessWidget {
                       _
                           when showThumbnail &&
                               attachment.isImage &&
-                              attachment.isSendable =>
+                              attachment.isSendable &&
+                              !attachment.isTooLargeToProcess =>
                         _AttachmentImagePreview(
                           attachment: attachment,
                           isSpoiler: isSpoiler,
@@ -699,6 +743,7 @@ Widget attachmentSendSheetForTesting({
     PendingAttachment attachment, {
     required String? caption,
     required bool isSpoiler,
+    required bool sendOriginal,
     required VideoMetadata? video,
   })
   onSend,

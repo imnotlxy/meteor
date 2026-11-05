@@ -4,7 +4,9 @@ pub(super) mod animation;
 pub(super) mod blurhash;
 pub(super) mod cache;
 pub(super) mod download;
+pub(super) mod image_metadata;
 pub(super) mod images;
+pub(super) mod outgoing_image;
 pub(super) mod room_history;
 #[cfg(test)]
 pub(super) mod transfer_tests;

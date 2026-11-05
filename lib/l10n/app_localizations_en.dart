@@ -939,6 +939,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get voiceRecordTooltipHold => 'Hold to record a voice message';
 
   @override
+  String get attachmentSendOriginal => 'Send original';
+
+  @override
+  String get attachmentMetadataNotRemovable =>
+      'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.';
+
+  @override
+  String get attachmentSendOriginalDescription =>
+      'Full size, with location and other photo data';
+
+  @override
   String get chatRoomMarkAsSpoiler => 'Mark as spoiler';
 
   @override

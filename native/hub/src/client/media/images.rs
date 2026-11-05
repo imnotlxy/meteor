@@ -1,5 +1,6 @@
 //! Matrix media downloads and local attachment persistence.
 
+use super::outgoing_image::decodes;
 use crate::client::rooms::lookup::known_room;
 use crate::client::session::lifecycle::{current_client, record_account_avatar};
 use crate::error::{ErrorCode, HubError, HubResult, categorize};
@@ -8,8 +9,8 @@ use matrix_sdk::{
     media::{Media, MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     ruma::events::room::MediaSource,
 };
-use std::time::Duration;
-use tokio::time::timeout;
+use std::{sync::Arc, time::Duration};
+use tokio::{task::spawn_blocking, time::timeout};
 
 const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// The gallery asks for originals directly, which can be many megabytes; they
@@ -151,6 +152,8 @@ pub struct MessageImageFormat {
     pub animated: bool,
 }
 
+const ATTACHED_THUMBNAIL: &str = "event thumbnail";
+
 /// The copies to try in turn, best first.
 fn message_image_requests(
     source: MediaSource,
@@ -172,12 +175,13 @@ fn message_image_requests(
             },
         )];
     }
+    let is_encrypted = matches!(source, MediaSource::Encrypted(_));
     let mut thumbnail_settings =
         MediaThumbnailSettings::new(width.max(1).into(), height.max(1).into());
     thumbnail_settings.animated = animated;
     // The SDK answers a thumbnail request for encrypted media with the
     // whole original, which an autoplay request must never download.
-    let generated = (!animated || matches!(source, MediaSource::Plain(_))).then(|| {
+    let generated = (!animated || !is_encrypted).then(|| {
         (
             "generated thumbnail",
             MediaRequestParameters {
@@ -188,7 +192,7 @@ fn message_image_requests(
     });
     let attached = thumbnail_source.map(|source| {
         (
-            "event thumbnail",
+            ATTACHED_THUMBNAIL,
             MediaRequestParameters {
                 source,
                 format: MediaFormat::File,
@@ -204,7 +208,16 @@ fn message_image_requests(
             },
         )
     });
-    [generated, attached, whole].into_iter().flatten().collect()
+    // For a still image the sender's thumbnail comes first: for encrypted
+    // media the generated request would fetch the whole file, and servers
+    // ignore the EXIF orientation of an original sent as it is. Only a
+    // server can keep the frames of an animation.
+    let thumbnails = if animated {
+        [generated, attached]
+    } else {
+        [attached, generated]
+    };
+    thumbnails.into_iter().chain([whole]).flatten().collect()
 }
 
 /// `Ok(None)` when no copy may be fetched, such as an autoplay request for
@@ -231,12 +244,37 @@ pub async fn get_message_image(
     if requests.is_empty() {
         return Ok(None);
     }
+    first_usable_copy(&media, requests, original, refetch)
+        .await
+        .map(Some)
+}
+
+/// What a sender attached is only as good as that sender, and a broken
+/// thumbnail would hide an original that is fine, so it has to decode before
+/// it stands in for what comes after it.
+async fn is_usable(label: &str, is_last: bool, bytes: &Arc<Vec<u8>>) -> bool {
+    if label != ATTACHED_THUMBNAIL || is_last {
+        return true;
+    }
+    let bytes = Arc::clone(bytes);
+    spawn_blocking(move || decodes(&bytes))
+        .await
+        .unwrap_or(false)
+}
+
+pub(super) async fn first_usable_copy(
+    media: &Media,
+    requests: Vec<(&'static str, MediaRequestParameters)>,
+    original: bool,
+    refetch: bool,
+) -> HubResult<Vec<u8>> {
     let mut errors = Vec::new();
     let mut code = ErrorCode::Unknown;
+    let last = requests.len() - 1;
 
-    for (label, request) in requests {
+    for (index, (label, request)) in requests.into_iter().enumerate() {
         if refetch {
-            drop_stored_copy(&media, &request).await?;
+            drop_stored_copy(media, &request).await?;
         }
         let download_timeout = if original {
             MESSAGE_ORIGINAL_IMAGE_DOWNLOAD_TIMEOUT
@@ -244,7 +282,14 @@ pub async fn get_message_image(
             MESSAGE_IMAGE_DOWNLOAD_TIMEOUT
         };
         match timeout(download_timeout, media.get_media_content(&request, true)).await {
-            Ok(Ok(bytes)) => return Ok(Some(bytes)),
+            Ok(Ok(bytes)) => {
+                let bytes = Arc::new(bytes);
+                if is_usable(label, index == last, &bytes).await {
+                    return Ok(Arc::unwrap_or_clone(bytes));
+                }
+                code = ErrorCode::Invalid;
+                errors.push(format!("{label}: does not decode"));
+            }
             Ok(Err(error)) => {
                 code = categorize(&error);
                 errors.push(format!("{label}: {error}"));
@@ -327,6 +372,30 @@ mod tests {
             ["generated thumbnail", "original image"]
         );
         assert!(fetches_whole(&requests, &source));
+    }
+
+    #[test]
+    fn encrypted_media_tries_its_attached_thumbnail_before_the_whole_file() {
+        let source = encrypted("mxc://localhost/photo");
+        let attached = encrypted("mxc://localhost/thumb");
+        let requests = message_image_requests(source, Some(attached), format(false, false));
+
+        assert_eq!(
+            requests.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+            ["event thumbnail", "generated thumbnail", "original image"]
+        );
+    }
+
+    #[test]
+    fn a_still_image_prefers_the_thumbnail_its_sender_attached() {
+        let source = MediaSource::Plain(owned_mxc_uri!("mxc://localhost/photo"));
+        let attached = MediaSource::Plain(owned_mxc_uri!("mxc://localhost/thumb"));
+        let requests = message_image_requests(source, Some(attached), format(false, false));
+
+        assert_eq!(
+            requests.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+            ["event thumbnail", "generated thumbnail", "original image"]
+        );
     }
 
     #[test]

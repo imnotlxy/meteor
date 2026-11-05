@@ -29,7 +29,10 @@ pub(in crate::client) async fn compute_image_blurhash(bytes: Vec<u8>) -> (Vec<u8
 }
 
 fn encode_image_blurhash(bytes: &[u8]) -> Option<String> {
-    let image = image::load_from_memory(bytes).ok()?;
+    image_blurhash(&image::load_from_memory(bytes).ok()?)
+}
+
+pub(super) fn image_blurhash(image: &image::DynamicImage) -> Option<String> {
     let thumbnail = image.thumbnail(ENCODE_MAX_SIDE, ENCODE_MAX_SIDE).to_rgba8();
     let (width, height) = thumbnail.dimensions();
     if width == 0 || height == 0 {

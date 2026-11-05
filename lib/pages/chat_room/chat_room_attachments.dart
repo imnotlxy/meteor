@@ -185,12 +185,14 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
                 attachment, {
                 required caption,
                 required isSpoiler,
+                required sendOriginal,
                 required video,
               }) async {
                 await _sendAttachment(
                   attachment,
                   caption: caption,
                   isSpoiler: isSpoiler,
+                  sendOriginal: sendOriginal,
                   replyToEventId: replyToEventId,
                   video: video,
                 );
@@ -220,6 +222,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
     PendingAttachment attachment, {
     required String? caption,
     required bool isSpoiler,
+    required bool sendOriginal,
     required String? replyToEventId,
     required VideoMetadata? video,
   }) async {
@@ -231,6 +234,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
           height.toDouble(),
         ),
         _ => switch (data) {
+          AttachmentFile() when attachment.isTooLargeToProcess => null,
           AttachmentFile(:final path) => await ImageSize.ofFile(path),
           AttachmentBytes(:final bytes) => await ImageSize.ofBytes(bytes),
         },
@@ -247,6 +251,7 @@ mixin _ChatRoomAttachments on State<ChatRoomPage> {
         replyToEventId: replyToEventId,
         isSpoiler: isSpoiler,
         caption: caption,
+        sendOriginal: sendOriginal,
       );
       return;
     }

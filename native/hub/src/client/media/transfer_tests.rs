@@ -4,10 +4,12 @@
 use crate::client::{
     media::cache::{CacheRequest, CachedFile, cached_file, release_media_file},
     media::download::{DownloadError, DownloadRequest, SAVE_CHUNK_PAUSE_MS, fetch},
+    media::images::first_usable_copy,
     media::transfers::{
-        cancel_transfer, history, retry_transfer, snapshot, track_download, upload_id,
+        cancel_transfer, history, holds_recipe, retry_transfer, snapshot, track_download,
+        trim_retry_copies_to, upload_id,
     },
-    messages::actions::{send_test_image, send_test_voice},
+    messages::actions::{send_test_image, send_test_photo, send_test_voice},
     session::lifecycle::{MAIN_SESSION_TESTS, current_session, replace_session_for_tests},
     testing::{
         ScratchDir,
@@ -17,9 +19,11 @@ use crate::client::{
 };
 use crate::dto::{TransferData, TransferFailure, TransferPhase};
 use crate::error::ErrorCode;
+use image::{ImageFormat, Rgb, RgbImage};
 use matrix_sdk::{
-    Client, SessionMeta, SessionTokens,
+    Client, Room, SessionMeta, SessionTokens,
     authentication::matrix::MatrixSession,
+    media::{MediaFormat, MediaRequestParameters},
     ruma::{
         OwnedRoomId, OwnedTransactionId, events::room::MediaSource, owned_room_id, owned_user_id,
     },
@@ -27,7 +31,7 @@ use matrix_sdk::{
 use matrix_sdk_crypto::AttachmentEncryptor;
 use serde_json::json;
 use std::{
-    io::Read,
+    io::{Cursor, Read},
     path::PathBuf,
     sync::{
         Arc,
@@ -611,6 +615,8 @@ struct UploadServer {
     hanging_uploads: Arc<AtomicUsize>,
     /// Messages answered only after a while, as on a slow connection.
     slow_messages: Arc<AtomicUsize>,
+    /// The upload limit it announces, when not the usual one.
+    upload_limit: Option<u64>,
 }
 
 impl UploadServer {
@@ -618,7 +624,8 @@ impl UploadServer {
         let server = self.clone();
         routed_client(UPLOAD_ROOM, move |request_line| {
             if request_line.contains("/media/config") {
-                return Some(Route::ok(json!({ "m.upload.size": 50_000_000 })));
+                let limit = server.upload_limit.unwrap_or(50_000_000);
+                return Some(Route::ok(json!({ "m.upload.size": limit })));
             }
             if request_line.contains("/media/v3/upload") {
                 server.uploads.fetch_add(1, Ordering::SeqCst);
@@ -770,6 +777,150 @@ async fn a_cancelled_upload_stops_and_is_sent_again_as_one_new_message() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(!sent[0].contains(first_transaction.as_str()));
     assert!(snapshot(&upload_id(&first_transaction)).is_none());
+}
+
+/// Megabytes as a file, next to nothing once compressed.
+fn uncompressed_photo(side: u32) -> Vec<u8> {
+    let gradient = RgbImage::from_fn(side, side, |x, y| Rgb([(x / 4) as u8, (y / 4) as u8, 128]));
+    let mut bytes = Vec::new();
+    gradient
+        .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Bmp)
+        .unwrap_or_else(|error| unreachable!("in-memory encoding failed: {error}"));
+    bytes
+}
+
+fn upload_room(client: &Client) -> Room {
+    let room_id: OwnedRoomId = owned_room_id!("!uploads:localhost");
+    match client.get_room(&room_id) {
+        Some(room) => room,
+        None => panic!("the upload room is missing"),
+    }
+}
+
+#[tokio::test]
+async fn a_photo_over_the_upload_limit_goes_out_once_compressed_below_it() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer {
+        upload_limit: Some(500_000),
+        ..UploadServer::default()
+    };
+    let (client, requests) = server.client().await;
+    let photo = uncompressed_photo(1000);
+    assert!(photo.len() > 500_000);
+
+    let id = match send_test_photo(&upload_room(&client), photo).await {
+        Ok(Some(id)) => id,
+        other => panic!("sending failed: {other:?}"),
+    };
+
+    wait_for_phase(&id, TransferPhase::Completed).await;
+    assert_eq!(server.uploads.load(Ordering::SeqCst), 1);
+    assert_eq!(sent_messages(&requests).len(), 1);
+}
+
+#[tokio::test]
+async fn a_photo_still_over_the_upload_limit_once_compressed_is_not_queued() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer {
+        upload_limit: Some(1_000),
+        ..UploadServer::default()
+    };
+    let (client, _requests) = server.client().await;
+
+    // Small enough to need no thumbnail, which would be refused in its place.
+    let sent = send_test_photo(&upload_room(&client), uncompressed_photo(800)).await;
+
+    assert_eq!(
+        sent.err().map(|error| error.code),
+        Some(ErrorCode::TooLarge)
+    );
+    assert_eq!(server.uploads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_sent_upload_lets_go_of_its_copy_at_once() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let (client, _requests) = UploadServer::default().client().await;
+    let id = send_image(&client).await;
+    assert!(holds_recipe(&id));
+
+    wait_for_phase(&id, TransferPhase::Completed).await;
+
+    assert!(!holds_recipe(&id));
+}
+
+#[tokio::test]
+async fn over_the_budget_the_oldest_cancelled_upload_cannot_start_over() {
+    const ONE_COPY: u64 = 200 * 1024;
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let server = UploadServer::default();
+    server.hanging_uploads.store(1, Ordering::SeqCst);
+    let (client, _requests) = server.client().await;
+    let oldest = send_image(&client).await;
+    let newest = send_image(&client).await;
+    assert!(matches!(cancel_transfer(&newest).await, Ok(true)));
+    assert!(matches!(cancel_transfer(&oldest).await, Ok(true)));
+    wait_for_phase(&oldest, TransferPhase::Cancelled).await;
+    wait_for_phase(&newest, TransferPhase::Cancelled).await;
+
+    trim_retry_copies_to(ONE_COPY);
+
+    assert!(!holds_recipe(&oldest));
+    assert!(snapshot(&oldest).is_some_and(|data| !data.can_retry));
+    assert!(history(&oldest).last().is_some_and(|data| !data.can_retry));
+    assert!(holds_recipe(&newest));
+    assert!(snapshot(&newest).is_some_and(|data| data.can_retry));
+}
+
+/// A BMP of one white pixel, whose bytes all pass as text for the routes.
+fn one_pixel_bmp() -> String {
+    const HEADERS_LENGTH: u8 = 54;
+    let mut bytes = vec![0u8; usize::from(HEADERS_LENGTH)];
+    bytes[..2].copy_from_slice(b"BM");
+    bytes[2] = HEADERS_LENGTH + 4;
+    bytes[10] = HEADERS_LENGTH;
+    bytes[14] = 40;
+    bytes[18] = 1;
+    bytes[22] = 1;
+    bytes[26] = 1;
+    bytes[28] = 24;
+    bytes.extend([0x7F, 0x7F, 0x7F, 0]);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn file_request(uri: &str) -> MediaRequestParameters {
+    MediaRequestParameters {
+        source: MediaSource::Plain(uri.into()),
+        format: MediaFormat::File,
+    }
+}
+
+#[tokio::test]
+async fn a_broken_attached_thumbnail_gives_way_to_the_original() {
+    let _serial = MAIN_SESSION_TESTS.lock().await;
+    let (client, _requests) = routed_client(UPLOAD_ROOM, move |request_line| {
+        let body = if request_line.contains("/download/localhost/broken") {
+            "not an image".to_owned()
+        } else if request_line.contains("/download/localhost/fine") {
+            one_pixel_bmp()
+        } else {
+            return None;
+        };
+        Some(Route {
+            status: "200 OK",
+            body,
+            delay: Duration::ZERO,
+        })
+    })
+    .await;
+    let requests = vec![
+        ("event thumbnail", file_request("mxc://localhost/broken")),
+        ("original image", file_request("mxc://localhost/fine")),
+    ];
+
+    let copy = first_usable_copy(&client.media(), requests, false, false).await;
+
+    assert_eq!(copy.ok(), Some(one_pixel_bmp().into_bytes()));
 }
 
 /// Once the message itself is on its way, the cancel can only redact it after

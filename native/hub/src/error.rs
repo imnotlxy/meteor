@@ -69,12 +69,15 @@ pub enum ErrorCode {
     AccountExists,
     /// Another room folder already goes by the name a save asked for.
     FolderExists,
+    /// An image cannot be sent without its metadata, such as the place it was
+    /// taken at, unless the user chooses to send the original.
+    MetadataNotRemovable,
     Unknown,
 }
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -88,6 +91,7 @@ impl ErrorCode {
         Self::IncorrectPassword,
         Self::AccountExists,
         Self::FolderExists,
+        Self::MetadataNotRemovable,
         Self::Unknown,
     ];
 
@@ -769,6 +773,7 @@ mod tests {
                 "incorrectPassword",
                 "accountExists",
                 "folderExists",
+                "metadataNotRemovable",
                 "unknown",
             ]
         );

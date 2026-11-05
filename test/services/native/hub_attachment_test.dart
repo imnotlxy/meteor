@@ -51,7 +51,22 @@ void main() {
     );
 
     expect(native.args?['sourcePath'], '/picked/photo.jpg');
+    expect(native.args?['sendOriginal'], isFalse);
     expect(native.payload, isNull);
+  });
+
+  test('an image can ask to go out as the original', () async {
+    await Hub.sendImage(
+      roomId: '!room:localhost',
+      fileName: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      sourcePath: '/picked/photo.jpg',
+      width: 4,
+      height: 3,
+      sendOriginal: true,
+    );
+
+    expect(native.args?['sendOriginal'], isTrue);
   });
 
   test('an image that only exists in memory is sent as the payload', () async {

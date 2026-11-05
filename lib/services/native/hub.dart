@@ -922,7 +922,8 @@ abstract final class Hub {
   });
 
   /// Sends the image at [sourcePath], which Rust reads itself, or [bytes] for
-  /// an image that only exists in memory.
+  /// an image that only exists in memory. Rust compresses it and removes its
+  /// metadata, unless [sendOriginal] asks for the file as it is.
   static Future<void> sendImage({
     required String roomId,
     String? threadRootEventId,
@@ -936,6 +937,7 @@ abstract final class Hub {
     bool isSpoiler = false,
     String? spoilerReason,
     String? caption,
+    bool sendOriginal = false,
   }) {
     assert((sourcePath == null) != (bytes == null));
     return _call('send_image', {
@@ -950,6 +952,7 @@ abstract final class Hub {
       'isSpoiler': isSpoiler,
       'spoilerReason': spoilerReason,
       'caption': caption,
+      'sendOriginal': sendOriginal,
     }, bytes);
   }
 
@@ -2021,6 +2024,7 @@ enum HubErrorCode {
   incorrectPassword,
   accountExists,
   folderExists,
+  metadataNotRemovable,
   unknown;
 
   static HubErrorCode fromWire(String? name) => HubErrorCode.values.firstWhere(

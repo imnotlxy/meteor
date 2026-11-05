@@ -302,6 +302,7 @@ class MediaByteCache {
     HubErrorCode.incorrectPassword ||
     HubErrorCode.accountExists ||
     HubErrorCode.folderExists ||
+    HubErrorCode.metadataNotRemovable ||
     HubErrorCode.sessionEnded ||
     HubErrorCode.notFound ||
     HubErrorCode.tooLarge ||

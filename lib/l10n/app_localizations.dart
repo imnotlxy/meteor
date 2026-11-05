@@ -1551,6 +1551,24 @@ abstract class AppLocalizations {
   /// **'Hold to record a voice message'**
   String get voiceRecordTooltipHold;
 
+  /// Switch in the attachment preview that sends images as they are instead of compressing them
+  ///
+  /// In en, this message translates to:
+  /// **'Send original'**
+  String get attachmentSendOriginal;
+
+  /// Shown on an image in the attachment preview that cannot be sent without its metadata; the user can only send it as the original
+  ///
+  /// In en, this message translates to:
+  /// **'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.'**
+  String get attachmentMetadataNotRemovable;
+
+  /// Explains the send original switch: the image is not scaled down and keeps its metadata
+  ///
+  /// In en, this message translates to:
+  /// **'Full size, with location and other photo data'**
+  String get attachmentSendOriginalDescription;
+
   /// No description provided for @chatRoomMarkAsSpoiler.
   ///
   /// In en, this message translates to:

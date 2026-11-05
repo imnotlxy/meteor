@@ -128,6 +128,20 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://pub.dev/api/archives/convert-3.1.2.tar.gz",
+        "sha256": "b30acd5944035672bc15c6b7a8b47d773e41e2f17de064350988c5d02adb1c68",
+        "strip-components": 0,
+        "dest": ".pub-cache/hosted/pub.dev/convert-3.1.2"
+    },
+    {
+        "type": "inline",
+        "contents": "b30acd5944035672bc15c6b7a8b47d773e41e2f17de064350988c5d02adb1c68",
+        "dest": ".pub-cache/hosted-hashes/pub.dev",
+        "dest-filename": "convert-3.1.2.sha256"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://pub.dev/api/archives/cross_file-0.3.5+5.tar.gz",
         "sha256": "f141ea4f277af142a0356955707f6556f37b03947d39d55585981a06ca437bd6",
         "strip-components": 0,
@@ -1122,6 +1136,20 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://pub.dev/api/archives/pointycastle-4.0.0.tar.gz",
+        "sha256": "92aa3841d083cc4b0f4709b5c74fd6409a3e6ba833ffc7dc6a8fee096366acf5",
+        "strip-components": 0,
+        "dest": ".pub-cache/hosted/pub.dev/pointycastle-4.0.0"
+    },
+    {
+        "type": "inline",
+        "contents": "92aa3841d083cc4b0f4709b5c74fd6409a3e6ba833ffc7dc6a8fee096366acf5",
+        "dest": ".pub-cache/hosted-hashes/pub.dev",
+        "dest-filename": "pointycastle-4.0.0.sha256"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://pub.dev/api/archives/posix-6.5.4.tar.gz",
         "sha256": "613646d076944f3acc125830af935b48d4b8a57a388691547bbfd25b434f4d63",
         "strip-components": 0,
@@ -2097,20 +2125,6 @@
         "contents": "82fa09800c0b71a2e8396bf3ca6b36b43cd35fe7ba2aeab53b6349ac671d0f5b",
         "dest": ".pub-cache/hosted-hashes/pub.dev",
         "dest-filename": "completion-1.0.2.sha256"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
-        "url": "https://pub.dev/api/archives/convert-3.1.2.tar.gz",
-        "sha256": "b30acd5944035672bc15c6b7a8b47d773e41e2f17de064350988c5d02adb1c68",
-        "strip-components": 0,
-        "dest": ".pub-cache/hosted/pub.dev/convert-3.1.2"
-    },
-    {
-        "type": "inline",
-        "contents": "b30acd5944035672bc15c6b7a8b47d773e41e2f17de064350988c5d02adb1c68",
-        "dest": ".pub-cache/hosted-hashes/pub.dev",
-        "dest-filename": "convert-3.1.2.sha256"
     },
     {
         "type": "archive",

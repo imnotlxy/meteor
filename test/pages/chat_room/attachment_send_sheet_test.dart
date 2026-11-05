@@ -151,11 +151,13 @@ PendingAttachment _image(String name) => PendingAttachment(
 
 void main() {
   late List<_Sent> sent;
+  late List<String> sentAsOriginal;
   late Set<String> failing;
   late TextEditingController composer;
 
   setUp(() {
     sent = [];
+    sentAsOriginal = [];
     failing = {};
     composer = TextEditingController(text: 'half-written message');
   });
@@ -166,12 +168,16 @@ void main() {
     PendingAttachment attachment, {
     required String? caption,
     required bool isSpoiler,
+    required bool sendOriginal,
     required VideoMetadata? video,
   }) async {
     if (failing.contains(attachment.name)) {
       throw HubException('upload limit', code: HubErrorCode.tooLarge);
     }
     sent.add((name: attachment.name, caption: caption, isSpoiler: isSpoiler));
+    if (sendOriginal) {
+      sentAsOriginal.add(attachment.name);
+    }
   }
 
   final navigatorKey = GlobalKey<NavigatorState>();
@@ -184,6 +190,7 @@ void main() {
       PendingAttachment attachment, {
       required String? caption,
       required bool isSpoiler,
+      required bool sendOriginal,
       required VideoMetadata? video,
     })?
     onSend,
@@ -371,6 +378,7 @@ void main() {
       PendingAttachment attachment, {
       required String? caption,
       required bool isSpoiler,
+      required bool sendOriginal,
       required VideoMetadata? video,
     }) async {
       sentVideos.add(video);
@@ -381,6 +389,7 @@ void main() {
         attachment,
         caption: caption,
         isSpoiler: isSpoiler,
+        sendOriginal: sendOriginal,
         video: video,
       );
     }
@@ -514,6 +523,7 @@ void main() {
             attachment, {
             required caption,
             required isSpoiler,
+            required sendOriginal,
             required video,
           }) => sending.future,
         ),
@@ -600,6 +610,147 @@ void main() {
       expect(reads, ['/videos/clip.mp4']);
       expect(framesLeft(), isEmpty);
     });
+  });
+
+  testWidgets('images are compressed unless the original is asked for', (
+    tester,
+  ) async {
+    await openSheet(tester, [_image('shot.png'), _file('a.pdf')]);
+
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+
+    expect(sent, hasLength(2));
+    expect(sentAsOriginal, isEmpty);
+  });
+
+  testWidgets('only images go out as originals', (tester) async {
+    await openSheet(tester, [_image('shot.png'), _file('a.pdf')]);
+
+    await tester.tap(find.text('Send original'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+
+    expect(sentAsOriginal, ['shot.png']);
+  });
+
+  group('an image whose metadata cannot be removed', () {
+    final heic = PendingAttachment(
+      name: 'photo.heic',
+      mimeType: 'image/heic',
+      data: const AttachmentFile(path: '/photos/photo.heic', size: 10),
+    );
+    Finder sendButton() => find.text('Send');
+    bool canSend(WidgetTester tester) => tester
+        .widget<ButtonStyleButton>(
+          find.ancestor(
+            of: sendButton(),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is ButtonStyleButton,
+            ),
+          ),
+        )
+        .enabled;
+
+    testWidgets('waits for the original to be asked for', (tester) async {
+      await openSheet(tester, [heic]);
+
+      expect(find.textContaining('details cannot be removed'), findsOneWidget);
+      expect(canSend(tester), isFalse);
+
+      await tester.tap(find.text('Send original'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('details cannot be removed'), findsNothing);
+      expect(canSend(tester), isTrue);
+
+      await tester.tap(sendButton());
+      await tester.pumpAndSettle();
+
+      expect(sent.map((item) => item.name), ['photo.heic']);
+    });
+
+    testWidgets('too large to process is not read for a preview', (
+      tester,
+    ) async {
+      await openSheet(tester, [
+        const PendingAttachment(
+          name: 'scan.png',
+          mimeType: 'image/png',
+          data: AttachmentFile(
+            path: '/photos/scan.png',
+            size: maxProcessableImageBytes + 1,
+          ),
+        ),
+      ]);
+
+      expect(find.textContaining('details cannot be removed'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+      expect(canSend(tester), isFalse);
+    });
+
+    testWidgets('can be removed instead', (tester) async {
+      await openSheet(tester, [heic, _file('notes.pdf')]);
+
+      await tester.tap(find.byTooltip('Remove photo.heic'));
+      await tester.pumpAndSettle();
+
+      expect(canSend(tester), isTrue);
+    });
+
+    testWidgets('found only while sending stays to be decided on', (
+      tester,
+    ) async {
+      var refuses = true;
+      await openSheet(
+        tester,
+        [_image('shot.png')],
+        onSend:
+            (
+              attachment, {
+              required caption,
+              required isSpoiler,
+              required sendOriginal,
+              required video,
+            }) async {
+              if (refuses && !sendOriginal) {
+                throw const HubException(
+                  'refused',
+                  code: HubErrorCode.metadataNotRemovable,
+                );
+              }
+              refuses = false;
+              sent.add((
+                name: attachment.name,
+                caption: caption,
+                isSpoiler: isSpoiler,
+              ));
+            },
+      );
+
+      await tester.tap(sendButton());
+      await tester.pumpAndSettle();
+
+      expect(sent, isEmpty);
+      expect(find.textContaining('details cannot be removed'), findsOneWidget);
+      expect(canSend(tester), isFalse);
+
+      await tester.ensureVisible(find.text('Send original'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send original'));
+      await tester.pumpAndSettle();
+      await tester.tap(sendButton());
+      await tester.pumpAndSettle();
+
+      expect(sent.map((item) => item.name), ['shot.png']);
+    });
+  });
+
+  testWidgets('files alone offer no original to send', (tester) async {
+    await openSheet(tester, [_file('a.pdf')]);
+
+    expect(find.text('Send original'), findsNothing);
   });
 
   testWidgets('images can be sent as spoilers, files never are', (
@@ -764,6 +915,7 @@ void main() {
           attachment, {
           required caption,
           required isSpoiler,
+          required sendOriginal,
           required video,
         }) => sending.future,
       );

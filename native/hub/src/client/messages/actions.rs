@@ -2,8 +2,15 @@
 
 use crate::client::rooms::lookup::{joined_room, known_room};
 use crate::client::{
-    media::blurhash::compute_image_blurhash,
     media::transfers::{QueuedUpload, UploadUpdates, track_upload},
+    media::{
+        blurhash::compute_image_blurhash,
+        outgoing_image::{
+            EncodedImage, IMAGE_SIGNATURE_LENGTH, MAX_IMAGE_INPUT_BYTES, OutgoingImage,
+            file_name_for, metadata_not_removable, preparation_slot, prepare_outgoing_image,
+            starts_like_an_image,
+        },
+    },
     messages::html::plain_text_html,
     messages::reaction_shortcodes::{
         SHORTCODE_FIELD, is_image_reaction_key, remember_sent_shortcode, wire_shortcode,
@@ -131,18 +138,6 @@ pub enum AttachmentBytes {
 }
 
 impl AttachmentBytes {
-    /// Keeps what a cancelled upload needs to be sent again: the path of a
-    /// file, or a copy of bytes that only exist in memory.
-    fn retry_source(&self, size: u64) -> RetrySource {
-        match self {
-            Self::File(path) => RetrySource::File {
-                path: path.clone(),
-                size,
-            },
-            Self::Memory(bytes) => RetrySource::Memory(Arc::new(bytes.clone())),
-        }
-    }
-
     /// Reads the attachment once it is known to be sendable, so that one the
     /// homeserver would refuse is never queued. A file is checked before it
     /// is read, so a huge one is not loaded into memory just to be refused.
@@ -153,18 +148,103 @@ impl AttachmentBytes {
         file_name: &str,
         expected_size: Option<u64>,
     ) -> HubResult<Vec<u8>> {
+        let (opened, size) = self.open(file_name)?;
+        ensure_sendable(client, size, expected_size).await?;
+        opened.read(size, file_name).await
+    }
+
+    fn open(self, file_name: &str) -> HubResult<(OpenedAttachment, u64)> {
         match self {
             Self::Memory(bytes) => {
-                ensure_sendable(client, bytes.len() as u64, expected_size).await?;
-                Ok(bytes)
+                let size = bytes.len() as u64;
+                Ok((OpenedAttachment::Memory(bytes), size))
             }
             Self::File(path) => {
                 let (file, size) = open_attachment_file(&path, file_name)?;
-                ensure_sendable(client, size, expected_size).await?;
-                read_attachment_file(file, size, file_name).await
+                Ok((OpenedAttachment::File(file), size))
             }
         }
     }
+}
+
+/// An attachment whose size is known and whose bytes all belong to that size,
+/// even if the path it came from is replaced in the meantime.
+enum OpenedAttachment {
+    File(std::fs::File),
+    Memory(Vec<u8>),
+}
+
+impl OpenedAttachment {
+    async fn read(self, size: u64, file_name: &str) -> HubResult<Vec<u8>> {
+        match self {
+            Self::File(file) => read_attachment_file(file, size, file_name).await,
+            Self::Memory(bytes) => Ok(bytes),
+        }
+    }
+
+    /// Looks at the first bytes only, and leaves a file where it was.
+    fn starts_like_an_image(&mut self, file_name: &str) -> HubResult<bool> {
+        let file = match self {
+            Self::File(file) => file,
+            Self::Memory(bytes) => return Ok(starts_like_an_image(bytes)),
+        };
+        let read_error =
+            |error: std::io::Error| HubError::sdk(&format!("Could not read {file_name}"), &error);
+        let mut head = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(&*file, IMAGE_SIGNATURE_LENGTH),
+            &mut head,
+        )
+        .map_err(read_error)?;
+        std::io::Seek::rewind(file).map_err(read_error)?;
+        Ok(starts_like_an_image(&head))
+    }
+}
+
+/// An image passes two limits. What this device can process comes first, from
+/// the cheapest check to the dearest, and bounds what gets read into memory:
+/// the size of the file, then its signature, then, in
+/// [`prepare_outgoing_image`], its pixels and the memory they decode to. The
+/// homeserver's limit comes last and goes by what is actually uploaded, since
+/// a photo too large to send may well fit once compressed. Only what will go
+/// out as it is gets held to that limit before it is read.
+async fn load_outgoing_image(
+    client: &Client,
+    source: AttachmentBytes,
+    file_name: &str,
+    send_original: bool,
+) -> HubResult<OutgoingImage> {
+    let (mut opened, size) = source.open(file_name)?;
+    if size == 0 {
+        return Err(HubError::invalid("Cannot send an empty file"));
+    }
+    let can_process = size <= MAX_IMAGE_INPUT_BYTES && opened.starts_like_an_image(file_name)?;
+    if send_original || !can_process {
+        ensure_within_upload_limit(client, size).await?;
+    }
+    if !can_process && !send_original {
+        return Err(metadata_not_removable());
+    }
+
+    let slot = preparation_slot().await;
+    let bytes = opened.read(size, file_name).await?;
+    let image = if can_process {
+        let prepared = prepare_outgoing_image(bytes, send_original).await;
+        if prepared.is_err() {
+            // Offering to send the original makes no sense for one that cannot go.
+            ensure_within_upload_limit(client, size).await?;
+        }
+        prepared?
+    } else {
+        OutgoingImage::untouched(bytes)
+    };
+    drop(slot);
+
+    ensure_within_upload_limit(client, image.bytes.len() as u64).await?;
+    if let Some(thumbnail) = &image.thumbnail {
+        ensure_within_upload_limit(client, thumbnail.bytes.len() as u64).await?;
+    }
+    Ok(image)
 }
 
 async fn ensure_sendable(client: &Client, size: u64, expected_size: Option<u64>) -> HubResult<()> {
@@ -221,6 +301,8 @@ pub struct ImageAttachment {
     pub width: u32,
     pub height: u32,
     pub caption: Option<String>,
+    /// Sends the file as it is instead of a compressed copy without metadata.
+    pub send_original: bool,
 }
 
 pub async fn send_room_image(
@@ -235,26 +317,38 @@ pub async fn send_room_image(
         AttachmentBytes::File(path) => Some(path.clone()),
         AttachmentBytes::Memory(_) => None,
     };
-    let bytes = source.load(&client, &image.file_name, None).await?;
-    let (bytes, blurhash) = compute_image_blurhash(bytes).await;
-    let retry_source = match path {
-        Some(path) => AttachmentBytes::File(path).retry_source(bytes.len() as u64),
-        None => RetrySource::Memory(Arc::new(bytes.clone())),
-    };
+    let OutgoingImage {
+        bytes,
+        differs_from_source,
+        reencoded_as,
+        dimensions,
+        blurhash,
+        is_animated,
+        thumbnail,
+    } = load_outgoing_image(&client, source, &image.file_name, image.send_original).await?;
+    let retry_source = image_retry_source(path, differs_from_source, &bytes);
+    let (width, height) = dimensions.unwrap_or((image.width, image.height));
     let image_info = BaseImageInfo {
-        width: positive_uint(image.width),
-        height: positive_uint(image.height),
+        width: positive_uint(width),
+        height: positive_uint(height),
         size: UInt::new(bytes.len() as u64),
         blurhash,
-        is_animated: None,
+        is_animated,
+    };
+    let (file_name, mime_type) = match reencoded_as {
+        Some(mime_type) => (file_name_for(&image.file_name, &mime_type), mime_type),
+        None => (
+            image.file_name,
+            image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
+        ),
     };
     queue_attachment(
         target,
         QueuedAttachment {
-            file_name: image.file_name,
-            mime_type: image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
+            file_name,
+            mime_type,
             bytes,
-            info: AttachmentKind::Image(image_info),
+            info: AttachmentKind::Image(image_info, thumbnail.map(AttachmentThumbnail::from)),
             caption: image.caption,
             retry_source: Some(retry_source),
         },
@@ -262,6 +356,22 @@ pub async fn send_room_image(
         "Failed to send image",
     )
     .await
+}
+
+/// A cleaned or compressed copy only exists in memory: a retry that read the
+/// file again would send what the copy was made to keep back.
+fn image_retry_source(
+    path: Option<PathBuf>,
+    differs_from_source: bool,
+    bytes: &[u8],
+) -> RetrySource {
+    match path.filter(|_| !differs_from_source) {
+        Some(path) => RetrySource::File {
+            path,
+            size: bytes.len() as u64,
+        },
+        None => RetrySource::Memory(Arc::new(bytes.to_vec())),
+    }
 }
 
 struct QueuedAttachment {
@@ -278,17 +388,17 @@ struct QueuedAttachment {
 /// kept to send an attachment again.
 #[derive(Clone, Debug)]
 pub(in crate::client) enum AttachmentKind {
-    Image(BaseImageInfo),
+    /// The thumbnail goes with it, so a resent attachment keeps its picture.
+    Image(BaseImageInfo, Option<AttachmentThumbnail>),
     File(BaseFileInfo),
     Voice(BaseAudioInfo),
-    /// The still frame goes with it, so a resent video keeps its picture.
-    Video(BaseVideoInfo, Option<VideoThumbnail>),
+    Video(BaseVideoInfo, Option<AttachmentThumbnail>),
 }
 
 impl From<AttachmentKind> for AttachmentInfo {
     fn from(kind: AttachmentKind) -> Self {
         match kind {
-            AttachmentKind::Image(info) => Self::Image(info),
+            AttachmentKind::Image(info, _) => Self::Image(info),
             AttachmentKind::File(info) => Self::File(info),
             AttachmentKind::Voice(info) => Self::Voice(info),
             AttachmentKind::Video(info, _) => Self::Video(info),
@@ -298,7 +408,7 @@ impl From<AttachmentKind> for AttachmentInfo {
 
 impl AttachmentKind {
     fn thumbnail(&self) -> Option<Thumbnail> {
-        let Self::Video(_, Some(thumbnail)) = self else {
+        let (Self::Image(_, Some(thumbnail)) | Self::Video(_, Some(thumbnail))) = self else {
             return None;
         };
         Some(Thumbnail {
@@ -311,14 +421,25 @@ impl AttachmentKind {
     }
 }
 
-/// A video's still frame, which unlike [`Thumbnail`] can be kept to send the
-/// video again.
+/// An image's thumbnail or a video's still frame, which unlike [`Thumbnail`]
+/// can be kept to send the attachment again.
 #[derive(Clone, Debug)]
-pub(in crate::client) struct VideoThumbnail {
+pub(in crate::client) struct AttachmentThumbnail {
     data: Arc<Vec<u8>>,
     content_type: mime::Mime,
     width: u32,
     height: u32,
+}
+
+impl From<EncodedImage> for AttachmentThumbnail {
+    fn from(image: EncodedImage) -> Self {
+        Self {
+            data: Arc::new(image.bytes),
+            content_type: image.mime_type,
+            width: image.width,
+            height: image.height,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -343,6 +464,16 @@ pub(in crate::client) struct UploadRecipe {
     in_reply_to: Option<OwnedEventId>,
     latest_event_id: Option<OwnedEventId>,
     source: RetrySource,
+}
+
+impl UploadRecipe {
+    /// What keeping this recipe keeps in memory, if anything worth counting.
+    pub(in crate::client) fn memory_size(&self) -> Option<u64> {
+        match &self.source {
+            RetrySource::Memory(bytes) => Some(bytes.len() as u64),
+            RetrySource::File { .. } => None,
+        }
+    }
 }
 
 /// Parsed before any other work, so invalid ids fail fast instead of after
@@ -488,7 +619,7 @@ pub(in crate::client) async fn send_test_image(
     let recipe = UploadRecipe {
         file_name: "pasted.png".to_owned(),
         mime_type: mime::IMAGE_PNG,
-        info: AttachmentKind::Image(BaseImageInfo::default()),
+        info: AttachmentKind::Image(BaseImageInfo::default(), None),
         caption: None,
         thread_root: None,
         in_reply_to: None,
@@ -496,6 +627,33 @@ pub(in crate::client) async fn send_test_image(
         source: RetrySource::Memory(Arc::new(bytes.clone())),
     };
     send_tracked_attachment(room, recipe, bytes, "Failed to send image").await
+}
+
+/// Sends `bytes` through everything a picked photo goes through, returning
+/// the id of its upload transfer.
+#[cfg(test)]
+pub(in crate::client) async fn send_test_photo(
+    room: &Room,
+    bytes: Vec<u8>,
+) -> HubResult<Option<String>> {
+    let image = load_outgoing_image(
+        &room.client(),
+        AttachmentBytes::Memory(bytes),
+        "photo.bmp",
+        false,
+    )
+    .await?;
+    let recipe = UploadRecipe {
+        file_name: "photo.jpg".to_owned(),
+        mime_type: mime::IMAGE_JPEG,
+        info: AttachmentKind::Image(BaseImageInfo::default(), None),
+        caption: None,
+        thread_root: None,
+        in_reply_to: None,
+        latest_event_id: None,
+        source: RetrySource::Memory(Arc::new(image.bytes.clone())),
+    };
+    send_tracked_attachment(room, recipe, image.bytes, "Failed to send image").await
 }
 
 /// Sends the recording at `path` the way the app sends a voice message,
@@ -563,6 +721,8 @@ pub struct SpoilerImage {
     pub height: u32,
     pub caption: Option<String>,
     pub spoiler: MediaSpoiler,
+    /// Sends the file as it is instead of a compressed copy without metadata.
+    pub send_original: bool,
 }
 
 /// `AttachmentConfig` cannot carry the MSC4193 keys and the send queue stores
@@ -579,34 +739,41 @@ pub async fn send_room_spoiler_image(
 ) -> HubResult<()> {
     let client = current_client().await?;
     let session = issuing_session().unwrap_or_else(current_session);
-    let bytes = source.load(&client, &image.file_name, None).await?;
     let room_timeline = ensure_timeline(target).await?;
     let room = room_timeline.timeline.room();
-    let mime_type = image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG);
+    // The blurhash stays out: it would show the image through the spoiler.
+    let OutgoingImage {
+        bytes,
+        reencoded_as,
+        dimensions,
+        thumbnail,
+        ..
+    } = load_outgoing_image(&client, source, &image.file_name, image.send_original).await?;
+    let (width, height) = dimensions.unwrap_or((image.width, image.height));
+    let (file_name, mime_type) = match reencoded_as {
+        Some(mime_type) => (file_name_for(&image.file_name, &mime_type), mime_type),
+        None => (
+            image.file_name.clone(),
+            image.mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
+        ),
+    };
+    let image = SpoilerImage {
+        file_name,
+        width,
+        height,
+        ..image
+    };
     let is_encrypted = room
         .latest_encryption_state()
         .await
         .map_err(|error| HubError::sdk("Could not read the room encryption state", &error))?
         .is_encrypted();
     let size = bytes.len();
-    let (media_key, media_value, media_uri) = if is_encrypted {
-        let mut reader = std::io::Cursor::new(bytes);
-        let file = client
-            .upload_encrypted_file(&mut reader)
-            .await
-            .map_err(|error| HubError::sdk("Upload failed", &error))?;
-        let uri = file.url.to_string();
-        let value = serde_json::to_value(&file)
-            .map_err(|error| HubError::sdk("Failed to describe the upload", &error))?;
-        ("file", value, uri)
-    } else {
-        let response = client
-            .media()
-            .upload(&mime_type, bytes, None)
-            .await
-            .map_err(|error| HubError::sdk("Upload failed", &error))?;
-        let uri = response.content_uri.to_string();
-        ("url", serde_json::Value::String(uri.clone()), uri)
+    let (media_value, media_uri) = upload_media(&client, is_encrypted, &mime_type, bytes).await?;
+    let media_key = if is_encrypted { "file" } else { "url" };
+    let thumbnail = match thumbnail {
+        Some(thumbnail) => Some(UploadedThumbnail::upload(&client, is_encrypted, thumbnail).await?),
+        None => None,
     };
 
     let relates_to = match target.thread_root_event_id {
@@ -630,6 +797,7 @@ pub async fn send_room_spoiler_image(
         size,
         media_key,
         media_value,
+        thumbnail,
         relates_to,
     );
     let raw = serde_json::value::to_raw_value(&content)
@@ -663,12 +831,77 @@ pub async fn send_room_spoiler_image(
     }
 }
 
+/// Uploads media the send queue does not handle, encrypting it in an encrypted
+/// room. Returns what the event refers to it by, and its URI.
+async fn upload_media(
+    client: &Client,
+    is_encrypted: bool,
+    mime_type: &mime::Mime,
+    bytes: Vec<u8>,
+) -> HubResult<(serde_json::Value, String)> {
+    if is_encrypted {
+        let mut reader = std::io::Cursor::new(bytes);
+        let file = client
+            .upload_encrypted_file(&mut reader)
+            .await
+            .map_err(|error| HubError::sdk("Upload failed", &error))?;
+        let uri = file.url.to_string();
+        let value = serde_json::to_value(&file)
+            .map_err(|error| HubError::sdk("Failed to describe the upload", &error))?;
+        Ok((value, uri))
+    } else {
+        let response = client
+            .media()
+            .upload(mime_type, bytes, None)
+            .await
+            .map_err(|error| HubError::sdk("Upload failed", &error))?;
+        let uri = response.content_uri.to_string();
+        Ok((serde_json::Value::String(uri.clone()), uri))
+    }
+}
+
+/// The `info` fields of a thumbnail uploaded for a raw event.
+struct UploadedThumbnail {
+    key: &'static str,
+    value: serde_json::Value,
+    info: serde_json::Value,
+}
+
+impl UploadedThumbnail {
+    async fn upload(
+        client: &Client,
+        is_encrypted: bool,
+        thumbnail: EncodedImage,
+    ) -> HubResult<Self> {
+        let EncodedImage {
+            bytes,
+            mime_type,
+            width,
+            height,
+        } = thumbnail;
+        let info = serde_json::json!({
+            "mimetype": mime_type.essence_str(),
+            "size": bytes.len(),
+            "w": width,
+            "h": height,
+        });
+        let (value, _) = upload_media(client, is_encrypted, &mime_type, bytes).await?;
+        let key = if is_encrypted {
+            "thumbnail_file"
+        } else {
+            "thumbnail_url"
+        };
+        Ok(Self { key, value, info })
+    }
+}
+
 fn spoiler_image_content(
     image: &SpoilerImage,
     mime_type: &str,
     size: usize,
     media_key: &str,
     media_value: serde_json::Value,
+    thumbnail: Option<UploadedThumbnail>,
     relates_to: Option<serde_json::Value>,
 ) -> serde_json::Value {
     let mut info = serde_json::Map::new();
@@ -677,6 +910,10 @@ fn spoiler_image_content(
     if image.width > 0 && image.height > 0 {
         info.insert("w".into(), image.width.into());
         info.insert("h".into(), image.height.into());
+    }
+    if let Some(thumbnail) = thumbnail {
+        info.insert(thumbnail.key.into(), thumbnail.value);
+        info.insert("thumbnail_info".into(), thumbnail.info);
     }
     let mut content = serde_json::json!({
         "msgtype": "m.image",
@@ -794,7 +1031,7 @@ pub async fn send_room_video(
         Some(file) => match tokio::fs::read(&file.path).await {
             Ok(data) if !data.is_empty() => {
                 let (data, blurhash) = compute_image_blurhash(data).await;
-                let thumbnail = VideoThumbnail {
+                let thumbnail = AttachmentThumbnail {
                     data: Arc::new(data),
                     content_type: file.mime_type.parse().unwrap_or(mime::IMAGE_JPEG),
                     width: file.width,
@@ -1672,6 +1909,7 @@ mod tests {
             width: 1,
             height: 1,
             caption: None,
+            send_original: false,
         }
     }
 
@@ -1905,6 +2143,116 @@ mod tests {
         );
     }
 
+    /// Where memory is overcommitted, allocating for a terabyte succeeds and
+    /// reading it fills the machine. With this the test aborts instead. Every
+    /// test has its own process, so no other test is affected.
+    #[cfg(target_os = "linux")]
+    fn limit_address_space() {
+        const LIMIT: libc::rlim_t = 16 << 30;
+        let limit = libc::rlimit {
+            rlim_cur: LIMIT,
+            rlim_max: LIMIT,
+        };
+        // SAFETY: `limit` outlives the call, which only reads it.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) }, 0);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn limit_address_space() {}
+
+    /// Reading a file this size would abort the test, so getting an answer at
+    /// all shows it was left unread. It takes no space on disk.
+    fn sparse_photo(dir: &Path) -> PathBuf {
+        const ONE_TERABYTE: u64 = 1 << 40;
+        limit_address_space();
+        let path = dir.join("huge.jpg");
+        let file = std::fs::File::create(&path)
+            .unwrap_or_else(|error| unreachable!("creating the file failed: {error}"));
+        std::io::Write::write_all(&mut &file, &[0xFF, 0xD8, 0xFF, 0xE0])
+            .unwrap_or_else(|error| unreachable!("writing the file failed: {error}"));
+        file.set_len(ONE_TERABYTE)
+            .unwrap_or_else(|error| unreachable!("growing the file failed: {error}"));
+        path
+    }
+
+    async fn refusal_of(client: &Client, path: PathBuf, send_original: bool) -> Option<ErrorCode> {
+        load_outgoing_image(
+            client,
+            AttachmentBytes::File(path),
+            "huge.jpg",
+            send_original,
+        )
+        .await
+        .err()
+        .map(|error| error.code)
+    }
+
+    #[tokio::test]
+    async fn a_file_past_what_can_be_processed_is_too_large_when_it_cannot_go_as_it_is() {
+        let (client, _) = recorded_client("IMAGE_INPUT_LIMIT").await;
+        let dir = scratch_dir("image-input-limit");
+        let path = sparse_photo(&dir);
+
+        assert_eq!(
+            refusal_of(&client, path.clone(), false).await,
+            Some(ErrorCode::TooLarge)
+        );
+        assert_eq!(
+            refusal_of(&client, path, true).await,
+            Some(ErrorCode::TooLarge)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_past_what_can_be_processed_waits_for_the_original_switch() {
+        let (client, _) = routed_client(RECORDED_ROOM_ID, |request_line| {
+            request_line
+                .contains("/media/config")
+                .then(|| Route::ok(serde_json::json!({ "m.upload.size": 1u64 << 45 })))
+        })
+        .await;
+        let dir = scratch_dir("image-input-limit-original");
+
+        assert_eq!(
+            refusal_of(&client, sparse_photo(&dir), false).await,
+            Some(ErrorCode::MetadataNotRemovable)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_no_image_is_refused_by_its_first_bytes() {
+        let (client, _) = recorded_client("IMAGE_SIGNATURE").await;
+        let dir = scratch_dir("image-signature");
+        let path = dir.join("a.jpg");
+        std::fs::write(&path, b"plain text")
+            .unwrap_or_else(|error| unreachable!("writing the file failed: {error}"));
+
+        assert_eq!(
+            refusal_of(&client, path.clone(), false).await,
+            Some(ErrorCode::MetadataNotRemovable)
+        );
+        let original =
+            load_outgoing_image(&client, AttachmentBytes::File(path), "a.jpg", true).await;
+        assert_eq!(
+            original.ok().map(|image| image.bytes),
+            Some(b"plain text".to_vec())
+        );
+    }
+
+    #[tokio::test]
+    async fn an_undecodable_image_too_large_to_go_as_it_is_says_so() {
+        let (client, _) = recorded_client("IMAGE_UNDECODABLE").await;
+        let bytes = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &vec![0; OVER_UPLOAD_LIMIT]].concat();
+
+        let refused =
+            load_outgoing_image(&client, AttachmentBytes::Memory(bytes), "a.jpg", false).await;
+
+        assert_eq!(
+            refused.err().map(|error| error.code),
+            Some(ErrorCode::TooLarge)
+        );
+    }
+
     #[tokio::test]
     async fn a_file_is_checked_against_the_upload_limit_and_its_picked_size() {
         let (client, _) = recorded_client("FILE_CHECKS").await;
@@ -2029,6 +2377,7 @@ mod tests {
                     height: 1,
                     caption: None,
                     spoiler: MediaSpoiler::default(),
+                    send_original: false,
                 },
                 AttachmentBytes::File(path.clone()),
                 None,
@@ -2104,6 +2453,7 @@ mod tests {
             spoiler: MediaSpoiler {
                 reason: Some("ending".to_owned()),
             },
+            send_original: false,
         };
         let content = spoiler_image_content(
             &image,
@@ -2111,6 +2461,7 @@ mod tests {
             1234,
             "url",
             "mxc://localhost/abc".into(),
+            None,
             Some(reply_relation("$reply")),
         );
         assert_eq!(content["msgtype"], "m.image");
@@ -2133,6 +2484,51 @@ mod tests {
     }
 
     #[test]
+    fn a_compressed_image_is_retried_from_memory_and_an_untouched_one_from_its_file() {
+        let path = PathBuf::from("/photos/cat.png");
+
+        assert!(matches!(
+            image_retry_source(Some(path.clone()), true, b"copy"),
+            RetrySource::Memory(bytes) if bytes.as_slice() == b"copy"
+        ));
+        assert!(matches!(
+            image_retry_source(Some(path.clone()), false, b"file"),
+            RetrySource::File { path: kept, size: 4 } if kept == path
+        ));
+    }
+
+    #[test]
+    fn spoiler_image_content_describes_its_thumbnail() {
+        let image = SpoilerImage {
+            file_name: "cat.jpg".to_owned(),
+            mime_type: "image/jpeg".to_owned(),
+            width: 2000,
+            height: 1000,
+            caption: None,
+            spoiler: MediaSpoiler::default(),
+            send_original: false,
+        };
+        let thumbnail = UploadedThumbnail {
+            key: "thumbnail_url",
+            value: "mxc://localhost/thumb".into(),
+            info: serde_json::json!({ "w": 800, "h": 400 }),
+        };
+
+        let content = spoiler_image_content(
+            &image,
+            "image/jpeg",
+            1234,
+            "url",
+            "mxc://localhost/abc".into(),
+            Some(thumbnail),
+            None,
+        );
+
+        assert_eq!(content["info"]["thumbnail_url"], "mxc://localhost/thumb");
+        assert_eq!(content["info"]["thumbnail_info"]["w"], 800);
+    }
+
+    #[test]
     fn spoiler_image_content_without_reason_or_size() {
         let image = SpoilerImage {
             file_name: "x.png".to_owned(),
@@ -2141,9 +2537,17 @@ mod tests {
             height: 0,
             caption: None,
             spoiler: MediaSpoiler::default(),
+            send_original: false,
         };
-        let content =
-            spoiler_image_content(&image, "image/png", 1, "url", "mxc://a/b".into(), None);
+        let content = spoiler_image_content(
+            &image,
+            "image/png",
+            1,
+            "url",
+            "mxc://a/b".into(),
+            None,
+            None,
+        );
         assert!(content.get(MSC4193_SPOILER_REASON_KEY).is_none());
         assert!(content["info"].get("w").is_none());
         assert!(content.get("m.relates_to").is_none());
@@ -2158,9 +2562,17 @@ mod tests {
             height: 0,
             caption: Some("Look at this".to_owned()),
             spoiler: MediaSpoiler::default(),
+            send_original: false,
         };
-        let content =
-            spoiler_image_content(&image, "image/png", 1, "url", "mxc://a/b".into(), None);
+        let content = spoiler_image_content(
+            &image,
+            "image/png",
+            1,
+            "url",
+            "mxc://a/b".into(),
+            None,
+            None,
+        );
         assert_eq!(content["body"], "Look at this");
         assert_eq!(content["filename"], "x.png");
         let parsed = serde_json::from_value::<RoomMessageEventContent>(content);

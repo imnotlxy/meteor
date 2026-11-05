@@ -581,6 +581,7 @@ pub(super) fn dispatch<'a>(
                     spoiler: client::MediaSpoiler {
                         reason: non_blank(a.spoiler_reason),
                     },
+                    send_original: a.send_original,
                 };
                 return client::send_room_spoiler_image(
                     a.timeline.target(),
@@ -599,6 +600,7 @@ pub(super) fn dispatch<'a>(
                     width: a.width,
                     height: a.height,
                     caption,
+                    send_original: a.send_original,
                 },
                 source,
                 a.reply_to_event_id,
@@ -1887,6 +1889,8 @@ struct SendImageArgs {
     is_spoiler: bool,
     spoiler_reason: Option<String>,
     caption: Option<String>,
+    #[serde(default)]
+    send_original: bool,
 }
 
 #[derive(Deserialize)]

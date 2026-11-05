@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'logging_proxy.dart';
 
@@ -202,6 +203,24 @@ class Actor {
         timeoutMilliseconds: _longPollMilliseconds,
       ))['next_batch'];
     }
+  }
+
+  /// Fetches media as the server stores it, the way a receiver would: for
+  /// encrypted media that is the ciphertext.
+  Future<Uint8List> download(String mxcUri) async {
+    final uri = Uri.parse(mxcUri);
+    final path = '/_matrix/client/v1/media/download/${uri.host}${uri.path}';
+    final request = await _http.openUrl('GET', _homeserver.resolve(path));
+    request.headers
+      ..set(actorHeader, localpart)
+      ..set(HttpHeaders.authorizationHeader, 'Bearer ${_login.accessToken}');
+    final response = await request.close();
+    final bytes = BytesBuilder(copy: false);
+    await response.forEach(bytes.add);
+    if (response.statusCode != HttpStatus.ok) {
+      throw ActorRequestFailed('GET', path, response.statusCode, '');
+    }
+    return bytes.takeBytes();
   }
 
   static Map<String, Object?> _contentOf(Map<String, Object?> event) =>
