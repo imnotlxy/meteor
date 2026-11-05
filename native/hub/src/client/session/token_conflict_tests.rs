@@ -346,12 +346,19 @@ struct HeldRefresh {
 /// The client then seems to have missed the response, so those are revoked
 /// and it gets new ones, which is how a second refresh invalidates what a
 /// first one returned.
+///
+/// How many refreshes a scenario takes is not fixed: the SDK refreshes on any
+/// 401 that finds no refresh under way, even when the rejected token has been
+/// replaced already, so its own requests can add one. Tests assert what must
+/// hold for any number of them, through [`live_tokens`] and
+/// [`assert_only_the_race_replayed_a_refresh_token`].
 #[derive(Default)]
 struct AuthServer {
     active_access: HashSet<String>,
     used_access: HashSet<String>,
     refresh_tokens: HashMap<String, RefreshToken>,
     issued: u32,
+    redemptions: HashMap<String, u32>,
     rejected: Vec<String>,
     held: HashMap<String, HeldRefresh>,
 }
@@ -386,6 +393,7 @@ impl AuthServer {
             self.refresh_tokens.remove(&next);
         }
         self.issued += 1;
+        *self.redemptions.entry(presented.to_owned()).or_default() += 1;
         let result = issued(self.issued);
         let new_refresh = result.refresh_token.clone()?;
         let token = self.refresh_tokens.get_mut(presented)?;
@@ -579,6 +587,47 @@ fn rejected_tokens(server: &Mutex<AuthServer>) -> Vec<String> {
     rejected
 }
 
+/// The only tokens the server accepts right now: those of its latest refresh.
+fn live_tokens(server: &Mutex<AuthServer>) -> SessionTokens {
+    let server = match server.lock() {
+        Ok(server) => server,
+        Err(error) => panic!("the test server panicked: {error}"),
+    };
+    let live = issued(server.issued);
+    assert_eq!(
+        server.active_access,
+        HashSet::from([live.access_token.clone()])
+    );
+    live
+}
+
+fn refreshes_issued(server: &Mutex<AuthServer>) -> u32 {
+    server.lock().map(|server| server.issued).unwrap_or(0)
+}
+
+/// The suspended main app and the push both redeem `R1`, which is the race
+/// these tests play. Any other token redeemed twice, or any token turned down
+/// other than the revoked `issued(1)`, would be a refresh gone wrong.
+fn assert_only_the_race_replayed_a_refresh_token(server: &Mutex<AuthServer>) {
+    let replayed: Vec<String> = server
+        .lock()
+        .map(|server| {
+            server
+                .redemptions
+                .iter()
+                .filter(|(_, redemptions)| **redemptions > 1)
+                .map(|(token, _)| token.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(replayed, ["R1"]);
+    let rejected = rejected_tokens(server);
+    assert!(
+        rejected.iter().all(|token| token == "issued-refresh-1"),
+        "{rejected:?}"
+    );
+}
+
 /// Runs `work` on a thread and runtime of its own, like a separate process.
 fn spawn_process<T, Work, Working>(work: Work) -> oneshot::Receiver<T>
 where
@@ -660,6 +709,10 @@ async fn whoami(client: &Client) -> Result<(), String> {
 /// One push handled by the notification service extension, which refreshes
 /// `refreshes` times on top of what its request needs. Tells whether it
 /// succeeded and how many clients that took.
+///
+/// The SDK's start-up requests are over before it goes on: one still carrying
+/// a token that a refresh here replaces would refresh once more, and one left
+/// when the process ends could rotate tokens that nothing saves any more.
 fn push_arriving(
     dir: PathBuf,
     holder: &'static str,
@@ -681,6 +734,10 @@ fn push_arriving(
                         started.wait();
                     }
                     whoami(&client).await?;
+                    client
+                        .encryption()
+                        .wait_for_e2ee_initialization_tasks()
+                        .await;
                     for _ in 0..refreshes {
                         client
                             .refresh_access_token()
@@ -750,17 +807,21 @@ async fn revoked_tokens_stored_after_several_refreshes_keep_the_newest_as_fallba
 
     race_main_app_against_push(&server, &dir, 3).await;
     let after_resuming = stored_tokens(&dir);
+    let newest = live_tokens(&server);
     let (pushed, clients) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
     let after_next_push = stored_tokens(&dir);
     let session_file_left = dir.join(SESSION_FILE).exists();
     let _ = std::fs::remove_dir_all(&dir);
 
-    assert_eq!(after_resuming, (Some(issued(1)), Some(issued(5))));
+    assert!(refreshes_issued(&server) >= 5);
+    assert_eq!(after_resuming, (Some(issued(1)), Some(newest.clone())));
     assert_eq!(pushed, Ok(()));
     assert_eq!(clients, 2);
-    assert_eq!(after_next_push, (Some(issued(5)), None));
+    assert_eq!(after_next_push, (Some(newest.clone()), None));
+    assert_eq!(live_tokens(&server), newest);
     assert!(session_file_left);
     assert_eq!(rejected_tokens(&server), ["issued-refresh-1"]);
+    assert_only_the_race_replayed_a_refresh_token(&server);
 }
 
 /// Whichever of two refresh responses lands first, the file must end up
@@ -773,7 +834,8 @@ async fn refresh_responses_landing_in_order(name: &str, main_app_first: bool) {
     let (pushed, _) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
     assert_eq!(pushed, Ok(()));
 
-    let (push_refreshed, resume_push) = hold_refresh(&server, "issued-refresh-2");
+    let refresh_token = live_tokens(&server).refresh_token.unwrap_or_default();
+    let (push_refreshed, resume_push) = hold_refresh(&server, &refresh_token);
     let push = push_arriving(dir.clone(), "push", 1, None);
     signalled(push_refreshed).await;
     if main_app_first {
@@ -790,16 +852,20 @@ async fn refresh_responses_landing_in_order(name: &str, main_app_first: bool) {
         finished(main_app).await;
     }
     let after_both = stored_tokens(&dir);
+    let live = live_tokens(&server);
     let (pushed, _) = finished(push_arriving(dir.clone(), "push", 0, None)).await;
     let _ = std::fs::remove_dir_all(&dir);
 
     let expected = if main_app_first {
-        (Some(issued(3)), Some(issued(1)))
+        (Some(live.clone()), Some(issued(1)))
     } else {
-        (Some(issued(1)), Some(issued(3)))
+        (Some(issued(1)), Some(live.clone()))
     };
+    assert!(refreshes_issued(&server) >= 3);
     assert_eq!(after_both, expected);
     assert_eq!(pushed, Ok(()));
+    assert_eq!(live_tokens(&server), live);
+    assert_only_the_race_replayed_a_refresh_token(&server);
 }
 
 #[tokio::test]
@@ -865,6 +931,7 @@ async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
 async fn pushes_rejected_at_once_share_the_fallback() {
     let (server, dir) = expired_session("concurrent-pushes").await;
     race_main_app_against_push(&server, &dir, 0).await;
+    let fallback = live_tokens(&server);
 
     let started = Arc::new(Barrier::new(2));
     let first = push_arriving(dir.clone(), "push-1", 0, Some(started.clone()));
@@ -876,7 +943,9 @@ async fn pushes_rejected_at_once_share_the_fallback() {
 
     assert_eq!(first, Ok(()));
     assert_eq!(second, Ok(()));
-    assert_eq!(after, (Some(issued(2)), None));
+    assert_eq!(after, (Some(fallback.clone()), None));
+    assert_eq!(live_tokens(&server), fallback);
+    assert_only_the_race_replayed_a_refresh_token(&server);
 }
 
 #[tokio::test]
@@ -949,9 +1018,11 @@ async fn the_main_app_goes_on_with_the_tokens_its_stale_save_replaced() {
     teardown_local_session_at(dir.clone()).await;
     let _ = std::fs::remove_dir_all(&dir);
 
-    assert_eq!(current, Some(issued(3)));
+    assert!(refreshes_issued(&server) >= 3);
+    assert_eq!(current, Some(live_tokens(&server)));
     assert!(session_file_left);
     assert_eq!(rejected_tokens(&server), ["issued-refresh-1"]);
+    assert_only_the_race_replayed_a_refresh_token(&server);
 }
 
 #[tokio::test]
@@ -967,7 +1038,9 @@ async fn the_main_app_adopts_tokens_a_push_recovered() {
     teardown_local_session_at(dir.clone()).await;
     let _ = std::fs::remove_dir_all(&dir);
 
-    assert_eq!(current, Some(issued(3)));
+    assert!(refreshes_issued(&server) >= 3);
+    assert_eq!(current, Some(live_tokens(&server)));
+    assert_only_the_race_replayed_a_refresh_token(&server);
 }
 
 #[tokio::test]
