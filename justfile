@@ -1,5 +1,9 @@
-flatpak_builder := "flatpak-builder --user --install-deps-from=flathub --force-clean"
+flatpak_builder := "flatpak-builder --user --force-clean --disable-updates"
 flatpak_manifest := "flatpak/cc.lxy.meteor.yml"
+
+# Install the Flatpak runtimes and SDK extensions the build needs, once
+flatpak-deps:
+    flatpak install --user flathub org.gnome.Sdk//51 org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08
 
 # Build the Flatpak into flatpak-build without installing it
 flatpak:
@@ -13,6 +17,22 @@ flatpak-install:
 flatpak-bundle:
     {{ flatpak_builder }} --repo=flatpak-repo flatpak-build {{ flatpak_manifest }}
     flatpak build-bundle flatpak-repo meteor.flatpak cc.lxy.meteor
+
+# Download every Flatpak source, so that `just flatpak-offline` needs no network
+flatpak-download:
+    {{ flatpak_builder }} --download-only flatpak-build {{ flatpak_manifest }}
+
+# Build the Flatpak from sources downloaded before, without any network
+flatpak-offline:
+    {{ flatpak_builder }} --disable-download flatpak-build {{ flatpak_manifest }}
+
+# Regenerate flatpak/generated-sources after changing a lock file or the Flutter version on PATH
+flatpak-sources:
+    tool/flatpak_sources.py
+
+# Fail if flatpak/generated-sources no longer matches the lock files or the Flutter SDK on PATH
+flatpak-sources-check:
+    tool/flatpak_sources.py --check
 
 # Regenerate localizations and fail if any message lacks a translation
 l10n:

@@ -1,6 +1,8 @@
 analyzer:
   exclude:
     - build/**
+    - flatpak-build/**
+    - .flatpak-builder/**
     - android/**
     - ios/**
     - web/**

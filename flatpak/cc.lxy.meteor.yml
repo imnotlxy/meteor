@@ -23,25 +23,22 @@ cleanup:
   - '*.la'
 
 modules:
+  # Regenerate the generated sources with `just flatpak-sources`.
+  - generated-sources/flutter-sdk.json
   - name: meteor
     buildsystem: simple
     build-options:
-      # Flutter fetches its engine artifacts and pub packages, and cargo its
-      # crates, during the build.
-      build-args:
-        - --share=network
-      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin:/run/build/meteor/flutter-sdk/bin
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin:/var/lib/flutter/bin
       prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
       env:
         # Build hooks only see a few variables such as HOME, not CARGO_HOME,
-        # so cargo keeps its crates in the build directory through HOME.
+        # so cargo finds its source replacement through HOME.
         HOME: /run/build/meteor
         PUB_CACHE: /run/build/meteor/.pub-cache
     build-commands:
-      # The shallow clone carries no tags, so Flutter would report its version
-      # as 0.0.0-unknown and fail SDK constraints; keep in sync with the source tag.
-      - git -C flutter-sdk tag -f 3.47.8
-      - flutter --suppress-analytics build linux --release
+      - install -Dm644 cargo/config.toml -t .cargo
+      - setup-flutter.sh
+      - flutter --suppress-analytics build linux --release --no-pub
       - cp -r build/linux/*/release/bundle /app/meteor
       - install -d /app/bin
       - ln -s ../meteor/meteor /app/bin/meteor
@@ -61,8 +58,5 @@ modules:
           - meteor.flatpak
           - linux/flutter/ephemeral
           - target
-      - type: git
-        url: https://github.com/flutter/flutter.git
-        tag: 3.47.8
-        commit: 737ba8f885dc774b53b442759999a312c9461e4e
-        dest: flutter-sdk
+      - generated-sources/pub.json
+      - generated-sources/cargo.json

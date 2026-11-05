@@ -160,24 +160,10 @@ void main() {
 
 ## Building the Flatpak
 
-The manifest in `flatpak/` targets the GNOME 51 runtime (freedesktop 26.08). The build needs network access, since Flutter, pub and cargo download their dependencies while building.
+Run these from the repository root with [just](https://github.com/casey/just):
 
-Build and install for the current user with [just](https://github.com/casey/just), then run it:
-
-```sh
-just flatpak-install
-flatpak run cc.lxy.meteor
-```
-
-`just flatpak` builds into `flatpak-build` without installing. Without just, run the `flatpak-builder` commands from the `justfile` directly, e.g.:
-
-```sh
-flatpak-builder --user --install-deps-from=flathub --force-clean --install flatpak-build flatpak/cc.lxy.meteor.yml
-```
-
-To produce a distributable bundle instead, export to a repo and run `flatpak build-bundle`:
-
-```sh
-flatpak-builder --user --install-deps-from=flathub --force-clean --repo=flatpak-repo flatpak-build flatpak/cc.lxy.meteor.yml
-flatpak build-bundle flatpak-repo meteor.flatpak cc.lxy.meteor
-```
+- `just flatpak-deps` installs the runtimes the build needs; run it once.
+- `just flatpak-install` builds and installs Meteor for the current user; then `flatpak run cc.lxy.meteor`.
+- `just flatpak` only builds, and `just flatpak-bundle` packages a single-file `meteor.flatpak`.
+- `just flatpak-download`, then `just flatpak-offline`, builds without any network.
+- `just flatpak-sources` regenerates `flatpak/generated-sources` after a lock file or the Flutter version changes; `flutter test` fails until you do.
