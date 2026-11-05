@@ -1,0 +1,184 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'logging_proxy.dart';
+
+/// A Matrix request the homeserver refused, which no scenario expects.
+class ActorRequestFailed implements Exception {
+  ActorRequestFailed(this.method, this.path, this.status, this.body);
+
+  final String method;
+  final String path;
+  final int status;
+  final String body;
+
+  @override
+  String toString() => '$method $path answered $status: $body';
+}
+
+/// The session a login created, which the app can be seeded with.
+typedef DeviceLogin = ({String userId, String deviceId, String accessToken});
+
+/// Someone other than the app, acting over the Matrix client-server API:
+/// seeds rooms and history, and plays the other side of a conversation.
+class Actor {
+  Actor._(this._homeserver, this.localpart);
+
+  static const _clientApi = '/_matrix/client/v3';
+  static const _longPollMilliseconds = 30000;
+
+  final Uri _homeserver;
+  final String localpart;
+  late final DeviceLogin _login;
+  final HttpClient _http = HttpClient();
+  int _nextTransactionId = 0;
+
+  String get userId => _login.userId;
+
+  static String _password(String localpart) => '$localpart-e2e-password';
+
+  static Future<Actor> register({
+    required Uri homeserver,
+    required String localpart,
+    required String registrationToken,
+  }) async {
+    final actor = Actor._(homeserver, localpart);
+    final session = await actor._beginRegistration();
+    await actor._send('POST', '$_clientApi/register', {
+      'username': localpart,
+      'password': _password(localpart),
+      'inhibit_login': true,
+      'auth': {
+        'type': 'm.login.registration_token',
+        'token': registrationToken,
+        'session': session,
+      },
+    });
+    actor._login = await actor.logInNewDevice();
+    return actor;
+  }
+
+  /// Registration answers its first step with 401 and the session to go on.
+  Future<String> _beginRegistration() async {
+    try {
+      await _send('POST', '$_clientApi/register', {});
+    } on ActorRequestFailed catch (failure) {
+      if (failure.status == HttpStatus.unauthorized) {
+        return (jsonDecode(failure.body) as Map<String, Object?>)['session']
+            as String;
+      }
+      rethrow;
+    }
+    throw StateError('registration needs no token on this homeserver');
+  }
+
+  Future<DeviceLogin> logInNewDevice() async {
+    final login = await _send('POST', '$_clientApi/login', {
+      'type': 'm.login.password',
+      'identifier': {'type': 'm.id.user', 'user': localpart},
+      'password': _password(localpart),
+    });
+    return (
+      userId: login['user_id'] as String,
+      deviceId: login['device_id'] as String,
+      accessToken: login['access_token'] as String,
+    );
+  }
+
+  /// Creates an unencrypted private room and returns its id.
+  Future<String> createRoom(
+    String name, {
+    List<Actor> invite = const [],
+  }) async {
+    final room = await _request('POST', '$_clientApi/createRoom', {
+      'name': name,
+      'preset': 'private_chat',
+      'invite': [for (final actor in invite) actor.userId],
+    });
+    return room['room_id'] as String;
+  }
+
+  Future<void> join(String roomId) =>
+      _request('POST', '$_clientApi/join/${Uri.encodeComponent(roomId)}', {});
+
+  Future<void> sendText(String roomId, String body) => _request(
+    'PUT',
+    '${_roomPath(roomId)}/send/m.room.message/${_nextTransactionId++}',
+    {'msgtype': 'm.text', 'body': body},
+  );
+
+  Future<void> enableEncryption(String roomId) => _request(
+    'PUT',
+    '${_roomPath(roomId)}/state/m.room.encryption/',
+    {'algorithm': 'm.megolm.v1.aes-sha2'},
+  );
+
+  /// Returns once [body] is in the room, woken by the server's long poll
+  /// rather than by asking again and again.
+  Future<void> waitForText(String roomId, String body) async {
+    var since = (await _sync(null, timeoutMilliseconds: 0))['next_batch'];
+    while (!await _roomHasText(roomId, body)) {
+      since = (await _sync(
+        since as String,
+        timeoutMilliseconds: _longPollMilliseconds,
+      ))['next_batch'];
+    }
+  }
+
+  Future<bool> _roomHasText(String roomId, String body) async {
+    final page = await _request(
+      'GET',
+      '${_roomPath(roomId)}/messages?dir=b&limit=100',
+    );
+    return (page['chunk'] as List<Object?>).cast<Map<String, Object?>>().any(
+      (event) => (event['content'] as Map<String, Object?>)['body'] == body,
+    );
+  }
+
+  Future<Map<String, Object?>> _sync(
+    String? since, {
+    required int timeoutMilliseconds,
+  }) => _request(
+    'GET',
+    '$_clientApi/sync?timeout=$timeoutMilliseconds'
+        '${since == null ? '' : '&since=${Uri.encodeQueryComponent(since)}'}',
+  );
+
+  String _roomPath(String roomId) =>
+      '$_clientApi/rooms/${Uri.encodeComponent(roomId)}';
+
+  Future<Map<String, Object?>> _request(
+    String method,
+    String pathAndQuery, [
+    Map<String, Object?>? body,
+  ]) => _send(method, pathAndQuery, body, accessToken: _login.accessToken);
+
+  Future<Map<String, Object?>> _send(
+    String method,
+    String pathAndQuery,
+    Map<String, Object?>? body, {
+    String? accessToken,
+  }) async {
+    final request = await _http.openUrl(
+      method,
+      _homeserver.resolve(pathAndQuery),
+    );
+    request.headers.set(actorHeader, localpart);
+    if (accessToken != null) {
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer $accessToken',
+      );
+    }
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+    }
+    final response = await request.close();
+    final text = await response.transform(utf8.decoder).join();
+    if (response.statusCode != HttpStatus.ok) {
+      throw ActorRequestFailed(method, pathAndQuery, response.statusCode, text);
+    }
+    return jsonDecode(text) as Map<String, Object?>;
+  }
+}

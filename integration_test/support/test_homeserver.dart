@@ -1,0 +1,126 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'actor.dart';
+import 'e2e_environment.dart';
+import 'logging_proxy.dart';
+
+/// A throwaway continuwuity for one scenario file, reachable only through a
+/// [LoggingProxy] on a port of its own.
+///
+/// Another homeserver, such as Synapse for scenarios that need its features,
+/// fits by starting it on a Unix socket in [start] as well; nothing past that
+/// point depends on which server runs.
+class TestHomeserver {
+  TestHomeserver._(this._process, this._proxy, this._logSink);
+
+  static const registrationToken = 'meteor-e2e';
+
+  static Future<TestHomeserver> start() async {
+    final dir = await Directory('${E2eEnvironment.workDir.path}/homeserver')
+        .create();
+    final socket = '${dir.path}/homeserver.sock';
+    final config = File('${dir.path}/continuwuity.toml');
+    await config.writeAsString('''
+[global]
+server_name = "localhost"
+database_path = "${dir.path}/data"
+unix_socket_path = "$socket"
+allow_federation = false
+allow_registration = true
+registration_token = "$registrationToken"
+allow_encryption = true
+allow_announcements_check = false
+force_disable_first_run_mode = true
+new_user_displayname_suffix = ""
+rocksdb_direct_io = false
+log = "warn"
+''');
+
+    final socketAppeared = dir
+        .watch(events: FileSystemEvent.create)
+        .firstWhere((event) => event.path == socket);
+    final process = await Process.start(E2eEnvironment.continuwuityBinary, [
+      '-c',
+      config.path,
+    ]);
+    final logSink = File('${E2eEnvironment.outputDir.path}/homeserver.log')
+        .openWrite();
+    process.stdout.listen(logSink.add);
+    process.stderr.listen(logSink.add);
+
+    try {
+      await Future.any([socketAppeared, process.exitCode]);
+      await _untilServing(process, socket);
+    } catch (_) {
+      process.kill();
+      rethrow;
+    }
+
+    final proxy = await LoggingProxy.start(
+      upstreamSocket: socket,
+      logFile: File('${E2eEnvironment.outputDir.path}/requests.jsonl'),
+    );
+    final homeserver = TestHomeserver._(process, proxy, logSink);
+    // The first account on a new server becomes its admin and gets an admin
+    // room, which must not show up in a scenario's room list.
+    try {
+      await homeserver.register('server-admin');
+    } catch (_) {
+      await homeserver.stop();
+      rethrow;
+    }
+    return homeserver;
+  }
+
+  /// A socket file only shows that the server has bound it, so readiness is
+  /// an answer to a real request. Until the server listens, connecting fails
+  /// at once, and no event marks the moment, so this retries back to back.
+  static Future<void> _untilServing(Process process, String socket) async {
+    int? exitCode;
+    unawaited(process.exitCode.then((code) => exitCode = code));
+    final client = unixSocketClient(socket);
+    try {
+      while (exitCode == null) {
+        try {
+          final request = await client.getUrl(
+            Uri.parse('http://homeserver/_matrix/client/versions'),
+          );
+          final response = await request.close();
+          await response.drain<void>();
+          if (response.statusCode != HttpStatus.ok) {
+            throw StateError('homeserver answered ${response.statusCode}');
+          }
+          return;
+        } on IOException {
+          continue;
+        }
+      }
+      throw StateError('homeserver exited with $exitCode at startup');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  final Process _process;
+  final LoggingProxy _proxy;
+  final IOSink _logSink;
+
+  /// The URL clients connect to.
+  Uri get url => _proxy.url;
+
+  RequestLog get requests => _proxy.log;
+
+  Future<Actor> register(String localpart) => Actor.register(
+    homeserver: url,
+    localpart: localpart,
+    registrationToken: registrationToken,
+  );
+
+  Future<void> stop() async {
+    await _proxy.stop();
+    _process.kill();
+    await _process.exitCode;
+    await _logSink.close();
+  }
+}
