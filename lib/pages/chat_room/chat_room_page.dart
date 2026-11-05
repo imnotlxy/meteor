@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -69,6 +70,7 @@ import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
+import 'package:meteor/services/attachments/voice_recording_merge.dart';
 import 'package:meteor/services/cancellation.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/emoji_preferences.dart';
@@ -158,6 +160,7 @@ part 'message_selection.dart';
 part 'jump_highlight.dart';
 part 'message_spoiler.dart';
 part 'compose_bar.dart';
+part 'compose_voice_recording.dart';
 part 'image_pack_picker.dart';
 part 'thread_summary.dart';
 part 'pinned_messages_banner.dart';
@@ -715,15 +718,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _ownMembership.dispose();
     _typingNotices.stop();
     _pagination.dispose();
-    _audioRecorder.dispose();
-    final pendingVoiceRecording = _pendingVoiceRecording;
-    if (pendingVoiceRecording != null) {
-      _deleteUnqueuedVoiceRecording(pendingVoiceRecording);
-    }
-    final voiceRecordingPath = _voiceRecordingPath;
-    if (voiceRecordingPath != null) {
-      unawaited(_deleteFileIfExists(voiceRecordingPath));
-    }
+    _disposeVoiceRecording();
     EmojiPreferences.instance.recentEmoji.removeListener(
       _refreshEmojiSuggestions,
     );
@@ -1337,8 +1332,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   attachmentFailure: _attachmentFailure,
                   onDismissAttachmentFailure: _dismissAttachmentFailure,
                   sendFailure: _sendFailure,
-                  isRecordingVoice: _isRecordingVoice,
-                  pendingVoiceRecording: _pendingVoiceRecording,
+                  voice: _voiceComposer,
                   replyingToMessage: _replyingToMessage,
                   editingMessage: _editingMessage,
                   hintText: _isThread
@@ -1354,9 +1348,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                   onPasteAttachments: AttachmentTransfer.instance.isSupported
                       ? _pasteAttachments
                       : null,
-                  onStartVoiceRecording: _startVoiceRecording,
-                  onFinishVoiceRecording: _finishVoiceRecording,
-                  onClearPendingVoiceRecording: _clearPendingVoiceRecording,
                   onCreatePoll: _showCreatePollDialog,
                   onOpenImagePacks: _openImagePackPicker,
                   onCancelReply: _cancelReply,

@@ -949,17 +949,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get voiceRecordValueNotRecording => 'Not recording';
 
   @override
-  String get voiceRecordHintStop => 'Activate to stop recording.';
-
-  @override
   String get voiceRecordHintStart =>
       'Press and hold to record, or activate to start recording.';
 
   @override
-  String get voiceRecordTooltipStop => 'Stop recording';
+  String get voiceRecordTooltipStart => 'Record a voice message';
 
   @override
-  String get voiceRecordTooltipHold => 'Hold to record a voice message';
+  String get voiceRecordSlideToCancel => 'Slide to cancel';
+
+  @override
+  String get voiceRecordReleaseToCancel => 'Release to cancel';
+
+  @override
+  String get voiceRecordSlideUpToLock => 'Slide up to lock';
+
+  @override
+  String get voiceRecordCancel => 'Cancel recording';
+
+  @override
+  String get voiceRecordPause => 'Pause recording';
+
+  @override
+  String get voiceRecordResume => 'Continue recording';
 
   @override
   String get attachmentSendOriginal => 'Send original';
@@ -1107,6 +1119,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatRoomRecordingTooShort => 'Recording was too short.';
+
+  @override
+  String get chatRoomContinueRecordingFailed =>
+      'Could not add to the recording';
 
   @override
   String get chatRoomSendRecordingFailed => 'Failed to send recording';

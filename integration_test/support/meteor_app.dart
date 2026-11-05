@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, PointerEvent, kSecondaryButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
-import 'package:flutter/widgets.dart' show Navigator, Size, SizedBox, Widget;
+import 'package:flutter/widgets.dart'
+    show Navigator, Offset, Size, SizedBox, Widget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show FilledButton, ListTile, TextFormField;
@@ -32,6 +34,7 @@ class MeteorApp {
   final WidgetTester _tester;
   final Stopwatch _deadline;
   final SemanticsHandle _semantics;
+  int _lastFinger = 100;
 
   /// By user ID, for reaching into a seeded account from outside the app.
   final Map<String, Directory> _accountDirs;
@@ -150,6 +153,40 @@ class MeteorApp {
   Future<void> tap(Finder finder) async {
     await waitFor(finder.hitTestable());
     await _tester.tap(finder);
+    await _tester.pump();
+  }
+
+  /// Clicks [finder] with the mouse, for what tells it from a touch.
+  Future<void> click(Finder finder) async {
+    await waitFor(finder.hitTestable());
+    await _tester.tap(finder, kind: PointerDeviceKind.mouse);
+    await _tester.pump();
+  }
+
+  /// Puts a finger on [finder] and keeps it there until [release].
+  Future<TestPointer> press(Finder finder) async {
+    await waitFor(finder.hitTestable());
+    final finger = TestPointer(++_lastFinger);
+    await _touch(finger.down(_tester.getCenter(finder)));
+    return finger;
+  }
+
+  /// Slides [finger] by [offset].
+  Future<void> slide(TestPointer finger, Offset offset) =>
+      _touch(finger.move(finger.location! + offset));
+
+  Future<void> release(TestPointer finger) => _touch(finger.up());
+
+  /// Comes in the way the window's events do, because the binding marks the
+  /// test's own touches with a crosshair, which would end up in [shot].
+  Future<void> _touch(PointerEvent event) async {
+    final binding = _tester.binding;
+    binding.shouldPropagateDevicePointerEvents = true;
+    binding.handlePointerEventForSource(
+      event,
+      source: TestBindingEventSource.device,
+    );
+    binding.shouldPropagateDevicePointerEvents = false;
     await _tester.pump();
   }
 

@@ -13,6 +13,7 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/playback_problem.dart';
 
+import '../../support/fake_audio.dart';
 import '../../support/fake_timeline.dart';
 
 const _roomId = '!room:localhost';
@@ -124,131 +125,11 @@ class _MediaCacheNative extends MeteorNative {
   }
 }
 
-class _FakeAudioPlatform extends JustAudioPlatform {
-  final players = <_FakeAudioPlayer>[];
-  final unplayable = <String>{};
-
-  @override
-  Future<AudioPlayerPlatform> init(InitRequest request) async {
-    final player = _FakeAudioPlayer(request.id, this);
-    players.add(player);
-    return player;
-  }
-
-  @override
-  Future<DisposePlayerResponse> disposePlayer(
-    DisposePlayerRequest request,
-  ) async => DisposePlayerResponse();
-
-  @override
-  Future<DisposeAllPlayersResponse> disposeAllPlayers(
-    DisposeAllPlayersRequest request,
-  ) async => DisposeAllPlayersResponse();
-}
-
-class _FakeAudioPlayer extends AudioPlayerPlatform {
-  static const length = Duration(seconds: 4);
-
-  final _FakeAudioPlatform platform;
-  final _events = StreamController<PlaybackEventMessage>.broadcast();
-  String? loadedUri;
-  Duration position = Duration.zero;
-
-  _FakeAudioPlayer(super.id, this.platform);
-
-  void _emit(ProcessingStateMessage state) {
-    _events.add(
-      PlaybackEventMessage(
-        processingState: state,
-        updateTime: DateTime.now(),
-        updatePosition: position,
-        bufferedPosition: length,
-        duration: length,
-        icyMetadata: null,
-        currentIndex: 0,
-        androidAudioSessionId: null,
-      ),
-    );
-  }
-
-  /// Reports [elapsed] more of playback, as the platform does while playing.
-  void advance(Duration elapsed) {
-    position += elapsed;
-    _emit(ProcessingStateMessage.ready);
-  }
-
-  void finish() {
-    position = length;
-    _emit(ProcessingStateMessage.completed);
-  }
-
-  @override
-  Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
-
-  @override
-  Future<LoadResponse> load(LoadRequest request) async {
-    final message = request.audioSourceMessage;
-    final source =
-        (message is ConcatenatingAudioSourceMessage
-                ? message.children.single
-                : message)
-            as UriAudioSourceMessage;
-    loadedUri = source.uri;
-    if (platform.unplayable.contains(Uri.parse(source.uri).path)) {
-      throw PlatformException(code: 'abort', message: 'cannot play');
-    }
-    position = Duration.zero;
-    _emit(ProcessingStateMessage.ready);
-    return LoadResponse(duration: length);
-  }
-
-  @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
-
-  @override
-  Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
-
-  @override
-  Future<SeekResponse> seek(SeekRequest request) async {
-    position = request.position ?? Duration.zero;
-    _emit(ProcessingStateMessage.ready);
-    return SeekResponse();
-  }
-
-  @override
-  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async =>
-      SetVolumeResponse();
-
-  @override
-  Future<SetSpeedResponse> setSpeed(SetSpeedRequest request) async =>
-      SetSpeedResponse();
-
-  @override
-  Future<SetLoopModeResponse> setLoopMode(SetLoopModeRequest request) async =>
-      SetLoopModeResponse();
-
-  @override
-  Future<SetShuffleModeResponse> setShuffleMode(
-    SetShuffleModeRequest request,
-  ) async => SetShuffleModeResponse();
-
-  @override
-  Future<SetShuffleOrderResponse> setShuffleOrder(
-    SetShuffleOrderRequest request,
-  ) async => SetShuffleOrderResponse();
-
-  @override
-  Future<DisposeResponse> dispose(DisposeRequest request) async {
-    await _events.close();
-    return DisposeResponse();
-  }
-}
-
 void main() {
-  late _FakeAudioPlatform audio;
+  late FakeAudioPlatform audio;
 
   setUpAll(() {
-    audio = _FakeAudioPlatform();
+    audio = FakeAudioPlatform();
     JustAudioPlatform.instance = audio;
     // just_audio asks audio_session for its configuration under test.
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -272,7 +153,7 @@ void main() {
     MeteorNative.instanceForTesting = null;
   });
 
-  _FakeAudioPlayer activePlayer() => audio.players.last;
+  FakeAudioPlayer activePlayer() => audio.players.last;
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 30; i++) {

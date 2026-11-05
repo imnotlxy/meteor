@@ -8,8 +8,7 @@ class _ComposeBar extends StatelessWidget {
   final _AttachmentFailure? attachmentFailure;
   final VoidCallback onDismissAttachmentFailure;
   final String? sendFailure;
-  final bool isRecordingVoice;
-  final _PendingVoiceRecording? pendingVoiceRecording;
+  final _VoiceComposer voice;
   final ChatMessage? replyingToMessage;
   final ChatMessage? editingMessage;
   final String hintText;
@@ -28,9 +27,6 @@ class _ComposeBar extends StatelessWidget {
   final Future<void> Function() onRecordVideo;
   final Future<void> Function() onPickFile;
   final Future<bool> Function()? onPasteAttachments;
-  final Future<void> Function() onStartVoiceRecording;
-  final Future<void> Function({bool discard}) onFinishVoiceRecording;
-  final VoidCallback onClearPendingVoiceRecording;
   final Future<void> Function() onCreatePoll;
   final VoidCallback onOpenImagePacks;
   final VoidCallback onCancelReply;
@@ -47,8 +43,7 @@ class _ComposeBar extends StatelessWidget {
     required this.attachmentFailure,
     required this.onDismissAttachmentFailure,
     required this.sendFailure,
-    required this.isRecordingVoice,
-    required this.pendingVoiceRecording,
+    required this.voice,
     required this.replyingToMessage,
     required this.editingMessage,
     required this.hintText,
@@ -67,9 +62,6 @@ class _ComposeBar extends StatelessWidget {
     required this.onRecordVideo,
     required this.onPickFile,
     required this.onPasteAttachments,
-    required this.onStartVoiceRecording,
-    required this.onFinishVoiceRecording,
-    required this.onClearPendingVoiceRecording,
     required this.onCreatePoll,
     required this.onOpenImagePacks,
     required this.onCancelReply,
@@ -168,8 +160,7 @@ class _ComposeBar extends StatelessWidget {
                   _AttachmentButton(
                     isPreparingAttachments: isPreparingAttachments,
                     isEditing: editingMessage != null,
-                    hasVoiceRecordingState:
-                        isRecordingVoice || pendingVoiceRecording != null,
+                    hasVoiceRecordingState: voice.isBusy,
                     onPickMedia: onPickMedia,
                     onCaptureMedia: onCaptureMedia,
                     onTakePhoto: onTakePhoto,
@@ -183,8 +174,7 @@ class _ComposeBar extends StatelessWidget {
                       textController: textController,
                       focusNode: focusNode,
                       undoController: undoController,
-                      isRecordingVoice: isRecordingVoice,
-                      pendingVoiceRecording: pendingVoiceRecording,
+                      voice: voice,
                       isEditing: editingMessage != null,
                       isEditingAttachment:
                           editingMessage?.hasAttachment ?? false,
@@ -193,10 +183,6 @@ class _ComposeBar extends StatelessWidget {
                       onFormatAction: onFormatAction,
                       onSend: onSend,
                       onPasteAttachments: onPasteAttachments,
-                      onStartVoiceRecording: onStartVoiceRecording,
-                      onFinishVoiceRecording: onFinishVoiceRecording,
-                      onClearPendingVoiceRecording:
-                          onClearPendingVoiceRecording,
                       onOpenImagePacks: onOpenImagePacks,
                     ),
                   ),
@@ -604,8 +590,7 @@ class _ComposeInputField extends StatelessWidget {
   final FormattingTextEditingController textController;
   final FocusNode focusNode;
   final UndoHistoryController undoController;
-  final bool isRecordingVoice;
-  final _PendingVoiceRecording? pendingVoiceRecording;
+  final _VoiceComposer voice;
   final bool isEditing;
   final bool isEditingAttachment;
   final String hintText;
@@ -613,17 +598,13 @@ class _ComposeInputField extends StatelessWidget {
   final ValueChanged<FormatAction> onFormatAction;
   final VoidCallback onSend;
   final Future<bool> Function()? onPasteAttachments;
-  final Future<void> Function() onStartVoiceRecording;
-  final Future<void> Function({bool discard}) onFinishVoiceRecording;
-  final VoidCallback onClearPendingVoiceRecording;
   final VoidCallback onOpenImagePacks;
 
   const _ComposeInputField({
     required this.textController,
     required this.focusNode,
     required this.undoController,
-    required this.isRecordingVoice,
-    required this.pendingVoiceRecording,
+    required this.voice,
     required this.isEditing,
     required this.isEditingAttachment,
     required this.hintText,
@@ -631,9 +612,6 @@ class _ComposeInputField extends StatelessWidget {
     required this.onFormatAction,
     required this.onSend,
     required this.onPasteAttachments,
-    required this.onStartVoiceRecording,
-    required this.onFinishVoiceRecording,
-    required this.onClearPendingVoiceRecording,
     required this.onOpenImagePacks,
   });
 
@@ -641,66 +619,97 @@ class _ComposeInputField extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    final pendingRecording = pendingVoiceRecording;
-    final isTyping = !isRecordingVoice && pendingRecording == null;
+    final pendingRecording = voice.pending;
+    final isTyping = !voice.isBusy;
+    final l10n = context.l10n;
 
-    return Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(28),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeOutCubic,
-              child: isRecordingVoice
-                  ? _RecordingVoicePanel(
-                      key: const ValueKey('recording'),
-                      chatFontScale: chatFontScale,
-                    )
-                  : pendingRecording != null
-                  ? _PendingVoiceRecordingPlayer(
-                      key: ValueKey(pendingRecording.path),
-                      recording: pendingRecording,
-                      onClear: onClearPendingVoiceRecording,
-                    )
-                  : _MessageTextField(
-                      key: const ValueKey('text'),
-                      textController: textController,
-                      focusNode: focusNode,
-                      undoController: undoController,
-                      isEditing: isEditing,
-                      hintText: hintText,
-                      chatFontScale: chatFontScale,
-                      onFormatAction: onFormatAction,
-                      onPasteAttachments: isEditing ? null : onPasteAttachments,
-                    ),
+    return _VoiceRecordingKeys(
+      isActive: voice.isLocked || pendingRecording != null,
+      onCancel: voice.isLocked
+          ? () => unawaited(voice.onFinish(discard: true))
+          : voice.onClearPending,
+      onSend: onSend,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (voice.isLocked)
+              IconButton(
+                tooltip: l10n.voiceRecordCancel,
+                onPressed: () => unawaited(voice.onFinish(discard: true)),
+                icon: const Icon(Icons.delete_outline_rounded),
+                color: colorScheme.onSurfaceVariant,
+              ),
+            Expanded(
+              // The other children of the row come and go around it.
+              key: const ValueKey('composerContent'),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeOutCubic,
+                child: voice.isRecording
+                    ? _RecordingVoicePanel(
+                        key: const ValueKey('recording'),
+                        voice: voice,
+                        chatFontScale: chatFontScale,
+                      )
+                    : pendingRecording != null
+                    ? _PendingVoiceRecordingPlayer(
+                        key: ValueKey(pendingRecording.path),
+                        recording: pendingRecording,
+                        onClear: voice.onClearPending,
+                      )
+                    : _MessageTextField(
+                        key: const ValueKey('text'),
+                        textController: textController,
+                        focusNode: focusNode,
+                        undoController: undoController,
+                        isEditing: isEditing,
+                        hintText: hintText,
+                        chatFontScale: chatFontScale,
+                        onFormatAction: onFormatAction,
+                        onPasteAttachments: isEditing
+                            ? null
+                            : onPasteAttachments,
+                      ),
+              ),
             ),
-          ),
-          if (isTyping)
-            IconButton(
-              tooltip: context.l10n.composeStickersAndEmoji,
-              onPressed: onOpenImagePacks,
-              icon: const Icon(Icons.emoji_emotions_outlined),
-              color: colorScheme.onSurfaceVariant,
+            if (isTyping)
+              IconButton(
+                tooltip: context.l10n.composeStickersAndEmoji,
+                onPressed: onOpenImagePacks,
+                icon: const Icon(Icons.emoji_emotions_outlined),
+                color: colorScheme.onSurfaceVariant,
+              ),
+            if (voice.isLocked)
+              IconButton(
+                tooltip: l10n.voiceRecordPause,
+                onPressed: () => unawaited(voice.onFinish()),
+                icon: const Icon(Icons.pause_rounded),
+                color: colorScheme.onSurfaceVariant,
+              ),
+            if (pendingRecording != null)
+              IconButton(
+                tooltip: l10n.voiceRecordResume,
+                onPressed: voice.onResume,
+                icon: const Icon(Icons.mic_none_rounded),
+                color: colorScheme.onSurfaceVariant,
+              ),
+            _ComposeActionButton(
+              isEditing: isEditing,
+              isEditingAttachment: isEditingAttachment,
+              voice: voice,
+              textController: textController,
+              onSend: onSend,
             ),
-          _ComposeActionButton(
-            isEditing: isEditing,
-            isEditingAttachment: isEditingAttachment,
-            isRecordingVoice: isRecordingVoice,
-            hasPendingVoiceRecording: pendingRecording != null,
-            textController: textController,
-            onSend: onSend,
-            onStartVoiceRecording: onStartVoiceRecording,
-            onFinishVoiceRecording: onFinishVoiceRecording,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -769,42 +778,6 @@ class _MessageTextField extends StatelessWidget {
   }
 }
 
-class _RecordingVoicePanel extends StatelessWidget {
-  final double chatFontScale;
-
-  const _RecordingVoicePanel({super.key, required this.chatFontScale});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      child: Row(
-        children: [
-          Icon(Icons.fiber_manual_record_rounded, color: colorScheme.error),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              context.l10n.composeRecording,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: _scaledChatTextStyleOrNull(
-                Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: colorScheme.onSurface,
-                  fontWeight: FontWeight.w600,
-                  height: 1.3,
-                ),
-                chatFontScale,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _PendingVoiceRecordingPlayer extends StatefulWidget {
   final _PendingVoiceRecording recording;
   final VoidCallback onClear;
@@ -825,7 +798,7 @@ class _PendingVoiceRecordingPlayerState
   static _MessageAudioPlaybackController get _playback =>
       _MessageAudioPlaybackController.instance;
 
-  String get _playbackKey => 'pending-voice|${widget.recording.path}';
+  String get _playbackKey => _pendingVoicePlaybackKey(widget.recording.path);
 
   Future<void> _togglePlayback() {
     return _playback.playFile(
@@ -1130,22 +1103,16 @@ class _ComposeActionButton extends StatelessWidget {
 
   /// An attachment's caption may be edited down to nothing.
   final bool isEditingAttachment;
-  final bool isRecordingVoice;
-  final bool hasPendingVoiceRecording;
+  final _VoiceComposer voice;
   final TextEditingController textController;
   final VoidCallback onSend;
-  final Future<void> Function() onStartVoiceRecording;
-  final Future<void> Function({bool discard}) onFinishVoiceRecording;
 
   const _ComposeActionButton({
     required this.isEditing,
     required this.isEditingAttachment,
-    required this.isRecordingVoice,
-    required this.hasPendingVoiceRecording,
+    required this.voice,
     required this.textController,
     required this.onSend,
-    required this.onStartVoiceRecording,
-    required this.onFinishVoiceRecording,
   });
 
   @override
@@ -1155,7 +1122,10 @@ class _ComposeActionButton extends StatelessWidget {
       builder: (context, value, _) {
         final hasText = value.text.trim().isNotEmpty;
         final canSend =
-            hasText || hasPendingVoiceRecording || isEditingAttachment;
+            hasText ||
+            voice.pending != null ||
+            voice.isLocked ||
+            isEditingAttachment;
         if (canSend || isEditing) {
           return _SendMessageButton(
             canSend: canSend,
@@ -1165,149 +1135,15 @@ class _ComposeActionButton extends StatelessWidget {
         }
 
         return _VoiceRecordButton(
-          isRecordingVoice: isRecordingVoice,
-          onStartVoiceRecording: onStartVoiceRecording,
-          onFinishVoiceRecording: onFinishVoiceRecording,
+          isHolding: voice.stage == _VoiceRecordingStage.holding,
+          slide: voice.slide,
+          onStart: voice.onStart,
+          onFinish: voice.onFinish,
+          onLock: voice.onLock,
         );
       },
     );
   }
-}
-
-/// Records a voice message while pressed and held. Keyboard and assistive
-/// technology users activate it instead to toggle recording on and off.
-class _VoiceRecordButton extends StatefulWidget {
-  final bool isRecordingVoice;
-  final Future<void> Function() onStartVoiceRecording;
-  final Future<void> Function({bool discard}) onFinishVoiceRecording;
-
-  const _VoiceRecordButton({
-    required this.isRecordingVoice,
-    required this.onStartVoiceRecording,
-    required this.onFinishVoiceRecording,
-  });
-
-  @override
-  State<_VoiceRecordButton> createState() => _VoiceRecordButtonState();
-}
-
-class _VoiceRecordButtonState extends State<_VoiceRecordButton> {
-  bool _showFocusHighlight = false;
-
-  late final Map<Type, Action<Intent>> _activationActions = {
-    ActivateIntent: CallbackAction<ActivateIntent>(
-      onInvoke: (_) => _toggleRecording(),
-    ),
-    ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
-      onInvoke: (_) => _toggleRecording(),
-    ),
-  };
-
-  void _startRecording() {
-    unawaited(HapticFeedback.mediumImpact());
-    unawaited(widget.onStartVoiceRecording());
-  }
-
-  void _finishRecording() {
-    unawaited(HapticFeedback.lightImpact());
-    unawaited(widget.onFinishVoiceRecording());
-  }
-
-  void _discardRecording() {
-    unawaited(HapticFeedback.selectionClick());
-    unawaited(widget.onFinishVoiceRecording(discard: true));
-  }
-
-  void _toggleRecording() {
-    if (widget.isRecordingVoice) {
-      _finishRecording();
-      return;
-    }
-    _startRecording();
-  }
-
-  void _onShowFocusHighlight(bool showFocusHighlight) {
-    setState(() {
-      _showFocusHighlight = showFocusHighlight;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final isRecordingVoice = widget.isRecordingVoice;
-    final l10n = context.l10n;
-
-    return Padding(
-      padding: const EdgeInsets.only(right: 2),
-      child: Semantics(
-        button: true,
-        enabled: true,
-        label: l10n.voiceRecordLabel,
-        value: isRecordingVoice
-            ? l10n.voiceRecordValueRecording
-            : l10n.voiceRecordValueNotRecording,
-        hint: isRecordingVoice
-            ? l10n.voiceRecordHintStop
-            : l10n.voiceRecordHintStart,
-        onTap: _toggleRecording,
-        child: FocusableActionDetector(
-          actions: _activationActions,
-          mouseCursor: SystemMouseCursors.click,
-          onShowFocusHighlight: _onShowFocusHighlight,
-          child: Tooltip(
-            message: isRecordingVoice
-                ? l10n.voiceRecordTooltipStop
-                : l10n.voiceRecordTooltipHold,
-            // Long-press tooltips would steal the press-and-hold gesture.
-            triggerMode: TooltipTriggerMode.manual,
-            excludeFromSemantics: true,
-            child: GestureDetector(
-              excludeFromSemantics: true,
-              onTapDown: (_) => _startRecording(),
-              onTapUp: (_) => _finishRecording(),
-              onTapCancel: _discardRecording,
-              child: ExcludeSemantics(
-                child: IconButton(
-                  onPressed: null,
-                  icon: Icon(
-                    isRecordingVoice
-                        ? Icons.stop_rounded
-                        : Icons.mic_none_rounded,
-                  ),
-                  style: IconButton.styleFrom(
-                    backgroundColor: isRecordingVoice
-                        ? colorScheme.errorContainer
-                        : Colors.transparent,
-                    disabledForegroundColor: isRecordingVoice
-                        ? colorScheme.onErrorContainer
-                        : colorScheme.onSurfaceVariant,
-                    minimumSize: const Size(40, 40),
-                    side: _showFocusHighlight
-                        ? BorderSide(color: colorScheme.primary, width: 2)
-                        : null,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-@visibleForTesting
-Widget voiceRecordButtonForTesting({
-  required bool isRecordingVoice,
-  required Future<void> Function() onStartVoiceRecording,
-  required Future<void> Function({bool discard}) onFinishVoiceRecording,
-}) {
-  return _VoiceRecordButton(
-    isRecordingVoice: isRecordingVoice,
-    onStartVoiceRecording: onStartVoiceRecording,
-    onFinishVoiceRecording: onFinishVoiceRecording,
-  );
 }
 
 class _SendMessageButton extends StatelessWidget {

@@ -1563,29 +1563,53 @@ abstract class AppLocalizations {
   /// **'Not recording'**
   String get voiceRecordValueNotRecording;
 
-  /// Accessibility hint of the voice record button while recording.
-  ///
-  /// In en, this message translates to:
-  /// **'Activate to stop recording.'**
-  String get voiceRecordHintStop;
-
   /// Accessibility hint of the voice record button while idle.
   ///
   /// In en, this message translates to:
   /// **'Press and hold to record, or activate to start recording.'**
   String get voiceRecordHintStart;
 
-  /// No description provided for @voiceRecordTooltipStop.
+  /// No description provided for @voiceRecordTooltipStart.
   ///
   /// In en, this message translates to:
-  /// **'Stop recording'**
-  String get voiceRecordTooltipStop;
+  /// **'Record a voice message'**
+  String get voiceRecordTooltipStart;
 
-  /// No description provided for @voiceRecordTooltipHold.
+  /// No description provided for @voiceRecordSlideToCancel.
   ///
   /// In en, this message translates to:
-  /// **'Hold to record a voice message'**
-  String get voiceRecordTooltipHold;
+  /// **'Slide to cancel'**
+  String get voiceRecordSlideToCancel;
+
+  /// No description provided for @voiceRecordReleaseToCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Release to cancel'**
+  String get voiceRecordReleaseToCancel;
+
+  /// No description provided for @voiceRecordSlideUpToLock.
+  ///
+  /// In en, this message translates to:
+  /// **'Slide up to lock'**
+  String get voiceRecordSlideUpToLock;
+
+  /// No description provided for @voiceRecordCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel recording'**
+  String get voiceRecordCancel;
+
+  /// No description provided for @voiceRecordPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause recording'**
+  String get voiceRecordPause;
+
+  /// No description provided for @voiceRecordResume.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue recording'**
+  String get voiceRecordResume;
 
   /// Switch in the attachment preview that sends images as they are instead of compressing them
   ///
@@ -1832,6 +1856,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Recording was too short.'**
   String get chatRoomRecordingTooShort;
+
+  /// No description provided for @chatRoomContinueRecordingFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not add to the recording'**
+  String get chatRoomContinueRecordingFailed;
 
   /// No description provided for @chatRoomSendRecordingFailed.
   ///

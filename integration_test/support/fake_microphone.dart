@@ -1,0 +1,53 @@
+import 'dart:io';
+
+// The capture command is the one seam of the Linux recorder, and it is not
+// exported.
+// ignore_for_file: implementation_imports
+import 'package:record_linux/record_linux.dart';
+import 'package:record_linux/src/capture_pipeline.dart';
+import 'package:record_linux/src/linux_recorder.dart';
+import 'package:record_platform_interface/record_platform_interface.dart';
+
+/// A microphone for a session that has no sound server: a tone in real time,
+/// in place of parecord. Encoding and the file on disk stay the real
+/// recorder's, so what gets sent is what a user's recording would be.
+class FakeMicrophone {
+  static final _progressLine = RegExp(r'^out_time_us=(\d+)$', multiLine: true);
+
+  final Directory _reports;
+
+  FakeMicrophone._(this._reports);
+
+  /// How much sound the app has been given, over all its recordings so far.
+  /// The clock on screen starts before the first sound arrives, by as long
+  /// as the capture process takes to come up.
+  double get capturedSeconds {
+    final microseconds = _reports.listSync().whereType<File>().fold(0, (
+      total,
+      report,
+    ) {
+      final last = _progressLine
+          .allMatches(report.readAsStringSync())
+          .lastOrNull;
+      return total + (last == null ? 0 : int.parse(last[1]!));
+    });
+    return microseconds / Duration.microsecondsPerSecond;
+  }
+}
+
+Future<FakeMicrophone> installFakeMicrophone() async {
+  final directory = await Directory.systemTemp.createTemp('microphone');
+  final reports = await Directory('${directory.path}/reports').create();
+  final capture = File('${directory.path}/parecord');
+  await capture.writeAsString(
+    '#!/bin/sh\n'
+    'exec ffmpeg -v quiet -progress ${reports.path}/\$\$ -stats_period 0.1 '
+    '-re -f lavfi -i sine=frequency=440 -f s16le -ar 48000 -ac 1 -\n',
+  );
+  await Process.run('chmod', ['+x', capture.path]);
+  RecordPlatform.instance = RecordLinux(
+    newRecorder: () =>
+        LinuxRecorder(pipeline: CapturePipeline(parecordBin: capture.path)),
+  );
+  return FakeMicrophone._(reports);
+}

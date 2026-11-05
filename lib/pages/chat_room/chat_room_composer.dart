@@ -843,6 +843,11 @@ mixin _ChatRoomComposer on State<ChatRoomPage>, _ChatRoomVoiceRecording {
       return;
     }
 
+    if (_voiceRecordingStage == _VoiceRecordingStage.locked) {
+      unawaited(_finishAndSendVoiceRecording());
+      return;
+    }
+
     if (_pendingVoiceRecording != null) {
       unawaited(_sendPendingVoiceRecording());
       return;

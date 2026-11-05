@@ -721,16 +721,17 @@
   "@voiceRecordValueNotRecording": {
     "description": "Accessibility value of the voice record button while idle."
   },
-  "voiceRecordHintStop": "Activate to stop recording.",
-  "@voiceRecordHintStop": {
-    "description": "Accessibility hint of the voice record button while recording."
-  },
   "voiceRecordHintStart": "Press and hold to record, or activate to start recording.",
   "@voiceRecordHintStart": {
     "description": "Accessibility hint of the voice record button while idle."
   },
-  "voiceRecordTooltipStop": "Stop recording",
-  "voiceRecordTooltipHold": "Hold to record a voice message",
+  "voiceRecordTooltipStart": "Record a voice message",
+  "voiceRecordSlideToCancel": "Slide to cancel",
+  "voiceRecordReleaseToCancel": "Release to cancel",
+  "voiceRecordSlideUpToLock": "Slide up to lock",
+  "voiceRecordCancel": "Cancel recording",
+  "voiceRecordPause": "Pause recording",
+  "voiceRecordResume": "Continue recording",
   "attachmentSendOriginal": "Send original",
   "@attachmentSendOriginal": {
     "description": "Switch in the attachment preview that sends images as they are instead of compressing them"
@@ -844,6 +845,7 @@
   "chatRoomMicrophonePermissionRequired": "Microphone permission is required to record audio.",
   "chatRoomStartRecordingFailed": "Failed to start recording",
   "chatRoomRecordingTooShort": "Recording was too short.",
+  "chatRoomContinueRecordingFailed": "Could not add to the recording",
   "chatRoomSendRecordingFailed": "Failed to send recording",
   "chatRoomSendMessageFailed": "Failed to send message",
   "chatRoomEditMessageFailed": "Failed to edit message",

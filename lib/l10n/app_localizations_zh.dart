@@ -949,17 +949,29 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceRecordValueNotRecording => 'Not recording';
 
   @override
-  String get voiceRecordHintStop => 'Activate to stop recording.';
-
-  @override
   String get voiceRecordHintStart =>
       'Press and hold to record, or activate to start recording.';
 
   @override
-  String get voiceRecordTooltipStop => 'Stop recording';
+  String get voiceRecordTooltipStart => 'Record a voice message';
 
   @override
-  String get voiceRecordTooltipHold => 'Hold to record a voice message';
+  String get voiceRecordSlideToCancel => 'Slide to cancel';
+
+  @override
+  String get voiceRecordReleaseToCancel => 'Release to cancel';
+
+  @override
+  String get voiceRecordSlideUpToLock => 'Slide up to lock';
+
+  @override
+  String get voiceRecordCancel => 'Cancel recording';
+
+  @override
+  String get voiceRecordPause => 'Pause recording';
+
+  @override
+  String get voiceRecordResume => 'Continue recording';
 
   @override
   String get attachmentSendOriginal => 'Send original';
@@ -1107,6 +1119,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chatRoomRecordingTooShort => 'Recording was too short.';
+
+  @override
+  String get chatRoomContinueRecordingFailed =>
+      'Could not add to the recording';
 
   @override
   String get chatRoomSendRecordingFailed => 'Failed to send recording';
@@ -6664,16 +6680,28 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get voiceRecordValueNotRecording => '未在录音';
 
   @override
-  String get voiceRecordHintStop => '激活以停止录音。';
-
-  @override
   String get voiceRecordHintStart => '按住即可录音，或激活以开始录音。';
 
   @override
-  String get voiceRecordTooltipStop => '停止录音';
+  String get voiceRecordTooltipStart => '录制语音消息';
 
   @override
-  String get voiceRecordTooltipHold => '按住录制语音消息';
+  String get voiceRecordSlideToCancel => '左滑取消';
+
+  @override
+  String get voiceRecordReleaseToCancel => '松手取消';
+
+  @override
+  String get voiceRecordSlideUpToLock => '上滑锁定';
+
+  @override
+  String get voiceRecordCancel => '取消录音';
+
+  @override
+  String get voiceRecordPause => '暂停录音';
+
+  @override
+  String get voiceRecordResume => '继续录音';
 
   @override
   String get attachmentSendOriginal => '发送原图';
@@ -6814,6 +6842,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get chatRoomRecordingTooShort => '录音时间太短。';
+
+  @override
+  String get chatRoomContinueRecordingFailed => '无法接续录音';
 
   @override
   String get chatRoomSendRecordingFailed => '录音发送失败';
