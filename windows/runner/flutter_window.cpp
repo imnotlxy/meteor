@@ -30,6 +30,7 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   system_links_.Attach(flutter_controller_->engine()->messenger());
+  taskbar_badge_.Attach(flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -48,6 +49,7 @@ bool FlutterWindow::OnCreate() {
 void FlutterWindow::OnDestroy() {
   single_instance_.Retract();
   system_links_.Detach();
+  taskbar_badge_.Detach();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -59,6 +61,8 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  taskbar_badge_.OnWindowMessage(message);
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

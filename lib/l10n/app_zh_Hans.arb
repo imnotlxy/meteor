@@ -865,6 +865,7 @@
   "notificationChannelName": "消息",
   "notificationChannelDescription": "新的聊天消息",
   "notificationOpenAction": "打开",
+  "appBadgeDescription": "{count} 条未读消息",
   "messageReadBy": "{count} 人已读",
   "messageAddedToStickers": "已添加到你的贴纸",
   "messageAddToStickersFailed": "无法添加到你的贴纸",

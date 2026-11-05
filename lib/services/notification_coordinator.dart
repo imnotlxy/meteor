@@ -4,12 +4,13 @@ import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/services/darwin_platform.dart';
+import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_text.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/unread_badge.dart';
 
 /// Tracks room summary updates and shows local notifications for new messages.
 ///
@@ -22,11 +23,18 @@ class NotificationCoordinator {
     required this._settings,
     required this._taps,
     NotificationService? notificationService,
-  }) : _notifications = notificationService ?? NotificationService.instance;
+    AppIconBadge? appIconBadge,
+  }) : _notifications = notificationService ?? NotificationService.instance,
+       _appIconBadge = appIconBadge ?? AppIconBadge.forPlatform();
 
   final AppSettingsController _settings;
   final NotificationTapRouter _taps;
   final NotificationService _notifications;
+  final AppIconBadge _appIconBadge;
+  late final UnreadBadge _unreadBadge = UnreadBadge(
+    icon: _appIconBadge,
+    localizations: () => _l10n,
+  );
 
   final Map<String, _RoomNotificationSnapshot> _snapshots = {};
   final Set<String> _pendingReadRoomIds = <String>{};
@@ -40,6 +48,10 @@ class NotificationCoordinator {
   bool _isAuthenticated = false;
   bool _baselineReady = false;
   bool _started = false;
+
+  /// Moves on when the session ends, so a room list requested during it is
+  /// not taken for the next account's: without a client the answer is empty.
+  int _session = 0;
 
   bool get isAuthenticated => _isAuthenticated;
   String? get activeRoomId => _activeRoomId;
@@ -64,10 +76,12 @@ class NotificationCoordinator {
     _started = false;
     _settings.removeListener(_applyNotificationLanguage);
     _isAuthenticated = false;
+    _session++;
     _baselineReady = false;
     _activeRoomId = null;
     _snapshots.clear();
     _pendingReadRoomIds.clear();
+    _unreadBadge.clear();
     NotificationAvatarLoader.instance.clear();
     // Taken synchronously so a start() during the awaits below keeps the
     // subscriptions it makes.
@@ -92,12 +106,13 @@ class NotificationCoordinator {
     }
     _isAuthenticated = authenticated;
     if (!authenticated) {
+      _session++;
       _baselineReady = false;
       _activeRoomId = null;
       _snapshots.clear();
       _pendingReadRoomIds.clear();
       unawaited(_notifications.cancelAll());
-      unawaited(DarwinPlatform.setBadgeCount(0));
+      _unreadBadge.clear();
       return;
     }
 
@@ -118,11 +133,39 @@ class NotificationCoordinator {
 
   void _applyNotificationLanguage() {
     unawaited(_notifications.setLocalizations(_l10n));
+    _unreadBadge.refreshDescription();
   }
 
   void setLifecycle(AppLifecycleState state) {
+    final cameBack =
+        state == AppLifecycleState.resumed &&
+        _lifecycle != AppLifecycleState.resumed;
     _lifecycle = state;
+    if (cameBack && _isAuthenticated && _appIconBadge.isSetByPushes) {
+      unawaited(_reclaimBadge());
+    }
   }
+
+  /// Takes the icon back from the pushes that set it while the app was away.
+  /// Asks for the room list because sync sends none when nothing has changed.
+  Future<void> _reclaimBadge() async {
+    _unreadBadge.distrustIcon();
+    final session = _session;
+    final List<RoomSummary> rooms;
+    try {
+      rooms = await Hub.roomList();
+    } on HubException {
+      // Sync's next room list does the same.
+      return;
+    }
+    if (session == _session && _unreadBadge.awaitsRooms) {
+      _unreadBadge.setRooms(rooms.where(_isListed));
+    }
+  }
+
+  /// A room the user followed to its new version is hidden from the room
+  /// list, so it neither counts towards the badge nor keeps notifications.
+  bool _isListed(RoomSummary room) => !room.isOutdatedVersion;
 
   void setActiveRoom(String? roomId) {
     _activeRoomId = roomId;
@@ -143,20 +186,9 @@ class NotificationCoordinator {
       return;
     }
 
-    // A room the user followed to its new version is hidden from the room
-    // list, so it neither counts towards the badge nor keeps notifications.
-    final rooms = allRooms
-        .where((room) => !room.isOutdatedVersion)
-        .toList(growable: false);
+    final rooms = allRooms.where(_isListed).toList(growable: false);
 
-    // Keep the app icon badge equal to the server-side unread notification
-    // count that pushes carry, so reading a room while the app is open
-    // clears what the push set.
-    unawaited(
-      DarwinPlatform.setBadgeCount(
-        rooms.fold(0, (total, room) => total + room.unreadCount),
-      ),
-    );
+    _unreadBadge.setRooms(rooms);
 
     final nextSnapshots = <String, _RoomNotificationSnapshot>{};
     for (final room in rooms) {
@@ -186,6 +218,7 @@ class NotificationCoordinator {
   void _forgetRoom(String roomId) {
     _snapshots.remove(roomId);
     _pendingReadRoomIds.remove(roomId);
+    _unreadBadge.forgetRoom(roomId);
     NotificationAvatarLoader.instance.forgetRoom(roomId);
     unawaited(_notifications.cancelRoom(roomId));
   }
@@ -199,6 +232,8 @@ class NotificationCoordinator {
       _forgetRoom(room.id);
       return;
     }
+
+    _unreadBadge.updateRoom(room);
 
     if (!_baselineReady) {
       _snapshots[room.id] = _snapshotFromRoom(room);

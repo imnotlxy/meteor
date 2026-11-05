@@ -2049,6 +2049,15 @@
   "@notificationOpenAction": {
     "description": "Default action of a desktop notification, opening its room."
   },
+  "appBadgeDescription": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
+  "@appBadgeDescription": {
+    "description": "What the number on the app's taskbar icon means, read out by screen readers.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "messageReadBy": "Read by {count}",
   "@messageReadBy": {
     "description": "Title of the sheet listing who has read a message.",

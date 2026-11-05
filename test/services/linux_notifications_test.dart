@@ -288,7 +288,13 @@ void main() {
     test('uses a server that starts later', () async {
       await show(_roomA);
 
+      final started = client.nameOwnerChanged.firstWhere(
+        (change) => change.name == 'org.freedesktop.Notifications',
+      );
+      await client.getId();
       final server = await startServer();
+      await started;
+      await pumpEventQueue();
       await show(_roomA);
       await delivered(() => server.click(server.received.single.id));
 

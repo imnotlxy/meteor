@@ -10,6 +10,7 @@
 
 #include "single_instance.h"
 #include "system_links.h"
+#include "taskbar_badge.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -41,6 +42,8 @@ class FlutterWindow : public Win32Window {
   SingleInstance& single_instance_;
 
   SystemLinks system_links_;
+
+  TaskbarBadge taskbar_badge_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

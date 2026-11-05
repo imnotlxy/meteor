@@ -3202,6 +3202,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notificationOpenAction => 'Open';
 
   @override
+  String appBadgeDescription(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unread messages',
+      one: '1 unread message',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String messageReadBy(int count) {
     return 'Read by $count';
   }
@@ -8830,6 +8841,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get notificationOpenAction => '打开';
+
+  @override
+  String appBadgeDescription(int count) {
+    return '$count 条未读消息';
+  }
 
   @override
   String messageReadBy(int count) {

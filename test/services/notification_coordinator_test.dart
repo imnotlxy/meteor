@@ -7,6 +7,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_avatar.dart';
@@ -16,6 +17,18 @@ import 'package:meteor/services/notification_tap_router.dart';
 
 import '../support/fake_native.dart';
 import '../support/fake_notification_server.dart';
+
+class _FakeAppIconBadge implements AppIconBadge {
+  final List<int> counts = [];
+
+  @override
+  bool isSetByPushes = false;
+
+  @override
+  Future<void> show(int count, {required String description}) async {
+    counts.add(count);
+  }
+}
 
 class _ShownMessage {
   const _ShownMessage({required this.body, required this.isMention});
@@ -172,6 +185,7 @@ void main() {
   late AppSettingsController settings;
   late FakeNative native;
   late _FakeNotificationService notifications;
+  late _FakeAppIconBadge badge;
   late NotificationCoordinator coordinator;
 
   setUp(() async {
@@ -180,10 +194,12 @@ void main() {
     native = FakeNative();
     MeteorNative.instanceForTesting = native;
     notifications = _FakeNotificationService();
+    badge = _FakeAppIconBadge();
     coordinator = NotificationCoordinator(
       settings: settings,
       taps: NotificationTapRouter(),
       notificationService: notifications,
+      appIconBadge: badge,
     );
     await coordinator.start();
     coordinator
@@ -204,6 +220,183 @@ void main() {
     native.emit('room_summary', room);
     await pumpEventQueue();
   }
+
+  group('app icon badge', () {
+    const other = '!other:localhost';
+
+    Future<void> listRooms(List<Map<String, Object?>> rooms) async {
+      native.emit('room_list', rooms);
+      await pumpEventQueue();
+    }
+
+    test('adds up the rooms of the room list', () async {
+      await listRooms([
+        _room(unread: 2, mentions: 0),
+        _room(id: other, unread: 3, mentions: 0),
+      ]);
+      expect(badge.counts.last, 5);
+    });
+
+    test('follows a single room, which sends no room list', () async {
+      await listRooms([
+        _room(unread: 2, mentions: 0),
+        _room(id: other, unread: 3, mentions: 0),
+      ]);
+      await receive(_room(unread: 0, mentions: 0));
+      expect(badge.counts.last, 3);
+    });
+
+    test('leaves out a room the user moved on from', () async {
+      await listRooms([
+        _room(unread: 2, mentions: 0),
+        _room(id: other, unread: 3, mentions: 0),
+      ]);
+      await receive({
+        ..._room(id: other, unread: 3, mentions: 0),
+        'isOutdatedVersion': true,
+      });
+      expect(badge.counts.last, 2);
+    });
+
+    test('a room that stays the same sends nothing', () async {
+      await listRooms([_room(unread: 2, mentions: 0)]);
+      final sent = badge.counts.length;
+      await listRooms([_room(unread: 2, mentions: 0, body: 'edited')]);
+      await receive(_room(unread: 2, mentions: 0, body: 'edited again'));
+      expect(badge.counts, hasLength(sent));
+    });
+
+    test('switching accounts clears it and starts from the next one', () async {
+      await listRooms([_room(unread: 2, mentions: 0)]);
+
+      coordinator.setAuthenticated(false);
+      expect(badge.counts.last, 0);
+
+      // The new account's first summary is not its total.
+      coordinator.setAuthenticated(true);
+      await receive(_room(id: other, unread: 1, mentions: 0));
+      expect(badge.counts.last, 0);
+
+      await listRooms([_room(id: other, unread: 1, mentions: 0)]);
+      expect(badge.counts.last, 1);
+      await receive(_room(id: other, unread: 4, mentions: 0));
+      expect(badge.counts.last, 4);
+    });
+
+    group('after pushes may have set it', () {
+      Future<void> comeBack() async {
+        coordinator
+          ..setLifecycle(AppLifecycleState.paused)
+          ..setLifecycle(AppLifecycleState.resumed);
+        await pumpEventQueue();
+      }
+
+      setUp(() {
+        coordinator.setLifecycle(AppLifecycleState.resumed);
+        badge
+          ..isSetByPushes = true
+          ..counts.clear();
+        native.responses['room_list'] = [_room(unread: 2, mentions: 0)];
+      });
+
+      test('coming back restores the count, even an unchanged one', () async {
+        await listRooms([_room(unread: 2, mentions: 0)]);
+        await comeBack();
+        expect(badge.counts, [2, 2]);
+      });
+
+      test('coming back asks for the rooms, as sync may send none', () async {
+        await listRooms([_room(unread: 2, mentions: 0)]);
+        native.responses['room_list'] = [
+          _room(unread: 2, mentions: 0),
+          _room(id: other, unread: 3, mentions: 0),
+          _room(id: '!old:localhost', unread: 9, mentions: 0)
+            ..['isOutdatedVersion'] = true,
+        ];
+        await comeBack();
+        expect(badge.counts.last, 5);
+      });
+
+      test('a room alone does not overwrite it before the list', () async {
+        await listRooms([
+          _room(unread: 2, mentions: 0),
+          _room(id: other, unread: 3, mentions: 0),
+        ]);
+        final gate = native.gates['room_list'] = Completer<void>();
+        await comeBack();
+        await receive(_room(unread: 0, mentions: 0));
+        expect(badge.counts, [5]);
+        gate.complete();
+        await pumpEventQueue();
+        expect(badge.counts, [5, 2]);
+      });
+
+      test('a pushed room list beats the older answer', () async {
+        await listRooms([_room(unread: 2, mentions: 0)]);
+        final gate = native.gates['room_list'] = Completer<void>();
+        await comeBack();
+        await listRooms([_room(unread: 7, mentions: 0)]);
+        gate.complete();
+        await pumpEventQueue();
+        expect(badge.counts, [2, 7]);
+      });
+
+      test('an answer does not outlive the account it was for', () async {
+        await listRooms([_room(unread: 2, mentions: 0)]);
+        final gate = native.gates['room_list'] = Completer<void>();
+        await comeBack();
+        coordinator
+          ..setAuthenticated(false)
+          ..setAuthenticated(true);
+        gate.complete();
+        await pumpEventQueue();
+        expect(badge.counts, [2, 0]);
+
+        await listRooms([_room(id: other, unread: 1, mentions: 0)]);
+        expect(badge.counts.last, 1);
+      });
+
+      test('a failed request leaves it to the next room list', () async {
+        await listRooms([_room(unread: 2, mentions: 0)]);
+        native.responses['room_list'] = FakeNative.notFaked;
+        await comeBack();
+        expect(badge.counts, [2]);
+        await listRooms([_room(unread: 2, mentions: 0)]);
+        expect(badge.counts, [2, 2]);
+      });
+
+      test('nothing is asked for while signed out', () async {
+        coordinator.setAuthenticated(false);
+        await comeBack();
+        expect(native.commandNames, isNot(contains('room_list')));
+      });
+
+      test('staying in the foreground asks for nothing', () async {
+        await listRooms([_room(unread: 2, mentions: 0)]);
+        coordinator.setLifecycle(AppLifecycleState.resumed);
+        await pumpEventQueue();
+        expect(native.commandNames, isNot(contains('room_list')));
+      });
+    });
+
+    test('a badge only the app sets is not sent again on return', () async {
+      await listRooms([_room(unread: 2, mentions: 0)]);
+      coordinator
+        ..setLifecycle(AppLifecycleState.paused)
+        ..setLifecycle(AppLifecycleState.resumed);
+      await pumpEventQueue();
+      expect(native.commandNames, isNot(contains('room_list')));
+      expect(badge.counts, [0, 2]);
+    });
+
+    test('updates of a stopped session do not bring it back', () async {
+      await listRooms([_room(unread: 2, mentions: 0)]);
+      coordinator.setAuthenticated(false);
+      await listRooms([_room(unread: 2, mentions: 0)]);
+      await receive(_room(unread: 3, mentions: 0));
+      expect(badge.counts.last, 0);
+    });
+  });
 
   group('room notification modes', () {
     Map<String, Object?> plain(String mode, {String id = '!room:localhost'}) =>

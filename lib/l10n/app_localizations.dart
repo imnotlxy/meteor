@@ -5301,6 +5301,12 @@ abstract class AppLocalizations {
   /// **'Open'**
   String get notificationOpenAction;
 
+  /// What the number on the app's taskbar icon means, read out by screen readers.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 unread message} other{{count} unread messages}}'**
+  String appBadgeDescription(int count);
+
   /// Title of the sheet listing who has read a message.
   ///
   /// In en, this message translates to:

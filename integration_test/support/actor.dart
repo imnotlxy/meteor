@@ -112,11 +112,22 @@ class Actor {
       _request('POST', '$_clientApi/join/${Uri.encodeComponent(roomId)}', {});
 
   /// Returns the id of the sent event.
-  Future<String> sendText(String roomId, String body) async {
+  Future<String> sendText(
+    String roomId,
+    String body, {
+    List<Actor> mentioning = const [],
+  }) async {
     final sent = await _request(
       'PUT',
       '${_roomPath(roomId)}/send/m.room.message/${_nextTransactionId++}',
-      {'msgtype': 'm.text', 'body': body},
+      {
+        'msgtype': 'm.text',
+        'body': body,
+        if (mentioning.isNotEmpty)
+          'm.mentions': {
+            'user_ids': [for (final actor in mentioning) actor.userId],
+          },
+      },
     );
     return sent['event_id'] as String;
   }
@@ -157,6 +168,28 @@ class Actor {
     'PUT',
     '${_roomPath(roomId)}/state/m.room.encryption/',
     {'algorithm': 'm.megolm.v1.aes-sha2'},
+  );
+
+  /// Mutes [roomId], the push rule behind the app's "mute" room mode.
+  Future<void> muteRoom(String roomId) => _request(
+    'PUT',
+    '$_clientApi/pushrules/global/override/${Uri.encodeComponent(roomId)}',
+    {
+      'actions': ['dont_notify'],
+      'conditions': [
+        {'kind': 'event_match', 'key': 'room_id', 'pattern': roomId},
+      ],
+    },
+  );
+
+  /// Lets only mentions in [roomId] notify, the push rule behind the app's
+  /// "mentions only" room mode.
+  Future<void> notifyMentionsOnlyIn(String roomId) => _request(
+    'PUT',
+    '$_clientApi/pushrules/global/room/${Uri.encodeComponent(roomId)}',
+    {
+      'actions': ['dont_notify'],
+    },
   );
 
   /// Publishes [content] as this user's account data of the given [type].

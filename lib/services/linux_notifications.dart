@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dbus/dbus.dart';
+import 'package:meteor/services/linux_session_bus.dart';
 import 'package:meteor/services/notification_avatar.dart';
 
 /// Desktop notifications over `org.freedesktop.Notifications`, one per room.
@@ -59,7 +60,7 @@ class LinuxNotifications {
 
   /// [onOpened] receives the room of a notification the user clicked.
   Future<void> start({required void Function(String roomId) onOpened}) async {
-    try {
+    await tolerateMissingSessionBus(() async {
       final client = _connect();
       // A signal subscription connects in the background, where a failure
       // could not be caught, so the connection has to be made here first.
@@ -72,16 +73,7 @@ class LinuxNotifications {
         name: _serverName,
         path: DBusObjectPath(_serverPath),
       );
-    } on IOException {
-      return;
-    } on DBusMethodResponseException {
-      return;
-    } on FormatException {
-      return;
-    } on String {
-      // How the dbus package reports an address it cannot connect to.
-      return;
-    }
+    });
   }
 
   void _subscribe(DBusClient client, void Function(String roomId) onOpened) {
