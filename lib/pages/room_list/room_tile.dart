@@ -27,8 +27,9 @@ const roomTileShape = RoundedRectangleBorder(
 /// A list tile widget that displays a summary of a Matrix room.
 ///
 /// It shows the room avatar, name, last message, timestamp, and unread indicators.
-/// Supports a context menu for pinning, marking two-person rooms as direct
-/// messages, muting, marking as unread, and leaving rooms.
+/// Supports a context menu for pinning, filing into custom folders, marking
+/// two-person rooms as direct messages, muting, marking as unread, and
+/// leaving rooms.
 class RoomTile extends StatelessWidget {
   final RoomSummary room;
   final VoidCallback onPinToggle;
@@ -44,6 +45,9 @@ class RoomTile extends StatelessWidget {
   /// Toggles the manual unread mark; null hides the action, e.g. for the
   /// room that is open right now.
   final VoidCallback? onMarkUnreadToggle;
+
+  /// Picks the custom folders the room is in.
+  final VoidCallback? onEditFolders;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
@@ -68,6 +72,7 @@ class RoomTile extends StatelessWidget {
     this.onReportRoom,
     this.onMuteToggle,
     this.onMarkUnreadToggle,
+    this.onEditFolders,
     this.isInviteActionPending = false,
     this.isLeaveRoomPending = false,
     this.isPinActionPending = false,
@@ -122,6 +127,8 @@ class RoomTile extends StatelessWidget {
     return ContextMenuRegion(
       onPinToggle: onPinToggle,
       onDirectToggle: room.canToggleDirect ? onDirectToggle : null,
+      onEditFolders: onEditFolders,
+      isInFolder: room.folders.isNotEmpty,
       onLeaveRoom: onLeaveRoom,
       onReportRoom: onReportRoom,
       isPinned: room.isPinned,
@@ -254,9 +261,14 @@ class ContextMenuRegion extends StatelessWidget {
   final VoidCallback? onReportRoom;
   final VoidCallback? onMuteToggle;
   final VoidCallback? onMarkUnreadToggle;
+  final VoidCallback? onEditFolders;
   final bool isPinned;
   final bool isDirect;
   final bool isMarkedUnread;
+
+  /// Whether the room is in a custom folder already, so the menu offers to
+  /// change its folders rather than to add it to one.
+  final bool isInFolder;
 
   /// Whether the room notifies less than for every message, so the menu
   /// offers to unmute it.
@@ -281,10 +293,12 @@ class ContextMenuRegion extends StatelessWidget {
     this.onReportRoom,
     this.onMuteToggle,
     this.onMarkUnreadToggle,
+    this.onEditFolders,
     required this.isPinned,
     this.isDirect = false,
     this.isMuted = false,
     this.isMarkedUnread = false,
+    this.isInFolder = false,
     required this.isPinActionPending,
     this.isDirectActionPending = false,
     this.isMuteActionPending = false,
@@ -337,6 +351,14 @@ class ContextMenuRegion extends StatelessWidget {
           icon: isPinned ? Icons.push_pin : Icons.push_pin_outlined,
           label: _pinMenuLabel(l10n),
         ),
+        if (onEditFolders != null)
+          PopDialogMenuItem<String>(
+            value: 'folders',
+            icon: Icons.drive_file_move_outline,
+            label: isInFolder
+                ? l10n.roomTileChangeFolders
+                : l10n.roomTileAddToFolder,
+          ),
         if (onDirectToggle != null)
           PopDialogMenuItem<String>(
             value: 'direct',
@@ -390,6 +412,8 @@ class ContextMenuRegion extends StatelessWidget {
       switch (value) {
         case 'pin':
           onPinToggle();
+        case 'folders':
+          onEditFolders?.call();
         case 'direct':
           onDirectToggle?.call();
         case 'mute':

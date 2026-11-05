@@ -155,6 +155,7 @@ Map<String, Object?> _room({
     'isOutdatedVersion': isOutdatedVersion,
     'directUserId': null,
     'aliases': <String>[],
+    'folders': <String>[],
     'heroNames': <String>[],
     'notificationMode': notificationMode,
   };

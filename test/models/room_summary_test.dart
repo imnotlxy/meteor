@@ -26,6 +26,7 @@ void main() {
     'isOutdatedVersion': false,
     'directUserId': null,
     'aliases': <String>[],
+    'folders': <String>[],
     'heroNames': <String>[],
     'draftPreview': draftPreview,
     'notificationMode': notificationMode,

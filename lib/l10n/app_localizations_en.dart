@@ -4458,6 +4458,86 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roomListFilterEmptyHint => 'Clear the filter to see all chats.';
 
   @override
+  String get roomListFolderEmpty => 'No chats in this folder';
+
+  @override
+  String get roomListFolderSaveFailed => 'Failed to update folders';
+
+  @override
+  String get roomListFolderDeleteFailed => 'Failed to delete folder';
+
+  @override
+  String get roomFoldersTitle => 'Folders';
+
+  @override
+  String roomFoldersMessage(String roomName) {
+    return 'Choose the folders $roomName appears in.';
+  }
+
+  @override
+  String get roomFoldersIntro =>
+      'Folders group your chats into filters above the list. They are saved to your account, so other Matrix apps can show them too.';
+
+  @override
+  String get roomFolderNew => 'New folder';
+
+  @override
+  String get roomFolderEdit => 'Edit folder';
+
+  @override
+  String get roomFolderDelete => 'Delete folder';
+
+  @override
+  String get roomFolderOptions => 'Folder options';
+
+  @override
+  String get roomFolderAdd => 'Add';
+
+  @override
+  String get roomFolderNameLabel => 'Name';
+
+  @override
+  String get roomFolderNameHint => 'e.g. Work';
+
+  @override
+  String get roomFolderNameTooLong => 'This name is too long';
+
+  @override
+  String get roomFolderNameTaken => 'A folder with this name already exists';
+
+  @override
+  String get roomFolderChats => 'Chats';
+
+  @override
+  String roomFolderSelectedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count selected',
+      one: '1 selected',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get roomFolderPickChatsHint => 'Pick at least one chat';
+
+  @override
+  String roomFolderDeleteTitle(String name) {
+    return 'Delete “$name”?';
+  }
+
+  @override
+  String get roomFolderDeleteMessage =>
+      'The chats stay in your list. The folder is also removed from other Matrix apps that show it.';
+
+  @override
+  String get roomTileAddToFolder => 'Add to folder';
+
+  @override
+  String get roomTileChangeFolders => 'Change folders';
+
+  @override
   String get roomTileMarkUnread => 'Mark as unread';
 
   @override

@@ -7077,6 +7077,138 @@ abstract class AppLocalizations {
   /// **'Clear the filter to see all chats.'**
   String get roomListFilterEmptyHint;
 
+  /// No description provided for @roomListFolderEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No chats in this folder'**
+  String get roomListFolderEmpty;
+
+  /// No description provided for @roomListFolderSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update folders'**
+  String get roomListFolderSaveFailed;
+
+  /// No description provided for @roomListFolderDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to delete folder'**
+  String get roomListFolderDeleteFailed;
+
+  /// Title of the dialog that picks the custom folders, kept as room tags, a room is in.
+  ///
+  /// In en, this message translates to:
+  /// **'Folders'**
+  String get roomFoldersTitle;
+
+  /// No description provided for @roomFoldersMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the folders {roomName} appears in.'**
+  String roomFoldersMessage(String roomName);
+
+  /// Shown in the folders dialog while the user has no folders yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Folders group your chats into filters above the list. They are saved to your account, so other Matrix apps can show them too.'**
+  String get roomFoldersIntro;
+
+  /// Chip and action that start a new custom folder of chats.
+  ///
+  /// In en, this message translates to:
+  /// **'New folder'**
+  String get roomFolderNew;
+
+  /// No description provided for @roomFolderEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit folder'**
+  String get roomFolderEdit;
+
+  /// No description provided for @roomFolderDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete folder'**
+  String get roomFolderDelete;
+
+  /// Tooltip of the dropdown icon on a selected folder chip.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder options'**
+  String get roomFolderOptions;
+
+  /// Tooltip of the button that adds the typed folder name.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get roomFolderAdd;
+
+  /// Label of the folder name field.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get roomFolderNameLabel;
+
+  /// Example folder name shown in the empty name field.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. Work'**
+  String get roomFolderNameHint;
+
+  /// No description provided for @roomFolderNameTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'This name is too long'**
+  String get roomFolderNameTooLong;
+
+  /// No description provided for @roomFolderNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'A folder with this name already exists'**
+  String get roomFolderNameTaken;
+
+  /// Header over the chats to put in a folder.
+  ///
+  /// In en, this message translates to:
+  /// **'Chats'**
+  String get roomFolderChats;
+
+  /// How many chats are picked for a folder.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 selected} other{{count} selected}}'**
+  String roomFolderSelectedCount(int count);
+
+  /// Shown while no chat is picked for a folder, which only exists while it holds one.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick at least one chat'**
+  String get roomFolderPickChatsHint;
+
+  /// No description provided for @roomFolderDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete “{name}”?'**
+  String roomFolderDeleteTitle(String name);
+
+  /// No description provided for @roomFolderDeleteMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The chats stay in your list. The folder is also removed from other Matrix apps that show it.'**
+  String get roomFolderDeleteMessage;
+
+  /// Room list context menu action that puts the room in custom folders.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to folder'**
+  String get roomTileAddToFolder;
+
+  /// Room list context menu action for a room that is in a custom folder already.
+  ///
+  /// In en, this message translates to:
+  /// **'Change folders'**
+  String get roomTileChangeFolders;
+
   /// Room list context menu action that flags a read room as unread without changing its unread count.
   ///
   /// In en, this message translates to:

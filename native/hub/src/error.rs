@@ -67,12 +67,14 @@ pub enum ErrorCode {
     IncorrectPassword,
     /// A login signed in to an account the app is already signed in to.
     AccountExists,
+    /// Another room folder already goes by the name a save asked for.
+    FolderExists,
     Unknown,
 }
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -85,6 +87,7 @@ impl ErrorCode {
         Self::Invalid,
         Self::IncorrectPassword,
         Self::AccountExists,
+        Self::FolderExists,
         Self::Unknown,
     ];
 
@@ -765,6 +768,7 @@ mod tests {
                 "invalid",
                 "incorrectPassword",
                 "accountExists",
+                "folderExists",
                 "unknown",
             ]
         );

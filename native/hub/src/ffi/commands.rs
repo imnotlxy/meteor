@@ -129,6 +129,31 @@ pub(super) fn dispatch<'a>(
             let a: SetRoomFavouriteOrdersArgs = parse(args)?;
             client::set_room_favourite_orders(&a.orders).await.unit()
         }),
+        "set_room_folders" => Box::pin(async move {
+            let a: SetRoomFoldersArgs = parse(args)?;
+            client::set_room_folders(&a.room_id, &a.added, &a.removed)
+                .await
+                .unit()
+        }),
+        "save_room_folder" => Box::pin(async move {
+            let a: SaveRoomFolderArgs = parse(args)?;
+            client::save_room_folder(
+                a.previous_name.as_deref(),
+                &a.name,
+                &a.added_room_ids,
+                &a.removed_room_ids,
+            )
+            .await
+            .unit()
+        }),
+        "interrupted_room_folder_save" => Box::pin(async move {
+            let a: InterruptedRoomFolderSaveArgs = parse(args)?;
+            CommandOutput::json(&client::interrupted_room_folder_save(&a.previous_name).await?)
+        }),
+        "delete_room_folder" => Box::pin(async move {
+            let a: DeleteRoomFolderArgs = parse(args)?;
+            client::delete_room_folder(&a.name).await.unit()
+        }),
         "set_room_notification_mode" => Box::pin(async move {
             let a: SetRoomNotificationModeArgs = parse(args)?;
             client::set_room_notification_mode(&a.room_id, a.mode)
@@ -1600,6 +1625,35 @@ struct AccountAvatarArgs {
 struct SetRoomPinnedArgs {
     room_id: String,
     is_pinned: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRoomFoldersArgs {
+    room_id: String,
+    added: Vec<String>,
+    removed: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveRoomFolderArgs {
+    previous_name: Option<String>,
+    name: String,
+    added_room_ids: Vec<String>,
+    removed_room_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InterruptedRoomFolderSaveArgs {
+    previous_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteRoomFolderArgs {
+    name: String,
 }
 
 #[derive(Deserialize)]

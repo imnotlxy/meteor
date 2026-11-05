@@ -30,6 +30,7 @@ Map<String, Object?> _summary(
   'isMarkedUnread': false,
   'isOutdatedVersion': false,
   'aliases': <String>[],
+  'folders': <String>[],
   'heroNames': <String>[],
   'notificationMode': 'allMessages',
 };

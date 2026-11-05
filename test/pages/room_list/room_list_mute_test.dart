@@ -28,6 +28,7 @@ Map<String, Object?> _room(String notificationMode) => {
   'isMarkedUnread': false,
   'isOutdatedVersion': false,
   'aliases': <String>[],
+  'folders': <String>[],
   'heroNames': <String>[],
   'notificationMode': notificationMode,
 };

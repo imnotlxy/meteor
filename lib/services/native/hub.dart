@@ -12,6 +12,7 @@ import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/models/image_pack.dart';
+import 'package:meteor/models/interrupted_room_folder_save.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/login_types.dart';
@@ -207,6 +208,51 @@ abstract final class Hub {
             {'roomId': roomId, 'order': order},
         ],
       });
+
+  /// Puts the room in the custom folders [added] and takes it out of
+  /// [removed], kept as its `u.*` tags. Its other folders stay.
+  static Future<void> setRoomFolders(
+    String roomId, {
+    required List<String> added,
+    required List<String> removed,
+  }) => _call('set_room_folders', {
+    'roomId': roomId,
+    'added': added,
+    'removed': removed,
+  });
+
+  /// Creates folder [name], or edits folder [previousName], renaming it to
+  /// [name] on every room it is on, even those the user was not offered:
+  /// [addedRoomIds] go in and [removedRoomIds] go out, the rest stay. Fails
+  /// with [HubErrorCode.folderExists] when another folder has the name.
+  static Future<void> saveRoomFolder({
+    String? previousName,
+    required String name,
+    required List<String> addedRoomIds,
+    required List<String> removedRoomIds,
+  }) => _call('save_room_folder', {
+    'previousName': previousName,
+    'name': name,
+    'addedRoomIds': addedRoomIds,
+    'removedRoomIds': removedRoomIds,
+  });
+
+  /// What is left of a rename of folder [previousName] that stopped part way
+  /// in this session, or null when there is none. Saving it finishes the
+  /// rename.
+  static Future<InterruptedRoomFolderSave?> interruptedRoomFolderSave(
+    String previousName,
+  ) async {
+    final result = await _run('interrupted_room_folder_save', {
+      'previousName': previousName,
+    });
+    final json = result.value as JsonMap?;
+    return json == null ? null : InterruptedRoomFolderSave.fromJson(json);
+  }
+
+  /// Takes folder [name] off every room. The rooms themselves stay.
+  static Future<void> deleteRoomFolder(String name) =>
+      _call('delete_room_folder', {'name': name});
 
   static Future<void> setRoomNotificationMode(
     String roomId,
@@ -1966,6 +2012,7 @@ enum HubErrorCode {
   invalid,
   incorrectPassword,
   accountExists,
+  folderExists,
   unknown;
 
   static HubErrorCode fromWire(String? name) => HubErrorCode.values.firstWhere(

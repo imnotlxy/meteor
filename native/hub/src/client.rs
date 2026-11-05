@@ -62,6 +62,9 @@ pub use rooms::discovery::{
     lookup_room_address, own_membership, retract_knock, search_direct_chat_users,
 };
 pub use rooms::favourite_orders::set_room_favourite_orders;
+pub use rooms::folders::{
+    delete_room_folder, interrupted_room_folder_save, save_room_folder, set_room_folders,
+};
 pub use rooms::knock_requests::{
     accept_knock_request, decline_knock_request, mark_knock_requests_seen, room_knock_requests,
 };

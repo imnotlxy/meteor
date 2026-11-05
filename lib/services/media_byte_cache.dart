@@ -297,6 +297,7 @@ class MediaByteCache {
     HubErrorCode.forbidden ||
     HubErrorCode.incorrectPassword ||
     HubErrorCode.accountExists ||
+    HubErrorCode.folderExists ||
     HubErrorCode.sessionEnded ||
     HubErrorCode.notFound ||
     HubErrorCode.tooLarge ||

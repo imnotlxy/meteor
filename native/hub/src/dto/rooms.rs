@@ -22,6 +22,8 @@ pub struct RoomSummaryData {
     pub is_pinned: bool,
     /// The `order` of the room's `m.favourite` tag, if it has one.
     pub favourite_order: Option<f64>,
+    /// The custom folders the room is in: its `u.*` tags without the prefix.
+    pub folders: Vec<String>,
     pub is_direct: bool,
     pub is_space: bool,
     pub active_members_count: u32,
@@ -62,6 +64,16 @@ pub struct RoomSummaryData {
 pub struct FavouriteOrderData {
     pub room_id: String,
     pub order: f64,
+}
+
+/// What is left of a folder rename that stopped part way: the name it was
+/// heading for and the rooms it did not get to add or remove.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptedRoomFolderSaveData {
+    pub name: String,
+    pub added_room_ids: Vec<String>,
+    pub removed_room_ids: Vec<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]

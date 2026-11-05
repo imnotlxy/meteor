@@ -21,6 +21,9 @@ class RoomSummary {
   /// The `order` of the room's `m.favourite` tag: where it goes among the
   /// favourites, between 0 and 1. Null for favourites without one.
   final double? favouriteOrder;
+
+  /// The custom folders the room is in, named after its `u.*` tags.
+  final List<String> folders;
   final bool isDirect;
   final bool isSpace;
   final int activeMembersCount;
@@ -72,6 +75,7 @@ class RoomSummary {
     this.isEncrypted = false,
     this.isPinned = false,
     this.favouriteOrder,
+    this.folders = const [],
     this.isDirect = false,
     this.isSpace = false,
     this.activeMembersCount = 0,
@@ -105,6 +109,7 @@ class RoomSummary {
       isEncrypted: json.boolean('isEncrypted'),
       isPinned: json.boolean('isPinned'),
       favouriteOrder: json.doubleOrNull('favouriteOrder'),
+      folders: json.stringList('folders'),
       isDirect: json.boolean('isDirect'),
       isSpace: json.boolean('isSpace'),
       activeMembersCount: json.integer('activeMembersCount'),
@@ -165,6 +170,7 @@ class RoomSummary {
     bool? isEncrypted,
     bool? isPinned,
     double? favouriteOrder,
+    List<String>? folders,
     bool? isDirect,
     bool? isSpace,
     int? activeMembersCount,
@@ -191,6 +197,7 @@ class RoomSummary {
       isEncrypted: isEncrypted ?? this.isEncrypted,
       isPinned: isPinned ?? this.isPinned,
       favouriteOrder: favouriteOrder ?? this.favouriteOrder,
+      folders: folders ?? this.folders,
       isDirect: isDirect ?? this.isDirect,
       isSpace: isSpace ?? this.isSpace,
       activeMembersCount: activeMembersCount ?? this.activeMembersCount,

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
+import 'package:meteor/models/interrupted_room_folder_save.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
@@ -24,6 +25,9 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/pages/room_list/favourite_order.dart';
+import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
+import 'package:meteor/pages/room_list/room_folders.dart';
+import 'package:meteor/pages/room_list/room_folders_dialog.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_navigation.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
@@ -110,6 +114,7 @@ class _RoomListPageState extends State<RoomListPage>
   final Map<String, RoomNotificationMode> _notificationModeOverrides =
       <String, RoomNotificationMode>{};
   final Map<String, bool> _markedUnreadOverrides = <String, bool>{};
+  final RoomFolderEdits _folderEdits = RoomFolderEdits();
   final SelectedRoomKey _responsiveChatRoomKey = SelectedRoomKey();
   final Map<String, FocusNode> _roomTileFocusNodes = <String, FocusNode>{};
   final TextEditingController _searchController = TextEditingController();
@@ -121,6 +126,11 @@ class _RoomListPageState extends State<RoomListPage>
   /// answer predates.
   final Map<String, RoomSummary> _summariesSinceRoomListRequest = {};
   RoomListFilter _filter = RoomListFilter.all;
+
+  /// The custom folder chosen as the filter instead of [_filter].
+  String? _folder;
+  List<RoomSummary>? _foldersSource;
+  List<RoomFolder> _folders = const [];
   List<RoomSummary>? _filterCountsSource;
   String? _filterCountsQuery;
   Map<RoomListFilter, int> _filterCounts = const {};
@@ -676,6 +686,12 @@ class _RoomListPageState extends State<RoomListPage>
       selected: _filter,
       counts: _filterCountsOf(_rooms, _searchQuery),
       onSelected: _onFilterSelected,
+      folders: _roomFolders,
+      selectedFolder: _shownFolder,
+      onFolderSelected: _onFolderSelected,
+      onEditFolder: (name) => unawaited(_openFolderEditor(name)),
+      onDeleteFolder: (name) => unawaited(_deleteFolder(name)),
+      onNewFolder: () => unawaited(_openFolderEditor(null)),
     );
   }
 
@@ -689,7 +705,11 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     if (_filteredRooms.isEmpty) {
-      return _NoSearchResultsState(query: _searchQuery, filter: _filter);
+      return _NoSearchResultsState(
+        query: _searchQuery,
+        filter: _filter,
+        folder: _shownFolder,
+      );
     }
 
     return _buildRoomList(isTwoPane: isTwoPane);
@@ -808,6 +828,7 @@ class _RoomListPageState extends State<RoomListPage>
       onDirectToggle: () => _toggleDirect(room.id),
       onMuteToggle: () => _toggleMute(room.id),
       onMarkUnreadToggle: isOpen ? null : () => _toggleMarkedUnread(room.id),
+      onEditFolders: () => unawaited(_editRoomFolders(room.id)),
       onTap: room.isInvited
           ? null
           : () => _openRoom(room, isTwoPane: isTwoPane),
@@ -1339,6 +1360,15 @@ class _RoomListPageState extends State<RoomListPage>
   void _onFilterSelected(RoomListFilter filter) {
     setState(() {
       _filter = filter;
+      _folder = null;
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+  }
+
+  void _onFolderSelected(String? folder) {
+    setState(() {
+      _folder = folder;
+      _filter = RoomListFilter.all;
       _filteredRooms = _filterRooms(_searchQuery);
     });
   }
@@ -1347,14 +1377,38 @@ class _RoomListPageState extends State<RoomListPage>
   /// it out, it leaves the list while its chat stays open.
   List<RoomSummary> _filterRooms(String query) {
     final normalizedQuery = query.trim().toLowerCase();
+    final folder = _shownFolder;
     return _rooms
         .where(
           (room) =>
               _isListed(room) &&
               _matchesSearch(room, normalizedQuery) &&
-              _filter.matches(room),
+              _filter.matches(room) &&
+              (folder == null || room.folders.contains(folder)),
         )
         .toList();
+  }
+
+  /// The custom folders of the listed rooms, collected again only when the
+  /// rooms change.
+  List<RoomFolder> get _roomFolders {
+    if (!identical(_rooms, _foldersSource)) {
+      _foldersSource = _rooms;
+      _folders = roomFoldersOf(_rooms.where(_isListed));
+    }
+    return _folders;
+  }
+
+  /// The chosen folder while it exists; once its last room leaves it, here
+  /// or on another device, every room shows again.
+  String? get _shownFolder {
+    final folder = _folder;
+    if (folder == null) {
+      return null;
+    }
+    return _roomFolders.any((candidate) => candidate.name == folder)
+        ? folder
+        : null;
   }
 
   /// A room the user followed to its upgraded successor is listed as that
@@ -1426,7 +1480,9 @@ class _RoomListPageState extends State<RoomListPage>
       _applyMarkedUnreadOverrides(
         _applyNotificationModeOverrides(
           _applyDirectOverrides(
-            _favouriteOrders.apply(_applyPinOverrides(chats)),
+            _folderEdits.apply(
+              _favouriteOrders.apply(_applyPinOverrides(chats)),
+            ),
           ),
         ),
       ),
@@ -1494,6 +1550,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   void _removeSyncedOverrides(List<RoomSummary> serverRooms) {
     _favouriteOrders.removeSynced(serverRooms);
+    _folderEdits.removeSynced(serverRooms);
     _pinOverrides.removeWhere((roomId, isPinned) {
       if (_pendingPinRoomIds.contains(roomId)) {
         return false;
@@ -1668,6 +1725,7 @@ class _RoomListPageState extends State<RoomListPage>
         _pendingMuteRoomIds.remove(roomId);
         _markedUnreadOverrides.remove(roomId);
         _pendingMarkUnreadRoomIds.remove(roomId);
+        _folderEdits.forget(roomId);
         if (wasSelectedRoom) {
           _selectedRoomId = null;
           _showSelectedRoomInlineInSinglePane = false;
@@ -1795,7 +1853,9 @@ class _RoomListPageState extends State<RoomListPage>
   /// while every room is listed, as their order is among all of them, and
   /// only once there are two to put in order. They follow the invites.
   ({int start, int end})? _reorderableFavouritesRange(List<RoomSummary> rows) {
-    if (_filter != RoomListFilter.all || _searchQuery.trim().isNotEmpty) {
+    if (_filter != RoomListFilter.all ||
+        _shownFolder != null ||
+        _searchQuery.trim().isNotEmpty) {
       return null;
     }
     final start = rows.indexWhere(_isFavouriteRow);
@@ -1893,6 +1953,174 @@ class _RoomListPageState extends State<RoomListPage>
     if (error != null) {
       showHubErrorSnackBar(context, context.l10n.roomListReorderFailed, error);
     }
+  }
+
+  /// The chats that can go in a folder, in the order the list shows them.
+  List<RoomSummary> get _folderCandidates => _sortRooms(
+    _rooms.where((room) => _isListed(room) && !room.isInvited).toList(),
+  );
+
+  List<String> get _folderNames => [
+    for (final folder in _roomFolders) folder.name,
+  ];
+
+  Future<void> _editRoomFolders(String roomId) async {
+    final room = _findRoom(roomId);
+    if (room == null) {
+      return;
+    }
+    final folders = await showRoomFoldersDialog(
+      context,
+      room: room,
+      folders: _folderNames,
+    );
+    if (!mounted || folders == null) {
+      return;
+    }
+    final chosen = folders.toSet();
+    final shown = room.folders.toSet();
+    final change = RoomFolderChange(
+      added: chosen.difference(shown),
+      removed: shown.difference(chosen),
+    );
+    if (change.added.isEmpty && change.removed.isEmpty) {
+      return;
+    }
+    final error = await _writeFolders(
+      {roomId: change},
+      () => Hub.setRoomFolders(
+        roomId,
+        added: change.added.toList(),
+        removed: change.removed.toList(),
+      ),
+    );
+    if (mounted && error != null) {
+      showHubErrorSnackBar(
+        context,
+        context.l10n.roomListFolderSaveFailed,
+        error,
+      );
+    }
+  }
+
+  /// Creates a folder when [folderName] is null, else edits that folder.
+  Future<void> _openFolderEditor(String? folderName) async {
+    final interrupted = folderName == null
+        ? null
+        : await _interruptedFolderSave(folderName);
+    if (!mounted) {
+      return;
+    }
+    await showRoomFolderEditor(
+      context,
+      folderName: folderName,
+      rooms: _folderCandidates,
+      folderNames: _folderNames,
+      interrupted: interrupted,
+      onSave: (save) => _saveFolder(folderName, save),
+      onDelete: () {
+        if (folderName != null) {
+          unawaited(_deleteFolder(folderName, confirmed: true));
+        }
+      },
+    );
+  }
+
+  /// Nothing to carry on with is the likely answer, and also all that can be
+  /// said when asking fails: the editor then opens as usual.
+  Future<InterruptedRoomFolderSave?> _interruptedFolderSave(String name) async {
+    try {
+      return await Hub.interruptedRoomFolderSave(name);
+    } on HubException {
+      return null;
+    }
+  }
+
+  /// The folder saved is shown, so the user sees what it now holds; a failed
+  /// save goes back to what was shown and leaves telling why to the editor.
+  Future<HubException?> _saveFolder(
+    String? previousName,
+    RoomFolderSave save,
+  ) async {
+    final previousFolder = _folder;
+    final previousFilter = _filter;
+    _folder = save.name;
+    _filter = RoomListFilter.all;
+    final error = await _writeFolders(
+      roomFolderChanges(
+        _rooms,
+        previousName: previousName,
+        name: save.name,
+        addedRoomIds: save.addedRoomIds,
+        removedRoomIds: save.removedRoomIds,
+      ),
+      () => Hub.saveRoomFolder(
+        previousName: previousName,
+        name: save.name,
+        addedRoomIds: save.addedRoomIds.toList(),
+        removedRoomIds: save.removedRoomIds.toList(),
+      ),
+    );
+    if (mounted && error != null) {
+      setState(() {
+        _folder = previousFolder;
+        _filter = previousFilter;
+        _filteredRooms = _filterRooms(_searchQuery);
+      });
+    }
+    return error;
+  }
+
+  Future<void> _deleteFolder(String name, {bool confirmed = false}) async {
+    if (!confirmed && !await confirmDeleteRoomFolder(context, name)) {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    if (_folder == name) {
+      _folder = null;
+    }
+    final error = await _writeFolders(
+      roomFolderChanges(_rooms, previousName: name),
+      () => Hub.deleteRoomFolder(name),
+    );
+    if (mounted && error != null) {
+      showHubErrorSnackBar(
+        context,
+        context.l10n.roomListFolderDeleteFailed,
+        error,
+      );
+    }
+  }
+
+  /// Shows [changes] until [write] has stored them and sync brought them
+  /// back, or until it failed, resolving to why.
+  Future<HubException?> _writeFolders(
+    Map<String, RoomFolderChange> changes,
+    Future<void> Function() write,
+  ) async {
+    late final int edit;
+    setState(() {
+      edit = _folderEdits.begin(changes);
+      _rooms = _applyRoomOverrides(_serverRooms);
+      _filteredRooms = _filterRooms(_searchQuery);
+    });
+    HubException? error;
+    try {
+      await write();
+    } on HubException catch (exception) {
+      error = exception;
+    }
+    if (mounted) {
+      setState(() {
+        _folderEdits.finish(edit, failed: error != null);
+        _removeSyncedOverrides(_serverRooms);
+        _rooms = _applyRoomOverrides(_serverRooms);
+        _filteredRooms = _filterRooms(_searchQuery);
+      });
+    }
+    return error;
   }
 
   Future<void> _togglePin(String roomId) async {
@@ -2293,6 +2521,7 @@ class _SelectableRoomTile extends StatelessWidget {
   final VoidCallback? onReportRoom;
   final VoidCallback? onMuteToggle;
   final VoidCallback? onMarkUnreadToggle;
+  final VoidCallback? onEditFolders;
   final bool isInviteActionPending;
   final bool isLeaveRoomPending;
   final bool isPinActionPending;
@@ -2315,6 +2544,7 @@ class _SelectableRoomTile extends StatelessWidget {
     this.onReportRoom,
     this.onMuteToggle,
     this.onMarkUnreadToggle,
+    this.onEditFolders,
     required this.isInviteActionPending,
     required this.isLeaveRoomPending,
     required this.isPinActionPending,
@@ -2353,6 +2583,7 @@ class _SelectableRoomTile extends StatelessWidget {
           onReportRoom: onReportRoom,
           onMuteToggle: onMuteToggle,
           onMarkUnreadToggle: onMarkUnreadToggle,
+          onEditFolders: onEditFolders,
           isInviteActionPending: isInviteActionPending,
           isLeaveRoomPending: isLeaveRoomPending,
           isPinActionPending: isPinActionPending,
@@ -2583,12 +2814,20 @@ class _EmptyState extends StatelessWidget {
 class _NoSearchResultsState extends StatelessWidget {
   final String query;
   final RoomListFilter filter;
+  final String? folder;
 
-  const _NoSearchResultsState({required this.query, required this.filter});
+  const _NoSearchResultsState({
+    required this.query,
+    required this.filter,
+    this.folder,
+  });
 
   String _title(AppLocalizations l10n, String trimmedQuery) {
     if (trimmedQuery.isNotEmpty) {
       return l10n.roomListNoResultsForQuery(trimmedQuery);
+    }
+    if (folder != null) {
+      return l10n.roomListFolderEmpty;
     }
     return switch (filter) {
       RoomListFilter.all => l10n.roomListNoResults,
@@ -2617,7 +2856,7 @@ class _NoSearchResultsState extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            filter == RoomListFilter.all
+            filter == RoomListFilter.all && folder == null
                 ? context.l10n.roomListNoResultsHint
                 : context.l10n.roomListFilterEmptyHint,
             style: Theme.of(context).textTheme.bodyMedium

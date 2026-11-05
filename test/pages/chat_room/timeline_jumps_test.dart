@@ -66,6 +66,7 @@ Map<String, Object?> _summary({required int unreadMentionsCount}) => {
   'isMarkedUnread': false,
   'isOutdatedVersion': false,
   'aliases': <String>[],
+  'folders': <String>[],
   'heroNames': <String>[],
   'notificationMode': 'allMessages',
 };

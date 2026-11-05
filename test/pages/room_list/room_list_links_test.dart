@@ -34,6 +34,7 @@ Map<String, Object?> _room(
   'isMarkedUnread': false,
   'isOutdatedVersion': isOutdatedVersion,
   'aliases': aliases,
+  'folders': <String>[],
   'heroNames': <String>[],
   'notificationMode': 'allMessages',
   if (successorId != null) 'successor': {'roomId': successorId},

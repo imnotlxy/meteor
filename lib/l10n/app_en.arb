@@ -3172,6 +3172,83 @@
   "roomListFilterNoMentions": "No unread mentions",
   "roomListFilterNoDirect": "No direct chats",
   "roomListFilterEmptyHint": "Clear the filter to see all chats.",
+  "roomListFolderEmpty": "No chats in this folder",
+  "roomListFolderSaveFailed": "Failed to update folders",
+  "roomListFolderDeleteFailed": "Failed to delete folder",
+  "roomFoldersTitle": "Folders",
+  "@roomFoldersTitle": {
+    "description": "Title of the dialog that picks the custom folders, kept as room tags, a room is in."
+  },
+  "roomFoldersMessage": "Choose the folders {roomName} appears in.",
+  "@roomFoldersMessage": {
+    "placeholders": {
+      "roomName": {
+        "type": "String"
+      }
+    }
+  },
+  "roomFoldersIntro": "Folders group your chats into filters above the list. They are saved to your account, so other Matrix apps can show them too.",
+  "@roomFoldersIntro": {
+    "description": "Shown in the folders dialog while the user has no folders yet."
+  },
+  "roomFolderNew": "New folder",
+  "@roomFolderNew": {
+    "description": "Chip and action that start a new custom folder of chats."
+  },
+  "roomFolderEdit": "Edit folder",
+  "roomFolderDelete": "Delete folder",
+  "roomFolderOptions": "Folder options",
+  "@roomFolderOptions": {
+    "description": "Tooltip of the dropdown icon on a selected folder chip."
+  },
+  "roomFolderAdd": "Add",
+  "@roomFolderAdd": {
+    "description": "Tooltip of the button that adds the typed folder name."
+  },
+  "roomFolderNameLabel": "Name",
+  "@roomFolderNameLabel": {
+    "description": "Label of the folder name field."
+  },
+  "roomFolderNameHint": "e.g. Work",
+  "@roomFolderNameHint": {
+    "description": "Example folder name shown in the empty name field."
+  },
+  "roomFolderNameTooLong": "This name is too long",
+  "roomFolderNameTaken": "A folder with this name already exists",
+  "roomFolderChats": "Chats",
+  "@roomFolderChats": {
+    "description": "Header over the chats to put in a folder."
+  },
+  "roomFolderSelectedCount": "{count, plural, =1{1 selected} other{{count} selected}}",
+  "@roomFolderSelectedCount": {
+    "description": "How many chats are picked for a folder.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "roomFolderPickChatsHint": "Pick at least one chat",
+  "@roomFolderPickChatsHint": {
+    "description": "Shown while no chat is picked for a folder, which only exists while it holds one."
+  },
+  "roomFolderDeleteTitle": "Delete “{name}”?",
+  "@roomFolderDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomFolderDeleteMessage": "The chats stay in your list. The folder is also removed from other Matrix apps that show it.",
+  "roomTileAddToFolder": "Add to folder",
+  "@roomTileAddToFolder": {
+    "description": "Room list context menu action that puts the room in custom folders."
+  },
+  "roomTileChangeFolders": "Change folders",
+  "@roomTileChangeFolders": {
+    "description": "Room list context menu action for a room that is in a custom folder already."
+  },
   "roomTileMarkUnread": "Mark as unread",
   "@roomTileMarkUnread": {
     "description": "Room list context menu action that flags a read room as unread without changing its unread count."

@@ -34,6 +34,7 @@ Map<String, Object?> _room(String id, String name) => {
   'isMarkedUnread': false,
   'isOutdatedVersion': false,
   'aliases': <String>[],
+  'folders': <String>[],
   'heroNames': <String>[],
   'notificationMode': 'allMessages',
 };

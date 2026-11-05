@@ -4458,6 +4458,86 @@ class AppLocalizationsZh extends AppLocalizations {
   String get roomListFilterEmptyHint => 'Clear the filter to see all chats.';
 
   @override
+  String get roomListFolderEmpty => 'No chats in this folder';
+
+  @override
+  String get roomListFolderSaveFailed => 'Failed to update folders';
+
+  @override
+  String get roomListFolderDeleteFailed => 'Failed to delete folder';
+
+  @override
+  String get roomFoldersTitle => 'Folders';
+
+  @override
+  String roomFoldersMessage(String roomName) {
+    return 'Choose the folders $roomName appears in.';
+  }
+
+  @override
+  String get roomFoldersIntro =>
+      'Folders group your chats into filters above the list. They are saved to your account, so other Matrix apps can show them too.';
+
+  @override
+  String get roomFolderNew => 'New folder';
+
+  @override
+  String get roomFolderEdit => 'Edit folder';
+
+  @override
+  String get roomFolderDelete => 'Delete folder';
+
+  @override
+  String get roomFolderOptions => 'Folder options';
+
+  @override
+  String get roomFolderAdd => 'Add';
+
+  @override
+  String get roomFolderNameLabel => 'Name';
+
+  @override
+  String get roomFolderNameHint => 'e.g. Work';
+
+  @override
+  String get roomFolderNameTooLong => 'This name is too long';
+
+  @override
+  String get roomFolderNameTaken => 'A folder with this name already exists';
+
+  @override
+  String get roomFolderChats => 'Chats';
+
+  @override
+  String roomFolderSelectedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count selected',
+      one: '1 selected',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get roomFolderPickChatsHint => 'Pick at least one chat';
+
+  @override
+  String roomFolderDeleteTitle(String name) {
+    return 'Delete “$name”?';
+  }
+
+  @override
+  String get roomFolderDeleteMessage =>
+      'The chats stay in your list. The folder is also removed from other Matrix apps that show it.';
+
+  @override
+  String get roomTileAddToFolder => 'Add to folder';
+
+  @override
+  String get roomTileChangeFolders => 'Change folders';
+
+  @override
   String get roomTileMarkUnread => 'Mark as unread';
 
   @override
@@ -9854,6 +9934,85 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get roomListFilterEmptyHint => '取消筛选即可查看全部会话。';
+
+  @override
+  String get roomListFolderEmpty => '此文件夹中没有会话';
+
+  @override
+  String get roomListFolderSaveFailed => '无法更新文件夹';
+
+  @override
+  String get roomListFolderDeleteFailed => '无法删除文件夹';
+
+  @override
+  String get roomFoldersTitle => '文件夹';
+
+  @override
+  String roomFoldersMessage(String roomName) {
+    return '选择 $roomName 所在的文件夹。';
+  }
+
+  @override
+  String get roomFoldersIntro =>
+      '文件夹会以筛选项的形式显示在会话列表上方。它们保存在你的账号中，其他 Matrix 应用也能显示。';
+
+  @override
+  String get roomFolderNew => '新建文件夹';
+
+  @override
+  String get roomFolderEdit => '编辑文件夹';
+
+  @override
+  String get roomFolderDelete => '删除文件夹';
+
+  @override
+  String get roomFolderOptions => '文件夹选项';
+
+  @override
+  String get roomFolderAdd => '添加';
+
+  @override
+  String get roomFolderNameLabel => '名称';
+
+  @override
+  String get roomFolderNameHint => '例如：工作';
+
+  @override
+  String get roomFolderNameTooLong => '名称过长';
+
+  @override
+  String get roomFolderNameTaken => '已有同名文件夹';
+
+  @override
+  String get roomFolderChats => '会话';
+
+  @override
+  String roomFolderSelectedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已选 $count 个',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get roomFolderPickChatsHint => '至少选择一个会话';
+
+  @override
+  String roomFolderDeleteTitle(String name) {
+    return '删除“$name”？';
+  }
+
+  @override
+  String get roomFolderDeleteMessage =>
+      '其中的会话仍会保留在列表中。在其他显示该文件夹的 Matrix 应用中，它也会被一并移除。';
+
+  @override
+  String get roomTileAddToFolder => '添加到文件夹';
+
+  @override
+  String get roomTileChangeFolders => '更改文件夹';
 
   @override
   String get roomTileMarkUnread => '标为未读';

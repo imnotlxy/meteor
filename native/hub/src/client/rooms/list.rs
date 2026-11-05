@@ -11,6 +11,7 @@ use crate::client::{
     messages::drafts::room_draft_preview,
     rooms::creation::{directory_visibility, normalize_alias_localpart, room_preset},
     rooms::favourite_orders::room_favourite_order,
+    rooms::folders::room_folders,
     rooms::latest_message::build_last_message,
     rooms::notification_modes::{effective_notification_mode, session_notification_settings},
     rooms::profile::own_room_profile_permissions,
@@ -217,6 +218,7 @@ async fn build_room_summary(
 
     let is_pinned = room.is_favourite();
     let favourite_order = room_favourite_order(room).await;
+    let folders = room_folders(room).await;
     let active_members_count = u32::try_from(room.active_members_count()).unwrap_or(u32::MAX);
     let joined_members_count = u32::try_from(room.joined_members_count()).unwrap_or(u32::MAX);
 
@@ -255,6 +257,7 @@ async fn build_room_summary(
         is_encrypted,
         is_pinned,
         favourite_order,
+        folders,
         is_direct,
         is_space: room.is_space(),
         active_members_count,
@@ -936,6 +939,7 @@ mod tests {
             is_encrypted: false,
             is_pinned: true,
             favourite_order: Some(0.25),
+            folders: vec!["Work".to_owned()],
             is_direct: false,
             is_space: false,
             active_members_count: 2,
@@ -961,5 +965,6 @@ mod tests {
         assert_eq!(encoded["isMarkedUnread"], serde_json::json!(true));
         assert_eq!(encoded["unreadCount"], serde_json::json!(0));
         assert_eq!(encoded["favouriteOrder"], serde_json::json!(0.25));
+        assert_eq!(encoded["folders"], serde_json::json!(["Work"]));
     }
 }

@@ -40,6 +40,7 @@ Map<String, Object?> _room(
   'isMarkedUnread': isMarkedUnread,
   'isOutdatedVersion': false,
   'aliases': <String>[],
+  'folders': <String>[],
   'heroNames': <String>[],
   'notificationMode': 'allMessages',
 };
