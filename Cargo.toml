@@ -6,3 +6,14 @@
 [workspace]
 resolver = "3"
 members = ["native/*", "packages/meteor_gstreamer/rust"]
+
+# Applies only to test builds (`cargo nextest`), so the app's builds keep
+# their own dev and release settings. Line tables keep panics pointing at
+# source lines and halve the target directory; optimized dependencies make a
+# full run about 10% faster, which repays their slower first build within
+# about 25 runs.
+[profile.test]
+debug = "line-tables-only"
+
+[profile.test.package."*"]
+opt-level = 1
