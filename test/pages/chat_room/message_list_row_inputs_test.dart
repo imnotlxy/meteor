@@ -51,4 +51,46 @@ void main() {
 
     expect(opened, [r'second $root']);
   });
+
+  testWidgets('the unread divider leaving keeps the selection under it', (
+    tester,
+  ) async {
+    final scrollController = ScrollController();
+    addTearDown(scrollController.dispose);
+    final selection = MessageSelectionController();
+    addTearDown(selection.dispose);
+    final firstUnread = ChatMessage(
+      id: 'unread',
+      eventId: r'$unread',
+      senderId: '@dana:localhost',
+      senderName: 'Dana',
+      body: 'First unread',
+      timestamp: DateTime(2026, 1, 1, 10, 1),
+    );
+    Widget list({String? unreadDividerMessageId}) => MaterialApp(
+      localizationsDelegates: appLocalizationsDelegates,
+      supportedLocales: appSupportedLocales,
+      home: Scaffold(
+        body: messageListForTesting(
+          messages: [_threadRoot, firstUnread],
+          scrollController: scrollController,
+          selection: selection,
+          onOpenThread: (_) {},
+          unreadDividerMessageId: unreadDividerMessageId,
+        ),
+      ),
+    );
+    final selectableText = find.ancestor(
+      of: find.textContaining('First unread', findRichText: true),
+      matching: find.byType(SelectableRegion),
+    );
+
+    await tester.pumpWidget(list(unreadDividerMessageId: 'unread'));
+    await tester.pumpAndSettle();
+    final selectionState = tester.state(selectableText);
+    await tester.pumpWidget(list());
+    await tester.pumpAndSettle();
+
+    expect(tester.state(selectableText), same(selectionState));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

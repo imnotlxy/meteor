@@ -1,6 +1,10 @@
 part of 'chat_room_page.dart';
 
 /// Lets a message be dragged left and commits a reply past the threshold.
+///
+/// A mouse is left out: dragging with it selects text, and the horizontal
+/// drag's smaller slop would otherwise win the arena from the selection
+/// whenever the pointer starts out slowly.
 class _SwipeToReply extends StatefulWidget {
   final bool enabled;
   final VoidCallback onReply;
@@ -21,6 +25,9 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
   static const double _replyThreshold = 64;
   static const double _maximumDragDistance = 88;
   static const Duration _settleDuration = Duration(milliseconds: 180);
+  static final Set<PointerDeviceKind> _swipingDevices = {
+    ...PointerDeviceKind.values,
+  }..remove(PointerDeviceKind.mouse);
 
   double _dragDistance = 0;
   bool _isDragging = false;
@@ -77,6 +84,7 @@ class _SwipeToReplyState extends State<_SwipeToReply> {
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
+      supportedDevices: _swipingDevices,
       onHorizontalDragStart: _handleDragStart,
       onHorizontalDragUpdate: _handleDragUpdate,
       onHorizontalDragEnd: _handleDragEnd,

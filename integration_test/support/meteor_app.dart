@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/widgets.dart' show Navigator, Size, SizedBox, Widget;
@@ -157,6 +157,23 @@ class MeteorApp {
   Future<void> secondaryTap(Finder finder) async {
     await waitFor(finder);
     await _tester.tap(finder, buttons: kSecondaryButton);
+    await _tester.pump();
+  }
+
+  /// Holds the left mouse button and drags from the middle of [finder] by
+  /// [by], moving as slowly as a careful hand does: 1.5 pixels at a time.
+  Future<void> dragMouse(Finder finder, Offset by) async {
+    await waitFor(finder.hitTestable());
+    final steps = (by.distance / 1.5).ceil();
+    final gesture = await _tester.startGesture(
+      _tester.getCenter(finder),
+      kind: PointerDeviceKind.mouse,
+    );
+    for (var step = 0; step < steps; step++) {
+      await gesture.moveBy(by / steps.toDouble());
+      await _tester.pump();
+    }
+    await gesture.up();
     await _tester.pump();
   }
 

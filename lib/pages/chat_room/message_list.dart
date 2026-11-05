@@ -1549,32 +1549,29 @@ class _MessageListState extends State<_MessageList> {
             textStyle: messageTextStyles.daySeparatorStyle,
           );
     // Always there, so the row is not rebuilt from scratch and still knows
-    // its height when a neighbour's crumbling starts resizing it.
+    // its height when a neighbour's crumbling starts resizing it, and keeps
+    // the text selected in it when the unread divider above it goes away.
     return _HeightTransition(
       transition: messageMetrics.regroupedBy?.progress,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
-        child: daySeparator == null && !messageMetrics.startsUnread
-            ? messageRow
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (daySeparator != null)
-                    messageMetrics.daySeparatorLeaves && dissolve != null
-                        ? _HeightTransition(
-                            transition: dissolve.progress,
-                            collapses: true,
-                            child: daySeparator,
-                          )
-                        : daySeparator,
-                  if (messageMetrics.startsUnread)
-                    _UnreadDivider(
-                      textStyle: messageTextStyles.daySeparatorStyle,
-                    ),
-                  messageRow,
-                ],
-              ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (daySeparator != null)
+              messageMetrics.daySeparatorLeaves && dissolve != null
+                  ? _HeightTransition(
+                      transition: dissolve.progress,
+                      collapses: true,
+                      child: daySeparator,
+                    )
+                  : daySeparator,
+            if (messageMetrics.startsUnread)
+              _UnreadDivider(textStyle: messageTextStyles.daySeparatorStyle),
+            messageRow,
+          ],
+        ),
       ),
     );
   }
