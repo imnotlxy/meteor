@@ -10,6 +10,12 @@ typedef _AttachmentSender = Future<void> Function(
   required VideoMetadata? video,
 });
 
+/// Deletes a video's still frame the way [_deleteStillFrame] does; tests
+/// substitute their own, as nothing else tells them when it is gone.
+typedef _StillFrameDelete = Future<void> Function(String path);
+
+Future<void> _deleteStillFrame(String path) => File(path).delete();
+
 /// Opens the editor only while [isStillWanted] holds once the image is
 /// read, so a preview that went away meanwhile gets no editor of its own.
 typedef _AttachmentImageEditor = Future<PendingAttachment?> Function(
@@ -40,6 +46,7 @@ class _AttachmentSendSheet extends StatefulWidget {
   final _AttachmentSender onSend;
   final _AttachmentImageEditor? onEditImage;
   final VideoMetadataRead readVideoMetadata;
+  final _StillFrameDelete deleteStillFrame;
 
   const _AttachmentSendSheet({
     required this.attachments,
@@ -47,6 +54,7 @@ class _AttachmentSendSheet extends StatefulWidget {
     required this.onSend,
     required this.readVideoMetadata,
     this.onEditImage,
+    this.deleteStillFrame = _deleteStillFrame,
   });
 
   @override
@@ -144,12 +152,13 @@ class _AttachmentSendSheetState extends State<_AttachmentSendSheet> {
   /// after the attachment left the sheet.
   void _discardVideo(_PreviewedAttachment item) {
     final video = item.video;
+    final deleteStillFrame = widget.deleteStillFrame;
     item.video = null;
     unawaited(
       video
           ?.then((video) async {
             if (video?.thumbnail case final thumbnail?) {
-              await File(thumbnail.path).delete();
+              await deleteStillFrame(thumbnail.path);
             }
           })
           .then<void>((_) {}, onError: (_) {}),
@@ -754,6 +763,7 @@ Widget attachmentSendSheetForTesting({
   })?
   onEditImage,
   VideoMetadataRead? readVideoMetadata,
+  Future<void> Function(String path) deleteStillFrame = _deleteStillFrame,
 }) {
   return _AttachmentSendSheet(
     attachments: attachments,
@@ -761,5 +771,6 @@ Widget attachmentSendSheetForTesting({
     onSend: onSend,
     onEditImage: onEditImage,
     readVideoMetadata: readVideoMetadata ?? (path, {cancelled}) async => null,
+    deleteStillFrame: deleteStillFrame,
   );
 }

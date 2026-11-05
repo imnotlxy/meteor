@@ -32,6 +32,15 @@ PendingAttachment _video(String name, {int size = 10}) => PendingAttachment(
   data: AttachmentFile(path: '/videos/$name', size: size),
 );
 
+/// Real deletion runs on the IO thread pool, which no test can wait for. Done
+/// here, a frame is gone as soon as the microtasks that follow the sheet's
+/// decision have run, so [_settleDeletions] is all a test needs.
+Future<void> _deleteFrameAtOnce(String path) async => File(path).deleteSync();
+
+/// Only a timer that fires after the microtask queue has drained, not a wait
+/// for anything that takes time.
+Future<void> _settleDeletions() => Future<void>.delayed(Duration.zero);
+
 /// A real JPEG, so the preview can decode the still frame.
 const _jpegFrame = [
   0xFF,
@@ -226,6 +235,7 @@ void main() {
                           onSend: onSend ?? send,
                           onEditImage: onEditImage,
                           readVideoMetadata: readVideoMetadata,
+                          deleteStillFrame: _deleteFrameAtOnce,
                         ),
                       ),
                     ),
@@ -454,8 +464,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.tap(find.text('Send'));
         await tester.pumpAndSettle();
-        // Deleting the still frames is left to run on its own.
-        await Future<void>.delayed(Duration.zero);
+        await _settleDeletions();
       });
       await tester.pumpAndSettle();
 
@@ -482,7 +491,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip('Remove clip.mp4'));
         await tester.pumpAndSettle();
-        await Future<void>.delayed(Duration.zero);
+        await _settleDeletions();
       });
 
       expect(framesLeft(), isEmpty);
@@ -504,7 +513,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
-        await Future<void>.delayed(Duration.zero);
+        await _settleDeletions();
       });
 
       expect(framesLeft(), isEmpty);
@@ -535,7 +544,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.tap(find.text('Cancel'));
         await tester.pumpAndSettle();
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await _settleDeletions();
       });
 
       expect(find.byType(Dialog), findsNothing);
@@ -543,7 +552,7 @@ void main() {
 
       await tester.runAsync(() async {
         sending.complete();
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await _settleDeletions();
       });
 
       expect(framesLeft(), isEmpty);
@@ -565,7 +574,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.tap(find.text('Send'));
         await tester.pumpAndSettle();
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await _settleDeletions();
       });
       expect(find.text('Retry'), findsOne);
       expect(framesLeft(), hasLength(1));
@@ -574,7 +583,7 @@ void main() {
       await tester.runAsync(() async {
         await tester.tap(find.text('Retry'));
         await tester.pumpAndSettle();
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await _settleDeletions();
       });
       await tester.pumpAndSettle();
 
@@ -604,7 +613,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.runAsync(() async {
         reading.complete();
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await _settleDeletions();
       });
 
       expect(reads, ['/videos/clip.mp4']);
