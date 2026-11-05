@@ -108,7 +108,7 @@ pub enum RoomNotificationModeData {
     Mute,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomMessageBriefData {
     /// Absent for local echoes and invites. With the timestamp it identifies

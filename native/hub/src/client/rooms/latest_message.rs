@@ -10,6 +10,7 @@
 use crate::client::messages::content::{
     MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview,
 };
+use crate::client::rooms::emptied_previews::{kept_preview, remember_shown_preview};
 use crate::client::timeline::cached_last_message;
 use crate::client::timeline::room_events::{RoomEventDraft, sync_state_event};
 use crate::client::timeline::unknown_msgtypes;
@@ -64,6 +65,14 @@ pub(in crate::client) async fn build_last_message(
     room: &Room,
     room_id: &str,
 ) -> Option<RoomMessageBriefData> {
+    let message = current_last_message(room, room_id).await;
+    if let Some(message) = &message {
+        remember_shown_preview(room_id, message);
+    }
+    message
+}
+
+async fn current_last_message(room: &Room, room_id: &str) -> Option<RoomMessageBriefData> {
     if let Some(message) = build_last_message_from_timeline_cache(room_id).await {
         return Some(message);
     }
@@ -94,8 +103,10 @@ pub(in crate::client) async fn build_last_message(
         | LatestEventValue::LocalHasBeenSent { .. }
         | LatestEventValue::LocalCannotBeSent(_) => None,
     };
-    let visible = from_sdk.or(scan.unresolved_edit)?;
-    Some(brief_from_visible_event(visible, room).await)
+    match from_sdk.or(scan.unresolved_edit) {
+        Some(visible) => Some(brief_from_visible_event(visible, room).await),
+        None => kept_preview(room, room_id, &scan.redacted_event_ids).await,
+    }
 }
 
 /// The SDK reads an invite as stripped state, which has no
@@ -176,6 +187,11 @@ struct EventCacheScan {
     /// original is not cached: until the original arrives the edit cannot be
     /// checked, so the room shows the generic preview rather than nothing.
     unresolved_edit: Option<LatestVisibleEvent>,
+    redacted_event_ids: HashSet<OwnedEventId>,
+}
+
+pub(super) async fn event_cache_shows_a_message(room: &Room) -> bool {
+    scan_event_cache(room).await.visible.is_some()
 }
 
 async fn scan_event_cache(room: &Room) -> EventCacheScan {
@@ -194,6 +210,7 @@ async fn scan_event_cache(room: &Room) -> EventCacheScan {
             .then(|| scan_state.newest_unresolved_edit())
             .flatten(),
         visible,
+        redacted_event_ids: scan_state.redacted_event_ids,
     }
 }
 
@@ -1180,6 +1197,7 @@ mod tests {
                 .then(|| scan_state.newest_unresolved_edit())
                 .flatten(),
             visible,
+            redacted_event_ids: scan_state.redacted_event_ids,
         }
     }
 

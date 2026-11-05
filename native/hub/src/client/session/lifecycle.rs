@@ -12,6 +12,7 @@ use crate::client::{
     },
     messages::send_queue::spawn_send_queue_resumer,
     messages::spoilers::clear_pending_media_spoilers,
+    rooms::emptied_previews::spawn_preview_recovery,
     rooms::left_elsewhere::LeftElsewhereChecks,
     rooms::list::{push_room_list_update_for_client, spawn_room_list_refresh_worker},
     rooms::notification_modes::{clear_notification_settings, start_notification_settings},
@@ -1919,6 +1920,7 @@ async fn run_session(
     spawn_recovery_state_listener(client.clone(), tasks);
     spawn_identity_changes_listener(client.clone(), tasks);
     spawn_ignored_users_listener(client.clone(), tasks);
+    spawn_preview_recovery(client.clone(), tasks);
     spawn_image_pack_listener(&client, tasks);
     spawn_emoji_preferences_listener(client, tasks);
 

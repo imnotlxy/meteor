@@ -119,6 +119,19 @@ class Actor {
     return sent['event_id'] as String;
   }
 
+  Future<void> sendReaction(String roomId, String eventId, String key) =>
+      _request(
+        'PUT',
+        '${_roomPath(roomId)}/send/m.reaction/${_nextTransactionId++}',
+        {
+          'm.relates_to': {
+            'rel_type': 'm.annotation',
+            'event_id': eventId,
+            'key': key,
+          },
+        },
+      );
+
   /// The event this account's read marker in the room is on, wherever one of
   /// its devices moved it to.
   Future<String?> readMarker(String roomId) async {

@@ -3,6 +3,7 @@
 
 pub(super) mod creation;
 pub(super) mod discovery;
+pub(super) mod emptied_previews;
 pub(super) mod favourite_orders;
 pub(super) mod folders;
 pub(super) mod knock_requests;

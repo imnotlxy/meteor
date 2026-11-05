@@ -33,6 +33,17 @@ class RecordedRequest {
   };
 }
 
+/// Requests kept from reaching the homeserver, to look at the app while it
+/// waits for them.
+class HeldRequests {
+  HeldRequests._(this._matches);
+
+  final bool Function(RecordedRequest) _matches;
+  final _released = Completer<void>();
+
+  void release() => _released.complete();
+}
+
 /// Every request that passed the proxy, in the order they arrived, so that
 /// scenarios can assert on what the app did or did not ask the server.
 class RequestLog {
@@ -40,6 +51,7 @@ class RequestLog {
 
   final File _file;
   final List<RecordedRequest> _requests = [];
+  final List<HeldRequests> _holds = [];
 
   /// The app's requests, counted from the moment they arrive at the proxy.
   List<RecordedRequest> fromApp({String? method, String? pathEnding}) => [
@@ -49,6 +61,22 @@ class RequestLog {
           (pathEnding == null || request.path.endsWith(pathEnding)))
         request,
   ];
+
+  /// Holds back every request from now on that [matches], until released. A
+  /// held request is already in the log, without a status.
+  HeldRequests hold(bool Function(RecordedRequest) matches) {
+    final hold = HeldRequests._(matches);
+    _holds.add(hold);
+    return hold;
+  }
+
+  Future<void> _untilReleased(RecordedRequest request) async {
+    for (final hold in _holds) {
+      if (hold._matches(request)) {
+        await hold._released.future;
+      }
+    }
+  }
 
   void _add(RecordedRequest request) => _requests.add(request);
 
@@ -112,6 +140,7 @@ class LoggingProxy {
       actor: request.headers.value(actorHeader),
     );
     log._add(recorded);
+    await log._untilReleased(recorded);
     try {
       final forwarded = await _upstream.openUrl(
         request.method,

@@ -47,6 +47,12 @@ struct SpawnedTasks {
 }
 
 impl Session {
+    /// Another account's session, for checking what it does not share.
+    #[cfg(test)]
+    pub(in crate::client) fn other_for_tests() -> Arc<Self> {
+        Arc::new(Self::new(u64::MAX, None, None))
+    }
+
     fn new(id: u64, client: Option<Arc<Client>>, account: Option<AccountDir>) -> Self {
         Self {
             id,
