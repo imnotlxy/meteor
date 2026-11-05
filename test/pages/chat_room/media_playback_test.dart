@@ -9,18 +9,22 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/permalinks/matrix_link.dart';
+import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/playback_problem.dart';
 
 import '../../support/fake_timeline.dart';
 
 const _roomId = '!room:localhost';
 
-Widget _app(Widget child) => MaterialApp(
+Widget _app(Widget child, {double width = 360}) => MaterialApp(
   locale: const Locale('en'),
   localizationsDelegates: appLocalizationsDelegates,
   supportedLocales: appSupportedLocales,
   home: Scaffold(
-    body: Center(child: SizedBox(width: 360, child: child)),
+    body: Center(
+      child: SizedBox(width: width, child: child),
+    ),
   ),
 );
 
@@ -36,6 +40,17 @@ ChatMessage _voice(String id) => ChatMessage(
   audioFileName: '$id.ogg',
   timestamp: DateTime(2026),
 );
+
+/// Keeps the room links opened instead of following them.
+class _RecordingLinkHandler implements MatrixLinkHandler {
+  final opened = <MatrixRoomLink>[];
+
+  @override
+  void openRoomLink(MatrixRoomLink link) => opened.add(link);
+
+  @override
+  void openUserLink(MatrixUserLink link) {}
+}
 
 /// A voice message someone else sent, unless [isMe].
 ChatMessage _receivedVoice(
@@ -842,6 +857,170 @@ void main() {
         expect(find.byTooltip('Close player'), findsOneWidget);
         await stopPlayback(tester);
       });
+    });
+
+    group('the bar\'s player', () {
+      late _RecordingLinkHandler links;
+
+      setUp(() {
+        links = _RecordingLinkHandler();
+        MatrixLinkRouter.instance.attach(links);
+      });
+
+      tearDown(() => MatrixLinkRouter.instance.detach(links));
+
+      Future<VoiceQueueOfferForTesting> playOutsideItsChat(
+        WidgetTester tester, {
+        List<ChatMessage>? messages,
+        double width = 360,
+      }) async {
+        final queue = messages ?? [_receivedVoice('a')];
+        final chat = offerVoiceQueueForTesting(
+          roomId: _roomId,
+          roomName: 'Garden',
+          timeline: FakeTimeline(messages: queue),
+        );
+        await tester.pumpWidget(
+          _app(
+            audioMessageContentForTesting(
+              roomId: _roomId,
+              message: queue.first,
+            ),
+          ),
+        );
+        await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+        await settle(tester);
+        chat.close();
+        await tester.pumpWidget(_app(const VoicePlaybackBar(), width: width));
+        await settle(tester);
+        return chat;
+      }
+
+      Finder slider() => find.byKey(VoicePlaybackBar.sliderKey);
+
+      testWidgets('shows the waveform and the time, as the bubble does', (
+        tester,
+      ) async {
+        await playOutsideItsChat(tester);
+
+        expect(slider(), findsOneWidget);
+        activePlayer().advance(const Duration(seconds: 1));
+        await settle(tester);
+        expect(find.text('0:01 / 0:04'), findsOneWidget);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('dragging the waveform seeks without opening the message', (
+        tester,
+      ) async {
+        await playOutsideItsChat(tester);
+
+        final rect = tester.getRect(slider());
+        final drag = await tester.startGesture(rect.centerLeft);
+        await drag.moveBy(const Offset(40, 0));
+        await drag.moveTo(rect.center);
+        await tester.pump();
+        expect(activePlayer().position, Duration.zero);
+        await drag.up();
+        await settle(tester);
+
+        expect(activePlayer().position.inMilliseconds, closeTo(2000, 20));
+        expect(find.text('0:02 / 0:04'), findsOneWidget);
+        expect(links.opened, isEmpty);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('tapping the waveform seeks without opening the message', (
+        tester,
+      ) async {
+        await playOutsideItsChat(tester);
+
+        final rect = tester.getRect(slider());
+        await tester.tapAt(rect.centerLeft + Offset(rect.width * 0.75, 0));
+        await settle(tester);
+
+        expect(activePlayer().position.inMilliseconds, closeTo(3000, 20));
+        expect(links.opened, isEmpty);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('tapping who sent it opens the message and keeps playing', (
+        tester,
+      ) async {
+        await playOutsideItsChat(tester);
+
+        await tester.tap(find.text('Alice'));
+        await settle(tester);
+
+        expect(links.opened.single.roomIdOrAlias, _roomId);
+        expect(links.opened.single.eventId, r'$a');
+        expect(find.byTooltip('Pause'), findsOneWidget);
+        await stopPlayback(tester);
+      });
+
+      testWidgets('a drag across the next track starting does not seek it', (
+        tester,
+      ) async {
+        await playOutsideItsChat(
+          tester,
+          messages: [_receivedVoice('a'), _receivedVoice('b')],
+        );
+
+        final rect = tester.getRect(slider());
+        final drag = await tester.startGesture(rect.centerLeft);
+        await drag.moveBy(const Offset(40, 0));
+        await drag.moveTo(rect.center);
+        await tester.pump();
+
+        activePlayer().finish();
+        await settle(tester);
+        expect(Uri.parse(activePlayer().loadedUri!).path, '/cache/b.ogg');
+
+        await drag.up();
+        await settle(tester);
+        expect(activePlayer().position, Duration.zero);
+        await stopPlayback(tester);
+      });
+
+      for (final width in const [280.0, 360.0, 559.0, 560.0, 1200.0]) {
+        testWidgets('fits in $width logical pixels, even at a large text '
+            'size with long names', (tester) async {
+          tester.view.physicalSize = const Size(1400, 900);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final longName = 'A very long name ' * 8;
+          final message = ChatMessage(
+            id: 'a',
+            eventId: r'$a',
+            senderId: '@alice:localhost',
+            senderName: longName,
+            body: '',
+            audioSource: 'mxc://localhost/a',
+            audioMimeType: 'audio/ogg',
+            audioDurationMillis: 4000,
+            audioSize: 12000,
+            audioFileName: 'a.ogg',
+            isVoiceMessage: true,
+            timestamp: DateTime(2026),
+          );
+          await playOutsideItsChat(tester, messages: [message], width: width);
+          await tester.pumpWidget(
+            _app(
+              const MediaQuery(
+                data: MediaQueryData(textScaler: TextScaler.linear(1.6)),
+                child: VoicePlaybackBar(),
+              ),
+              width: width,
+            ),
+          );
+          await settle(tester);
+
+          expect(tester.takeException(), isNull);
+          expect(slider(), findsOneWidget);
+          await stopPlayback(tester);
+        });
+      }
     });
 
     testWidgets('a voice message without its decoder explains what to '

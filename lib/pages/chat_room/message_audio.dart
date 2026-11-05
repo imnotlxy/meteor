@@ -421,7 +421,7 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
     final problem = isActive ? snapshot.problem : null;
     final surface = _AudioPlayerSurface(
       message: widget.message,
-      isActive: isActive,
+      isOnPrimary: widget.message.isMe,
       isPlaying: isActive && snapshot.playing,
       isLoading: isLoading,
       hasError: hasError,
@@ -466,9 +466,13 @@ class _MessageAudioPlayerState extends State<_MessageAudioPlayer> {
   }
 }
 
+/// The player of an audio message: its play button, its seekable waveform and
+/// its time. A message's bubble and the [VoicePlaybackBar] both show it.
 class _AudioPlayerSurface extends StatelessWidget {
   final ChatMessage message;
-  final bool isActive;
+
+  /// Whether it sits on `colorScheme.primary`, as in the sender's own bubble.
+  final bool isOnPrimary;
   final bool isPlaying;
   final bool isLoading;
   final bool hasError;
@@ -477,10 +481,12 @@ class _AudioPlayerSurface extends StatelessWidget {
   final Duration? duration;
   final VoidCallback onTogglePlayback;
   final ValueChanged<Duration>? onSeek;
+  final double maxWidth;
+  final Key? sliderKey;
 
   const _AudioPlayerSurface({
     required this.message,
-    required this.isActive,
+    required this.isOnPrimary,
     required this.isPlaying,
     required this.isLoading,
     required this.hasError,
@@ -489,71 +495,83 @@ class _AudioPlayerSurface extends StatelessWidget {
     required this.duration,
     required this.onTogglePlayback,
     required this.onSeek,
+    this.maxWidth = 320,
+    this.sliderKey,
+    super.key,
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final isMe = message.isMe;
-    final foreground = isMe ? colorScheme.onPrimary : colorScheme.primary;
-    final subtleForeground = isMe
+    final l10n = context.l10n;
+    final foreground = isOnPrimary
+        ? colorScheme.onPrimary
+        : colorScheme.primary;
+    final subtleForeground = isOnPrimary
         ? colorScheme.onPrimary.withValues(alpha: 0.76)
         : colorScheme.onSurfaceVariant;
-    final trackColor = isMe
+    final trackColor = isOnPrimary
         ? colorScheme.onPrimary.withValues(alpha: 0.22)
         : colorScheme.primary.withValues(alpha: 0.18);
-    final bufferedColor = isMe
+    final bufferedColor = isOnPrimary
         ? colorScheme.onPrimary.withValues(alpha: 0.36)
         : colorScheme.primary.withValues(alpha: 0.32);
-    final buttonColor = isMe
+    final buttonColor = isOnPrimary
         ? colorScheme.onPrimary.withValues(alpha: 0.16)
         : colorScheme.primaryContainer;
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),
+      constraints: BoxConstraints(minWidth: 224, maxWidth: maxWidth),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Material(
-            color: buttonColor,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: hasError ? null : onTogglePlayback,
-              child: SizedBox(
-                width: 42,
-                height: 42,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 160),
-                  // Loading can flip back to an icon that has not faded
-                  // out yet; two children with one key would break the
-                  // stack, so only the newest of each is kept.
-                  layoutBuilder: (current, previous) => Stack(
-                    alignment: Alignment.center,
-                    children: {
-                      for (final child in [...previous, ?current])
-                        child.key: child,
-                    }.values.toList(),
-                  ),
-                  child: isLoading
-                      ? Padding(
-                          key: const ValueKey('loading'),
-                          padding: const EdgeInsets.all(11),
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.4,
+          Tooltip(
+            message: hasError
+                ? l10n.audioUnableToLoad
+                : isPlaying
+                ? l10n.voicePlayerPause
+                : l10n.voicePlayerPlay,
+            child: Material(
+              color: buttonColor,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: hasError ? null : onTogglePlayback,
+                child: SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 160),
+                    // Loading can flip back to an icon that has not faded
+                    // out yet; two children with one key would break the
+                    // stack, so only the newest of each is kept.
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.center,
+                      children: {
+                        for (final child in [...previous, ?current])
+                          child.key: child,
+                      }.values.toList(),
+                    ),
+                    child: isLoading
+                        ? Padding(
+                            key: const ValueKey('loading'),
+                            padding: const EdgeInsets.all(11),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: foreground,
+                            ),
+                          )
+                        : Icon(
+                            key: ValueKey(hasError ? 'error' : isPlaying),
+                            hasError
+                                ? Icons.error_outline_rounded
+                                : isPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
                             color: foreground,
+                            size: 26,
                           ),
-                        )
-                      : Icon(
-                          key: ValueKey(hasError ? 'error' : isPlaying),
-                          hasError
-                              ? Icons.error_outline_rounded
-                              : isPlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          color: foreground,
-                          size: 26,
-                        ),
+                  ),
                 ),
               ),
             ),
@@ -565,6 +583,7 @@ class _AudioPlayerSurface extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _AudioProgressSlider(
+                  key: sliderKey,
                   position: position,
                   bufferedPosition: bufferedPosition,
                   duration: duration,
@@ -585,15 +604,19 @@ class _AudioPlayerSurface extends StatelessWidget {
                       color: subtleForeground,
                     ),
                     const SizedBox(width: 4),
-                    Text(
-                      hasError
-                          ? context.l10n.audioUnableToLoad
-                          : isLoading
-                          ? context.l10n.audioLoading
-                          : _formatAudioTime(position, duration),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: subtleForeground,
-                        fontWeight: FontWeight.w600,
+                    Flexible(
+                      child: Text(
+                        hasError
+                            ? l10n.audioUnableToLoad
+                            : isLoading
+                            ? l10n.audioLoading
+                            : _formatAudioTime(position, duration),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: subtleForeground,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
@@ -628,6 +651,7 @@ class _AudioProgressSlider extends StatefulWidget {
     required this.inactiveColor,
     required this.onSeek,
     this.height = 28,
+    super.key,
   });
 
   @override

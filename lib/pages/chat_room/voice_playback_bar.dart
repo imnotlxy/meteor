@@ -15,16 +15,20 @@ void bindVoicePlaybackSettings(AppSettingsController? settings) {
 void _applyVoicePlaybackSettings() =>
     _MessageAudioPlaybackController.instance.applySettings();
 
-/// A thin player for the voice message that plays on outside its chat:
-/// pauses or resumes it, changes its speed, closes it, and leads back to the
-/// message when tapped. It shows nothing while nothing plays, or while the
-/// chat the message plays in is on screen next to it, whose own bubble shows
-/// it: [shownRoomId]'s main timeline (null) and threads, as listed in
+/// The player for the voice message that plays on outside its chat: the
+/// bubble's own player, to pause, resume and seek it, under who sent it and
+/// where, which lead back to the message, with its speed and a way to close
+/// it. It shows nothing while nothing plays, or while the chat the message
+/// plays in is on screen next to it, whose own bubble shows it:
+/// [shownRoomId]'s main timeline (null) and threads, as listed in
 /// [shownThreadRootEventIds].
 ///
 /// With [inset] it sits in a pane of its own as a rounded card instead of
 /// spanning the full width under a header.
 class VoicePlaybackBar extends StatelessWidget {
+  @visibleForTesting
+  static const sliderKey = Key('voicePlaybackBarSlider');
+
   final String? shownRoomId;
   final Set<String?> shownThreadRootEventIds;
   final bool inset;
@@ -60,6 +64,7 @@ class VoicePlaybackBar extends StatelessWidget {
                   snapshot: snapshot,
                   inset: inset,
                   onTogglePlayback: () => unawaited(playback.togglePlayback()),
+                  onSeek: (position) => playback.seek(track.key, position),
                   onClose: playback.stop,
                 )
               : const SizedBox(width: double.infinity),
@@ -70,10 +75,15 @@ class VoicePlaybackBar extends StatelessWidget {
 }
 
 class _VoicePlaybackBarContent extends StatelessWidget {
+  /// Below this the waveform would get too short to seek in beside the
+  /// title, so the title moves above it.
+  static const double _singleRowMinWidth = 560;
+
   final _VoiceTrack track;
   final _AudioPlaybackSnapshot snapshot;
   final bool inset;
   final VoidCallback onTogglePlayback;
+  final ValueChanged<Duration> onSeek;
   final VoidCallback onClose;
 
   const _VoicePlaybackBarContent({
@@ -81,100 +91,85 @@ class _VoicePlaybackBarContent extends StatelessWidget {
     required this.snapshot,
     required this.inset,
     required this.onTogglePlayback,
+    required this.onSeek,
     required this.onClose,
   });
-
-  void _showMessage() {
-    MatrixLinkRouter.instance.open(
-      MatrixRoomLink(track.roomId, eventId: track.message.eventId),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final l10n = context.l10n;
-    final duration = snapshot.duration ?? track.message.audioDuration;
-    final durationMillis = duration?.inMilliseconds ?? 0;
-    final progress = durationMillis <= 0
-        ? 0.0
-        : (snapshot.position.inMilliseconds / durationMillis).clamp(0.0, 1.0);
-    final senderName = track.message.isMe
-        ? l10n.roomTileSenderYou
-        : track.message.senderName;
-    final borderRadius = inset
-        ? const BorderRadius.all(Radius.circular(16))
-        : BorderRadius.zero;
+    final player = _AudioPlayerSurface(
+      // A drag must not outlive its track: the next one has another length,
+      // and letting go would seek it to a place meant for this one.
+      key: ValueKey(track.key),
+      sliderKey: VoicePlaybackBar.sliderKey,
+      message: track.message,
+      isOnPrimary: false,
+      isPlaying: snapshot.playing,
+      isLoading: snapshot.isLoading,
+      hasError: false,
+      position: snapshot.position,
+      bufferedPosition: snapshot.bufferedPosition,
+      duration: snapshot.duration ?? track.message.audioDuration,
+      onTogglePlayback: onTogglePlayback,
+      onSeek: onSeek,
+      maxWidth: double.infinity,
+    );
+    final title = _VoicePlaybackTitle(track: track);
+    final actions = [
+      const _VoicePlaybackSpeedButton(),
+      IconButton(
+        tooltip: context.l10n.voicePlayerClose,
+        icon: const Icon(Icons.close_rounded),
+        color: colorScheme.onSurfaceVariant,
+        onPressed: onClose,
+      ),
+    ];
 
     final bar = Material(
       color: colorScheme.surfaceContainerHigh,
-      borderRadius: borderRadius,
+      borderRadius: inset
+          ? const BorderRadius.all(Radius.circular(16))
+          : BorderRadius.zero,
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Semantics(
-            button: true,
-            label: l10n.voicePlayerShowMessage,
-            child: InkWell(
-              onTap: _showMessage,
-              child: SizedBox(
-                height: 54,
-                child: Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= _singleRowMinWidth) {
+            return Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8),
+              child: Row(
+                children: [
+                  Expanded(child: player),
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 220),
+                    child: title,
+                  ),
+                  ...actions,
+                ],
+              ),
+            );
+          }
+          return Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(4, 4, 4, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
                   children: [
-                    const SizedBox(width: 4),
-                    _VoicePlaybackToggle(
-                      isPlaying: snapshot.playing,
-                      isLoading: snapshot.isLoading,
-                      onPressed: onTogglePlayback,
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            senderName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.titleSmall?.copyWith(
-                              color: colorScheme.onSurface,
-                            ),
-                          ),
-                          Text(
-                            '${track.roomName} · '
-                            '${_formatAudioTime(snapshot.position, duration)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const _VoicePlaybackSpeedButton(),
-                    IconButton(
-                      tooltip: l10n.voicePlayerClose,
-                      icon: const Icon(Icons.close_rounded),
-                      color: colorScheme.onSurfaceVariant,
-                      onPressed: onClose,
-                    ),
-                    const SizedBox(width: 4),
+                    Expanded(child: title),
+                    ...actions,
                   ],
                 ),
-              ),
+                const SizedBox(height: 2),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: player,
+                ),
+              ],
             ),
-          ),
-          LinearProgressIndicator(
-            value: progress,
-            minHeight: 2,
-            color: colorScheme.primary,
-            backgroundColor: Colors.transparent,
-          ),
-        ],
+          );
+        },
       ),
     );
 
@@ -188,38 +183,75 @@ class _VoicePlaybackBarContent extends StatelessWidget {
   }
 }
 
-class _VoicePlaybackToggle extends StatelessWidget {
-  final bool isPlaying;
-  final bool isLoading;
-  final VoidCallback onPressed;
+/// Who sent the voice message and where; leads back to the message. It is a
+/// target of its own, apart from the waveform, so seeking never navigates.
+class _VoicePlaybackTitle extends StatelessWidget {
+  final _VoiceTrack track;
 
-  const _VoicePlaybackToggle({
-    required this.isPlaying,
-    required this.isLoading,
-    required this.onPressed,
-  });
+  const _VoicePlaybackTitle({required this.track});
+
+  void _showMessage() {
+    MatrixLinkRouter.instance.open(
+      MatrixRoomLink(track.roomId, eventId: track.message.eventId),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
     final l10n = context.l10n;
-    if (isLoading) {
-      return SizedBox.square(
-        dimension: 48,
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: CircularProgressIndicator(
-            strokeWidth: 2.4,
-            color: colorScheme.primary,
+    final senderName = track.message.isMe
+        ? l10n.roomTileSenderYou
+        : track.message.senderName;
+    return Semantics(
+      button: true,
+      label: l10n.voicePlayerShowMessage,
+      child: Tooltip(
+        message: l10n.voicePlayerShowMessage,
+        excludeFromSemantics: true,
+        child: InkWell(
+          borderRadius: const BorderRadius.all(Radius.circular(8)),
+          onTap: _showMessage,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 4, 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        senderName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.titleSmall?.copyWith(
+                          color: colorScheme.onSurface,
+                        ),
+                      ),
+                      Text(
+                        track.roomName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ],
+            ),
           ),
         ),
-      );
-    }
-    return IconButton(
-      tooltip: isPlaying ? l10n.voicePlayerPause : l10n.voicePlayerPlay,
-      color: colorScheme.primary,
-      icon: Icon(isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
-      onPressed: onPressed,
+      ),
     );
   }
 }
